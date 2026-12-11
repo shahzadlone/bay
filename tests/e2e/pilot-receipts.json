@@ -1,0 +1,313 @@
+{
+  "format": 1,
+  "scope": "one physical machine, clean isolated registries; synthetic checkout and conversations",
+  "profiles": [
+    {
+      "event": "environment",
+      "t": 0.01,
+      "arch": "x86_64",
+      "kernel": "7.3.8-1-cachyos",
+      "kvm_api": 12,
+      "bay_sha256": "ed82e30eae7a856f2b1e74422070abe55a183060f36f339e9e5e232f17e9e69c",
+      "herdr": "herdr 0.9.5"
+    },
+    {
+      "event": "input-locks",
+      "t": 0.963,
+      "image": "95d29fdd41f697c7b1af21207b82f1f7ce48107fa6b93c9b1df05cb6ac329b6e",
+      "revision": "7304211b91d9140187564aaec82fd9c44c661c5b",
+      "attachment": "1e908905f6d600c402ef7dd36c6e67380d1ed87bb598beaf701e39616388995f"
+    },
+    {
+      "event": "negative",
+      "t": 4.845,
+      "target": "duplicate enrollment",
+      "rc": 1
+    },
+    {
+      "event": "duplicate-open",
+      "t": 5.65,
+      "terminal": "$0 %0 497",
+      "panes": [
+        "w1:p1",
+        "w2:p1"
+      ]
+    },
+    {
+      "event": "omp-skill",
+      "t": 7.019,
+      "project": "p7b44bc-a",
+      "name": "bay-seal",
+      "version": 1
+    },
+    {
+      "event": "off-canary",
+      "t": 7.614,
+      "project": "p7b44bc-a",
+      "gateway": "172.16.0.5",
+      "probe_rc": 1,
+      "observed": [
+        "/positive"
+      ]
+    },
+    {
+      "event": "omp-skill",
+      "t": 11.436,
+      "project": "p7b44bc-a",
+      "name": "bay-seal",
+      "version": 2
+    },
+    {
+      "event": "omp-skill",
+      "t": 12.578,
+      "project": "p7b44bc-b",
+      "name": "bay-seal",
+      "version": 1
+    },
+    {
+      "event": "negative",
+      "t": 13.018,
+      "target": "drifted managed link",
+      "rc": 1
+    },
+    {
+      "event": "omp-skill",
+      "t": 14.43,
+      "project": "p7b44bc-a",
+      "name": "bay-seal",
+      "version": 1
+    },
+    {
+      "event": "negative",
+      "t": 15.244,
+      "target": "unreviewed symlink source",
+      "rc": 1
+    },
+    {
+      "event": "negative",
+      "t": 15.247,
+      "target": "synthetic credential in profile",
+      "rc": 1
+    },
+    {
+      "event": "profile-acceptance",
+      "t": 15.247,
+      "follow": "p7b44bc-a",
+      "pin": "p7b44bc-b",
+      "drift": "p7b44bc-c",
+      "v1": "28c194228b61812f4c5b4a875fa6da37863240d47c3bd5782a4785b60fa6c39d",
+      "v2": "02113994fd7ca3246e43d6c195f5a104f59c9cf44516fa8f9b1168c5eb9a4e81"
+    },
+    {
+      "event": "shutdown-census",
+      "t": 15.304,
+      "registry": "s",
+      "states": {
+        "bay-2bc2d05b887e6fa59053": "stopped",
+        "bay-a09e5dfd2e08484a0560": "stopped",
+        "bay-e1dee2874151ba11216d": "stopped"
+      }
+    },
+    {
+      "event": "result",
+      "t": 15.557,
+      "scenario": "profiles",
+      "passed": true
+    }
+  ],
+  "conversation": [
+    {
+      "event": "environment",
+      "t": 0.01,
+      "arch": "x86_64",
+      "kernel": "7.3.8-1-cachyos",
+      "kvm_api": 12,
+      "bay_sha256": "26f723ecebd35fe2ee60b62630d5745da7ff4a2a807385f8e3cb91f332c4fc30",
+      "herdr": "herdr 0.9.5"
+    },
+    {
+      "event": "verified-model",
+      "t": 0.268,
+      "sha256": "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32"
+    },
+    {
+      "event": "input-locks",
+      "t": 1.863,
+      "image": "495fe9eba16b318a0fc538192530db387d43cfcf1bb3daab12f4ea042a00806b",
+      "revision": "42e7cebfd06d76f3a8d0b28f998551cb055d6160",
+      "attachment": "5272456fa5331aa43d496470e9cac791b3108ddf1b681e0848286bba2b411d25"
+    },
+    {
+      "event": "omp-skill",
+      "t": 5.842,
+      "project": "p0a03f7-omp",
+      "name": "bay-seal",
+      "version": 1
+    },
+    {
+      "event": "broker-denial",
+      "t": 5.929,
+      "model": "not-granted",
+      "http_status": 403
+    },
+    {
+      "event": "native-turn",
+      "t": 66.093,
+      "stage": "fresh",
+      "project": "p0a03f7-omp",
+      "id": "e6b254d9-a99c-41c3-9588-881c3fabf00c",
+      "nonce": "703456b7",
+      "reply": "19.0",
+      "correct": true,
+      "boot": "14d8bf83-c383-49ca-9eec-76d6189cc8e7",
+      "pid": "659",
+      "cwd": "/work/repo/subdir",
+      "argv": "/opt/bench/omp --session-id e6b254d9-a99c-41c3-9588-881c3fabf00c"
+    },
+    {
+      "event": "turn-timing",
+      "t": 66.093,
+      "stage": "fresh",
+      "launch_to_ready_sample_s": 1.161,
+      "submission_to_persisted_s": 59.0
+    },
+    {
+      "event": "native-blobs",
+      "t": 123.281,
+      "id": "1d647ce2-ae97-45e7-8cec-e018af5b9fe9",
+      "hashes": [
+        "9e50f819c89c08015d46199fec58e32cf62b95183a71266b038e27409448a00c"
+      ]
+    },
+    {
+      "event": "native-turn",
+      "t": 158.964,
+      "stage": "cold",
+      "project": "p0a03f7-omp",
+      "id": "e6b254d9-a99c-41c3-9588-881c3fabf00c",
+      "nonce": "ec68ab01",
+      "reply": "21.0",
+      "correct": false,
+      "boot": "3c1bfb62-6a7e-48b0-97d1-ae0fee6eacba",
+      "pid": "618",
+      "cwd": "/work/repo/subdir",
+      "argv": "/opt/bench/omp --resume /home/dev/.omp/agent/sessions/--work-repo-subdir--/2026-12-11T17-45-08-841Z_e6b254d9-a99c-41c3-9588-881c3fabf00c.jsonl"
+    },
+    {
+      "event": "turn-timing",
+      "t": 158.964,
+      "stage": "cold",
+      "launch_to_ready_sample_s": 1.774,
+      "submission_to_persisted_s": 33.281
+    },
+    {
+      "event": "negative",
+      "t": 162.037,
+      "target": "retired source start",
+      "rc": 1
+    },
+    {
+      "event": "negative",
+      "t": 162.04,
+      "target": "wrong archive key",
+      "rc": 1
+    },
+    {
+      "event": "portable-export",
+      "t": 162.043,
+      "archive_bytes": 483643763
+    },
+    {
+      "event": "native-blobs",
+      "t": 168.032,
+      "id": "1d647ce2-ae97-45e7-8cec-e018af5b9fe9",
+      "hashes": [
+        "9e50f819c89c08015d46199fec58e32cf62b95183a71266b038e27409448a00c"
+      ]
+    },
+    {
+      "event": "off-canary",
+      "t": 168.362,
+      "project": "p0a03f7-omp",
+      "gateway": "172.16.0.5",
+      "probe_rc": 1,
+      "observed": [
+        "/positive"
+      ]
+    },
+    {
+      "event": "native-turn",
+      "t": 179.945,
+      "stage": "relocated",
+      "project": "p0a03f7-omp",
+      "id": "e6b254d9-a99c-41c3-9588-881c3fabf00c",
+      "nonce": "e7aab752",
+      "reply": "23.0",
+      "correct": false,
+      "boot": "c5adfe1c-087b-43ab-ad96-4f4459030f07",
+      "pid": "618",
+      "cwd": "/work/repo/subdir",
+      "argv": "/opt/bench/omp --resume /home/dev/.omp/agent/sessions/--work-repo-subdir--/2026-12-11T17-45-08-841Z_e6b254d9-a99c-41c3-9588-881c3fabf00c.jsonl"
+    },
+    {
+      "event": "turn-timing",
+      "t": 179.945,
+      "stage": "relocated",
+      "launch_to_ready_sample_s": 1.579,
+      "submission_to_persisted_s": 6.973
+    },
+    {
+      "event": "broker-denial",
+      "t": 180.083,
+      "model": "qwen",
+      "http_status": 403
+    },
+    {
+      "event": "negative",
+      "t": 181.222,
+      "target": "missing exact native history",
+      "rc": 1
+    },
+    {
+      "event": "shutdown-census",
+      "t": 181.763,
+      "registry": "d",
+      "states": {
+        "bay-76102d49383096cbf704": "stopped"
+      }
+    },
+    {
+      "event": "result",
+      "t": 184.41,
+      "scenario": "conversation",
+      "passed": true
+    }
+  ],
+  "herdr": {
+    "herdr-vim-before.screen.txt": {
+      "sha256": "06cf426662f27ae2ca665d862f18de51b634a48861a5de37836bd66714c3ce73",
+      "visible_nonpadding_lines": [
+        "BAY-VIM-FILE",
+        "\"fixture.txt\" 1L, 13B                                                                                1,1           All",
+        "[bay] 0:bay-guest*                                                              \"bay-2bc2d05b887e6fa59\" 17:41 11-Dec-26"
+      ]
+    },
+    "herdr-vim-after.screen.txt": {
+      "sha256": "cd861b5416cd91f7d3dda46c0a8d572a1de07a8d1f32d7525784d01ff03187a2",
+      "visible_nonpadding_lines": [
+        "MAPPED-V1",
+        ":call setline(1, \"MAPPED-V1\")                                                                        1,1           All",
+        "[bay] 0:bay-guest*                                                              \"bay-2bc2d05b887e6fa59\" 17:41 11-Dec-26"
+      ]
+    },
+    "herdr-cold-actual-cwd.screen.txt": {
+      "sha256": "25398753f2058d1efef100da9492d8c60af8a32a428295ba09c34db733b2d924",
+      "visible_nonpadding_lines": [
+        "/work/repo/subdir/deeper $ pwd",
+        "/work/repo/subdir/deeper",
+        "/work/repo/subdir/deeper $",
+        "[bay] 0:bay-guest*                                                              \"bay-2bc2d05b887e6fa59\" 17:41 11-Dec-26"
+      ]
+    }
+  }
+}

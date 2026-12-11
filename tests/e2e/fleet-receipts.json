@@ -1,0 +1,359 @@
+{
+  "format": 1,
+  "tested": "public Defra fixture, one physical host; protective stop, not physical capacity",
+  "baseline": {
+    "t": 2.862,
+    "event": "verified-baseline",
+    "repo": "sourcenetwork/defradb.rs",
+    "head": "9ec3af48c07d655bb974ca1f13e332ce1df5bcb3",
+    "public_bundle_sha256": "e07e935300000b962cae43730ca2d5abd005bf67fad0a132c0d5ecdd3293cf0f"
+  },
+  "locks": {
+    "t": 4.078,
+    "event": "input-locks",
+    "image": "495fe9eba16b318a0fc538192530db387d43cfcf1bb3daab12f4ea042a00806b",
+    "revision": "eec005cd2134ec5acb7b75eed4da05c8b3f75457",
+    "attachment": "a9bd863b10d81e82bdd8bb014366d5646f01b1d6e7ae3487e2c712cccd871e25"
+  },
+  "initial": {
+    "host_binary_sha256_at_start": "acab769fb9dd1ff88263a5aa13d000e4753a4a81d5492f571735882d11312153",
+    "elapsed_s": 572.374,
+    "passed": false,
+    "min_available_mib": 21050,
+    "max_sampled_scope_mib": 6341,
+    "last_admission": {
+      "t": 569.13,
+      "event": "admission",
+      "available_mib": 21050,
+      "disk_free_mib": 382467,
+      "memory_full_avg10": 1.08,
+      "swap_free_mib": 27376,
+      "scope_memory_mib": 4995
+    },
+    "stopped_final": 50,
+    "recorded_vms": 50,
+    "failure": {
+      "t": 569.13,
+      "event": "failure",
+      "scenario": "fleet",
+      "error": "host reserve/pressure gate: {'available_mib': 21050, 'disk_free_mib': 382467, 'memory_full_avg10': 1.08, 'swap_free_mib': 27376, 'scope_memory_mib': 4995}"
+    },
+    "actual_25_samples": 0,
+    "recorded_fleet_replies": 0,
+    "cleanup_errors": [],
+    "later_observed_host_binary_sha256": "0c8dba4ffb9a63540fee44907e01b17d336e77b175215632a72dc35907b40640",
+    "binary_caveat": "Path changed during trial. Timings do not identify one immutable host build.",
+    "enrollments": [
+      {
+        "id": "p6be7e1-00",
+        "seconds": 10.098
+      },
+      {
+        "id": "p6be7e1-01",
+        "seconds": 8.675
+      },
+      {
+        "id": "p6be7e1-02",
+        "seconds": 8.677
+      },
+      {
+        "id": "p6be7e1-03",
+        "seconds": 12.588
+      },
+      {
+        "id": "p6be7e1-04",
+        "seconds": 8.675
+      },
+      {
+        "id": "p6be7e1-05",
+        "seconds": 8.677
+      },
+      {
+        "id": "p6be7e1-06",
+        "seconds": 9.803
+      },
+      {
+        "id": "p6be7e1-07",
+        "seconds": 11.085
+      },
+      {
+        "id": "p6be7e1-08",
+        "seconds": 9.314
+      },
+      {
+        "id": "p6be7e1-09",
+        "seconds": 8.781
+      },
+      {
+        "id": "p6be7e1-10",
+        "seconds": 8.676
+      },
+      {
+        "id": "p6be7e1-11",
+        "seconds": 13.377
+      },
+      {
+        "id": "p6be7e1-12",
+        "seconds": 9.262
+      },
+      {
+        "id": "p6be7e1-13",
+        "seconds": 8.594
+      },
+      {
+        "id": "p6be7e1-14",
+        "seconds": 8.678
+      },
+      {
+        "id": "p6be7e1-15",
+        "seconds": 8.689
+      },
+      {
+        "id": "p6be7e1-16",
+        "seconds": 8.762
+      },
+      {
+        "id": "p6be7e1-17",
+        "seconds": 8.678
+      },
+      {
+        "id": "p6be7e1-18",
+        "seconds": 8.691
+      },
+      {
+        "id": "p6be7e1-19",
+        "seconds": 8.593
+      },
+      {
+        "id": "p6be7e1-20",
+        "seconds": 8.685
+      },
+      {
+        "id": "p6be7e1-21",
+        "seconds": 12.041
+      },
+      {
+        "id": "p6be7e1-22",
+        "seconds": 9.063
+      },
+      {
+        "id": "p6be7e1-23",
+        "seconds": 8.596
+      },
+      {
+        "id": "p6be7e1-24",
+        "seconds": 8.671
+      },
+      {
+        "id": "p6be7e1-25",
+        "seconds": 8.672
+      },
+      {
+        "id": "p6be7e1-26",
+        "seconds": 8.595
+      },
+      {
+        "id": "p6be7e1-27",
+        "seconds": 8.678
+      },
+      {
+        "id": "p6be7e1-28",
+        "seconds": 8.602
+      },
+      {
+        "id": "p6be7e1-29",
+        "seconds": 12.267
+      },
+      {
+        "id": "p6be7e1-30",
+        "seconds": 10.023
+      },
+      {
+        "id": "p6be7e1-31",
+        "seconds": 9.095
+      },
+      {
+        "id": "p6be7e1-32",
+        "seconds": 9.009
+      },
+      {
+        "id": "p6be7e1-33",
+        "seconds": 8.761
+      },
+      {
+        "id": "p6be7e1-34",
+        "seconds": 8.761
+      },
+      {
+        "id": "p6be7e1-35",
+        "seconds": 9.185
+      },
+      {
+        "id": "p6be7e1-36",
+        "seconds": 15.501
+      },
+      {
+        "id": "p6be7e1-37",
+        "seconds": 11.209
+      },
+      {
+        "id": "p6be7e1-38",
+        "seconds": 8.513
+      },
+      {
+        "id": "p6be7e1-39",
+        "seconds": 12.825
+      },
+      {
+        "id": "p6be7e1-40",
+        "seconds": 8.513
+      },
+      {
+        "id": "p6be7e1-41",
+        "seconds": 8.601
+      },
+      {
+        "id": "p6be7e1-42",
+        "seconds": 8.917
+      },
+      {
+        "id": "p6be7e1-43",
+        "seconds": 8.598
+      },
+      {
+        "id": "p6be7e1-44",
+        "seconds": 8.676
+      },
+      {
+        "id": "p6be7e1-45",
+        "seconds": 8.674
+      },
+      {
+        "id": "p6be7e1-46",
+        "seconds": 8.684
+      },
+      {
+        "id": "p6be7e1-47",
+        "seconds": 12.247
+      },
+      {
+        "id": "p6be7e1-48",
+        "seconds": 9.441
+      },
+      {
+        "id": "p6be7e1-49",
+        "seconds": 8.771
+      }
+    ],
+    "herdr_open_calls": [
+      "p6be7e1-00",
+      "p6be7e1-01",
+      "p6be7e1-02",
+      "p6be7e1-03",
+      "p6be7e1-04"
+    ]
+  },
+  "gentle": {
+    "host_binary_sha256_at_start": "27c48be13a12db6b3266bed00e7f61acfb541fc31a6e6c6818aee5fde31df887",
+    "elapsed_s": 39.842,
+    "passed": false,
+    "min_available_mib": 22144,
+    "max_sampled_scope_mib": 2776,
+    "last_admission": {
+      "t": 38.016,
+      "event": "admission",
+      "available_mib": 22235,
+      "disk_free_mib": 381967,
+      "memory_full_avg10": 1.01,
+      "swap_free_mib": 27007,
+      "scope_memory_mib": 2776,
+      "scope_cpu_usec": 13011621,
+      "scope_oom_kills": 0,
+      "scope_pids": 197
+    },
+    "stopped_final": 50,
+    "recorded_vms": 50,
+    "failure": {
+      "t": 38.016,
+      "event": "failure",
+      "scenario": "fleet",
+      "error": "host reserve/pressure gate: {'available_mib': 22235, 'disk_free_mib': 381967, 'memory_full_avg10': 1.01, 'swap_free_mib': 27007, 'scope_memory_mib': 2776, 'scope_cpu_usec': 13011621, 'scope_oom_kills': 0, 'scope_pids': 197}"
+    },
+    "actual_25_samples": 0,
+    "recorded_fleet_replies": 0,
+    "cleanup_errors": [],
+    "pinned_image": "495fe9eba16b318a0fc538192530db387d43cfcf1bb3daab12f4ea042a00806b",
+    "eligible_ids_selected": [
+      "p6be7e1-05",
+      "p6be7e1-06",
+      "p6be7e1-07",
+      "p6be7e1-08",
+      "p6be7e1-09",
+      "p6be7e1-10",
+      "p6be7e1-11",
+      "p6be7e1-12",
+      "p6be7e1-13",
+      "p6be7e1-14",
+      "p6be7e1-15",
+      "p6be7e1-16",
+      "p6be7e1-17",
+      "p6be7e1-18",
+      "p6be7e1-19",
+      "p6be7e1-20",
+      "p6be7e1-21",
+      "p6be7e1-22",
+      "p6be7e1-23",
+      "p6be7e1-24",
+      "p6be7e1-25",
+      "p6be7e1-26",
+      "p6be7e1-27",
+      "p6be7e1-28",
+      "p6be7e1-29"
+    ],
+    "excluded_prior_open_calls": [
+      "p6be7e1-00",
+      "p6be7e1-01",
+      "p6be7e1-02",
+      "p6be7e1-03",
+      "p6be7e1-04"
+    ],
+    "observed_slots": [
+      {
+        "t": 10.708,
+        "event": "live-slot",
+        "stage": "fresh",
+        "project": "p6be7e1-05",
+        "slot": 1,
+        "boot": "746f8cc1-9eab-4ac9-bc06-96701717464a",
+        "pid": "650",
+        "cwd": "/work/repo/subdir",
+        "argv": "/opt/bench/omp --session-id e9e96c99-c301-4a1d-ab60-544f05e3a369"
+      },
+      {
+        "t": 19.892,
+        "event": "live-slot",
+        "stage": "fresh",
+        "project": "p6be7e1-06",
+        "slot": 2,
+        "boot": "22c13fdc-f42c-4a16-8656-7e22708009b8",
+        "pid": "652",
+        "cwd": "/work/repo/subdir",
+        "argv": "/opt/bench/omp --session-id cc2dd258-9d29-42ca-9022-2059e10e5e45"
+      },
+      {
+        "t": 35.131,
+        "event": "live-slot",
+        "stage": "fresh",
+        "project": "p6be7e1-07",
+        "slot": 3,
+        "boot": "a6e5ea94-c511-477f-ae71-7d0baf1ce2a1",
+        "pid": "654",
+        "cwd": "/work/repo/subdir",
+        "argv": "/opt/bench/omp --session-id 3ae645fd-61fa-4bb6-bd65-6bae7d9d1162"
+      }
+    ],
+    "minimum_preboot_stable_s": 8,
+    "maximum_preboot_wait_s": 40,
+    "max_stable_full_psi_avg10_percent": 0.3
+  }
+}
