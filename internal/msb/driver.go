@@ -1,0 +1,255 @@
+package msb
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"time"
+
+	"bay.local/bay/internal/core"
+	"bay.local/bay/internal/policy"
+)
+
+func validVM(vm string) error {
+	if !core.ValidID(vm) {
+		return fmt.Errorf("invalid VM identifier %q", vm)
+	}
+	return nil
+}
+func (i installation) list() (map[string]string, error) {
+	b, e := i.run("--local", "list", "--format", "json")
+	if e != nil {
+		return nil, e
+	}
+	var rows []struct{ Name, Status string }
+	if e = json.Unmarshal(b, &rows); e != nil {
+		return nil, e
+	}
+	if rows == nil {
+		return nil, errors.New("invalid null runtime census")
+	}
+	m := make(map[string]string, len(rows))
+	for _, r := range rows {
+		if r.Name == "" || m[r.Name] != "" {
+			return nil, errors.New("invalid or duplicate runtime record")
+		}
+		switch r.Status {
+		case "Stopped":
+			m[r.Name] = "stopped"
+		case "Running":
+			m[r.Name] = "running"
+		default:
+			m[r.Name] = "unknown:" + r.Status
+		}
+	}
+	return m, nil
+}
+func (d *Driver) List() (map[string]string, error) {
+	i, e := d.setup()
+	if e != nil {
+		return nil, e
+	}
+	return i.list()
+}
+func (i installation) state(vm string) (string, error) {
+	m, e := i.list()
+	if e != nil {
+		return "", e
+	}
+	switch m[vm] {
+	case "":
+		return "missing", nil
+	case "running", "stopped":
+		return m[vm], nil
+	default:
+		return "", fmt.Errorf("sandbox %s requires reconciliation: %s", vm, m[vm])
+	}
+}
+func (d *Driver) State(vm string) (string, error) {
+	if e := validVM(vm); e != nil {
+		return "", e
+	}
+	i, e := d.setup()
+	if e != nil {
+		return "", e
+	}
+	return i.state(vm)
+}
+func (d *Driver) Create(p *core.Project, extra []string) error { return d.launch(p, extra, "") }
+func (d *Driver) Restore(p *core.Project, path string, extra []string) error {
+	if !filepath.IsAbs(path) {
+		return errors.New("restore requires absolute archive path")
+	}
+	return d.launch(p, extra, path)
+}
+func (d *Driver) launch(p *core.Project, extra []string, snapshot string) error {
+	if p == nil || !core.ValidDigest(p.Image) {
+		return errors.New("invalid project image digest")
+	}
+	if e := validVM(p.VM); e != nil {
+		return e
+	}
+	expected, e := policy.VMArgs(d.Root, p)
+	if e != nil {
+		return e
+	}
+	if len(extra) == 0 || !slices.Equal(expected, extra) {
+		return errors.New("runtime arguments do not match the project's network policy")
+	}
+	i, e := d.setup()
+	if e != nil {
+		return e
+	}
+	return i.locked(func() error {
+		state, e := i.state(p.VM)
+		if e != nil {
+			return e
+		}
+		if state != "missing" {
+			return fmt.Errorf("sandbox %s already exists (%s); reconcile first", p.VM, state)
+		}
+		id, e := i.cached(p.Image)
+		if e != nil {
+			return e
+		}
+		if e = admit(i.base, p.Memory, p.CPUs); e != nil {
+			return e
+		}
+		a := []string{"--local", "create", "--quiet", "--name", p.VM, "--cpus", strconv.Itoa(p.CPUs), "--memory", strconv.Itoa(p.Memory) + "M", "--pull", "never"}
+		a = append(a, extra...)
+		if snapshot != "" {
+			if e = validateArchive(snapshot, imageRef(p.Image), id); e != nil {
+				return fmt.Errorf("refusing snapshot: %w", e)
+			}
+			a = append(a, "--from-snapshot", snapshot)
+		} else {
+			a = append(a, "--root-disk", "2G", imageRef(p.Image))
+		}
+		if _, e = i.run(a...); e != nil {
+			return fmt.Errorf("creating %s; check actual runtime state before retry: %w", p.VM, e)
+		}
+		if snapshot != "" {
+			return i.stop(p.VM)
+		}
+		_, e = i.run("--local", "ping", p.VM)
+		return e
+	})
+}
+func (d *Driver) Start(vm string) error {
+	if e := validVM(vm); e != nil {
+		return e
+	}
+	i, e := d.setup()
+	if e != nil {
+		return e
+	}
+	return i.locked(func() error {
+		b, e := i.run("--local", "inspect", "--format", "json", vm)
+		if e != nil {
+			return e
+		}
+		var v struct {
+			Status string
+			Config struct {
+				Resources struct {
+					CPUs   int
+					Memory int `json:"memory_mib"`
+				}
+			}
+		}
+		if e = json.Unmarshal(b, &v); e != nil {
+			return e
+		}
+		if v.Status != "Stopped" {
+			return fmt.Errorf("cannot start %s in state %s", vm, v.Status)
+		}
+		r := v.Config.Resources
+		if e = admit(i.base, r.Memory, r.CPUs); e != nil {
+			return e
+		}
+		if _, e = i.run("--local", "start", "--quiet", vm); e != nil {
+			return e
+		}
+		_, e = i.run("--local", "ping", vm)
+		return e
+	})
+}
+func (i installation) stop(vm string) error {
+	_, e := i.run("--local", "stop", "--quiet", "--timeout", "30", vm)
+	return e
+}
+func (d *Driver) Stop(vm string) error {
+	if e := validVM(vm); e != nil {
+		return e
+	}
+	i, e := d.setup()
+	if e != nil {
+		return e
+	}
+	return i.stop(vm)
+}
+func (d *Driver) Remove(vm string) error {
+	if e := validVM(vm); e != nil {
+		return e
+	}
+	i, e := d.setup()
+	if e != nil {
+		return e
+	}
+	_, e = i.run("--local", "remove", "--quiet", vm)
+	return e
+}
+func (d *Driver) Detach(vm string, argv []string) error {
+	if e := validVM(vm); e != nil {
+		return e
+	}
+	if len(argv) == 0 {
+		return errors.New("missing guest argv")
+	}
+	i, e := d.setup()
+	if e != nil {
+		return e
+	}
+	_, e = i.run(append([]string{"--local", "exec", "--detach", vm, "--"}, argv...)...)
+	return e
+}
+func (d *Driver) Exec(vm string, argv []string, stdin io.Reader, stdout, stderr io.Writer, tty bool) error {
+	if e := validVM(vm); e != nil {
+		return e
+	}
+	if len(argv) == 0 {
+		return errors.New("missing guest argv")
+	}
+	i, e := d.setup()
+	if e != nil {
+		return e
+	}
+	mode := "--stream"
+	if tty {
+		mode = "--tty"
+	}
+	a := append([]string{"--local", "exec", mode, vm, "--"}, argv...)
+	cmd := i.command(context.Background(), a...)
+	cmd.Stdin = stdin
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if stderr == nil {
+		cmd.Stderr = io.Discard
+	}
+	cmd.WaitDelay = 3 * time.Second
+	return cmd.Run()
+}
+
+// ShortAlias identifies the private /tmp directory for an operator retiring an entire Bay home.
+func (d *Driver) ShortAlias() (string, error) {
+	i, e := d.setup()
+	if e != nil {
+		return "", e
+	}
+	return filepath.Dir(i.short), nil
+}
