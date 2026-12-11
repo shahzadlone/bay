@@ -5,14 +5,14 @@ umask 077
 base=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)/.build
 mkdir -p "$base"
 stage=$(mktemp -d "$base/runtime-install.XXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
+trap 'if [ -d "$stage" ]; then rm -f -- "$stage/msb" "$stage/libkrunfw.so.5.6.1"; rmdir -- "$stage"; fi' EXIT
 url=https://github.com/superradcompany/microsandbox/releases/download/v0.8.4
 if [ "$#" -eq 1 ]; then
   cp -- "$1/msb" "$stage/msb"
   cp -- "$1/libkrunfw.so.5.6.1" "$stage/libkrunfw.so.5.6.1"
 elif [ "$#" -eq 0 ]; then
-  curl --proto '=https' --proto-redir '=https' --fail --location --retry 2 --output "$stage/msb" "$url/msb-linux-x86_64"
-  curl --proto '=https' --proto-redir '=https' --fail --location --retry 2 --output "$stage/libkrunfw.so.5.6.1" "$url/libkrunfw-linux-x86_64.so"
+  curl -q --proto '=https' --proto-redir '=https' --fail --location --retry 2 --output "$stage/msb" "$url/msb-linux-x86_64"
+  curl -q --proto '=https' --proto-redir '=https' --fail --location --retry 2 --output "$stage/libkrunfw.so.5.6.1" "$url/libkrunfw-linux-x86_64.so"
 else
   echo 'usage: sh scripts/runtime.sh [local release directory]' >&2; exit 2
 fi
