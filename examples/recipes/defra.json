@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "repo": "https://github.com/sourcenetwork/defradb.rs.git",
+  "entry": "omp",
+  "args": ["--auto-approve"],
+  "cwd": "/work/repo",
+  "network": "off",
+  "memory_mib": 1024,
+  "cpus": 1
+}
