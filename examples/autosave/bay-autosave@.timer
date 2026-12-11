@@ -1,0 +1,10 @@
+[Unit]
+Description=Check running Bay project %i for changed Git work every five minutes
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=10s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

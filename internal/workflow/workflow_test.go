@@ -32,6 +32,14 @@ func TestScope(t *testing.T) {
 			t.Fatalf("accepted %q", r)
 		}
 	}
+	for _, prefix := range []string{
+		"refs/heads/main-", "refs/heads/bay-wip/beta/autosave-",
+		"refs/heads/bay-wip/alpha/auto/*-", ref + ":main-", ref + strings.Repeat("x", 25) + "-",
+	} {
+		if validatePrefix("alpha", url, prefix) == nil {
+			t.Fatalf("accepted autosave authority %q", prefix)
+		}
+	}
 }
 func TestReviewUntrustedTerminalBytes(t *testing.T) {
 	var b bytes.Buffer
@@ -78,7 +86,8 @@ func tlsGit(t *testing.T, dir string) (remote, ca, repo string, hits *atomic.Int
 	hits = new(atomic.Int64)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		if r.Header.Get("Authorization") != "Bearer fixture-only" {
+		user, password, basic := r.BasicAuth()
+		if r.Header.Get("Authorization") != "Bearer fixture-only" && !(basic && user == "x-access-token" && password == "fixture-only") {
 			http.Error(w, "not authorized", 403)
 			return
 		}
@@ -109,7 +118,7 @@ func TestScopedHTTPSPush(t *testing.T) {
 	}
 	ref := "refs/heads/bay-wip/alpha/demo"
 	push := func() error {
-		return gitWithTLS(source, "https", ca, "fixture-only", "push", "--no-verify", "--no-signed", remote, "HEAD:"+ref)
+		return runGit(source, "https", ca, "Bearer fixture-only", nil, "push", "--no-verify", "--no-signed", remote, "HEAD:"+ref)
 	}
 	if e := push(); e != nil {
 		t.Fatal(e)

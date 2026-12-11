@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -209,9 +210,80 @@ func TestWorkflowVM(t *testing.T) {
 	}
 	bay("worker", "discard", "--id", "child")
 	run(false, "", "worker", "review", "--id", "child", "--digest", sum)
+	prefix := "refs/heads/bay-wip/parent/autosave-"
+	auto := []string{"checkpoint", "--id", "parent", "--if-changed", "--push-url", remote, "--approve-prefix", prefix, "--ca-file", ca, "--github-token-stdin"}
+	autoStatus := func() autosave {
+		t.Helper()
+		var v autosave
+		if err := json.Unmarshal([]byte(bay("checkpoint", "--id", "parent", "--status")), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if got := run(true, "", auto...); !strings.Contains(got, "no publication queued") {
+		t.Fatal("strict-off autosave did not retain local-only checkpoint")
+	}
+	off := autoStatus()
+	if off.Status != "strict-off" || off.Ref != "" || off.LastConfirmed != nil || hits.Load() != 0 {
+		t.Fatal("strict-off timer recorded or attempted a publication")
+	}
+	if _, err := os.Stat(filepath.Join(s.Root, "workflows", "checkpoints", "parent", off.Bundle+".bundle")); err != nil {
+		t.Fatal("local-only bundle missing:", err)
+	}
 	bay("stop", "parent")
+	if got := run(true, "", auto...); !strings.Contains(got, "skipped stopped") {
+		t.Fatal("stopped timer tick did not skip")
+	}
+	p, e = s.Load("parent")
+	if e != nil { t.Fatal(e) }
+	if state, e = d.State(p.VM); e != nil || state != "stopped" {
+		t.Fatal("autosave started a stopped guest")
+	}
 	bay("set-network", "parent", "balanced")
 	bay("start", "parent")
+	if got := run(true, "", auto...); !strings.Contains(got, "unchanged") || hits.Load() != 0 {
+		t.Fatal("timer queued a strict-off capture across policy change")
+	}
+	sh("parent", "printf 'first\\n' > autosaved")
+	run(true, "fixture-only\n", auto...)
+	first := autoStatus()
+	if first.Status != "confirmed" || first.LastConfirmed == nil || first.LastConfirmed.Ref != first.Ref || !strings.HasPrefix(first.Ref, prefix) {
+		t.Fatal("missing first autosave confirmation")
+	}
+	var publishedOID strings.Builder
+	if err := runGit(dest, "", "", "", &publishedOID, "rev-parse", "--verify", first.Ref); err != nil || strings.TrimSpace(publishedOID.String()) != first.LastConfirmed.Commit {
+		t.Fatal("last confirmed Git OID does not match the recoverable remote commit")
+	}
+	firstHits := hits.Load()
+	sh("parent", "printf 'ignored change\\n' > ignored")
+	if got := run(true, "", auto...); !strings.Contains(got, "unchanged") || firstHits != hits.Load() || autoStatus().Sequence != first.Sequence {
+		t.Fatal("unchanged tick consumed credential, re-captured, or pushed")
+	}
+	sh("parent", "printf 'second\\n' > autosaved")
+	run(true, "fixture-only\n", auto...)
+	second := autoStatus()
+	if second.Sequence != first.Sequence+1 || second.Ref <= first.Ref || second.Status != "confirmed" {
+		t.Fatal("changed work not sent to a fresh monotonically ordered ref")
+	}
+	for ref, expected := range map[string]string{first.Ref:"first\n", second.Ref:"second\n"} {
+		var contents strings.Builder
+		if err := runGit(dest, "", "", "", &contents, "show", ref+":autosaved"); err != nil || contents.String() != expected {
+			t.Fatal("private autosave ref does not recover its original content")
+		}
+	}
+	sh("parent", "printf 'third\\n' > autosaved")
+	run(false, "wrong-fixture-token\n", auto...)
+	uncertain := autoStatus()
+	if uncertain.Status != "attempted-unconfirmed" || uncertain.LastConfirmed == nil || uncertain.LastConfirmed.Ref != second.Ref {
+		t.Fatal("ambiguous autosave erased last confirmed remote")
+	}
+	if _, err := os.Stat(filepath.Join(s.Root, "workflows", "checkpoints", "parent", uncertain.Bundle+".bundle")); err != nil {
+		t.Fatal("unconfirmed upload lost its local backup")
+	}
+	failedHits := hits.Load()
+	if got := run(false, "fixture-only\n", auto...); !strings.Contains(got, "refusing automatic replay") || hits.Load() != failedHits {
+		t.Fatal("ambiguous autosave retried unchanged work")
+	}
 	receipt := run(true, "fixture-only\n", push...)
 	if !strings.Contains(receipt, "publication confirmed") || isolatedGit(dest, "", "cat-file", "-e", ref+":chosen") != nil {
 		t.Fatal("push not confirmed by destination")

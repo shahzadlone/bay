@@ -1,0 +1,9 @@
+[Unit]
+Description=Checkpoint changed Git work in running Bay project %i
+
+[Service]
+Type=oneshot
+UMask=0077
+Environment=BAY_HOME=%h/.local/state/bay
+Environment=BAY_MSB=%h/.local/lib/bay/msb
+ExecStart=%h/.local/bin/bay checkpoint --id %i --if-changed
