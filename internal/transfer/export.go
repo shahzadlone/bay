@@ -19,7 +19,7 @@ import (
 type backend interface {
 	State(vm string) (string, error)
 	Snapshot(vm, path string) error
-	ValidateSnapshot(imageDigest, path string) error
+	ValidateSnapshot(imageDigest, path string, diskGiB int) error
 	LoadImage(digest string) error
 	Restore(p *core.Project, path string, extra []string) error
 	Stop(vm string) error
@@ -82,7 +82,7 @@ func portableProject(p *core.Project, gen uint64) portable {
 	if cwd == "" {
 		cwd = "/work/repo"
 	}
-	return portable{ID: p.ID, Generation: gen, Image: p.Image, Applied: p.Applied, Wanted: p.Profile, Memory: p.Memory, CPUs: p.CPUs, Cwd: cwd, Repo: p.Repo, Revision: p.Revision, Conversation: p.Conversation, Conversations: p.Conversations, EntryCwds: p.EntryCwds, EntryKind: p.EntryKind, Entry: p.Entry}
+	return portable{ID: p.ID, Generation: gen, Image: p.Image, Applied: p.Applied, Wanted: p.Profile, Memory: p.Memory, CPUs: p.CPUs, DiskGiB: p.DiskGiB, Cwd: cwd, Repo: p.Repo, Revision: p.Revision, Conversation: p.Conversation, Conversations: p.Conversations, EntryCwds: p.EntryCwds, EntryKind: p.EntryKind, Entry: p.Entry}
 }
 func handoffGeneration(p *core.Project, dest string) (uint64, error) {
 	if p.Parent != "" {
@@ -118,7 +118,7 @@ func exportTo(s *core.Store, d backend, key []byte, id, target, dest string, all
 	defer unlock()
 	m := newManifest(s.Owner(), dest)
 	var moving *core.Project
-	sourceVMs := make([]string, len(ids))
+	sources := make([]*core.Project, len(ids))
 	for i, id := range ids {
 		if _, e := os.Lstat(filepath.Join(s.Root, "projects", id+".swap")); e == nil {
 			return fmt.Errorf("%s: interrupted disk replacement; run bay repair %s before transfer", id, id)
@@ -140,7 +140,7 @@ func exportTo(s *core.Store, d backend, key []byte, id, target, dest string, all
 		if state != "stopped" {
 			return fmt.Errorf("%s: cold snapshot requires a stopped disk, found %s", id, state)
 		}
-		sourceVMs[i] = p.VM
+		sources[i] = p
 		m.Projects = append(m.Projects, portableProject(p, gen))
 		if dest != "" {
 			moving = p
@@ -194,10 +194,10 @@ func exportTo(s *core.Store, d backend, key []byte, id, target, dest string, all
 			seen[objKey(profileBlob, p.Applied)] = true
 		}
 		disk := filepath.Join(temp, "cold.msb")
-		if e = d.Snapshot(sourceVMs[i], disk); e != nil {
+		if e = d.Snapshot(sources[i].VM, disk); e != nil {
 			return e
 		}
-		if e = d.ValidateSnapshot(p.Image, disk); e != nil {
+		if e = d.ValidateSnapshot(p.Image, disk, sources[i].DiskSizeGiB()); e != nil {
 			return fmt.Errorf("checking native snapshot resources: %w", e)
 		}
 		o, e := fileObject(w, snapshot, disk, "")

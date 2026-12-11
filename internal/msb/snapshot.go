@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"time"
 
 	"bay.local/bay/internal/core"
@@ -20,6 +21,8 @@ import (
 var snapID = regexp.MustCompile(`^snap_[0-9a-f]{32}$`)
 var layerID = regexp.MustCompile(`^layer_[0-9a-f]{32}$`)
 var blake3ID = regexp.MustCompile(`^blake3:[0-9a-f]{64}$`)
+
+const maxExpandedArchive = 10 << 30 // fixed host limit, independent of requested capacity
 
 type layerDesc struct {
 	ID      string `json:"layer_id"`
@@ -60,11 +63,16 @@ type descriptor struct {
 	}
 }
 
-func (d descriptor) members(ref, id string) (map[string]bool, error) {
+type snapshotMember struct {
+	size int64
+	seen bool
+}
+
+func (d descriptor) members(ref, id string, rootBytes int64) (map[string]snapshotMember, error) {
 	if d.Schema != "microsandbox.snapshot/1" || d.Scope != "file" || !snapID.MatchString(d.ID) || (d.Parent != nil && !snapID.MatchString(*d.Parent)) || len(d.Requires) != 0 || len(d.Extensions) != 0 || d.Image.Reference != ref || d.Image.Digest != id || d.Root.Layout != "managed" || d.State.Kind != "file" || d.State.Filesystem != "ext4" || d.State.Size != rootBytes || len(d.State.Layers) == 0 || len(d.State.Layers) > 64 {
-		return nil, errors.New("snapshot is not an independent Bay disk on the enrolled image")
+		return nil, fmt.Errorf("snapshot does not match the enrolled image and expected %d GiB managed disk", rootBytes>>30)
 	}
-	files := map[string]bool{}
+	files := map[string]snapshotMember{}
 	var prev string
 	for idx, l := range d.State.Layers {
 		if !layerID.MatchString(l.ID) || l.Size != rootBytes || l.Payload.Kind != "regular" || (idx == 0 && (l.Format != "raw" || l.Backing != nil)) || (idx != 0 && (l.Format != "qcow2" || l.Backing == nil || *l.Backing != prev)) {
@@ -78,7 +86,7 @@ func (d descriptor) members(ref, id string) (map[string]bool, error) {
 		if _, ok := files[p]; ok {
 			return nil, errors.New("duplicate snapshot layer")
 		}
-		files[p] = false
+		files[p] = snapshotMember{size: integrity.LogicalSize}
 		prev = l.ID
 	}
 	if prev != d.State.Head || d.State.Format != d.State.Layers[len(d.State.Layers)-1].Format {
@@ -86,7 +94,7 @@ func (d descriptor) members(ref, id string) (map[string]bool, error) {
 	}
 	return files, nil
 }
-func validateTar(r io.Reader, ref, id string) error {
+func validateTar(r io.Reader, ref, id string, rootBytes int64, runtimeDir string) error {
 	t := tar.NewReader(r)
 	var d descriptor
 	h, e := t.Next()
@@ -97,6 +105,8 @@ func validateTar(r io.Reader, ref, id string) error {
 		return errors.New("expected leading snapshot descriptor")
 	}
 	descriptorName := h.Name
+	descriptorSize := h.Size
+	expanded := descriptorSize
 	hash := sha256.New()
 	dec := json.NewDecoder(io.TeeReader(t, hash))
 	dec.DisallowUnknownFields()
@@ -106,7 +116,7 @@ func validateTar(r io.Reader, ref, id string) error {
 	if dec.Decode(new(any)) != io.EOF {
 		return errors.New("trailing snapshot descriptor data")
 	}
-	files, e := d.members(ref, id)
+	files, e := d.members(ref, id, rootBytes)
 	if e != nil {
 		return e
 	}
@@ -121,14 +131,23 @@ func validateTar(r io.Reader, ref, id string) error {
 		if h.Name == "archive.json" {
 			break
 		}
-		seen, ok := files[h.Name]
-		if !ok || seen || (h.Typeflag != tar.TypeGNUSparse && h.Typeflag != tar.TypeReg) || h.Size < 0 || h.Size > rootBytes+64*mib {
+		expected, ok := files[h.Name]
+		if !ok || expected.seen || (h.Typeflag != tar.TypeGNUSparse && h.Typeflag != tar.TypeReg) || h.Size != expected.size {
 			return fmt.Errorf("unexpected snapshot payload %q", h.Name)
 		}
-		files[h.Name] = true
+		expanded += h.Size
+		if expanded > maxExpandedArchive {
+			return errors.New("snapshot layers exceed expanded archive limit")
+		}
+		expected.seen = true
+		files[h.Name] = expected
 	}
 	if h.Typeflag != tar.TypeReg || h.Size < 0 || h.Size > 8<<20 {
 		return errors.New("invalid snapshot archive manifest")
+	}
+	expanded += h.Size
+	if expanded > maxExpandedArchive {
+		return errors.New("snapshot exceeds expanded archive limit")
 	}
 	var a struct {
 		Schema, Head, Completeness string
@@ -141,6 +160,7 @@ func validateTar(r io.Reader, ref, id string) error {
 			Path, Kind string
 			Owner      string `json:"owner_snapshot"`
 			Included   bool
+			Apparent   int64 `json:"apparent_size"`
 		}
 		Extensions map[string]json.RawMessage
 		Requires   []string
@@ -155,9 +175,9 @@ func validateTar(r io.Reader, ref, id string) error {
 	if a.Schema != "microsandbox.snapshot-archive/1" || a.Head != d.ID || a.Completeness != "boot-complete" || len(a.Members) != 1 || a.Members[0].ID != d.ID || a.Members[0].Path != descriptorName || a.Members[0].Digest != fmt.Sprintf("sha256:%x", hash.Sum(nil)) || len(a.Extensions) != 0 || len(a.Requires) != 1 || a.Requires[0] != "msb-archive-member-blake3-v1" {
 		return errors.New("unsupported or inconsistent snapshot archive manifest")
 	}
-	files[descriptorName] = true
+	files[descriptorName] = snapshotMember{size: descriptorSize, seen: true}
 	for _, entry := range a.Entries {
-		if !files[entry.Path] || !entry.Included || entry.Owner != d.ID || (entry.Path == descriptorName && entry.Kind != "snapshot-descriptor") || (entry.Path != descriptorName && entry.Kind != "file-payload") {
+		if member := files[entry.Path]; !member.seen || member.size != entry.Apparent || !entry.Included || entry.Owner != d.ID || (entry.Path == descriptorName && entry.Kind != "snapshot-descriptor") || (entry.Path != descriptorName && entry.Kind != "file-payload") {
 			return errors.New("inconsistent snapshot archive members")
 		}
 		delete(files, entry.Path)
@@ -168,9 +188,13 @@ func validateTar(r io.Reader, ref, id string) error {
 	if _, e = t.Next(); e != io.EOF {
 		return errors.New("unexpected trailing snapshot member")
 	}
-	return nil
+	// Allow headroom for native staging plus the extracted layer chain.
+	return diskSpace(runtimeDir, uint64(2*expanded)+256*mib)
 }
-func validateArchive(path, ref, id string) error {
+func validateArchive(path, ref, id string, diskGiB int, runtimeDir string) error {
+	if !core.ValidDiskGiB(diskGiB) {
+		return errors.New("expected effective disk capacity 2, 4 or 8 GiB")
+	}
 	f, e := os.Open(path)
 	if e != nil {
 		return e
@@ -197,7 +221,7 @@ func validateArchive(path, ref, id string) error {
 	}
 	// GNU sparse members encode holes compactly; cap decompressed tar bytes,
 	// not a sum of all logical disk sizes across snapshot generations.
-	e = validateTar(io.LimitReader(out, 8<<30), ref, id)
+	e = validateTar(io.LimitReader(out, 8<<30), ref, id, int64(diskGiB)<<30, runtimeDir)
 	if e == nil {
 		_, e = io.CopyN(io.Discard, out, 1)
 		if e == io.EOF {
@@ -214,9 +238,9 @@ func validateArchive(path, ref, id string) error {
 
 // ValidateSnapshot checks the cold snapshot's contents and cached base before
 // a transfer registers a destination or gives up ownership on the source.
-func (d *Driver) ValidateSnapshot(imageDigest, path string) error {
-	if !core.ValidDigest(imageDigest) || !filepath.IsAbs(path) {
-		return errors.New("invalid snapshot base digest or path")
+func (d *Driver) ValidateSnapshot(imageDigest, path string, diskGiB int) error {
+	if !core.ValidDigest(imageDigest) || !filepath.IsAbs(path) || !core.ValidDiskGiB(diskGiB) {
+		return errors.New("invalid snapshot base digest, path or effective disk capacity")
 	}
 	i, err := d.setup()
 	if err != nil {
@@ -226,7 +250,7 @@ func (d *Driver) ValidateSnapshot(imageDigest, path string) error {
 	if err != nil {
 		return err
 	}
-	if err = validateArchive(path, imageRef(imageDigest), id); err != nil {
+	if err = validateArchive(path, imageRef(imageDigest), id, diskGiB, i.base); err != nil {
 		return err
 	}
 	// Verify with MSB's own Merkle implementation, but never install an
@@ -238,7 +262,7 @@ func (d *Driver) ValidateSnapshot(imageDigest, path string) error {
 	verify := func() error {
 		scratch := i
 		scratch.short = temp
-		if _, e := scratch.run("--local", "snapshot", "import", "bay-check", "--file", path, "--maximum-disk-bytes", "10737418240"); e != nil {
+		if _, e := scratch.run("--local", "snapshot", "import", "bay-check", "--file", path, "--maximum-disk-bytes", strconv.FormatInt(maxExpandedArchive, 10)); e != nil {
 			return e
 		}
 		_, e := scratch.run("--local", "snapshot", "verify", "bay-check", "--all")

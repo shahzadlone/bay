@@ -16,6 +16,7 @@ type Project struct {
 	Network       string            `json:"network"`               // off, balanced, open
 	Memory        int               `json:"memory_mib"`
 	CPUs          int               `json:"cpus"`
+	DiskGiB       int               `json:"disk_gib,omitempty"`      // immutable after enrollment; legacy zero means 2 GiB
 	Entry         []string          `json:"entry"`                   // argv; empty means none
 	Profile       string            `json:"profile,omitempty"`       // hex digest or @channel
 	Applied       string            `json:"applied,omitempty"`       // last applied digest
@@ -26,4 +27,12 @@ type Project struct {
 	Owner         string            `json:"owner"`                   // local registry identity
 	Generation    uint64            `json:"generation"`
 	Parent        string            `json:"parent,omitempty"` // worker only
+}
+
+func ValidDiskGiB(n int) bool { return n == 2 || n == 4 || n == 8 }
+func (p *Project) DiskSizeGiB() int {
+	if p.DiskGiB == 0 {
+		return 2
+	}
+	return p.DiskGiB
 }

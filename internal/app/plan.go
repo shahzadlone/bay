@@ -48,7 +48,7 @@ func (a *App) projectPlan(cmd string, args []string) error {
 					kind = "exec"
 				}
 			}
-			r := Recipe{Version: 1, Repo: p.Repo, Commit: p.Revision, Image: p.Image, Profile: p.Profile, Network: p.Network, Entry: kind, Args: args, Cwd: p.Cwd, CPUs: p.CPUs, Memory: p.Memory}
+			r := Recipe{Version: 1, Repo: p.Repo, Commit: p.Revision, Image: p.Image, Profile: p.Profile, Network: p.Network, Entry: kind, Args: args, Cwd: p.Cwd, CPUs: p.CPUs, Memory: p.Memory, DiskGiB: p.DiskSizeGiB()}
 			if r.Repo == "" {
 				fmt.Fprintln(a.Err, "local-only source: to reconstruct this commit, supply its original Git bundle with --repo; recipe is not a backup")
 			}
@@ -84,6 +84,6 @@ func (a *App) projectPlan(cmd string, args []string) error {
 				}
 			}
 		}
-		return enc.Encode(map[string]any{"version": 1, "id": p.ID, "decision": decision, "reason": reason, "runtime": native, "phase": p.Phase, "guest_cwd": p.Cwd, "entry_kind": p.EntryKind, "entry_argv": p.Entry, "image": p.Image, "profile_selection": p.Profile, "applied_profile": p.Applied, "resolved_profile": target, "network": p.Network, "owner": p.Owner, "generation": p.Generation})
+		return enc.Encode(map[string]any{"version": 1, "id": p.ID, "decision": decision, "reason": reason, "runtime": native, "phase": p.Phase, "guest_cwd": p.Cwd, "entry_kind": p.EntryKind, "entry_argv": p.Entry, "image": p.Image, "profile_selection": p.Profile, "applied_profile": p.Applied, "resolved_profile": target, "network": p.Network, "owner": p.Owner, "generation": p.Generation, "disk_gib": p.DiskSizeGiB()})
 	})
 }

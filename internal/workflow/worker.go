@@ -235,6 +235,7 @@ func create(s *core.Store, d *msb.Driver, parent, id string, ttl time.Duration, 
 	}
 	// Construct from an allowlist, not a copy of the parent manifest or disk.
 	p := &core.Project{Version: core.Schema, ID: id, VM: vm, Image: parentProject.Image, Network: "off", CPUs: parentProject.CPUs, Memory: parentProject.Memory, EntryKind: "shell", Entry: []string{"/bin/sh"}, Cwd: "/work/repo", Phase: "creating", Owner: s.Owner(), Generation: 1, Parent: parent}
+	p.DiskGiB = parentProject.DiskSizeGiB()
 	w := &handoff{ParentVM: parentProject.VM, ParentHead: h, Tree: tree, Files: files, Expires: time.Now().UTC().Add(ttl), Stage: "creating"}
 	if e = w.save(s, id); e != nil {
 		return e

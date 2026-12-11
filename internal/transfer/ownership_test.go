@@ -19,12 +19,20 @@ import (
 type faultDisk struct {
 	store   *core.Store
 	states  map[string]string
+	diskGiB map[string]int
 	onSnap  func() error
 	crash   bool
 	removes []string
 }
 
 var fixtureDisk = []byte("fixture-disk-binary\x00\xff")
+
+func fixtureDiskFor(gib int) []byte {
+	if gib == 2 {
+		return fixtureDisk
+	}
+	return append(bytes.Clone(fixtureDisk), byte(gib))
+}
 
 func (d *faultDisk) State(vm string) (string, error) {
 	if s := d.states[vm]; s != "" {
@@ -41,9 +49,9 @@ func (d *faultDisk) Snapshot(vm, path string) error {
 			return e
 		}
 	}
-	return os.WriteFile(path, fixtureDisk, 0600)
+	return os.WriteFile(path, fixtureDiskFor(d.diskGiB[vm]), 0600)
 }
-func (d *faultDisk) ValidateSnapshot(imageDigest, path string) error {
+func (d *faultDisk) ValidateSnapshot(imageDigest, path string, diskGiB int) error {
 	if !core.ValidDigest(imageDigest) {
 		return errors.New("wrong image")
 	}
@@ -51,8 +59,8 @@ func (d *faultDisk) ValidateSnapshot(imageDigest, path string) error {
 	if e != nil {
 		return e
 	}
-	if !bytes.Equal(b, fixtureDisk) {
-		return errors.New("wrong disk")
+	if (diskGiB != 2 && diskGiB != 4 && diskGiB != 8) || !bytes.Equal(b, fixtureDiskFor(diskGiB)) {
+		return errors.New("snapshot capacity mismatch")
 	}
 	return nil
 }
@@ -66,9 +74,10 @@ func (d *faultDisk) Restore(p *core.Project, path string, extra []string) error 
 	if d.states[p.VM] != "" {
 		return errors.New("would overwrite native disk")
 	}
-	if e := d.ValidateSnapshot(p.Image, path); e != nil {
+	if e := d.ValidateSnapshot(p.Image, path, p.DiskSizeGiB()); e != nil {
 		return e
 	}
+	d.diskGiB[p.VM] = p.DiskSizeGiB()
 	d.states[p.VM] = "running"
 	if d.crash {
 		return errors.New("interrupted during native restore")
@@ -97,7 +106,7 @@ func registry(t *testing.T) (*core.Store, *faultDisk) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	return s, &faultDisk{store: s, states: map[string]string{}}
+	return s, &faultDisk{store: s, states: map[string]string{}, diskGiB: map[string]int{}}
 }
 func seedProject(t *testing.T, s *core.Store, d *faultDisk, id string) *core.Project {
 	t.Helper()
@@ -110,6 +119,7 @@ func seedProject(t *testing.T, s *core.Store, d *faultDisk, id string) *core.Pro
 		t.Fatal(e)
 	}
 	d.states[p.VM] = "stopped"
+	d.diskGiB[p.VM] = 2
 	return p
 }
 
@@ -118,6 +128,11 @@ func TestInterruptedMoveNeverReopensSourceOrRetargets(t *testing.T) {
 	dst, dd := registry(t)
 	other, do := registry(t)
 	before := seedProject(t, src, ds, "alpha")
+	before.DiskGiB = 4
+	ds.diskGiB[before.VM] = 4
+	if err := src.Save(before); err != nil {
+		t.Fatal(err)
+	}
 	key := bytes.Repeat([]byte{71}, 32)
 	dir := t.TempDir()
 	lost := filepath.Join(dir, "existing")
@@ -169,6 +184,9 @@ func TestInterruptedMoveNeverReopensSourceOrRetargets(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	if result.DiskSizeGiB() != 4 || dd.diskGiB[result.VM] != 4 {
+		t.Fatalf("lost disk capacity on handoff: %+v", result)
+	}
 	if result.Phase != "stopped" || result.Owner != dst.Owner() || result.Generation != retired.Generation || result.VM != pending.VM || result.Network != "off" || result.Binding != "" || result.Cwd != before.Cwd || result.Conversation != before.Conversation || !slices.Equal(result.Entry, before.Entry) {
 		t.Fatalf("incorrect handoff registration: %+v", result)
 	}
@@ -182,7 +200,14 @@ func TestInterruptedMoveNeverReopensSourceOrRetargets(t *testing.T) {
 func TestBackupRequiresExplicitIndependentIdentity(t *testing.T) {
 	s, d := registry(t)
 	seedProject(t, s, d, "alpha")
-	seedProject(t, s, d, "beta")
+	for id, gib := range map[string]int{"beta": 4, "gamma": 8} {
+		p := seedProject(t, s, d, id)
+		p.DiskGiB = gib
+		d.diskGiB[p.VM] = gib
+		if err := s.Save(p); err != nil {
+			t.Fatal(err)
+		}
+	}
 	key := bytes.Repeat([]byte{2}, 32)
 	arc := filepath.Join(t.TempDir(), "lib")
 	if e := exportTo(s, d, key, "", arc, "", true); e != nil {
@@ -202,10 +227,13 @@ func TestBackupRequiresExplicitIndependentIdentity(t *testing.T) {
 	if e := importFrom(dst, dd, key, arc, "", "safe-", io.Discard); e != nil {
 		t.Fatal(e)
 	}
-	for _, id := range []string{"safe-alpha", "safe-beta"} {
+	for id, gib := range map[string]int{"safe-alpha": 2, "safe-beta": 4, "safe-gamma": 8} {
 		p, e := dst.Load(id)
 		if e != nil || p.Generation != 1 || p.Owner != dst.Owner() || p.Network != "off" || p.Binding != "" || p.Phase != "stopped" {
 			t.Fatalf("incorrect fork: %+v %v", p, e)
+		}
+		if p.DiskSizeGiB() != gib || dd.diskGiB[p.VM] != gib {
+			t.Fatalf("incorrect library member capacity for %s: registry=%d, native=%d; want %d", id, p.DiskSizeGiB(), dd.diskGiB[p.VM], gib)
 		}
 	}
 }

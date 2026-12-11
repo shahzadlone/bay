@@ -135,6 +135,7 @@ type portable struct {
 	Snapshot      string       `json:"disk_snapshot"`
 	Memory        int          `json:"memory_mib"`
 	CPUs          int          `json:"cpus"`
+	DiskGiB       int          `json:"disk_gib,omitempty"`
 	Cwd           string       `json:"guest_cwd"`
 	Repo          string       `json:"public_remote,omitempty"`
 	Revision      string       `json:"enrolled_revision,omitempty"`
@@ -191,6 +192,9 @@ func (p portable) valid() bool {
 	if p.Memory < 128 || p.Memory > 16384 || p.CPUs < 1 || p.CPUs > 16 || !safeRemote(p.Repo) || p.Revision != "" && !validHex(p.Revision, 40) && !validHex(p.Revision, 64) {
 		return false
 	}
+	if p.DiskGiB != 0 && !core.ValidDiskGiB(p.DiskGiB) {
+		return false
+	}
 	if !guestCwd(p.Cwd) || !text(p.Conversation, 256) || strings.ContainsAny(p.Conversation, "/\\") || p.Conversation == "." || p.Conversation == ".." {
 		return false
 	}
@@ -218,7 +222,7 @@ func (p portable) valid() bool {
 	return true
 }
 func (p portable) project(id, vm, owner string, gen uint64) *core.Project {
-	return &core.Project{Version: 1, ID: id, VM: vm, Phase: "importing", Owner: owner, Generation: gen, Image: p.Image, Profile: p.Applied, Applied: p.Applied, Repo: p.Repo, Revision: p.Revision, Cwd: p.Cwd, EntryKind: p.EntryKind, Entry: p.Entry, Network: "off", CPUs: p.CPUs, Memory: p.Memory, Conversation: p.Conversation, Conversations: p.Conversations, EntryCwds: p.EntryCwds}
+	return &core.Project{Version: 1, ID: id, VM: vm, Phase: "importing", Owner: owner, Generation: gen, Image: p.Image, Profile: p.Applied, Applied: p.Applied, Repo: p.Repo, Revision: p.Revision, Cwd: p.Cwd, EntryKind: p.EntryKind, Entry: p.Entry, Network: "off", CPUs: p.CPUs, Memory: p.Memory, DiskGiB: p.DiskGiB, Conversation: p.Conversation, Conversations: p.Conversations, EntryCwds: p.EntryCwds}
 }
 func objKey(k byte, d string) string { return string([]byte{k}) + d }
 func (m *manifest) validate(actual []object) error {

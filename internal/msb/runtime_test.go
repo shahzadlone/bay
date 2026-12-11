@@ -63,7 +63,7 @@ func TestOfflineColdRoundtrip(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	p := core.Project{ID: "pilot", VM: vm, Image: digest, Memory: 384, CPUs: 1, Network: "off"}
+	p := core.Project{ID: "pilot", VM: vm, Image: digest, Memory: 384, CPUs: 1, DiskGiB: 4, Network: "off"}
 	off := []string{"--no-net"}
 	state := func(d *Driver, want string) {
 		t.Helper()
@@ -127,11 +127,17 @@ func TestOfflineColdRoundtrip(t *testing.T) {
 	if e = src.Snapshot(vm, snap); e != nil {
 		t.Fatal(e)
 	}
-	if e = src.ValidateSnapshot(digest, snap); e != nil {
+	if e = src.ValidateSnapshot(digest, snap, p.DiskSizeGiB()); e != nil {
 		t.Fatal(e)
 	}
 	dst := registry()
 	cleanup(dst)
+	legacy := p
+	legacy.DiskGiB = 0
+	if e = dst.Restore(&legacy, snap, off); e == nil {
+		t.Fatal("restored 4 GiB archive as a legacy 2 GiB guest")
+	}
+	state(dst, "missing")
 	if e = dst.Restore(&p, snap, off); e != nil {
 		t.Fatal(e)
 	}
@@ -150,7 +156,7 @@ func TestOfflineColdRoundtrip(t *testing.T) {
 	if e = dst.Snapshot(vm, second); e != nil {
 		t.Fatal(e)
 	}
-	if e = dst.ValidateSnapshot(digest, second); e != nil {
+	if e = dst.ValidateSnapshot(digest, second, p.DiskSizeGiB()); e != nil {
 		t.Fatalf("derived disk verification: %v", e)
 	}
 	if e = dst.Remove(vm); e != nil {

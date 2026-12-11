@@ -310,7 +310,7 @@ func importFrom(s *core.Store, d backend, key []byte, archive, fork, prefix stri
 	for i := range plans {
 		p := &plans[i]
 		if !p.done && !p.claim.Ready {
-			if e = d.ValidateSnapshot(p.source.Image, a.files[objKey(snapshot, p.source.Snapshot)]); e != nil {
+			if e = d.ValidateSnapshot(p.source.Image, a.files[objKey(snapshot, p.source.Snapshot)], p.project.DiskSizeGiB()); e != nil {
 				return fmt.Errorf("checking native snapshot resources: %w", e)
 			}
 		}

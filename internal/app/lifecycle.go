@@ -312,6 +312,7 @@ func (a *App) enroll(args []string) error {
 	fs.IntVar(&p.CPUs, "cpus", 1, "vCPUs")
 	fs.StringVar(&preset, "entry", "shell", "shell, omp, pi, claude, codex, exec, none")
 	fs.StringVar(&p.Cwd, "cwd", "/work/repo", "initial guest working directory")
+	fs.IntVar(&p.DiskGiB, "disk-gib", 2, "immutable private root disk size: 2, 4 or 8 GiB")
 	fs.StringVar(&recipe, "recipe", "", "operator-selected JSON recipe")
 	if e := fs.Parse(opts); e != nil {
 		return e
@@ -323,6 +324,9 @@ func (a *App) enroll(args []string) error {
 		if e := applyRecipe(fs, recipe, &p, &source, &preset, &argv, &expected); e != nil {
 			return e
 		}
+	}
+	if !core.ValidDiskGiB(p.DiskGiB) {
+		return errors.New("disk-gib must be 2, 4 or 8")
 	}
 	p.ID = fs.Arg(0)
 	if !core.ValidID(p.ID) || !validCwd(p.Cwd) {

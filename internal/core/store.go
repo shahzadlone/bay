@@ -222,7 +222,7 @@ func Validate(p *Project) error {
 	if p.Network != "off" && p.Network != "open" && p.Network != "balanced" {
 		return errors.New("unknown network mode")
 	}
-	if p.Memory < 128 || p.Memory > 16384 || p.CPUs < 1 || p.CPUs > 16 {
+	if p.Memory < 128 || p.Memory > 16384 || p.CPUs < 1 || p.CPUs > 16 || !ValidDiskGiB(p.DiskSizeGiB()) {
 		return errors.New("invalid VM resource limits")
 	}
 	switch p.Phase {

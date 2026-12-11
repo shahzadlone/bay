@@ -23,6 +23,7 @@ type Recipe struct {
 	Cwd     string   `json:"cwd"`
 	CPUs    int      `json:"cpus"`
 	Memory  int      `json:"memory_mib"`
+	DiskGiB int      `json:"disk_gib,omitempty"`
 }
 
 func applyRecipe(fs *flag.FlagSet, file string, p *core.Project, source, preset *string, args *[]string, commit *string) error {
@@ -69,6 +70,9 @@ func applyRecipe(fs *flag.FlagSet, file string, p *core.Project, source, preset 
 	}
 	if !explicit["cpus"] && r.CPUs != 0 {
 		p.CPUs = r.CPUs
+	}
+	if !explicit["disk-gib"] && r.DiskGiB != 0 {
+		p.DiskGiB = r.DiskGiB
 	}
 	if *args == nil && !explicit["entry"] {
 		*args = r.Args

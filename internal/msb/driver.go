@@ -91,6 +91,10 @@ func (d *Driver) launch(p *core.Project, extra []string, snapshot string) error 
 	if p == nil || !core.ValidDigest(p.Image) {
 		return errors.New("invalid project image digest")
 	}
+	diskGiB := p.DiskSizeGiB()
+	if !core.ValidDiskGiB(diskGiB) {
+		return fmt.Errorf("unsupported root disk capacity: %d GiB", diskGiB)
+	}
 	if e := validVM(p.VM); e != nil {
 		return e
 	}
@@ -117,18 +121,22 @@ func (d *Driver) launch(p *core.Project, extra []string, snapshot string) error 
 		if e != nil {
 			return e
 		}
-		if e = admit(i.base, p.Memory, p.CPUs); e != nil {
+		if e = admit(i.base, p.Memory, p.CPUs, diskGiB); e != nil {
 			return e
 		}
 		a := []string{"--local", "create", "--quiet", "--name", p.VM, "--cpus", strconv.Itoa(p.CPUs), "--memory", strconv.Itoa(p.Memory) + "M", "--pull", "never"}
+		// Native inspect omits size_mib on restored disks. Preserve the
+		// verified capacity for subsequent cold-start admission, without
+		// supplying a grow-filesystem option to restore.
+		a = append(a, "--label", "bay.disk-gib="+strconv.Itoa(diskGiB))
 		a = append(a, extra...)
 		if snapshot != "" {
-			if e = validateArchive(snapshot, imageRef(p.Image), id); e != nil {
+			if e = validateArchive(snapshot, imageRef(p.Image), id, diskGiB, i.base); e != nil {
 				return fmt.Errorf("refusing snapshot: %w", e)
 			}
 			a = append(a, "--from-snapshot", snapshot)
 		} else {
-			a = append(a, "--root-disk", "2G", imageRef(p.Image))
+			a = append(a, "--root-disk", strconv.Itoa(diskGiB)+"G", imageRef(p.Image))
 		}
 		if _, e = i.run(a...); e != nil {
 			return fmt.Errorf("creating %s; check actual runtime state before retry: %w", p.VM, e)
@@ -156,6 +164,15 @@ func (d *Driver) Start(vm string) error {
 		var v struct {
 			Status string
 			Config struct {
+				Labels map[string]string
+				Image  struct {
+					Oci struct {
+						Root struct {
+							Kind    string
+							SizeMiB *int `json:"size_mib"`
+						} `json:"root_disk"`
+					}
+				}
 				Resources struct {
 					CPUs   int
 					Memory int `json:"memory_mib"`
@@ -169,7 +186,12 @@ func (d *Driver) Start(vm string) error {
 			return fmt.Errorf("cannot start %s in state %s", vm, v.Status)
 		}
 		r := v.Config.Resources
-		if e = admit(i.base, r.Memory, r.CPUs); e != nil {
+		root := v.Config.Image.Oci.Root
+		diskGiB, e := inspectedCapacity(root.Kind, root.SizeMiB, v.Config.Labels)
+		if e != nil {
+			return e
+		}
+		if e = admit(i.base, r.Memory, r.CPUs, diskGiB); e != nil {
 			return e
 		}
 		if _, e = i.run("--local", "start", "--quiet", vm); e != nil {
@@ -178,6 +200,24 @@ func (d *Driver) Start(vm string) error {
 		_, e = i.run("--local", "ping", vm)
 		return e
 	})
+}
+func inspectedCapacity(kind string, sizeMiB *int, labels map[string]string) (int, error) {
+	if kind != "managed" {
+		return 0, errors.New("expected a managed OCI root disk")
+	}
+	// Before configurable capacity, Bay only created and restored 2 GiB disks.
+	n := 2
+	if label, ok := labels["bay.disk-gib"]; ok {
+		v, e := strconv.Atoi(label)
+		if e != nil || !core.ValidDiskGiB(v) {
+			return 0, fmt.Errorf("invalid enrolled disk capacity %q", label)
+		}
+		n = v
+	}
+	if sizeMiB != nil && *sizeMiB != n*1024 {
+		return 0, fmt.Errorf("native root disk is %d MiB, expected %d GiB", *sizeMiB, n)
+	}
+	return n, nil
 }
 func (i installation) stop(vm string) error {
 	_, e := i.run("--local", "stop", "--quiet", "--timeout", "30", vm)

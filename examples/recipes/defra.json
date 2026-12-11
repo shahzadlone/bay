@@ -6,5 +6,6 @@
   "cwd": "/work/repo",
   "network": "off",
   "memory_mib": 1024,
+  "disk_gib": 4,
   "cpus": 1
 }

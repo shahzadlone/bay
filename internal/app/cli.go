@@ -21,6 +21,7 @@ const Help = `Bay — private durable project VMs (Linux, microsandbox 0.8.4)
   bay image add [--sha256 HEX] TAR     retain an offline base and print its digest
   bay enroll [--image HEX] [--repo HTTPS_URL|ABS_BUNDLE] [--recipe FILE]
              [--bind DIR] [--entry omp|pi|codex|claude|shell|exec|none]
+             [--memory MIB] [--cpus N] [--disk-gib 2|4|8]
              [--profile @CHANNEL|HEX] [--network off|balanced|open] ID [-- argv...]
   bay open [--id ID]                   reattach if live; resume explicitly after cold start
   bay start ID | stop ID               boot/stop without automatic terminal replay
@@ -28,7 +29,7 @@ const Help = `Bay — private durable project VMs (Linux, microsandbox 0.8.4)
   bay exec [--tty] [--no-refresh] ID -- program arg...
   bay status [--json] [ID] | list [--json] | doctor [ID]
   bay plan [--json] [ID] | recipe ID   preview next open or export clean rebuild settings
-  bay entry [--preset NAME] [--cwd DIR] ID [-- argv...]
+  bay entry [--preset NAME] [--cwd DIR] [--resume-id UUID] ID [-- argv...]
   bay bind ID ABS_FOLDER               bind this host shortcut without mounting it
   bay profile diff|publish|...         review and publish portable config
   bay profile-set ID @CHANNEL|HEX      pin/follow; use a previous digest to roll back

@@ -9,10 +9,11 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"bay.local/bay/internal/core"
 )
 
 const mib = 1 << 20
-const rootBytes = 2 << 30
 
 func diskSpace(dir string, need uint64) error {
 	var s syscall.Statfs_t
@@ -68,7 +69,10 @@ func cgroupFree() (uint64, error) {
 	}
 	return free, nil
 }
-func admit(dir string, mem, cpus int) error {
+func admit(dir string, mem, cpus, diskGiB int) error {
+	if !core.ValidDiskGiB(diskGiB) {
+		return fmt.Errorf("unsupported root disk capacity: %d GiB", diskGiB)
+	}
 	if cpus < 1 || cpus > min(16, runtime.NumCPU()) || mem < 128 || mem > 16384 {
 		return fmt.Errorf("invalid VM allocation: %d MiB, %d CPUs", mem, cpus)
 	}
@@ -77,7 +81,7 @@ func admit(dir string, mem, cpus int) error {
 		return fmt.Errorf("KVM unavailable: %w", e)
 	}
 	f.Close()
-	if e = diskSpace(dir, rootBytes+256*mib); e != nil {
+	if e = diskSpace(dir, uint64(diskGiB)<<30+256*mib); e != nil {
 		return e
 	}
 	data, e := os.ReadFile("/proc/meminfo")
