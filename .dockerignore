@@ -1,0 +1,22 @@
+# Only these public build inputs may enter the image builder's context.
+**
+!go.mod
+!cmd/
+!cmd/bay-guest/
+!cmd/bay-guest/*.go
+!internal/
+!internal/core/
+!internal/core/*.go
+!internal/guest/
+!internal/guest/*.go
+!internal/profile/
+!internal/profile/*.go
+!internal/policy/
+!internal/policy/*.go
+internal/**/*_test.go
+!images/
+!images/Containerfile
+!images/apks.sha256
+!images/git-apks.sha256
+!images/cxx-apks.sha256
+!images/pi-session.mjs

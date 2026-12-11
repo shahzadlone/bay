@@ -1,0 +1,15 @@
+# Build from bay/images/ after loading the trusted guest archive into the local builder.
+# Select exactly one reviewed adapter: --build-arg TOOL=pi|codex|claude.
+ARG BASE=bay-guest:local
+FROM node@sha256:764de6fabd9bf305c2c6f5ca83505d4446eeaa9daa3bd17930811faf32469a5e AS install
+ARG TOOL
+WORKDIR /opt/bay-harness
+COPY optional/${TOOL}/package*.json ./
+RUN case "$TOOL" in pi|codex|claude) ;; *) exit 2 ;; esac && npm ci --no-audit --no-fund && test -x "node_modules/.bin/$TOOL"
+FROM ${BASE}
+ARG TOOL
+COPY --from=install /usr/local/bin/node /usr/local/bin/node
+COPY --from=install /usr/lib/libstdc++.so.6* /usr/lib/
+COPY --from=install /usr/lib/libgcc_s.so.1 /usr/lib/
+COPY --from=install /opt/bay-harness /opt/bay-harness
+RUN ln -s "/opt/bay-harness/node_modules/.bin/$TOOL" "/usr/local/bin/$TOOL" && "$TOOL" --version

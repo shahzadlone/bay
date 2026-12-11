@@ -1,0 +1,6 @@
+**
+!Containerfile.optional
+!optional/
+!optional/*/
+!optional/*/package.json
+!optional/*/package-lock.json

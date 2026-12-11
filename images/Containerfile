@@ -1,0 +1,26 @@
+# syntax=docker/dockerfile:1.7
+# Context: bay/. No mounts, home files, or experiment artifacts.
+FROM golang@sha256:6fa4e6dc2fc42920e53eb6b6a7e928155dc68282060f0901ec3cdd134c3a0eb5 AS compiler
+WORKDIR /src
+COPY go.mod ./
+COPY cmd/bay-guest cmd/bay-guest
+COPY internal/guest internal/guest
+COPY internal/profile internal/profile
+COPY internal/core internal/core
+COPY internal/policy internal/policy
+RUN --network=none CGO_ENABLED=0 GOPROXY=off GOTOOLCHAIN=local go build -trimpath -buildvcs=false -ldflags=-buildid= -o /bay-guest ./cmd/bay-guest
+FROM alpine@sha256:644c1ad8fc45cc581ab1b5ea7ec1bebc9b037fd4801ad697ca124deb3f9c9332 AS packages
+COPY images/apks.sha256 images/git-apks.sha256 images/cxx-apks.sha256 /locks/
+RUN set -eu; mkdir /pkgs; cd /pkgs; for lock in /locks/*.sha256; do while read -r sha file; do wget -q -O "$file" "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/$file"; done <"$lock"; sha256sum -c "$lock"; done
+FROM alpine@sha256:644c1ad8fc45cc581ab1b5ea7ec1bebc9b037fd4801ad697ca124deb3f9c9332 AS shell
+RUN --network=none --mount=type=bind,from=packages,source=/pkgs,target=/pkgs apk add --no-network /pkgs/*.apk && addgroup -g 1000 dev && adduser -D -u 1000 -G dev -h /home/dev dev
+COPY --from=compiler /bay-guest /usr/local/bin/bay-guest
+COPY images/pi-session.mjs /usr/local/share/bay/pi-session.mjs
+COPY images/licenses /usr/local/share/licenses/bay
+ENV HOME=/home/dev TERM=xterm-256color
+CMD ["/bin/sh"]
+FROM shell AS omp
+ADD --checksum=sha256:f34c33cc455733bf4a8c04ebd32d892d99459ae3986f4773e3f4ee7208c25445 https://github.com/can1357/oh-my-pi/releases/download/v19.4.11/omp-linux-musl-x64 /usr/local/bin/omp
+ADD --checksum=sha256:16c45f9d667442781f03fa198914cc39abcaa48ec5ed8f644643e554ca2fbf63 https://github.com/can1357/oh-my-pi/releases/download/v19.4.11/LICENSE /usr/local/share/licenses/omp/LICENSE
+RUN --network=none chmod 755 /usr/local/bin/omp && chmod 644 /usr/local/share/licenses/omp/LICENSE && HOME=/tmp omp --version
+FROM shell AS default
