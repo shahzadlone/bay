@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="390" viewBox="0 0 1000 390" role="img" aria-labelledby="title desc">
+  <title id="title">Bay — private project microVMs</title>
+  <desc id="desc">A harbor cutaway shows two separate guest workspaces, each on its own disk.</desc>
+  <defs>
+    <pattern id="soundings" width="27" height="27" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#476276"/></pattern>
+    <clipPath id="water"><path d="M458 55H977V339H458Z"/></clipPath>
+    <g id="berth" stroke-linejoin="round" stroke-linecap="round">
+      <!-- Layered disk below the quay; the waterline is cut away. -->
+      <ellipse cy="94" rx="78" ry="23" fill="#0c1724"/>
+      <path d="M-68 54C-68 32 68 32 68 54V82C68 108-68 108-68 82Z" fill="#224754" stroke="#7fbdc1" stroke-width="2"/>
+      <path d="M-68 62C-68 88 68 88 68 62M-68 73C-68 99 68 99 68 73" fill="none" stroke="#67a2a8" stroke-width="1.8"/>
+      <ellipse cy="54" rx="68" ry="20" fill="#376775" stroke="#9cdbd6" stroke-width="2"/>
+      <g fill="#c9eae4"><circle cx="-49" cy="71" r="2.2"/><circle cx="-42" cy="73" r="2.2"/></g>
+      <!-- Isometric platform, pile legs and a gabled guest workshop. -->
+      <path d="M-51 22V49L-46 52V24M34 29V52L39 49V27" fill="#578c93" stroke="#a1c7c7" stroke-width="1.4"/>
+      <path d="m-90 3 73-38L89-2 15 38Z" fill="#517d83" stroke="#afe0d8" stroke-width="2"/>
+      <path d="M-90 3 15 38v9L-90 12Z" fill="#254755" stroke="#83b3b8" stroke-width="1.6"/>
+      <path d="M15 38 89-2V7L15 47Z" fill="#173947" stroke="#83b3b8" stroke-width="1.6"/>
+      <path d="m-60-5 0-39 21-25 32 1V12Z" fill="#678e92" stroke="#b8e2d9" stroke-width="1.8"/>
+      <path d="m-7 12 57-30v-40L-7-28Z" fill="#2f626c" stroke="#b8e2d9" stroke-width="1.8"/>
+      <path d="m-39-69 56-30 33 41-57 30Z" fill="#9fc7c0" stroke="#d5e6db" stroke-width="1.8"/>
+      <path d="m-60-44 21-25 56-30-20 27Z" fill="#52848a" stroke="#c1ded5" stroke-width="1.6"/>
+      <path d="m-39-69 32 41V12L-60-5v-39Z" fill="#4a7880" stroke="#b5d9d3" stroke-width="1.8"/>
+      <path d="m-50-8 0-24 14 5v24Z" fill="#183643" stroke="#a6cfca" stroke-width="1.4"/>
+      <path d="m3-24 9-5v10l-9 5Zm17-9 9-5v10l-9 5Zm17-9 8-4v10l-8 4Z" fill="#a3ecd6"/>
+      <path d="m-28-74 31 40m-18-46 31 39m-18-45 31 38" fill="none" stroke="#659496" stroke-width="1.4"/>
+      <path d="M-77 1v-9m0 3 12 4m-2-6v11M63-3v-8m8 4v-8" fill="none" stroke="#d3e7dc" stroke-width="2.5"/>
+    </g>
+  </defs>
+  <rect width="1000" height="390" fill="#101c2c"/>
+  <g font-family="DejaVu Sans Mono, monospace" font-size="16" letter-spacing="2" fill="#a7c5cb">
+    <path d="M31 22h16v16H31Z" fill="#7fe2d0"/><path d="M35 34v-7h3v4h5v3Z" fill="#101c2c"/>
+    <text x="60" y="36">SYSTEMS FIELD MANUAL</text><text x="967" y="36" text-anchor="end">PLATE 01 / BAY</text>
+  </g>
+  <path d="M31 54h938M31 340h938" fill="none" stroke="#4b626e"/>
+  <g clip-path="url(#water)">
+    <rect x="468" y="55" width="510" height="284" fill="url(#soundings)"/>
+    <g fill="none" stroke="#305360" stroke-width="1.5">
+      <path d="M447 180c71-116 125-110 177-86s63 11 99-2S847 48 983 73M448 198c83-113 127-119 173-95s70 11 114-4 138-48 263-10M453 211c90-112 136-126 175-102s67 12 113-3 144-40 255-4"/>
+      <path d="M453 339c82-71 125-29 192-53s67-49 131-55 92 40 218 15M473 346c79-63 123-27 188-52s62-45 126-49 88 37 206 10M507 352c64-46 111-23 165-47s65-43 122-44 92 34 196 8"/>
+    </g>
+    <use href="#berth" transform="translate(813 155) scale(.78)"/>
+    <use href="#berth" transform="translate(622 231)"/>
+    <path d="M562 193h-57l-13-16h-28M690 300h39l15 15h30" fill="none" stroke="#81c2c0" stroke-width="1.5"/>
+    <g fill="#a4e8da"><circle cx="562" cy="193" r="3"/><circle cx="690" cy="300" r="3"/></g>
+    <g font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#c7e4de"><text x="466" y="169">VM</text><text x="783" y="321">PRIVATE DISK</text></g>
+  </g>
+  <text x="37" y="191" font-family="Georgia, DejaVu Serif, serif" font-size="135" fill="#f0f1e7">Bay</text>
+  <path d="M43 219h48" stroke="#7fe2d0" stroke-width="5"/>
+  <g font-family="DejaVu Sans, sans-serif" font-size="34" fill="#d4e4e5"><text x="39" y="270">A private microVM</text><text x="39" y="311">for each project.</text></g>
+  <g font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#a7c5cb"><text x="32" y="370" fill="#82e2d1">FIG. 01</text><text x="124" y="370">Harbor section / isolated project disks</text><path d="M902 360h64m-64-5v10m16-7v7m16-10v10m16-7v7m16-10v10" fill="none" stroke="#78b1b3" stroke-width="2"/></g>
+</svg>

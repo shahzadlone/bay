@@ -1,89 +1,74 @@
 # Bay
 
-Run a coding agent inside a **persistent, project-private microVM**, from a normal terminal or an existing Herdr pane. `bay` in a bound folder enters its guest checkout. `session-map` picks the same project without needing a host checkout. Neither command mounts the current directory or your home. The guest can delete its own code and sessions: keep an **independent encrypted backup**.
+![Bay: two harbor workspaces, each standing on a separate private disk.](docs/media/project-berths.svg)
 
-## First project on this laptop
+Run a coding agent in a **project-private Linux microVM** without leaving your terminal. The checkout, uncommitted edits and agent history live on the guest disk. Stop the VM to free memory; open it again to return to the project. Neither your host checkout nor your home directory is mounted.
 
-Linux x86-64; accessible `/dev/kvm`, `/usr/bin/git`, `/usr/bin/zstd` and private disk space. No hosted sandbox subscription. Go 1.24+ to build. The prepared compiler, runtime and guest images are ignored build artifacts. On a **fresh source checkout**, build a Docker-save archive first using the [standalone image recipe](docs/reference/guest.md#standalone-build-no-lab-checkout), then use its path in `bay image add`. Start with a disposable project and synthetic configuration. From this `bay/` folder:
+[First project](#open-your-first-project) · [Operator guide](docs/getting-started.md) · [Trust boundaries](docs/operator-boundaries.md)
+
+## What survives a stop?
+
+![Bay creates tide-mark inside a guest, stops and starts the VM, then finds the untracked file.](docs/media/cold-restart.gif)
+
+The file survives; the process does not. This is a typeset recording of real `bay` commands and their output against a disposable, network-off VM, not a model session. `??` is Git reporting an **untracked** file: no commit, push or host mount was needed.
+
+<details>
+<summary>Read the command transcript</summary>
+
+```console
+$ bay exec buoy -- pwd
+/work/repo
+$ bay exec buoy -- touch tide-mark
+$ bay stop buoy
+$ bay start buoy
+$ bay exec buoy -- git status --short
+?? tide-mark
+```
+
+</details>
+
+## Open your first project
+
+On **Linux x86-64**, you need access to `/dev/kvm`, Go 1.24+, Make, `/usr/bin/git`, `/usr/bin/zstd` and [space for the guest disk](docs/reference/runtime.md). Run these commands from the repository root as an ordinary user.
+
+**1. Prepare the guest image.** A clone does **not** include a bootable image. With a Linux/amd64 BuildKit builder, create the Docker-save archive below. The `omp` target includes OMP; a plain shell image does not. See the [image recipe and pinned inputs](docs/reference/guest.md#standalone-build-no-lab-checkout) before trusting a build.
+
+```sh
+mkdir -p .build
+docker buildx build --platform linux/amd64 --target omp -f images/Containerfile \
+  -t bay-guest:local --output type=docker,dest=.build/bay-clean.tar .
+```
+
+**2. Prepare the host.** Build the CLI, fetch the checksum-pinned microsandbox runtime and firmware, then register the image by digest. Docker is used for the image build, not to run the guest.
 
 ```sh
 make build
-# Fetch checksum-pinned msb v0.8.4 + firmware into .build/runtime, no system install.
-# This workspace also supports offline installation: sh scripts/runtime.sh ../experiments/.lab/microtools/msb
 sh scripts/runtime.sh
 export BAY_MSB="$PWD/.build/runtime/msb"
 export PATH="$PWD/bin:$PATH"
-export BAY_HOME="${XDG_STATE_HOME:-$HOME/.local/state}/bay"
 bay init
-IMAGE=$(bay image add .build/guest-image.tar)   # verify out-of-band digest with --sha256 when importing elsewhere
-mkdir -p "$HOME/bay-shortcuts/defra"          # empty shortcut, not a data volume
-bay enroll --image "$IMAGE" --recipe examples/recipes/defra.json --bind "$HOME/bay-shortcuts/defra" defra
-cd "$HOME/bay-shortcuts/defra"
-bay                                            # same pane; native omp inside /work/repo
+image=$(bay image add .build/bay-clean.tar)
 ```
 
-The example enroll explicitly fetches a public HTTPS repository **on the host**. Runtime guest egress defaults to `off`. No inference, Git fetch, or proxy from an offline guest. For an air-gapped enrollment: `git -C /trusted/checkout bundle create /private/seed.bundle HEAD --branches`, transfer that bundle independently, then `bay enroll --image "$IMAGE" --repo /private/seed.bundle --entry shell work`. A bundle contains history of the selected refs; inspect what you entrust to the guest. Nothing scans host repos, imports a live host conversation, copies your real dotfiles, or discovers provider credentials automatically.
-
-Enrollment sets CPU, RAM and private root-disk capacity; `--disk-gib 2|4|8` is immutable for that disk. The Defra example requests 4 GiB. Plan for dependencies, build caches and independent backup space; this is not a host-volume mount or an in-place disk resizer.
-
-`bay open --id defra` does not need a folder. Detach using guest tmux (`Ctrl-b`, then `d`); detaching is not stopping. `bay stop defra` quiesces the guest and keeps the disk. `bay start defra` cold-boots without launching the configured agent. `bay exec defra -- git status --short` runs as the guest developer. `bay owner`, `bay status defra` and `bay doctor` show writer identity, live guest evidence and discrepancies. Never `rm` backing disks as a lifecycle operation.
-
-## Choose what starts
+**3. Open an empty project.** No source URL, host folder or credentials are needed. This opens OMP in `/work/repo` in the current pane. Building the image and fetching the runtime used the host network; this guest has no egress and cannot call a hosted model.
 
 ```sh
-bay stop defra
-bay entry --preset exec --cwd /work/repo defra -- echo 'hello world'
-bay entry --preset none defra                  # open a manual shell, no harness
-bay entry --preset omp defra -- --auto-approve # native exact-ID continuation, no --continue heuristic
-# On an image with Pi installed, choose Pi's own remembered session:
-bay entry --preset pi defra -- --approve
+bay enroll --image "$image" --network off --entry omp buoy -- --offline
+bay open --id buoy
 ```
 
-**OMP and Pi have native exact-session adapters.** Bay remembers their conversation IDs and directories independently. `bay entry --preset pi --resume-id UUID defra` selects an existing native conversation; missing history is an error, not a fresh session. `claude` and `codex` are configurable argv entries with guest-private state; exact continuation for those tools is not claimed. Tools are installed in the chosen image, **not shared with the host**. See the [guest/image reference](docs/reference/guest.md).
+Detach with `Ctrl-b`, then `d`. Back at the host prompt, `bay stop buoy` stops the VM; `bay open --id buoy` returns to it. For a real checkout, [enroll from an HTTPS repository or a reviewed Git bundle](docs/getting-started.md#first-project-on-this-laptop). A bound host folder is just a shortcut: type `bay` there to open the same guest.
 
-## Personalization and constrained network
+## Know what you are carrying
 
-Four separate things travel differently: **image** = tools and versions; **profile** = reviewed non-secret files; **disk** = private repo, edits, sessions and attachments; **grants** = host authority that never follows a restore. Maintain an allowlisted profile source outside the vault (selected `.vimrc`, skill markdown or tool config). Publish reviewed bytes and pin a digest or follow an operator-approved channel. A live attachment never reloads config behind a running agent. `bay profile-set defra @stable` queues a change; `bay profile-refresh defra` applies on a cold boot. Conflicts preserve edited files. `bay exec --no-refresh defra -- ...` is a repair escape from profile application, **not** from VM isolation. [Profile reference and commands](docs/reference/profiles.md).
+- **Agent history:** OMP and Pi resume an exact native session ID when its saved history exists. Codex and Claude can be launched as configured commands in a suitably equipped image; Bay does **not** promise exact conversation resume for them. [Guest tools and sessions](docs/reference/guest.md#native-sessions)
+- **Configuration and permissions:** The image supplies tools; an optional [profile](docs/reference/profiles.md) supplies reviewed non-secret files. Network is off by default. `balanced` admits explicitly granted broker routes; `open` permits public traffic. Grants do not travel with a restored disk. [Network policy](docs/reference/network.md)
+- **Recovery:** A Git checkpoint is not a copy of a guest disk, and a guest agent can delete its own work. Keep an independent encrypted backup with a separately stored recovery key. [Export, fork or move a stopped project](docs/reference/transfer.md)
 
-For more than one laptop, an optional **signed channel** pins a public signing key and accepts only increasing, verified release sequences. Signed release files can move offline. The signing key does not belong in a guest or a project backup.
+**Trust boundary:** Bay isolates a guest from host files, not from the operator who controls its VM. Root or an unrestricted process running as your host user can still access the registry and keys. Trust the host, runtime and chosen image; use a [separate OS identity](docs/operator-boundaries.md) for a mixed-trust desktop.
 
-Set networking explicitly during enrollment, or `bay stop defra; bay set-network defra balanced`. A cold switch replaces the guest's network wiring while retaining the disk content; it never changes the host firewall. `off` refuses guest egress. `balanced` enables only approved host-broker routes over vsock (model/Git grants scoped to guest, endpoint, operation and expiry). `open` permits public traffic and is **not** a confidentiality guarantee. An agent authorized to send code to a model or Git remote can disclose that code. [Network and broker reference](docs/reference/network.md).
+## Go further
 
-## Open from a tree instead of a checkout
-
-The picker lives in the separate [Session Map repository](https://github.com/shahzadlone/session-map). Install its `session-map` executable separately on `PATH`. Bay does not require the picker; they communicate through the `bay` CLI and do not share a Go module.
-
-```sh
-session-map init
-work=$(session-map add group Work)
-session-map add --parent "$work" bay 'Defra DB' defra
-session-map
-```
-
-Use arrows, `/` to search, Enter to open. The picker takes over its **current** pane, not your other Herdr sessions. Its portable map has no host launch commands. A machine-local, explicitly authorized **LOCAL UNCONFINED** target is an escape from isolation by design.
-
-For a fresh machine, attach a public repository URL and SHA-256 of its recipe to the portable leaf; approve a matching recipe file locally. `session-map enroll --fresh ENTRY` is a deliberate fresh clone, not a fallback after a disk goes missing. `bay recipe ID` exports rebuild settings without host folder paths, credentials or conversation IDs. `bay plan ID` previews the next open without starting anything.
-
-## Move, back up, or throw away a child
-
-```sh
-# Make the key ONCE, in a separate private directory; keep an independent recovery copy.
-install -d -m 700 "$HOME/bay-recovery"
-bay keygen "$HOME/bay-recovery/key"
-bay stop defra
-bay export --key "$HOME/bay-recovery/key" --out /backup/defra.bay defra
-# On compatible hardware with the same verified runtime: a backup imports only as an explicit fork.
-bay import --key /private/key --fork defra-recovered /backup/defra.bay
-```
-
-For a **move** instead, get `bay owner` from a separately initialized destination, use `bay move --to DEST_OWNER --key KEY --out FILE defra`, then `bay import --key KEY FILE` there. The source is retired; the destination starts *stopped and network-off*. Keep the recovery key off both the guest and its backup media. Do not copy `BAY_HOME/owner` and live runtime directories as a migration mechanism. A Git push is not a backup of notes, ignored files or attachments. See [portable transfer](docs/reference/transfer.md) and [checkpoint/worker commands](docs/reference/workflows.md).
-
-Opt-in autosave uses `bay checkpoint --id defra --if-changed` from a trusted operator timer. It doesn't wake stopped guests. Remote publication requires an explicitly authorized private WIP destination; `off` cannot push. `bay checkpoint --id defra --status` distinguishes a local backup, an unconfirmed attempt and a confirmed remote ref. See the [workflow reference](docs/reference/workflows.md) before enabling unattended pushes.
-
-## Trust boundary and limits
-
-- Bay protects the **host from a guest**, not the host from another process already running unrestricted as the host user. Remaining host-side `omp --auto-approve` processes, a host shell binding, or root can still read your vault, Bay registry and keys. Move/retire those sessions or use a genuinely separate OS identity; `0700` is not a same-UID boundary.
-- For mixed-trust desktops see the [separate-account and backup operating guide](docs/operator-boundaries.md). No installer creates users, installs a system service, grants KVM access, retires existing sessions, or configures a Git remote for you.
-- Trust the controller, host/kernel/KVM, pinned microsandbox release, software image and your profile source. Exact hashes identify bytes, not their safety. No shared host checkout, Docker socket, general SSH agent, browser session, or vault mount. No claim of a hardware-independent or externally audited hostile multi-tenant boundary.
-- A guest cannot protect its own state from its own agent. Keep off-machine backups, explicit Git review/push, and recovery drills. An offline move serializes cooperating registries, not hostile/cloned/rolled-back host identities. Active network/model permissions are never guaranteed safe because the tool has a brand name.
-- Verification and hardware-dependent capacity: [acceptance report](docs/acceptance.md). Design rationale and independent planning notes: [PLAN.md](PLAN.md). Runtime and release pins: [backend reference](docs/reference/runtime.md).
+- [Operator guide](docs/getting-started.md) — bind a folder, select an entry program, back up a project or open one through the optional Session Map picker.
+- [Checkpoints and workers](docs/reference/workflows.md) — capture a working tree or hand selected changes to a disposable guest.
+- [Acceptance report](docs/acceptance.md) — what was exercised and on which hardware.
