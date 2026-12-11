@@ -67,6 +67,7 @@ EOF
   for pass in warm cold;do
     g ensure
     x sh -ec 'for i in $(seq 1 120);do if tmux -S "$1" capture-pane -p -S -200 -t bay|grep -Fq "fixture $2";then exit 0;fi;sleep .05;done;tmux -S "$1" capture-pane -p -S -200 -t bay;exit 1' sh "$sock" "$chosen"
+    test "$(x cat /home/dev/.bay/pi-active)" = "$chosen"
     g inspect|jq -e --arg id "$chosen" '.live and .conversation==$id and .cwd=="/work/repo/sub"'
     g quiesce;test "$pass" = cold || { ms --local stop test;ms --local start test; }
   done

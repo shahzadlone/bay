@@ -174,13 +174,23 @@ func TestStreamFences(t *testing.T) {
 			if fence == "expire" {
 				ttl = "1s"
 			}
-			give(t, root, "", "grant-model", "--model", "test-model", "--url", up.URL+"/v1/chat/completions", "--ttl", ttl, p.ID, "llm")
+			// Start the TTL in this process: instrumented child teardown alone
+			// can consume a one-second grant before the first request is sent.
+			if err := Run(root, []string{"grant-model", "--model", "test-model", "--url", up.URL + "/v1/chat/completions", "--ttl", ttl, p.ID, "llm"}, io.Discard); err != nil {
+				t.Fatal(err)
+			}
 			c := client(root, p)
 			res := request(t, c, "POST", "/llm/v1/chat/completions", "application/json", prompt)
 			defer res.Body.Close()
+			if res.StatusCode != http.StatusOK {
+				t.Fatalf("upstream stream not admitted: status %d", res.StatusCode)
+			}
 			buf := make([]byte, 10)
 			if _, e := io.ReadFull(res.Body, buf); e != nil {
 				t.Fatal(e)
+			}
+			if string(buf) != "streaming\n" {
+				t.Fatalf("not the live upstream stream: %q", buf)
 			}
 			switch fence {
 			case "revoke":
