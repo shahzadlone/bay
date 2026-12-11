@@ -1,0 +1,6 @@
+set nocompatible
+set number
+nnoremap <leader>bn :set number!<CR>
+if filereadable(expand('~/.vimrc.local'))
+  source ~/.vimrc.local
+endif

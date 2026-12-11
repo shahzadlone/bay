@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "files": [
+    { "from": "vim/vimrc", "to": ".vimrc", "mode": "managed" },
+    { "from": "rust-review/SKILL.md", "to": ".agent/skills/rust-review/SKILL.md", "mode": "managed" },
+    { "from": "omp/config.yml", "to": ".omp/agent/config.yml", "mode": "seed" }
+  ]
+}
