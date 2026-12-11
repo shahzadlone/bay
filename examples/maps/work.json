@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "entries": [
+    {"id":"baee3bb15de67d64a95f23b982da1214","name":"Work","kind":"group"},
+    {"id":"d9dcb18433ee8ef1118c764eee2648be","parent":"baee3bb15de67d64a95f23b982da1214","name":"Services","kind":"group"},
+    {"id":"347d3b45a31ce758ddcc6f60da9222c3","parent":"d9dcb18433ee8ef1118c764eee2648be","name":"API","kind":"bay","bay_id":"api"},
+    {"id":"01f015194ee5f153038d6b790a57ffed","parent":"baee3bb15de67d64a95f23b982da1214","name":"Notes","kind":"local"}
+  ]
+}
