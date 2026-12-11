@@ -226,7 +226,7 @@ func Validate(p *Project) error {
 		return errors.New("invalid VM resource limits")
 	}
 	switch p.Phase {
-	case "creating", "stopped", "running", "retired", "importing", "failed", "stopping", "starting", "retiring":
+	case "creating", "stopped", "running", "maintenance", "retired", "importing", "failed", "stopping", "starting", "retiring":
 	default:
 		return fmt.Errorf("invalid phase %q", p.Phase)
 	}

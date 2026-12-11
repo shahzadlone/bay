@@ -138,6 +138,12 @@ func (a *App) boot(p *core.Project, skipProfile bool) error {
 	if p.Phase == "stopping" {
 		return errors.New("interrupted stop: finish with bay stop before reopening")
 	}
+	if state == "running" && p.Phase == "maintenance" {
+		if skipProfile {
+			return nil
+		}
+		return errors.New("profile verification deferred in repair mode; finish repairs with exec --no-refresh, then stop before a normal open")
+	}
 	if state == "running" && p.Phase == "running" {
 		return nil
 	}
@@ -165,6 +171,9 @@ func (a *App) boot(p *core.Project, skipProfile bool) error {
 	}
 	if e != nil {
 		return errors.Join(e, a.abortLaunch(p, "stopped", false))
+	}
+	if skipProfile && p.Profile != "" {
+		return a.phase(p, "maintenance")
 	}
 	return a.phase(p, "running")
 }
