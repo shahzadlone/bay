@@ -1,62 +1,261 @@
 package transfer
 
 import (
- "bytes"
- "errors"
- "io"
- "os"
- "path/filepath"
- "slices"
- "strings"
- "testing"
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
 
- "bay.local/bay/internal/core"
+	"bay.local/bay/internal/core"
 )
 
 // Only the native driver boundary is injected here: faults occur at native
 // create and output publication. The actual crypto, files, locks, fsyncs,
 // receipts, and summaries are exercised in private per-test registries.
 type faultDisk struct {
- store *core.Store
- states map[string]string
- onSnap func() error
- crash bool
- removes []string
+	store   *core.Store
+	states  map[string]string
+	onSnap  func() error
+	crash   bool
+	removes []string
 }
-var fixtureDisk=[]byte("fixture-disk-binary\x00\xff")
-func (d *faultDisk) State(vm string)(string,error){if s:=d.states[vm];s!=""{return s,nil};return "missing",nil}
-func (d *faultDisk) Snapshot(vm,path string)error{if d.states[vm]!="stopped"{return errors.New("not cold")};if d.onSnap!=nil{if e:=d.onSnap();e!=nil{return e}};return os.WriteFile(path,fixtureDisk,0600)}
-func (d *faultDisk) ValidateSnapshot(imageDigest,path string)error{if !core.ValidDigest(imageDigest){return errors.New("wrong image")};b,e:=os.ReadFile(path);if e!=nil{return e};if !bytes.Equal(b,fixtureDisk){return errors.New("wrong disk")};return nil}
-func (d *faultDisk) LoadImage(digest string)error{return verifyImage(filepath.Join(d.store.Root,"images",digest+".tar"),digest)}
-func (d *faultDisk) Restore(p *core.Project,path string,extra []string)error{if p.Network!="off"||!slices.Equal(extra,[]string{"--no-net"}){return errors.New("unexpected grants")};if d.states[p.VM]!=""{return errors.New("would overwrite native disk")};if e:=d.ValidateSnapshot(p.Image,path);e!=nil{return e};d.states[p.VM]="running";if d.crash{return errors.New("interrupted during native restore")};d.states[p.VM]="stopped";return nil}
-func (d *faultDisk) Stop(vm string)error{if d.states[vm]!="running"{return errors.New("not running")};d.states[vm]="stopped";return nil}
-func (d *faultDisk) Remove(vm string)error{if d.states[vm]!="stopped"{return errors.New("refuse unsafe remove")};d.removes=append(d.removes,vm);delete(d.states,vm);return nil}
-func registry(t *testing.T)(*core.Store,*faultDisk){t.Helper();s,e:=core.Open(filepath.Join(t.TempDir(),"bay"));if e!=nil{t.Fatal(e)};return s,&faultDisk{store:s,states:map[string]string{}}}
-func seedProject(t *testing.T,s *core.Store,d *faultDisk,id string)*core.Project{t.Helper();b:=[]byte("fixture-image-binary\x00\xff");p:=&core.Project{Version:1,ID:id,Generation:14,Owner:s.Owner(),VM:"bay-"+id,Image:hashBytes(b),Memory:768,CPUs:1,Cwd:"/work/repo/sub",Conversation:"chosen",EntryKind:"shell",Entry:[]string{"/bin/sh"},Phase:"stopped",Network:"balanced",Binding:"/local/not-portable"};if e:=os.WriteFile(filepath.Join(s.Root,"images",p.Image+".tar"),b,0600);e!=nil{t.Fatal(e)};if e:=s.Save(p);e!=nil{t.Fatal(e)};d.states[p.VM]="stopped";return p}
 
-func TestInterruptedMoveNeverReopensSourceOrRetargets(t *testing.T){
- src,ds:=registry(t);dst,dd:=registry(t);other,do:=registry(t);before:=seedProject(t,src,ds,"alpha");key:=bytes.Repeat([]byte{71},32);dir:=t.TempDir();lost:=filepath.Join(dir,"existing");ds.onSnap=func()error{return os.WriteFile(lost,[]byte("keep"),0600)}
- if e:=exportTo(src,ds,key,"alpha",lost,dst.Owner(),false);!errors.Is(e,os.ErrExist){t.Fatalf("expected publication collision, got %v",e)};content,e:=os.ReadFile(lost);if e!=nil||string(content)!="keep"{t.Fatal("existing output was changed")};retired,e:=src.Load("alpha");if e!=nil||retired.Phase!="retired"||retired.Destination!=dst.Owner()||retired.Generation!=before.Generation+1{t.Fatalf("unsafe source state after publication failure: %+v %v",retired,e)}
- ds.onSnap=nil;arc:=filepath.Join(dir,"moved");for _,to:=range []string{"",other.Owner()}{if e=exportTo(src,ds,key,"alpha",arc,to,false);e==nil{t.Fatal("retired writer was retargeted/copied as backup")}};if e=exportTo(src,ds,key,"alpha",arc,dst.Owner(),false);e!=nil{t.Fatal(e)};if e=importFrom(other,do,key,arc,"","",io.Discard);e==nil{t.Fatal("wrong destination accepted move")};if e=importFrom(dst,dd,key,arc,"other","",io.Discard);e==nil{t.Fatal("move converted into extra writer")}
- dd.crash=true;if e=importFrom(dst,dd,key,arc,"","",io.Discard);e==nil{t.Fatal("interruption unexpectedly succeeded")};pending,e:=dst.Load("alpha");if e!=nil||pending.Phase!="importing"{t.Fatalf("interruption released registration: %+v %v",pending,e)};if dd.states[pending.VM]!="running"{t.Fatal("fault not reached")};dd.states["bay-unrelated"]="running";dd.crash=false;if e=importFrom(dst,dd,key,arc,"","",io.Discard);e!=nil{t.Fatal(e)};result,e:=dst.Load("alpha");if e!=nil{t.Fatal(e)};if result.Phase!="stopped"||result.Owner!=dst.Owner()||result.Generation!=retired.Generation||result.VM!=pending.VM||result.Network!="off"||result.Binding!=""||result.Cwd!=before.Cwd||result.Conversation!=before.Conversation||!slices.Equal(result.Entry,before.Entry){t.Fatalf("incorrect handoff registration: %+v",result)};if !slices.Equal(dd.removes,[]string{pending.VM})||dd.states["bay-unrelated"]!="running"{t.Fatal("modified unrelated native disk")};if e=importFrom(dst,dd,key,arc,"","",io.Discard);e==nil{t.Fatal("accepted consumed handoff")}
+var fixtureDisk = []byte("fixture-disk-binary\x00\xff")
+
+func (d *faultDisk) State(vm string) (string, error) {
+	if s := d.states[vm]; s != "" {
+		return s, nil
+	}
+	return "missing", nil
 }
-func TestBackupRequiresExplicitIndependentIdentity(t *testing.T){
- s,d:=registry(t);seedProject(t,s,d,"alpha");seedProject(t,s,d,"beta");key:=bytes.Repeat([]byte{2},32);arc:=filepath.Join(t.TempDir(),"lib");if e:=exportTo(s,d,key,"",arc,"",true);e!=nil{t.Fatal(e)};if e:=importFrom(s,d,key,arc,"","",io.Discard);e==nil{t.Fatal("accepted implicit library writers")};dst,dd:=registry(t);seedProject(t,dst,dd,"copy-beta");if e:=importFrom(dst,dd,key,arc,"","copy-",io.Discard);e==nil{t.Fatal("accepted colliding library member")};if _,e:=dst.Load("copy-alpha");!errors.Is(e,os.ErrNotExist){t.Fatal("started import before checking all collisions")};if e:=importFrom(dst,dd,key,arc,"","safe-",io.Discard);e!=nil{t.Fatal(e)};for _,id:=range []string{"safe-alpha","safe-beta"}{p,e:=dst.Load(id);if e!=nil||p.Generation!=1||p.Owner!=dst.Owner()||p.Network!="off"||p.Binding!=""||p.Phase!="stopped"{t.Fatalf("incorrect fork: %+v %v",p,e)}}
+func (d *faultDisk) Snapshot(vm, path string) error {
+	if d.states[vm] != "stopped" {
+		return errors.New("not cold")
+	}
+	if d.onSnap != nil {
+		if e := d.onSnap(); e != nil {
+			return e
+		}
+	}
+	return os.WriteFile(path, fixtureDisk, 0600)
 }
-func TestInterruptedImportRefusesUnrelatedArchive(t *testing.T){
- s,d:=registry(t);key:=bytes.Repeat([]byte{8},32);dir:=t.TempDir();from:=strings.Repeat("a",32);arc:=filepath.Join(dir,"one");newArc:=filepath.Join(dir,"two");if e:=os.WriteFile(arc,testWire(t,key,from,s.Owner(),nil),0600);e!=nil{t.Fatal(e)};if e:=os.WriteFile(newArc,testWire(t,key,from,s.Owner(),func(m *manifest){m.Projects[0].Generation++}),0600);e!=nil{t.Fatal(e)};d.crash=true;if e:=importFrom(s,d,key,arc,"","",io.Discard);e==nil{t.Fatal("fault not reached")};p,e:=s.Load("alpha");if e!=nil{t.Fatal(e)};if e=importFrom(s,d,key,newArc,"","",io.Discard);e==nil{t.Fatal("replaced importing generation")};if len(d.removes)!=0||d.states[p.VM]!="running"{t.Fatal("wrong archive modified reserved disk")}
+func (d *faultDisk) ValidateSnapshot(imageDigest, path string) error {
+	if !core.ValidDigest(imageDigest) {
+		return errors.New("wrong image")
+	}
+	b, e := os.ReadFile(path)
+	if e != nil {
+		return e
+	}
+	if !bytes.Equal(b, fixtureDisk) {
+		return errors.New("wrong disk")
+	}
+	return nil
+}
+func (d *faultDisk) LoadImage(digest string) error {
+	return verifyImage(filepath.Join(d.store.Root, "images", digest+".tar"), digest)
+}
+func (d *faultDisk) Restore(p *core.Project, path string, extra []string) error {
+	if p.Network != "off" || !slices.Equal(extra, []string{"--no-net"}) {
+		return errors.New("unexpected grants")
+	}
+	if d.states[p.VM] != "" {
+		return errors.New("would overwrite native disk")
+	}
+	if e := d.ValidateSnapshot(p.Image, path); e != nil {
+		return e
+	}
+	d.states[p.VM] = "running"
+	if d.crash {
+		return errors.New("interrupted during native restore")
+	}
+	d.states[p.VM] = "stopped"
+	return nil
+}
+func (d *faultDisk) Stop(vm string) error {
+	if d.states[vm] != "running" {
+		return errors.New("not running")
+	}
+	d.states[vm] = "stopped"
+	return nil
+}
+func (d *faultDisk) Remove(vm string) error {
+	if d.states[vm] != "stopped" {
+		return errors.New("refuse unsafe remove")
+	}
+	d.removes = append(d.removes, vm)
+	delete(d.states, vm)
+	return nil
+}
+func registry(t *testing.T) (*core.Store, *faultDisk) {
+	t.Helper()
+	s, e := core.Open(filepath.Join(t.TempDir(), "bay"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	return s, &faultDisk{store: s, states: map[string]string{}}
+}
+func seedProject(t *testing.T, s *core.Store, d *faultDisk, id string) *core.Project {
+	t.Helper()
+	b := []byte("fixture-image-binary\x00\xff")
+	p := &core.Project{Version: 1, ID: id, Generation: 14, Owner: s.Owner(), VM: "bay-" + id, Image: hashBytes(b), Memory: 768, CPUs: 1, Cwd: "/work/repo/sub", Conversation: "chosen", EntryKind: "shell", Entry: []string{"/bin/sh"}, Phase: "stopped", Network: "balanced", Binding: "/local/not-portable"}
+	if e := os.WriteFile(filepath.Join(s.Root, "images", p.Image+".tar"), b, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.Save(p); e != nil {
+		t.Fatal(e)
+	}
+	d.states[p.VM] = "stopped"
+	return p
+}
+
+func TestInterruptedMoveNeverReopensSourceOrRetargets(t *testing.T) {
+	src, ds := registry(t)
+	dst, dd := registry(t)
+	other, do := registry(t)
+	before := seedProject(t, src, ds, "alpha")
+	key := bytes.Repeat([]byte{71}, 32)
+	dir := t.TempDir()
+	lost := filepath.Join(dir, "existing")
+	ds.onSnap = func() error { return os.WriteFile(lost, []byte("keep"), 0600) }
+	if e := exportTo(src, ds, key, "alpha", lost, dst.Owner(), false); !errors.Is(e, os.ErrExist) {
+		t.Fatalf("expected publication collision, got %v", e)
+	}
+	content, e := os.ReadFile(lost)
+	if e != nil || string(content) != "keep" {
+		t.Fatal("existing output was changed")
+	}
+	retired, e := src.Load("alpha")
+	if e != nil || retired.Phase != "retired" || retired.Destination != dst.Owner() || retired.Generation != before.Generation+1 {
+		t.Fatalf("unsafe source state after publication failure: %+v %v", retired, e)
+	}
+	ds.onSnap = nil
+	arc := filepath.Join(dir, "moved")
+	for _, to := range []string{"", other.Owner()} {
+		if e = exportTo(src, ds, key, "alpha", arc, to, false); e == nil {
+			t.Fatal("retired writer was retargeted/copied as backup")
+		}
+	}
+	if e = exportTo(src, ds, key, "alpha", arc, dst.Owner(), false); e != nil {
+		t.Fatal(e)
+	}
+	if e = importFrom(other, do, key, arc, "", "", io.Discard); e == nil {
+		t.Fatal("wrong destination accepted move")
+	}
+	if e = importFrom(dst, dd, key, arc, "other", "", io.Discard); e == nil {
+		t.Fatal("move converted into extra writer")
+	}
+	dd.crash = true
+	if e = importFrom(dst, dd, key, arc, "", "", io.Discard); e == nil {
+		t.Fatal("interruption unexpectedly succeeded")
+	}
+	pending, e := dst.Load("alpha")
+	if e != nil || pending.Phase != "importing" {
+		t.Fatalf("interruption released registration: %+v %v", pending, e)
+	}
+	if dd.states[pending.VM] != "running" {
+		t.Fatal("fault not reached")
+	}
+	dd.states["bay-unrelated"] = "running"
+	dd.crash = false
+	if e = importFrom(dst, dd, key, arc, "", "", io.Discard); e != nil {
+		t.Fatal(e)
+	}
+	result, e := dst.Load("alpha")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if result.Phase != "stopped" || result.Owner != dst.Owner() || result.Generation != retired.Generation || result.VM != pending.VM || result.Network != "off" || result.Binding != "" || result.Cwd != before.Cwd || result.Conversation != before.Conversation || !slices.Equal(result.Entry, before.Entry) {
+		t.Fatalf("incorrect handoff registration: %+v", result)
+	}
+	if !slices.Equal(dd.removes, []string{pending.VM}) || dd.states["bay-unrelated"] != "running" {
+		t.Fatal("modified unrelated native disk")
+	}
+	if e = importFrom(dst, dd, key, arc, "", "", io.Discard); e == nil {
+		t.Fatal("accepted consumed handoff")
+	}
+}
+func TestBackupRequiresExplicitIndependentIdentity(t *testing.T) {
+	s, d := registry(t)
+	seedProject(t, s, d, "alpha")
+	seedProject(t, s, d, "beta")
+	key := bytes.Repeat([]byte{2}, 32)
+	arc := filepath.Join(t.TempDir(), "lib")
+	if e := exportTo(s, d, key, "", arc, "", true); e != nil {
+		t.Fatal(e)
+	}
+	if e := importFrom(s, d, key, arc, "", "", io.Discard); e == nil {
+		t.Fatal("accepted implicit library writers")
+	}
+	dst, dd := registry(t)
+	seedProject(t, dst, dd, "copy-beta")
+	if e := importFrom(dst, dd, key, arc, "", "copy-", io.Discard); e == nil {
+		t.Fatal("accepted colliding library member")
+	}
+	if _, e := dst.Load("copy-alpha"); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("started import before checking all collisions")
+	}
+	if e := importFrom(dst, dd, key, arc, "", "safe-", io.Discard); e != nil {
+		t.Fatal(e)
+	}
+	for _, id := range []string{"safe-alpha", "safe-beta"} {
+		p, e := dst.Load(id)
+		if e != nil || p.Generation != 1 || p.Owner != dst.Owner() || p.Network != "off" || p.Binding != "" || p.Phase != "stopped" {
+			t.Fatalf("incorrect fork: %+v %v", p, e)
+		}
+	}
+}
+func TestInterruptedImportRefusesUnrelatedArchive(t *testing.T) {
+	s, d := registry(t)
+	key := bytes.Repeat([]byte{8}, 32)
+	dir := t.TempDir()
+	from := strings.Repeat("a", 32)
+	arc := filepath.Join(dir, "one")
+	newArc := filepath.Join(dir, "two")
+	if e := os.WriteFile(arc, testWire(t, key, from, s.Owner(), nil), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(newArc, testWire(t, key, from, s.Owner(), func(m *manifest) { m.Projects[0].Generation++ }), 0600); e != nil {
+		t.Fatal(e)
+	}
+	d.crash = true
+	if e := importFrom(s, d, key, arc, "", "", io.Discard); e == nil {
+		t.Fatal("fault not reached")
+	}
+	p, e := s.Load("alpha")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = importFrom(s, d, key, newArc, "", "", io.Discard); e == nil {
+		t.Fatal("replaced importing generation")
+	}
+	if len(d.removes) != 0 || d.states[p.VM] != "running" {
+		t.Fatal("wrong archive modified reserved disk")
+	}
 }
 
 func TestUnfinishedReplacementCannotBeExportedOrFenced(t *testing.T) {
- s,d:=registry(t)
- dst,_:=registry(t)
- before:=seedProject(t,s,d,"alpha")
- if err:=os.WriteFile(filepath.Join(s.Root,"projects","alpha.swap"),[]byte("{}"),0600);err!=nil{t.Fatal(err)}
- arc:=filepath.Join(t.TempDir(),"rejected")
- for _,to:=range []string{"",dst.Owner()}{
-  if err:=exportTo(s,d,make([]byte,32),"alpha",arc,to,false);err==nil||!strings.Contains(err.Error(),"bay repair alpha"){t.Fatalf("expected repair instruction; got %v",err)}
-  if _,err:=os.Stat(arc);!errors.Is(err,os.ErrNotExist){t.Fatal("published ambiguous cold disk")}
- }
- after,err:=s.Load("alpha")
- if err!=nil||after.Phase!="stopped"||after.Destination!=""||after.Generation!=before.Generation{t.Fatalf("unsafe retirement: %+v, %v",after,err)}
+	s, d := registry(t)
+	dst, _ := registry(t)
+	before := seedProject(t, s, d, "alpha")
+	if err := os.WriteFile(filepath.Join(s.Root, "projects", "alpha.swap"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	arc := filepath.Join(t.TempDir(), "rejected")
+	for _, to := range []string{"", dst.Owner()} {
+		if err := exportTo(s, d, make([]byte, 32), "alpha", arc, to, false); err == nil || !strings.Contains(err.Error(), "bay repair alpha") {
+			t.Fatalf("expected repair instruction; got %v", err)
+		}
+		if _, err := os.Stat(arc); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("published ambiguous cold disk")
+		}
+	}
+	after, err := s.Load("alpha")
+	if err != nil || after.Phase != "stopped" || after.Destination != "" || after.Generation != before.Generation {
+		t.Fatalf("unsafe retirement: %+v, %v", after, err)
+	}
 }

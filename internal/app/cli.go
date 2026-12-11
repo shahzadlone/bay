@@ -441,7 +441,7 @@ func (a *App) destroy(args []string) error {
 		if e := a.phase(p, "retiring"); e != nil {
 			return e
 		}
-		if e := policy.Stop(a.S.Root, p); e != nil {
+		if e := policy.Forget(a.S.Root, p.VM); e != nil {
 			return e
 		}
 		st, e := a.D.State(p.VM)

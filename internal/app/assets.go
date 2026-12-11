@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-const maxArchive = int64(32) << 30 // also portable within the transfer format
+const maxArchive = int64(8) << 30 // native adapter's maximum image size
 
 func addImage(s *core.Store, src, expected string) (string, error) {
 	f, e := os.Open(src)
@@ -29,9 +29,12 @@ func addImage(s *core.Store, src, expected string) (string, error) {
 		return "", e
 	}
 	if !st.Mode().IsRegular() || st.Size() == 0 || st.Size() > maxArchive {
-		return "", errors.New("image must be a nonempty regular OCI/docker image archive <=32 GiB")
+		return "", errors.New("image must be a nonempty regular Docker-save image archive <=8 GiB")
 	}
 	dir := filepath.Join(s.Root, "images")
+	if e = core.CheckSpace(dir, st.Size()); e != nil {
+		return "", e
+	}
 	tmp, e := os.CreateTemp(dir, ".incoming-*")
 	if e != nil {
 		return "", e

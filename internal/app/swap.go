@@ -111,6 +111,22 @@ func (a *App) finishSwap(p *core.Project) error {
 	if !core.ValidID(intent.Old) || !core.ValidID(intent.New) || intent.Old == intent.New || (p.VM != intent.Old && p.VM != intent.New) {
 		return errors.New("invalid network replacement intent")
 	}
+	all, e := a.S.List()
+	if e != nil {
+		return e
+	}
+	for _, other := range all {
+		if other.ID != p.ID && (other.VM == intent.New || other.VM == intent.Old) {
+			return errors.New("network intent names another registered project's disk; refusing repair")
+		}
+	}
+	// A crash between starting the candidate broker and recording Ready must
+	// not leave an orphan service behind. The candidate has no live caller.
+	candidate := *p
+	candidate.VM = intent.New
+	if e = policy.Stop(a.S.Root, &candidate); e != nil {
+		return e
+	}
 	if !intent.Ready {
 		if p.VM != intent.Old {
 			return errors.New("candidate not ready but old writer no longer selected")
@@ -143,6 +159,9 @@ func (a *App) finishSwap(p *core.Project) error {
 	return core.SyncDir(filepath.Dir(file))
 }
 func (a *App) removeOwned(vm string) error {
+	if err := policy.Forget(a.S.Root, vm); err != nil {
+		return err
+	}
 	st, e := a.D.State(vm)
 	if e != nil {
 		return e
