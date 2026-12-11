@@ -56,7 +56,7 @@ docker buildx build --platform linux/amd64 -f images/Containerfile.optional \
 
 ## Reproducible offline integration fixture
 
-This is the **tested fixture**, not the standalone production recipe above. Requires Linux/amd64, Python ≥3.11, Go **1.27.5** at `.build/toolchain/go`, the approved pre-existing `../experiments/.lab/microtools/msb-image.tar` (SHA256 `043a273fab91284ab21990461aa916e53c37b0b405030602d995c983774007c5`), and the locked APKs. It uses the lab Alpine base and only an allowlist of the OMP executable/wrapper and its loader/libraries. It excludes lab repositories, bundles, models, control scripts, socat and Herdr. Git is native Alpine Git including its HTTPS client. No files from a real home enter any layer.
+This is the **tested fixture**, not the standalone production recipe above. Requires Linux/amd64, Python ≥3.11, Go **1.27.5** at `.build/toolchain/go`, the approved `microtools/msb-image.tar` under the [fixture root](../acceptance.md) (SHA256 `043a273fab91284ab21990461aa916e53c37b0b405030602d995c983774007c5`), and the locked APKs. The default fixture root relative to the Bay checkout is `../notes/experiments/bay/local/experiments/.lab`; set `BAY_E2E_FIXTURES` to an absolute path to use a different private store. The builder uses the lab Alpine base and only an allowlist of the OMP executable/wrapper and its loader/libraries. It excludes lab repositories, bundles, models, control scripts, socat and Herdr. Git is native Alpine Git including its HTTPS client. No files from a real home enter any layer.
 
 ```sh
 images/fetch-inputs.sh --pi  # explicit one-time HTTPS acquisition; omit --pi for base only

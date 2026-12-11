@@ -9,7 +9,7 @@ Start with a disposable project and synthetic configuration. You need Linux x86-
 ```sh
 make build
 # Fetch checksum-pinned msb v0.8.4 + firmware into .build/runtime, no system install.
-# This workspace also supports offline installation: sh scripts/runtime.sh ../experiments/.lab/microtools/msb
+# Offline alternative: sh scripts/runtime.sh /path/to/verified/msb-release-directory
 sh scripts/runtime.sh
 export BAY_MSB="$PWD/.build/runtime/msb"
 export PATH="$PWD/bin:$PATH"

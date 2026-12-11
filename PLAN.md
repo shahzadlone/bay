@@ -1,6 +1,12 @@
 # Bay implementation & acceptance plan
 
-This directory is the build root for **Bay** (project-private, durable microVMs) and **Session Map** (standalone navigation). [Independent Astra plan](docs/planning/ASTRA.md) · [independent Opus 5.5 plan](docs/planning/OPUS.md). The requirements and earlier measured prototypes remain outside this module, in `../docs` and `../experiments`; none is an operational database for Bay. Build artifacts, fresh test VMs, compiler and evidence belong under `.build/` or an explicitly private test directory. No paid sandbox or cloud service requirement.
+Bay runs project-private, durable microVMs. This repository builds `bay` and `bay-guest`; [Session Map](https://github.com/shahzadlone/session-map) is a separate, optional navigator. Build artifacts, fresh test VMs, the compiler and evidence belong under `.build/` or an explicitly private test directory. No paid sandbox or cloud service is required.
+
+## Design and evidence
+
+- **Product proposals:** [folder controls and entry semantics](docs/design/bay-controls.md), [build plan for images, profiles and recovery](docs/design/bay-build-plan.md), and [Opus's independent profile proposal](docs/design/opus-profile-design.md). Folder binding is now optional. These documents explain choices and alternatives; for supported commands and observed behavior see [getting started](docs/getting-started.md) and the [acceptance report](docs/acceptance.md).
+- **Implementation planning:** [Astra plan](docs/planning/ASTRA.md), [Opus plan](docs/planning/OPUS.md), and [decisions after implementation review](docs/planning/DECISIONS.md). The picker row below describes the integration contract, not a second program built here.
+- **Related work:** Session Map's [original navigation and recovery contract](https://github.com/shahzadlone/session-map/blob/main/docs/design/original-contract.md). The [backend comparison](https://github.com/shahzadlone/notes/blob/main/experiments/bay/research/comparison.md) and [feasibility plan](https://github.com/shahzadlone/notes/blob/main/experiments/bay/feasibility-plan.md) precede the [trial notebook](https://github.com/shahzadlone/notes/tree/main/experiments/bay). Neither the notebook nor its private fixtures are a runtime dependency.
 
 ## Decisions after comparing plans
 

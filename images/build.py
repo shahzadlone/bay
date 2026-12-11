@@ -11,7 +11,10 @@ import tempfile
 
 BAY = Path(__file__).resolve().parents[1]
 BUILD = BAY / '.build'
-BASE = BAY.parent / 'experiments/.lab/microtools/msb-image.tar'
+FIX = Path(os.environ.get('BAY_E2E_FIXTURES', BAY.parent / 'notes/experiments/bay/local/experiments/.lab'))
+if not FIX.is_absolute():
+    raise ValueError('BAY_E2E_FIXTURES must be an absolute path to reviewed test assets')
+BASE = FIX / 'microtools/msb-image.tar'
 BASE_SHA = '043a273fab91284ab21990461aa916e53c37b0b405030602d995c983774007c5'
 
 def digest(path):

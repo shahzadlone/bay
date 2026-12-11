@@ -3,7 +3,9 @@
 set -eu
 umask 077
 bay=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-msb=${BAY_MSB:-$bay/../experiments/.lab/microtools/msb/msb}
+fixtures=${BAY_E2E_FIXTURES:-$bay/../notes/experiments/bay/local/experiments/.lab}
+msb=${BAY_MSB:-$fixtures/microtools/msb/msb}
+case "$msb" in /*) ;; *) echo 'BAY_MSB or its fixture root must be an absolute path' >&2; exit 2;; esac
 fw=${BAY_MSB_FIRMWARE:-$(dirname "$msb")/libkrunfw.so.5.6.1}
 image=${BAY_TEST_IMAGE:-$bay/.build/guest-image.tar}
 tag=bay-guest:local

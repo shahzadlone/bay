@@ -19,7 +19,7 @@ import urllib.request
 
 BAY = Path(__file__).resolve().parents[2]
 BUILD = BAY / '.build'
-FIX = Path(os.environ.get('BAY_E2E_FIXTURES', BAY.parent / 'experiments/.lab'))
+FIX = Path(os.environ.get('BAY_E2E_FIXTURES', BAY.parent / 'notes/experiments/bay/local/experiments/.lab'))
 if not FIX.is_absolute():
     raise ValueError('BAY_E2E_FIXTURES must be an absolute path to reviewed test assets')
 GIB = 1024**3

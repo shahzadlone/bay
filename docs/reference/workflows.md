@@ -109,7 +109,7 @@ GO="$PWD/.build/toolchain/go/bin/go"
 "$GO" build -o .build/bay ./cmd/bay
 BAY_WORKFLOW_BIN="$PWD/.build/bay" \
 BAY_WORKFLOW_IMAGE="$PWD/.build/guest-image.tar" \
-BAY_MSB="$PWD/../experiments/.lab/microtools/msb/msb" \
+BAY_MSB="$PWD/.build/runtime/msb" \
   "$GO" test -v -count=1 -timeout 8m -run '^TestWorkflowVM$' ./internal/workflow
 ```
 
