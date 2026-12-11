@@ -44,25 +44,6 @@ func storeBlob(d *os.File, area, id string, data []byte) error {
 	return immutable(p, id, data)
 }
 
-func head(d *os.File, ch string) (string, *bundle, error) {
-	if !channelRE.MatchString(ch) {
-		return "", nil, errors.New("invalid profile channel")
-	}
-	b, err := readFile(d, "channels/"+ch, 64)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil, nil
-	}
-	if err != nil {
-		return "", nil, err
-	}
-	id := string(b)
-	_, old, err := blob(d, "bundles", id)
-	if err != nil {
-		return "", nil, err
-	}
-	return id, old, nil
-}
-
 // Resolve verifies a pin or follows an operator-approved local @channel.
 func Resolve(root, ref string) (string, error) {
 	d, err := registry(root)
@@ -71,11 +52,14 @@ func Resolve(root, ref string) (string, error) {
 	}
 	defer d.Close()
 	if ch, ok := strings.CutPrefix(ref, "@"); ok {
-		id, _, err := head(d, ch)
-		if err == nil && id == "" {
-			err = errors.New("unpublished profile channel")
+		channel, err := loadChannel(d, ch)
+		if err != nil {
+			return "", err
 		}
-		return id, err
+		if channel.id == "" {
+			return "", errors.New("unpublished profile channel")
+		}
+		return channel.id, nil
 	}
 	_, _, err = blob(d, "bundles", ref)
 	if err != nil {
@@ -213,13 +197,17 @@ func importFile(file, target, mode string, old *bundle) ([]byte, *bundle, error)
 	return data, b, err
 }
 
-// Run implements profile diff, diff-file, publish and resolve. Reviews bind
+// Run implements local and signed profile publication and distribution. Reviews bind
 // candidate AND prior channel head; stale reviews cannot clobber intervening work.
 func Run(root string, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("profile: expected diff, diff-file, publish or resolve")
+		return errors.New("profile: expected diff, diff-file, publish, resolve, keygen, trust, sign, export-release, inspect-release or import-release")
 	}
 	verb := args[0]
+	switch verb {
+	case "keygen", "trust", "export-release", "inspect-release", "import-release":
+		return signedCommand(root, verb, args[1:], out)
+	}
 	if verb == "resolve" {
 		if len(args) != 2 {
 			return errors.New("usage: profile resolve DIGEST|@channel")
@@ -233,12 +221,15 @@ func Run(root string, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("profile "+verb, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var scope bool
-	var target, mode string
+	var target, mode, keyFile string
 	ch := fs.String("channel", "", "local channel")
 	switch verb {
 	case "diff-file":
 		fs.StringVar(&target, "to", "", "guest target")
 		fs.StringVar(&mode, "mode", "", "managed or seed")
+	case "sign":
+		fs.StringVar(&keyFile, "key-file", "", "external Ed25519 PKCS#8 PEM identity")
+		fallthrough
 	case "publish":
 		fs.BoolVar(&scope, "approve-scope", false, "approve changed source, target and mode mappings")
 	case "diff":
@@ -253,25 +244,32 @@ func Run(root string, args []string, out io.Writer) error {
 		return err
 	}
 	defer d.Close()
-	base, old, err := head(d, *ch)
+	channel, err := loadChannel(d, *ch)
 	if err != nil {
 		return err
 	}
+	base, old := channel.id, channel.bundle
 	reviews, err := dirAt(d, "reviews", true)
 	if err != nil {
 		return err
 	}
 	defer reviews.Close()
 	arg := fs.Arg(0)
-	if verb == "publish" {
+	if verb == "publish" || verb == "sign" {
+		if verb == "publish" && channel.Key != "" {
+			return errors.New("cannot publish unsigned to a signed channel; use profile sign or import-release")
+		}
+		if verb == "sign" && (channel.Key == "" || keyFile == "") {
+			return errors.New("sign needs a frozen channel trust pin and an explicit --key-file outside BAY_HOME")
+		}
 		if !digestRE.MatchString(arg) {
 			return errors.New("publish requires the SHA-256 digest from review")
 		}
-		receipt, err := readFile(reviews, *ch, 129)
+		receipt, err := readFile(reviews, *ch, 256)
 		if err != nil {
 			return fmt.Errorf("review required: %w", err)
 		}
-		if string(receipt) != base+"\n"+arg {
+		if string(receipt) != channel.reviewBase()+"\n"+arg {
 			return errors.New("stale or missing matching review; diff this channel again")
 		}
 		data, next, err := blob(d, "candidates", arg)
@@ -281,15 +279,17 @@ func Run(root string, args []string, out io.Writer) error {
 		if expanded(old, next) && !scope {
 			return errors.New("new or changed mappings require explicit --approve-scope")
 		}
+		if verb == "sign" {
+			a, err := signCandidate(root, keyFile, arg, channel)
+			if err != nil {
+				return err
+			}
+			channel.Head = a
+		}
 		if err := storeBlob(d, "bundles", arg, data); err != nil {
 			return err
 		}
-		channels, err := dirAt(d, "channels", true)
-		if err != nil {
-			return err
-		}
-		defer channels.Close()
-		if err = replaceFile(channels, *ch, []byte(arg), 0600); err == nil {
+		if err = saveChannel(d, channel, arg); err == nil {
 			_, err = fmt.Fprintln(out, arg)
 		}
 		return err
@@ -314,5 +314,5 @@ func Run(root string, args []string, out io.Writer) error {
 	if err := storeBlob(d, "candidates", id, data); err != nil {
 		return err
 	}
-	return replaceFile(reviews, *ch, []byte(base+"\n"+id), 0600)
+	return replaceFile(reviews, *ch, []byte(channel.reviewBase()+"\n"+id), 0600)
 }

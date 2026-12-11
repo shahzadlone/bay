@@ -112,6 +112,10 @@ func bounded(src io.Reader, max int64) ([]byte, error) {
 // Inspect via O_PATH before opening for I/O: even a device or FIFO substituted
 // just before the lookup must never be opened for reading.
 func readFile(dir *os.File, rel string, max int64) ([]byte, error) {
+	return readRestricted(dir, rel, max, false)
+}
+
+func readRestricted(dir *os.File, rel string, max int64, ownerOnly bool) ([]byte, error) {
 	p, err := walkDir(dir, filepath.Dir(rel), false, true)
 	if err != nil {
 		return nil, err
@@ -129,6 +133,9 @@ func readFile(dir *os.File, rel string, max int64) ([]byte, error) {
 	}
 	if before.Mode&syscall.S_IFMT != syscall.S_IFREG || before.Nlink != 1 || before.Mode&07133 != 0 || before.Size > max {
 		return nil, fmt.Errorf("%s: expected bounded, singly-linked, non-executable regular file without unsafe permissions", rel)
+	}
+	if ownerOnly && (before.Mode&0077 != 0 || before.Uid != uint32(os.Geteuid())) {
+		return nil, errors.New("signing key must be owner-only and owned by the operator")
 	}
 	f, err := os.Open(fdPath(h))
 	if err != nil {

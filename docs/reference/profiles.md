@@ -47,7 +47,39 @@ bay profile resolve "$DIGEST"          # verify local published/installed bytes
 
 Ref selection queues a change for cold open; attaching to a live workspace does not reload config. For channel-wide rollback, diff an existing local digest instead of a manifest: `bay profile diff --channel stable "$PREVIOUS_DIGEST"`, review the reverse diff, then publish that digest. Keep the last known-good digest. A rollback restores profile content only, not effects of running a plugin or database migration. Back up private project state separately.
 
-Published bytes are keyed by SHA-256, independent of manifest order/whitespace. An archive carries the exact applied artifact. A restored pin is verified and installed locally; installing an archive does not publish a channel or implicitly trust the source machine's channel head. Nothing is fetched when a digest is missing. This is operator approval in a trusted, private local registry, not a remote signing/identity service. Another process with write access as that user can also change approvals.
+Published bytes are keyed by SHA-256, independent of manifest order/whitespace. An archive carries the exact applied artifact. A restored pin is verified and installed locally; installing an archive does not publish a channel or implicitly trust the source machine's channel head. Nothing is fetched when a digest is missing. Local-only publication is the default. Use a signed channel to distribute a publisher's approvals; neither mode protects a registry against someone who can write it as the operator.
+
+## Offline signed releases
+
+A release contains the exact profile bundle plus an Ed25519 signature binding the protocol version, channel name, public key, positive sequence and SHA-256 bundle digest. No private key, environment, guest state or project authority is exported. Use a new channel name when moving from local publication to signed releases; Bay will not reinterpret an unsigned head as signed or replace a signed head with `publish`.
+
+**Publisher:** use a dedicated signing identity in an operator-owned `0700` directory outside `BAY_HOME`, curated source trees, Git, vault imports, guest disks and project backups. Generate once; the new file is a `0600` Ed25519 PKCS#8 PEM. Key generation prints only the raw public key in lowercase hex. You can also use a separately generated, owner-only Ed25519 PKCS#8 PEM. Do not use your SSH login or a guest's key.
+
+```sh
+# SIGNER_DIR is a private directory on the signing machine; OUT is a new
+# external release filename in a non-group/other-writable directory.
+PUB=$(bay profile keygen --out "$SIGNER_DIR/team.pem")
+bay profile trust --channel team --public-key "$PUB" --min-seq 1
+bay profile diff --channel team /path/to/curated/profile.json
+# Set DIGEST to the reviewed candidate, just as for local publication.
+bay profile sign --channel team --key-file "$SIGNER_DIR/team.pem" --approve-scope "$DIGEST"
+bay profile export-release --channel team --out "$OUT"
+```
+
+Signing advances the publisher's channel and allocates a strictly increasing sequence under its registry lock. `export-release` exports the already signed head without access to the private key; it does not overwrite an existing file. One signer registry is authoritative for this key/channel. Don't clone/roll back its counter or sign competing histories from multiple registries. For an intentional content rollback, review a previous digest and **sign a new higher-sequence decision**. For key rotation use a new named channel and enroll its new key explicitly.
+
+**Recipient:** get the expected public key, channel and **minimum acceptable sequence** from the owner over a separate authenticated route, not from the file you're importing. The minimum matters for a new or rebuilt registry with no prior sequence history. Transport the release file separately (for example via removable media). No network connection or private signing key is needed:
+
+```sh
+bay profile trust --channel team --public-key "$PUB" --min-seq "$MIN_SEQUENCE"
+bay profile inspect-release --channel team "$RECEIVED_FILE"
+# Review the verified bytes and sequence, then copy the printed digest.
+bay profile import-release --channel team --expect "$DIGEST" --approve-scope "$RECEIVED_FILE"
+bay profile-set project-a @team        # follows this recipient's accepted releases
+bay profile-set project-b "$DIGEST"    # pins these exact signed-and-verified bytes
+```
+
+`inspect-release` does not install anything. `import-release` independently re-verifies the file against the frozen key, channel, minimum, last accepted sequence, signature and expected digest; expansion of file mappings still requires `--approve-scope`. It installs verified bytes before atomically committing the new signed head and sequence. Skips are allowed; older and duplicate sequences are not. `resolve @team` rechecks the stored signature and bundle. Merely restoring a digest from a project backup never enrolls a signer or changes a channel. A bare digest authenticates **content**, not who approved it: verify a signed release before treating its digest as a signed pin. Protect the operator registry and its sequence history from tampering or restoring stale copies; offline verification cannot learn of a withheld update or revoke bytes already disclosed.
 
 ## What happens in the guest
 
