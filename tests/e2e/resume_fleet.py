@@ -7,7 +7,7 @@ import shlex
 import stat
 import time
 
-from lab import BUILD, require
+from lab import require
 from workload import DEFRA, DEFRA_BUNDLE, setup_model
 
 
@@ -18,7 +18,7 @@ def private(path, directory):
 
 def prior_inputs(l, source, owner):
     source=source.absolute()
-    require(source==source.resolve() and source.parent==BUILD and re.fullmatch(r'e[a-z0-9_]{8}',source.name), 'require exact previous .build/e… run root, no symlinks')
+    require(source==source.resolve() and source.parent==l.root.parent and re.fullmatch(r'e[a-z0-9_]{8}',source.name), 'require a previous e… directory in the same run root, no symlinks')
     for d in (source,source/'s',source/'s/images',source/'s/projects',source/'proof'): private(d,True)
     receipt=source/'proof/events.jsonl'; private(receipt,False); private(source/'s/owner',False)
     require(re.fullmatch('[a-f0-9]{32}',owner) and (source/'s/owner').read_text().strip()==owner,'prior registry owner mismatch')

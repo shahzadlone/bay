@@ -11,7 +11,7 @@ import tempfile
 
 BAY = Path(__file__).resolve().parents[1]
 BUILD = BAY / '.build'
-FIX = Path(os.environ.get('BAY_E2E_FIXTURES', BAY.parent / 'notes/experiments/bay/local/experiments/.lab'))
+FIX = Path(os.environ.get('BAY_E2E_FIXTURES', BAY.parent / 'notes/experiments/bay/local/fixtures'))
 if not FIX.is_absolute():
     raise ValueError('BAY_E2E_FIXTURES must be an absolute path to reviewed test assets')
 BASE = FIX / 'microtools/msb-image.tar'

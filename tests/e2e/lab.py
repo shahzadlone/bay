@@ -19,7 +19,7 @@ import urllib.request
 
 BAY = Path(__file__).resolve().parents[2]
 BUILD = BAY / '.build'
-FIX = Path(os.environ.get('BAY_E2E_FIXTURES', BAY.parent / 'notes/experiments/bay/local/experiments/.lab'))
+FIX = Path(os.environ.get('BAY_E2E_FIXTURES', BAY.parent / 'notes/experiments/bay/local/fixtures'))
 if not FIX.is_absolute():
     raise ValueError('BAY_E2E_FIXTURES must be an absolute path to reviewed test assets')
 GIB = 1024**3
@@ -71,8 +71,16 @@ def eventually(probe, timeout, reason):
 class Lab:
     def __init__(self, args):
         os.umask(0o077)
-        BUILD.mkdir(exist_ok=True)
-        self.root = Path(tempfile.mkdtemp(prefix='e', dir=BUILD))
+        run_root=os.environ.get('BAY_E2E_RUN_ROOT')
+        if run_root is None:
+            work = BUILD
+            work.mkdir(exist_ok=True)
+        else:
+            work = Path(run_root)
+            require(work.is_absolute() and work == work.resolve(strict=True), 'run root must be an existing absolute directory with no symlinks')
+            st = work.stat()
+            require(stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid() and not st.st_mode & 0o077, 'run root must be an operator-owned private directory')
+        self.root = Path(tempfile.mkdtemp(prefix='e', dir=work))
         self.evidence = self.root / 'proof'
         self.evidence.mkdir()
         self.log = (self.evidence/'events.jsonl').open('x', buffering=1)
