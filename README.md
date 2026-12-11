@@ -1,4 +1,4 @@
-# Bay & Session Map
+# Bay
 
 Run a coding agent inside a **persistent, project-private microVM**, from a normal terminal or an existing Herdr pane. `bay` in a bound folder enters its guest checkout. `session-map` picks the same project without needing a host checkout. Neither command mounts the current directory or your home. The guest can delete its own code and sessions: keep an **independent encrypted backup**.
 
@@ -51,6 +51,8 @@ Set networking explicitly during enrollment, or `bay stop defra; bay set-network
 
 ## Open from a tree instead of a checkout
 
+The picker lives in the separate [Session Map repository](https://github.com/shahzadlone/session-map). Install its `session-map` executable separately on `PATH`. Bay does not require the picker; they communicate through the `bay` CLI and do not share a Go module.
+
 ```sh
 session-map init
 work=$(session-map add group Work)
@@ -58,7 +60,7 @@ session-map add --parent "$work" bay 'Defra DB' defra
 session-map
 ```
 
-Use arrows, `/` to search, Enter to open. The picker takes over its **current** pane, not your other Herdr sessions. Its portable map has no host launch commands. A machine-local, explicitly authorized **LOCAL UNCONFINED** target is an escape from isolation by design. [Session Map reference](docs/reference/session-map.md).
+Use arrows, `/` to search, Enter to open. The picker takes over its **current** pane, not your other Herdr sessions. Its portable map has no host launch commands. A machine-local, explicitly authorized **LOCAL UNCONFINED** target is an escape from isolation by design.
 
 For a fresh machine, attach a public repository URL and SHA-256 of its recipe to the portable leaf; approve a matching recipe file locally. `session-map enroll --fresh ENTRY` is a deliberate fresh clone, not a fallback after a disk goes missing. `bay recipe ID` exports rebuild settings without host folder paths, credentials or conversation IDs. `bay plan ID` previews the next open without starting anything.
 
