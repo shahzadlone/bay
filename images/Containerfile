@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 # Context: bay/. No mounts, home files, or experiment artifacts.
 FROM golang@sha256:6fa4e6dc2fc42920e53eb6b6a7e928155dc68282060f0901ec3cdd134c3a0eb5 AS compiler
 WORKDIR /src
@@ -20,7 +20,7 @@ COPY images/licenses /usr/local/share/licenses/bay
 ENV HOME=/home/dev TERM=xterm-256color
 CMD ["/bin/sh"]
 FROM shell AS omp
-ADD --checksum=sha256:f34c33cc455733bf4a8c04ebd32d892d99459ae3986f4773e3f4ee7208c25445 https://github.com/can1357/oh-my-pi/releases/download/v19.4.11/omp-linux-musl-x64 /usr/local/bin/omp
-ADD --checksum=sha256:16c45f9d667442781f03fa198914cc39abcaa48ec5ed8f644643e554ca2fbf63 https://github.com/can1357/oh-my-pi/releases/download/v19.4.11/LICENSE /usr/local/share/licenses/omp/LICENSE
-RUN --network=none chmod 755 /usr/local/bin/omp && chmod 644 /usr/local/share/licenses/omp/LICENSE && HOME=/tmp omp --version
+ADD --chmod=0755 --checksum=sha256:f34c33cc455733bf4a8c04ebd32d892d99459ae3986f4773e3f4ee7208c25445 https://github.com/can1357/oh-my-pi/releases/download/v19.4.11/omp-linux-musl-x64 /usr/local/bin/omp
+COPY --chmod=0644 images/licenses/omp-19.4.11.txt /usr/local/share/licenses/omp/LICENSE
+RUN --network=none HOME=/tmp omp --version
 FROM shell AS default

@@ -44,19 +44,56 @@ sha256sum .build/bay-clean.tar
 
 Use **Docker-save tar** (not an OCI index or a rootfs-only tar) for `bay image add`. No daemon/socket is required by Bay itself. The Containerfile pins Linux/amd64 manifests for Go 1.26.11 and Alpine 3.23, fetches the exact Alpine artifacts in `images/{apks,git-apks,cxx-apks}.sha256`, verifies SHA-256 and then installs with Alpine's package signatures and network disabled. `cmd/bay-guest` builds without module downloads; only the allowlisted build files enter the context. The default target is the shell image. The `omp` target adds the digest-pinned [19.4.11 musl release and license](https://github.com/can1357/oh-my-pi/releases/tag/v19.4.11). Retain the resulting image's actual byte digest and archive for restoration; this is not an instruction to rebuild an existing project's base in place.
 
-For an additional optional guest-native program, load the trusted clean archive into **your** builder as `bay-guest:local` (or set `BASE` to its immutable reference). Build from the restricted `images/` context, selecting exactly one:
+### Without Docker
+
+Use an ordinary Linux/amd64 account already allowed to create unprivileged user namespaces, with subordinate UID/GID ranges and working `newuidmap`/`newgidmap`. Put `buildctl`, `buildkitd` and `buildkit-runc` from the verified [BuildKit Linux/amd64 release](https://github.com/moby/buildkit/releases/tag/v0.35.2) and `rootlesskit` from the verified [RootlessKit x86-64 release](https://github.com/rootless-containers/rootlesskit/releases/tag/v3.4.0) on `PATH`. They can live in a private directory. No Docker socket, registry login, system service or KVM is needed to build.
+
+From the repository root, use BuildKit's upstream **daemonless launcher** (a separate script, not in the binary archive). It starts a temporary rootless worker for one build and stops it on exit. Give it a private build cache, disposable socket directory and empty environment so it neither contacts an existing worker nor reads your Docker config:
 
 ```sh
-docker buildx build --platform linux/amd64 -f images/Containerfile.optional \
-  --build-arg TOOL=pi --build-arg BASE=bay-guest:local -t bay-pi:local \
-  --output type=docker,dest=.build/bay-pi-clean.tar images/
+(
+  set -eu
+  umask 077
+  mkdir -p .build/rootless-home
+  helper=.build/buildctl-daemonless.sh
+  curl -qfLsS --proto '=https' --proto-redir '=https' -o "$helper" \
+    https://raw.githubusercontent.com/moby/buildkit/v0.35.2/examples/buildctl-daemonless/buildctl-daemonless.sh
+  echo "680e47bc3db72d10b092d41057575b60ec5fc0d6e784bb765cff8f6a7e3e5f6a  $helper" | sha256sum -c -
+  run=$(mktemp -d /tmp/bay-build.XXXXXXXX)
+  trap 'rm -rf -- "$run"' EXIT
+  env -i HOME="$PWD/.build/rootless-home" XDG_RUNTIME_DIR="$run" PATH="$PATH" \
+    USER="$(id -un)" BUILDKITD_FLAGS='--oci-worker=true --containerd-worker=false' \
+    BUILDCTL_CONNECT_RETRIES_MAX=40 sh "$helper" build --frontend dockerfile.v0 \
+    --local context=. --local dockerfile=. --opt filename=images/Containerfile \
+    --opt platform=linux/amd64 --opt target=omp \
+    --output type=docker,name=bay-guest:local,dest=.build/bay-clean.tar
+)
+```
+
+The cache in `.build/rootless-home` is only for build inputs/layers. To discard it after the worker exits, use `rootlesskit rm -rf -- "$PWD/.build/rootless-home"` as the same user (layers may contain subordinate IDs). Keep `.build/bay-clean.tar`. If the host disallows rootless workers, build on another trusted Linux/amd64 machine and transfer the archive plus its independently checked SHA-256. Don't relax host protections for this build.
+
+### Optional guest-native programs
+
+A tar export does **not** load `bay-guest:local` into a builder. With your own Docker engine and its default (Docker-driver) builder, explicitly load the trusted archive first. A remote or container-driver builder cannot see that engine's local tags; there, set `BASE` to a trusted immutable image reference the builder can actually resolve. Build from the restricted `images/` context, selecting exactly one:
+
+```sh
+docker image load --input .build/bay-clean.tar
+docker buildx build --builder default --load --platform linux/amd64 -f images/Containerfile.optional \
+  --build-arg TOOL=pi --build-arg BASE=bay-guest:local -t bay-pi:local images/
+docker image save --output .build/bay-pi-clean.tar bay-pi:local
 ```
 
 `TOOL=pi|codex|claude` selects [Pi 1.9.1](https://github.com/earendil-works/pi), [Codex 0.177.1](https://github.com/openai/codex) or [Claude Code 2.1.341](https://www.npmjs.com/package/@anthropic-ai/claude-code). `images/optional/*/package-lock.json` pins package versions, artifact integrities and upstream license declarations, including native platform packages; the exact Alpine Node builder is digest-locked in the template. The install phase is a networked, explicit image build, not a package install at project open. Review third-party package scripts and terms first. No credentials, subscription, provider or model are implied. Claude's package carries vendor-specific terms; do not treat it as MIT or redistribute it by default. Installed package notices remain under `/opt/bay-harness/node_modules/`.
 
+### Standalone verification
+
+Rootless BuildKit 0.35.2 and RootlessKit 3.4.0 built the `omp` target from public inputs with the pinned Dockerfile frontend. No Docker, KVM during the build, or lab image was used. The Docker-save archive was 185,558,528 bytes (SHA-256 `5471bc948a0e42013c9d023a382667f3f307ab79a307c281d413b2b9b4edb52b`; this identifies the measured build, not a universal rebuild hash).
+
+In a fresh private registry, the README's network-off enrollment reached a real OMP 19.4.11 terminal at `/work/repo`. UID/GID 1000, detach, a guest write and stop succeeded. The next cold open was refused at 1.02% host memory PSI; the final census was stopped. No model turn, cold continuation of this build, Docker CLI invocation or optional npm build is claimed by this trial.
+
 ## Reproducible offline integration fixture
 
-This is the **tested fixture**, not the standalone production recipe above. Requires Linux/amd64, Python ≥3.11, Go **1.27.5** at `.build/toolchain/go`, the approved `microtools/msb-image.tar` under the [fixture root](../acceptance.md) (SHA256 `043a273fab91284ab21990461aa916e53c37b0b405030602d995c983774007c5`), and the locked APKs. The default fixture root relative to the Bay checkout is `../notes/experiments/bay/local/fixtures`; set `BAY_E2E_FIXTURES` to an absolute path to use a different private store. The builder uses the lab Alpine base and only an allowlist of the OMP executable/wrapper and its loader/libraries. It excludes lab repositories, bundles, models, control scripts, socat and Herdr. Git is native Alpine Git including its HTTPS client. No files from a real home enter any layer.
+This offline fixture is separate from the standalone BuildKit recipe above. Requires Linux/amd64, Python ≥3.11, Go **1.27.5** at `.build/toolchain/go`, the approved `microtools/msb-image.tar` under the [fixture root](../acceptance.md) (SHA256 `043a273fab91284ab21990461aa916e53c37b0b405030602d995c983774007c5`), and the locked APKs. The default fixture root relative to the Bay checkout is `../notes/experiments/bay/local/fixtures`; set `BAY_E2E_FIXTURES` to an absolute path to use a different private store. The builder uses the lab Alpine base and only an allowlist of the OMP executable/wrapper and its loader/libraries. It excludes lab repositories, bundles, models, control scripts, socat and Herdr. Git is native Alpine Git including its HTTPS client. No files from a real home enter any layer.
 
 ```sh
 images/fetch-inputs.sh --pi  # explicit one-time HTTPS acquisition; omit --pi for base only
@@ -69,4 +106,4 @@ images/test-guest.sh pi
 
 The second fixture installs [Pi's complete upstream Linux/x64 release](https://github.com/earendil-works/pi/releases/tag/v1.9.1), SHA256 `14ec898a01f6d0b7ab5a7ce4f91727a34f643ad4061bf1da33bdf3b9a0b242a0`, without an npm install. All runtime/package notices supplied by these recipes stay on guest disk. Exact upstream notices are in `images/licenses/` and `/usr/local/share/licenses/bay/`; the fixture also exports the signed APK metadata's `license`, upstream URL, origin, version and recipe commit under `/usr/local/share/licenses/bay/apks/`. The distribution package sources and build recipes are available from [Alpine aports](https://gitlab.alpinelinux.org/alpine/aports); Vim's distributed license is in its runtime `doc/uganda.txt`. The lab fixture is for local verification, not a license grant to redistribute the original lab libraries. Retain source/offers and all applicable third-party notices when distributing a derived image.
 
-**Verification performed:** private v0.8.4 `msb` VMs, no guest network, synthetic Git bundle only. Verified uid/gid 1000, Vim edits, a real PTY showing an exited `echo`, no repeat on reopen, resize propagation from 91 to 109 columns with guest tmux TERM, shell dedup/cwd capture, native OMP `/new` and cold continuation. Verified Pi `--version` 1.9.1, displayed the selected older of two synthetic native histories before and after cold boot, and refused to start after its selected history was removed. No model call or provider was needed for these tests. Guest Go tests also exercise binary worktree patch transfer, index preservation and stale seed rejection. For the clean standalone recipe, the exact pinned compiler and Alpine runtime manifests/layers were verified and run in separate private no-net VMs: Go 1.26.11 built the real helper; `apk add --no-network`, uid setup, Git 2.52.1, tmux 3.6, Vim 9.2.1352, musl OMP 19.4.11 and helper inspection succeeded. Docker/BuildKit was unavailable here, so a Dockerfile frontend invocation and the optional npm-build variants are **not** claimed as tested.
+**Verification performed:** private v0.8.4 `msb` VMs, no guest network, synthetic Git bundle only. Verified uid/gid 1000, Vim edits, a real PTY showing an exited `echo`, no repeat on reopen, resize propagation from 91 to 109 columns with guest tmux TERM, shell dedup/cwd capture, native OMP `/new` and cold continuation. Verified Pi `--version` 1.9.1, displayed the selected older of two synthetic native histories before and after cold boot, and refused to start after its selected history was removed. No model call or provider was needed for these tests. Guest Go tests also exercise binary worktree patch transfer, index preservation and stale seed rejection.

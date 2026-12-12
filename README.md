@@ -31,7 +31,7 @@ $ bay exec buoy -- git status --short
 
 On **Linux x86-64**, you need access to `/dev/kvm`, Go 1.24+, Make, `/usr/bin/git`, `/usr/bin/zstd` and [space for the guest disk](docs/reference/runtime.md). Run these commands from the repository root as an ordinary user.
 
-**1. Prepare the guest image.** A clone does **not** include a bootable image. With a Linux/amd64 BuildKit builder, create the Docker-save archive below. The `omp` target includes OMP; a plain shell image does not. See the [image recipe and pinned inputs](docs/reference/guest.md#standalone-build-no-lab-checkout) before trusting a build.
+**1. Prepare the guest image.** A clone does **not** include a bootable image. With your own Linux/amd64 BuildKit builder, create the Docker-save archive below. The `omp` target includes OMP; a plain shell image does not. **No Docker installed?** Use the [rootless BuildKit instructions](docs/reference/guest.md#without-docker) to produce the same kind of archive; do not install a privileged daemon for Bay.
 
 ```sh
 mkdir -p .build
@@ -39,7 +39,7 @@ docker buildx build --platform linux/amd64 --target omp -f images/Containerfile 
   -t bay-guest:local --output type=docker,dest=.build/bay-clean.tar .
 ```
 
-**2. Prepare the host.** Build the CLI, fetch the checksum-pinned microsandbox runtime and firmware, then register the image by digest. Docker is used for the image build, not to run the guest.
+**2. Prepare the host.** Build the CLI, fetch the checksum-pinned microsandbox runtime and firmware, then register the image by digest. Rerunning the installer verifies the installed pair without downloading it again. Neither Docker nor BuildKit is needed to run the guest.
 
 ```sh
 make build

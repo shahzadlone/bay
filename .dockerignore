@@ -13,10 +13,13 @@
 !internal/profile/*.go
 !internal/policy/
 !internal/policy/*.go
-internal/**/*_test.go
+**/*_test.go
 !images/
 !images/Containerfile
 !images/apks.sha256
 !images/git-apks.sha256
 !images/cxx-apks.sha256
 !images/pi-session.mjs
+!images/licenses/
+!images/licenses/*.txt
+!images/licenses/SHA256SUMS
