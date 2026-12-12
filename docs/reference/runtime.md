@@ -15,6 +15,27 @@ No installer, firmware download, registry login, daemon or privilege escalation 
 
 **Boot admission.** Select an immutable writable disk capacity of 2, 4 or 8 GiB at enrollment. The default, including existing records, is 2 GiB. There is no in-place resize. A boot needs the disk's full capacity plus 256 MiB free on the runtime filesystem, 1–16 CPUs within the host count, 128–16384 MiB of RAM, 1 GiB of additional available host memory and 128 MiB of additional headroom under finite enclosing cgroup-v2 memory limits. A registry lock serializes launches and image loads. Bay refuses boot when memory PSI `full avg10` is at least 1%. These are admission checks, not reservations against other programs. Stop projects to release memory.
 
+### What actually grows or shrinks?
+
+**Disk capacity is fixed; host allocation is not.** A fresh VM uses shared read-only image layers and its own sparse writable `upper.ext4`. Writing can allocate host blocks. Deleting makes space reusable **in the guest**; neither deleting nor stopping is a host compaction operation. Do not count on getting those host blocks back, or edit/truncate/punch holes in a managed disk. Budget the full selected capacity per project, plus the shared archive/cache, metadata, snapshots and independent backups.
+
+**RAM is configured at creation, not resized by workload.** Bay passes `--memory NM` to MSB. That setting is not a promise to consume exactly N MiB of host RAM: resident pages and runtime overhead vary with workload. A guest process freeing memory is not equivalent to returning that much RAM to the host. Detaching keeps the VM running; stopping ends the VM process. Host filesystem caches may remain charged even after stop. Size a live cohort for the requested RAM plus overhead and measure under load, not by multiplying one idle RSS sample.
+
+**Single-VM measurement.** A private Btrfs run with a new registry, network off, one vCPU, 384 MiB configured RAM, 2 GiB disk and an empty project produced the following samples. The writable file's apparent size was **2,147,483,648 bytes at every stage**.
+
+| Stage | Guest `df -k /work/repo` used (KiB) | Host allocated to `upper.ext4` (KiB) | VM process RSS (KiB) |
+|---|---:|---:|---:|
+| Provisioned, stopped | — | 1,672 | no process |
+| Booted | 164 | 1,684 | 107,404 |
+| Wrote 24 MiB random bytes, synced | 24,740 | 26,320 | 136,116 |
+| Deleted file, synced | 164 | 26,356 | 136,132 |
+| Stopped | — | 26,412 | no process |
+
+Guest `MemTotal` stayed at 400,844 KiB across the three live samples. The image tar in this registry accounted for another 403,840 KiB and the native layer cache another 406,844 KiB, **separate from** the writable file. Count that cache once per registry for guests sharing the image, not once per guest. `df` inside the guest measures the guest filesystem; `du`/`st_blocks` on the host measures blocks attributed to a file, not necessarily exclusive physical device bytes on a copy-on-write filesystem. Use host `df` on the registry filesystem to check available space. These samples do not establish behavior after discard, with restored qcow2 layers, or with 25 active guests.
+
+To repeat, use a new disposable registry on a protected filesystem, synthetic empty `HOME`/XDG roots, and the [acceptance guards](../acceptance.md#fleet-capacity-and-continuation). This run used `tests/e2e/lab.py`'s single-project watchdog in a user scope with `MemoryMax=3G`, `MemorySwapMax=0`, `TasksMax=512`; Bay CLI SHA-256 `5b32a1fcb81aa2053bb8cd0584bdfa70cf18414b31819ccf0a8811798ab1f743`, offline image `0b80e56551b41ff4c23b8a9d0e3b24ad050b6990248630df64b271fdea6ca9eb`. Enroll with `--entry shell --network off --cpus 1 --memory 384 --disk-gib 2`, then start. In its empty guest checkout only, run `dd if=/dev/urandom of=sample bs=1M count=24 && sync`, then `rm sample && sync` as a separate step. Sample before/after each step and after `bay stop`: `stat -c '%s %b %B'` on the fresh VM's `upper.ext4` gives apparent bytes and block count × block unit; read `Rss:` from its host process's `/proc/PID/smaps_rollup`. Check the stopped census before retiring **only** the disposable registry and its short alias.
+
+### Runtime isolation
 MSB inherits a private `HOME` and `MSB_HOME`, fixed system tool path and no credentials, user config, proxy variables, desktop or Docker environment. Only the project's explicit network policy can contribute launch flags; no host checkout, user home, or arbitrary host path is mounted.
 
 **Cold transfer.** Bay captures only a **stopped** disk with native `snapshot create --integrity`; it does not transfer active processes or RAM. Restore validates one independent file-scope, managed ext4 snapshot, its layer chain and archive members against the enrolled image; the native reader handles its payload integrities. An initial disk is raw; successive captures of a restored disk may include qcow2 deltas. Full, dependent, external-resource and non-Bay archives are not accepted. MSB `create --from-snapshot` necessarily boots the new guest briefly: Bay supplies the requested policy anew, never requests inherited resources, and stops the guest before reporting restore success. Transfer imports request `off`. A real vsock echo reachable on the source returned `ENODEV` on a disk restored without the binding. This is **not** restoration without guest execution.

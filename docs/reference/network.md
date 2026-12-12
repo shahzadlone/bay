@@ -35,6 +35,42 @@ The guest's fixed transport is `http://127.0.0.1:48891/NAME` and the **same upst
 - Only `Authorization` or `X-Api-Key` can be injected, from stdin. No guest-selected upstream, header pass-through, cookies, redirect following, proxy environment, subscription login files or SSH agent. Broker errors are generic; requests, secret headers and upstream error bodies are not logged. A trusted endpoint must not echo credentials in successful response data. Credentials at rest are operator-owned **unencrypted** `0600` grant files inside `BAY_HOME/authority`, outside the guest and export. Expired records are inert; revoke to delete them. A host account with access to this state is trusted.
 - Revocation removes the name first, cancels active requests for that grant, and waits for local request leases to drain. Expiry also cancels streams. Stop closes the broker, not just its listener. Neither can undo an operation already performed upstream (a Git push, consumed tokens, or server-side work). Stopping the VM leaves unexpired grants for that same VM's next start.
 
+## Use Pi 1.9.1 without giving the guest a credential
+
+A guest running Pi does **not** inherit the host's OMP subscriptions, API keys, environment, keychain or login state. Use a Pi-equipped image and the `balanced` model grant above. Inside the guest, create `/home/dev/.pi/agent/models.json` (create its parent directory first). For the `local` grant:
+
+```json
+{
+  "providers": {
+    "bay-local": {
+      "baseUrl": "http://127.0.0.1:48891/local/v1",
+      "api": "openai-completions",
+      "apiKey": "guest-placeholder",
+      "models": [{ "id": "local-qwen" }]
+    }
+  }
+}
+```
+
+Select `bay-local/local-qwen` in Pi, or launch `pi --offline --provider bay-local --model local-qwen`. The `apiKey` above is intentionally public; Bay discards the guest header. The guest URL is the relay, **not** the upstream host's loopback URL. For a credential-free upstream, use the first `grant-model` command above unchanged. For an upstream requiring a header, use this **instead** on the host (revoke any existing `local` grant first):
+
+```sh
+printf '%s\n' 'Bearer TEST-ONLY' | bay policy grant-model \
+  --url http://127.0.0.1:8080/v1/chat/completions --model local-qwen \
+  --header Authorization --credential-stdin --ttl 15m research local
+```
+
+This example is for a synthetic local service. For an approved real service, pipe a scoped header value from the operator's secret manager, never from a guest. A key-backed upstream uses that key's account, quota and billing; activating 25 sessions does not create 25 separate allowances. A subscription login is a provider-specific flow, **not** a reusable Chat Completions API key. Some plans issue dedicated API keys: use one only if its endpoint, protocol and terms support this usage. Bay neither translates OAuth logins nor refreshes tokens. For direct Pi sign-in, `open` and a separate authorized guest login would be a different trust decision: the guest (and potentially a cold backup of it) then holds the credential.
+
+| Pinned client | Default model configuration | Default saved credentials |
+| --- | --- | --- |
+| [Pi 1.9.1](https://github.com/earendil-works/pi/blob/v1.9.1/packages/coding-agent/docs/configuration.md) | `~/.pi/agent/models.json` (JSON); `PI_CODING_AGENT_DIR` can relocate the agent directory | `auth.json` there, keyed by provider, with typed API-key or OAuth records; [supported subscriptions](https://github.com/earendil-works/pi/blob/v1.9.1/packages/coding-agent/docs/subscriptions.md) differ by provider |
+| [OMP 19.4.11](https://github.com/can1357/oh-my-pi/blob/v19.4.11/packages/coding-agent/src/session/auth-broker-config.ts) | `~/.omp/agent/models.yml` (YAML) | Local SQLite `~/.omp/agent/agent.db` by default; profiles, XDG layout or a configured OMP auth broker can change the source |
+
+These are not interchangeable formats. Do not mount or copy either client's private store, configure an OMP auth gateway into the guest, or export host credential variables to Pi. Neither a local model nor a subscription is required to start a terminal.
+
+**Compatibility check:** The digest-pinned Pi 1.9.1 Linux release rendered two synthetic streamed replies in a loopback-only network namespace. Each `pi --offline --no-session --provider bay-local --model local-qwen -p hello` run sent one text request with function tool definitions through the production Bay broker. The local test upstream observed the exact granted path and model, once with only the host's dummy Authorization and once with no Authorization. This used a test TCP-to-Unix bridge in place of the VM's vsock relay; it was not an end-to-end Pi VM run, a tool execution, an OAuth login or a paid/provider compatibility test. The separate native test below exercises guest transport. No broker rule change was needed.
+
 ## Runtime and verification
 
 `off` uses `--no-net`; `balanced` uses it plus exactly one `--vsock PRIVATE_SOCKET:48891`. There are no mounts or published ports in these arguments. `bay-guest relay` listens only on guest loopback and can dial only vsock host CID 2, port 48891. On the host each VM gets its own private Unix socket; this socket implements service HTTP only, not policy management. No generic CONNECT proxy is part of Bay. Native protected `--secret` substitution scopes by host and cannot enforce an exact repository operation or model, so it is not used for these grants.

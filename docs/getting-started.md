@@ -26,6 +26,8 @@ The example enroll explicitly fetches a public HTTPS repository **on the host**.
 
 Enrollment sets CPU, RAM and private root-disk capacity; `--disk-gib 2|4|8` is immutable for that disk. The Defra example requests 4 GiB. Plan for dependencies, build caches and independent backup space; this is not a host-volume mount or an in-place disk resizer.
 
+For 50 saved projects you do **not** need RAM for 50 running VMs. Keep inactive projects stopped. A running guest has a fixed memory allocation and a fixed disk ceiling; actual host use can grow below those ceilings. Deleting a build cache frees room inside that guest but may not return blocks to the host. A backup restores the original disk size, not a larger one. If a project outgrows it, keep the old disk and verified backup while moving the checkout, reviewed local files and native session packs to a freshly enrolled larger project; verify before retiring the old one. See the [measured storage example](reference/runtime.md#what-actually-grows-or-shrinks).
+
 `bay open --id defra` does not need a folder. Detach using guest tmux (`Ctrl-b`, then `d`); detaching is not stopping. `bay stop defra` quiesces the guest and keeps the disk. `bay start defra` cold-boots without launching the configured agent. `bay exec defra -- git status --short` runs as the guest developer. `bay owner`, `bay status defra` and `bay doctor` show writer identity, live guest evidence and discrepancies. Never `rm` backing disks as a lifecycle operation.
 
 ## Choose what starts
@@ -40,6 +42,8 @@ bay entry --preset pi defra -- --approve
 ```
 
 **OMP and Pi have native exact-session adapters.** Bay remembers their conversation IDs and directories independently. `bay entry --preset pi --resume-id UUID defra` selects an existing native conversation; missing history is an error, not a fresh session. `claude` and `codex` are configurable argv entries with guest-private state; exact continuation for those tools is not claimed. Tools are installed in the chosen image, **not shared with the host**. See the [guest/image reference](reference/guest.md).
+
+Resuming Pi does **not** log it into your host's OMP accounts. For a free local model or an approved API endpoint, use [`balanced` and the guest Pi provider example](reference/network.md#use-pi-191-without-giving-the-guest-a-credential). Only the broker needs the real upstream key. A desktop subscription is not automatically API credit.
 
 ### Bring an existing OMP conversation into its guest
 
