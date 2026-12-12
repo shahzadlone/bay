@@ -71,6 +71,65 @@ These are not interchangeable formats. Do not mount or copy either client's priv
 
 **Compatibility check:** The digest-pinned Pi 1.9.1 Linux release rendered two synthetic streamed replies in a loopback-only network namespace. Each `pi --offline --no-session --provider bay-local --model local-qwen -p hello` run sent one text request with function tool definitions through the production Bay broker. The local test upstream observed the exact granted path and model, once with only the host's dummy Authorization and once with no Authorization. This used a test TCP-to-Unix bridge in place of the VM's vsock relay; it was not an end-to-end Pi VM run, a tool execution, an OAuth login or a paid/provider compatibility test. The separate native test below exercises guest transport. No broker rule change was needed.
 
+## Use one host OMP account through a scoped gateway
+
+Pi can call [OMP 19.5.1's `auth-gateway`](https://github.com/can1357/oh-my-pi/blob/v19.5.1/docs/auth-broker-gateway.md#client-tokens) through a balanced Bay grant. It cannot consume a host subscription merely because OMP is installed. The trust chain is **project → Bay grant → scoped OMP client → one authorized account**. Direct OMP `auth-broker` access is **not** an alternative: its trusted clients can read provider keys and access tokens.
+
+**Once on the trusted host**, use the supported OMP sign-in for the account, subject to the provider's terms. Select one exact `provider/model` served by the gateway and the matching OAuth `identityKey` from `omp usage accounts`; do not guess an identity from a display name. The following uses the **synthetic** IDs from the qualification run. Replace all three selections for a real integration. Start the broker in the account's trusted OMP configuration, not in a guest: `omp auth-broker serve --bind=127.0.0.1:8765`. Keep both listeners and their master token files host-only.
+
+```sh
+# First setup only: use a NEW directory outside the profile, repo and backup.
+set -eu
+umask 077
+dir="$HOME/.bay-omp-client"
+mkdir -m 700 "$dir"
+provider=lm-studio
+model="$provider/bay-witness"
+account=account:selected
+openssl rand -hex 32 > "$dir/client.token"
+digest=$(tr -d '\n' < "$dir/client.token" | sha256sum | cut -d' ' -f1)
+jq -n --arg d "$digest" --arg m "$model" --arg p "$provider" --arg a "$account" \
+  '{bay:{tokenSha256:$d, models:[$m], accounts:{($p):[$a]}}}' > "$dir/clients.json"
+
+# In its own supervised host process, using the broker's token file in the same OMP config:
+OMP_AUTH_BROKER_URL=http://127.0.0.1:8765 omp auth-gateway serve \
+  --bind=127.0.0.1:4000 --clients="$dir/clients.json"
+```
+
+Do not omit `models` or `accounts`, use a wildcard, or set `--no-auth`. With `accounts` set, a missing OAuth identity is a denial, **not** permission to use a stored or environment API key. For a key-only service use a separate, explicitly approved [direct grant](#grant-a-model-or-git-operation) instead of removing the account constraint.
+
+**Authorize only reviewed stable project IDs**, on the host. For example, in a shell with `dir` and `model` set as above:
+
+```sh
+for id in research; do  # add only explicitly approved balanced project IDs
+  { printf 'Bearer '; cat "$dir/client.token"; } | bay policy grant-model \
+    --url http://127.0.0.1:4000/v1/chat/completions --model "$model" \
+    --header Authorization --credential-stdin --ttl 15m "$id" selected || exit 1
+done
+```
+
+These are independent grants, not a transaction. On error inspect grants already issued before retrying. **Publish Pi's nonsecret settings once** using a [reviewed profile](profiles.md) targeting `.pi/agent/models.json`. For the synthetic example the complete file is:
+
+```json
+{"providers":{"bay":{"api":"openai-completions","baseUrl":"http://127.0.0.1:48891/selected/v1","models":[{"id":"lm-studio/bay-witness"}]}}}
+```
+
+Inside the project, `pi --offline --provider bay --model lm-studio/bay-witness --api-key guest-placeholder` uses that entry. The last argument is a **public placeholder**, never a host secret. Pi 1.9.1 refused the custom provider without it or an equivalent local key setting. Keep `apiKey` assignments out of published profiles; for a native Pi preset, the trusted tool image can supply the public placeholder in its Pi launcher. The profile can follow across projects, but it neither issues nor renews authority. `bay policy revoke research selected` disables the project route. To withdraw the shared gateway client everywhere, atomically replace `clients.json` without its entry; OMP reloads approximately every 10 seconds and does not cancel already admitted work. This shared upstream client is not per-project billing or a fleet budget, and any process with the project route can call it.
+
+**What ran:** Release Pi 1.9.1, the production Bay grant/broker, release OMP 19.5.1 `auth-gateway serve` and `auth-broker serve`, and a loopback LM Studio protocol fixture, in a fresh user/PID/network namespace with only `lo`. The trusted test broker held two synthetic OAuth-shaped identities and a stored API key; the gateway also had a dummy environment key. Pi rendered one streamed reply. The fixture saw exactly the selected account's dummy access token and the unqualified upstream model. Wrong account, alternate model/role, catalog/admin paths and ungranted routes produced no extra inference. A subsequent quota `429` went back to the gateway client without using the sibling or either API key. Revoking the Bay grant denied the next request; removing the gateway client denied its bearer after reload.
+
+This was **not** a live subscription, sign-in, token refresh, LM Studio login, VM or Podman integration. The synthetic broker records exercise account selection, not issuance. The gateway intentionally ignores host `models.yml` base URL overrides; a local Pi model definition cannot redirect a real subscription provider to a test server. Do not disable TLS checks or substitute the gateway master token to force a positive result.
+
+To reproduce on Linux/x86-64 with Python 3.12+, `ip`, unprivileged user/network namespaces and the [OMP executable](https://github.com/can1357/oh-my-pi/releases/tag/v19.5.1) and [Pi release archive](https://github.com/earendil-works/pi/releases/tag/v1.9.1) (runner checks both SHA-256 digests):
+
+```sh
+work=$(mktemp -d)
+go test -c -o "$work/policy.test" ./internal/policy
+python3 -I tests/e2e/model_gateway.py --omp /path/to/omp-linux-x64 \
+  --pi-archive /path/to/pi-linux-x64.tar.gz --policy-test "$work/policy.test"
+rm -r "$work"
+```
+
 ## Runtime and verification
 
 `off` uses `--no-net`; `balanced` uses it plus exactly one `--vsock PRIVATE_SOCKET:48891`. There are no mounts or published ports in these arguments. `bay-guest relay` listens only on guest loopback and can dial only vsock host CID 2, port 48891. On the host each VM gets its own private Unix socket; this socket implements service HTTP only, not policy management. No generic CONNECT proxy is part of Bay. Native protected `--secret` substitution scopes by host and cannot enforce an exact repository operation or model, so it is not used for these grants.
