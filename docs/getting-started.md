@@ -30,6 +30,8 @@ For 50 saved projects you do **not** need RAM for 50 running VMs. Keep inactive 
 
 `bay open --id defra` does not need a folder. Detach using guest tmux (`Ctrl-b`, then `d`); detaching is not stopping. `bay stop defra` quiesces the guest and keeps the disk. `bay start defra` cold-boots without launching the configured agent. `bay exec defra -- git status --short` runs as the guest developer. `bay owner`, `bay status defra` and `bay doctor` show writer identity, live guest evidence and discrepancies. Never `rm` backing disks as a lifecycle operation.
 
+Before opening a cohort, `bay capacity defra` prints the **current** cold-boot resource decision for that project, including available RAM, disk, cgroup headroom and host memory pressure; a refusal returns a nonzero exit code. This is the launching process's resource view, not an estimate of safe session count. A live attach is different from a cold boot, and other work can consume capacity immediately afterwards. The [guarded desktop tests](acceptance.md#measuring-25-open-project-terminals-before-adding-inference) show why spare RAM alone is not enough.
+
 ## Choose what starts
 
 ```sh

@@ -29,6 +29,7 @@ const Help = `Bay — private durable project VMs (Linux, microsandbox 0.8.4)
   bay shell ID                         open a separate recovery shell
   bay exec [--tty] [--no-refresh] ID -- program arg...
   bay status [--json] [ID] | list [--json] | doctor [ID]
+  bay capacity ID                      report advisory cold-boot resource preflight as JSON
   bay plan [--json] [ID] | recipe ID   preview next open or export clean rebuild settings
   bay entry [--preset NAME] [--cwd DIR] [--resume-id UUID] ID [-- argv...]
   bay bind ID ABS_FOLDER               bind this host shortcut without mounting it
@@ -60,6 +61,12 @@ func Run(args []string, in *os.File, out, stderr io.Writer) error {
 	root, e := core.DefaultRoot()
 	if e != nil {
 		return e
+	}
+	if len(args) > 0 && args[0] == "capacity" {
+		// A query must not initialize a new registry.
+		if _, e := os.Stat(filepath.Join(root, "owner")); e != nil {
+			return e
+		}
 	}
 	s, e := core.Open(root)
 	if e != nil {
@@ -138,6 +145,8 @@ func (a *App) run(args []string) error {
 		return a.exec(cmd, rest)
 	case "status", "doctor":
 		return a.status(cmd, rest)
+	case "capacity":
+		return a.capacity(rest)
 	case "plan", "recipe":
 		return a.projectPlan(cmd, rest)
 	case "entry":
