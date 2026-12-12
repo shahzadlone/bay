@@ -2,11 +2,24 @@
 import unittest
 from unittest.mock import Mock
 
+from lab import Lab
 from run import checked_cohort
 from workload import CWD, live
 
 
 class ResidentCensus(unittest.TestCase):
+    def test_foreground_pressure_stop_never_contacts_panes(self):
+        lab = object.__new__(Lab)
+        lab.resources = lambda: dict(memory_full_avg10=1.07, available_mib=19556, disk_free_mib=835820)
+        lab.note = lambda *args, **kwargs: None
+        lab.guard_error = None
+        with self.assertRaisesRegex(RuntimeError, 'host reserve/pressure gate'):
+            lab.admit()
+        # No Herdr socket exists on this test object. Screen capture must be
+        # bypassed so a large live cohort can proceed directly to shutdown.
+        lab.failure_screens()
+        self.assertIn('1.07', lab.guard_error)
+
     def test_worker_start_does_not_change_the_interactive_process_witness(self):
         shell = f'kernel-a\n97\t{CWD}\tomp --offline --session-id A \n'
         lab = Mock()

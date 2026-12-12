@@ -88,7 +88,7 @@ class Lab:
         self.lock = threading.Lock()
         self.bin = args.bay.resolve()
         self.image = args.image.resolve()
-        self.model = self.herdr = None
+        self.model = self.herdr = self.desktop = None
         self.panes = {}
         self.launch_time = {}
         self.scenario = args.scenario
@@ -143,10 +143,21 @@ class Lab:
         return sample
 
     def admit(self):
+        try:
+            return self._admit()
+        except Exception as exc:
+            # Foreground checks can trip ahead of the two-second monitor. Skip
+            # all pane/screenshot work on that path too; go straight to teardown.
+            self.guard_error = str(exc)
+            raise
+
+    def _admit(self):
         val = self.resources()
         self.note('admission', **val)
         require(val['available_mib'] >= 5120 and val['disk_free_mib'] >= 4096 and val['memory_full_avg10'] < 1,
                 'host reserve/pressure gate: '+str(val))
+        if self.desktop is not None:
+            require(self.desktop.poll() is None,'desktop compositor probe exited or timed out')
         if self.fleet:
             limit = (self.cg/'memory.max').read_text().strip()
             require(limit.isdigit() and int(limit) <= 19*GIB,'fleet requires dedicated scope with MemoryMax<=19G')
@@ -310,7 +321,7 @@ class Lab:
                 errors.append(str(e))
         if self.herdr and self.herdr.poll() is None and self.sock.is_socket():
             self.cmd([*self.herd,'server','stop'],expect=False)
-        for child in (self.herdr,self.model):
+        for child in (self.herdr,self.model,self.desktop):
             if child and child.poll() is None:
                 child.terminate()
                 try:

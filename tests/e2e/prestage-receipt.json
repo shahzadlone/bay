@@ -1,0 +1,239 @@
+{
+  "scenario": "resident --prestage --tasked",
+  "date_utc": "2026-12-12",
+  "host": "Linux/x86_64 desktop; no change to physical pressure guard",
+  "environment": {
+    "t": 61.054,
+    "event": "environment",
+    "arch": "x86_64",
+    "kernel": "7.3.8-1-cachyos",
+    "kvm_api": 12,
+    "bay_sha256": "e2141f16cb6eff4a748dbacc89f754f28a4ad858480e25207f42ecd195ccba66",
+    "image_sha256": "5471bc948a0e42013c9d023a382667f3f307ab79a307c281d413b2b9b4edb52b",
+    "herdr": "herdr 0.9.5"
+  },
+  "fixture": {
+    "t": 63.436,
+    "event": "verified-baseline",
+    "repo": "sourcenetwork/defradb.rs",
+    "head": "9ec3af48c07d655bb974ca1f13e332ce1df5bcb3",
+    "public_bundle_sha256": "e07e935300000b962cae43730ca2d5abd005bf67fad0a132c0d5ecdd3293cf0f"
+  },
+  "inputs": {
+    "t": 64.253,
+    "event": "input-locks",
+    "image": "5471bc948a0e42013c9d023a382667f3f307ab79a307c281d413b2b9b4edb52b",
+    "revision": "eec005cd2134ec5acb7b75eed4da05c8b3f75457",
+    "attachment": "a9bd863b10d81e82bdd8bb014366d5646f01b1d6e7ae3487e2c712cccd871e25"
+  },
+  "phase_samples": {
+    "baseline": {
+      "samples": 61,
+      "median_ms": 0.055,
+      "p95_ms": 0.067,
+      "max_ms": 0.696,
+      "min_available_mib": 22904,
+      "max_host_psi": 0.0,
+      "max_scope_psi": 0.0,
+      "peak_sampled_scope_mib": 23
+    },
+    "prepare": {
+      "samples": 450,
+      "median_ms": 0.055,
+      "p95_ms": 0.079,
+      "max_ms": 0.757,
+      "min_available_mib": 22493,
+      "max_host_psi": 0.0,
+      "max_scope_psi": 0.0,
+      "peak_sampled_scope_mib": 8920
+    },
+    "open": {
+      "samples": 139,
+      "median_ms": 0.057,
+      "p95_ms": 0.124,
+      "max_ms": 0.382,
+      "min_available_mib": 19289,
+      "max_host_psi": 1.07,
+      "max_scope_psi": 0.0,
+      "peak_sampled_scope_mib": 5381
+    }
+  },
+  "prepared_slots": [
+    "p654f42-00",
+    "p654f42-01",
+    "p654f42-02",
+    "p654f42-03",
+    "p654f42-04",
+    "p654f42-05",
+    "p654f42-06",
+    "p654f42-07",
+    "p654f42-08",
+    "p654f42-09",
+    "p654f42-10",
+    "p654f42-11",
+    "p654f42-12",
+    "p654f42-13",
+    "p654f42-14",
+    "p654f42-15",
+    "p654f42-16",
+    "p654f42-17",
+    "p654f42-18",
+    "p654f42-19",
+    "p654f42-20",
+    "p654f42-21",
+    "p654f42-22",
+    "p654f42-23",
+    "p654f42-24"
+  ],
+  "stopped_boundary": {
+    "t": 510.978,
+    "count": 25
+  },
+  "live_slots": [
+    {
+      "t": 521.466,
+      "slot": 1,
+      "boot": "c962254a-5d3a-4526-b933-de0fac85d190",
+      "pid": "626",
+      "cwd": "/work/repo/subdir",
+      "available_mib": 22556,
+      "memory_full_avg10": 0.0,
+      "scope_memory_mib": 5041
+    },
+    {
+      "t": 539.49,
+      "slot": 2,
+      "boot": "be5c6fa0-19c1-4d0d-9237-e5adff18fdc7",
+      "pid": "628",
+      "cwd": "/work/repo/subdir",
+      "available_mib": 22004,
+      "memory_full_avg10": 0.0,
+      "scope_memory_mib": 2751
+    },
+    {
+      "t": 550.097,
+      "slot": 3,
+      "boot": "e910700a-c3dc-48b1-80cf-5ca69acf00c5",
+      "pid": "630",
+      "cwd": "/work/repo/subdir",
+      "available_mib": 21501,
+      "memory_full_avg10": 0.0,
+      "scope_memory_mib": 3189
+    },
+    {
+      "t": 560.715,
+      "slot": 4,
+      "boot": "7d8cdabe-0d61-4520-a9c2-2686eb5bc097",
+      "pid": "628",
+      "cwd": "/work/repo/subdir",
+      "available_mib": 20921,
+      "memory_full_avg10": 0.0,
+      "scope_memory_mib": 3438
+    },
+    {
+      "t": 571.234,
+      "slot": 5,
+      "boot": "c9b1f908-13af-45fb-b79c-d748223dfbe4",
+      "pid": "631",
+      "cwd": "/work/repo/subdir",
+      "available_mib": 20334,
+      "memory_full_avg10": 0.0,
+      "scope_memory_mib": 3762
+    },
+    {
+      "t": 582.839,
+      "slot": 6,
+      "boot": "12bdd95d-962c-4552-a75e-dd56e6798a8d",
+      "pid": "632",
+      "cwd": "/work/repo/subdir",
+      "available_mib": 19829,
+      "memory_full_avg10": 0.54,
+      "scope_memory_mib": 4163
+    },
+    {
+      "t": 615.351,
+      "slot": 7,
+      "boot": "a18953ef-9392-4aa1-80e3-45d376f5be12",
+      "pid": "628",
+      "cwd": "/work/repo/subdir",
+      "available_mib": 19408,
+      "memory_full_avg10": 0.45,
+      "scope_memory_mib": 4926
+    }
+  ],
+  "overlapping_census": {
+    "t": 572.008,
+    "event": "resident-probe",
+    "records": {
+      "p654f42-00": {
+        "boot": "c962254a-5d3a-4526-b933-de0fac85d190",
+        "pid": "626",
+        "cwd": "/work/repo/subdir",
+        "argv": "omp --offline --auto-approve --session-id 74e2be99-8d7c-40ac-9839-e6c42b3cf6d3"
+      },
+      "p654f42-01": {
+        "boot": "be5c6fa0-19c1-4d0d-9237-e5adff18fdc7",
+        "pid": "628",
+        "cwd": "/work/repo/subdir",
+        "argv": "omp --offline --auto-approve --session-id e9c8e156-06f0-4814-bc45-6c5dcf506163"
+      },
+      "p654f42-02": {
+        "boot": "e910700a-c3dc-48b1-80cf-5ca69acf00c5",
+        "pid": "630",
+        "cwd": "/work/repo/subdir",
+        "argv": "omp --offline --auto-approve --session-id c459ead0-3843-4f1e-a444-80c23c62cb1f"
+      },
+      "p654f42-03": {
+        "boot": "7d8cdabe-0d61-4520-a9c2-2686eb5bc097",
+        "pid": "628",
+        "cwd": "/work/repo/subdir",
+        "argv": "omp --offline --auto-approve --session-id 306e7f67-6c93-49c5-a09b-25eed8e06bfe"
+      },
+      "p654f42-04": {
+        "boot": "c9b1f908-13af-45fb-b79c-d748223dfbe4",
+        "pid": "631",
+        "cwd": "/work/repo/subdir",
+        "argv": "omp --offline --auto-approve --session-id 25d0d57e-3392-4bd9-9582-29e0b7673852"
+      }
+    },
+    "available_mib": 20274,
+    "disk_free_mib": 835958,
+    "memory_full_avg10": 0.0,
+    "swap_free_mib": 26057,
+    "scope_memory_mib": 3877,
+    "scope_cpu_usec": 276358580,
+    "scope_oom_kills": 0,
+    "scope_pids": 276,
+    "scope_anon_mib": 2761,
+    "scope_file_mib": 1013,
+    "scope_kernel_mib": 36,
+    "scope_memory_full_avg10": 0.0
+  },
+  "stop": {
+    "t": 649.365,
+    "event": "admission",
+    "available_mib": 19556,
+    "disk_free_mib": 835820,
+    "memory_full_avg10": 1.07,
+    "swap_free_mib": 25242,
+    "scope_memory_mib": 4477,
+    "scope_cpu_usec": 295036883,
+    "scope_oom_kills": 0,
+    "scope_pids": 365,
+    "scope_anon_mib": 3864,
+    "scope_file_mib": 495,
+    "scope_kernel_mib": 45,
+    "scope_memory_full_avg10": 0.0
+  },
+  "cleanup": {
+    "t": 654.563,
+    "event": "cleanup",
+    "errors": []
+  },
+  "shutdown_count": 25,
+  "shutdown_states": [
+    "stopped"
+  ],
+  "new_model_calls": 0,
+  "passed": false
+}
