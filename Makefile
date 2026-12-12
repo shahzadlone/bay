@@ -2,13 +2,18 @@ GO ?= $(if $(wildcard .build/toolchain/go/bin/go),$(CURDIR)/.build/toolchain/go/
 export GOCACHE ?= $(CURDIR)/.build/gocache
 export GOTOOLCHAIN = local
 
-.PHONY: build test check
+BINDIR ?= bin
+
+.PHONY: build test check release-check
 build:
-	mkdir -p bin
-	CGO_ENABLED=0 $(GO) build -trimpath -o bin/ ./cmd/...
+	mkdir -p "$(BINDIR)"
+	CGO_ENABLED=0 "$(GO)" build -trimpath -o "$(BINDIR)/" ./cmd/...
 
 test:
-	$(GO) test ./...
+	"$(GO)" test $(TESTFLAGS) ./...
 
 check:
-	$(GO) vet ./...
+	"$(GO)" vet ./...
+
+release-check:
+	sh scripts/release-check.sh "$(GO)"

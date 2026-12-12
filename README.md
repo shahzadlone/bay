@@ -72,3 +72,4 @@ Detach with `Ctrl-b`, then `d`. Back at the host prompt, `bay stop buoy` stops t
 - [Operator guide](docs/getting-started.md) — bind a folder, select an entry program, back up a project or open one through the optional Session Map picker.
 - [Checkpoints and workers](docs/reference/workflows.md) — capture a working tree or hand selected changes to a disposable guest.
 - [Acceptance report](docs/acceptance.md) — what was exercised and on which hardware.
+- [Local release check](docs/release-check.md) — build both static binaries, check recovery and run the software gate without accessing personal state. Hardware and operational sign-off are separate.
