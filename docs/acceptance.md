@@ -65,6 +65,26 @@ The [independent restore command](reference/transfer.md#rehearse-losing-the-sour
 
 These are **not** a 25-live result, a second-physical-laptop test or a fresh model turn through the picker. During the separate balanced daily workload the local model was still processing the full tool prompt (10,240 tokens processed) when the host pressure guard stopped that run. A small CPU-prefill comparison on 768 synthetic tokens measured 2.27 s at four batch threads/512 microbatch and 1.68 s at eight/128. That did not establish end-to-end capacity: the separately tuned trial stopped at 1.12% host memory PSI before a fresh reply. No resource threshold was raised.
 
+### Comparing rootless container runtimes (experimental, not a Bay provider)
+
+[Results and comparison with the VM trials](https://github.com/shahzadlone/notes/blob/main/experiments/bay/elastic-pilot.md). This single-project protocol uses the **same** OMP image, public Defra bundle and native conversation for both runtimes. It never opens a personal registry, forwards an SSH agent, or runs the agent on the bare host. It is not a 25-project launcher.
+
+1. On an operator-provisioned test host with cgroup v2, install distro Podman/crun and verified [runsc](https://gvisor.dev/docs/user_guide/install/). Use an ordinary test user with working subordinate UID/GID mappings. Do not use `sudo podman` or disable inherited confinement. Provide a private, adequately sized test pool; this script samples free space but cannot reserve space for other programs.
+2. In a new private `$inputs` stage the verified public `seed.bundle`, the offline OMP `omp.tar` locked by `elastic.py`, and the static probe (`CGO_ENABLED=0 go build -o "$inputs/elastic-probe" tests/e2e/elastic_probe.go`). Supply a **synthetic** completed OMP session pack named `UUID.tar`, its independently recorded `$pack_sha256`, and a fresh absolute `0700` `$runroot`. Never export a personal session as a benchmark fixture.
+3. Run one at a time. The engine wrapper uses a separate store per invocation, only local images, no guest networking, explicit OCI runtime, private durable directories and an enclosing budget. `native` runs **only** the file/memory probe, not an unconfined agent. The `--appliance` switch is only for the small QEMU research VM with an independent physical-host watchdog, never a replacement for the desktop reserve.
+
+```sh
+for runtime in native runsc crun; do
+  systemd-run --user --scope -p Delegate=yes -p MemoryMax=3G -p MemorySwapMax=0 -p TasksMax=512 -- \
+    python3 -B tests/e2e/elastic.py "$runtime" --inputs "$inputs" --root "$runroot" \
+      --engine "$PWD/tests/e2e/elastic-engine.sh" --pack "$pack" --pack-sha256 "$pack_sha256"
+done
+```
+
+Read each `events.jsonl` separately: expected input digests and engine identity, guest Git HEAD, synchronized 256 MiB memory/64 MiB file measurements, actual terminal process, recreation and teardown. A missing `pass` is a failed or interrupted pilot, not zero memory use. The lab keeps private stores and receipts for diagnosis; discard the disposable test OS, or reclaim only the newly created stores with the operator's rootless engine once all helpers have stopped. Cold recreation reuses private mounts; it does **not** establish portable export, another machine, a new assistant reply or safe fleet density.
+
+On the measured laptop both engine preflights refused the caller's ID mapping (exit 125). A separately provisioned Linux guest verified ordinary rootless mapping, but the outer watchdog stopped it at 1.22% full memory PSI before either workload started. The native control passed; neither container, nor the 25-session target, passed. Existing Bay projects stay on microsandbox.
+
 ### What to look at
 
 | Scenario | Evidence, distinct from merely reaching the prompt |
