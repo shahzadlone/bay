@@ -262,22 +262,14 @@ func finishProject(s *core.Store, d backend, p *restorePlan, snap string) error 
 	return s.Save(p.project)
 }
 func importFrom(s *core.Store, d backend, key []byte, archive, fork, prefix string, out io.Writer) error {
-	f, st, e := regular(archive)
-	if e != nil {
-		return e
-	}
-	defer f.Close()
-	if st.Size() > maxPlain+(512<<20) {
-		return errors.New("encrypted archive exceeds size limit")
-	}
 	stage, e := os.MkdirTemp(s.Root, ".verify-transfer-")
 	if e != nil {
 		return e
 	}
 	defer os.RemoveAll(stage)
-	a, e := readArchive(f, key, stage)
+	a, e := readArchiveFile(archive, key, stage)
 	if e != nil {
-		return fmt.Errorf("verifying encrypted archive: %w", e)
+		return e
 	}
 	ids, e := a.targetIDs(s.Owner(), fork, prefix)
 	if e != nil {

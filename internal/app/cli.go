@@ -37,6 +37,7 @@ const Help = `Bay — private durable project VMs (Linux, microsandbox 0.8.4)
   bay policy ... | set-network ID off|balanced|open
   bay checkpoint ... | worker ...      approved checkpoints and disposable children
   bay export ... | import ... | move ...  encrypted cold transport and fencing
+  bay verify --key KEY ARCHIVE           verify backup bytes without a registry or VM
   bay keygen NEW_PRIVATE_FILE           create a recovery key outside the registry
   bay repair ID | destroy --confirm ID ID
 Use BAY_HOME for dedicated private state, BAY_MSB for a pinned local runtime. No host home mounts.
@@ -48,6 +49,8 @@ func Run(args []string, in *os.File, out, stderr io.Writer) error {
 		case "help", "-h", "--help":
 			fmt.Fprint(out, Help)
 			return nil
+		case "verify":
+			return transfer.Verify(args[1:], out)
 		case "version", "--version":
 			fmt.Fprintln(out, "bay 0.1.0")
 			return nil

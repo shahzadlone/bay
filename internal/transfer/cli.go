@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,6 +10,42 @@ import (
 	"bay.local/bay/internal/core"
 	"bay.local/bay/internal/msb"
 )
+
+// Verify authenticates the entire archive before printing its project inventory.
+// It neither needs a registry nor exercises the native snapshot backend.
+func Verify(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	path := fs.String("key", "", "private 32-byte archive key file")
+	if e := fs.Parse(args); e != nil {
+		return e
+	}
+	if *path == "" || fs.NArg() != 1 {
+		return errors.New("usage: bay verify --key KEY ARCHIVE")
+	}
+	key, e := operatorKey(*path)
+	if e != nil {
+		return e
+	}
+	defer clear(key)
+	a, e := readArchiveFile(fs.Arg(0), key, "")
+	if e != nil {
+		return e
+	}
+	kind := "backup"
+	if a.Destination != "" {
+		kind = "move"
+	}
+	ids := make([]string, len(a.Projects))
+	for i := range a.Projects {
+		ids[i] = a.Projects[i].ID
+	}
+	return json.NewEncoder(out).Encode(struct {
+		Kind        string   `json:"kind"`
+		Destination string   `json:"destination_owner,omitempty"`
+		Projects    []string `json:"projects"`
+	}{kind, a.Destination, ids})
+}
 
 // Run dispatches transfer commands. Ciphertext is only published to a fresh
 // regular-file name; a pipe cannot provide a durable, no-replace handoff.

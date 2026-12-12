@@ -317,6 +317,53 @@ type staged struct {
 	signature string
 }
 
+// An empty stage hashes the stream without materializing any plaintext on disk.
+func readArchiveFile(path string, key []byte, stage string) (*staged, error) {
+	f, st, e := regular(path)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	if st.Size() > maxPlain+(512<<20) {
+		return nil, errors.New("encrypted archive exceeds size limit")
+	}
+	a, e := readArchive(f, key, stage)
+	if e != nil {
+		return nil, fmt.Errorf("verifying encrypted archive: %w", e)
+	}
+	return a, nil
+}
+
+func readObject(r io.Reader, k byte, n int64, dir string, index int) (object, string, error) {
+	h := sha256.New()
+	var name string
+	if dir == "" {
+		if _, e := io.CopyN(h, r, n); e != nil {
+			return object{}, "", e
+		}
+	} else {
+		if e := core.CheckSpace(dir, n); e != nil {
+			return object{}, "", e
+		}
+		name = filepath.Join(dir, fmt.Sprintf("%d.blob", index))
+		f, e := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if e != nil {
+			return object{}, "", e
+		}
+		_, e = io.CopyN(io.MultiWriter(f, h), r, n)
+		if e == nil && k == image {
+			e = f.Sync()
+		}
+		if ce := f.Close(); e == nil {
+			e = ce
+		}
+		if e != nil {
+			return object{}, "", e
+		}
+	}
+	return object{Kind: string(k), Digest: hex.EncodeToString(h.Sum(nil)), Size: n}, name, nil
+}
+
 func readArchive(r io.Reader, key []byte, dir string) (*staged, error) {
 	s, e := unseal(r, key)
 	if e != nil {
@@ -355,30 +402,16 @@ func readArchive(r io.Reader, key []byte, dir string) (*staged, error) {
 			a.signature = hex.EncodeToString(sum[:])
 			return &a, nil
 		}
-		if e = core.CheckSpace(dir, n); e != nil {
-			return nil, e
-		}
 		if len(actual) >= maxProjects*3 {
 			return nil, errors.New("too many dependencies")
 		}
-		name := filepath.Join(dir, fmt.Sprintf("%d.blob", len(actual)))
-		f, e := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		o, name, e := readObject(s, k, n, dir, len(actual))
 		if e != nil {
 			return nil, e
 		}
-		h := sha256.New()
-		_, e = io.CopyN(io.MultiWriter(f, h), s, n)
-		if e == nil && k == image {
-			e = f.Sync()
+		actual = append(actual, o)
+		if name != "" {
+			a.files[objKey(k, o.Digest)] = name
 		}
-		if closeErr := f.Close(); e == nil {
-			e = closeErr
-		}
-		if e != nil {
-			return nil, e
-		}
-		d := hex.EncodeToString(h.Sum(nil))
-		actual = append(actual, object{Kind: string([]byte{k}), Digest: d, Size: n})
-		a.files[objKey(k, d)] = name
 	}
 }
