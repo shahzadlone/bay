@@ -137,6 +137,11 @@ class Lab:
             for name in ('anon','file','kernel'):
                 if name in stat_fields:
                     sample['scope_'+name+'_mib']=int(stat_fields[name])//2**20
+            # Host-wide page counts, not attribution to the test or to a particular application.
+            for row in Path('/proc/vmstat').read_text().splitlines():
+                k,v=row.split()
+                if k in ('pswpin','pswpout','pgscan_direct','pgscan_kswapd'):
+                    sample['host_'+k+'_pages']=int(v)
             pressure=(self.cg/'memory.pressure').read_text().splitlines()
             full=next(line for line in pressure if line.startswith('full '))
             sample['scope_memory_full_avg10']=float(dict(v.split('=') for v in full.split()[1:])['avg10'])

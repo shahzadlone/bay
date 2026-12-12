@@ -3,11 +3,21 @@ import unittest
 from unittest.mock import Mock
 
 from lab import Lab
-from run import checked_cohort
+from run import checked_cohort, guest_memory
 from workload import CWD, live
 
 
 class ResidentCensus(unittest.TestCase):
+    def test_guest_margin_and_oom_fail_closed(self):
+        lab=Mock()
+        lab.guest.return_value='available_kib 65536\noom_kills 0\n'
+        guest_memory(lab,'a')
+        for output in ('available_kib 65535\noom_kills 0','available_kib 196608\noom_kills 1',
+                       'available_kib 196608','oom_kills 0'):
+            with self.subTest(output=output), self.assertRaisesRegex(RuntimeError,'guest memory gate'):
+                lab.guest.return_value=output
+                guest_memory(lab,'a')
+
     def test_foreground_pressure_stop_never_contacts_panes(self):
         lab = object.__new__(Lab)
         lab.resources = lambda: dict(memory_full_avg10=1.07, available_mib=19556, disk_free_mib=835820)

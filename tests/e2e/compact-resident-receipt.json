@@ -1,0 +1,28 @@
+{
+  "scenario": "resident --prestage --tasked --resident-memory-mib 384",
+  "target_projects": 25,
+  "defra_upstream_commit": "9ec3af48c07d655bb974ca1f13e332ce1df5bcb3",
+  "private_fixture_commit": "eec005cd2134ec5acb7b75eed4da05c8b3f75457",
+  "scope": {"memory_max_gib": 19, "swap_max_bytes": 0, "tasks_max": 4096, "cpu_weight": 25, "io_weight": 25},
+  "trials": [
+    {
+      "agent": "omp",
+      "image_sha256": "5471bc948a0e42013c9d023a382667f3f307ab79a307c281d413b2b9b4edb52b",
+      "baseline_complete_s": 60.053,
+      "failure_s": 84.548,
+      "stage": "first guest; waiting for model label in Herdr",
+      "guest_kernel": "Out of memory: Killed process 532 (omp) total-vm:6620956kB, anon-rss:359740kB, file-rss:852kB, shmem-rss:0kB, UID:1000 pgtables:1372kB oom_score_adj:0",
+      "last_prior_admission": {"t": 84.041, "host_available_mib": 21431, "host_full_avg10_percent": 0.0, "scope_full_avg10_percent": 0.0, "scope_oom_kills": 0},
+      "verified_live": 0, "turns": 0, "shutdown_stopped": 1, "cleanup_errors": []
+    },
+    {
+      "agent": "pi",
+      "image_sha256": "f8244a4dec69fc9ea5866fcba92f9dc8b3550fc0507805c3ef49125a0f4d9988",
+      "baseline_complete_s": 60.056,
+      "failure_s": 89.434,
+      "stage": "during enrollment of first VM; no Pi pane opened",
+      "first_failed_admission": {"t": 82.042, "host_available_mib": 18144, "host_full_avg10_percent": 1.49, "scope_full_avg10_percent": 0.0, "scope_memory_mib": 472, "scope_oom_kills": 0},
+      "verified_live": 0, "turns": 0, "shutdown_stopped": 1, "cleanup_errors": []
+    }
+  ]
+}

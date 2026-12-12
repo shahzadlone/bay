@@ -79,12 +79,16 @@ def setup_model(l,p):
     configure_model(l,p)
 
 
-def configure_model(l,p):
+def configure_model(l,p,agent='omp'):
     # Guest-side model selection is not a grant. This also permits an offline UI.
     cfg={'providers':{'bench':{'api':'openai-completions','baseUrl':'http://127.0.0.1:48891/local/v1',
           'apiKey':'offline-test-only','models':[{'id':'qwen','name':'qwen','contextWindow':32768,
                                                  'maxTokens':64,'reasoning':False,'input':['text']}]}}}
-    l.guest(p,'sh','-ec','cat > "$HOME/.omp/agent/models.yml"',data=json.dumps(cfg))
+    if agent=='pi':
+        cfg['providers']['bench']['models'][0]['cost']={k:0 for k in ('input','output','cacheRead','cacheWrite')}
+        l.guest(p,'sh','-ec','mkdir -p "$HOME/.pi/agent"; cat > "$HOME/.pi/agent/models.json"',data=json.dumps(cfg))
+    else:
+        l.guest(p,'sh','-ec','cat > "$HOME/.omp/agent/models.yml"',data=json.dumps(cfg))
 
 
 def skill(l,p,n):
@@ -112,9 +116,10 @@ def mutate(l,p):
     printf 'local seed\\n' > "$HOME/.inputrc"''','sh',p)
 
 
-def histories(l,p):
-    raw=l.guest(p,'sh','-ec','''for f in "$HOME"/.omp/agent/sessions/*/*.jsonl; do
-    [ -f "$f" ] || continue; printf '\\nBAY_FILE %s\\n' "$f"; cat "$f"; done''',record=False)
+def histories(l,p,agent='omp'):
+    raw=l.guest(p,'sh','-ec','''d="$HOME/.$1/agent/sessions"
+    for f in "$d"/*.jsonl "$d"/*/*.jsonl; do
+    [ -f "$f" ] || continue; printf '\\nBAY_FILE %s\\n' "$f"; cat "$f"; done''','sh',agent,record=False)
     docs={}
     for section in raw.split('\nBAY_FILE ')[1:]:
         filename,body=section.split('\n',1)
@@ -131,27 +136,28 @@ def histories(l,p):
     return docs
 
 
-def live(l,p, sid=None):
+def live(l,p, sid=None,agent='omp'):
     # Prove active process cwd and argv using kernel state, not a prompt, manifest cwd or a transcript header.
     data=l.guest(p,'sh','-ec','''cat /proc/sys/kernel/random/boot_id
-    for d in /proc/[0-9]*; do case "$(readlink "$d/exe" || :)" in */omp|*/omp-linux-*)
-        printf '%s\\t%s\\t' "${d##*/}" "$(readlink "$d/cwd")"; tr '\\000' ' ' < "$d/cmdline"; echo;; esac; done''',record=False)
+    for d in /proc/[0-9]*; do case "$(readlink "$d/exe" || :)" in */"$1"|*/"$1"-linux-*)
+        printf '%s\\t%s\\t' "${d##*/}" "$(readlink "$d/cwd")"; tr '\\000' ' ' < "$d/cmdline"; echo;; esac; done''','sh',agent,record=False)
     # tr renders the final NUL as one space for *every* process. Strip that
     # delimiter per row, not whitespace from whichever process happens to be last.
     lines=data.splitlines(); procs=[line.removesuffix(' ').split('\t',2) for line in lines[1:] if '\t' in line]
     # Omp's tool worker daemon is not a second interactive conversation. Pin the witness to the actual tmux pane leader.
     procs=[row for row in procs if '__omp_worker_daemon' not in row[2].split()]
     if not procs: return None
-    require(len(procs)==1 and procs[0][1]==CWD,'unexpected actual omp process set/cwd: '+repr(procs))
+    require(len(procs)==1 and procs[0][1]==CWD,f'unexpected actual {agent} process set/cwd: '+repr(procs))
     pane=l.guest(p,'tmux','-S','/home/dev/.bay/tmux.sock','display-message','-p','-t','=bay:','#{pane_pid}',record=False).strip()
     require(procs[0][0]==pane,'native process is not the displayed terminal leader')
     if sid:
-        require(sid in procs[0][2] and '--resume' in procs[0][2],'cold process did not explicitly resume expected native history: '+procs[0][2])
+        flag='--session' if agent=='pi' else '--resume'
+        require(sid in procs[0][2] and flag in procs[0][2].split(),'cold process did not explicitly resume expected native history: '+procs[0][2])
     return dict(boot=lines[0],pid=procs[0][0],cwd=procs[0][1],argv=procs[0][2])
 
 
-def turn(l,p,pane,stage,sid=None):
-    witness=eventually(lambda:live(l,p,sid),45,'live native omp')
+def turn(l,p,pane,stage,sid=None,agent='omp'):
+    witness=eventually(lambda:live(l,p,sid,agent),45,'live native '+agent)
     # Wait for a rendered model label before sending keys; a spawned process isn't a ready TUI.
     l.screen(pane,stage+'-'+p+'-ready','qwen',60)
     ready=time.monotonic()
@@ -161,7 +167,7 @@ def turn(l,p,pane,stage,sid=None):
     # inference. A submission is not credited as a persisted native turn.
     l.note('prompt-submitted',project=p,stage=stage,pane=pane,nonce=nonce,**witness)
     def proof():
-        for native,(path,h,rows) in histories(l,p).items():
+        for native,(path,h,rows) in histories(l,p,agent).items():
             msgs=[r['message'] for r in rows if r.get('type')=='message']
             index=next((i for i,m in enumerate(msgs) if m.get('role')=='user' and nonce in str(m.get('content'))),None)
             if index is None: continue
