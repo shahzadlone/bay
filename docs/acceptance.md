@@ -103,6 +103,22 @@ The `fleet` scenario requires a cgroup memory ceiling no higher than 19 GiB. A w
 
 The CLI stops owned VMs; the harness shuts down its private Herdr and model processes. Inspect `cleanup` before discarding a root. The private run directory deliberately retains disks and exact diagnostics for failed-phase investigation. Do not publish a run directory, archive key, disk, whole transcript or raw model log. A sanitized result can quote stage, exit/diagnostic, elapsed time, synthetic IDs, digests and relevant pane lines. A clean same-machine second registry is **not** a second physical device.
 
+### Measuring 25 open project terminals before adding inference
+
+Use `resident` to answer **“can I keep 25 real OMPs open in Herdr?”** without first enrolling 50 disks or loading a model. Use `resident --tasked` to attempt a second milestone in the *same* run. Start with the fixture setup and private run root above; keep the writable registry and reviewed inputs on a protected local filesystem with adequate space.
+
+```sh
+systemd-run --user --scope -p MemoryMax=19G -p MemorySwapMax=0 -p TasksMax=4096 \
+  -p CPUWeight=25 -p IOWeight=25 -- \
+  python3 -B tests/e2e/run.py resident --tasked --image /absolute/path/to/approved-omp-image.tar
+```
+
+The runner creates its own Herdr, registry and **25 separate Defra checkouts**, with one vCPU, 512 MiB configured RAM and a 2 GiB writable disk each. It requires an eight-second quiet pre-boot window for each project; the normal hard stops and two-second watchdog stay in force during enrollment, the resident hold and any inference. Each foreground OMP has its normal tools and `--offline --auto-approve`. At each fifth slot the runner checks that every member still has its original boot ID, PID, cwd and argv. At 25 it holds the cohort for ten seconds and repeats that census. This is a resident-terminal test, not a recommended memory size for a Rust build.
+
+Without `--tasked`, guests have network `off`. With `--tasked`, guests start `balanced` with **no grants**. Only after the resident milestone does the runner start a digest-checked local model in the **same capped scope**, grant one project at a time, submit a unique prompt and verify a persisted reply in its native journal. It revokes each grant before the next request and rechecks the full cohort. `resident-pass` records residency; `resident-task-pass` additionally requires 25 distinct conversations. Read the final result **and** cleanup census. Neither milestone demonstrates 25 simultaneous generations, cold restores, arbitrary repository builds or Pi fleet capacity. For those three lifecycle waves use `fleet`, not `resident`.
+
+For daily use, keep all saved projects in the picker; open the ones you are using and `bay stop ID` the ones you leave. A detached pane still consumes resources. Bay's ordinary boot checks are **not** a fleet-wide continuous watchdog. If you impose a shared cgroup budget on real work, place the processes that **launch the guests** in it and verify their membership: limiting a client that merely sends commands to an already-running Herdr server does not limit that server's descendants. Don't start a second scope to dodge a full first one.
+
 ### Choosing the next 25-live trial
 
 **For a single-host claim, use one host.** The two stops above crossed the **host-wide** memory PSI `full avg10` threshold despite ample available memory. This measures time lost to memory stalls across the host; it neither identifies which workload caused the stalls nor proves that adding a particular amount of RAM would fix them. Do not retry the claimed continuation, raise the guard, or scatter cohorts across scopes to evade it. Use a quiet, preferably dedicated KVM host and a fresh isolated registry. Pin the CLI, image and fixtures; record their digests, host CPU/RAM, free disk, kernel, cgroup limits and idle PSI before admitting guests. Run the small protocols first. A quiet baseline qualifies a host for a trial, not for a capacity claim.

@@ -13,7 +13,7 @@ import sys
 
 import daypilot
 from lab import BAY, BUILD, Lab, eventually, parallel, require
-from workload import CWD, DEFRA, decoy_attachment, enroll, histories, live, mutate, prepare, publish, setup_model, skill, snapshot, turn, verify_blobs
+from workload import CWD, DEFRA, configure_model, decoy_attachment, enroll, histories, live, mutate, prepare, publish, setup_model, skill, snapshot, turn, verify_blobs
 from resume_fleet import accept_store, arm, gentle_gate, prior_inputs
 
 
@@ -253,8 +253,52 @@ def fleet(l,v1):
     require(len(l.projects())==50,'destination lost registrations'); l.note('fleet-pass',registered=50,live_per_wave=25,phases=['fresh','cold','migrated'])
 
 
+def resident(l,ref,tasked):
+    """Measure resident working sets separately from the 50-save, three-wave protocol."""
+    import time
+    members={}; panes={}
+    def census():
+        records=dict(zip(members,parallel(lambda p:live(l,p),members)))
+        l.note('resident-probe',records=records,**l.admit())
+        checked_cohort(members,records)
+        l.note('resident-census',count=len(records))
+    for i in range(25):
+        gentle_gate(l)
+        p=l.prefix+f'-{i:02d}'
+        enroll(l,p,ref,'omp','balanced' if tasked else 'off',memory=512)
+        l.bay('entry','--preset','omp','--cwd',CWD,p,'--','--offline','--auto-approve')
+        configure_model(l,p)  # Only a public name and a dummy key. No model service yet.
+        require(l.guest(p,'git','rev-parse','HEAD','HEAD^').splitlines()==[l.revision,DEFRA],'wrong private Defra checkout')
+        panes[p]=l.pane(p)
+        members[p]=eventually(lambda:live(l,p),45,'resident '+p)
+        l.screen(panes[p],p+'-ready','qwen')
+        l.note('live-slot',project=p,slot=i+1,**members[p],**l.admit())
+        if (i+1)%5==0: census()
+    # Unchanged process identities on both sides of a shared hold, not 25 serial boots.
+    time.sleep(10)
+    census()
+    l.note('resident-pass',count=len(members),tasked=False)
+    if tasked:
+        l.start_model()
+        ids=set()
+        for p,pane in panes.items():
+            l.admit(); l.grant(p)
+            ids.add(turn(l,p,pane,'resident'))
+            l.bay('policy','revoke',p,'local')
+        census()
+        require(len(ids)==25,'non-unique conversation IDs')
+        l.note('resident-task-pass',count=len(ids),submission_concurrency=1,inference_slots=1)
+
+
+def checked_cohort(expected,observed):
+    require(observed==expected and all(observed.values()) and
+            len({v['boot'] for v in observed.values()})==len(expected),
+            'resident cohort lost or replaced a foreground member')
+
+
 def main():
-    parser=argparse.ArgumentParser(description=__doc__); parser.add_argument('scenario',choices=['profiles','conversation','daypilot','onboard','fleet'])
+    parser=argparse.ArgumentParser(description=__doc__); parser.add_argument('scenario',choices=['profiles','conversation','daypilot','onboard','fleet','resident'])
+    parser.add_argument('--tasked',action='store_true',help='resident only: after 25 live, require individual local model replies and recheck the same cohort')
     parser.add_argument('--omp-pack',action='append',type=Path,default=[],help='onboard only: two synthetic native UUID.tar packs (selected first, attachment second)')
     parser.add_argument('--session-map',type=Path,default=BAY.parent/'session-map/bin/session-map',help='standalone Session Map executable for daypilot or onboard')
     parser.add_argument('--recovery-out',type=Path,metavar='ABS_NEW_DIRECTORY',help='daypilot/onboard: capture a recovery kit in this new directory')
@@ -263,6 +307,8 @@ def main():
     parser.add_argument('--reuse-stopped-fleet',type=Path,help='previous owned pressure-stopped 50-save run; one paced ramp only')
     parser.add_argument('--reuse-owner',help='expected 32-character owner of that registry')
     args=parser.parse_args()
+    if args.tasked and args.scenario!='resident':
+        parser.error('--tasked requires resident')
     if (args.scenario=='onboard' and len(args.omp_pack)!=2) or (args.scenario!='onboard' and args.omp_pack):
         parser.error('onboard requires exactly two --omp-pack files; other scenarios do not import host sessions')
     if args.recovery_out or args.recovery_key:
@@ -280,7 +326,8 @@ def main():
         if args.scenario in ('onboard','daypilot'): picker=daypilot.install_picker(l,args.session_map)
         l.preflight()
         if not l.reuse: v1=prepare(l)
-        if args.scenario=='daypilot': daily(l,v1,picker)
+        if args.scenario=='resident': resident(l,v1,args.tasked)
+        elif args.scenario=='daypilot': daily(l,v1,picker)
         elif args.scenario=='onboard':
             from onboard import onboard
             onboard(l,v1,picker,args.omp_pack)

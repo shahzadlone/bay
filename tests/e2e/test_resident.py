@@ -1,0 +1,28 @@
+"""A partial, restarted or aliased cohort must not establish simultaneous residency."""
+import unittest
+from unittest.mock import Mock
+
+from run import checked_cohort
+from workload import CWD, live
+
+
+class ResidentCensus(unittest.TestCase):
+    def test_worker_start_does_not_change_the_interactive_process_witness(self):
+        shell = f'kernel-a\n97\t{CWD}\tomp --offline --session-id A \n'
+        lab = Mock()
+        lab.guest.side_effect = [shell, '97\n', shell + f'98\t{CWD}\tomp __omp_worker_daemon \n', '97\n']
+        initial = live(lab, 'a')
+        self.assertEqual(initial['argv'], 'omp --offline --session-id A')
+        self.assertEqual(live(lab, 'a'), initial)
+    def test_pid_namespaces_can_overlap_but_kernel_and_process_must_persist(self):
+        a = {'boot': 'kernel-a', 'pid': '97', 'cwd': '/work/repo', 'argv': 'omp --session-id A'}
+        b = dict(a, boot='kernel-b', argv='omp --session-id B')
+        members = {'a': a, 'b': b}
+        checked_cohort(members, {'b': dict(b), 'a': dict(a)})
+        for observed in ({'a': a}, {'a': a, 'b': None}, {'a': a, 'b': dict(b, pid='99')},
+                         {'a': a, 'b': dict(b, boot='later')}, {'a': b, 'b': a}):
+            with self.subTest(observed=observed), self.assertRaisesRegex(RuntimeError, 'cohort lost'):
+                checked_cohort(members, observed)
+        aliased = {'a': a, 'b': dict(b, boot=a['boot'])}
+        with self.assertRaisesRegex(RuntimeError, 'cohort lost'):
+            checked_cohort(aliased, aliased)

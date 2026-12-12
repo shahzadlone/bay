@@ -64,10 +64,10 @@ def publish(l,n):
     return h
 
 
-def enroll(l,p,ref,entry,net,*,expect=True):
+def enroll(l,p,ref,entry,net,*,memory=768,expect=True):
     l.admit()
     folder=l.root/'folders'/p; (folder/'nested').mkdir(parents=True,exist_ok=True)
-    proc=l.bay('enroll','--network',net,'--cwd',CWD,'--memory','768','--cpus','1','--image',l.image_hash,
+    proc=l.bay('enroll','--network',net,'--cwd',CWD,'--memory',str(memory),'--cpus','1','--image',l.image_hash,
                '--bind',folder,'--repo',l.bundle,'--entry',entry,'--profile',ref,p,timeout=180,expect=expect)
     if expect:
         record=l.projects()[p]; require(record['phase']=='stopped' and record['revision']==l.revision,'new project not provisioned/cold')
@@ -136,7 +136,9 @@ def live(l,p, sid=None):
     data=l.guest(p,'sh','-ec','''cat /proc/sys/kernel/random/boot_id
     for d in /proc/[0-9]*; do case "$(readlink "$d/exe" || :)" in */omp|*/omp-linux-*)
         printf '%s\\t%s\\t' "${d##*/}" "$(readlink "$d/cwd")"; tr '\\000' ' ' < "$d/cmdline"; echo;; esac; done''',record=False)
-    lines=data.strip().splitlines(); procs=[line.split('\t',2) for line in lines[1:] if '\t' in line]
+    # tr renders the final NUL as one space for *every* process. Strip that
+    # delimiter per row, not whitespace from whichever process happens to be last.
+    lines=data.splitlines(); procs=[line.removesuffix(' ').split('\t',2) for line in lines[1:] if '\t' in line]
     # Omp's tool worker daemon is not a second interactive conversation. Pin the witness to the actual tmux pane leader.
     procs=[row for row in procs if '__omp_worker_daemon' not in row[2].split()]
     if not procs: return None

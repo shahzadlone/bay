@@ -92,7 +92,8 @@ class Lab:
         self.panes = {}
         self.launch_time = {}
         self.scenario = args.scenario
-        self.fleet = args.scenario == 'fleet'
+        # Both capacity protocols need the same externally imposed cgroup limits.
+        self.fleet = args.scenario in ('fleet', 'resident')
         self.guard_error = None
         self.stopping = threading.Event()
         self.guard = None
