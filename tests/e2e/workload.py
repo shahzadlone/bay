@@ -21,7 +21,7 @@ def prepare(l):
     def git(*a):
         return l.cmd(['env','GIT_AUTHOR_DATE=2026-01-01T00:00:00Z','GIT_COMMITTER_DATE=2026-01-01T00:00:00Z','git',*a],cwd=repo).stdout.strip()
     git('init','-b','main','--template=')
-    if l.fleet:
+    if l.fleet or l.scenario in ('daypilot', 'onboard'):
         base=FIX/'microtools/inputs/root/opt/bench/seed.bundle'
         require(digest(base)==DEFRA_BUNDLE,'public baseline bundle checksum mismatch')
         refs=set(git('bundle','list-heads',base).splitlines())
@@ -75,11 +75,15 @@ def enroll(l,p,ref,entry,net,*,expect=True):
 
 
 def setup_model(l,p):
-    # This is guest-private configuration with an intentionally inert API key. Never import a host provider file.
+    l.grant(p)
+    configure_model(l,p)
+
+
+def configure_model(l,p):
+    # Guest-side model selection is not a grant. This also permits an offline UI.
     cfg={'providers':{'bench':{'api':'openai-completions','baseUrl':'http://127.0.0.1:48891/local/v1',
           'apiKey':'offline-test-only','models':[{'id':'qwen','name':'qwen','contextWindow':32768,
                                                  'maxTokens':64,'reasoning':False,'input':['text']}]}}}
-    l.grant(p)
     l.guest(p,'sh','-ec','cat > "$HOME/.omp/agent/models.yml"',data=json.dumps(cfg))
 
 
@@ -151,6 +155,9 @@ def turn(l,p,pane,stage,sid=None):
     ready=time.monotonic()
     nonce=secrets.token_hex(4)
     l.send(pane,f'Fixture {nonce}. What is 12 plus 7? Answer only with the decimal number.')
+    # Keep the independently observed process even if a safety stop interrupts
+    # inference. A submission is not credited as a persisted native turn.
+    l.note('prompt-submitted',project=p,stage=stage,pane=pane,nonce=nonce,**witness)
     def proof():
         for native,(path,h,rows) in histories(l,p).items():
             msgs=[r['message'] for r in rows if r.get('type')=='message']

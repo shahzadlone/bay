@@ -18,6 +18,8 @@ Outputs are new regular files, mode 0600, never stdout. Choose a trusted output 
 
 ## Back up and test a fork
 
+To check a copy **without a working VM host**, run `bay verify --key KEY ARCHIVE`. It reads the entire encrypted stream, authenticates its end, checks every declared object against the bytes received, and prints the project IDs, backup/move kind and (for moves) destination owner as JSON. It does not open or create `BAY_HOME`, stage plaintext files, boot KVM, or require microsandbox. A wrong key, corrupt archive or incomplete copy is an error, with no success inventory. Successful verification is not a boot test: perform an independent restore before discarding the source.
+
 ```sh
 bay stop research
 bay export --key /secure/bay-transfer.key --out /backups/research.bay research
@@ -36,6 +38,38 @@ bay import --key /secure/bay-transfer.key --fork-prefix recovered- /backups/libr
 ```
 
 `--all` selects enrolled non-worker projects, excluding retired tombstones. It holds their lifecycle locks in sorted order and includes each shared base image and applied profile once. It does not export unrelated caches, unpublished profiles, Session Maps, workers, or administrative configuration. The prefix is concatenated literally; every result must be a new valid Bay ID. All target collisions and native dependencies are checked before the first registration. Each disk is committed separately. If a later member fails, rerun the same import: already committed members are not changed.
+
+If you use Session Map, copy its portable map separately. A move keeps the original Bay ID. For a library fork, [generate a separate picker tree for the recovered IDs](https://github.com/shahzadlone/session-map/blob/main/docs/reference.md#open-a-restored-library-without-retargeting-every-entry) using the `bay verify` inventory and the same `--fork-prefix`. You do not need to re-create the folder hierarchy or edit 50 routes. Host command approvals are not restored.
+
+## Rehearse losing the source laptop
+
+The following drill uses **only synthetic projects**, not a backup of your real machine. It checks whether an independently stored archive is sufficient, not just whether a running source VM can be reopened. The source and destination commands run as separate processes and can run on separate compatible Linux/KVM hosts. Use a short, private run root on a protected filesystem on each one. No SSH credentials, cloud service, model download or personal Herdr session is needed at restore time.
+
+1. On the source, build `bin/bay` and the OMP acceptance image and prepare the [daypilot fixtures](../acceptance.md). From the Bay checkout:
+
+   ```sh
+   umask 077
+   export BAY_E2E_RUN_ROOT=$(mktemp -d "$HOME/bq.XXXXXXXX")
+   mkdir -m 700 "$BAY_E2E_RUN_ROOT/keys"
+   key="$BAY_E2E_RUN_ROOT/keys/recovery.key"
+   BAY_HOME="$BAY_E2E_RUN_ROOT/operator" bin/bay keygen "$key"
+   python3 -B tests/e2e/run.py daypilot --session-map /absolute/path/to/session-map \
+     --recovery-out "$BAY_E2E_RUN_ROOT/portable" --recovery-key "$key"
+   ```
+
+   If you already have two synthetic native OMP packs, the [offline `onboard` source protocol](../acceptance.md#taking-an-existing-host-session-into-bay) produces the same kit without running an inference server. This was the source used for the measured independent restore.
+
+2. Retain `portable/project.bay`, `portable/map.json` and `portable/expected.json` independently of the source registry. The last file records synthetic IDs and digests only; keep a trusted copy for comparison, not just one next to the archive on untrusted media. Deliver the **key separately**. On the destination, install the same verified host CLI build, pinned `msb` and firmware and this verification script with its sibling Python modules. Do not copy a registry, guest image, model, source fixture, Herdr session, or dotfiles.
+3. With the source disconnected, run from the destination checkout (`KIT`, `KEY` and `BAY_MSB` are absolute paths):
+
+   ```sh
+   umask 077
+   export BAY_E2E_RUN_ROOT=$(mktemp -d "$HOME/bq.XXXXXXXX")
+   python3 -B tests/e2e/recovery.py "$KIT" --key "$KEY" --msb "$BAY_MSB" \
+     --session-map /absolute/path/to/session-map
+   ```
+
+   The drill verifies the archive before the destination registry exists, imports a **fork**, checks it is stopped/off with no grants or host bindings, compares Git/index/untracked work, private settings, tool versions and exact bytes of both native histories and their attachment blob, then binds a new empty folder. With `--session-map`, it also regenerates the tree from the inventory and checks the original entry now points to the stopped fork. Bare `bay` from the new folder must attach a PTY to the right OMP conversation and cwd, not the newer competitor. Nothing calls a model or republishes Git data on the destination. The final census must show the guest stopped. Record which physical devices ran which half yourself: two fresh roots on the same laptop do **not** prove a hardware migration.
 
 ## Move one writer
 

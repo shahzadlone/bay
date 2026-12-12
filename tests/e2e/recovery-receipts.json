@@ -1,0 +1,151 @@
+{
+  "format": 1,
+  "scope": "One physical x86_64 Linux/KVM host, independent registries and processes; synthetic OMP packs and public Defra checkout. No new guest inference or physical-device transfer claimed.",
+  "host_omp": "19.5.1",
+  "guest_omp": "19.4.11",
+  "onboard": [
+    {
+      "t": 0.125,
+      "event": "environment",
+      "arch": "x86_64",
+      "kernel": "7.3.8-1-cachyos",
+      "kvm_api": 12,
+      "bay_sha256": "5b32a1fcb81aa2053bb8cd0584bdfa70cf18414b31819ccf0a8811798ab1f743",
+      "image_sha256": "5471bc948a0e42013c9d023a382667f3f307ab79a307c281d413b2b9b4edb52b",
+      "herdr": "herdr 0.9.5"
+    },
+    {
+      "t": 2.197,
+      "event": "verified-baseline",
+      "repo": "sourcenetwork/defradb.rs",
+      "head": "9ec3af48c07d655bb974ca1f13e332ce1df5bcb3",
+      "public_bundle_sha256": "e07e935300000b962cae43730ca2d5abd005bf67fad0a132c0d5ecdd3293cf0f"
+    },
+    {
+      "t": 3.07,
+      "event": "input-locks",
+      "image": "5471bc948a0e42013c9d023a382667f3f307ab79a307c281d413b2b9b4edb52b",
+      "revision": "eec005cd2134ec5acb7b75eed4da05c8b3f75457",
+      "attachment": "a9bd863b10d81e82bdd8bb014366d5646f01b1d6e7ae3487e2c712cccd871e25"
+    },
+    {
+      "t": 19.834,
+      "event": "map-entry",
+      "project": "p568aab-omp",
+      "group": "02bc247d0ab195d9d1a348da1d7d5fbf",
+      "entry": "15ba61aa1a1054a837e8ff280a7b7348"
+    },
+    {
+      "t": 20.691,
+      "event": "native-blobs",
+      "project": "p568aab-omp",
+      "id": "fa51574b-2318-4fb6-9334-bd3cc4e61732",
+      "hashes": [
+        "5d1e1686d460a11bbd1dac63dc6b79454283fb203f298139b4d18dd2240e03df"
+      ]
+    },
+    {
+      "t": 25.081,
+      "event": "picker-selection",
+      "project": "p568aab-omp",
+      "entry": "15ba61aa1a1054a837e8ff280a7b7348",
+      "row": ">   [BAY p568aab-omp \u00b7 stopped] Defra DB",
+      "pane": "w2:p1"
+    },
+    {
+      "t": 33.29,
+      "event": "independent-backup",
+      "archive_bytes": 384683968,
+      "version": 1,
+      "source_id": "p568aab-omp",
+      "map_sha256": "48e6bd83985ebbe076cfe4f1093e6d7bae82803149bbc0789a96fd5480b9c98f",
+      "cli_sha256": "5b32a1fcb81aa2053bb8cd0584bdfa70cf18414b31819ccf0a8811798ab1f743",
+      "archive_sha256": "5ed8ba6878082ff22583e4cf77e2b22a3bf0ba34005e25406da4b0c9f48df2e9",
+      "conversation": "a2044997-59e5-4f5f-ae55-bf0a6234e1b6",
+      "profile": "28c194228b61812f4c5b4a875fa6da37863240d47c3bd5782a4785b60fa6c39d",
+      "revision": "eec005cd2134ec5acb7b75eed4da05c8b3f75457",
+      "image": "5471bc948a0e42013c9d023a382667f3f307ab79a307c281d413b2b9b4edb52b",
+      "witnesses": {
+        "git_home_and_tools": "3fcbb68a5e3dd0324f8b885fb023de6c7888dcad0d4a9f8b3c05afb5e36a1897",
+        "journals_and_blobs": "d4f035e5ec4d7a5b6343583ad2d5476fc6b76b88149836df5aefad09810b19c5",
+        "ignored_note_and_cache": "db5b3862de75d0be0368548d2ccbaa99d78c95497c965a3edf186363e3cc3733"
+      }
+    },
+    {
+      "t": 33.29,
+      "event": "onboard",
+      "project": "p568aab-omp",
+      "selected": "a2044997-59e5-4f5f-ae55-bf0a6234e1b6",
+      "attachment_history": "fa51574b-2318-4fb6-9334-bd3cc4e61732",
+      "entry": "15ba61aa1a1054a837e8ff280a7b7348",
+      "boots": [
+        "bd8f7465-197d-4174-af2a-6fdac80fcab0",
+        "9f34c36d-7f83-41e5-bfcf-9536e30692cf"
+      ],
+      "cwd": "/work/repo/subdir",
+      "network": "off",
+      "new_model_calls": 0
+    },
+    {
+      "t": 33.357,
+      "event": "shutdown-census",
+      "registry": "s",
+      "states": {
+        "bay-4e26efa41f671c7c415c": "stopped"
+      }
+    },
+    {
+      "t": 33.484,
+      "event": "cleanup",
+      "errors": []
+    },
+    {
+      "t": 33.485,
+      "event": "result",
+      "scenario": "onboard",
+      "passed": true
+    }
+  ],
+  "independent_restore": [
+    {
+      "t": 5.797,
+      "event": "recovered-map",
+      "project": "p5bc856-p568aab-omp",
+      "entry": "15ba61aa1a1054a837e8ff280a7b7348"
+    },
+    {
+      "t": 7.974,
+      "event": "recovered-workspace",
+      "id": "p5bc856-p568aab-omp",
+      "conversation": "a2044997-59e5-4f5f-ae55-bf0a6234e1b6",
+      "cwd": "/work/repo/subdir",
+      "boot": "a73900d2-7ac3-49f7-8f2a-d67a1335c13b",
+      "network": "off",
+      "grants": 0,
+      "witnesses": {
+        "git_home_and_tools": "3fcbb68a5e3dd0324f8b885fb023de6c7888dcad0d4a9f8b3c05afb5e36a1897",
+        "ignored_note_and_cache": "db5b3862de75d0be0368548d2ccbaa99d78c95497c965a3edf186363e3cc3733",
+        "journals_and_blobs": "d4f035e5ec4d7a5b6343583ad2d5476fc6b76b88149836df5aefad09810b19c5"
+      }
+    },
+    {
+      "t": 8.462,
+      "event": "shutdown-census",
+      "registry": "s",
+      "states": {
+        "bay-9b83fde89d128ec9c975": "stopped"
+      }
+    },
+    {
+      "t": 8.462,
+      "event": "cleanup",
+      "errors": []
+    },
+    {
+      "t": 8.463,
+      "event": "result",
+      "scenario": "independent-recovery",
+      "passed": true
+    }
+  ]
+}

@@ -143,6 +143,7 @@ class Lab:
             require(tasks.isdigit() and int(tasks)<=4096,'fleet needs TasksMax<=4096')
             require(not val['scope_oom_kills'],'OOM kill in fleet scope')
             require(int(limit)//2**20-val['scope_memory_mib']>900,'scope reserve below 900 MiB')
+        return val
 
     def begin_guard(self):
         self.admit()
@@ -198,7 +199,7 @@ class Lab:
         self.image,self.image_hash=pin(self.image,self.root/'base.tar')
         self.note('environment', arch=os.uname().machine, kernel=os.uname().release,
                   kvm_api=12, bay_sha256=bay_hash, image_sha256=self.image_hash, herdr=self.cmd([self.herd[0],'--version']).stdout.strip())
-        if self.scenario != 'profiles':
+        if self.scenario in ('conversation', 'daypilot', 'fleet'):
             self.start_model()
         self.herdr = self.background([*self.herd,'server'],'herdr.log')
         def server_ready():
@@ -213,8 +214,13 @@ class Lab:
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0)); self.port = sock.getsockname()[1]
         llama = FIX/'llama'
+        # Keep historical fleet settings unchanged. The single-project daily pilot
+        # uses a smaller compute batch for the full, tool-bearing OMP prompt.
+        threads, ubatch = (min(8, len(os.sched_getaffinity(0))), 128) if self.scenario == 'daypilot' else (4, 512)
+        self.note('model-config', context=32768, slots=1, threads=4, prefill_threads=threads, ubatch=ubatch)
         self.model = self.background([llama/'llama-server','--host','127.0.0.1','--port',self.port,
-                                      '-m',model,'-a','qwen','-c','32768','-np','1','-t','4','-ngl','0'],
+                                      '-m',model,'-a','qwen','-c','32768','-np','1','-t','4',
+                                      '-tb',threads,'-ub',ubatch,'-ngl','0'],
                                       'model.log',LD_LIBRARY_PATH=str(llama))
         def healthy():
             require(self.model.poll() is None,'owned llama-server exited; see model.log')

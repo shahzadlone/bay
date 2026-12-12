@@ -41,6 +41,28 @@ bay entry --preset pi defra -- --approve
 
 **OMP and Pi have native exact-session adapters.** Bay remembers their conversation IDs and directories independently. `bay entry --preset pi --resume-id UUID defra` selects an existing native conversation; missing history is an error, not a fresh session. `claude` and `codex` are configurable argv entries with guest-private state; exact continuation for those tools is not claimed. Tools are installed in the chosen image, **not shared with the host**. See the [guest/image reference](reference/guest.md).
 
+### Bring an existing OMP conversation into its guest
+
+A fresh Git clone does not contain the host's OMP journal. To move **one** existing conversation, stop the host agent cleanly and use OMP's own `session pack`. Review what you intend to disclose: the history, attachments and artifacts can contain credentials, tool output and private notes. A session pack is **not encrypted**. Do not put it in the project, Git, a shared `/tmp` filename or an agent profile.
+
+Use a **newly enrolled guest** with the intended checkout and OMP installed. Do not unpack over a guest that already has histories or artifacts you want to keep. The target guest cwd must exist. From the trusted host, with `SESSION_FILE` and `SESSION_UUID` identifying the exact stopped source session:
+
+```sh
+umask 077
+transfer=$(mktemp -d)
+omp session pack "$SESSION_FILE" "$transfer/session.tar"
+project=defra
+guest_cwd=/work/repo
+bay exec "$project" -- sh -ec 'umask 077; f=$(mktemp)
+  cleanup() { rm -f "$f"; }; trap cleanup EXIT
+  cat > "$f"; omp session unpack "$f" --cwd "$1"' sh "$guest_cwd" < "$transfer/session.tar" &&
+bay stop "$project" &&
+bay entry --preset omp --cwd "$guest_cwd" --resume-id "$SESSION_UUID" "$project" -- --auto-approve &&
+bay open --id "$project"
+```
+
+Check the intended conversation and an attachment **before** retiring the original or removing the temporary pack. `--auto-approve` is optional and applies to the guest agent. This is explicit one-time disclosure, not a live sync: don't keep two agents writing divergent copies of the same conversation. It does not import host provider credentials or uncommitted host source changes. Review and transfer those changes separately. OMP 19.5.1 packs were exercised with guest OMP 19.4.11, a changed cwd and two competing sessions. For an untested version pair, rehearse with non-sensitive work first.
+
 ## Personalization and constrained network
 
 An **image** supplies tools and versions. A **profile** supplies reviewed, non-secret files. The **disk** holds the private checkout, edits, sessions and attachments. **Grants** are host permissions and never follow a restore.

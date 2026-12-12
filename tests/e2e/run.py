@@ -11,6 +11,7 @@ import threading
 import urllib.request
 import sys
 
+import daypilot
 from lab import BAY, BUILD, Lab, eventually, parallel, require
 from workload import CWD, DEFRA, decoy_attachment, enroll, histories, live, mutate, prepare, publish, setup_model, skill, snapshot, turn, verify_blobs
 from resume_fleet import accept_store, arm, gentle_gate, prior_inputs
@@ -146,13 +147,45 @@ def denied_model(l,p,model):
     l.note('broker-denial',project=p,model=model,http_status=403)
 
 
-def conversation(l,v1):
+def setup_conversation(l,v1):
     p=l.prefix+'-omp'; enroll(l,p,v1,'omp','balanced'); setup_model(l,p); mutate(l,p); skill(l,p,1)
     denied_model(l,p,'not-granted')
-    pane=l.pane(p); sid=turn(l,p,pane,'fresh'); w=live(l,p); decoy,blobs=decoy_attachment(l,p); require(sid!=decoy,'second conversation reused id')
+    return p
+
+
+def cold_roundtrip(l,p,sid,reopen):
+    w=live(l,p); decoy,blobs=decoy_attachment(l,p); require(sid!=decoy,'second conversation reused id')
     original=snapshot(l,p); l.stop(p)
-    require(l.projects()[p]['conversation']==sid,'stop saved wrong conversation')
-    pane=l.pane(p); turn(l,p,pane,'cold',sid); cold=live(l,p,sid); require(w['boot']!=cold['boot'],'not a cold reboot')
+    q=l.projects()[p]; require(q['phase']=='stopped' and q['conversation']==sid,'stop did not save expected conversation')
+    if l.recovery_out:
+        from recovery import save_recovery
+        save_recovery(l,p,sid)
+    pane=reopen(p); turn(l,p,pane,'cold',sid); cold=live(l,p,sid); require(w['boot']!=cold['boot'],'not a cold reboot')
+    require(snapshot(l,p)==original,'cold open changed Git state, local data, link or tool versions')
+    return cold,decoy,blobs,original
+
+
+def daily(l,v1,picker):
+    p=setup_conversation(l,v1)
+    if l.recovery_out:
+        from recovery import seed_notes
+        seed_notes(l,p)
+    require(l.guest(p,'git','rev-parse','HEAD^').strip()==DEFRA,'guest checkout lacks pinned public Defra parent')
+    require(l.projects()[p]['applied']==v1,'guest did not apply reviewed profile')
+    entry=daypilot.create_map(l,picker,p)
+    pane=daypilot.folder_open(l,p)
+    sid=turn(l,p,pane,'folder',None)
+    daypilot.editor(l,p,pane)
+    cold,decoy,blobs,state=cold_roundtrip(l,p,sid,lambda project:daypilot.picker_open(l,project,picker,entry))
+    verify_blobs(l,p,decoy,blobs)
+    require(l.guest(p,'head','-n1','/work/repo/README.md').strip()=='MAPPED-V1','picker open lost saved public README edit')
+    l.note('daypilot',project=p,entry=entry,id=sid,decoy=decoy,profile=v1,revision=l.revision,working_tree=state,**cold)
+    l.stop(p)
+
+
+def conversation(l,v1):
+    p=setup_conversation(l,v1); sid=turn(l,p,l.pane(p),'fresh')
+    cold,decoy,blobs,original=cold_roundtrip(l,p,sid,l.pane)
     l.stop(p); relocate(l,[p]); q=l.projects()[p]
     require(q['conversation']==sid and q['applied']==v1 and q['revision']==l.revision,'restored wrong conversation/profile/base')
     pane=l.pane(p); restored=eventually(lambda:live(l,p,sid),60,'offline restored exact process/cwd')
@@ -221,20 +254,37 @@ def fleet(l,v1):
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__); parser.add_argument('scenario',choices=['profiles','conversation','fleet'])
+    parser=argparse.ArgumentParser(description=__doc__); parser.add_argument('scenario',choices=['profiles','conversation','daypilot','onboard','fleet'])
+    parser.add_argument('--omp-pack',action='append',type=Path,default=[],help='onboard only: two synthetic native UUID.tar packs (selected first, attachment second)')
+    parser.add_argument('--session-map',type=Path,default=BAY.parent/'session-map/bin/session-map',help='standalone Session Map executable for daypilot or onboard')
+    parser.add_argument('--recovery-out',type=Path,metavar='ABS_NEW_DIRECTORY',help='daypilot/onboard: capture a recovery kit in this new directory')
+    parser.add_argument('--recovery-key',type=Path,metavar='ABS_PRIVATE_KEY',help='daypilot/onboard: protect the kit with this separate private key file')
     parser.add_argument('--bay',type=Path,default=BAY/'bin/bay'); parser.add_argument('--image',type=Path,default=BUILD/'guest-image.tar')
     parser.add_argument('--reuse-stopped-fleet',type=Path,help='previous owned pressure-stopped 50-save run; one paced ramp only')
     parser.add_argument('--reuse-owner',help='expected 32-character owner of that registry')
-    args=parser.parse_args(); l=Lab(args); ok=False
+    args=parser.parse_args()
+    if (args.scenario=='onboard' and len(args.omp_pack)!=2) or (args.scenario!='onboard' and args.omp_pack):
+        parser.error('onboard requires exactly two --omp-pack files; other scenarios do not import host sessions')
+    if args.recovery_out or args.recovery_key:
+        if args.scenario not in ('daypilot','onboard') or not all(p and p.is_absolute() for p in (args.recovery_out,args.recovery_key)):
+            parser.error('recovery requires daypilot or onboard and both --recovery-out and --recovery-key as absolute paths')
+    l=Lab(args); ok=False
+    l.recovery_out,l.recovery_key=args.recovery_out,args.recovery_key
     def stop(sig,frame): raise InterruptedError(l.guard_error or f'interrupted by signal {sig}')
     signal.signal(signal.SIGTERM,stop)
     try:
-        if args.reuse_stopped_fleet or args.reuse_owner:
+        if args.reuse_stopped_fleet is not None or args.reuse_owner is not None:
             require(args.scenario=='fleet' and args.reuse_stopped_fleet and args.reuse_owner,'reuse requires fleet and both --reuse options')
             v1=prior_inputs(l,args.reuse_stopped_fleet,args.reuse_owner)
-        l.begin_guard(); l.preflight()
+        l.begin_guard()
+        if args.scenario in ('onboard','daypilot'): picker=daypilot.install_picker(l,args.session_map)
+        l.preflight()
         if not l.reuse: v1=prepare(l)
-        {'profiles':profiles,'conversation':conversation,'fleet':fleet}[args.scenario](l,v1)
+        if args.scenario=='daypilot': daily(l,v1,picker)
+        elif args.scenario=='onboard':
+            from onboard import onboard
+            onboard(l,v1,picker,args.omp_pack)
+        else: {'profiles':profiles,'conversation':conversation,'fleet':fleet}[args.scenario](l,v1)
         ok=True
     except (Exception,KeyboardInterrupt) as exc:
         l.note('failure',scenario=args.scenario,error=str(exc)); print(str(exc),file=sys.stderr)
