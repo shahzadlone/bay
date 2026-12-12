@@ -137,6 +137,7 @@ func (a *staged) plan(s *core.Store, d backend, ids []string, dir string) ([]res
 			if !claim.Ready || !slices.Contains([]string{"running", "stopped"}, prior.Phase) {
 				return nil, fmt.Errorf("project %s cannot resume import in phase %s", id, prior.Phase)
 			}
+			pl.project = prior
 			pl.done = true
 		}
 		if !pl.done {
@@ -146,6 +147,24 @@ func (a *staged) plan(s *core.Store, d backend, ids []string, dir string) ([]res
 	}
 	if !unfinished {
 		return nil, errors.New("archive already imported; refusing registration collision")
+	}
+	// Do not start another member (or install objects) until all verified
+	// disks agree with the registry. A completed member may since have opened.
+	for _, pl := range plans {
+		if !pl.claim.Ready {
+			continue
+		}
+		want := "stopped"
+		if pl.done {
+			want = pl.project.Phase
+		}
+		state, err := d.State(pl.project.VM)
+		if err != nil {
+			return nil, fmt.Errorf("checking verified import %s: %w", pl.project.ID, err)
+		}
+		if state != want {
+			return nil, fmt.Errorf("verified import %s: expected native state %s, got %s; refusing to resume", pl.project.ID, want, state)
+		}
 	}
 	return plans, nil
 }

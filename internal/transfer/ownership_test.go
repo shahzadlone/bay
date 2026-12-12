@@ -237,6 +237,108 @@ func TestBackupRequiresExplicitIndependentIdentity(t *testing.T) {
 		}
 	}
 }
+type interruptedOutput struct{}
+
+func (interruptedOutput) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+type retryDisk struct {
+	*faultDisk
+	unreadable string
+	loads      int
+}
+
+func (d *retryDisk) State(vm string) (string, error) {
+	if vm == d.unreadable {
+		return "", io.ErrUnexpectedEOF
+	}
+	return d.faultDisk.State(vm)
+}
+
+func (d *retryDisk) LoadImage(digest string) error {
+	d.loads++
+	return d.faultDisk.LoadImage(digest)
+}
+
+func TestPartialLibraryChecksVerifiedMembers(t *testing.T) {
+	src, ds := registry(t)
+	seedProject(t, src, ds, "alpha")
+	seedProject(t, src, ds, "beta")
+	key := bytes.Repeat([]byte{4}, 32)
+	arc := filepath.Join(t.TempDir(), "library")
+	if err := exportTo(src, ds, key, "", arc, "", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		phase, native string
+		healthy       bool
+	}{
+		{"running", "running", true},
+		{"stopped", "missing", false},
+		{"running", "stopped", false},
+		{"stopped", "running", false},
+		{"stopped", "unreadable", false},
+		{"importing", "running", false},
+		{"importing", "stopped", true},
+	} {
+		t.Run(tc.phase+"-"+tc.native, func(t *testing.T) {
+			dst, disk := registry(t)
+			d := &retryDisk{faultDisk: disk}
+			if err := importFrom(dst, d, key, arc, "", "copy-", interruptedOutput{}); !errors.Is(err, io.ErrClosedPipe) {
+				t.Fatalf("expected interruption after first commit: %v", err)
+			}
+			p, err := dst.Load("copy-alpha")
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.Phase = tc.phase
+			if err := dst.Save(p); err != nil {
+				t.Fatal(err)
+			}
+			switch tc.native {
+			case "missing":
+				delete(d.states, p.VM)
+			case "unreadable":
+				d.unreadable = p.VM
+			default:
+				d.states[p.VM] = tc.native
+			}
+			before, count, loads := d.states[p.VM], len(d.states), d.loads
+			err = importFrom(dst, d, key, arc, "", "copy-", io.Discard)
+			if d.states[p.VM] != before || len(d.removes) != 0 {
+				t.Fatal("retry changed verified disk")
+			}
+			second, loadErr := dst.Load("copy-beta")
+			if tc.healthy {
+				if err != nil || loadErr != nil || d.states[second.VM] != "stopped" {
+					t.Fatalf("healthy retry did not finish second restore: %v, %v", err, loadErr)
+				}
+				first, err := dst.Load(p.ID)
+				if err != nil || first.VM != p.VM || first.Phase != before {
+					t.Fatalf("retry did not preserve verified member: %+v, %v", first, err)
+				}
+				d.unreadable = p.VM
+				if err = importFrom(dst, d, key, arc, "", "copy-", io.Discard); err == nil || !strings.Contains(err.Error(), "already imported") {
+					t.Fatalf("completed library should collide without inspecting disks: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), p.ID) || (tc.native == "unreadable" && !errors.Is(err, io.ErrUnexpectedEOF)) {
+				t.Fatalf("expected verified member error, got %v", err)
+			}
+			if !errors.Is(loadErr, os.ErrNotExist) || len(d.states) != count || d.loads != loads {
+				t.Fatal("retry started new import work before refusing")
+			}
+			if _, err := os.Stat(filepath.Join(dst.Root, "transfer-receipts", "copy-beta.json")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unexpected second receipt: %v", err)
+			}
+			got, err := dst.Load(p.ID)
+			if err != nil || got.Phase != tc.phase || got.VM != p.VM {
+				t.Fatalf("changed verified registration: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestInterruptedImportRefusesUnrelatedArchive(t *testing.T) {
 	s, d := registry(t)
 	key := bytes.Repeat([]byte{8}, 32)

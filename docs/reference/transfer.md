@@ -94,6 +94,8 @@ A move binds **one ID and successor generation** to one destination registry. Be
 
 If output publication fails **after retirement**, do not clear the tombstone. If the output is present it may already be usable. Otherwise repeat `move` with the **same** ID and destination, choosing an unused output name. This reads the retained cold disk without reactivating it. If destination import is interrupted, keep the exact archive and repeat the same `import`. A private receipt binds recovery to the verified manifest and reserved native disk. While the project is `importing`, ordinary opens are refused. An incomplete native boot can be stopped and discarded on retry; an already verified stopped disk can finish its registry commit without booting again. Never remove an owner marker, project record or receipt to force a retry.
 
+On a partial library retry, Bay checks verified disks before restoring another member. A completed project intentionally opened through Bay may remain running; its VM must match the project's current running or stopped state. A verified disk still awaiting its registry commit must be stopped. If a verified VM is missing, disagrees with its record, or cannot be inspected, the retry refuses to proceed rather than stopping or recreating it.
+
 This is an **operator-coordinated offline handoff**, not a distributed lock service or protection against hostile administrators. Do not clone/roll back a registry and its owner marker, run the retained guest directly with `msb`, or give an agent administrative access to the registry, keys, or snapshots.
 
 ## What travels
