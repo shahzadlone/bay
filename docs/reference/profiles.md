@@ -42,8 +42,13 @@ bay profile publish --channel stable --approve-scope "$DIGEST"
 ```sh
 bay profile-set project-a @stable       # follow approved releases
 bay profile-set project-b "$DIGEST"     # pin; also how to roll back this project
+bay profile-set project-a @stable -- project-b project-c
 bay profile resolve "$DIGEST"          # verify local published/installed bytes
 ```
+
+To queue one ref on several projects, give the first ID and ref as usual, then `--` and the remaining IDs. These are exact registry IDs, not selectors; duplicates are errors. Bulk selection requires all listed projects to be registered, running or stopped, and eligible to change profile. Bay holds their project locks in ID order and checks every record and the ref before writing any selection. An unknown project, a worker, or a project awaiting repair therefore leaves every selection alone. This does not start or inspect a VM: guest file conflicts are detected at cold open. Use a digest if all cold opens must use identical bytes; `@stable` follows the approved head at each cold open.
+
+Each project record is saved separately. On a save error Bay reports which IDs were confirmed, which to inspect, and which weren't attempted. A crash can also leave a partial selection: inspect `bay list --json` and rerun the same explicit command to finish.
 
 Ref selection queues a change for cold open; attaching to a live workspace does not reload config. For channel-wide rollback, diff an existing local digest instead of a manifest: `bay profile diff --channel stable "$PREVIOUS_DIGEST"`, review the reverse diff, then publish that digest. Keep the last known-good digest. A rollback restores profile content only, not effects of running a plugin or database migration. Back up private project state separately.
 

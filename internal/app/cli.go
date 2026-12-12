@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 const Help = `Bay — private durable project VMs (Linux, microsandbox 0.8.4)
@@ -32,7 +33,7 @@ const Help = `Bay — private durable project VMs (Linux, microsandbox 0.8.4)
   bay entry [--preset NAME] [--cwd DIR] [--resume-id UUID] ID [-- argv...]
   bay bind ID ABS_FOLDER               bind this host shortcut without mounting it
   bay profile diff|publish|...         review and publish portable config
-  bay profile-set ID @CHANNEL|HEX      pin/follow; use a previous digest to roll back
+  bay profile-set ID @CHANNEL|HEX [-- ID...]  queue a pin or channel on explicit projects
   bay profile-refresh ID               apply on cold boot, queue if already live
   bay policy ... | set-network ID off|balanced|open
   bay checkpoint ... | worker ...      approved checkpoints and disposable children
@@ -172,23 +173,7 @@ func (a *App) run(args []string) error {
 		}
 		return a.with(rest[0], func(p *core.Project) error { return a.setNetwork(p, rest[1]) })
 	case "profile-set":
-		if len(rest) != 2 {
-			return errors.New("usage: bay profile-set ID @channel|digest")
-		}
-		return a.with(rest[0], func(p *core.Project) error {
-			if e := a.mutable(p); e != nil {
-				return e
-			}
-			if _, e := profile.Resolve(a.S.Root, rest[1]); e != nil {
-				return e
-			}
-			p.Profile = rest[1]
-			if e := a.S.Save(p); e != nil {
-				return e
-			}
-			fmt.Fprintln(a.Out, "queued for next cold open")
-			return nil
-		})
+		return a.setProfile(rest)
 	case "repair", "start", "stop", "profile-refresh":
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: bay %s ID", cmd)
@@ -223,6 +208,59 @@ func (a *App) run(args []string) error {
 		return fmt.Errorf("unknown command %q; see bay help", cmd)
 	}
 }
+func (a *App) setProfile(args []string) error {
+	if len(args) != 2 && (len(args) < 4 || args[2] != "--") {
+		return errors.New("usage: bay profile-set ID @channel|digest [-- ID...]")
+	}
+	ref := args[1]
+	ids := []string{args[0]}
+	if len(args) > 2 {
+		ids = append(ids, args[3:]...)
+	}
+	slices.Sort(ids)
+	projects := make([]*core.Project, 0, len(ids))
+	for i, id := range ids {
+		if i > 0 && ids[i-1] == id {
+			return fmt.Errorf("duplicate project ID %q", id)
+		}
+		unlock, err := a.S.Lock(id)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		p, err := a.S.Load(id)
+		if err != nil {
+			return fmt.Errorf("%s: %w", id, err)
+		}
+		if err := a.mutable(p); err != nil {
+			return fmt.Errorf("%s: %w", id, err)
+		}
+		if len(ids) > 1 && p.Phase != "running" && p.Phase != "stopped" {
+			return fmt.Errorf("%s: cannot bulk-select a profile while %s", id, p.Phase)
+		}
+		projects = append(projects, p)
+	}
+	if _, err := profile.Resolve(a.S.Root, ref); err != nil {
+		return err
+	}
+	for i, p := range projects {
+		if p.Profile == ref {
+			continue
+		}
+		p.Profile = ref
+		if err := a.S.Save(p); err != nil {
+			// Save can fail syncing the directory after the rename succeeded.
+			return fmt.Errorf("saving %s: %w; confirmed %v, inspect %s, not attempted %v", p.ID, err, ids[:i], p.ID, ids[i+1:])
+		}
+	}
+	if len(ids) == 1 {
+		fmt.Fprintln(a.Out, "queued for next cold open")
+	} else {
+		fmt.Fprintf(a.Out, "queued for next cold open on %d projects\n", len(ids))
+	}
+	return nil
+}
+
 func (a *App) with(id string, fn func(*core.Project) error) error {
 	l, e := a.S.Lock(id)
 	if e != nil {
