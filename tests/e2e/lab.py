@@ -125,11 +125,22 @@ class Lab:
         psi = dict(s.split('=') for s in Path('/proc/pressure/memory').read_text().splitlines()[1].split()[1:])
         memory_events=dict(row.split() for row in (self.cg/'memory.events').read_text().splitlines())
         cpu=dict(row.split() for row in (self.cg/'cpu.stat').read_text().splitlines())
-        return {'available_mib':available//2**20,'disk_free_mib':shutil.disk_usage(self.root).free//2**20,
+        sample = {'available_mib':available//2**20,'disk_free_mib':shutil.disk_usage(self.root).free//2**20,
                 'memory_full_avg10':float(psi['avg10']), 'swap_free_mib':int(mem['SwapFree'].split()[0])//1024,
                 'scope_memory_mib':int((self.cg/'memory.current').read_text())//2**20,
                 'scope_cpu_usec':int(cpu['usage_usec']), 'scope_oom_kills':int(memory_events['oom_kill']),
                 'scope_pids':int((self.cg/'pids.current').read_text())}
+        if self.scenario == 'resident':
+            # Diagnostics, not substitutes for the host-wide stop. File cache is
+            # a cgroup charge too; current minus anon is not "per-VM overhead".
+            stat_fields=dict(row.split() for row in (self.cg/'memory.stat').read_text().splitlines())
+            for name in ('anon','file','kernel'):
+                if name in stat_fields:
+                    sample['scope_'+name+'_mib']=int(stat_fields[name])//2**20
+            pressure=(self.cg/'memory.pressure').read_text().splitlines()
+            full=next(line for line in pressure if line.startswith('full '))
+            sample['scope_memory_full_avg10']=float(dict(v.split('=') for v in full.split()[1:])['avg10'])
+        return sample
 
     def admit(self):
         val = self.resources()

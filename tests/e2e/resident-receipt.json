@@ -1,0 +1,182 @@
+{
+  "format": 1,
+  "scenario": "resident --tasked",
+  "host": {
+    "mem_total_kib": 32774704,
+    "registry_filesystem": "btrfs",
+    "storage": "local NVMe",
+    "cpu_weight": 25,
+    "io_weight": 25,
+    "scope_memory_max_bytes": 20401094656,
+    "scope_memory_swap_max_bytes": 0,
+    "scope_tasks_max": 4096
+  },
+  "guest": {
+    "memory_mib": 512,
+    "cpus": 1,
+    "disk_gib": 2,
+    "network": "balanced, no grants before 25 resident"
+  },
+  "environment": {
+    "t": 0.112,
+    "event": "environment",
+    "arch": "x86_64",
+    "kernel": "7.3.8-1-cachyos",
+    "kvm_api": 12,
+    "bay_sha256": "5b32a1fcb81aa2053bb8cd0584bdfa70cf18414b31819ccf0a8811798ab1f743",
+    "image_sha256": "5471bc948a0e42013c9d023a382667f3f307ab79a307c281d413b2b9b4edb52b",
+    "herdr": "herdr 0.9.5"
+  },
+  "baseline": {
+    "t": 2.178,
+    "event": "verified-baseline",
+    "repo": "sourcenetwork/defradb.rs",
+    "head": "9ec3af48c07d655bb974ca1f13e332ce1df5bcb3",
+    "public_bundle_sha256": "e07e935300000b962cae43730ca2d5abd005bf67fad0a132c0d5ecdd3293cf0f"
+  },
+  "inputs": {
+    "t": 3.063,
+    "event": "input-locks",
+    "image": "5471bc948a0e42013c9d023a382667f3f307ab79a307c281d413b2b9b4edb52b",
+    "revision": "eec005cd2134ec5acb7b75eed4da05c8b3f75457",
+    "attachment": "a9bd863b10d81e82bdd8bb014366d5646f01b1d6e7ae3487e2c712cccd871e25"
+  },
+  "initial_sample": {
+    "t": 0.001,
+    "event": "admission",
+    "available_mib": 23097,
+    "disk_free_mib": 843667,
+    "memory_full_avg10": 0.0,
+    "swap_free_mib": 25769,
+    "scope_memory_mib": 17,
+    "scope_cpu_usec": 76232,
+    "scope_oom_kills": 0,
+    "scope_pids": 1
+  },
+  "last_cohort": {
+    "t": 105.117,
+    "event": "resident-probe",
+    "records": {
+      "pcccc99-00": {
+        "boot": "dd404d17-33f7-4d6d-8b72-e42f2476a461",
+        "pid": "645",
+        "cwd": "/work/repo/subdir",
+        "argv": "omp --offline --auto-approve --session-id 4cb6c037-1f54-4be4-a186-a2f0a6d576bc"
+      },
+      "pcccc99-01": {
+        "boot": "bc99e9a7-fa7b-443c-a2d4-610dc475cdc1",
+        "pid": "638",
+        "cwd": "/work/repo/subdir",
+        "argv": "omp --offline --auto-approve --session-id efe4ce5b-2c0d-4e9a-95a5-6fa307802ae0"
+      },
+      "pcccc99-02": {
+        "boot": "22bfe9d6-64f8-43b1-a9b1-5cd7169889fc",
+        "pid": "640",
+        "cwd": "/work/repo/subdir",
+        "argv": "omp --offline --auto-approve --session-id 54ab5b82-91c0-4634-af70-961e926e330d"
+      },
+      "pcccc99-03": {
+        "boot": "7620120c-8d46-42a9-99a6-bd6444697e12",
+        "pid": "642",
+        "cwd": "/work/repo/subdir",
+        "argv": "omp --offline --auto-approve --session-id dd995f0c-f528-4977-9531-4d85c20f2dea"
+      },
+      "pcccc99-04": {
+        "boot": "3d91c407-0b01-447e-ae2a-d23fa57bb50a",
+        "pid": "640",
+        "cwd": "/work/repo/subdir",
+        "argv": "omp --offline --auto-approve --session-id ce6abc77-5e77-469c-afcb-afe9f10881e7"
+      }
+    },
+    "available_mib": 18972,
+    "disk_free_mib": 841634,
+    "memory_full_avg10": 0.34,
+    "swap_free_mib": 25795,
+    "scope_memory_mib": 3477,
+    "scope_cpu_usec": 83589140,
+    "scope_oom_kills": 0,
+    "scope_pids": 275
+  },
+  "admission_at_stop": {
+    "t": 130.047,
+    "event": "admission",
+    "available_mib": 18204,
+    "disk_free_mib": 841522,
+    "memory_full_avg10": 2.45,
+    "swap_free_mib": 25423,
+    "scope_memory_mib": 3163,
+    "scope_cpu_usec": 86610017,
+    "scope_oom_kills": 0,
+    "scope_pids": 267
+  },
+  "scope_observations": [
+    {
+      "t": 105.117,
+      "event": "resident-census",
+      "n": 5,
+      "memory_mib": 3477,
+      "peak_mib": 4125,
+      "anon_mib": 2759,
+      "file_mib": 623,
+      "kernel_mib": 29,
+      "shmem_mib": 13,
+      "cgroup_full_avg10": 0.0,
+      "host_full_avg10": 0.34
+    },
+    {
+      "t": 130.047,
+      "event": "safety-stop",
+      "n": null,
+      "memory_mib": 3162,
+      "peak_mib": 4125,
+      "anon_mib": 2767,
+      "file_mib": 312,
+      "kernel_mib": 28,
+      "shmem_mib": 13,
+      "cgroup_full_avg10": 0.0,
+      "host_full_avg10": 2.45
+    },
+    {
+      "t": 132.522,
+      "event": "cleanup",
+      "n": null,
+      "memory_mib": 392,
+      "peak_mib": 4125,
+      "anon_mib": 16,
+      "file_mib": 369,
+      "kernel_mib": 4,
+      "shmem_mib": 0,
+      "cgroup_full_avg10": 0.0,
+      "host_full_avg10": 3.09
+    }
+  ],
+  "shutdown": {
+    "t": 132.444,
+    "event": "shutdown-census",
+    "registry": "s",
+    "states": {
+      "bay-21eceeeff886249910b7": "stopped",
+      "bay-7c4b30148ef80d4e6a5b": "stopped",
+      "bay-7de1dd3af145f527b177": "stopped",
+      "bay-af669083f14b3d13552f": "stopped",
+      "bay-b54f13011a4eaff2f4c8": "stopped"
+    }
+  },
+  "cleanup": {
+    "t": 132.522,
+    "event": "cleanup",
+    "errors": []
+  },
+  "result": {
+    "t": 132.522,
+    "event": "result",
+    "scenario": "resident",
+    "passed": false
+  },
+  "observed": {
+    "overlapping_terminals": 5,
+    "completed_25_resident_milestones": 0,
+    "submitted_prompts": 0,
+    "persisted_replies": 0
+  }
+}
