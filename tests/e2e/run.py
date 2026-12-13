@@ -274,27 +274,45 @@ def desktop_baseline(l):
     l.note('desktop-baseline-end',monotonic=time.monotonic())
 
 
-def guest_memory(l,p):
+def kernel_oom_evidence(log):
+    # The minimal guest kernel can omit VM event counters. Require a recorded
+    # boot, not just an empty search result from a missing or rotated console.
+    data=log.read_bytes().lower()
+    require(data.startswith(b'[    0.') and data.endswith(b'\n') and
+            not any(log.parent.glob('kernel.log.*')), 'incomplete guest kernel log')
+    return any(marker in data for marker in (b'out of memory',b'oom-kill',b'oom_reaper',b'killed process'))
+
+
+def guest_memory(l,p,kernel_log=None):
     text=l.guest(p,'awk',
                  '$1=="MemAvailable:" && $3=="kB" {print "available_kib", $2} '
                  '$1=="oom_kill" {print "oom_kills", $2}',
                  '/proc/meminfo','/proc/vmstat',record=False)
     sample={k:int(v) for k,v in (line.split() for line in text.splitlines())}
+    if 'oom_kills' not in sample and kernel_log is not None:
+        sample['kernel_oom_detected']=kernel_oom_evidence(kernel_log)
     l.note('guest-memory',project=p,**sample)
-    if sample.get('available_kib',-1)<64*1024 or sample.get('oom_kills')!=0:
+    if sample.get('available_kib',-1)<64*1024 or not (sample.get('oom_kills')==0 or sample.get('kernel_oom_detected') is False):
         l.guard_error=f'{p}: guest memory gate (need 64 MiB available, zero OOM kills): {sample}'
         raise RuntimeError(l.guard_error)
 
 
-def resident(l,ref,tasked,prestage=False,memory=None,agent='omp'):
+def defra_search(l,p):
+    # Search the actual working tree, not the synthetic files in subdir.
+    paths=l.guest(p,'git','-C','/work/repo','grep','-l','-F','fn ','--','*.rs').splitlines()
+    require(paths and all(path.endswith('.rs') for path in paths),'no Defra Rust sources matched')
+    l.note('defra-search',project=p,rust_files=len(paths))
+
+
+def resident(l,ref,tasked,prestage=False,memory=None,agent='omp',work_pilot=False):
     """Measure resident working sets separately from the 50-save, three-wave protocol."""
     import time
-    members={}; panes={}
+    members={}; panes={}; logs={}; pilot_id=None
     l.note('resident-settings',agent=agent,memory_mib=512 if memory is None else memory,
-           one_guest_pilot=memory is not None,prestage=prestage,tasked=tasked)
+           one_guest_pilot=memory is not None,work_pilot=work_pilot,prestage=prestage,tasked=tasked)
     def witness(p):
         w=live(l,p,agent=agent)
-        if memory is not None and w: guest_memory(l,p)
+        if memory is not None and w: guest_memory(l,p,logs[p])
         return w
     def census():
         records=dict(zip(members,parallel(witness,members)))
@@ -304,6 +322,9 @@ def resident(l,ref,tasked,prestage=False,memory=None,agent='omp'):
     projects=[l.prefix+f'-{i:02d}' for i in range(25)]
     def configure(p):
         enroll(l,p,ref,agent,'balanced' if tasked else 'off',memory=512 if memory is None else memory)
+        if memory is not None:
+            vm=l.projects()[p]['vm']
+            logs[p]=l.stores[l.registry]/'runtime/sandboxes'/vm/'logs/kernel.log'
         flags=['--offline','--approve','--provider','bench','--model','qwen'] if agent=='pi' else ['--offline','--auto-approve']
         l.bay('entry','--preset',agent,'--cwd',CWD,p,'--',*flags)
         configure_model(l,p,agent)  # Only a public name and a dummy key. No model service yet.
@@ -317,6 +338,15 @@ def resident(l,ref,tasked,prestage=False,memory=None,agent='omp'):
                 pane=l.pane(p)
                 l.screen(pane,'memory-pilot-ready','qwen')
                 first=eventually(lambda:witness(p),45,'guest memory pilot')
+                if work_pilot:
+                    l.admit()
+                    l.start_model()
+                    l.grant(p)
+                    pilot_id=turn(l,p,pane,'work-pilot',agent=agent)
+                    l.bay('policy','revoke',p,'local')
+                    guest_memory(l,p,logs[p])
+                    defra_search(l,p)
+                    guest_memory(l,p,logs[p])
                 time.sleep(10)
                 checked_cohort({p:first},{p:witness(p)})
                 l.note('memory-pilot-pass',memory_mib=memory,**first)
@@ -330,8 +360,12 @@ def resident(l,ref,tasked,prestage=False,memory=None,agent='omp'):
         gentle_gate(l)
         if not prestage: configure(p)
         panes[p]=l.pane(p)
-        members[p]=eventually(lambda:live(l,p,agent=agent),45,'resident '+p)
         l.screen(panes[p],p+'-ready','qwen')
+        sid=pilot_id if i==0 else None
+        members[p]=eventually(lambda:live(l,p,sid,agent),45,'resident '+p)
+        if sid:
+            require(members[p]['boot']!=first['boot'],'work pilot did not cold resume')
+            l.note('work-pilot-resumed',project=p,id=sid)
         l.note('live-slot',project=p,slot=i+1,**members[p],**l.admit())
         if memory is not None or (i+1)%5==0: census()
     # Unchanged process identities on both sides of a shared hold, not 25 serial boots.
@@ -339,12 +373,15 @@ def resident(l,ref,tasked,prestage=False,memory=None,agent='omp'):
     census()
     l.note('resident-pass',count=len(members),tasked=False)
     if tasked:
-        l.start_model()
+        if not work_pilot: l.start_model()
         ids=set()
         for p,pane in panes.items():
             l.admit(); l.grant(p)
-            ids.add(turn(l,p,pane,'resident',agent=agent))
+            ids.add(turn(l,p,pane,'resident',pilot_id if p==projects[0] else None,agent))
             l.bay('policy','revoke',p,'local')
+            if work_pilot:
+                defra_search(l,p)
+                guest_memory(l,p,logs[p])
         census()
         require(len(ids)==25,'non-unique conversation IDs')
         l.note('resident-task-pass',count=len(ids),submission_concurrency=1,inference_slots=1)
@@ -363,6 +400,7 @@ def main():
     parser.add_argument('--resident-memory-mib',type=int,metavar='MIB',
                         help='resident --prestage only: qualify one live agent at this RAM size; recheck all guest identities and memory after each open')
     parser.add_argument('--resident-agent',choices=['omp','pi'],help='resident only: native agent in the supplied image (default omp)')
+    parser.add_argument('--work-pilot',action='store_true',help='qualify a local turn and Defra source search before staging the remaining guests')
     parser.add_argument('--omp-pack',action='append',type=Path,default=[],help='onboard only: two synthetic native UUID.tar packs (selected first, attachment second)')
     parser.add_argument('--session-map',type=Path,default=BAY.parent/'session-map/bin/session-map',help='standalone Session Map executable for daypilot or onboard')
     parser.add_argument('--recovery-out',type=Path,metavar='ABS_NEW_DIRECTORY',help='daypilot/onboard: capture a recovery kit in this new directory')
@@ -375,6 +413,8 @@ def main():
         parser.error('--tasked, --prestage and --resident-agent require resident')
     if args.resident_memory_mib is not None and (not args.prestage or not 128<=args.resident_memory_mib<=16384):
         parser.error('--resident-memory-mib requires --prestage and 128..16384 MiB')
+    if args.work_pilot and (not args.tasked or args.resident_memory_mib is None):
+        parser.error('--work-pilot requires --tasked, --prestage and --resident-memory-mib')
     if (args.scenario=='onboard' and len(args.omp_pack)!=2) or (args.scenario!='onboard' and args.omp_pack):
         parser.error('onboard requires exactly two --omp-pack files; other scenarios do not import host sessions')
     if args.recovery_out or args.recovery_key:
@@ -393,7 +433,7 @@ def main():
         if args.scenario in ('onboard','daypilot'): picker=daypilot.install_picker(l,args.session_map)
         l.preflight()
         if not l.reuse: v1=prepare(l)
-        if args.scenario=='resident': resident(l,v1,args.tasked,args.prestage,args.resident_memory_mib,args.resident_agent or 'omp')
+        if args.scenario=='resident': resident(l,v1,args.tasked,args.prestage,args.resident_memory_mib,args.resident_agent or 'omp',args.work_pilot)
         elif args.scenario=='daypilot': daily(l,v1,picker)
         elif args.scenario=='onboard':
             from onboard import onboard

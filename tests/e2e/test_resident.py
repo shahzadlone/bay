@@ -1,4 +1,6 @@
 """A partial, restarted or aliased cohort must not establish simultaneous residency."""
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import Mock
 
@@ -17,6 +19,22 @@ class ResidentCensus(unittest.TestCase):
             with self.subTest(output=output), self.assertRaisesRegex(RuntimeError,'guest memory gate'):
                 lab.guest.return_value=output
                 guest_memory(lab,'a')
+
+    def test_kernel_console_when_guest_has_no_event_counters(self):
+        lab=Mock()
+        lab.guest.return_value='available_kib 131072'
+        with tempfile.TemporaryDirectory() as d:
+            log=Path(d)/'kernel.log'
+            log.write_text('[    0.05] boot\n')
+            guest_memory(lab,'a',log)
+            with log.open('a') as f:
+                f.write('[    1.18] Out of memory: Killed process 532 (omp)\n')
+            with self.assertRaisesRegex(RuntimeError,'guest memory gate'):
+                guest_memory(lab,'a',log)
+            for incomplete in ('','[    1.00] late start\n','[    0.05] partial'):
+                log.write_text(incomplete)
+                with self.assertRaisesRegex(RuntimeError,'incomplete guest kernel log'):
+                    guest_memory(lab,'a',log)
 
     def test_foreground_pressure_stop_never_contacts_panes(self):
         lab = object.__new__(Lab)

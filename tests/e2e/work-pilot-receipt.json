@@ -1,0 +1,63 @@
+{
+  "scenario": "resident --prestage --tasked --resident-memory-mib 640 --work-pilot",
+  "target_projects": 25,
+  "first_run_environment": {
+    "t": 61.311,
+    "event": "environment",
+    "arch": "x86_64",
+    "kernel": "7.3.8-1-cachyos",
+    "kvm_api": 12,
+    "bay_sha256": "0e6720be3bd201a019d800fe653968caf1e209220bd8736d2325290b2614e2f7",
+    "image_sha256": "5471bc948a0e42013c9d023a382667f3f307ab79a307c281d413b2b9b4edb52b",
+    "herdr": "herdr 0.9.5"
+  },
+  "baseline": {
+    "t": 63.687,
+    "event": "verified-baseline",
+    "repo": "sourcenetwork/defradb.rs",
+    "head": "9ec3af48c07d655bb974ca1f13e332ce1df5bcb3",
+    "public_bundle_sha256": "e07e935300000b962cae43730ca2d5abd005bf67fad0a132c0d5ecdd3293cf0f"
+  },
+  "attempts": [
+    {
+      "stage": "missing guest vmstat counter",
+      "failure_s": 86.33,
+      "last_admission": {
+        "t": 86.042,
+        "available_mib": 20142,
+        "scope_memory_mib": 2325,
+        "memory_full_avg10": 0.0,
+        "scope_memory_full_avg10": 0.0,
+        "scope_oom_kills": 0
+      },
+      "guest_available_kib": [
+        387436
+      ],
+      "shutdown_stopped": 1,
+      "cleanup_errors": [],
+      "model_started": false,
+      "turns": 0,
+      "searches": 0,
+      "cohort_started": false
+    },
+    {
+      "stage": "initial host pressure refusal",
+      "failure_s": 0.001,
+      "last_admission": {
+        "t": 0.001,
+        "available_mib": 16985,
+        "scope_memory_mib": 17,
+        "memory_full_avg10": 1.43,
+        "scope_memory_full_avg10": 0.0,
+        "scope_oom_kills": 0
+      },
+      "guest_available_kib": [],
+      "shutdown_stopped": 0,
+      "cleanup_errors": [],
+      "model_started": false,
+      "turns": 0,
+      "searches": 0,
+      "cohort_started": false
+    }
+  ]
+}

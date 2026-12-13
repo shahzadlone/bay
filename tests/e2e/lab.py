@@ -92,6 +92,7 @@ class Lab:
         self.panes = {}
         self.launch_time = {}
         self.scenario = args.scenario
+        self.work_pilot = args.work_pilot
         # Both capacity protocols need the same externally imposed cgroup limits.
         self.fleet = args.scenario in ('fleet', 'resident')
         self.guard_error = None
@@ -244,7 +245,7 @@ class Lab:
         llama = FIX/'llama'
         # Keep historical fleet settings unchanged. The single-project daily pilot
         # uses a smaller compute batch for the full, tool-bearing OMP prompt.
-        threads, ubatch = (min(8, len(os.sched_getaffinity(0))), 128) if self.scenario == 'daypilot' else (4, 512)
+        threads, ubatch = (min(8, len(os.sched_getaffinity(0))), 128) if self.scenario == 'daypilot' or self.work_pilot else (4, 512)
         self.note('model-config', context=32768, slots=1, threads=4, prefill_threads=threads, ubatch=ubatch)
         self.model = self.background([llama/'llama-server','--host','127.0.0.1','--port',self.port,
                                       '-m',model,'-a','qwen','-c','32768','-np','1','-t','4',
