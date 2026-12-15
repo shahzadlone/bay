@@ -158,7 +158,9 @@ on_handoff = true
 retain = "all"
 
 [lifecycle]
-idle_shutdown_minutes = 0 # Never stop automatically.
+on_detach = "keep"
+on_empty = "stop"
+idle_shutdown_minutes = 0 # No time-based shutdown.
 
 [updates]
 approval = "per-bay"
@@ -186,7 +188,7 @@ Use the alternative [Live and Draft configuration examples](checkpoints.md#host-
 
 ### Absorbing profile and file updates
 
-**Detect automatically, approve separately in each Bay.** Following a profile or an individual configuration file means “tell me when it changes”, not “install the latest version”. This is the proposed behavior, not a change to [today’s profile commands](../getting-started.md). [Idle shutdown](console.md#idle-shutdown) is disabled by default. [Checkpoints](checkpoints.md#what-is-saved-and-when) stay local: Beginning, manual saves and seven default event triggers. Scheduled snapshots are opt-in.
+**Detect automatically, approve separately in each Bay.** Following a profile or an individual configuration file means “tell me when it changes”, not “install the latest version”. This is the proposed behavior, not a change to [today’s profile commands](../getting-started.md). [Lifecycle defaults](console.md#idle-shutdown) preserve detached work and stop verified empty runtimes without a timer. [Checkpoints](checkpoints.md#what-is-saved-and-when) stay local: Beginning, manual saves and seven default event triggers. Scheduled snapshots are opt-in.
 
 1. Track only explicitly approved source bindings and destinations. Observe changes on the trusted host and reconcile content digests on open to catch missed events. Never scan home directories, expand a grant, wake a stopped Bay or follow a replacement link. Pinned versions stay pinned. A missing source is a warning, not an instruction to delete a file. `seed` files keep private edits; tracking later revisions requires an explicit opt-in.
 2. **Settings → Updates** shows `Available`, `Approved for next start`, `Active`, `Conflict` or `Unavailable` per item. At the next interactive open, show the Bay, source, destination, old and new revision, changes and permissions. Offer **Absorb in this Bay** or **Later**. Declining, going offline or opening noninteractively leaves the previous approved version active if still authorized. Never block ordinary work merely for a pending update. If a required version is missing or revoked, refuse affected use. Do not interrupt an attached terminal to ask.

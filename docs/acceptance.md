@@ -13,6 +13,32 @@ Each invocation prints its **new** `.build/e…/proof/` directory and returns no
 
 If the checkout is on a removable drive with writable ancestors, keep the **writable VM registry and test output** on a trusted filesystem instead. Set `BAY_E2E_RUN_ROOT` to an existing, operator-owned `0700` directory with a short physical path and protected ancestors (for example, `export BAY_E2E_RUN_ROOT=$(mktemp -d "$HOME/bay-qa.XXXXXXXX")`). New `e…/proof/` directories go there. This does not change the image source, the fixture root or the runtime's storage protections. Use the same run root for a fleet continuation. Changing permissions on a shared mount to bypass a refusal is not necessary.
 
+## Draft lifecycle and crash recovery
+
+**Required after implementation, not a passing result.** Run this matrix for each provider supporting the [lifecycle policy](design/console.md#idle-shutdown), prioritizing Draft Mode. Existing cold reopen, Git bundle and recovery kit tests do not prove this contract. Use an isolated disposable registry and owned test workloads only. Never interrupt a user session, power off the operator's host or exhaust a shared disk. Use a disposable nested test machine for simulated host loss and a bounded test volume for space failures.
+
+### Prepare an independent recovery oracle
+
+1. Create a Draft from a dirty synthetic host checkout. Repeat with a folderless clone and a non-Git tree. Record the workspace ID, owner, persistent volume identity, initial host inventory and immutable Beginning. Exercise each supported automatic trigger and multiple manual saves, including duplicate labels and identical trees with distinct IDs. Include a run with only manual saves enabled.
+2. Keep expected results **outside** the Bay and its checkpoint store. For every committed point record its ID, sequence, trigger, parent, manifest digest and an independent tree inventory at capture. Include file hashes, paths, permissions, symlinks, empty directories, Git HEAD, index, staged versus unstaged edits, ignored and untracked files. Verify the actual contents, not just a checkpoint count.
+3. **After the last checkpoint**, edit a tracked file again, rename another, delete one, add ignored and untracked files and persist a new conversation turn, attachment and private-home marker. Record the exact session ID and current state separately from checkpoint expectations. For crash cases await successful file and directory flushes through the provider's durable storage boundary before acknowledging a numbered marker to the external test harness. Change a different host file independently or make the source unavailable. No checkpoint or backup between the last edit and the fault.
+
+### Exercise every exit path
+
+| Case | Required result |
+|---|---|
+| Detach, close the pane, lose the transport or exit one of two shells | Same run and intact work on reattach. Verify a detached editor, waiting agent and background server separately. Exit the last shell while a job continues; only completion of the final workload permits an empty stop. |
+| Plain Stop, Checkpoint & Stop, and verified empty stop | Confirm actual shutdown and release of runtime resources. Only Checkpoint & Stop adds a manual point. Confirm Cancel leaves the run alone and capture failure prevents Checkpoint & Stop. Repeat with edits written normally without test-only flushes to exercise graceful shutdown. |
+| Policy overrides | Test both values of each event policy, profile inheritance, per-Bay overrides, zero and positive timeouts. Check deliberate detach versus disconnect, headless Start, successor shells, unknown census, monitor restart, active jobs at expiry and a racing attach. No stray or duplicate stops. |
+| Unexpected loss | Separately interrupt an owned client, controller, agent and runtime. Simulate test-machine power loss after an acknowledged durable marker. Reconcile existing runs before starting another; a lost client or controller is not proof of runtime death. Repeat abrupt loss during an unacknowledged write to a separate file. |
+| Interrupted persistence | Inject failure before and after checkpoint manifest commit, during quiesce, after storage flush but before stopped status, and during recovery itself. Exercise low space and partial Apply/Absorb using the [transaction rules](design/checkpoints.md#shared-restore-and-apply-transaction). Incomplete points never appear as verified; a committed point with a lost reply appears exactly once. Preserve all earlier points. |
+
+### Prove recovery, not just startup
+
+- Before enabling new writers, inspect recovered state against the independent inventory. Reopen by binding and by ID where supported. Require the same Bay, newest durable files **including edits newer than the latest checkpoint**, recorded native conversation and attachments. No reseed, automatic restore, host overwrite, accidental Apply/Absorb or replay of a one-shot entry. A verified restart gets a new epoch; reconnecting to a surviving run does not.
+- Enumerate the entire history. Verify every manifest and referenced object; extract **each** checkpoint into a separate empty review tree and compare it with its original inventory. Confirm Beginning remains protected, ordering and provenance are intact, and the configured writable-open event adds exactly one point without concealing a rollback. Repeat stop/reopen and crash/recover cycles and verify again. For Live Mode use an isolated original folder and expect its direct edits, not Draft separation.
+- A crash cannot guarantee RAM, unsaved buffers or writes still in flight. Report the last verified durable marker and any uncertain tail explicitly. Missing committed data, silent rollback or corrupted history fails the drill. An intentionally damaged store must enter recovery, not automatically replace the Draft. Record provider and storage versions, fault boundary, event IDs, expected and observed digests, recovery outcome and cleanup in sanitized receipts. Mark unsupported or untested boundaries as unverified.
+
 ### Daily workflow: open one guest two ways
 
 With the same reviewed model, Herdr and MSB fixtures, the pinned public Defra bundle (see **Fixture root** below) and a separately built [Session Map](https://github.com/shahzadlone/session-map), run:

@@ -32,7 +32,7 @@ main{display:grid;grid-template-columns:215px minmax(0,1fr);gap:clamp(24px,4vw,6
 <script>
 const decisions = [
  ['storage','Local checkpoints','Keep Beginning and manual saves. By default, checkpoint before Restore, Absorb of project edits, accepting peer edits, Apply, migration or mode change, each writable open or reattach, and control handoff. No saves for previews, cancellations or Watch. Timers are off. Warn on low space; block the action if its save cannot fit. Never evict history automatically.'],
- ['idle','No automatic shutdown','Detached work keeps running. Set a custom timeout per Bay or profile only if wanted. Active or uncertain work prevents an idle stop.'],
+ ['idle','Keep detached work, stop empty runtimes','Detach keeps your shell and jobs running. When the last workload exits, Bay stops only if it can verify nothing remains. Your Draft stays on disk. Configure detach and empty behavior separately per Bay or profile. Timed shutdown is off by default.'],
  ['profiles','Review in each Bay','Detect changes to tracked profiles and files automatically. Ask before using a new revision in each Bay. Opted-in followers can share one explicit approval for that revision.'],
  ['direction','Apply and Absorb','Apply sends reviewed Draft edits to the host. Absorb brings selected host changes into a Draft or updates tracked settings in a Bay. Neither action starts a continuous sync.']
 ];

@@ -143,16 +143,28 @@ By default, each writable open, reattach or approved control handoff creates [on
 
 ## Idle shutdown
 
-**Never stop automatically** is the default, including when the console exits, all viewers leave or the host is busy. Optional per-Bay setting in `bay.toml` (or a reviewed profile):
+**Keep detached work running. Stop a verified empty runtime. No timer by default.** These are independent settings in the proposed host-side `bay.toml` or a reviewed profile. An explicit per-Bay value overrides that key in the profile. Missing keys use the defaults below. Show each effective value, its source and the provider's monitoring capability in **Settings → Lifecycle**.
 
 ```toml
 [lifecycle]
-idle_shutdown_minutes = 0 # 0 or absent: disabled. Example opt-in: 90.
+on_detach = "keep"
+on_empty = "stop"
+idle_shutdown_minutes = 0
 ```
 
-Allow nonnegative whole minutes; an explicit Bay value overrides a profile. Reflect the effective setting and its origin in **Settings → Lifecycle**. Only offer a positive timeout when a trusted runtime monitor can track activity without the console. Idle means detached with no attached clients, running jobs, pending agent requests, unsaved interactive work or outstanding operations. Unknown activity is not idle. Use elapsed monotonic time; reset on activity, monitor interruption, sleep or lost evidence. Never count downtime toward the deadline.
+| Event | Default | Alternative |
+|---|---|---|
+| Last terminal client disconnects | `on_detach = "keep"`: leave shells, agents and jobs running, even after a pane or transport disappears. | `"stop"`: on deliberate last detach offer the normal Stop review before disconnecting. Cancel keeps the attachment. A lost connection is not approval to terminate work. |
+| Last workload exits | `on_empty = "stop"`: gracefully stop only after proving no work remains. | `"keep"`: leave the runtime ready for the next open. |
+| Verified inactivity after detach | `idle_shutdown_minutes = 0`: no time-based stop. | A positive whole number, e.g. `90`, opts into graceful shutdown after that many continuously verified idle minutes. |
 
-Show the next eligible stop time and **Keep running** to reset the timer. Recheck under the lifecycle lock at expiry. A racing attach or active job cancels it. Use graceful Stop with the configured opt-in as authorization; never force-kill, invent a checkpoint or discard a failed quiesce. Report the stop reason or refusal. Test disabled, custom and inherited values, activity near expiry, unknown activity, monitor restart and stop failure.
+Reject invalid values. To keep a Bay running until explicitly stopped, set both event policies to `"keep"` and the timeout to `0`. Closing `bay -i`, releasing control during handoff or losing a viewer is not a request to shut down. Explicit **Stop** remains available regardless of these settings.
+
+**Empty is not detached or quiet.** An open shell, Vim buffer, agent waiting for input, worker, build, development server, scheduled user task or pending operation keeps a Bay nonempty. If the shell exits first, keep monitoring the remaining jobs; evaluate again when the last one finishes. Ignore only identified provider infrastructure such as the guest init and Bay supervisor. Never infer emptiness from CPU usage, a missing PTY, a PID count or one disconnected client. `bay start` intentionally boots without an entry: arm the empty rule only after work has started and transitioned to empty. Do not stop in the gap between an agent exiting and its configured successor shell starting.
+
+**Safe shutdown:** the trusted monitor must outlive the console. Unknown activity, a stale run identity or an incomplete process census means **keep running** and explain why automatic stop is unavailable. Idle is distinct from empty: a provider may attest an inactive, safely stoppable session, but elapsed time alone cannot prove a shell has no unsaved work. Require no clients, pending requests, unsaved state, jobs or active transfers for a timed stop. Use monotonic elapsed time; reset on activity, monitor interruption, sleep or lost evidence. Display the deadline and **Keep running** to reset it.
+
+If empty and timed rules coincide, issue just one stop. Under the lifecycle lock revalidate the epoch, block new work admission and recheck occupancy before quiescing. A competing open, handoff, new job or changed evidence cancels the automatic decision. If the provider cannot exclude racing work, do not auto-stop. Flush durable storage, verify shutdown and record the reason; never force-kill or add a shutdown checkpoint. On failure surface the observed state, not a false success. Reopen the existing durable Draft as described [above](#stop-a-draft-and-come-back). Require the [lifecycle and crash recovery drills](../acceptance.md#draft-lifecycle-and-crash-recovery) before enabling a provider.
 
 ### Why not just attach twice?
 
