@@ -35,9 +35,7 @@ mode = "original"
 source = "/projects/atlas"
 
 [checkpoints]
-before_write = ["restore", "absorb", "peer-accept", "apply", "migrate"]
-on_open = true
-on_handoff = true
+frequency = "minimal"
 retain = "all"
 ```
 
@@ -51,28 +49,41 @@ apply_target = "/projects/atlas"
 apply_paths = ["src/", "tests/", "README.md"]
 
 [checkpoints]
-before_write = ["restore", "absorb", "peer-accept", "apply", "migrate"]
-on_open = true
-on_handoff = true
+frequency = "minimal"
 retain = "all"
 ```
 
 - `source` is the only writable Original root. Reject seed and Apply keys in A. For B, `copy` takes an independent copy of the approved tree, including dirty, staged, untracked and ignored data. Show the inventory and estimated bytes **before** approval. Do not assume `.gitignore` means safe to share. Move private inputs outside the root or choose a different seed before enrollment.
 - For `seed = "clone"`, use a credential-free approved repository source and a required `revision` resolved to a pinned commit before materialization. Preview selected history, submodules, large-file objects and missing local-only files. Require explicit approval for additional fetches; never follow repository-provided setup instructions on the host. Do not borrow mutable objects, hard links or alternates from the host. [Git documents both local clone races and shared-store dependencies](https://git-scm.com/docs/git-clone#Documentation/git-clone.txt---local). An empty directory and a non-Git project are valid copy inputs.
 - No `apply_target` or no allowed paths disables Apply. A trailing slash selects a subtree; other paths are literal root-relative files. No interpolation, traversal or implicit parent access. The list is a ceiling, not standing consent to write. It **never** narrows checkpoint coverage.
-- The default is local storage, `retain = "all"`, no timer and the seven event triggers shown above. Never evict or move checkpoints to another disk or service because space is low. Operator-initiated backups are separate. These defaults also apply when `[checkpoints]` is absent.
+- Defaults without `[checkpoints]`: local storage, Minimal, `retain = "all"` and no timer. Low space never authorizes moving or deleting history. Operator-initiated backups are separate.
 
-Optional override for **Beginning and manual saves only** (no timer):
+### Checkpoint frequency
+
+**Frequency decides when to save. [Retention](#limit-checkpoint-history) decides how many saves survive.** Choose per Bay or reusable profile. Every preset protects Beginning, permits manual saves and preserves mandatory destination undo records and cold migration backups. None automatically includes private conversations or a second workspace.
+
+| `frequency` | Automatic workspace checkpoints |
+|---|---|
+| `manual` | None after Beginning. **Checkpoint & Stop** remains available explicitly. |
+| `minimal` (default) | Before a graceful stop, including verified empty or enabled idle shutdown. No saves merely for opening, reattaching or detaching. |
+| `balanced` | Minimal plus before Restore, project Absorb, peer acceptance, Apply and migration or mode change. |
+| `frequent` | Balanced plus before every writable open, reattach and approved control handoff. |
 
 ```toml
 [checkpoints]
-retain = "all"
-before_write = []
-on_open = false
-on_handoff = false
+frequency = "frequent"
+retain = 10
+# Optional independent overrides:
+# on_stop = true
+# on_open = false
+# on_handoff = false
+# before_write = ["restore", "apply"]
+# interval_minutes = 30
 ```
 
-Omitted keys inherit the defaults. An explicit `before_write` list replaces the five operation triggers; reject unknown triggers. `on_open` covers writable opens and reattaches, while `on_handoff` covers transferring control of an occupied terminal. An optional positive `interval_minutes` adds snapshots only while running. Skip identical timer captures, coalesce missed ticks and report failures. Never wake a stopped Bay.
+Resolve the preset first, then explicit overrides. `before_write` replaces the five-operation selection; `[]` disables it. `on_open` covers both open and reattach. Show the effective triggers before approval; reject unknown presets or events. Timers are opt-in even for Frequent. A positive `interval_minutes` adds saves while running; skip identical timer captures, coalesce missed ticks, report failures and never wake a stopped Bay. A timer due during shutdown yields to Stop. To disable all automatic saves choose Manual without overrides or timer.
+
+**Example:** With Minimal and `retain = 3`, a manual save, two reattaches and three successful stops across successive runs produce four later saves, not six. The third stop expires the manual point. Beginning and its protected host state remain. Show the next expiring point in the stop review; a label does not pin a save.
 
 ## What is saved, and when
 
@@ -81,7 +92,7 @@ Omitted keys inherit the defaults. An explicit `before_write` list replaces the 
 1. Reserve the UUID and take the lifecycle and root locks. Check ownership, physical root identity, overlap with other writable bindings, storage reserve and snapshot capabilities. Keep the controller, policy, history and transaction store outside every agent-writable root. Do not create even a marker file in A.
 2. Obtain a consistent view: a native point-in-time snapshot, or a cold copy with writers excluded throughout. Stop or quiesce processes for application consistency; explicitly label filesystem-only consistency. A controller lock does not stop editors, background jobs or a second checkout sharing Git metadata. If no safe view is possible, require the operator to quiesce or choose a supported source. Never accept a racing recursive copy as a snapshot.
 3. Capture, verify and durably commit `origin` **before** exposing writable access, boot-time setup, profile installation into the tree, hooks, shell, agent, worker or direct `exec`. If creation and first open are separate, show any intervening host changes and preserve Beginning separately from the opening checkpoint. No space, unreadable files or a failed commit means no launch. Resume an interrupted enrollment from a verified committed origin; never replace it. Missing or corrupt history of an established Bay means recovery, not reenrollment.
-4. **Seven event triggers are enabled by default.** Capture a verified local project checkpoint after authorization and revalidation, before the action can change files or grant input. Identify it by operation ID so a retry cannot duplicate it. Independent events get distinct IDs even for identical trees; reuse immutable content, not event IDs. An opening checkpoint does not replace Beginning.
+4. **For each enabled trigger**, capture a verified local project checkpoint after authorization and revalidation, before the action proceeds. Identify it by operation ID so a retry cannot duplicate it. Independent events get distinct IDs even for identical trees; reuse immutable content, not event IDs. An opening checkpoint does not replace Beginning.
 5. **Save checkpoint** appends even for identical content or a reused label. Serialize saves, verify the new point, then enforce the approved retention policy. Show the committed ID only after verification. No automatic agent-initiated saves by default.
 
 | Trigger | State preserved before the action |
@@ -93,8 +104,20 @@ Omitted keys inherit the defaults. An explicit `before_write` list replaces the 
 | `migrate` | Quiesced source before barrier or workspace-mode conversion. Include the point in the separate verified cold backup. A combined conversion is one operation. |
 | `on_open` | Each writable open or reattach before entry or input. Reusing a live terminal does not start another agent. |
 | `on_handoff` | Once after the controller approves, before input transfers. Do not also count it as a reattach. |
+| `on_stop` | Once after quiescing and flushing writers, before terminating a running Bay. Record operator, empty or idle as the reason. |
 
-No event save for `--dry-run`, a cancelled review, a rejected or expired request, an empty change set, Watch, detach, stop or ordinary editor writes. A failed capture blocks the protected action; never bypass a missing consistent snapshot. On a failed attach or handoff leave the current controller and agent intact. If the action itself fails after capture, keep the verified point and mark the operation outcome. Show the trigger, timestamp and checkpoint ID in History.
+**Stop ordering.** Use the same rule for CLI, console and policy stops. Recheck occupancy and authority, fence new writes, flush application state where supported, capture and verify the workspace, then shut down and verify termination. If capture fails, cancel shutdown, release the pause and surface the error. Never silently bypass the save or keep retrying an idle stop under storage pressure. A verified point survives shutdown failure. Retry only shutdown while the same state remains fenced; after writers resume, a new stop must capture again. An already stopped Bay, cancelled stop, crash, power loss or forced termination creates no synthetic point. Recovery after a crash depends on durable writes, not a promised final checkpoint.
+
+**History labels.** Store a stable cause separately from the optional user name, event ID, coverage, timestamp and operation outcome. Show it in `bay checkpoint list`, JSON, `bay -i` History and the latest-point summary. Filter by cause. Use `beginning`, `manual`, `stop`, `restore`, `absorb`, `peer-accept`, `apply`, `migrate`, `open`, `reattach`, `handoff` or `timer`. Distinguish new history from initial enrollment in Beginning's reason. Explicit **Checkpoint & Stop** records one `stop` with reason `operator` and an explicit-request marker, not a second manual point. Operation outcomes belong in linked receipts, not edits to a sealed manifest.
+
+```text
+cp-023   Before stop · idle       Workspace          Verified
+cp-022   Before Apply             Workspace          Verified
+cp-021   Manual · parser rewrite  Paired + session   Verified
+origin   Beginning                Workspace          Protected
+```
+
+No event save for `--dry-run`, a cancelled review, a rejected or expired request, an empty transfer, Watch, detach or ordinary editor writes. A failed capture blocks the protected action; never bypass a missing consistent snapshot. On a failed attach or handoff leave the current controller and agent intact. If the action itself fails after capture, keep the verified point and mark the operation outcome.
 
 ### Choose checkpoint coverage
 
@@ -183,7 +206,7 @@ bay checkpoint reset
 3. Stop the Bay cleanly, exclude external writers, resolve incomplete transactions and verify current roots. Capture **current disk contents**, not merely the newest checkpoint. Live uses the original; Draft uses the private tree. If a protected host component exists, require a fresh authorized, consistent paired capture to replace it; otherwise block reset. Offer `--include-session` for the new point. Omitting it keeps current durable session files in place but discards historical session restore points.
 4. Stage and verify the new Beginning before removing anything. Show the final stopped-state preview. Require explicit destructive confirmation bound to the exact plan, Bay UUID, old history, new tree digests and retention setting. Interactive `reset` asks once; `--confirm` executes a previously reviewed stopped-state plan from `--dry-run`. No generic force option. A changed tree, failed validation, insufficient space or cancellation leaves the original history intact.
 5. Keep the Bay UUID, name, bindings, configuration and running-state policy. Assign a fresh history ID; qualify `origin` and all point references by history, never reuse IDs or redirect old receipts to new bytes. Atomically switch the active history only after durable verification. On interruption recover either the intact old history or the verified new one, never neither. Retire the old local timeline, including its Beginning, and reclaim only unreferenced content under the rules above. Show the new Beginning, actual reclaimed bytes and any retained dependencies. This is not secure erasure.
-6. Leave the Bay stopped with **one** checkpoint. The next open uses the same latest files. Normal triggers still apply, so `on_open = true` may immediately add a second event sharing identical content. To stay at one until a manual save, select the manual-only configuration above. Reset does not change the rolling limit.
+6. Leave the Bay stopped with **one** checkpoint. The next open uses the same latest files. Normal triggers still apply, so `on_open = true` may immediately add a second event sharing identical content. To stay at one until a manual save, select `frequency = "manual"` without overrides or a timer. Reset does not change the rolling limit.
 
 
 ## Find a mistake and undo it
@@ -192,7 +215,7 @@ The following CLI sketches use a synthetic UUID. The picker offers the same time
 
 ```sh
 id=7fe52cde-0919-45e6-9220-3c1c38a7d122
-bay open --id "$id"                                      # shows the new opening checkpoint by default
+bay open --id "$id"                                      # opening save only when enabled
 bay checkpoint create --id "$id" --name before-rewrite
 bay checkpoint list --id "$id"
 bay checkpoint diff --id "$id" origin cp-018
@@ -305,14 +328,14 @@ Use the same three-way comparison with **S = approved host source** and **H = Dr
 - Set `retain = 2`, mix named, automatic and paired saves, then lower, raise and disable the cap. Check protected starting components, exact expiry order, confirmation cancellation, shared-object survival and actual disk reclamation. Interrupt collection and resume. An unsuccessful save must not expire its predecessor.
 - Reset with newer uncheckpointed work in Live and in private, divergent and folderless Drafts. Exercise optional Apply separately. Interrupt before and after history cutover, revoke host access and exhaust staging space. Verify the surviving Beginning, unchanged host on private reset, old-ID invalidation, undo dependencies and first reopen with opening saves both on and off.
 
-Exercise low-but-sufficient space, insufficient reserve, zero free inodes and a mid-save full disk. Require distinct warnings and no false success or lost prior points. Exercise all seven default events separately. Require one verified point before each, no duplicate on retry and no action on capture failure. Check the manual-only override, a timer alone and an individual write trigger. Check cancelled previews, failed captures, repeated requests and identical timer ticks. Reverse the Apply conflict and interruption drills for Absorb, including a changed host source and an unapproved inbound path. In both directions exercise each Resolve choice, a historical source where supported, identical sibling names, an out-of-scope sibling, a binary, edit/delete, incomplete merge, stale review and undo after a later edit. Verify that review alone changes neither tree and that only verified equal paths advance the base.
+Exercise low-but-sufficient space, insufficient reserve, zero free inodes and a mid-save full disk. Require distinct warnings and no false success or lost prior points. Exercise every preset with unlimited and bounded retention. Verify distinct cause labels, stop reasons and IDs, no duplicate on retry and no action on required capture failure. Check a timer alone, a timer colliding with stop, an individual write trigger and explicit overrides. Check cancelled previews, failed captures, repeated requests and identical timer ticks. Reverse the Apply conflict and interruption drills for Absorb, including a changed host source and an unapproved inbound path. In both directions exercise each Resolve choice, a historical source where supported, identical sibling names, an out-of-scope sibling, a binary, edit/delete, incomplete merge, stale review and undo after a later edit. Verify that review alone changes neither tree and that only verified equal paths advance the base.
 
 Run with isolated synthetic folders and disposable registries for every advertised mode/barrier pair. Unsupported pairs must fail before exposing a writer.
 
 | Exercise | Required observation |
 |---|---|
 | Start from a dirty Git tree with staged-only bytes, ignored notes, an empty directory and a symlink; repeat without Git and with a pinned clone. Make the first startup action destructive. | `origin` reconstructs the exact approved starting tree. A edits are visible immediately; B has no writable alias to the host. Failed capture or an unsupported external dependency blocks startup. |
-| Reattach twice, manually save twice with the same label, rename, retire, exhaust storage, try to remove `origin`. | Two reattach IDs by default. Two manual IDs even for identical bytes. The same UUID and earliest bytes remain browsable; no silent expiry, replacement or launch past a failed gate. |
+| Reattach twice, manually save twice with the same label, rename, retire, exhaust storage, try to remove `origin`. | No reattach saves under Minimal; two reattach IDs under Frequent. Two manual IDs even for identical bytes. The same UUID and earliest bytes remain browsable; no silent expiry, replacement or launch past a failed gate. |
 | Restore one deleted file, then the entire beginning, then undo; lose the original folder. | Unselected bytes and index survive selective restore. Full restore previews removals. Undo returns later edits. Independent extraction still works without the folder. |
 | Apply an older Copy checkpoint with simultaneous host-only edits, a conflicting deletion and a substituted parent link. Retry after changing the target or policy. | Conflicting, unsafe and stale plans write nothing. Approved scoped Apply preserves host-only edits, B's live tip and host index. No remote traffic. Undo detects subsequent edits. |
 | Interrupt before manifest publication, between file replacements and after receipt commit. Introduce a third version during recovery. | No false success, mixed base or duplicate apply. Recovery distinguishes untouched, applied and externally changed entries and preserves the third version. |

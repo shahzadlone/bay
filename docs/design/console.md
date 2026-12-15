@@ -27,7 +27,7 @@ Keep Session Map in its own repository. A Bay-only user should never have to imp
                               │ Process sandbox · balanced
    Tools       OMP   Repair   │ Destination   /projects/atlas
                               │ Terminal      OMP · detached · 0 viewers
-                              │ Last point    cp-018 · verified · 6m ago
+                              │ Last point    cp-018 · Manual · verified · 6m ago
                               │ Host changes  Not compared
  ──────────────────────────────────────────────────────────────────────────
  Enter Attach   Tab Details   p Plan   c Checkpoint   : Actions   q Quit
@@ -93,20 +93,21 @@ Since checkpoint cp-018: 12 modified · 3 added · 1 deleted
 Your Draft stays on disk. Your original folder won’t change.
 Processes will end. Save open buffers before stopping.
 
-[ Stop ]   [ Checkpoint & Stop ]   [ Cancel (default) ]
+Minimal · Saves one checkpoint before shutdown.
+[ Checkpoint & Stop ]   [ Cancel (default) ]
 ```
 
 Label the comparison point and time. These are workspace differences, not a Git status or a claim about the host. Show **Not compared** or **Unknown** for unavailable counts. Never wake a guest or run repository code to populate this screen. In Live Mode say **Original Workspace — changes already affect the host folder** instead. Show the same full explanations on hover and keyboard focus; review affected clients again if occupancy changes.
 
 | Choice | Consequence |
 |---|---|
-| **Stop** | Gracefully end the runtime and verify shutdown. Keep all durable state. No new checkpoint, Apply, Absorb, reset or Git push. No checkpoint space required solely for this option. |
-| **Checkpoint & Stop** | Explicitly request one manual project checkpoint. After authorization, exclude writers, capture and verify it, then proceed to shutdown. If no consistent capture is possible or storage is insufficient, release the pause, report failure and do **not** fall back to Stop. If shutdown fails afterward, keep and show the checkpoint ID and actual runtime state. Retry the stop phase without saving twice. |
+| **Stop** (only when `on_stop` is disabled) | End the runtime gracefully without a new checkpoint. Keep durable files. Never Apply, Absorb, reset or Git push. |
+| **Checkpoint & Stop** | Default stop action under Minimal, Balanced and Frequent. Also available explicitly under Manual. Capture one **Before stop** point, not two. Show the reason and any point expiring under the [retention limit](checkpoints.md#limit-checkpoint-history). After authorization, exclude writers, capture and verify it, then proceed to shutdown. If no consistent capture is possible or storage is insufficient, release the pause, report failure and do **not** fall back to Stop. If shutdown fails afterward, keep and show the checkpoint ID and actual runtime state. Retry without another save only while writers remain fenced. |
 | **Cancel** | Close the review without saving or stopping. Keep the terminal, processes and files as they were. Choose **Detach** instead to leave the agent working. |
 
 The extra checkpoint is a recovery point, not what makes the Draft persist. Modified, staged, untracked and ignored files, installed tools on durable volumes, saved conversations, configuration and checkpoints survive. RAM, running commands, terminal processes, temporary mounts and unsaved buffers do not survive a successful stop. Neither choice guarantees an application flushed its in-memory work. A checkpoint covers the [project tree](checkpoints.md#coverage-and-storage), not the entire private home.
 
-**Reopen:** `bay` in the binding or `bay open --id ID` starts the same persisted Draft, not a new seed, a restore of the last checkpoint or a fresh Git clone. Verify the opening checkpoint by default and follow the configured shell or exact conversation entry. Missing durable state leads to recovery, never reseeding. A missing host source alone does not invalidate a self-contained Draft. If an authorized comparison detects host changes while stopped, show **Host changed · Review changes** without blocking normal work. Never infer read permission from an Apply destination. If the source is unavailable or not authorized, show **Not compared**. Neither side updates automatically. Use [Resolve](checkpoints.md#resolve-conflicting-edits) for conflicting paths.
+**Reopen:** `bay` in the binding or `bay open --id ID` starts the same persisted Draft, not a new seed, a restore of the last checkpoint or a fresh Git clone. Verify an opening checkpoint only when enabled and follow the configured shell or exact conversation entry. Missing durable state leads to recovery, never reseeding. A missing host source alone does not invalidate a self-contained Draft. If an authorized comparison detects host changes while stopped, show **Host changed · Review changes** without blocking normal work. Never infer read permission from an Apply destination. If the source is unavailable or not authorized, show **Not compared**. Neither side updates automatically. Use [Resolve](checkpoints.md#resolve-conflicting-edits) for conflicting paths.
 
 ## Joining an occupied terminal
 
@@ -115,7 +116,7 @@ Show the Bay name, terminal ID, agent, controller and viewer count from verified
 | Option | Full explanation shown on hover or keyboard focus |
 |---|---|
 | **Watch** | See this terminal’s output as it happens. You cannot type, paste or resize the other person’s terminal. They keep control. Leave the view to return here without interrupting their work. Watching never grants control. |
-| **Request control** | Ask the current controller to hand you the keyboard for this same session. They keep control until they approve and Bay completes the required checks, including a checkpoint by default. If they decline or the request expires after 30 seconds, nothing changes. On success their terminal leaves the session; the agent keeps running. |
+| **Request control** | Ask the current controller to hand you the keyboard for this same session. They keep control until they approve and Bay completes the required checks, including a checkpoint when enabled. If they decline or the request expires after 30 seconds, nothing changes. On success their terminal leaves the session; the agent keeps running. |
 | **Open separate shell** | Start a new command prompt inside this same Bay, without joining the agent’s terminal or starting another agent. You share the workspace, processes and permissions. Your commands can change files the agent is using. For independent edits, fork the Bay instead. |
 | **Cancel** | Return to the previous screen or calling terminal. No request is sent, no new shell opens and the current session keeps running. |
 
@@ -143,7 +144,7 @@ Append the actual consequence to **Open separate shell**: “Live Mode — Origi
 | A and B race to open | One wins; other gets In use or refresh | Serialize launch and terminal reservation. One run and one entry. Lost acknowledgement returns the existing outcome. |
 | Stop or migration begins | Request cancelled; visible reason | Revoke pending claims before quiesce. Old clients cannot type after restart, rename retargeting or owner change. |
 
-By default, each writable open, reattach or approved control handoff creates [one verified checkpoint](checkpoints.md#what-is-saved-and-when) before launch or transfer of input. Show its ID. Watching, asking and declining create none. A handoff is not also an open. If capture fails, keep the existing controller and agent running and refuse the new attachment. Detach does not quiesce the workspace.
+With [Frequent](checkpoints.md#checkpoint-frequency), each writable open, reattach or approved control handoff creates [one verified checkpoint](checkpoints.md#what-is-saved-and-when) before launch or transfer of input. Show its ID. Watching, asking and declining create none. A handoff is not also an open. If capture fails, keep the existing controller and agent running and refuse the new attachment. Detach does not quiesce the workspace.
 
 ## Idle shutdown
 
@@ -168,7 +169,7 @@ Reject invalid values. To keep a Bay running until explicitly stopped, set both 
 
 **Safe shutdown:** the trusted monitor must outlive the console. Unknown activity, a stale run identity or an incomplete process census means **keep running** and explain why automatic stop is unavailable. Idle is distinct from empty: a provider may attest an inactive, safely stoppable session, but elapsed time alone cannot prove a shell has no unsaved work. Require no clients, pending requests, unsaved state, jobs or active transfers for a timed stop. Use monotonic elapsed time; reset on activity, monitor interruption, sleep or lost evidence. Display the deadline and **Keep running** to reset it.
 
-If empty and timed rules coincide, issue just one stop. Under the lifecycle lock revalidate the epoch, block new work admission and recheck occupancy before quiescing. A competing open, handoff, new job or changed evidence cancels the automatic decision. If the provider cannot exclude racing work, do not auto-stop. Flush durable storage, verify shutdown and record the reason; never force-kill or add a shutdown checkpoint. On failure surface the observed state, not a false success. Reopen the existing durable Draft as described [above](#stop-a-draft-and-come-back). Require the [lifecycle and crash recovery drills](../acceptance.md#draft-lifecycle-and-crash-recovery) before enabling a provider.
+If empty and timed rules coincide, issue just one stop. Under the lifecycle lock revalidate the epoch, block new work admission and recheck occupancy before quiescing. A competing open, handoff, new job or changed evidence cancels the automatic decision. If the provider cannot exclude racing work, do not auto-stop. Flush durable storage, verify the configured pre-stop point (enabled by default), then verify shutdown and record the reason. Never force-kill, silently skip a required save or repeatedly retry a failed capture. On failure surface the observed state, not a false success. Reopen the existing durable Draft as described [above](#stop-a-draft-and-come-back). Require the [lifecycle and crash recovery drills](../acceptance.md#draft-lifecycle-and-crash-recovery) before enabling a provider.
 
 ### Why not just attach twice?
 
@@ -211,7 +212,7 @@ For multi-client support, a trusted per-run terminal owner must mediate the stre
 |---|---|
 | 1 · Library and plans | Disposable empty, large, stale, broken and mixed registries; no VM or account wakeups. PTY at 120×35, 80×24 and 50×10, resize, monochrome, wide names, redirected I/O, exact selection across refresh and duplicate labels. Verify both aliases and direct open unchanged. |
 | 2 · Lifecycle and return | Same handlers as CLI. Check cold/warm, Start without entry, one-shot exit, missing history, failed boot, concurrent opens, stop refusal, disconnect and restored terminal settings. Test Cancel, Stop and Checkpoint & Stop with a dirty Draft. Check saved files after cold reopen with a changed or missing host folder, capture failure without shutdown, and stop failure after a successful save. Enforce single-controller reservation before enabling attach; unknown occupancy cannot mean free. |
-| 3 · Watch and handoff | Two real host clients per supported provider. Confirm no viewer input or resize, no second process, separate detach, denied watch, timed-out request, simultaneous approval/stop, lost controller, stale packets, one checkpoint before successful control transfer by default, no old writer after handoff. Include direct CLI vs picker, not only two consoles. |
+| 3 · Watch and handoff | Two real host clients per supported provider. Confirm no viewer input or resize, no second process, separate detach, denied watch, timed-out request, simultaneous approval/stop, lost controller, stale packets, one checkpoint before successful control transfer under Frequent and none under Minimal, no old writer after handoff. Include direct CLI vs picker, not only two consoles. |
 | 4 · Changes and recovery | Gate on actual snapshot support. Drill Live and Draft modes, no target, older point, conflict, host deletion, interrupted Apply, undo after later host edit, full reserve, restore and migration. Confirm no push or permission change. |
 | 5 · Optional routing | Independently test Session Map → Bay by ID, missing/older CLI, renamed route, focus without launch and return to the original pane. A Bay-only install must pass without Session Map. |
 
