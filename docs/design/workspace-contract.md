@@ -1,0 +1,159 @@
+# Bay is a workspace, not a runtime
+
+**Product decision · proposed interface.** This is the current direction for new development. It supersedes earlier rankings, fixed fleet counts and suggestions of a universal engine default. It does **not** change existing installations. [Today's guide](../getting-started.md) and [acceptance evidence](../acceptance.md) describe the shipped microVM CLI. The examples here are design sketches, not commands to run against real work.
+
+Start from a developer's ordinary folder and terminal. Keep the working set, edits, private home and chosen conversation, even when the protection mechanism, name, host or tool changes. The product should ask **what can this project do, where do edits land, and how can I undo them?** It should not require expertise in virtual disks. No hosted service, paid model, registry login or new hosted identity is required for local use.
+
+## Decision register
+
+| Decision | Reason and boundary |
+|---|---|
+| No preferred barrier for everyone | Try the lightest **confined** option satisfying this operator's requirements first. A kernel boundary, particular engine or exact toolchain can be mandatory. Never optimize away an explicit requirement. |
+| A barrier is replaceable | Keep one identity, timeline and workflow. Plan → review → verify → switch, with one active writer. No background conversion. [Visual comparison](barriers.html). |
+| Location, file ownership and permissions are independent | A remote machine is a location, not a barrier. A host shortcut is not a writable link. [Linked vs managed, sync and recovery](checkpoints.md). |
+| Balanced networking for new personal development profiles | Useful approved services without unrestricted access to host, LAN or arbitrary destinations. No implied account, provider, payment or general Internet access. Existing `off` projects and restores stay off. |
+| Never trade recovery for speed | Keep immutable `origin` and append new points, even on restore. Protect history outside the writable workspace. Show the cost. Git publication is a separate decision. |
+| Prefer use without disclosure | Service requests, sealed objects, plaintext reads and ordinary copies are different rights. [Protected inputs and Docker sbx](protected-inputs.md). |
+| Communication is opt-in at both ends | Host-controlled, typed and revocable. No ambient peer filesystem, management socket or transitive trust. [Peer protocol and DefraDB.rs](peer-channels.md). |
+| Measure penalties relative to ordinary work | Time to usable prompt, incremental resident memory, build and Git latency, disk reuse and recovery reliability. Counts follow hardware and workload. [Three Linux process pilots](process-pilot.md). |
+
+## One vocabulary, one identity
+
+- **Bay**: one durable workspace. Require a human name at creation, whether via CLI or the picker. Suggest the repo basename but require confirmation; noninteractive create without a name fails. Multiple Bays can use the same repo. A **run** is one live execution epoch. A **session** is a terminal or native conversation within a Bay, not its identity.
+- **ID**: a host-generated UUIDv4 allocated once, checked for collisions including tombstones. Canonical storage and all references use the full ID. A short prefix or human name is for local selection only, never an authenticated identity. Normalize names to NFC, reject blank, path/control and misleading reserved names, prevent case-folded duplicates in the local library. On import collisions request a new label, never merge. Reject ambiguous names across libraries. Escape labels in terminals.
+- **Rename**: preview `bay rename --id UUID --name 'Defra experiments'`. Under a registry lock, compare expected metadata revision, update the display record and lookup index durably, emit a rename event. Recover interrupted index changes from committed records. A stale name must not retarget a pending action. No directory moves, token reissue or history rewrites. Session Map stores the UUID and optional independent display alias; old receipts retain historical labels and show the current name beside them. Rebinding a folder is a separate reviewed action.
+- **Barrier**: technical isolation contract. **Engine**: implementation and version. **Mode**: `linked` (live folder) or `managed` (private tree). **Binding**: optional host shortcut or independently approved physical root. **Profile**: reusable defaults and requests, never a grant. **Checkpoint**: immutable project-tree point. **Cold backup**: all durable volumes and dependencies sufficient to reconstruct a stopped workspace, not process memory.
+- One UUID can have many checkpoint IDs, run epochs and native conversation IDs. Authority binds UUID + owner + generation + active policy revision + run epoch, not a PID, executable name, folder, display name or Git URL. A move preserves UUID and advances ownership; a fork gets a fresh UUID and no permissions. A read-only ancestry link is not a write lease.
+
+Today `bay` uses project slugs. Upgrade by inventorying stopped registrations, backing them up, creating a durable one-to-one old-owner/slug-to-UUID migration manifest and rewriting reviewed references transactionally. Keep old archive identities verifiable. Reconcile the picker, bindings, grants, worker ancestry, automation, sync bases and receipts before switching; invalidate old approvals. Abort on unknown bindings or collisions. Never infer identity from names or move active VM files.
+
+## Daily experience
+
+1. **Once**: choose trusted tools, optional account slots, protection requirements, network services and reusable profiles. Detect capabilities from the actual launching account and scope. Herdr and Session Map remain outside the agent boundary. A bare `bay` in an unknown folder offers a reviewed creation plan; it never auto-enrolls, runs repo hooks or opens an unconfined shell.
+2. **Create**: name it, choose linked or managed, select requirements or a precise barrier. Preview writable paths, private state, imports, protected inputs, peer directions, cost and missing prerequisites. Capture `origin` before the first writable launch. A folderless managed Bay needs no host clone. A bulk import proposes separate named IDs, not a blanket grant to future group members.
+3. **Work**: `bay` in a binding, `bay open --id UUID` or Enter in Session Map uses the current pane. Show actual barrier/engine, mode, network, open-point ID and pending changes. Attach live without a second launch. Cold open applies approved profile updates and resumes exact native conversation and cwd. `omp --auto-approve` is a harness preference **inside** the boundary, not an operator permission. Manual shell, headless/no launch, one-shot argv and other tools remain valid. Never guess the latest conversation or replay a non-idempotent command after uncertain completion.
+4. **Leave**: detach keeps a live run. Stop quiesces writers and ends processes, not the project. **Save checkpoint** adds a point. **Sync to host** previews local file changes from managed state. **Publish to Git** approves a separate remote disclosure. **Back up** protects sessions, artifacts and history. **Restore** can extract to a new directory before touching live files. The picker should browse each operation without starting a guest.
+5. **Delegate**: same-run descendants inherit the boundary. A separate disposable Bay is a new identity seeded with selected work, limited by the parent's ceiling, with no automatic home, history, grants or peer rights. Collect a reviewed patch, not shared writable state. Report expiry and cleanup. Current [sibling VMs](../reference/workflows.md) are operator-driven, not automatic cross-barrier delegation.
+
+## Choosing a barrier and changing it
+
+`auto` is a **planning request**, not a runtime fallback chain. Filter by required enforcement, then prefer low measured overhead on this host. Show all compatible candidates, the reason for each exclusion, concrete mounts, networking, resource behavior and unverified properties. Require operator approval of the resolved choice. Lock it. If unavailable later, fail closed and offer repair or explicit migration. Never silently choose `none`, relax the policy or replace missing state with a new clone.
+
+| Candidate | Required realization details in the lock | Reject or disclose |
+|---|---|---|
+| Native, explicitly unconfined | Local program, cwd and operator confirmation; outside the confined selector | No vault, home or descendant protection. Session Map already labels local launches. |
+| Process sandbox | Platform policy ABI, launcher and helper digests, allowed read roots, private state/temp, syscall and IPC restrictions, mediated egress | Shared kernel. Host dependencies can drift. Linux first; Seatbelt on macOS and WSL2 need independent evidence. |
+| Rootless container | OCI digest and architecture, runtime, UID/GID mapping, read-only root, private volumes, capabilities and network adapter | Shares host kernel. No engine socket. Current Podman picker support is not a Bay provider. |
+| Sandboxed container | OCI details plus userspace kernel version, platform, filesystem and syscall compatibility | No fallback to plain OCI. Test Rust, watchers, debuggers and terminal support. |
+| MicroVM | Guest image/helper, runtime and firmware pins, CPU, RAM, disk geometry, volume format and transport | Existing Bay uses microsandbox with fixed ceilings and a private disk. A binding is not linked mode. |
+| Full VM | OS/base, machine type, hypervisor, devices, storage, services and resize capabilities | Explicit budget and boot cost. No claim of automatic RAM growth or live migration. |
+
+Personal target: ordinary filesystem allocation and host scheduling, no per-session resource sizing, optional **aggregate** CPU/memory/task protection plus a separately enforceable storage reserve. No promise that freeing an allocation immediately shrinks RSS or that retained checkpoint blocks disappear on unlink. If this behavior is required, exclude fixed-size targets until the user explicitly revises the requirement. If a backend cannot guarantee a requested restriction, it is ineligible. Current microsandbox keeps its fixed [runtime rules](../reference/runtime.md).
+
+### Proposed conversion workflow
+
+```sh
+bay migrate --id "$id" --barrier microvm --plan
+bay migrate --id "$id" --apply "$reviewed_plan"
+```
+
+Example: a managed process workspace needs a separate kernel for a new dependency. Show the exact target, compatible volumes, extra bytes, guest path mappings, tools to rebuild, conversation adapters, disabled permissions and whether rollback remains possible. A linked source cannot silently become managed; offer that separate change if necessary. A move to a lighter boundary must explicitly name what protection disappears. Native → confined imports only selected files and reviewed session packs. Confined → native is a separate unconfined export/launch warning, never automatic execution.
+
+Require a verified pre-migration cold point. Stage without privileges, validate manifests and metadata, restore private home and supported session attachments, remap cwd and verify exact native IDs. Rehydrate compatible caches only; disclose exclusions, missing tools and metadata losses before consent. No live RAM, terminals, granted accounts or automatic re-execution. Fence the source, commit a single writer and update the picker by UUID. Before cutover the old workspace remains recoverable. After cutover, rollback first protects new edits and reconciles ownership. A split or uncertain handoff leaves both stopped. Same-host conversion and physical-machine move need separate drills. See [checkpoint and mode transitions](checkpoints.md#backup-fork-move-and-change-of-barrier).
+
+## Configuration as a portable contract
+
+Proposed host-only layout, outside every agent-writable path. A manually edited document expresses **requested** policy. It never changes a running grant by itself.
+
+```text
+$BAY_HOME/
+  profiles/<profile-id>/<revision>/profile.toml
+  workspaces/<uuid>/bay.toml           # editable desired state
+  workspaces/<uuid>/bay.lock           # verified, resolved deployment
+  workspaces/<uuid>/history/           # immutable policy revisions and approvals log
+  checkpoints/<uuid>/origin/manifest.json
+  checkpoints/<uuid>/<point-id>/manifest.json
+  local/<uuid>/                       # physical bindings, device trust, account references
+```
+
+### Example: reuse reviewed settings
+
+Proposed `rust-daily` profile, independent of the barrier:
+
+```toml
+schema = 1
+[entry]
+kind = "omp"
+argv = ["omp", "--auto-approve"]
+cwd = "project:/"
+resume = "exact"
+on_live = "attach"
+
+[network]
+mode = "balanced"
+services = ["git:origin-read", "registry:cargo", "model:lab-chat"]
+private_network = false
+
+[files.editor]
+source = "artifact:editor-v3"
+target = "home:/.vimrc"
+mode = "managed" # update the approved generation, detect private drift
+
+[files.settings]
+source = "artifact:omp-defaults-v2"
+target = "home:/.omp/agent/config.yml"
+mode = "seed"    # initialize once, preserve later private changes
+```
+
+Proposed `bay.toml` for one Bay. The UUID must match the registry and enclosing directory; edit the label via the rename transaction. `source` and `sync_target` illustrate local bindings; export symbolic slots, not machine-specific paths.
+
+```toml
+schema = 1
+id = "7fe52cde-0919-45e6-9220-3c1c38a7d122"
+name = "Defra experiments"
+profiles = [{ id = "rust-daily", follow = "stable" }, { id = "team-style", pin = "v4" }]
+
+[workspace]
+mode = "managed"
+seed = "copy"
+source = "/projects/atlas"
+sync_target = "/projects/atlas"
+sync_paths = ["src/", "tests/"]
+
+[barrier]
+select = "auto"
+require = ["project-only-writes", "private-home", "restricted-reads", "descendants", "mediated-egress"]
+
+[resources]
+allocation = "host-shared"
+pool = "development"
+
+[checkpoints]
+on_open = true
+retain = "all"
+interval_minutes = 30
+
+[inputs.chat]
+source = "account:lab-chat"
+access = "use"
+consumer = "workspace"
+operation = "model.chat"
+endpoint = "https://model.example.org/v1/chat/completions"
+model = "demo-text"
+ttl = "15m"
+required = true
+```
+
+Use the alternative [linked and managed declarations](checkpoints.md#host-configuration-proposed), [sealed file examples](protected-inputs.md#host-declaration-and-approval) and [peer rules](peer-channels.md) in the same per-Bay file. An absent peer block grants nothing. Never accept inline passwords, executable host hooks, implicit copies of a config directory or a secret-bearing environment dump.
+
+### Resolution, edits and reproducibility
+
+1. Validate version and types, forbid unknown/duplicate keys and recursive profile references, and reject missing pins, changed signatures, path aliases and conflicting destinations. Profiles use immutable versions with content hashes. Resolve `pin` exactly; `follow` stages updates from an approved signed channel. Global defaults apply only to new Bays, not retroactively. Record the full dependency graph.
+2. For preferences, apply installation defaults → explicit profiles in listed order → per-Bay overrides. Require explicit conflict resolution for competing tool definitions and file targets. Replace lists, never append grants implicitly. For **rights**, intersect platform capabilities, host ceiling, workspace request, current human approvals, parent limits and recipient consent. Denies win. A template cannot authorize anything. A required capability outside this intersection blocks the launch rather than silently degrading it.
+3. Preview the effective policy, provenance, current versus requested values, disclosure and restart needs. Bind approval to this exact revision, UUID and owner. Enforce host permissions outside the agent tree; don't trust a plain file hash beside an editable file. Keep the last committed revision and a monotonic revocation floor. Invalid edits block new launches; show that a live run remains on its committed policy. Tighten through the trusted controller immediately or stop affected runs; do not wait for a profile refresh to revoke authority. Widening, runtime changes, new channels and modified executable inputs require review. Profile updates affecting files apply on cold open with conflicts preserved. Future operator unlock/auth gates cover edit approval, launch and sensitive actions; never send unlock data to an agent.
+4. `bay.lock` records schema and policy revisions, canonical resolved config, complete profile snapshots/digests, runtime pins and platform prerequisites, logical paths and approved mappings, file modes and digests, ciphertext inventory, command/argv, cwd, native adapter version, safety requirements and expected service/peer slots. Store actual OS paths, device bindings, private keys, secrets, consent and live leases separately. Reconcile requested vs actual on every cold open. No matching environment? Explain the diff and require an approved change.
+5. **Backup levels:** a TOML file alone describes intent, not the bytes. Offer one encrypted **configuration kit** containing sanitized declarations, lock, exact profile revisions, approved normal files, opted-in sealed ciphertext, tool/image artifacts or verified offline references, policy history and a signed inventory. Report whether self-contained or which dependencies remain external. Never claim exact reconstruction from a mutable URL. A **full recovery kit** adds durable project and home volumes, history, attachments, checkpoint chain, sync receipts and compatible caches. Keep keys independently. Verify offline, restore into empty private staging with `off`, no grants and no peer links, then review local bindings and missing dependencies. No replay of stale policy or acquisition of another device's authority. A rebuild from a recipe alone is not recovery.
+
+### How to qualify a provider
+
+A provider must demonstrate separately: eligibility/preflight; private launch and descendant enforcement; attach, stop and exact cold resume; profiles and revocation; workspace capture and recovery; peer and host transfer boundaries; and measured cost relative to native operation. Test a lost directory, stale plan, failed copy, duplicate label, interrupted rename, fork identity, unsupported migration, concurrent writes, full storage reserve, old policy replay, device loss and rollback with new edits. Use disposable fixtures and prove denial without real secrets. Keep the old provider for existing projects until migration and rollback pass. Priority: validated process launchers for everyday Linux use, recovery before live linked writes, portable managed state, then additional barriers and multi-host synchronization as each earns support. No fleet-count gate substitutes for these checks.

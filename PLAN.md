@@ -4,7 +4,15 @@ Bay runs project-private, durable microVMs. This repository builds `bay` and `ba
 
 ## Design and evidence
 
-**Revised daily-workspace goal:** `bay` should restore an isolated folder and the user's selected tools, not ask them to size a VM or repeat a login for each repo. The [elastic workspace decision](docs/design/elastic-workspaces.md) ranks a rootless OCI/gVisor pilot, defines optional strict limits versus host reserves, and separates shared app settings from project-private data and account grants. This is the plan for evaluating a new default; the shipped backend and existing projects remain microVMs.
+**Current product direction: [the workspace contract](docs/design/workspace-contract.md).** A Bay is a named, recoverable workspace, not a particular barrier. Start the personal Linux pilot with the lightest confinement that meets policy; never make one technology the universal default. Make changing barriers explicit, reversible and independent of renaming or moving data. The shipping backend remains microsandbox. The earlier [elastic workspace study](docs/design/elastic-workspaces.md) remains a comparison, not the selection order.
+
+| Priority | Design and gate |
+|---|---|
+| P0 · everyday use | [Process launcher evidence](docs/design/process-pilot.md): compare near-native behavior, descendant isolation, private reads and balanced networking. No provider promotion from a smoke test. |
+| P0 · preserve work | [Linked and managed modes](docs/design/checkpoints.md): immutable beginning, per-open and named recovery points, conflict-aware host sync, undo. No linked writer before verified capture. |
+| P0 · durable identity | [Names, UUIDs, reusable configuration, locks, migrations and kits](docs/design/workspace-contract.md#configuration-as-a-portable-contract): verify clean reconstruction and rollback without carrying authority. |
+| P1 · least disclosure | [Protected inputs](docs/design/protected-inputs.md): host broker, sealed revisions, distinguish use from read, reauthorize on the destination. |
+| P1 · cooperation | [Peer channels and DefraDB.rs assessment](docs/design/peer-channels.md): explicit directions per Bay, typed transfers, later start/policy locks. Local authority first; optional replicated metadata only. |
 
 - **Product proposals:** [folder controls and entry semantics](docs/design/bay-controls.md), [build plan for images, profiles and recovery](docs/design/bay-build-plan.md), and [Opus's independent profile proposal](docs/design/opus-profile-design.md). Folder binding is now optional. These documents explain choices and alternatives; for supported commands and observed behavior see [getting started](docs/getting-started.md) and the [acceptance report](docs/acceptance.md).
 - **Implementation planning:** [Astra plan](docs/planning/ASTRA.md), [Opus plan](docs/planning/OPUS.md), and [decisions after implementation review](docs/planning/DECISIONS.md). The picker row below describes the integration contract, not a second program built here.
@@ -12,7 +20,7 @@ Bay runs project-private, durable microVMs. This repository builds `bay` and `ba
 
 ## Decisions after comparing plans
 
-Both plans call for guest-owned disks, no host checkout/home, a named guest tmux pane, individually versioned configuration and a tested cold move. Use one trusted host controller/CLI and an unprivileged guest login by default. Session Map is *not* the authority for VM state or fencing: it also works for explicit local non-Bay targets. A controller registry is separate from the portable tree, and each backend VM and conversation has its own ID. A lock + fsynced JSON record per project suffices on one Linux host: no SQLite daemon, distributed scheduler, shell-generated launch scripts, or speculative second backend. Cross-machine handoff requires real source retirement, not copying a lockfile. Fifty saved and 25 active are the requested validation workload, not universal performance promises or hard-coded caps. A spare machine, third-party audit, and grants for real upstream services are not available just because a local test passed.
+The following sections describe the **existing microVM track**. Both original plans call for guest-owned disks, no host checkout/home, a named guest tmux pane, individually versioned configuration and a tested cold move. Use one trusted host controller/CLI and an unprivileged guest login by default. Session Map is not the authority for VM state or fencing. Keep the controller registry separate from the portable tree. Each backend VM and conversation has its own ID. A lock and fsynced JSON record per project suffice on one Linux host. Cross-machine handoff requires real source retirement, not copying a lockfile. Fifty saved and 25 active remain historical comparison workloads, not product gates. A spare machine, third-party audit and grants for real upstream services are not implied by local tests.
 
 ## Deliverable slices and contracts
 

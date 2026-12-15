@@ -1,5 +1,7 @@
 # An elastic workspace, not a VM to administer
 
+> **Earlier backend study.** The [workspace contract](workspace-contract.md) supersedes the pilot order, per-session resource defaults and fixed fleet target below. Keep these options and measurements as evidence, not a universal runtime preference. See the [process comparison](process-pilot.md).
+
 **Design decision for the next pilot, not a change to the shipping runtime.** One project is a recoverable working directory, private home and remembered terminal. A VM or container is how Bay confines it, not its identity. Don't ask for a disk size, RAM size, a fresh login or a dotfiles clone when someone opens an ordinary project. Keep a separately selectable VM boundary. Never silently substitute a container for a requested VM.
 
 ## The daily workflow

@@ -1,0 +1,151 @@
+# Work on the host or in a private copy, and get back to a known state
+
+**Design, not shipped commands.** Part of the [workspace contract](workspace-contract.md). A Bay is a named, durable workspace. Its **mode** decides whose files change; its **barrier** decides what processes can reach. Neither implies the other. A barrier that cannot enforce a mode must say so before launch, not silently copy, mount or weaken protection.
+
+**Today:** a [folder binding](../getting-started.md) is a shortcut into a private microVM, not a writable mount. [`bay checkpoint --id app`](../reference/workflows.md#checkpoint) takes a verified Git bundle from a running guest under `$BAY_HOME/workflows/checkpoints/app/`. It captures the working tree and nonignored untracked files on top of HEAD, not the staging split, ignored files, other branch tips, private home or sessions. Keep that operation and its publication receipts distinct from the proposed filesystem timeline below. Do not relabel old bundles as complete restore points.
+
+## Choose where edits land
+
+| | A · `linked` | B · `managed` |
+|---|---|---|
+| What opens | The approved existing host directory, writable in place. | A persistent private working tree seeded once by copying a directory or cloning a pinned revision. Never refresh it implicitly on open. |
+| Why choose it | Host editor, build and agent see the same files immediately. No second working tree or reconciliation step. | Try a risky rewrite, compare alternatives, or keep private notes. Host files stay unchanged until a reviewed **sync to host**. The source need not remain online. |
+| What it costs | A bad edit, deletion or change to a build script is immediately real. Host tools can react before rollback. Concurrent edits complicate recovery. | More storage and initial I/O. Host edits can diverge. A copy can disclose more than a clone; a clone can omit local work. |
+| What Restore changes | **The host directory.** Preview this warning and the absolute destination on every in-place restore. | Only the private working tree. Even restoring `origin` does not undo an earlier sync. |
+
+Ask for a name on creation. Show **name · short UUID · mode · actual writable root · barrier · last verified point** on open. In A say **Live host edits**; in B say **Private edits**, show the optional host destination and the last sync receipt, and offer **Review changes**. Show “not compared” rather than “up to date” without a fresh comparison. A rename changes display text only. Bind commands, plans, storage and receipts to the full immutable random UUID, never a label or current directory alone. Reject ambiguous selections.
+
+### Host configuration (proposed)
+
+These are alternative excerpts from `$BAY_HOME/workspaces/<uuid>/bay.toml`, not files in the project. Resolve reusable profile references in the adjacent `bay.lock`. Host policy can narrow these choices. Editing the file is not permission to remap a live root or to run a command. Validate the effective configuration before granting access; changes to mode, seed or destination require a reviewed migration or rebind.
+
+```toml
+# A: work in the directory I already use.
+[workspace]
+mode = "linked"
+source = "/projects/atlas"
+
+[checkpoints]
+on_open = true
+retain = "all"
+```
+
+```toml
+# B: start with my actual files, including local edits.
+[workspace]
+mode = "managed"
+seed = "copy"
+source = "/projects/atlas"
+sync_target = "/projects/atlas"
+sync_paths = ["src/", "tests/", "README.md"]
+
+[checkpoints]
+on_open = true
+retain = "all"
+interval_minutes = 30
+```
+
+- `source` is the only linked root. Reject seed and sync keys in A. For B, `copy` takes an independent copy of the approved tree, including dirty, staged, untracked and ignored data. Show the inventory and estimated bytes **before** approval. Do not assume `.gitignore` means safe to share. Move private inputs outside the root or choose a different seed before enrollment.
+- For `seed = "clone"`, use a credential-free approved repository source and a required `revision` resolved to a pinned commit before materialization. Preview selected history, submodules, large-file objects and missing local-only files. Require explicit approval for additional fetches; never follow repository-provided setup instructions on the host. Do not borrow mutable objects, hard links or alternates from the host. [Git documents both local clone races and shared-store dependencies](https://git-scm.com/docs/git-clone#Documentation/git-clone.txt---local). An empty directory and a non-Git project are valid copy inputs.
+- No `sync_target` or no allowed paths means no host sync. A trailing slash selects a subtree; other paths are literal root-relative files. No interpolation, traversal or implicit parent access. The list is a ceiling, not standing consent to write. It **never** narrows checkpoint coverage.
+- `on_open = true` and `retain = "all"` express safety invariants, not switches to disable. Reject weaker values. Omit `interval_minutes` for no timer; a positive interval requests additional points only while active. Report failed or missed ticks and the age of the last good point. Never wake a stopped Bay or silently call a failed capture successful.
+
+## What is saved, and when
+
+**`origin` is the first checkpoint, forever.** It is the actual starting workspace, not a Git ref, an upstream URL or the last clean commit. A captures the existing folder. B captures the verified private seed *as materialized*, not a later reread of the source. For a copy, verify it against a stable source snapshot. For a clone, `origin` is the chosen checkout, not an unrelated dirty host destination. If a sync destination exists, also record its initial approved path inventory separately, before work starts. A later binding has no assumed common base.
+
+1. Reserve the UUID and take the lifecycle and root locks. Check ownership, physical root identity, overlap with other writable bindings, storage reserve and snapshot capabilities. Keep the controller, policy, history and transaction store outside every agent-writable root. Do not create even a marker file in A.
+2. Obtain a consistent view: a native point-in-time snapshot, or a cold copy with writers excluded throughout. Stop or quiesce processes for application consistency; explicitly label filesystem-only consistency. A controller lock does not stop editors, background jobs or a second checkout sharing Git metadata. If no safe view is possible, require the operator to quiesce or choose a supported source. Never accept a racing recursive copy as a snapshot.
+3. Capture, verify and durably commit `origin` **before** exposing writable access, boot-time setup, profile installation into the tree, hooks, shell, agent, worker or direct `exec`. If creation and first open are separate, show any intervening host changes and capture the opening state too. No space, unreadable files or a failed commit means no launch. Resume an interrupted enrollment from a verified committed origin; never replace it. Missing or corrupt history of an established Bay means recovery, not reenrollment.
+4. Before **each** user open, including a warm reattach, record a distinct `open` point and print its ID. Serialize concurrent opens; share verified immutable content when identical, not event IDs. The first open can reference the same tree as `origin`. On reattach, gate the new attachment on capture; failure does not roll back or kill an existing writer. A new writable run via another entry point must pass the same gate. Listing, status and read-only inspection do not start runs.
+5. **Save checkpoint** always appends, even for identical content or a reused label. A timer may skip identical content and record the comparison. Restores, syncs and migrations add their own safety points. None move, overwrite or rename earlier points. An agent may request a local save under a bounded policy, never authorize a host write, erase history or obtain the controller's filesystem access.
+
+### Coverage and storage
+
+A workspace point contains the entire declared durable project tree: file bytes, paths, empty directories, executable and permission bits, modification times, link text and internal hard-link relationships. Preserve applicable ownership mappings, ACLs and extended attributes or report unsupported metadata **before** accepting the root. Record the format and fidelity, not a promise of identical inode numbers. Include self-contained `.git` metadata (index, refs and objects), nested project data, ignored and untracked files. Never run hooks, filters or repository commands to inspect an untrusted tree. Reject external hard links, unaccounted mounts, external Git directories/alternates and unsupported special files rather than following them or silently omitting data. Handle a multi-root project only if the backend can capture a consistent declared set. Do not expose an escaping link to host tools on restore.
+
+A project point is **not** RAM, unsaved editor buffers, a running terminal, an external database, the private home or a rollback of network actions. Record the barrier, image, profile and configuration digests as provenance, not instructions to reactivate old permissions. Use a paired **cold state** capture for home, native conversations, attachments, tools and other durable volumes. Keep managed secret mounts and transient decrypted material outside captured roots. A secret typed into a normal project file can remain in history forever. Protect the store accordingly; never promise redaction.
+
+```text
+$BAY_HOME/workspaces/<uuid>/bay.toml
+$BAY_HOME/workspaces/<uuid>/bay.lock
+$BAY_HOME/checkpoints/<uuid>/<checkpoint-id>/manifest.json
+$BAY_HOME/checkpoints/<uuid>/objects/sha256/<digest>
+$BAY_HOME/checkpoints/<uuid>/transactions/<operation-id>/
+```
+
+Reserve `origin` as the first ID; use opaque unique IDs thereafter. Keep a monotonic sequence, UTC time, kind, optional escaped label, workspace UUID, previous event, source point if restored, coverage, consistency, byte counts and a digest of the complete tree in each immutable manifest. Distinguish host pre-sync images from private workspace points. Store them under the same UUID with explicit target identity and scope. Names, dates and content hashes alone are not event identities. A local index is rebuildable from committed manifests. A manifest plus **all** its referenced objects is needed to recover it.
+
+Stage privately, verify lengths and digests, durably write objects before publishing a manifest without replacement, and sync affected directories as well as files ([`fsync(2)`](https://man7.org/linux/man-pages/man2/fsync.2.html)). Reconcile interrupted operations before collecting unreachable staging data. Use immutable content sharing or copy-on-write where supported; never hard-link to a writable tree. Show logical size, uniquely retained bytes and available reserve separately. Retain all points across close, rename, retirement, storage pressure and migration. No prune, reset, force or unpin path for `origin`; no automatic expiration of later points. Reclaim abandoned staging only after checking every manifest and pending transaction. Warn early; if full, refuse new protected operations and offer verified storage relocation, not eviction. This protects against Bay operations, **not** disk loss or an [unconfined operator identity](../operator-boundaries.md).
+
+## Find a mistake and undo it
+
+The following CLI sketches use a synthetic UUID. The picker offers the same timeline without booting the Bay: **Beginning**, **This open**, **Named**, **Before changes**, and **All**. Show coverage, verification status and location, including for a retired Bay. Never confuse “latest checkpoint” with “beginning of my open”. Sort by sequence, not clock. Display duplicate labels with IDs.
+
+```sh
+id=7fe52cde-0919-45e6-9220-3c1c38a7d122
+bay open --id "$id"                                      # prints opening point
+bay checkpoint create --id "$id" --name before-rewrite
+bay checkpoint list --id "$id"
+bay checkpoint diff --id "$id" origin cp-018
+bay checkpoint diff --id "$id" cp-018 current --path src/
+bay checkpoint restore --id "$id" cp-018 --to /recovery/atlas-review --plan
+bay checkpoint restore --id "$id" cp-018 --path src/parser.rs --plan
+bay checkpoint restore --id "$id" --apply "$plan"       # exact reviewed plan ID
+```
+
+`current` means a stable view, not an alias for the last save. Show additions, replacements, deletes, metadata changes and binary sizes first; reveal file contents only on explicit local inspection. Escape filenames and control characters. Provide read-only browsing and extraction into a **new**, private, non-executing review directory without changing the live Bay. Never invoke a project-specified viewer. If the original root is gone, this remains available; do not recreate or rebind it by guessing.
+
+For in-place recovery, choose one file, a subtree or the whole tree. Preview removals too: exact restore removes later additions **only inside the selected scope**. No implicit Git reset or attempt to merge a historical index with current metadata. A file restore leaves the index alone. Restoring Git administrative state requires a separately highlighted full-tree decision and host trust review; do not install untrusted hooks/config on the host. Offer quarantine instead when unsafe. Stop writers, append a verified `pre-restore` point, apply the approved plan, verify the result, and append a `restored` event referencing the source. **Undo restore** plans a restore of that `pre-restore` ID. Later saved work is still in the list. A failed safety capture blocks mutation.
+
+## B: sync to host, not publish to Git
+
+```sh
+bay sync-host --id "$id" --from current --plan
+bay sync-host --id "$id" --from cp-018 --path src/ --plan
+bay sync-host --id "$id" --apply "$plan"
+bay sync-host --id "$id" --undo "$receipt" --plan
+```
+
+**Sync to host** is a one-way local filesystem change, never continuous mirroring. Choose current work (seal it as a new point first) or **any** saved workspace point, including `origin`, without rewinding B. No Git credentials, commit, push, host staging or edits to host `.git`. No private home, policy, secret mounts or automatic export of ignored/untracked files. Show excluded paths and require separate per-path review of eligible local-only files. Always flag executable changes, editor automation and build scripts; stop host watchers before applying. A has nothing to sync. **Publish to Git** is a separate disclosure with its own destination, history review, network policy and authorization; see the [existing Git flow](../reference/workflows.md#one-explicitly-approved-publication-optional). Neither action implies the other, a peer transfer or a backup.
+
+### Compare three versions, not timestamps
+
+Compare each eligible path in the selected immutable source **S**, the last agreed base **B** and the actual host **H**. Equality includes type, bytes/link, relevant metadata and absence. At copy time, establish a base only where the host and seed agree. A clone or newly chosen destination needs an explicit first comparison: unequal paths without a known base require review, not an assumption that the host is clean. A confirmed empty destination can use an empty base.
+
+| Condition, in order | Plan |
+|---|---|
+| `S = H` | Nothing to write. Record agreement only for approved scope. |
+| No common base | Show both sides; require explicit initial resolution. |
+| `S = B` | Host-only change. Leave it alone and report divergence. |
+| `H = B` | Propose the private change. List deletions separately; require explicit approval. |
+| Otherwise | Conflict, including edit/delete, competing additions and incompatible type changes. No writes. |
+
+For example, a host-only README edit survives a private parser fix. If both changed the parser, show both copies and the base. Keep host (skip), explicitly choose the saved version, or prepare a merged version in B and replan against the reviewed host bytes. Never auto-resolve binary changes, rename collisions or directory replacements. Treat renames as linked add/delete decisions; check all descendants before removing a directory. To intentionally undo a host-only change, explicitly select that difference for replacement in a new plan. An unresolved conflict blocks the entire selected plan; a smaller selection needs a new plan. Advance the base **only** for paths verified equal after a successful approved operation. A skipped host edit is not the new base. Applying an older point records that point's bytes, not B's current tip.
+
+### Shared restore and sync transaction
+
+1. **Plan without destination writes.** Bind a short-lived, single-use plan to UUID, operator, operation, source manifest, policy generation, destination identity, selected paths, expected preimages (including absences), exact proposed results and destructive decisions. Show the absolute root, byte/space estimate, conflicts and excluded paths. A plan ID is not authorization. Recheck authority at apply; reject expired, changed or replayed plans.
+2. **Prepare.** Serialize by UUID and physical destination, exclude writers, revalidate the tree and reserve space for recovery. Use root-relative, no-follow operations; reject traversal, mount changes, symlink-parent substitution, aliases and case/normalization collisions. Never restore privileged bits or ownership blindly. For sync, seal a `pre-sync` host image including absent entries and affected directory metadata before mutation. Keep this separate from workspace restore. Stage verified results on the destination filesystem. Refuse if safe staging or writer exclusion is unavailable.
+3. **Apply and verify.** Persist intent and before/after digests before each replacement. Use safe same-filesystem renames, sync files and directories, and verify the resulting scope before committing a receipt and new base. [Atomic rename](https://man7.org/linux/man-pages/man2/rename.2.html) does not give a multi-file transaction or retarget open file descriptors. Report partial visibility honestly. Record operation ID, preimage point, source ID, actual changes and outcome without logging file contents.
+4. **Recover.** On interruption mark the destination `recovery-required`; block new writes and base advancement. Compare live entries with the journal: an exact preimage needs no rollback; an exact postimage can be rolled back from the safety point; a third value is a conflict, never overwritten. Offer a reviewed resume or rollback by operation ID, verify again and make retries idempotent. If the commit was durable but the reply lost, return the existing receipt. After success, **Undo sync** compares the receipt's postimages with the host before proposing the preimages, protecting later host edits. It does not change B.
+
+## Backup, fork, move and change of barrier
+
+- **Backup:** the TOML and lock describe intent, not the data. Capture a consistent cold workspace, private durable volumes, native state, configuration, locked profile and image artifacts, complete timeline including `origin`, sync evidence and integrity inventory. Resolve pending transactions first. Include an actual copy of linked bytes, not just a path. Encrypt and authenticate on independent storage with a separately recoverable key. Exclude live grants, controller credentials, lease material and plaintext secret projections. Report missing dependencies, last verified backup and last independent restore drill separately. Today's [cold transfer](../reference/transfer.md) is not a promise to include this proposed store.
+- **Fork:** give the recovered Bay a fresh UUID and its own immutable `origin` equal to its starting state. Preserve the source timeline, including its original `origin`, as read-only ancestry addressed by source UUID and checkpoint ID, not as the new Bay's open history. Never attach a fork to the source's writable host folder or reuse its approvals. Restore linked backups into private staging first; require a fresh binding and explicit comparison before touching any original path.
+- **Move or change barrier:** `bay migrate --id "$id" --plan` must show mode, root mapping, captured volumes, metadata compatibility, tool/profile dependencies, permissions gained or lost and required host rebindings. Keep the UUID, sequence, history and `origin`. Quiesce, take a cold pre-migration point, verify staged data and destination enforcement, fence the old writer, then activate exactly one writer. Never silently downgrade protection or convert A to B. Missing native disk support or an incompatible architecture requires an explicit portable conversion with disclosed losses, or refusal. No claim of restoring live processes. A failed cutover requires reconciliation of ownership before either side restarts; rollback after new writes must preserve those writes first.
+- **Change mode:** A → B seeds from a new verified point of today's folder and leaves the host intact. B → A requires reviewed reconciliation with the destination first, including excluded/private-only files; retain private state separately rather than spill it. Preserve the historical `origin` in both directions and mark the transition point. A moved, replaced or missing folder is never inferred from its name. Invalidate stale plans and sync authority after migration; require a new host comparison. Restoring old project bytes never reverts the mode, barrier, peer permissions or host policy.
+
+## Acceptance gates (proposed, not results)
+
+Run with isolated synthetic folders and disposable registries for every advertised mode/barrier pair. Unsupported pairs must fail before exposing a writer.
+
+| Exercise | Required observation |
+|---|---|
+| Start from a dirty Git tree with staged-only bytes, ignored notes, an empty directory and a symlink; repeat without Git and with a pinned clone. Make the first startup action destructive. | `origin` reconstructs the exact approved starting tree. A edits are visible immediately; B has no writable alias to the host. Failed capture or an unsupported external dependency blocks startup. |
+| Reattach twice, reuse a label, rename, retire, exhaust storage, try to remove `origin`. | Different event IDs even for identical bytes. The same UUID and earliest bytes remain browsable; no silent expiry, replacement or launch past a failed gate. |
+| Restore one deleted file, then the entire beginning, then undo; lose the original folder. | Unselected bytes and index survive selective restore. Full restore previews removals. Undo returns later edits. Independent extraction still works without the folder. |
+| Sync an older B point with simultaneous host-only edits, a conflicting deletion and a substituted parent link. Retry after changing the target or policy. | Conflicting, unsafe and stale plans write nothing. Approved scoped sync preserves host-only edits, B's live tip and host index. No remote traffic. Undo detects subsequent edits. |
+| Interrupt before manifest publication, between file replacements and after receipt commit. Introduce a third version during recovery. | No false success, mixed base or duplicate apply. Recovery distinguishes untouched, applied and externally changed entries and preserves the third version. |
+| Restore an encrypted backup without the source disk, fork it, switch mode and migrate across barriers; interrupt cutover. | Verify `origin`, a later point, private state and ancestry independently. New UUID only for a fork; no inherited host write grants, lost timeline, resurrected permissions or simultaneous writers. |

@@ -69,6 +69,8 @@ Detach with `Ctrl-b`, then `d`. Back at the host prompt, `bay stop buoy` stops t
 
 ## Go further
 
+- [Workspace roadmap](docs/design/workspace-contract.md) — proposed barrier selection, linked and private projects, recovery history, protected inputs and cross-workspace sharing. [Linux process comparison](docs/design/process-pilot.md) is experimental, not a shipped runtime.
+
 - [Operator guide](docs/getting-started.md) — bind a folder, select an entry program, back up a project or open one through the optional Session Map picker.
 - [Checkpoints and workers](docs/reference/workflows.md) — capture a working tree or hand selected changes to a disposable guest.
 - [Acceptance report](docs/acceptance.md) — what was exercised and on which hardware.

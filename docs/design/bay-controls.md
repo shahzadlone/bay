@@ -1,5 +1,7 @@
 # Bay: local, per-repository session configuration
 
+> For the current proposed format and tradeoffs, start with the [barrier-neutral workspace contract](workspace-contract.md). The earlier YAML below is historical, not an alternate configuration format.
+
 > **Original folder-first proposal.** Current Bay enrollment has an ID independent of any folder; binding a host folder is optional. See [running a Bay project](../getting-started.md) for supported entries and [the network reference](../reference/network.md) for enforceable policy. The catalogue below describes requests and design goals, not available CLI flags.
 
 This is a proposed product schema, not an implemented API or a claim every backend supports every field. Unit = a registered **local checkout/folder**, its private guest clone and persistent project home, optional named terminal sessions, and human-approved policy. Enrollment need not select any agent. Do not key only by Git URL or basename: two clones can be separate sessions. Each `bay` resolves the current folder (including subdirectories), wakes its guest if needed, and reattaches or opens a terminal according to its profile. No scheduler, cloud, or additional server is required by this UX. An absent previously registered disk is an error, not an invitation to initialize an empty session. No ordinary agent process on the host.
