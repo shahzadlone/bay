@@ -90,14 +90,49 @@ Proposed host-only layout, outside every agent-writable path. A manually edited 
 
 ```text
 $BAY_HOME/
+  defaults.toml                        # personal preferences for new Bays
   profiles/<profile-id>/<revision>/profile.toml
   workspaces/<uuid>/bay.toml           # editable desired state
   workspaces/<uuid>/bay.lock           # verified, resolved deployment
   workspaces/<uuid>/history/           # immutable policy revisions and approvals log
-  checkpoints/<uuid>/origin/manifest.json
-  checkpoints/<uuid>/<point-id>/manifest.json
+  checkpoints/<uuid>/histories/<history-id>/<point-id>/manifest.json
   local/<uuid>/                       # physical bindings, device trust, account references
 ```
+
+### Global and workspace overrides
+
+**Proposed preference order, lowest to highest:** built-in defaults → personal `$BAY_HOME/defaults.toml` revision accepted at enrollment → reusable profiles in declared order → `$BAY_HOME/workspaces/<uuid>/bay.toml`. The last file contains identity, selected profiles and local differences, not a second copy of every preference. Each Draft has its own file even when several share a host shortcut. Select by immutable UUID, not repository name. Keep these files outside agent-writable folders. A checked-in template may be reviewed and imported, never automatically trusted or executed.
+
+For example, in the **global file**:
+
+```toml
+schema = 1
+
+[checkpoints]
+frequency = "minimal"
+retain = 3
+
+[network]
+mode = "balanced"
+```
+
+In **one workspace file**, add these sections to its identity and bindings, assuming no profile overrides these keys:
+
+```toml
+[checkpoints]
+retain = 10
+
+[network]
+mode = "off"
+```
+
+This Bay still saves before graceful Stop, retains ten rolling points instead of three and runs offline. Another Bay can use different values. Merge tables by key; explicit `false` and allowed empty lists are real overrides. Lists replace rather than concatenate. Remove just `retain` to inherit the next lower accepted value; do not rewrite the global file. Reject unknown keys, contradictory required inputs and incomplete entry definitions. Never mix an old agent's argv or resume policy into a different entry kind.
+
+**Edits and review.** Show requested, inherited, effective and active values alongside file, profile revision, reason for any restriction and restart requirements. A proposed `bay config explain checkpoints.retain` from a unique binding (or with `--id`) could show `10 · workspace → inherits 3 · defaults`. Preview reverting an override before committing it, particularly when it would expire history. Resolve frequency presets before explicit trigger overrides; surface inherited overrides that alter preset behavior.
+
+**Existing Bays stay reproducible.** Snapshot the accepted defaults and their provenance in `bay.lock`. A global edit supplies defaults for new Bays; offer an explicit reviewed adoption of changes for existing ones, never a silent rewrite. Keep workspace overrides when rebasing defaults. A followed profile stages a diff under the usual per-Bay or explicitly grouped approval. A changed mode, barrier or root still requires migration or rebind. A stricter host security ceiling applies immediately regardless of pinned defaults. Preferences cannot add grants or bypass denies.
+
+**Acceptance:** enroll two Drafts from one folder, change only one, remove the override, change global preferences and adopt them in one Bay. Verify the other lock and both identities remain unchanged. Exercise list clearing, explicit false, conflicting profiles, a denied network request and a retention reduction with cancellation. Restore on another machine without the original defaults file; recover the accepted preferences but require fresh local authority.
 
 ### Example: reuse reviewed settings
 
@@ -137,7 +172,7 @@ name = "Defra experiments"
 profiles = [{ id = "rust-daily", follow = "stable" }, { id = "team-style", pin = "v4" }]
 
 [workspace]
-mode = "managed"
+mode = "copy"
 seed = "copy"
 source = "/projects/atlas"
 apply_target = "/projects/atlas"
@@ -185,7 +220,7 @@ Use the alternative [Live and Draft configuration examples](checkpoints.md#host-
 ### Resolution, edits and reproducibility
 
 1. Validate version and types, forbid unknown/duplicate keys and recursive profile references, and reject missing pins, changed signatures, path aliases and conflicting destinations. Profiles use immutable versions with content hashes. Resolve `pin` exactly; `follow` stages updates from an approved signed channel. Global defaults apply only to new Bays, not retroactively. Record the full dependency graph.
-2. For preferences, apply installation defaults → explicit profiles in listed order → per-Bay overrides. Require explicit conflict resolution for competing tool definitions and file targets. Replace lists, never append grants implicitly. For **rights**, intersect platform capabilities, host ceiling, workspace request, current human approvals, parent limits and recipient consent. Denies win. A template cannot authorize anything. A required capability outside this intersection blocks the launch rather than silently degrading it.
+2. Apply the [preference order](#global-and-workspace-overrides). Require explicit conflict resolution for competing tool definitions and file targets. For **rights**, intersect platform capabilities, host ceiling, workspace request, current human approvals, parent limits and recipient consent. Denies win. A template cannot authorize anything. A required capability outside this intersection blocks the launch rather than silently degrading it.
 3. Preview the effective policy, provenance, current versus requested values, disclosure and restart needs. Bind approval to this exact revision, UUID and owner. Enforce host permissions outside the agent tree; don't trust a plain file hash beside an editable file. Keep the last committed revision and a monotonic revocation floor. Invalid edits block new launches; show that a live run remains on its committed policy. Tighten through the trusted controller immediately or stop affected runs; do not wait for a profile refresh to revoke authority. Widening, runtime changes, new channels and modified executable inputs require review. Detect profile and tracked file changes automatically; [Absorb](#absorbing-profile-and-file-updates) only approved updates on cold open, preserving conflicts. Future operator unlock/auth gates cover edit approval, launch and sensitive actions; never send unlock data to an agent.
 4. `bay.lock` records schema and policy revisions, canonical resolved config, complete profile snapshots/digests, runtime pins and platform prerequisites, logical paths and approved mappings, file modes and digests, ciphertext inventory, command/argv, cwd, native adapter version, safety requirements and expected service/peer slots. Store actual OS paths, device bindings, private keys, secrets, consent and live leases separately. Reconcile requested vs actual on every cold open. No matching environment? Explain the diff and require an approved change.
 5. **Backup levels:** a TOML file alone describes intent, not the bytes. Offer one encrypted **configuration kit** containing sanitized declarations, lock, exact profile revisions, approved normal files, opted-in sealed ciphertext, tool/image artifacts or verified offline references, policy history and a signed inventory. Report whether self-contained or which dependencies remain external. Never claim exact reconstruction from a mutable URL. A **full recovery kit** adds durable project and home volumes, history, attachments, checkpoint chain, Apply receipts and compatible caches. Keep keys independently. Verify offline, restore into empty private staging with `off`, no grants and no peer links, then review local bindings and missing dependencies. No replay of stale policy or acquisition of another device's authority. A rebuild from a recipe alone is not recovery.
