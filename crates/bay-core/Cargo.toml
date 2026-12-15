@@ -1,0 +1,17 @@
+[package]
+name = "bay-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bay-profiles = { path = "../bay-profiles" }
+libc.workspace = true
+thiserror.workspace = true
+rustix = { workspace = true, features = ["event"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+time = { version = "=0.3.45", features = ["parsing"] }

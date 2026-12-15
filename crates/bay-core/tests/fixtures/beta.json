@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "beta",
+  "vm": "bay-78b437787968944c9757",
+  "image": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "network": "off",
+  "memory_mib": 384,
+  "cpus": 1,
+  "entry": null,
+  "phase": "stopped",
+  "owner": "0123456789abcdef0123456789abcdef",
+  "generation": 1
+}
