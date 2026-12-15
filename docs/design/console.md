@@ -1,0 +1,138 @@
+# Bay Console · `bay -i`
+
+**Proposed UX and implementation contract, not an installed command.** Run `bay --interactive` or `bay -i` from any directory to see all Bays in the selected local library. One terminal, no project directory, Session Map installation, multiplexer on the host or subscription required. Close the console without closing your work. See [today's commands](../getting-started.md), [workspace identity](workspace-contract.md) and [Original, Copy and Apply](checkpoints.md).
+
+## What belongs where
+
+| Need | Entry point | Authority |
+|---|---|---|
+| Continue this folder | `bay` | Open the bound Bay; no extra screen on the ordinary path. |
+| Go straight to a known Bay | `bay open --id ID` | Same checks and attachment rules, no library navigation. |
+| See and operate all my Bays | `bay -i` | Built into Bay. No second registry, launch policy, project tree to maintain or duplicate runtime. |
+| Organize routes across Bays, standalone harnesses, containers and pinned Herdr/Rex panes | [Session Map](https://github.com/shahzadlone/session-map) | Optional, independently installed. Owns groups, aliases, bindings and focus, not Bay lifecycle or terminal ownership. |
+
+Keep Session Map in its own repository. A Bay-only user should never have to import a map. Conversely a picker user should not have to enter another picker: Enter on a Bay route still hands its current pane to `bay open --id ID`. A future **Manage** action may invoke `bay -i --id ID` after feature detection, never parse screen output. That selects one row without opening it. No shared Go package, mirroring of folders or automatic editing of the user's map. A map alias doesn't rename a Bay; a missing route offers repair, never fresh enrollment. A local unconfined entry is never a fallback. Do not scan, steal, resize or close other Herdr panes. Focus is an explicit Session Map action for an already approved presenter binding.
+
+## Two minutes in the console
+
+```text
+ Bay    All 4   Running 2   Attention 1                   / Find    ? Keys
+ ──────────────────────────────────────────────────────────────────────────
+   Workspaces                 │ Atlas · 7fe52cde                Running
+ > Atlas       OMP   Detached │ Overview  Sessions  Changes  History  More
+   Docs        Pi    In use   │ Copy · process sandbox · balanced
+   Parser      Shell Stopped  │ Edits stay here until Apply
+   Tools       OMP   Repair   │ Destination   /projects/atlas
+                              │ Terminal      OMP · detached · 0 viewers
+                              │ Last point    cp-018 · verified · 6m ago
+                              │ Host changes  Not compared
+ ──────────────────────────────────────────────────────────────────────────
+ Enter Attach   Tab Details   p Plan   c Checkpoint   : Actions   q Quit
+```
+
+1. Run `bay -i` in a fresh Herdr pane. The list is populated from registrations, not directory scans. `/atl` filters by name. Enter accepts the search, the next Enter attaches to Atlas. If already selected, a single Enter suffices. Keep an explicit action verb in the footer.
+2. See the same OMP conversation and pending work. Detach using the visible provider hint (today, guest tmux `Ctrl-b`, then `d`). Return to the same row, tab, filter and scroll position. An ordinary non-console open returns to the shell instead. The agent can continue after detach.
+3. Pick Docs. Someone has the keyboard. Enter shows **Watch / Request control / Cancel**; it does not inject keys or claim the session. Watch only after an explicit choice. See [two terminals](#two-terminals-one-keyboard) below.
+4. Pick Parser. **Start** prepares the runtime without starting the configured agent. **Open** handles both startup and entry. Stopping it later releases runtime resources but keeps its files and history. `q` exits the library, not the running workspaces.
+5. Pick Tools. **Repair** explains the missing or inconsistent state and offers inspection, verification, or recovery from a known copy. No startup, reset, re-clone or fallback to an unconfined shell.
+
+### Layout, discovery and keyboard
+
+- Full width (at least 100 columns): list plus detail; 60–99: single pane with Tab between list and detail, persistent name and mode; below 60 columns or 12 rows: compact list and safe read-only summary, ask to enlarge before approvals. Never truncate the only distinguishing part of a name, path or ID in a confirmation. Wrap and scroll complete values; include source and destination on the same review screen. Hide optional columns before hiding status. Support `NO_COLOR`, text labels, plain ASCII substitutes and no mouse dependency.
+- Initial selection: explicit ID, then the unique binding of the current directory, then first row by case-folded name and ID. Unknown explicit ID: report it and don't target another row. Show all registered local Bays, including stopped and broken ones; retired entries have a separate filter. Remote owner is informational until an explicit authorized route is chosen. Never wake or contact peers while browsing. No automatic enrollment of the current directory.
+- Empty library: **Create**, **Import recovery kit**, **Help**, **Quit**. Distinguish missing library, permission failure, unreadable record, stale runtime and zero search matches. Offer **Clear filters** for the last. Keep corrupt rows visible for repair without blocking healthy ones. No writes just to view an empty library.
+- `/` searches display name, short ID, known entry name and tags, never transcripts, file contents or secrets. `Esc` restores the previous query. `f` selects All / Running / Detached / Stopped / Attention / Retired; mode and barrier filters intersect. Show visible vs total. Default sort by name; recent activity is optional, unknown last. Freeze order while navigating; refresh metadata in place by identity, never by line number. If a selected row vanishes, disable its actions until reselection.
+
+| Key in console, outside text entry | Meaning |
+|---|---|
+| Up/Down or j/k; Home/End | Select row or item. Browsing never opens a terminal. |
+| Tab / Shift-Tab; `[` / `]` | Change pane; previous/next detail tab. |
+| Enter | Perform the displayed primary navigation action. In dialogs activate only the focused choice. Never accept a destructive action by pressing Enter twice. |
+| `p` / `R` | Preview next open without executing it / refresh observed state, not repository content. |
+| `n` / `s` / `S` | New Bay wizard / Start / review Stop. No Stop-all key. |
+| `w` / `c` / `a` | Watch a selected live terminal / name and save a checkpoint / review Apply. No write on opening a form. |
+| `:` / `?` | Search named actions with reasons for disabled entries / contextual key guide. `:` is not a shell. |
+| `Esc` / `q` | Back or cancel one level / quit at library root. Ctrl-C cancels an unsubmitted prompt or exits the root. No implied stop. |
+
+In search/forms, printable keys are text. During attachment the terminal application owns keystrokes, including `q`, `/` and Ctrl-C. Restore terminal mode, cursor, paste handling and alternate screen after detach, error, interrupt, suspend/resume or terminal loss. A non-TTY invocation fails before work with a pointer to `bay list` and `bay status ID`; never present interactive approval through redirected streams. `-i` is a top-level mode, mutually exclusive with verbs and output flags. Do not change bare `bay` semantics.
+
+## What is running?
+
+Keep these identities separate: **Bay** (durable files and UUID), **run** (one runtime epoch), **terminal** (one PTY and input stream), **client** (one attachment), **conversation** (native harness history). A detached terminal may be busy; a running runtime may have no terminal. An old conversation is not proof of a live agent. Don't call the agent idle, healthy or saved based only on runtime liveness.
+
+| Verified state | Enter from library | Other choices and limits |
+|---|---|---|
+| Stopped, intact | Open approved entry | Start without entry, inspect history, change settings. Preview any changed permissions first. |
+| Starting / stopping / moving / restoring | View operation | Show progress and safe cancellation points; never submit a duplicate. |
+| Running, no terminal | Open entry | Show configured argv and cwd, or manual shell. A completed or uncertain one-shot gets **Inspect result**, never implicit replay. |
+| Running, one detached terminal | Attach | Resume this terminal, not a new process. If it exited during selection, refresh; no replacement. |
+| Running, controlled | Choose how to join | Watch, request control, or cancel. Unsupported options show why. |
+| Several terminals | Choose terminal | Show exact IDs, type, controller and viewers; no guessing the most recent. |
+| Needs unlock / permission review | Review locally | No remote prompt, agent approval or credential echo. Cancel leaves state unchanged. |
+| Missing history, unknown owner, broken disk, stale or contradictory evidence | Inspect and repair | No automatic start, Apply or adoption; do not equate unknown with stopped. |
+| Retired or moved | Inspect receipt | Recovery and ancestry only. Never launch a second writer. |
+
+**Start** checks owner, admission, grants and any required pre-write points before a runtime can modify files; no terminal or conversation is created. **Open** runs those same checks if cold, then the configured entry. Native OMP/Pi require exact recorded history when expected. **Attach** targets a specific live terminal only. **Detach** drops this client, not the child. **Stop** shows all affected sessions, viewers, running jobs if known, unverified state and possible unsaved buffers. Default Cancel. Require owner authorization, separately acknowledge other clients and notify them before quiescing. Fence new input, capture durable state, stop gracefully and verify termination. A timeout is not success; show partial progress, recovery and retry. Never convert a failed stop into a kill. No forced stop in the first console release.
+
+## Two terminals, one keyboard
+
+**Decision:** at most one input controller per terminal. Other approved clients may watch. This is not a second workspace writer lease, a guarantee of filesystem serialization, or permission for the watching user to run commands. An independent shell would share files, processes and grants with the agent. Offer it only as an explicit **New shell** if the backend and policy allow, explain that risk, give it its own PTY, and never resume the same conversation in it. For independent edits use a separate Bay fork. Concurrent agent processes writing one native history are not supported.
+
+| Situation | What the user sees | What Bay must enforce |
+|---|---|---|
+| A controls, B opens | “In use · 1 controller. Watch, request control or cancel?” | No auto-attach, silent eviction, second agent or resize. No transcript preview in the list. |
+| B watches | Persistent **Watching · input disabled** and local Leave action | Only authorized output. No input, paste, mouse, terminal replies, clipboard, focus or resize forwarded. Leave affects B alone. No automatic upgrade. |
+| B asks for control | A gets a trusted out-of-band request with client identity; allow once or decline. Expires after 30 seconds. | Keep A in control until approval and a new opening checkpoint succeed. If the backend has no trusted prompt, have A detach deliberately and B explicitly retry. |
+| A approves | Both see who now controls. A returns to the console, not silent monitoring. | Pause forwarding, drain/discard pending input at the boundary, invalidate A, grant B a new generation, then accept B's size/input. Neither side replays buffered keystrokes. |
+| A disappears | “Checking connection”, then “Detached” only after confirmed fencing | Never grant B on silence alone. Reconcile the old stream and generation; otherwise leave input blocked. An abandoned lease requires a verified owner recovery, not time-based theft. |
+| A and B race to open | One wins; other gets In use or refresh | Serialize launch and terminal reservation. One run and one entry. Lost acknowledgement returns the existing outcome. |
+| Stop or migration begins | Request cancelled; visible reason | Revoke pending claims before quiesce. Old clients cannot type after restart, rename retargeting or owner change. |
+
+Each successful **writable** open, reattach or handoff passes the [opening checkpoint gate](checkpoints.md#what-is-saved-and-when) before admitting new input. Watching, requesting, declining, browsing and focusing are not writable opens. Without a consistent live snapshot, offer authorized Watch or a separately reviewed quiesce, not a racing copy. Capture failure never kicks out an existing controller. A previously detached agent can still modify files; detaching is not quiescing.
+
+### Why not just attach twice?
+
+[Today's host open](../../internal/app/cli.go) boots or reuses a project, skips launch if live and attaches after the project operation. [The guest](../../internal/guest/terminal.go) releases its launch lock before ordinary `tmux attach-session -t =bay`. A lock around creation does not arbitrate input for the lifetime of a terminal. Read-only clients and coordinated handoff are **not** currently enforced. Do not assume the second terminal is safe for observation today.
+
+**Isolated PTY experiment:** Arch Linux tmux 3.8-1, clean environment, disposable socket, `/dev/null` config, one session named `bay` running `cat`, two independent pseudo-terminals. Attach the first at 110×33 and second at 64×20. Type distinct lines through the client PTYs, inspect captured pane text and window dimensions, detach the second with its own prefix then `d`, and count remaining clients. Repeat on a fresh server with `-r` for the second client. Never target a user's socket.
+
+| Second client | Lines reaching `cat` | Window excluding status row | Clients after second detaches |
+|---|---|---|---|
+| Normal | Both | 64×19 | 1 |
+| `attach-session -r` | First only | 110×32 | 1 |
+
+This tests tmux behavior, **not** an installed guest image, a Bay-to-VM transport, or secure handoff. The [tmux manual](https://man.openbsd.org/tmux.1#attach-session) describes `-r` as `read-only,ignore-size` and permits some client bindings. Use it as defense in depth where supported, not as host authorization. [Zellij Watch](https://zellij.dev/documentation/controlling-zellij-through-cli.html#zellij-watch) provides a useful distinct spectator precedent. [Lazygit's key map](https://github.com/jesseduffield/lazygit/blob/master/docs/keybindings/Keybindings_en.md) informed context-specific actions, help, search and refresh; unlike a repository browser, this screen must yield the whole terminal to an interactive program. Do not broadcast activity or seize the current client's pane.
+
+## Detail views and decisions
+
+- **Overview:** name, short and full ID, owner/location, mode, real writable root, actual barrier and engine, network, selected profile revisions and drift, last verified point and backup, observations with timestamps. Distinguish pending configuration from enforced policy. Show resource figures only with source, age and scope; unknown is not zero. Don't add shared memory twice or label a disk ceiling as consumed storage.
+- **Sessions:** one row per observed terminal, main entry first. Distinguish detached, controlled, watchers and completed command results. Native conversation references are separate, only inspect metadata on request. No auto-scroll through private content, background terminal capture or implicit login. Filter by running across the library; expose all observed sessions without starting stopped Bays. For providers without a census display **Unknown**, not an empty roster.
+- **Changes:** compare on demand; show comparison time, both endpoints and excluded paths. Original → host already changed; inspect or restore. Copy → review [Apply](checkpoints.md#apply-copy--host-folder), optionally from a checkpoint. No destination → configure one separately. Git Push and peer proposals are separate permissions; never chain them to Apply. No hidden `git fetch`, editor execution or watcher-triggered apply.
+- **History:** Beginning, this open, named, safety and all points by event sequence; verify coverage, inspect diff, extract, restore selected scope, undo via safety point. Keep existing Git bundle evidence under its own label, never under complete snapshots. Display backup and restore drill status independently. No destructive delete shortcut.
+- **More:** settings and profile provenance, barrier/mode migration, [inputs](protected-inputs.md), [channels](peer-channels.md), transfers, jobs, diagnostics and receipts. Expose only supported operations; visibly explain missing capabilities. Agent content is data, never a host prompt, control sequence, editor or command. Avoid storing sensitive paths, native prompt text, bearer material or captured screens in logs.
+
+### Guided actions
+
+1. **New:** name → Original or Copy with consequence and actual source → entry and recipe → compatible barriers with reasons → access summary → enrollment review. Require explicit approval of writable paths, disclosure, resource costs and denied requirements. Verify Beginning before first write. Offer **Create stopped** and **Create and open** separately; no open after a failed step. Resume interrupted creation by operation ID. Missing folder in Original never becomes a new Copy automatically.
+2. **Rename:** validate label, show old → new and stable ID, reject duplicates, commit under the metadata lock; preserve selection, attachments and history. Do not change a route alias or filesystem path. A stale action reopens review, never targets a newly matching name.
+3. **Edit settings:** show effective values and their sources, compare proposed vs running policy, highlight new permissions, validate on the trusted host, and require explicit approval. Show **Next start** for deferred changes; effective revocations must be immediate or the affected work stopped. Never load a host config from the project.
+4. **Move, switch mode or change barrier:** separate reviewed plans. Show protections lost, unsupported tools, estimated storage, path differences, safety backup and rollback. Reconcile conflicts first, stop once, stage and verify, fence the old writer, commit, leave stopped. No automatic downgrade or simultaneous writer. See [migration](workspace-contract.md#proposed-conversion-workflow).
+5. **Activity and failures:** show operation ID, target, current phase, last observation, retryability and a concrete safe next step. Hide or cancel only before the documented commit boundary; closing a view isn't cancellation. Allow leaving a running job only when its independent owner can continue or recover it durably. After lost replies reconcile the recorded result before retry. Never report success from queued intent.
+
+## Implementation and release gates
+
+Use one domain service behind the existing CLI and the console. The console reads typed snapshots and submits the same validated operations; it never parses colored output, edits runtime files, invokes shell-built commands or maintains a parallel permission engine. Preserve existing project slugs until the [UUID migration](workspace-contract.md#one-vocabulary-one-identity); expose the real stable identifier in use. Every mutating request includes selected identity, expected owner/generation, policy and state revision, expected epoch and terminal where relevant, and a unique operation ID. Bind plan approvals to exact inputs and revalidate under lock. An authorization prompt lives in trusted host UI, never a guest-drawn pane.
+
+Read one cheap local inventory on entry. Refresh observed local metadata on focus and every five seconds while visible, coalesce duplicate requests, limit detailed probes to the selected row, and mark stale after two missed intervals. Never boot, acquire control, probe remote services or calculate full filesystem diffs to render the list. Pause polling during terminal handoff. Refresh on return. An event stream may supersede polling but must reconcile gaps. UI freshness never replaces a fresh action check. Hide raw guest escape sequences, bound output and use cell-aware clipping for wide/combining characters.
+
+For multi-client support, a trusted per-run terminal owner must mediate the stream across **all** entry points, including bare Bay, direct CLI, the console, remote adapters and Session Map. A UI-only mutex is insufficient. Hold the active stream and input generation outside agent control. Allow one controller via atomic compare-and-swap; bind clients to authenticated principal, Bay, epoch, terminal and generation. Reject stale messages, invalidate on stop/ownership change, drop slow observers rather than block writers, and expose no controller socket to the guest. Verify that no alternate attachment path can claim equivalent control. Use authenticated, output-only rendering for Watch; disable it rather than reuse a writable client when unavailable. This is input coordination, not isolation from an application already running in the Bay.
+
+| Release slice | Proof required before exposing actions |
+|---|---|
+| 1 · Library and plans | Disposable empty, large, stale, broken and mixed registries; no VM or account wakeups. PTY at 120×35, 80×24 and 50×10, resize, monochrome, wide names, redirected I/O, exact selection across refresh and duplicate labels. Verify both aliases and direct open unchanged. |
+| 2 · Lifecycle and return | Same handlers as CLI. Check cold/warm, Start without entry, one-shot exit, missing history, failed boot, concurrent opens, stop refusal, disconnect and restored terminal settings. Enforce single-controller reservation before enabling attach; unknown occupancy cannot mean free. |
+| 3 · Watch and handoff | Two real host clients per supported provider. Confirm no viewer input or resize, no second process, separate detach, denied watch, timed-out request, simultaneous approval/stop, lost controller, stale packets, complete checkpoint before control, no old writer after handoff. Include direct CLI vs picker, not only two consoles. |
+| 4 · Changes and recovery | Gate on actual snapshot support. Drill Original and Copy, no target, older point, conflict, host deletion, interrupted Apply, undo after later host edit, full reserve, restore and migration. Confirm no push or permission change. |
+| 5 · Optional routing | Independently test Session Map → Bay by ID, missing/older CLI, renamed route, focus without launch and return to the original pane. A Bay-only install must pass without Session Map. |
+
+These are release tests to run when implemented. The two-client tmux experiment above is the only new runtime evidence on this page.
