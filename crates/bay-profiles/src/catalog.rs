@@ -1,0 +1,244 @@
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::files::Dir;
+use crate::model::{BUNDLE, Bundle, canonical, digest, is_digest, is_name};
+use crate::signed::Trust;
+use crate::{Error, Result, require};
+
+/// Read-only resolver for the original microVM catalog. Never enrolls a
+/// channel, creates a registry, or interprets a process-workspace setting.
+pub fn resolve(root: &Path, selection: &str) -> Result<String> {
+    bundle(root, selection).map(|(id, _)| id)
+}
+
+/// Return exactly the canonical v1 bytes verified against the pin or signed head.
+pub fn bundle(root: &Path, reference: &str) -> Result<(String, Vec<u8>)> {
+    let registry = Catalog::open(root, false)?;
+    let id = if let Some(name) = reference.strip_prefix('@') {
+        require(is_name(name), "invalid channel")?;
+        let raw = registry.0.required(&format!("channels/{name}"), 2048)?;
+        match std::str::from_utf8(&raw) {
+            Ok(id) if is_digest(id) => id.to_owned(),
+            _ => {
+                let trust: Trust = serde_json::from_slice(&raw)
+                    .map_err(|_| Error::Invalid("invalid signed trust record"))?;
+                require(canonical(&trust)? == raw, "noncanonical trust record")?;
+                trust
+                    .checked(name)?
+                    .ok_or(Error::Invalid("unpublished signed channel"))?
+                    .to_owned()
+            }
+        }
+    } else {
+        require(is_digest(reference), "expected @channel or SHA-256 pin")?;
+        reference.to_owned()
+    };
+    let raw = registry.0.required(&format!("bundles/{id}"), BUNDLE)?;
+    require(digest(&raw) == id, "v1 profile digest mismatch")?;
+    let parsed: Bundle =
+        serde_json::from_slice(&raw).map_err(|_| Error::Invalid("invalid v1 profile bundle"))?;
+    require(
+        parsed.settings.is_empty() && parsed.bytes()? == raw,
+        "noncanonical v1 profile",
+    )?;
+    Ok((id, raw))
+}
+
+/// Freeze a named reference before reviewing an effective workspace configuration.
+pub fn pin(root: &Path, name: &str) -> Result<String> {
+    Ok(Catalog::open(root, false)?.snapshot(name)?.reference())
+}
+
+/// Read validated, non-authoritative preferences. Pass the exact pin reviewed
+/// at enrollment rather than following a mutable head twice during approval.
+pub fn settings(root: &Path, name: &str) -> Result<toml::Table> {
+    Ok(Catalog::open(root, false)?.snapshot(name)?.bundle.settings)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Snapshot {
+    pub name: String,
+    pub digest: String,
+    pub bundle: Bundle,
+}
+
+impl Snapshot {
+    pub fn reference(&self) -> String {
+        format!("{}@{}", self.name, self.digest)
+    }
+}
+
+pub(crate) struct Catalog(Dir);
+
+impl Catalog {
+    pub fn open(root: &Path, write: bool) -> Result<Self> {
+        let dir = Dir::open(root)?
+            .walk("profiles", write)?
+            .ok_or(Error::Invalid("no profiles published"))?;
+        dir.lock(write)?;
+        Ok(Self(dir))
+    }
+
+    pub fn names(&self) -> Result<Vec<String>> {
+        let mut published = Vec::new();
+        for name in self.0.names()? {
+            if is_name(&name)
+                && self
+                    .0
+                    .read(&format!("{name}/channel.json"), 4096)?
+                    .is_some()
+            {
+                published.push(name);
+            }
+        }
+        Ok(published)
+    }
+
+    pub fn channel(&self, name: &str, create: bool) -> Result<Channel> {
+        require(is_name(name), "expected a lowercase profile name")?;
+        let dir = self
+            .0
+            .walk(name, create)?
+            .ok_or_else(|| Error::Unavailable(name.to_owned()))?;
+        let state = match dir.read("channel.json", 4096)? {
+            None => Head::Local(None),
+            Some(raw) => serde_json::from_slice(&raw)
+                .map_err(|_| Error::Invalid("invalid channel record"))?,
+        };
+        let id = state.current(name)?;
+        let bundle = match id {
+            Some(id) => published(&dir, id)?,
+            None => Bundle::empty(),
+        };
+        Ok(Channel { dir, state, bundle })
+    }
+
+    pub fn snapshot(&self, reference: &str) -> Result<Snapshot> {
+        if is_digest(reference) {
+            for name in self.names()? {
+                let Some(dir) = self.0.walk(&name, false)? else {
+                    continue;
+                };
+                if dir.walk(reference, false)?.is_some() {
+                    return Ok(Snapshot {
+                        name,
+                        digest: reference.to_owned(),
+                        bundle: published(&dir, reference)?,
+                    });
+                }
+            }
+            return Err(Error::Unavailable(reference.to_owned()));
+        }
+        let (name, pin) = if let Some(name) = reference.strip_prefix('@') {
+            (name, None)
+        } else if let Some((name, pin)) = reference.split_once('@') {
+            (name, Some(pin))
+        } else {
+            (reference, None)
+        };
+        require(is_name(name), "invalid profile name")?;
+        let (digest, bundle) = match pin {
+            Some(pin) => {
+                let dir = self
+                    .0
+                    .walk(name, false)?
+                    .ok_or_else(|| Error::Unavailable(name.into()))?;
+                (pin.to_owned(), published(&dir, pin)?)
+            }
+            None => {
+                let channel = self.channel(name, false)?;
+                let id = channel
+                    .state
+                    .current(name)?
+                    .ok_or_else(|| Error::Unavailable(name.into()))?;
+                (id.to_owned(), channel.bundle)
+            }
+        };
+        Ok(Snapshot {
+            name: name.to_owned(),
+            digest,
+            bundle,
+        })
+    }
+}
+
+fn published(dir: &Dir, id: &str) -> Result<Bundle> {
+    require(is_digest(id), "invalid profile digest")?;
+    let raw = dir.required(&format!("{id}/profile.toml"), BUNDLE * 2)?;
+    let invalid = || Error::Invalid("invalid published profile");
+    let profile: Bundle =
+        toml::from_str(std::str::from_utf8(&raw).map_err(|_| invalid())?).map_err(|_| invalid())?;
+    require(profile.id()? == id, "published profile digest mismatch")?;
+    Ok(profile)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Head {
+    Local(Option<String>),
+    Signed(Trust),
+}
+
+impl Head {
+    pub fn current(&self, name: &str) -> Result<Option<&str>> {
+        match self {
+            Self::Local(id) => Ok(id.as_deref()),
+            Self::Signed(trust) => trust.checked(name),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Review {
+    prior: String,
+    candidate: Bundle,
+}
+
+pub(crate) struct Channel {
+    dir: Dir,
+    pub state: Head,
+    pub bundle: Bundle,
+}
+
+impl Channel {
+    pub fn record(&self, candidate: Bundle) -> Result<()> {
+        let review = Review {
+            prior: digest(&canonical(&self.state)?),
+            candidate,
+        };
+        self.dir
+            .write("review.json", &canonical(&review)?, 0o600, true)
+    }
+
+    pub fn reviewed(&self, id: &str) -> Result<Bundle> {
+        require(is_digest(id), "publish requires a reviewed SHA-256 digest")?;
+        let raw = self.dir.required("review.json", BUNDLE + 256)?;
+        let review: Review =
+            serde_json::from_slice(&raw).map_err(|_| Error::Invalid("invalid review record"))?;
+        require(
+            review.prior == digest(&canonical(&self.state)?) && review.candidate.id()? == id,
+            "missing or stale review; diff this channel again",
+        )?;
+        Ok(review.candidate)
+    }
+
+    pub fn save(&self) -> Result<()> {
+        self.dir
+            .write("channel.json", &canonical(&self.state)?, 0o600, true)
+    }
+
+    pub fn publish(&self, id: &str, next: &Bundle) -> Result<()> {
+        let revision = self.dir.create(id)?;
+        let data = toml::to_string(next)?;
+        require(data.len() <= BUNDLE * 2, "encoded snapshot too large")?;
+        match revision.read("profile.toml", BUNDLE * 2)? {
+            Some(existing) => require(existing == data.as_bytes(), "corrupt immutable snapshot")?,
+            None => revision.write("profile.toml", data.as_bytes(), 0o400, false)?,
+        }
+        self.save()
+    }
+}

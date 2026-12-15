@@ -1,0 +1,405 @@
+//! The accepted snapshots, seed ledger and durable write intent stay outside
+//! the private home. A managed target is an ordinary 0400 copy, never a link
+//! into the host catalog. Mode and bytes are checked at every cold verification.
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Write};
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
+
+use crate::catalog::{Catalog, Snapshot};
+use crate::files::{self, Dir, split};
+use crate::model::{
+    BUNDLE, Bundle, Entry, Mode, TEXT, digest, is_name, safe_path, validate_targets,
+};
+use crate::{Error, Result, require};
+
+const LOCK: &str = "profiles.lock";
+const INTENT: &str = "profiles.pending";
+const MAX_LOCK: usize = 2 * BUNDLE;
+const INTERRUPTED: &str = "interrupted profile refresh; keep stopped and retry refresh";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Applied {
+    version: u8,
+    profiles: Vec<Snapshot>,
+    seeded: BTreeSet<String>,
+}
+
+impl Applied {
+    fn load(ws: &Dir) -> Result<Self> {
+        let Some(raw) = ws.read(LOCK, MAX_LOCK)? else {
+            return Ok(Self {
+                version: 1,
+                profiles: Vec::new(),
+                seeded: BTreeSet::new(),
+            });
+        };
+        let state: Self = serde_json::from_slice(&raw)
+            .map_err(|_| Error::Invalid("invalid accepted profile lock"))?;
+        require(state.version == 1, "unsupported profile lock")?;
+        for path in &state.seeded {
+            safe_path(path)?;
+        }
+        for snapshot in &state.profiles {
+            require(
+                snapshot.digest == snapshot.bundle.id()?,
+                "accepted profile digest mismatch",
+            )?;
+            for entry in &snapshot.bundle.files {
+                require(
+                    entry.mode == Mode::Managed || state.seeded.contains(&entry.to),
+                    "missing seed history",
+                )?;
+            }
+        }
+        validate_profiles(&state.profiles)?;
+        Ok(state)
+    }
+
+    fn entries(&self) -> impl Iterator<Item = &Entry> {
+        self.profiles.iter().flat_map(|p| &p.bundle.files)
+    }
+
+    fn managed(&self) -> BTreeMap<&str, &Entry> {
+        self.entries()
+            .filter(|e| e.mode == Mode::Managed)
+            .map(|e| (e.to.as_str(), e))
+            .collect()
+    }
+
+    fn verify(&self, home: &Dir) -> Result<()> {
+        for entry in self.entries().filter(|e| e.mode == Mode::Managed) {
+            if stamp(home, &entry.to)? != Some(Stamp::of(entry)) {
+                return Err(Error::Conflict(entry.to.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    fn report(&self, out: &mut dyn Write, next: &[Snapshot]) -> Result<()> {
+        for prior in &self.profiles {
+            writeln!(out, "active {}", prior.reference())?;
+            if !next.iter().any(|p| p.name == prior.name) {
+                writeln!(out, "remove {}", prior.name)?;
+                Bundle::empty().review(&prior.bundle, out)?;
+            }
+        }
+        for new in next {
+            let old = self.profiles.iter().find(|p| p.name == new.name);
+            if old.is_some_and(|p| p.digest == new.digest) {
+                continue;
+            }
+            writeln!(out, "available {}", new.reference())?;
+            let empty = Bundle::empty();
+            new.bundle.review(old.map_or(&empty, |p| &p.bundle), out)?;
+        }
+        Ok(())
+    }
+}
+
+fn validate_profiles(profiles: &[Snapshot]) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for p in profiles {
+        require(
+            is_name(&p.name) && seen.insert(&p.name),
+            "invalid or duplicate profile name",
+        )?;
+    }
+    validate_targets(profiles.iter().flat_map(|p| &p.bundle.files))
+}
+
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stamp {
+    mode: u32,
+    digest: String,
+}
+
+impl Stamp {
+    fn of(entry: &Entry) -> Self {
+        Self {
+            mode: entry.mode.permissions(),
+            digest: digest(entry.text.as_bytes()),
+        }
+    }
+}
+
+fn stamp(home: &Dir, path: &str) -> Result<Option<Stamp>> {
+    let (parent, leaf) = split(path);
+    let conflict = |_| Error::Conflict(path.to_owned());
+    let Some(dir) = home.walk(parent, false).map_err(conflict)? else {
+        return Ok(None);
+    };
+    let Some(fd) = dir.inspect(leaf).map_err(conflict)? else {
+        return Ok(None);
+    };
+    let mode = fd.metadata()?.mode() & 0o7777;
+    let bytes = files::read(&fd, TEXT).map_err(conflict)?;
+    Ok(Some(Stamp {
+        mode,
+        digest: digest(&bytes),
+    }))
+}
+
+// A seed is private even when it precedes enrollment. Check its type without
+// opening its contents. Once seeded, neither removal nor rollback reseeds it.
+fn occupied(home: &Dir, path: &str) -> Result<bool> {
+    let (parent, leaf) = split(path);
+    let conflict = |_| Error::Conflict(path.to_owned());
+    let Some(dir) = home.walk(parent, false).map_err(conflict)? else {
+        return Ok(false);
+    };
+    Ok(dir.inspect(leaf).map_err(conflict)?.is_some())
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Intent {
+    prior: String,
+    next: String,
+    changes: BTreeMap<String, Option<Stamp>>,
+}
+
+// Only files that are either absent or managed before this transaction can
+// appear in the intent. Rollback never needs to store a private home file.
+fn recover(ws: &Dir, home: &Dir, active: &Applied) -> Result<()> {
+    let raw = ws.required(INTENT, 512 << 10)?;
+    let intent: Intent = serde_json::from_slice(&raw).map_err(|_| Error::Invalid(INTERRUPTED))?;
+    let id = digest(&serde_json::to_vec(active)?);
+    if id == intent.next {
+        active.verify(home)?;
+    } else {
+        require(
+            id == intent.prior,
+            "profile transaction does not match accepted lock",
+        )?;
+        let managed = active.managed();
+        for (path, after) in intent.changes {
+            safe_path(&path)?;
+            let prior = managed.get(path.as_str()).copied();
+            let current = stamp(home, &path)?;
+            if current == prior.map(Stamp::of) {
+                continue;
+            }
+            if current != after {
+                return Err(Error::Conflict(path));
+            }
+            let (parent, leaf) = split(&path);
+            let dir = home.create(parent)?;
+            match prior {
+                Some(e) => dir.write(
+                    leaf,
+                    e.text.as_bytes(),
+                    e.mode.permissions(),
+                    after.is_some(),
+                )?,
+                None => dir.remove(leaf)?,
+            }
+        }
+    }
+    ws.remove(INTENT)
+}
+
+struct Change<'a> {
+    path: &'a str,
+    before: Option<&'a Entry>,
+    after: Option<&'a Entry>,
+}
+
+fn plan<'a>(home: &Dir, old: &'a Applied, next: &'a Applied) -> Result<Vec<Change<'a>>> {
+    old.verify(home)?;
+    let mut managed = old.managed();
+    let mut changes = Vec::new();
+    for entry in next.entries() {
+        let path = entry.to.as_str();
+        if entry.mode == Mode::Seed && old.seeded.contains(path) {
+            // A formerly seeded path might now be managed: retire the managed
+            // copy below without recreating a previously deleted private seed.
+            continue;
+        }
+        let before = managed.remove(path);
+        if let Some(prior) = before {
+            if prior.mode == entry.mode && prior.text == entry.text {
+                continue;
+            }
+        } else if occupied(home, path)? {
+            if entry.mode == Mode::Seed {
+                continue;
+            }
+            return Err(Error::Conflict(path.into()));
+        }
+        changes.push(Change {
+            path,
+            before,
+            after: Some(entry),
+        });
+    }
+    for (path, entry) in managed {
+        changes.push(Change {
+            path,
+            before: Some(entry),
+            after: None,
+        });
+    }
+    Ok(changes)
+}
+
+fn activate(
+    ws: &Dir,
+    home: &Dir,
+    old: &Applied,
+    next: &Applied,
+    changes: &[Change<'_>],
+) -> Result<()> {
+    let raw = serde_json::to_vec(next)?;
+    require(raw.len() <= MAX_LOCK, "accepted profile lock too large")?;
+    let lock = ws.stage(&raw, 0o600)?;
+    let mut intent = Intent {
+        prior: digest(&serde_json::to_vec(old)?),
+        next: digest(&raw),
+        changes: BTreeMap::new(),
+    };
+    let mut staged: Vec<Option<NamedTempFile>> = Vec::with_capacity(changes.len());
+    for change in changes {
+        let temp = change
+            .after
+            .map(|entry| ws.stage(entry.text.as_bytes(), entry.mode.permissions()))
+            .transpose()?;
+        staged.push(temp);
+        intent
+            .changes
+            .insert(change.path.to_string(), change.after.map(Stamp::of));
+    }
+    ws.write(INTENT, &serde_json::to_vec(&intent)?, 0o600, false)?;
+    for (change, temp) in changes.iter().zip(staged) {
+        if stamp(home, change.path)? != change.before.map(Stamp::of) {
+            return Err(Error::Conflict(change.path.into()));
+        }
+        let (parent, leaf) = split(change.path);
+        let dir = home.create(parent)?;
+        match temp {
+            Some(file) => dir.commit(file, leaf, change.before.is_some())?,
+            None => dir.remove(leaf)?,
+        }
+    }
+    ws.commit(lock, LOCK, true)?;
+    ws.remove(INTENT)
+}
+
+fn verified(ws: &Path) -> Result<Applied> {
+    let dir = Dir::open(ws)?;
+    require(dir.inspect(INTENT)?.is_none(), INTERRUPTED)?;
+    let state = Applied::load(&dir)?;
+    state.verify(
+        &dir.walk("home", false)?
+            .ok_or(Error::Invalid("missing private home"))?,
+    )?;
+    Ok(state)
+}
+
+/// Cold-start preflight uses only accepted local snapshots, not mutable heads.
+pub fn verify(ws: &Path) -> Result<()> {
+    verified(ws).map(drop)
+}
+
+/// Also detect an interrupted configuration commit or missing profile lock.
+pub fn verify_pins(ws: &Path, pins: &[String]) -> Result<()> {
+    let state = verified(ws)?;
+    let matches = state.profiles.len() == pins.len()
+        && state
+            .profiles
+            .iter()
+            .zip(pins)
+            .all(|(p, pin)| pin.split_once('@') == Some((p.name.as_str(), p.digest.as_str())));
+    require(
+        matches,
+        "accepted profiles do not match the workspace lock; review and refresh",
+    )
+}
+
+/// Preview, or explicitly adopt, the supplied profiles under the caller's
+/// exclusive stopped-workspace lock. Pass reviewed pins for race-free consent.
+/// A preview never creates directories, updates the lock, or recovers intent.
+pub fn install(root: &Path, ws: &Path, names: &[String], dry_run: bool) -> Result<()> {
+    let dir = Dir::open(ws)?;
+    let home = dir
+        .walk("home", false)?
+        .ok_or(Error::Invalid("missing private home"))?;
+    let old = Applied::load(&dir)?;
+    if dir.inspect(INTENT)?.is_some() {
+        require(!dry_run, INTERRUPTED)?;
+        recover(&dir, &home, &old)?;
+    }
+    if names.is_empty() && old.profiles.is_empty() {
+        return Ok(());
+    }
+    let mut profiles = Vec::new();
+    if !names.is_empty() {
+        let catalog = Catalog::open(root, false)?;
+        let mut size = 0;
+        for name in names {
+            let snapshot = catalog.snapshot(name)?;
+            size += snapshot
+                .bundle
+                .files
+                .iter()
+                .map(|entry| entry.text.len())
+                .sum::<usize>();
+            require(
+                size <= crate::model::TOTAL && profiles.len() < 128,
+                "oversized profile selection",
+            )?;
+            profiles.push(snapshot);
+        }
+    }
+    validate_profiles(&profiles)?;
+    if dry_run {
+        old.report(&mut io::stdout().lock(), &profiles)?;
+    }
+    let mut seeded = old.seeded.clone();
+    for entry in profiles.iter().flat_map(|p| &p.bundle.files) {
+        if entry.mode == Mode::Seed {
+            seeded.insert(entry.to.clone());
+        }
+    }
+    let next = Applied {
+        version: 1,
+        profiles,
+        seeded,
+    };
+    let changes = plan(&home, &old, &next)?;
+    if dry_run {
+        let mut out = io::stdout().lock();
+        for change in changes {
+            let action = change.after.map_or("remove", |e| e.mode.label());
+            writeln!(out, "{action} {}", change.path)?;
+        }
+        return Ok(());
+    }
+    if changes.is_empty()
+        && old
+            .profiles
+            .iter()
+            .map(|s| (&s.name, &s.digest))
+            .eq(next.profiles.iter().map(|s| (&s.name, &s.digest)))
+    {
+        return Ok(());
+    }
+    if let Err(cause) = activate(&dir, &home, &old, &next, &changes) {
+        if dir.inspect(INTENT)?.is_some() {
+            let rollback = Applied::load(&dir).and_then(|state| recover(&dir, &home, &state));
+            if let Err(recovery) = rollback {
+                return Err(Error::Recovery {
+                    cause: Box::new(cause),
+                    recovery: Box::new(recovery),
+                });
+            }
+        }
+        return Err(cause);
+    }
+    Ok(())
+}

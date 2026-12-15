@@ -1,0 +1,269 @@
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use clap::{Args, Parser, Subcommand};
+
+use crate::catalog::{Catalog, Channel, Head};
+use crate::model::{Bundle, Mode, is_digest};
+use crate::signed::{self, Trust};
+use crate::{Error, Result, require};
+
+#[derive(Parser)]
+#[command(
+    name = "bay profile",
+    about = "Review and publish private-home profiles on the host"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Args)]
+struct Named {
+    #[arg(long)]
+    channel: String,
+}
+
+#[derive(Args)]
+struct Publish {
+    #[command(flatten)]
+    name: Named,
+    #[arg(long)]
+    approve_scope: bool,
+    digest: String,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Capture a TOML/JSON manifest or review rollback to a published digest.
+    Diff {
+        #[command(flatten)]
+        name: Named,
+        source: String,
+    },
+    /// Replace one mapping while preserving all other approved mappings.
+    DiffFile {
+        #[command(flatten)]
+        name: Named,
+        #[arg(long)]
+        mode: Mode,
+        #[arg(long)]
+        to: String,
+        source: PathBuf,
+    },
+    /// Publish only the captured bytes of a matching review.
+    Publish(Publish),
+    /// Resolve a name, @channel, name@digest or digest to a verified revision.
+    Resolve {
+        reference: String,
+    },
+    List,
+    Keygen {
+        #[arg(long)]
+        out: PathBuf,
+    },
+    Trust {
+        #[command(flatten)]
+        name: Named,
+        #[arg(long)]
+        public_key: String,
+        #[arg(long)]
+        min_seq: u64,
+    },
+    Sign {
+        #[command(flatten)]
+        publish: Publish,
+        #[arg(long)]
+        key_file: PathBuf,
+    },
+    ExportRelease {
+        #[command(flatten)]
+        name: Named,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    InspectRelease {
+        #[command(flatten)]
+        name: Named,
+        file: PathBuf,
+    },
+    ImportRelease {
+        #[command(flatten)]
+        name: Named,
+        #[arg(long)]
+        expect: String,
+        #[arg(long)]
+        approve_scope: bool,
+        file: PathBuf,
+    },
+}
+
+/// `args` begins with `profile`. Workspace status and refresh belong to the
+/// controller, which selects and quiesces the workspace before calling install.
+pub fn run(root: &Path, args: &[String]) -> Result<()> {
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    execute(root, args, &mut out)?;
+    Ok(out.flush()?)
+}
+
+pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Result<()> {
+    let cmd = match Cli::try_parse_from(args) {
+        Ok(cli) => cli.command,
+        Err(err) if !err.use_stderr() => return Ok(write!(out, "{err}")?),
+        Err(err) => return Err(err.into()),
+    };
+    if let Command::Keygen { out: path } = cmd {
+        return Ok(writeln!(out, "{}", signed::keygen(root, &path)?)?);
+    }
+    let write = !matches!(
+        cmd,
+        Command::List
+            | Command::Resolve { .. }
+            | Command::ExportRelease { .. }
+            | Command::InspectRelease { .. }
+    );
+    let catalog = Catalog::open(root, write)?;
+    match cmd {
+        Command::Resolve { reference } => {
+            writeln!(out, "{}", catalog.snapshot(&reference)?.digest)?
+        }
+        Command::List => {
+            for name in catalog.names()? {
+                let channel = catalog.channel(&name, false)?;
+                if let Some(id) = channel.state.current(&name)? {
+                    writeln!(out, "{name} {id}")?;
+                }
+            }
+        }
+        Command::Diff { name, source } => {
+            let channel = catalog.channel(&name.channel, true)?;
+            let next = if is_digest(&source) {
+                catalog.snapshot(&source)?.bundle
+            } else {
+                Bundle::capture(root, Path::new(&source))?
+            };
+            review(out, name, &channel, &next)?;
+            channel.record(next)?;
+        }
+        Command::DiffFile {
+            name,
+            mode,
+            to,
+            source,
+        } => {
+            let channel = catalog.channel(&name.channel, true)?;
+            let next = channel.bundle.update_file(root, &source, to, mode)?;
+            review(out, name, &channel, &next)?;
+            channel.record(next)?;
+        }
+        Command::Publish(input) => publish(root, &catalog, out, input, None)?,
+        Command::Sign {
+            publish: input,
+            key_file,
+        } => publish(root, &catalog, out, input, Some(&key_file))?,
+        Command::Trust {
+            name,
+            public_key,
+            min_seq,
+        } => {
+            let mut channel = catalog.channel(&name.channel, true)?;
+            match &channel.state {
+                Head::Local(None) => {
+                    channel.state = Head::Signed(Trust::new(name.channel, public_key, min_seq)?);
+                    channel.save()?;
+                }
+                Head::Signed(trust) if trust.matches(&public_key, min_seq) => (),
+                _ => {
+                    return Err(Error::Invalid(
+                        "channel trust already frozen; use a new name",
+                    ));
+                }
+            }
+        }
+        Command::ExportRelease { name, out: dest } => {
+            let channel = catalog.channel(&name.channel, false)?;
+            let Head::Signed(trust) = channel.state else {
+                return Err(trust_required());
+            };
+            trust.export(root, &dest, channel.bundle)?;
+        }
+        Command::InspectRelease { name, file } => {
+            let channel = catalog.channel(&name.channel, false)?;
+            let Head::Signed(trust) = &channel.state else {
+                return Err(trust_required());
+            };
+            let release = trust.inspect(root, &file)?;
+            writeln!(
+                out,
+                "verified Ed25519 sequence {}",
+                release.approval.sequence()
+            )?;
+            review(out, name, &channel, &release.bundle)?;
+        }
+        Command::ImportRelease {
+            name,
+            expect,
+            approve_scope,
+            file,
+        } => {
+            let mut channel = catalog.channel(&name.channel, false)?;
+            let Head::Signed(trust) = &mut channel.state else {
+                return Err(trust_required());
+            };
+            let release = trust.inspect(root, &file)?;
+            require(
+                release.bundle.id()? == expect,
+                "release differs from reviewed digest",
+            )?;
+            scope(&channel.bundle, &release.bundle, approve_scope)?;
+            trust.accept(release.approval);
+            channel.publish(&expect, &release.bundle)?;
+            writeln!(out, "{expect}")?;
+        }
+        Command::Keygen { .. } => unreachable!(),
+    }
+    Ok(())
+}
+
+fn trust_required() -> Error {
+    Error::Invalid("use profile trust to freeze this channel's signer and sequence floor first")
+}
+
+fn review(out: &mut dyn Write, name: Named, channel: &Channel, next: &Bundle) -> Result<()> {
+    let id = next.id()?;
+    let old = channel.state.current(&name.channel)?.unwrap_or("none");
+    writeln!(out, "channel @{} (previous {old})", name.channel)?;
+    next.review(&channel.bundle, out)?;
+    writeln!(out, "digest {id}")?;
+    Ok(out.flush()?)
+}
+
+fn scope(old: &Bundle, next: &Bundle, approved: bool) -> Result<()> {
+    require(
+        approved || !next.expanded(old),
+        "new mappings or settings require --approve-scope",
+    )
+}
+
+fn publish(
+    root: &Path,
+    catalog: &Catalog,
+    out: &mut dyn Write,
+    input: Publish,
+    key: Option<&Path>,
+) -> Result<()> {
+    let mut channel = catalog.channel(&input.name.channel, false)?;
+    let next = channel.reviewed(&input.digest)?;
+    scope(&channel.bundle, &next, input.approve_scope)?;
+    match (&mut channel.state, key) {
+        (Head::Local(id), None) => *id = Some(input.digest.clone()),
+        (Head::Signed(trust), Some(path)) => trust.sign(root, path, input.digest.clone())?,
+        (Head::Local(_), Some(_)) => return Err(trust_required()),
+        (Head::Signed(_), None) => {
+            return Err(Error::Invalid("signed channel requires profile sign"));
+        }
+    }
+    channel.publish(&input.digest, &next)?;
+    writeln!(out, "{}", input.digest)?;
+    Ok(())
+}

@@ -1,0 +1,59 @@
+//! Host-only review, publication and cold installation of explicit home files.
+//! Callers hold the workspace writer lock and exclude all guest processes while
+//! installing. Never pass a workspace or registry path supplied by a guest.
+
+mod catalog;
+mod cli;
+mod files;
+mod home;
+mod model;
+mod signed;
+
+#[cfg(test)]
+mod tests;
+
+use std::io;
+
+pub use catalog::{bundle, pin, resolve, settings};
+pub use cli::run;
+pub use home::{install, verify, verify_pins};
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("profile: {0}")]
+    Invalid(&'static str),
+    #[error("profile conflict at {0}; preserve private changes and repair before refreshing")]
+    Conflict(String),
+    #[error("profile unavailable: {0}")]
+    Unavailable(String),
+    #[error("profile I/O: {0}")]
+    Io(#[from] io::Error),
+    #[error("profile serialization: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("profile serialization: {0}")]
+    Toml(#[from] toml::ser::Error),
+    #[error("{0}")]
+    Usage(#[from] clap::Error),
+    #[error(
+        "activation failed ({cause}); incomplete recovery ({recovery}); keep the workspace stopped"
+    )]
+    Recovery {
+        cause: Box<Error>,
+        recovery: Box<Error>,
+    },
+}
+
+impl From<rustix::io::Errno> for Error {
+    fn from(error: rustix::io::Errno) -> Self {
+        Self::Io(error.into())
+    }
+}
+
+fn require(condition: bool, why: &'static str) -> Result<()> {
+    if !condition {
+        return Err(Error::Invalid(why));
+    }
+    Ok(())
+}
