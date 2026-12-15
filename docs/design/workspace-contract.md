@@ -2,7 +2,7 @@
 
 **Product decision · proposed interface.** This is the current direction for new development. It supersedes earlier rankings, fixed fleet counts and suggestions of a universal engine default. It does **not** change existing installations. [Today's guide](../getting-started.md) and [acceptance evidence](../acceptance.md) describe the shipped microVM CLI. The examples here are design sketches, not commands to run against real work.
 
-[Interactive field guide](product.html) · [Implementation plan](../../PLAN.md#modular-delivery-contract) · [Approved engineering decisions](../../PLAN.md#engineering-decisions-and-verification-gates)
+[Interactive field guide](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/design/product.html) · [Implementation plan](../../PLAN.md#modular-delivery-contract) · [Approved engineering decisions](../../PLAN.md#engineering-decisions-and-verification-gates)
 
 Start from a developer's ordinary folder and terminal. Keep the working set, edits, private home and chosen conversation, even when the protection mechanism, name, host or tool changes. The product should ask **what can this project do, where do edits land, and how can I undo them?** It should not require expertise in virtual disks. No hosted service, paid model, registry login or new hosted identity is required for local use.
 
@@ -11,7 +11,7 @@ Start from a developer's ordinary folder and terminal. Keep the working set, edi
 | Decision | Reason and boundary |
 |---|---|
 | No preferred barrier for everyone | Try the lightest **confined** option satisfying this operator's requirements first. A kernel boundary, particular engine or exact toolchain can be mandatory. Never optimize away an explicit requirement. |
-| A barrier is replaceable | Keep one identity, timeline and workflow. Plan → review → verify → switch, with one active writer. No background conversion. [Visual comparison](barriers.html). |
+| A barrier is replaceable | Keep one identity, timeline and workflow. Plan → review → verify → switch, with one active writer. No background conversion. [Visual comparison](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/design/barriers.html). |
 | Location, file ownership and permissions are independent | A remote machine is a location, not a barrier. A host shortcut is not a writable link. [Live Mode — Original Workspace, Draft Mode — Copy Workspace, Apply and recovery](checkpoints.md). |
 | Balanced networking for new personal development profiles | Useful approved services without unrestricted access to host, LAN or arbitrary destinations. No implied account, provider, payment or general Internet access. Existing `off` projects and restores stay off. |
 | Never trade recovery for speed | Never rewrite a point. Protect `origin` initially, then the [last matched Apply](checkpoints.md#last-matched-apply). Protect history outside the writable workspace. Show the cost. Git publication is a separate decision. |

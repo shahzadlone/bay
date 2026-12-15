@@ -1,15 +1,15 @@
 # Bay
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/project-berths.svg">
-  <img src="docs/media/project-berths.gif" alt="Give your agent a project, not your home directory. A lighthouse guides a boat between isolated workspaces.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/project-berths.svg">
+  <img src="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/project-berths.gif" alt="Give your agent a project, not your home directory. A lighthouse guides a boat between isolated workspaces.">
 </picture>
 
 **Start in a folder. Come back to a workspace.** Run `bay` in your project and open a shell or your favorite coding agent. Leave a build running, return from another terminal, then review exactly what changed before it touches your original files.
 
 A **Bay** keeps the checkout, tools, private home and saved conversations together. The project keeps its identity even when you change how it runs. No cloud account or separate session picker required.
 
-[First open](#open-your-first-project) · [Configuration](#configure-a-bay) · [Commands](#command-reference) · [Interactive walkthrough](https://raw.githack.com/shahzadlone/notes/main/notes/bay/index.html) · [Install on Linux](docs/getting-started.md#first-project-on-this-laptop)
+[First open](#open-your-first-project) · [Configuration](#configure-a-bay) · [Commands](#command-reference) · [Interactive walkthrough](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-private-workspaces-for-coding-agents.html) · [Install on Linux](docs/getting-started.md#first-project-on-this-laptop)
 
 > **Product preview.** The screens and examples below illustrate the production workflow. The [current CLI](docs/getting-started.md) runs Linux microVMs with private checkouts. Guided setup, other barriers, Live editing and the recovery timeline are design previews.
 
@@ -57,8 +57,8 @@ atlas $ omp --auto-approve --continue
 <summary>What happens on the second open, from a subfolder or after a crash?</summary>
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/launch.svg">
-  <img src="docs/media/launch.gif" alt="A folder binding selects Atlas and resumes an existing OMP terminal.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/launch.svg">
+  <img src="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/launch.gif" alt="A folder binding selects Atlas and resumes an existing OMP terminal.">
 </picture>
 
 Review the inventory **before copying**. A Draft can include local edits, untracked files and even ignored files. `.gitignore` does not keep secrets out. Choose **Link existing** instead if you already have a Bay.
@@ -89,8 +89,8 @@ bay stop atlas          # End processes from the host; keep the files
 ```
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/console.svg">
-  <img src="docs/media/console.gif" alt="Bay Console preview: select Atlas, inspect two changed files and one unpushed commit, then reattach to OMP in its private Draft.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/console.svg">
+  <img src="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/console.gif" alt="Bay Console preview: select Atlas, inspect two changed files and one unpushed commit, then reattach to OMP in its private Draft.">
 </picture>
 
 Use **↑/↓** to select a workspace and **Enter** to open it. **Detach** leaves jobs running. **Stop** releases runtime resources. The Git column compares against the last known upstream, not a live GitHub fetch.
@@ -211,8 +211,8 @@ bay apply                                     # Review and confirm the outgoing 
 ```
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/review.svg">
-  <img src="docs/media/review.gif" alt="Draft review: compare host and Draft changes, stage a merge, then confirm a transfer that keeps both edits.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/review.svg">
+  <img src="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/review.gif" alt="Draft review: compare host and Draft changes, stage a merge, then confirm a transfer that keeps both edits.">
 </picture>
 
 **Resolve** stages a decision when both copies changed. **Apply** writes selected changes to the original. **Absorb** brings changes into the Draft instead: preview with `bay absorb -n`, then review with `bay absorb`. Neither commits nor pushes.
@@ -228,8 +228,8 @@ bay migrate --barrier microvm --dry-run
 Need a separate kernel for integration tests? Preview the tool, storage and permission changes. After approval, Bay stops the source, verifies a backup and checks the destination before switching. The workspace keeps its identity, mode and history. Only one copy becomes writable.
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/migration.svg">
-  <img src="docs/media/migration.gif" alt="Atlas prepares a verified backup, checks the microVM without grants, then switches the writer while retaining its ID.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/migration.svg">
+  <img src="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/migration.gif" alt="Atlas prepares a verified backup, checks the microVM without grants, then switches the writer while retaining its ID.">
 </picture>
 
 ## Command reference
@@ -293,8 +293,8 @@ Changing entry does not install a tool. A command must exist inside the barrier.
 ### History and recovery
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/history.svg">
-  <img src="docs/media/history.gif" alt="Beginning stays protected until a verified matching Apply. The previous protected point rolls into history.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/history.svg">
+  <img src="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/history.gif" alt="Beginning stays protected until a verified matching Apply. The previous protected point rolls into history.">
 </picture>
 
 <details>
@@ -431,8 +431,8 @@ Stage without grants; verify files, remapped working directory and supported con
 ### Delegate and share
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/delivery.svg">
-  <img src="docs/media/delivery.gif" alt="Atlas offers a reviewed patch. Review stages the patch before accepting it into a private Draft.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/delivery.svg">
+  <img src="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/delivery.gif" alt="Atlas offers a reviewed patch. Review stages the patch before accepting it into a private Draft.">
 </picture>
 
 <details>
@@ -459,7 +459,7 @@ bay worker gc                                      # Collect expired workers
 <details>
 <summary>bay -i → Changes · send a patch to a different Bay</summary>
 
-**Two independent Bays?** In the production console, use `bay -i` → **Atlas → Changes → Send to Review**. The recipient inspects the patch in **Inbox** before accepting it into a Draft. Both sides must permit the exchange. A return result needs its own authorization. [Peer channel configuration](docs/design/peer-channels.md) · [How DefraDB tracks delivery](https://raw.githack.com/shahzadlone/notes/main/notes/bay/index.html#defradb)
+**Two independent Bays?** In the production console, use `bay -i` → **Atlas → Changes → Send to Review**. The recipient inspects the patch in **Inbox** before accepting it into a Draft. Both sides must permit the exchange. A return result needs its own authorization. [Peer channel configuration](docs/design/peer-channels.md) · [How DefraDB tracks delivery](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-private-workspaces-for-coding-agents.html#defradb)
 
 A worker is disposable. A peer has its own identity, policy and operator. Each host sets a ceiling of `none`, `in`, `out` or `both`. Omission allows nothing. For example, the sender adds this to its trusted `bay.toml`:
 
@@ -497,8 +497,8 @@ DefraDB can index approved records and receipts; PINC can connect paired nodes. 
 <summary>recipe · keygen · export · verify · import · recover an independent copy</summary>
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/backup.svg">
-  <img src="docs/media/backup.gif" alt="Stop, export, verify and restore an independent offline fork.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/backup.svg">
+  <img src="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/backup.gif" alt="Stop, export, verify and restore an independent offline fork.">
 </picture>
 
 `bay recipe atlas` describes how to recreate a project, not its unfinished work. For a recoverable copy, stop the project and use a fresh private key path and a separate archive destination.
@@ -556,8 +556,8 @@ This enrolls an empty private checkout. To seed it, add `--repo` with a reviewed
 <summary>Review and reuse a profile or dotfile</summary>
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/profile.svg">
-  <img src="docs/media/profile.gif" alt="A profile change stays pending until review and a cold open.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/profile.svg">
+  <img src="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/profile.gif" alt="A profile change stays pending until review and a cold open.">
 </picture>
 
 ```sh
@@ -628,4 +628,4 @@ bay policy grant-git --url https://git.example.org/team/atlas.git \
 
 </details>
 
-[Try the barrier switcher](https://raw.githack.com/shahzadlone/notes/main/notes/bay/index.html#switcher) · [Interactive command examples with output](https://raw.githack.com/shahzadlone/notes/main/notes/bay/index.html#commands) · [Trust boundaries](docs/operator-boundaries.md) · [Implementation plan](PLAN.md)
+[Try the barrier switcher](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-private-workspaces-for-coding-agents.html#switcher) · [Interactive command examples with output](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-private-workspaces-for-coding-agents.html#commands) · [Trust boundaries](docs/operator-boundaries.md) · [Design previews and specifications](docs/design/README.md) · [Implementation plan](PLAN.md)

@@ -121,7 +121,7 @@ A checkpoint offer can thus become **selected files**, a **delta against an agre
 
 ### A useful optional projection
 
-[Atlas → Review walkthrough](product.html#defradb) · [Integration and independent PINC plan](../../PLAN.md#defradb-integration-and-independent-pinc-port). PINC carries messages; the DefraDB adapter maps records to queries and, if qualified, scoped replication. Neither authorizes a transfer. The following three private views complement the five shareable record types. Do not publish them into peer datasets.
+[Atlas → Review walkthrough](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/design/product.html#defradb) · [Integration and independent PINC plan](../../PLAN.md#defradb-integration-and-independent-pinc-port). PINC carries messages; the DefraDB adapter maps records to queries and, if qualified, scoped replication. Neither authorizes a transfer. The following three private views complement the five shareable record types. Do not publish them into peer datasets.
 
 | Host-only record | Question answered | Limit |
 |---|---|---|
