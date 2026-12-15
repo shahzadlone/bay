@@ -12,7 +12,7 @@ Start from a developer's ordinary folder and terminal. Keep the working set, edi
 | A barrier is replaceable | Keep one identity, timeline and workflow. Plan → review → verify → switch, with one active writer. No background conversion. [Visual comparison](barriers.html). |
 | Location, file ownership and permissions are independent | A remote machine is a location, not a barrier. A host shortcut is not a writable link. [Live Mode — Original Workspace, Draft Mode — Copy Workspace, Apply and recovery](checkpoints.md). |
 | Balanced networking for new personal development profiles | Useful approved services without unrestricted access to host, LAN or arbitrary destinations. No implied account, provider, payment or general Internet access. Existing `off` projects and restores stay off. |
-| Never trade recovery for speed | Keep immutable `origin` and append new points, even on restore. Protect history outside the writable workspace. Show the cost. Git publication is a separate decision. |
+| Never trade recovery for speed | Never rewrite a point. Protect `origin` initially, then the [last matched Apply](checkpoints.md#last-matched-apply). Protect history outside the writable workspace. Show the cost. Git publication is a separate decision. |
 | Prefer use without disclosure | Service requests, sealed objects, plaintext reads and ordinary copies are different rights. [Protected inputs and Docker sbx](protected-inputs.md). |
 | Communication is opt-in at both ends | Host-controlled, typed and revocable. No ambient peer filesystem, management socket or transitive trust. [Peer protocol and DefraDB.rs](peer-channels.md). |
 | Measure penalties relative to ordinary work | Time to usable prompt, incremental resident memory, build and Git latency, disk reuse and recovery reliability. Counts follow hardware and workload. [Three Linux process pilots](process-pilot.md). |
@@ -153,7 +153,7 @@ pool = "development"
 
 [checkpoints]
 frequency = "minimal"
-retain = 3 # Beginning is extra. Use "all" for unlimited history.
+retain = 3 # The protected point is extra. Use "all" for unlimited history.
 
 [lifecycle]
 on_detach = "keep"
