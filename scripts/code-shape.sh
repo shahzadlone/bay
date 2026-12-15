@@ -8,7 +8,8 @@ export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
 if [[ ${1:-} == setup && ! -d $source_dir ]]; then
     git init -q "$source_dir"
     git -C "$source_dir" sparse-checkout set tools/code-shape .github/scripts
-    git -C "$source_dir" fetch --depth=1 --filter=blob:none https://github.com/sourcenetwork/defradb.rs "$revision"
+    git -C "$source_dir" remote add origin https://github.com/sourcenetwork/defradb.rs
+    git -C "$source_dir" fetch --depth=1 --filter=blob:none origin "$revision"
     git -C "$source_dir" checkout --detach FETCH_HEAD
 fi
 [[ $(git -C "$source_dir" rev-parse HEAD) == "$revision" ]] || { echo 'Expected the pinned DefraDB.rs checkout. Run setup.' >&2; exit 1; }
