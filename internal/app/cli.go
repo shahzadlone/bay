@@ -7,6 +7,7 @@ import (
 	"bay.local/bay/internal/profile"
 	"bay.local/bay/internal/transfer"
 	"bay.local/bay/internal/workflow"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 
 const Help = `Bay — private durable project VMs (Linux, microsandbox 0.8.4)
   bay                                  attach from a bound folder
+  bay -i | --interactive               workspace dashboard with Git status
   bay init | owner | version           initialize/read operator registry
   bay image add [--sha256 HEX] TAR     retain an offline base and print its digest
   bay enroll [--image HEX] [--repo HTTPS_URL|ABS_BUNDLE] [--recipe FILE]
@@ -28,7 +30,7 @@ const Help = `Bay — private durable project VMs (Linux, microsandbox 0.8.4)
   bay start ID | stop ID               boot/stop without automatic terminal replay
   bay shell ID                         open a separate recovery shell
   bay exec [--tty] [--no-refresh] ID -- program arg...
-  bay status [--json] [ID] | list [--json] | doctor [ID]
+  bay status [--json] [ID] | list [--json] [--git] | doctor [ID]
   bay capacity ID                      report advisory cold-boot resource preflight as JSON
   bay plan [--json] [ID] | recipe ID   preview next open or export clean rebuild settings
   bay entry [--preset NAME] [--cwd DIR] [--resume-id UUID] ID [-- argv...]
@@ -104,16 +106,27 @@ func (a *App) run(args []string) error {
 			fmt.Fprintln(a.Out, s)
 		}
 		return e
+	case "-i", "--interactive":
+		return a.interactive(rest)
 	case "list":
 		fs := a.flags("list")
 		asJSON := fs.Bool("json", false, "print project registry JSON")
+		withGit := fs.Bool("git", false, "include workspace Git observations in JSON")
 		if e := fs.Parse(rest); e != nil {
 			return e
 		}
 		if fs.NArg() != 0 {
-			return errors.New("usage: bay list [--json]")
+			return errors.New("usage: bay list [--json] [--git]")
 		}
-		rows, e := a.S.List()
+		if *asJSON && !*withGit {
+			// Registry-only readers (including Session Map) never enter guests.
+			rows, e := a.S.List()
+			if e != nil {
+				return e
+			}
+			return json.NewEncoder(a.Out).Encode(rows)
+		}
+		rows, e := a.workspaceRows()
 		if e != nil {
 			return e
 		}
@@ -121,7 +134,7 @@ func (a *App) run(args []string) error {
 			return json.NewEncoder(a.Out).Encode(rows)
 		}
 		for _, p := range rows {
-			fmt.Fprintf(a.Out, "%s\t%s\t%s\t%s\n", p.ID, p.Phase, p.Network, p.EntryKind)
+			fmt.Fprintf(a.Out, "%s\t%s\t%s\t%s\t%s\n", p.ID, p.Phase, p.Network, p.EntryKind, p.Git.String())
 		}
 		return nil
 	case "enroll":
@@ -412,6 +425,7 @@ func (a *App) status(cmd string, args []string) error {
 			return e
 		}
 		r := map[string]any{"version": 1, "project": p, "runtime": st}
+		r["git"] = a.gitStatus(context.Background(), p, st)
 		if p.Profile != "" {
 			wanted, e := profile.Resolve(a.S.Root, p.Profile)
 			if e != nil {

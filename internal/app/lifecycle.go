@@ -244,6 +244,7 @@ func (a *App) stop(p *core.Project) (err error) {
 	if e = a.S.Save(p); e != nil {
 		return e
 	}
+	a.rememberGit(p)
 	if e = a.D.Stop(p.VM); e != nil {
 		return e
 	}
@@ -441,6 +442,7 @@ func (a *App) enroll(args []string) error {
 		if e = a.apply(&p); e != nil {
 			return e
 		}
+		a.rememberGit(&p)
 		if e = a.D.Stop(p.VM); e != nil {
 			return e
 		}

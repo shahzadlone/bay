@@ -32,6 +32,33 @@ For 50 saved projects you do **not** need RAM for 50 running VMs. Keep inactive 
 
 Before opening a cohort, `bay capacity defra` prints the **current** cold-boot resource decision for that project, including available RAM, disk, cgroup headroom and host memory pressure; a refusal returns a nonzero exit code. This is the launching process's resource view, not an estimate of safe session count. A live attach is different from a cold boot, and other work can consume capacity immediately afterwards. The [guarded desktop tests](acceptance.md#measuring-25-open-project-terminals-before-adding-inference) show why spare RAM alone is not enough.
 
+## Which workspaces need a commit or push?
+
+Run `bay -i` (or `bay --interactive`) from any folder. For a plain terminal listing use `bay list`. Bay checks the workspace **inside each running guest**, never the host shortcut. A shell, OMP and Pi sharing that checkout share one Git status.
+
+Use **↑/↓** or **k/j** to select, **r** to refresh, **Enter** to review opening the selected Bay and **y** to confirm. Opening may boot a VM or share input with another attached terminal. Detach with **Ctrl-b d** to return. **q** closes the dashboard without stopping any Bay.
+
+| Example indicator | What it means |
+|---|---|
+| `GitHub · clean, in sync (local ref)` | No reported changes and the current branch matches its locally recorded upstream. |
+| `GitHub · 3 dirty · 2 ahead, 0 behind` | Three paths have uncommitted work. Two commits on this branch are not in the recorded upstream. Committing alone won't send them. |
+| `Git · clean · 0 ahead, 4 behind` | No worktree edits but the local branch is behind. Positive counts on both sides mean the histories diverged. |
+| `Git · clean · no upstream` | No changes on disk, but push status is unknown. Detached HEAD, no commits and unavailable tracking information are also distinct from in sync. |
+| `last: …` | Historical observation from enrollment or normal shutdown. The VM was not booted to check it. A GitHub seed alone is not a workspace inspection. |
+| `Not Git` / `Git status unknown` | No checkout at the workspace root / could not safely establish its status. Neither is a clean bill of health. |
+
+**Local comparison, not a GitHub check.** No fetch, push or login. The GitHub label identifies a configured GitHub remote, not necessarily the current branch's upstream or push destination. Other Git hosts and local repositories show Git. Ahead and behind compare only the checked-out branch with the last known remote-tracking ref. Remote changes since the last fetch, other branches and separate nested repositories are not covered. Inspect or fetch in the guest yourself when authorized, then refresh. Neither an in-sync indicator nor a checkpoint proves all work is backed up.
+
+Dirty counts include staged, unstaged, conflicting and non-ignored untracked files; a path changed in both index and worktree counts once. Unsupported or failed inspections, including unsafe filter configurations, must not imply zero changes. The observation is advisory, not an authorization decision.
+
+```sh
+bay status defra           # JSON: git for this Bay alongside runtime and guest
+bay list --git --json      # registry rows with git observations
+bay list --json            # registry metadata only; no guest queries
+```
+
+Read `git.source` first: `guest` (running), `cached` (last seen), `enrollment` (GitHub source hint only), or `unknown`. `observed_at` is the UTC observation time, **not** a fetch time. Use `dirty` only for observed Git/GitHub checkouts; use `ahead` and `behind` only with `tracking: "tracked"`. No remote URL, path or commit message from the guest is needed in the report.
+
 ## Choose what starts
 
 Enrollment defaults to a guest shell (`/bin/sh`) if you omit `--entry`. To change an existing project, stop it first. Choose **one** of these while stopped:

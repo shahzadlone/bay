@@ -259,6 +259,27 @@ func (d *Driver) Detach(vm string, argv []string) error {
 	return e
 }
 func (d *Driver) Exec(vm string, argv []string, stdin io.Reader, stdout, stderr io.Writer, tty bool) error {
+	return d.exec(context.Background(), vm, argv, stdin, stdout, stderr, tty)
+}
+
+// Probe runs a non-interactive query without exposing guest diagnostics to
+// the terminal. Reject truncated replies instead of parsing a partial result.
+func (d *Driver) Probe(ctx context.Context, vm string, argv []string) ([]byte, error) {
+	const limit = 8 << 20
+	out := bounded{max: limit + 1}
+	if err := d.exec(ctx, vm, argv, nil, &out, nil, false); err != nil {
+		return nil, err
+	}
+	if out.buf.Len() > limit {
+		return nil, errors.New("guest query exceeded 8 MiB")
+	}
+	return out.buf.Bytes(), nil
+}
+
+func (d *Driver) exec(ctx context.Context, vm string, argv []string, stdin io.Reader, stdout, stderr io.Writer, tty bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if e := validVM(vm); e != nil {
 		return e
 	}
@@ -274,7 +295,7 @@ func (d *Driver) Exec(vm string, argv []string, stdin io.Reader, stdout, stderr 
 		mode = "--tty"
 	}
 	a := append([]string{"--local", "exec", mode, vm, "--"}, argv...)
-	cmd := i.command(context.Background(), a...)
+	cmd := i.command(ctx, a...)
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr

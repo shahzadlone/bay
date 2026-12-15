@@ -69,7 +69,7 @@ Detach with `Ctrl-b`, then `d`. Back at the host prompt, `bay stop buoy` stops t
 
 ## Go further
 
-- [Bay Console design](docs/design/console.md) — proposed `bay -i` for managing Bays and sharing a running terminal. Not an installed command.
+- [Git dashboard](docs/getting-started.md#which-workspaces-need-a-commit-or-push) — run `bay -i` or `bay list` to see GitHub or Git, dirty files and commits ahead/behind the local upstream reference. Stopped workspaces show their last observation without booting. [Full console design](docs/design/console.md).
 
 - [Workspace roadmap](docs/design/workspace-contract.md) — proposed barrier selection, Live Mode (Original Workspace) and Draft Mode (Copy Workspace), reviewed Apply to a local folder, recovery history, protected inputs and cross-workspace sharing. [Linux process comparison](docs/design/process-pilot.md) is experimental, not a shipped runtime.
 

@@ -154,13 +154,13 @@ func Open(root string) (*Store, error) {
 	}
 	return &Store{Root: root, owner: id}, nil
 }
-func fileLock(path string) (func(), error) {
+func fileLock(path string, flags int) (func(), error) {
 	fd, e := syscall.Open(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0600)
 	if e != nil {
 		return nil, e
 	}
 	for {
-		e = syscall.Flock(fd, syscall.LOCK_EX)
+		e = syscall.Flock(fd, syscall.LOCK_EX|flags)
 		if !errors.Is(e, syscall.EINTR) {
 			break
 		}
@@ -172,13 +172,23 @@ func fileLock(path string) (func(), error) {
 	return func() { syscall.Close(fd) }, nil
 }
 func (s *Store) Lock(id string) (func(), error) {
+	return s.projectLock(id, 0)
+}
+
+// TryLock lets a dashboard skip a busy project instead of waiting for a
+// lifecycle operation such as an image import to finish.
+func (s *Store) TryLock(id string) (func(), error) {
+	return s.projectLock(id, syscall.LOCK_NB)
+}
+
+func (s *Store) projectLock(id string, flags int) (func(), error) {
 	if !ValidID(id) {
 		return nil, fmt.Errorf("invalid project ID %q", id)
 	}
-	return fileLock(filepath.Join(s.Root, "locks", id+".lock"))
+	return fileLock(filepath.Join(s.Root, "locks", id+".lock"), flags)
 }
 func (s *Store) CatalogLock() (func(), error) {
-	return fileLock(filepath.Join(s.Root, ".catalog.lock"))
+	return fileLock(filepath.Join(s.Root, ".catalog.lock"), 0)
 }
 func SyncDir(path string) error {
 	d, e := os.Open(path)
