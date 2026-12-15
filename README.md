@@ -1,8 +1,13 @@
 # Bay
 
-![Bay — Give your agent a project, not your home directory.](docs/media/project-berths.svg)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/project-berths.svg">
+  <img src="docs/media/project-berths.gif" alt="Give your agent a project, not your home directory. A lighthouse guides a boat between isolated workspaces.">
+</picture>
 
-A **Bay** is a workspace you can leave and reopen. It keeps your project files, private home, settings and saved agent conversations together. Run a shell, OMP, Pi or your own command.
+**Start in a folder. Come back to a workspace.** Run `bay` in your project and open a shell or your favorite coding agent. Leave a build running, return from another terminal, then review exactly what changed before it touches your original files.
+
+A **Bay** keeps the checkout, tools, private home and saved conversations together. The project keeps its identity even when you change how it runs. No cloud account or separate session picker required.
 
 [First open](#open-your-first-project) · [Configuration](#configure-a-bay) · [Commands](#command-reference) · [Interactive walkthrough](https://raw.githack.com/shahzadlone/notes/main/notes/bay/index.html) · [Install on Linux](docs/getting-started.md#first-project-on-this-laptop)
 
@@ -46,6 +51,14 @@ No Bay linked to this folder.   Create new / Link existing / Cancel
 atlas $ omp --auto-approve --continue
 ```
 
+<details>
+<summary>What happens on the second open, from a subfolder or after a crash?</summary>
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/launch.svg">
+  <img src="docs/media/launch.gif" alt="A folder binding selects Atlas and resumes an existing OMP terminal.">
+</picture>
+
 Review the inventory **before copying**. A Draft can include local edits, untracked files and even ignored files. `.gitignore` does not keep secrets out. Choose **Link existing** instead if you already have a Bay.
 
 A **binding** connects a folder to a stable workspace ID. Run `bay` again from that folder or a subdirectory. Bay finds the nearest binding, not a script in the repo. With several matches, select one or use `bay open --id "$id"`.
@@ -58,6 +71,12 @@ A **binding** connects a folder to a stable workspace ID. Run `bay` again from t
 | The barrier or required shell is unavailable | Stop with an explanation. Never launch an unconfined host shell. |
 
 **Shell is the default.** It comes from inside the selected environment, not the host’s `$SHELL`. Ctrl-C goes to the foreground program. Quit a manually launched agent to return to the shell. After a cold start, run OMP yourself again or configure an agent entry below.
+
+**Directory and identity.** If no binding exists, Bay offers setup; it does not trust a repository’s proposed configuration. A broken binding is a repair case, not permission to create a replacement. A name can change; the UUID is what links files, history and policy. An owner mismatch or interrupted write blocks a writable open until reconciled.
+
+**After an interruption.** A dropped client is not a stopped workspace. If the terminal is gone, reopen from the last durable files and verified history. Unsaved buffers, RAM and in-flight tool calls are not restored. Don’t rerun an uncertain operation until you’ve checked its receipt. [Open and resume contract](docs/design/workspace-contract.md#bare-bay-opens-the-configured-workspace)
+
+</details>
 
 ## `bay -i` · Find work and resume
 
@@ -74,9 +93,32 @@ bay stop atlas          # End processes from the host; keep the files
 
 Use **↑/↓** to select a workspace and **Enter** to open it. **Detach** leaves jobs running. **Stop** releases runtime resources. The Git column compares against the last known upstream, not a live GitHub fetch.
 
+<details>
+<summary>Read the dashboard, join a busy terminal or leave a job running</summary>
+
+| Display | What it tells you |
+| --- | --- |
+| `GitHub · 2 dirty · 1 ahead` | A GitHub remote is configured. Two paths changed and the current branch has one commit beyond its tracking ref. Not proof of where a push will go. |
+| `clean · behind 2` | No local file edits. The local tracking ref contains two commits missing here. Ahead **and** behind means diverged. |
+| `no upstream` / detached HEAD / no commits | Push status cannot be inferred. These are not “synced.” |
+| `last:` / `unknown` / `Not Git` | Last observation without waking a stopped Bay, no safe observation, or no repo at the workspace root. None implies clean. |
+
+`/` filters the list, **Tab** inspects details, **Enter** acts on the selected item, and **q** leaves the console without stopping jobs. If several terminals exist, choose an exact terminal; if it disappears, refresh rather than launching another agent.
+
+- **Watch** sees the shared screen without typing. **Request control** asks for the existing keyboard, not another session. A denied request leaves the controller in place.
+- **Open separate shell** creates an independent terminal in the **same** workspace. Its file writes are real. **Cancel** changes nothing. Unsupported actions explain why on focus.
+- A waiting shell, editor or server is not empty. Uncertain activity keeps the Bay running. Set both `on_empty` and `on_detach` to `"keep"` with a zero timer for manual Stop only. `idle_shutdown_minutes = 90` opts into a verified idle timeout, not a countdown from disconnect.
+
+The current guest uses `Ctrl-b` then `d` to detach; the single-controller menu is the production design. [Console rules](docs/design/console.md) · [Git fields](docs/getting-started.md#which-workspaces-need-a-commit-or-push)
+
+</details>
+
 ## Configure a Bay
 
 Bay keeps configuration **on the host, outside the checkout**. These are production-format examples, not files the current microVM CLI reads. For the current release use [entry presets](docs/getting-started.md#choose-what-starts) and [profiles](docs/reference/profiles.md).
+
+<details>
+<summary>Open defaults.toml and bay.toml · shell, OMP, network, history and lifecycle</summary>
 
 **1. Set personal defaults** in `$BAY_HOME/defaults.toml` for new Bays:
 
@@ -149,6 +191,14 @@ Atlas · Draft · balanced · OMP · attach if running
 
 For **Live** at creation, use `[workspace]` with `mode = "original"` and `source` only. Don’t change a running Draft by editing its mode or root. [Configuration and profile examples](docs/design/workspace-contract.md#global-and-workspace-overrides) · [Lifecycle settings](docs/design/console.md) · [Protected files and service access](docs/design/protected-inputs.md)
 
+**What if I change the defaults?** New Bays pick them up. Existing ones keep their accepted revision until you review an update. Tables merge by key, lists replace rather than append, and explicit `false` is a real override. Remove an override to inherit again. Replacing `[entry]` also replaces its arguments and resume rules.
+
+**What if a profile is unavailable?** A missing pin, invalid signature, unknown key or conflicting destination blocks activation. Changing a followed channel stages a review; it never injects code into a running terminal. Editing TOML cannot grant permissions, disable a host deny or perform a migration. A stricter host restriction takes effect immediately or the affected run stops.
+
+**What do I back up?** Save the accepted config, lock, pinned artifacts and workspace data. Config alone is a recipe. Rebind local paths and reauthorize access on a different machine; never put credentials in TOML.
+
+</details>
+
 ## Review a Draft before it leaves Bay
 
 ```sh
@@ -158,7 +208,10 @@ bay resolve --direction apply --path src/parser.rs
 bay apply                                     # Review and confirm the outgoing changes
 ```
 
-![Apply preview: the host changed a timeout and Atlas improved the error. Resolve stages a merge that keeps both edits. Nothing is written until confirmation.](docs/media/review.svg)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/review.svg">
+  <img src="docs/media/review.gif" alt="Draft review: compare host and Draft changes, stage a merge, then confirm a transfer that keeps both edits.">
+</picture>
 
 **Resolve** stages a decision when both copies changed. **Apply** writes selected changes to the original. **Absorb** brings changes into the Draft instead: preview with `bay absorb -n`, then review with `bay absorb`. Neither commits nor pushes.
 
@@ -172,6 +225,11 @@ bay migrate --barrier microvm --dry-run
 
 Need a separate kernel for integration tests? Preview the tool, storage and permission changes. After approval, Bay stops the source, verifies a backup and checks the destination before switching. The workspace keeps its identity, mode and history. Only one copy becomes writable.
 
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/migration.svg">
+  <img src="docs/media/migration.gif" alt="Atlas prepares a verified backup, checks the microVM without grants, then switches the writer while retaining its ID.">
+</picture>
+
 ## Command reference
 
 Run these examples **on the host**. Pick a task, not the whole block. `atlas` is a registered example ID; `$id` is the UUID in the production design. A unique binding supplies it where supported. Variables such as `$plan`, `$receipt` and `$DIGEST` stand for values returned by the relevant review, not arbitrary strings.
@@ -179,6 +237,9 @@ Run these examples **on the host**. Pick a task, not the whole block. `atlas` is
 [Open and inspect](#open-and-inspect) · [History](#history-and-recovery) · [Transfers](#transfer-changes) · [Workers](#delegate-and-share) · [Backups](#back-up-or-move) · [Setup and access](#setup-and-access)
 
 ### Open and inspect
+
+<details>
+<summary>help · version · list · plan · status · capacity · start · open · shell · exec · stop · doctor · repair</summary>
 
 ```sh
 bay help                    # Discover the installed commands
@@ -198,6 +259,21 @@ bay doctor atlas            # Diagnose inconsistent runtime or disk state
 bay repair atlas            # Reconcile an interrupted operation after diagnosis
 ```
 
+| Situation | Safe next step |
+| --- | --- |
+| Need a noninteractive inventory | `bay list --json` for registry data; `bay list --git --json` adds checkout observations. Read `git.source` before using counts. Only `tracking: "tracked"` supports ahead/behind. Dirty paths count once across index and worktree, including conflicts and nonignored untracked files. |
+| Checking launch decisions | `plan` explains the next open. It does not run or reserve resources. `status` describes the workspace now. `capacity` checks RAM, cgroup headroom, disk and pressure for a **cold** boot; refusal exits nonzero. A live attach does not need another VM. |
+| Need a terminal instead of the agent | `start` prepares the runtime. `shell` asks for a separate terminal. `exec` passes the arguments after `--` to one program inside; quote arguments so the host shell does not expand them first. |
+| Stopping with work in progress | Request Stop from the host; review affected jobs and save buffers. Stop isn’t Apply, a push or a reset. In the production design a failed required save must be surfaced, not reported as a protected shutdown. |
+| The registry disagrees with the runtime | Inspect `doctor` before `repair`. Don’t delete disks, adopt an unknown runtime or restart a moved writer. If identity or recovery can’t be proven, keep the workspace closed. |
+
+[Runtime limits and checks](docs/reference/runtime.md) · [Host trust boundary](docs/operator-boundaries.md)
+
+</details>
+
+<details>
+<summary>entry · switch between a shell, a saved conversation and a custom command</summary>
+
 For a **new terminal**, choose one entry while the project is stopped. These are alternatives, not global settings:
 
 ```sh
@@ -208,7 +284,19 @@ bay entry --preset exec atlas -- echo 'hello world'  # Run a custom command
 bay entry --preset none atlas                        # Remove agent autostart
 ```
 
+Changing entry does not install a tool. A command must exist inside the barrier. OMP and Pi store separate conversation IDs and working directories. A missing exact session is an error, never a silent switch to the newest chat. Claude and Codex can run as commands without an exact-resume guarantee. A normal exit can open a shell if requested; a failed launch cannot. Host subscriptions, credentials and sessions are **not** inherited. [Agent setup and conversation import](docs/getting-started.md#choose-what-starts)
+
+</details>
+
 ### History and recovery
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/history.svg">
+  <img src="docs/media/history.gif" alt="Beginning stays protected until a verified matching Apply. The previous protected point rolls into history.">
+</picture>
+
+<details>
+<summary>checkpoint create · list · diff · pin · unpin · restore</summary>
 
 **Production workflow.** Beginning protects the initial state. Only a verified Apply that leaves the complete host and Draft equal moves that protection. Graceful Stop saves work; it never implies Apply. An abrupt exit cannot guarantee a new checkpoint.
 
@@ -231,11 +319,53 @@ bay checkpoint restore cp-018 --path src/parser.rs -n         # Restore one file
 bay checkpoint restore --apply "$plan"                       # Execute that reviewed plan
 ```
 
+| Frequency | Additional automatic saves |
+| --- | --- |
+| `manual` | None after Beginning. Explicit saves still work. |
+| `minimal` (default) | Before graceful Stop, including verified empty and idle shutdown. No save just for disconnecting. |
+| `balanced` | Also before Restore, project Absorb, peer acceptance, Apply, migration or a mode change. |
+| `frequent` | Also before writable opens, reattachments and approved control handoffs. |
+
+**Coverage.** Workspace is the default. Host needs separate read permission. Paired means both snapshots from one consistent operation, not two unrelated saves. `--include-session` is an extra choice, not an automatic capture of credentials. A failed Beginning blocks launch. A failed later save never removes the previous verified point.
+
+**Compare before restoring.** `bay checkpoint diff origin cp-018` compares Beginning to a concrete ID. `current` is a stable view, not the last save. An expired ID stays expired. Browse without booting. Restore to a **new** private folder for inspection. An exact in-place restore can remove later additions in the selected scope only. File restore leaves the Git index alone; Git administrative state needs a separate review.
+
+**Protection follows agreement.** A matching single file isn’t enough. Verify both complete trees, including ignored paths and permissions, and seal the paired save before releasing the old point into rolling history. A mismatch, partial visibility, failed capture, cancellation or no-op leaves protection where it was. A pinned former protected point stays pinned. [Scope and protected point](docs/design/checkpoints.md#last-matched-apply)
+
+</details>
+
+<details>
+<summary>checkpoint reset · retention, space warnings and irreversible cleanup</summary>
+
 **Reclaim space:** `bay checkpoint reset --dry-run` lists what would be lost. `bay checkpoint reset` guides you through the required safety checks; `bay checkpoint reset --confirm "$plan"` accepts a specific reviewed reset. This starts new history, not a routine cleanup. [Retention and reset safeguards](docs/design/checkpoints.md)
+
+- `retain = 3` means three rolling saves **plus** one protected point and any pins. `"all"` removes the count limit. A lower limit shows affected IDs before approval. Pins are independent of protection; unpinning can make an old point immediately eligible for expiry.
+- Low space warns and keeps history local. At the hard reserve the save fails. Shared chunks mean expiring a point may free zero bytes. Undo records and cold backups are separate; an operation that cannot reserve rollback space refuses to write.
+- Reset requires unpinning first. Keep the Draft private by default, or review Apply separately. Cleanly stop, exclude writers, verify current files and create a **new Beginning** before discarding old history. No clean Git branch, remote or matching host copy is required for a private Draft.
+- Confirm the final stopped-state plan, not an earlier estimate. Success leaves the same Bay stopped with one point and a new history ID. A normal future trigger may add another. Cancel before confirmation to retain the history.
+
+</details>
+
+<details>
+<summary>Current Git checkpoint · local bundle, recurring saves and optional publication</summary>
 
 **Current CLI:** `bay checkpoint --id atlas` creates a verified Git bundle of the running checkout. Add `--if-changed` to skip duplicate saves. This is not the production timeline, a disk backup or a chat export.
 
+```sh
+bay checkpoint --id atlas --status        # Inspect the last tick, even while stopped
+bay checkpoint --id atlas --if-changed    # One tick; never starts a stopped guest
+bay checkpoint --id atlas --push-url https://git.example.org/team/atlas.git \
+  --approve-ref refs/heads/bay-wip/atlas/review
+```
+
+The bundle represents tracked working files and nonignored untracked files, not staged-only bytes, ignored data or the private home. It doesn’t advance the working branch. Explicit one-off publication needs a reviewed new ref. Strict-off keeps the verified bundle but denies that publication. A recurring tick uses `--approve-prefix` instead; offline ticks save locally, not to an upload queue. Reconnecting does not publish an unchanged local save. No timer is installed by default. [Publication limits and timer recipe](docs/reference/workflows.md#optional-recurring-checkpoints)
+
+</details>
+
 ### Transfer changes
+
+<details>
+<summary>apply · absorb · resolve · conflict choices, approvals and undo</summary>
 
 **Production workflow.** `-n` is short for `--dry-run`: preview and exit. Without it, interactive Apply and Absorb review changes and ask first. A plan authorizes nothing until you confirm it.
 
@@ -254,6 +384,33 @@ bay absorb --undo "$receipt" -n               # Preview reversing a prior Absorb
 
 Undo checks for newer edits. It doesn’t blindly overwrite either side. After resolving a conflict, review a fresh plan.
 
+**Permissions are directional.** Apply is a one-time write from a Draft or a saved point, not a two-way sync. Live already edits the original. The sample Atlas config permits Apply to two paths; it does **not** permit reading future changes. For project Absorb, explicitly approve these additional keys **inside** `[workspace]`:
+
+```toml
+absorb_source = "/projects/atlas"
+absorb_paths = ["src/", "tests/"]
+```
+
+A tracked file or profile is a separate input. `bay absorb --file editor -n` reviews a single Bay; `--followers` reviews the explicit eligible group, not all workspaces. The normal approval unit remains one Bay.
+
+**Bay compares contents and metadata against the last agreement**, not whichever timestamp is newer. Swap source and destination for Absorb.
+
+| Difference | Preview |
+| --- | --- |
+| Equal versions | No write. |
+| Only destination changed | Keep its edit and report the divergence. |
+| Only source changed | Offer the incoming edit. A deletion needs its own approval. |
+| No agreed base, competing additions, edit/delete, type mismatch or both changed | Require explicit resolution. No automatic binary merge. |
+
+Bare `bay resolve` asks for the direction. **Keep destination** skips the path. **Use source** replaces only the destination. **Keep both** needs permission for a fresh sibling filename. **Merge** stages reviewed text against a known base. **Decide later** blocks the selected transfer. No choice writes the destination until the separate confirmation.
+
+**A stale preview is not reusable.** A changed path, owner, policy, source, target or elapsed approval window requires a fresh plan. A narrower selection also gets a new preview. Bay reserves recovery space, rejects unsafe links and path collisions, records destination preimages and verifies the result. Interruption blocks new writes until recovery; a third, unexpected version is a conflict. [Shared write and recovery protocol](docs/design/checkpoints.md#shared-restore-and-apply-transaction)
+
+</details>
+
+<details>
+<summary>rename · fork · migrate · keep identity or make a new workspace?</summary>
+
 ```sh
 bay rename --id "$id" --name "Atlas parser"    # Same UUID, history and bindings
 bay fork                                      # Independent workspace with a new ID
@@ -261,22 +418,86 @@ bay migrate --barrier microvm -n              # Preview a new barrier for this I
 bay migrate --apply "$reviewed_plan"          # Switch only after verification
 ```
 
+**Rename** updates the label, not the storage key or peer identity. **Fork** asks for a new name and creates an independent identity. It never silently acquires the original’s grants or trusted relationships. **Migrate** preserves the ID and has one writer.
+
+Before migration, review missing tools, unsupported metadata, disk headroom, private home, conversation compatibility, cache exclusions and any protection you would lose. An incompatible Live mount is not permission to convert to Draft. An unconfined launch needs a separate warning. A verified cold backup is mandatory even with manual checkpoints.
+
+Stage without grants; verify files, remapped working directory and supported conversation IDs. No running RAM, process or active account grant transfers. A failed destination check leaves the source recoverable. If the writer handoff is uncertain, inspect ownership before retrying; never bring both online. [Conversion contract](docs/design/workspace-contract.md#proposed-conversion-workflow)
+
+</details>
+
 ### Delegate and share
 
-Give a temporary worker one file. Review its result by digest before accepting it back into the parent.
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/delivery.svg">
+  <img src="docs/media/delivery.gif" alt="Atlas offers a reviewed patch. Review stages the patch before accepting it into a private Draft.">
+</picture>
+
+<details>
+<summary>worker create · result · review · apply · discard · gc</summary>
+
+A temporary worker gets the **entire committed HEAD tree** plus the one unfinished file selected here. Check the committed tree and image for sensitive material before delegating.
 
 ```sh
 bay worker create --parent atlas --id review-a --ttl 2h --include src/parser.rs
-bay worker result --id review-a                    # Get the proposed change digest
+bay worker result --id review-a                    # Seal the patch, retire the VM and return its digest
 bay worker review --id review-a --digest "$DIGEST" # Inspect those exact bytes
 bay worker apply --id review-a --digest "$DIGEST"  # Accept the reviewed change
-bay worker discard --id review-a                   # Retire the disposable worker
+bay worker discard --id review-a                   # Delete the worker and any saved patch
 bay worker gc                                      # Collect expired workers
 ```
 
+- **Create:** fresh ID, private disk and home, offline, no inherited conversations, grants, profile, Git history or nested workers. `--include` takes repeatable exact nonignored relative files, not a directory or glob. It copies working bytes or a deletion, not a staged-only value.
+- **Return:** restart a stopped worker before expiry to collect results. After sealing, repeat `result` to retrieve the same digest without applying it. Treat patches as untrusted; escaped output isn’t a semantic review of binary data.
+- **Accept:** the digest, parent, base commit and selected work must still match. A conflicting edit blocks acceptance. No automatic commit, host write or replay after an uncertain result. Inspect before retrying.
+- **Expire:** two hours by default, at most seven days. Expiry denies new work and results; it isn’t a background deletion timer. Run `gc` to reclaim expired and incomplete workers. `discard` also destroys a returned patch. [Worker disclosure and recovery](docs/reference/workflows.md#sibling-worker)
+
+</details>
+
+<details>
+<summary>bay -i → Changes · send a patch to a different Bay</summary>
+
 **Two independent Bays?** In the production console, use `bay -i` → **Atlas → Changes → Send to Review**. The recipient inspects the patch in **Inbox** before accepting it into a Draft. Both sides must permit the exchange. A return result needs its own authorization. [Peer channel configuration](docs/design/peer-channels.md) · [How DefraDB tracks delivery](https://raw.githack.com/shahzadlone/notes/main/notes/bay/index.html#defradb)
 
+A worker is disposable. A peer has its own identity, policy and operator. Each host sets a ceiling of `none`, `in`, `out` or `both`. Omission allows nothing. For example, the sender adds this to its trusted `bay.toml`:
+
+```toml
+[peers]
+direction = "out"
+
+[[peers.channels]]
+peer = "b2222222-2222-4222-8222-222222222222"
+channel = "proposal"
+direction = "out"
+type = "change-set.v1"
+paths = ["src/parser.rs"]
+max_bytes = 65536
+ttl_seconds = 1800
+review = "each"
+```
+
+The receiver must independently allow that sender, type, path and direction. A matching rule does not bypass review. Accepting into Live writes real host files; accepting into Draft stays private. Revocation blocks future release, not a recall of bytes already disclosed.
+
+| Receipt | What to do |
+| --- | --- |
+| `pending-local` | The peer is offline. Nothing has been delivered. |
+| `attempted-unconfirmed` | Reconcile the receipt before retrying the same approved, unexpired exchange. |
+| `staged` | The receiver has custody. This does **not** prove acceptance, a merge or a test pass. |
+| `refused` | Check permission and expiry. A changed offer needs fresh approval. |
+
+DefraDB can index approved records and receipts; PINC can connect paired nodes. Neither a replicated document nor a database permission grants access to a workspace. [Pairing and revocation](docs/design/peer-channels.md#exchange-failure-and-revocation)
+
+</details>
+
 ### Back up or move
+
+<details>
+<summary>recipe · keygen · export · verify · import · recover an independent copy</summary>
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/backup.svg">
+  <img src="docs/media/backup.gif" alt="Stop, export, verify and restore an independent offline fork.">
+</picture>
 
 `bay recipe atlas` describes how to recreate a project, not its unfinished work. For a recoverable copy, stop the project and use a fresh private key path and a separate archive destination.
 
@@ -289,9 +510,22 @@ bay import --key "$KEY" --fork atlas-copy "$FILE" # Restore as an independent of
 
 For a stopped library: `bay export --all --key "$KEY" --out "$FILE"`, then `bay import --key "$KEY" --fork-prefix restored- "$FILE"` on the recipient.
 
+Use a new output name, not a symlink or an existing archive. The 32-byte binary key belongs in a private operator-owned file, never a password argument. Losing it loses recovery; anyone holding it can also produce archives. Verify the source independently and rehearse an offline fork.
+
+`--all` excludes workers and retired projects. Shared artifacts travel once. The applied profile and guest disk include private data; arbitrary local caches, administrative settings and Session Map shortcuts are not an infrastructure backup. Disk capacity stays fixed. Rebind folders, reauthorize grants and check any saved conversation before connecting a restored guest. If a library import is interrupted, preserve the original archive and inspection evidence; do not overwrite a conflicting or missing verified disk. [Restore rehearsal](docs/reference/transfer.md#rehearse-losing-the-source-laptop)
+
+</details>
+
+<details>
+<summary>owner · move · destroy · single-writer handoff and permanent removal</summary>
+
 **Transfer ownership instead of cloning:** run `bay owner` on the destination. On the source, `bay move --to "$DEST_OWNER" --key "$KEY" --out "$FILE" atlas` relinquishes the source writer. Transfer the archive and key separately, then `bay import --key "$KEY" "$FILE"` on the destination. [Move and recovery procedure](docs/reference/transfer.md)
 
 **Permanent removal:** `bay destroy --confirm atlas atlas` deletes the stopped project. Verify a separate backup first. Use `bay stop atlas` if you only want to free memory.
+
+Confirm the public owner ID from the actual destination registry and an unused target ID. Prior handoffs and tombstones can reserve names. A move can retire the source **before** output publication completes. Never clear its retirement marker, roll back the registry or run the retained disk directly. If the archive is missing after retirement, retry the same project and destination with a new output name. A move preserves identity; a fork does not. [Interrupted handoff](docs/reference/transfer.md#move-one-writer)
+
+</details>
 
 ### Setup and access
 
@@ -312,10 +546,17 @@ bay                                         # Enter the guest checkout
 
 This enrolls an empty private checkout. To seed it, add `--repo` with a reviewed Git bundle or HTTPS repository at enrollment. Binding a folder does not mount or copy it.
 
+`init` prepares only the registry. `image add` needs the actual archive, not a container tag; check `--sha256` against an independently trusted digest. `--repo` fetches on the host even if runtime egress is off. For offline enrollment, supply a reviewed local Git bundle. A missing or invalid image is not a reason to launch the project on the host. [Guest image and tools](docs/reference/guest.md)
+
 </details>
 
 <details>
 <summary>Review and reuse a profile or dotfile</summary>
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/profile.svg">
+  <img src="docs/media/profile.gif" alt="A profile change stays pending until review and a cold open.">
+</picture>
 
 ```sh
 bay profile diff --channel stable profile.json   # Inspect a curated profile
@@ -328,6 +569,10 @@ bay profile-refresh atlas                        # Queue refresh for a cold open
 ```
 
 Choose one of the two diffs and approve only its reviewed digest. Don’t publish a home directory or credential store. [Profile formats and refresh rules](docs/reference/profiles.md)
+
+- **Managed** files point at a reviewed generation. An occupied target, modified generation or missing expected link is a conflict. Save private changes separately before resolving it. Removing a managed file removes the verified link, not your private directory.
+- **Seed** initializes a missing file once. Future edits and deletions are yours; rollback does not recreate the seed. Unmentioned private paths stay private.
+- `bay profile-set atlas @stable -- docs parser` names exact IDs. Duplicate or ineligible targets fail preflight. A write failure can leave partial progress; inspect `bay list --json` and retry the same selection. Attaching to a live terminal does not trigger activation. A pinned digest rolls back content, not past program side effects.
 
 </details>
 
@@ -353,6 +598,8 @@ bay profile import-release --channel team --expect "$DIGEST" --approve-scope "$F
 bay profile-set atlas @team
 ```
 
+Verify the channel, public key and minimum acceptable sequence separately. Do not blindly use the example floor of `1` for an established channel. Reject stale, unexpected or incorrectly signed releases. Importing a verified artifact doesn’t activate it for a project or transfer trust in a source registry.
+
 </details>
 
 <details>
@@ -374,6 +621,8 @@ bay policy grant-git --url https://git.example.org/team/atlas.git \
 ```
 
 [Network controls and broker requirements](docs/reference/network.md)
+
+`off` blocks data routes including the model broker. `balanced` alone grants nothing. `open` permits public egress without the broker, not a blanket account login or inbound port. The running application must use the approved route. Model grants constrain the model and operation. Git fetch is not push, LFS, a sibling repository or a submodule grant. Expiry or revocation cannot undo prior disclosure. [Configure Pi or OMP](docs/reference/network.md#use-pi-191-without-giving-the-guest-a-credential)
 
 </details>
 
