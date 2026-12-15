@@ -51,7 +51,7 @@ Keep Session Map in its own repository. A Bay-only user should never have to imp
 | Enter | Perform the displayed primary navigation action. In dialogs activate only the focused choice. Never accept a destructive action by pressing Enter twice. |
 | `p` / `R` | Preview next open without executing it / refresh observed state, not repository content. |
 | `n` / `s` / `S` | New Bay wizard / Start / review Stop. No Stop-all key. |
-| `w` / `c` / `a` | Watch a selected live terminal / name and save a checkpoint / review Apply. No write on opening a form. |
+| `w` / `c` / `a` | Watch a selected live terminal / name and save a checkpoint with space feedback / review Apply. Use `:` → Absorb for incoming changes. No write on opening a form. |
 | `:` / `?` | Search named actions with reasons for disabled entries / contextual key guide. `:` is not a shell. |
 | `Esc` / `q` | Back or cancel one level / quit at library root. Ctrl-C cancels an unsubmitted prompt or exits the root. No implied stop. |
 
@@ -82,7 +82,7 @@ Show the Bay name, terminal ID, agent, controller and viewer count from verified
 | Option | Full explanation shown on hover or keyboard focus |
 |---|---|
 | **Watch** | See this terminal’s output as it happens. You cannot type, paste or resize the other person’s terminal. They keep control. Leave the view to return here without interrupting their work. Watching never grants control. |
-| **Request control** | Ask the current controller to hand you the keyboard for this same session. They keep control until they approve and Bay saves an opening checkpoint. If they decline or the request expires after 30 seconds, nothing changes. On success their terminal leaves the session; the agent keeps running. |
+| **Request control** | Ask the current controller to hand you the keyboard for this same session. They keep control until they approve and Bay completes the handoff. This does not save a checkpoint. If they decline or the request expires after 30 seconds, nothing changes. On success their terminal leaves the session; the agent keeps running. |
 | **Open separate shell** | Start a new command prompt inside this same Bay, without joining the agent’s terminal or starting another agent. You share the workspace, processes and permissions. Your commands can change files the agent is using. For independent edits, fork the Bay instead. |
 | **Cancel** | Return to the previous screen or calling terminal. No request is sent, no new shell opens and the current session keeps running. |
 
@@ -104,13 +104,26 @@ Append the actual consequence to **Open separate shell**: “Live Mode — Origi
 |---|---|---|
 | A controls, B opens | “In use · 1 controller. What would you like to do?” | No auto-attach, silent eviction, second agent or resize. No transcript preview in the list. |
 | B watches | Persistent **Watching · input disabled** and local Leave action | Only authorized output. No input, paste, mouse, terminal replies, clipboard, focus or resize forwarded. Leave affects B alone. No automatic upgrade. |
-| B asks for control | A gets a trusted out-of-band request with client identity; allow once or decline. Expires after 30 seconds. | Keep A in control until approval and a new opening checkpoint succeed. If the backend has no trusted prompt, have A detach deliberately and B explicitly retry. |
+| B asks for control | A gets a trusted out-of-band request with client identity; allow once or decline. Expires after 30 seconds. | Keep A in control until approval and verified transfer of the input lease. If the backend has no trusted prompt, have A detach deliberately and B explicitly retry. |
 | A approves | Both see who now controls. A returns to the console, not silent monitoring. | Pause forwarding, drain/discard pending input at the boundary, invalidate A, grant B a new generation, then accept B's size/input. Neither side replays buffered keystrokes. |
 | A disappears | “Checking connection”, then “Detached” only after confirmed fencing | Never grant B on silence alone. Reconcile the old stream and generation; otherwise leave input blocked. An abandoned lease requires a verified owner recovery, not time-based theft. |
 | A and B race to open | One wins; other gets In use or refresh | Serialize launch and terminal reservation. One run and one entry. Lost acknowledgement returns the existing outcome. |
 | Stop or migration begins | Request cancelled; visible reason | Revoke pending claims before quiesce. Old clients cannot type after restart, rename retargeting or owner change. |
 
-Each successful **writable** open, reattach or handoff passes the [opening checkpoint gate](checkpoints.md#what-is-saved-and-when) before admitting new input. Watching, requesting, declining, browsing and focusing are not writable opens. Without a consistent live snapshot, offer authorized Watch or a separately reviewed quiesce, not a racing copy. Capture failure never kicks out an existing controller. A previously detached agent can still modify files; detaching is not quiescing.
+Opening, reattaching and handing off do not create checkpoints. Show the last verified save and offer **Save checkpoint** separately. [Beginning and manual saves](checkpoints.md#what-is-saved-and-when) are the default. Detaching is not quiescing: the agent can still be working.
+
+## Idle shutdown
+
+**Never stop automatically** is the default, including when the console exits, all viewers leave or the host is busy. Optional per-Bay setting in `bay.toml` (or a reviewed profile):
+
+```toml
+[lifecycle]
+idle_shutdown_minutes = 0 # 0 or absent: disabled. Example opt-in: 90.
+```
+
+Allow nonnegative whole minutes; an explicit Bay value overrides a profile. Reflect the effective setting and its origin in **Settings → Lifecycle**. Only offer a positive timeout when a trusted runtime monitor can track activity without the console. Idle means detached with no attached clients, running jobs, pending agent requests, unsaved interactive work or outstanding operations. Unknown activity is not idle. Use elapsed monotonic time; reset on activity, monitor interruption, sleep or lost evidence. Never count downtime toward the deadline.
+
+Show the next eligible stop time and **Keep running** to reset the timer. Recheck under the lifecycle lock at expiry. A racing attach or active job cancels it. Use graceful Stop with the configured opt-in as authorization; never force-kill, invent a checkpoint or discard a failed quiesce. Report the stop reason or refusal. Test disabled, custom and inherited values, activity near expiry, unknown activity, monitor restart and stop failure.
 
 ### Why not just attach twice?
 
@@ -129,8 +142,8 @@ This tests tmux behavior, **not** an installed guest image, a Bay-to-VM transpor
 
 - **Overview:** name, short and full ID, owner/location, mode, real writable root, actual barrier and engine, network, selected profile revisions and drift, last verified point and backup, observations with timestamps. Distinguish pending configuration from enforced policy. Show resource figures only with source, age and scope; unknown is not zero. Don't add shared memory twice or label a disk ceiling as consumed storage.
 - **Sessions:** one row per observed terminal, main entry first. Distinguish detached, controlled, watchers and completed command results. Native conversation references are separate, only inspect metadata on request. No auto-scroll through private content, background terminal capture or implicit login. Filter by running across the library; expose all observed sessions without starting stopped Bays. For providers without a census display **Unknown**, not an empty roster.
-- **Changes:** compare on demand; show comparison time, both endpoints and excluded paths. Live Mode — Original Workspace → edits affect the host immediately; inspect or restore. Draft Mode — Copy Workspace → review [Apply](checkpoints.md#apply-copy--host-folder), optionally from a checkpoint. No destination → configure one separately. Git Push and peer proposals are separate permissions; never chain them to Apply. No hidden `git fetch`, editor execution or watcher-triggered apply.
-- **History:** Beginning, this open, named, safety and all points by event sequence; verify coverage, inspect diff, extract, restore selected scope, undo via safety point. Keep existing Git bundle evidence under its own label, never under complete snapshots. Display backup and restore drill status independently. No destructive delete shortcut.
+- **Changes:** compare on demand; show comparison time, both endpoints and excluded paths. Live Mode — Original Workspace → edits affect the host immediately; inspect or restore. Draft Mode — Copy Workspace → review [Apply](checkpoints.md#apply-copy--host-folder), optionally from a checkpoint. For the reverse direction review [Absorb](checkpoints.md#absorb-host-folder--draft) from an approved host source. No destination → configure one separately. Git Push and peer proposals are separate permissions; never chain them to Apply. No hidden `git fetch`, editor execution or watcher-triggered apply.
+- **History:** Beginning, manual saves and any opted-in automatic points by event sequence; verify coverage, inspect diff, extract, restore selected scope, undo via separate operation receipts. Keep existing Git bundle evidence under its own label, never under complete snapshots. Display backup and restore drill status independently. No destructive delete shortcut.
 - **More:** settings and profile provenance, barrier/mode migration, [inputs](protected-inputs.md), [channels](peer-channels.md), transfers, jobs, diagnostics and receipts. Expose only supported operations; visibly explain missing capabilities. Agent content is data, never a host prompt, control sequence, editor or command. Avoid storing sensitive paths, native prompt text, bearer material or captured screens in logs.
 
 ### Guided actions
@@ -153,7 +166,7 @@ For multi-client support, a trusted per-run terminal owner must mediate the stre
 |---|---|
 | 1 · Library and plans | Disposable empty, large, stale, broken and mixed registries; no VM or account wakeups. PTY at 120×35, 80×24 and 50×10, resize, monochrome, wide names, redirected I/O, exact selection across refresh and duplicate labels. Verify both aliases and direct open unchanged. |
 | 2 · Lifecycle and return | Same handlers as CLI. Check cold/warm, Start without entry, one-shot exit, missing history, failed boot, concurrent opens, stop refusal, disconnect and restored terminal settings. Enforce single-controller reservation before enabling attach; unknown occupancy cannot mean free. |
-| 3 · Watch and handoff | Two real host clients per supported provider. Confirm no viewer input or resize, no second process, separate detach, denied watch, timed-out request, simultaneous approval/stop, lost controller, stale packets, complete checkpoint before control, no old writer after handoff. Include direct CLI vs picker, not only two consoles. |
+| 3 · Watch and handoff | Two real host clients per supported provider. Confirm no viewer input or resize, no second process, separate detach, denied watch, timed-out request, simultaneous approval/stop, lost controller, stale packets, no checkpoint on control transfer, no old writer after handoff. Include direct CLI vs picker, not only two consoles. |
 | 4 · Changes and recovery | Gate on actual snapshot support. Drill Live and Draft modes, no target, older point, conflict, host deletion, interrupted Apply, undo after later host edit, full reserve, restore and migration. Confirm no push or permission change. |
 | 5 · Optional routing | Independently test Session Map → Bay by ID, missing/older CLI, renamed route, focus without launch and return to the original pane. A Bay-only install must pass without Session Map. |
 

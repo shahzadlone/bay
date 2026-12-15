@@ -9,9 +9,9 @@ Bay runs project-private, durable microVMs. This repository builds `bay` and `ba
 | Priority | Design and gate |
 |---|---|
 | P0 · everyday use | [Process launcher evidence](docs/design/process-pilot.md): compare near-native behavior, descendant isolation, private reads and balanced networking. No provider promotion from a smoke test. |
-| P0 · preserve work | [Live Mode — Original Workspace / Draft Mode — Copy Workspace](docs/design/checkpoints.md): immutable beginning, per-open and named recovery points, reviewed Apply and undo. No Live Mode writer before verified capture. |
-| P0 · operator console | [Bay Console (`bay -i`)](docs/design/console.md): inspect the library, open, detach, start and stop. One input controller per terminal, explicit handoff, detailed hover and focus help, optional Session Map. No second launcher. |
-| P0 · durable identity | [Names, UUIDs, reusable configuration, locks, migrations and kits](docs/design/workspace-contract.md#configuration-as-a-portable-contract): verify clean reconstruction and rollback without carrying authority. |
+| P0 · preserve work | [Live Mode — Original Workspace / Draft Mode — Copy Workspace](docs/design/checkpoints.md): immutable Beginning plus manual local checkpoints by default, low-space warnings and opt-in triggers. Reviewed Apply and [Absorb](docs/design/checkpoints.md#absorb-host-folder--draft) with undo. No Live Mode writer before verified capture. |
+| P0 · operator console | [Bay Console (`bay -i`)](docs/design/console.md): inspect the library, open, detach, start and stop. [Idle shutdown](docs/design/console.md#idle-shutdown) off by default. One input controller per terminal, explicit handoff, detailed hover and focus help, optional Session Map. No second launcher. |
+| P0 · durable identity | [Names, UUIDs, reusable configuration, locks, migrations and kits](docs/design/workspace-contract.md#configuration-as-a-portable-contract): detect tracked changes automatically, [confirm per Bay](docs/design/workspace-contract.md#absorbing-profile-and-file-updates) unless explicitly grouped. Verify clean reconstruction and rollback without carrying authority. |
 | P1 · least disclosure | [Protected inputs](docs/design/protected-inputs.md): host broker, sealed revisions, distinguish use from read, reauthorize on the destination. |
 | P1 · cooperation | [Peer channels and DefraDB.rs assessment](docs/design/peer-channels.md): explicit directions per Bay, typed transfers, later start/policy locks. Local authority first; optional replicated metadata only. |
 
