@@ -1,5 +1,7 @@
 # Consolidation after implementation review
 
+> **Historical microVM record.** See the [current implementation plan](../../PLAN.md#modular-delivery-contract) for scope and [operator guide](../getting-started.md) for supported commands.
+
 [Opus's independent static review](OPUS-REVIEW.md) raised five concrete recovery questions. The host controller now (1) checks native state after an enrollment/start failure and does not record clean shutdown when the state is unknown; (2) validates stopped phase and policy when consuming a network-replacement journal; (3) closes broker/partial VM on failed boot; and (4) reports how to finish a failed stop without relaunching its harness. For (5), the actual transfer projection `portable.project` already constructs a new stopped/importing manifest with `Network:"off"` and `Profile:Applied`; the restore uses fresh offline wiring. Review is not execution; see the acceptance and module checks for observed behavior.
 
 Independent profile review also identified a crash between the guest's generation switch and the host's registry write. A cold boot now validates the intended bundle in the guest even when the desired digest equals the last host record. Attaching to an already-running session never applies a bundle. Network probes compare native deny policy with an allowed controlled witness: the existence of a guest Ethernet interface and a default route by itself proves neither connectivity nor isolation.

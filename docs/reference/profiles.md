@@ -2,6 +2,8 @@
 
 A profile discloses a small set of **reviewed text files** to every project enrolled in it. It is neither a home-directory mount nor a tool installer. Run publication on the trusted operator account, outside guests. A guest cannot request a host filename. No Git hooks, templates, shell expansion, file watching, URL fetching or package installation are part of `bay profile`.
 
+The [planned workspace settings](../design/workspace-contract.md#absorbing-profile-and-file-updates) separate change detection from per-Bay approval. Today, following a published channel opts into that channel’s reviewed updates on cold open. Pin a digest for explicit version selection.
+
 ## Capture, review, publish
 
 From the `bay` directory, copy `examples/profiles/daily` to a dedicated nonsecret directory and edit its files and `profile.json`. The minimal manifest is:

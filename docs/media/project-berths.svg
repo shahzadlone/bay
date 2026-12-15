@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="390" viewBox="0 0 1000 390" role="img" aria-labelledby="title desc">
-  <title id="title">Bay — private project microVMs</title>
+  <title id="title">Bay — private project workspaces</title>
   <desc id="desc">A harbor cutaway shows two separate guest workspaces, each on its own disk.</desc>
   <defs>
     <pattern id="soundings" width="27" height="27" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#476276"/></pattern>
@@ -47,6 +47,6 @@
   </g>
   <text x="37" y="191" font-family="Georgia, DejaVu Serif, serif" font-size="135" fill="#f0f1e7">Bay</text>
   <path d="M43 219h48" stroke="#7fe2d0" stroke-width="5"/>
-  <g font-family="DejaVu Sans, sans-serif" font-size="34" fill="#d4e4e5"><text x="39" y="270">A private microVM</text><text x="39" y="311">for each project.</text></g>
-  <g font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#a7c5cb"><text x="32" y="370" fill="#82e2d1">FIG. 01</text><text x="124" y="370">Harbor section / isolated project disks</text><path d="M902 360h64m-64-5v10m16-7v7m16-10v10m16-7v7m16-10v10" fill="none" stroke="#78b1b3" stroke-width="2"/></g>
+  <g font-family="DejaVu Sans, sans-serif" font-size="34" fill="#d4e4e5"><text x="39" y="270">A private workspace</text><text x="39" y="311">for each project.</text></g>
+  <g font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#a7c5cb"><text x="32" y="370" fill="#82e2d1">FIG. 01</text><text x="124" y="370">Linux microVMs / isolated project disks</text><path d="M902 360h64m-64-5v10m16-7v7m16-10v10m16-7v7m16-10v10" fill="none" stroke="#78b1b3" stroke-width="2"/></g>
 </svg>

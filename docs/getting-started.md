@@ -2,6 +2,8 @@
 
 Run a coding agent inside a **persistent, project-private microVM**, from a normal terminal or an existing Herdr pane. `bay` in a bound folder enters its guest checkout. `session-map` picks the same project without needing a host checkout. Neither command mounts the current directory or your home. The guest can delete its own code and sessions: keep an **independent encrypted backup**.
 
+This guide covers **the current CLI**. For the proposed Live and Draft modes, additional barriers and checkpoint timeline, see the [interactive product guide](design/product.html). The current shell default is `/bin/sh`; a recipe may select a different entry. Stop preserves the guest disk, not a new automatic checkpoint.
+
 ## First project on this laptop
 
 Start with a disposable project and synthetic configuration. You need Linux x86-64, accessible `/dev/kvm`, `/usr/bin/git`, `/usr/bin/zstd`, private disk space and Go 1.24+ to build Bay. The compiler, runtime and guest image are not part of a source checkout. From the repository root, first follow the [standalone image recipe](reference/guest.md#standalone-build-no-lab-checkout) with its `omp` target to produce `.build/bay-clean.tar`. Then:

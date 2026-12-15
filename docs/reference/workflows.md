@@ -4,6 +4,8 @@ Use `checkpoint` to save a Git working tree. Use `worker create` to give a sibli
 
 ## Checkpoint
 
+This is the current **Git bundle** command. Stopping a guest does not run it. The [workspace timeline, automatic stop checkpoints and retention settings](../design/checkpoints.md) are design targets, not options for this command. For the private home and conversations, [export a stopped guest](transfer.md).
+
 ```sh
 bay checkpoint --id app
 ```

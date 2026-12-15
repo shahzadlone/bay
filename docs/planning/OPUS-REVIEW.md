@@ -1,5 +1,7 @@
 # Bay lifecycle review: release blockers
 
+> **Historical microVM review.** See [review outcomes](DECISIONS.md) and the [current implementation plan](../../PLAN.md#modular-delivery-contract) for scope and [operator guide](../getting-started.md) for supported commands.
+
 This is a static read of the snippet only. Nothing was executed.
 
 ## Fixes (priority order)

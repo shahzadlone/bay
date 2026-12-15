@@ -121,6 +121,14 @@ A checkpoint offer can thus become **selected files**, a **delta against an agre
 
 ### A useful optional projection
 
+[Team walkthrough](product.html#defradb) · [Integration and independent PINC plan](../../PLAN.md#defradb-integration-and-independent-pinc-port). PINC carries messages; the DefraDB adapter maps records to queries and, if qualified, scoped replication. Neither authorizes a transfer. The following three private views complement the five shareable record types. Do not publish them into peer datasets.
+
+| Host-only record | Question answered | Limit |
+|---|---|---|
+| `WorkspaceObservation` | Which Drafts have uncommitted changes or commits ahead, on which device and as of when? | Last observation, not a remote fetch or a writer lease. |
+| `RecoveryReceipt` | Which point was protected, verified, backed up or actually restored? | A receipt cannot reconstruct a missing disk. |
+| `ProfileAdoption` | Which revision did this Bay accept and what is awaiting review? | A catalog entry cannot change active permissions. |
+
 Use one immutable, signed record per event. Verify issuer, schema, parent and digest independently on ingestion; deduplicate by Bay event ID, not document ID. Index mutable **views** locally, never write their results back as decisions.
 
 | Record | Useful replica fields, only with explicit disclosure | Never derive from the replica |

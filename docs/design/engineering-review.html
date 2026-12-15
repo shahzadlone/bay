@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
-<title>Bay / Engineering review</title>
+<title>Bay / Archived engineering review</title>
 <style>
 *{box-sizing:border-box} :root{--bg:#09121c;--panel:#101d2a;--line:#2c4050;--ink:#eef5fa;--muted:#aec1cf;--mint:#76e4c1;--blue:#abc6ff;--gold:#ffd28f;scroll-padding-top:90px}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line)}.bar,main{width:min(1200px,94%);margin:auto}.bar,.row,.actions,.brand,.controls{display:flex;align-items:center;gap:10px}.bar,.row,.controls{justify-content:space-between}.bar{min-height:72px}.brand{font-weight:800;font-size:24px;letter-spacing:-1px}.brand small{letter-spacing:0;font:14px system-ui;border-left:1px solid var(--line);padding-left:16px;margin-left:6px;color:var(--muted)}
@@ -17,12 +17,12 @@ main{display:grid;grid-template-columns:250px minmax(0,1fr);gap:clamp(30px,5vw,8
 </style>
 </head>
 <body>
-<header><div class="bar"><div class="brand"><svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#74e0bf"/><path d="M8 10h20v8l-10 6-10-6zM8 24l10 6 10-6M18 10v14" fill="none" stroke="#0b1923" stroke-width="2.4" stroke-linejoin="round"/></svg>Bay<small>Engineering review</small></div><div class="actions"><button id="preview">Preview</button><button class="primary" id="copy">Copy feedback</button></div></div></header>
+<header><div class="bar"><div class="brand"><svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#74e0bf"/><path d="M8 10h20v8l-10 6-10-6zM8 24l10 6 10-6M18 10v14" fill="none" stroke="#0b1923" stroke-width="2.4" stroke-linejoin="round"/></svg>Bay<small>Review archive</small></div><div class="actions"><button id="preview">Preview</button><button class="primary" id="copy">Copy feedback</button></div></div></header>
 <main>
-<aside><div class="row"><strong>Decisions</strong><span class="number" id="count" aria-live="polite"></span></div><progress id="progress" aria-label="Choices made" max="7" value="0"></progress><nav aria-label="Engineering decisions"></nav><p>Only the seven engineering choices are open. Nothing is preselected. Skip any topic or leave just a note.</p><p id="storage" role="status"></p><p>Offline form. No answers are sent. Keep secrets out of notes. Copy or download a backup before leaving.</p></aside>
+<aside><div class="row"><strong>Decisions</strong><span class="number" id="count" aria-live="polite"></span></div><progress id="progress" aria-label="Choices made" max="7" value="0"></progress><nav aria-label="Engineering decisions"></nav><p>All seven decisions are settled. This archive preserves the original alternatives and your local notes. No response is needed. See the <a href="../../PLAN.md#engineering-decisions-and-verification-gates">approved plan</a> or <a href="product.html">product guide</a>.</p><p id="storage" role="status"></p><p>Offline form. No answers are sent. Keep secrets out of notes. Copy or download a backup before leaving.</p></aside>
 <div><noscript>Open this file in a browser with JavaScript enabled to review the seven choices.</noscript>
-<article id="review"><div id="step" class="eyebrow"></div><h1 id="question" tabindex="-1"></h1><p class="lede" id="context"></p>
-<div class="panel"><div class="eyebrow">My recommendation</div><p id="proposal"></p></div>
+<article id="review"><div class="panel"><div class="eyebrow">Accepted direction</div><p id="accepted"></p></div><div id="step" class="eyebrow"></div><h1 id="question" tabindex="-1"></h1><p class="lede" id="context"></p>
+<div class="panel"><div class="eyebrow">Original proposal</div><p id="proposal"></p></div>
 <details class="detail" id="detail"><summary>How it works · evidence, risks and tests</summary><section><h3>In your workflow</h3><p id="example"></p></section><section><h3>What we know</h3><p id="evidence"></p></section><section><h3>What would prove it?</h3><p id="gate"></p></section><div class="links" id="links"></div></details>
 <fieldset><legend>Which direction should Bay take?</legend><div id="options"></div></fieldset>
 <div class="row"><label for="comment"><strong>Your feedback</strong></label><button id="clear" class="textlink">Clear choice</button></div><textarea id="comment" rows="3"></textarea>
@@ -75,7 +75,7 @@ const topics=[
  example:'An Apply makes host and Draft match. A library can store their shared bytes. Bay must verify the match, protect the correct pair, release the old point into retention and preserve the host undo record, even if the controller stops midway.',
  evidence:'Restic separates immutable stored data from indexes. Its design is a reference, not proof that an external backup command implements Bay’s transaction rules. Libraries add maintenance and dependency risk; wrappers add runtime and compatibility constraints.',
  gate:'Compare a library-backed prototype with an external repository on the same fixtures. Review licensing, offline installation, pinned versions and recovery on another machine. Interrupt promotion and cleanup; require readable existing saves and no duplicate transitions before freezing the format.',
- choices:[['Reuse components, own Bay semantics','Keep policy and recovery decisions together while using maintained building blocks.','Bay must maintain its own durable format and migration tests.'],['Prototype an external repository first','Evaluate wrapping a complete backup engine rather than maintaining storage internals.','Mapping paired saves, pins and undo to another lifecycle may be difficult.'],['Minimize new dependencies first','Use existing provider tools and simpler whole-file storage as the reference.','More custom work or delayed storage optimizations.']],prompt:'Any dependencies, packaging constraints or data formats you want Bay to avoid?',links:[['Restic storage design','https://restic.readthedocs.io/en/v0.18.1/design.html'],['Bay roadmap','https://github.com/shahzadlone/bay/blob/main/PLAN.md#engineering-recommendations-for-review']]}
+ choices:[['Reuse components, own Bay semantics','Keep policy and recovery decisions together while using maintained building blocks.','Bay must maintain its own durable format and migration tests.'],['Prototype an external repository first','Evaluate wrapping a complete backup engine rather than maintaining storage internals.','Mapping paired saves, pins and undo to another lifecycle may be difficult.'],['Minimize new dependencies first','Use existing provider tools and simpler whole-file storage as the reference.','More custom work or delayed storage optimizations.']],prompt:'Any dependencies, packaging constraints or data formats you want Bay to avoid?',links:[['Restic storage design','https://restic.readthedocs.io/en/v0.18.1/design.html'],['Bay roadmap','https://github.com/shahzadlone/bay/blob/main/PLAN.md#engineering-decisions-and-verification-gates']]}
 ];
 const $=id=>document.getElementById(id);
 const key='bay:engineering-review:v1';
@@ -107,7 +107,17 @@ function update(save=true){
   localStorage.setItem(key,JSON.stringify(data));$('storage').textContent='Draft saved in this browser.';
  }catch{$('storage').textContent='Local storage unavailable. Copy or save before closing.'}
 }
+const accepted=[
+ 'Build a Bay-owned Linux process provider. Learn from all three pilots rather than shipping a wrapper around one.',
+ 'Use a consistent native snapshot where available, otherwise pause writers for a verified capture.',
+ 'Watch active workspaces for changes and verify against a stable view.',
+ 'Benchmark whole small files and reusable chunks for large files, using proven techniques.',
+ 'Restore through versioned OMP and Pi adapters. Prefer a new conversation.',
+ 'Measure the proposed performance budgets against ordinary host work. They are not results.',
+ 'Reuse established components. Bay owns workspace identity, authorization and recovery.'
+];
 function show(i,move=true){
+ $('accepted').textContent=accepted[i];
  index=i;const t=topics[i],a=answers[i];
  buttons.forEach((b,j)=>b.setAttribute('aria-current',String(i===j)));
  $('step').textContent=`Engineering ${numbers(i)} / 07 · ${t.name}`;
@@ -116,7 +126,7 @@ function show(i,move=true){
  $('options').replaceChildren();
  [...t.choices,extra,defer].forEach(([title,benefit,cost],n)=>{
   const label=add($('options'),'label','','option');const radio=add(label,'input','');radio.type='radio';radio.name='direction';radio.value=title;radio.checked=title===a.choice;
-  radio.onchange=()=>{a.choice=title;update()};const text=add(label,'span','');add(text,'strong',title);if(!n)add(text,'span','Recommended','tag');add(text,'small',benefit);if(cost)add(add(text,'small',''),'em','Trade-off: '+cost);
+  radio.onchange=()=>{a.choice=title;update()};const text=add(label,'span','');add(text,'strong',title);if(!n)add(text,'span','Original pick','tag');add(text,'small',benefit);if(cost)add(add(text,'small',''),'em','Trade-off: '+cost);
  });
  $('comment').value=a.note;$('comment').placeholder=t.prompt;$('prev').disabled=!i;$('next').textContent=i===topics.length-1?'Review feedback':'Next →';
  update(false);

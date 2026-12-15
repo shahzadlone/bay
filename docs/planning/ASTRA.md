@@ -1,5 +1,7 @@
 # Astra implementation plan
 
+> **Historical microVM record.** See the [current implementation plan](../../PLAN.md#modular-delivery-contract) for scope and [operator guide](../getting-started.md) for supported commands.
+
 Build both Linux programs and their guest component here, not a dashboard over the user's real workspaces. Do not retrofit the experimental directories into permanent state. Controls on the host must remain unavailable to guest processes; a different HOME does not confer a different UID.
 
 1. Establish a small, local, versioned JSON manifest with stable user-selected project ID, separate random backend name, private registry identity, generations and explicit lifecycle phase. Serialize each transition, journal ambiguous transitions, recover only by inspecting the exact named guest. A folder is a host shortcut, not a bind mount. Do not shell-evaluate argv or silently recast missing state as enrollment.

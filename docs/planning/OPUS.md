@@ -1,5 +1,7 @@
 # Bay on microsandbox v0.8.4 + Session Map (Go): Delivery Plan
 
+> **Historical microVM record.** See the [current implementation plan](../../PLAN.md#modular-delivery-contract) for scope and [operator guide](../getting-started.md) for supported commands.
+
 ## Delivery sequence
 
 **M0. Spike and pin (1 week)**

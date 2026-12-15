@@ -2,7 +2,7 @@
 
 [Process-level OMP comparison](design/process-pilot.md) is a separate Linux lab: no Bay provider, registry or VM. For everyday performance compare like-for-like native work; historical fleet sizes below are optional stress workloads, not a product requirement.
 
-Run these commands **from the Bay Git root** (the `bay/` directory in the research workspace). Use `bin/bay`, `.build/guest-image.tar`, Python 3.11+, Git, unprivileged KVM and sufficient free space. The small scenarios run separately so a broker failure cannot mask a working editor:
+Run these commands **from this repository’s root**. Use `bin/bay`, `.build/guest-image.tar`, Python 3.11+, Git, unprivileged KVM and sufficient free space. The small scenarios run separately so a broker failure cannot mask a working editor:
 
 ```sh
 python3 -B tests/e2e/run.py profiles
@@ -41,7 +41,7 @@ If the checkout is on a removable drive with writable ancestors, keep the **writ
 
 ### Daily workflow: open one guest two ways
 
-With the same reviewed model, Herdr and MSB fixtures, the pinned public Defra bundle (see **Fixture root** below) and a separately built [Session Map](https://github.com/shahzadlone/session-map), run:
+With the same reviewed model, Herdr and MSB fixtures, the pinned public Defra bundle (see **Fixture root** below) and a separately built [Session Map](https://github.com/shahzadlone/session-map), run the following. Replace the example sibling path with your actual executable:
 
 ```sh
 python3 -B tests/e2e/run.py daypilot --session-map ../session-map/bin/session-map
