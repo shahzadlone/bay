@@ -1,0 +1,65 @@
+use std::fs;
+
+use crate::review::{Direction, Plan, Request};
+use crate::store::Store;
+use crate::tree::open_root;
+use crate::{Error, Pair, Result, ensure_ready, seed, transaction};
+
+#[test]
+fn interruption_rolls_back_only_known_postimages_and_blocks_on_a_third_value() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?;
+    let ws = root.join("ws");
+    let host = root.join("host");
+    let project = ws.join("project");
+    for path in [&host, &project] {
+        fs::create_dir_all(path)?;
+        fs::write(path.join("first"), b"before")?;
+        fs::write(path.join("second"), b"before")?;
+    }
+    seed(&ws, &host)?;
+    fs::write(project.join("first"), b"after")?;
+    fs::write(project.join("second"), b"after")?;
+    let pair = Pair::open(&ws, &host)?;
+    let (store, mut state) = Store::load(&ws)?;
+    let request = Request {
+        direction: Direction::Apply,
+        paths: Vec::new(),
+        choice: None,
+        save_as: None,
+        undo: None,
+    };
+    let apply = Plan::build(&pair, &state, &store, request.clone(), 1)?;
+    let id = store.remember(&apply)?;
+    let stage = tempfile::tempdir_in(&host)?;
+    let dir = open_root(stage.path())?;
+    transaction::prepare(&store, &apply, &pair, &dir)?;
+    state.pending = Some(id.clone());
+    store.save(&state)?;
+    transaction::install(&dir, "0", &pair.host, &apply.entries[0])?;
+    assert!(matches!(ensure_ready(&ws), Err(Error::Pending(_))));
+    assert_eq!(fs::read(host.join("first"))?, b"after");
+    assert_eq!(fs::read(host.join("second"))?, b"before");
+    let recovery = Request {
+        undo: Some(id),
+        ..request
+    };
+    fs::write(host.join("first"), b"external edit")?;
+    let (store, mut state) = Store::load(&ws)?;
+    assert!(matches!(
+        Plan::build(&pair, &state, &store, recovery.clone(), 2),
+        Err(Error::LaterEdit(_))
+    ));
+    assert_eq!(fs::read(host.join("first"))?, b"external edit");
+    fs::write(host.join("first"), b"after")?;
+    fs::File::open(host.join("first"))?
+        .set_modified(project.join("first").metadata()?.modified()?)?;
+    let rollback = Plan::build(&pair, &state, &store, recovery, 3)?;
+    let receipt = store.remember(&rollback)?;
+    transaction::execute(&pair, &mut state, &store, &receipt, &rollback)?;
+    ensure_ready(&ws)?;
+    assert_eq!(fs::read(host.join("first"))?, b"before");
+    assert_eq!(fs::read(host.join("second"))?, b"before");
+    assert_eq!(fs::read(project.join("first"))?, b"after");
+    Ok(())
+}

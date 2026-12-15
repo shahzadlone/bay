@@ -1,0 +1,308 @@
+use std::collections::BTreeSet;
+use std::fs::File;
+use std::path::PathBuf;
+
+use clap::ValueEnum;
+use serde::{Deserialize, Serialize};
+
+use crate::store::{State, Store};
+use crate::tree::{self, Identity, Image, equivalent, identity, image, parent, split, validate};
+use crate::{Error, Pair, Result};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Direction {
+    Apply,
+    Absorb,
+}
+
+impl Direction {
+    pub fn command(self) -> &'static str {
+        match self {
+            Self::Apply => "apply",
+            Self::Absorb => "absorb",
+        }
+    }
+
+    pub fn roots(self, pair: &Pair) -> (&File, &File) {
+        match self {
+            Self::Apply => (&pair.draft, &pair.host),
+            Self::Absorb => (&pair.host, &pair.draft),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Choice {
+    Source,
+    Destination,
+    Both,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Request {
+    pub direction: Direction,
+    pub paths: Vec<String>,
+    pub choice: Option<Choice>,
+    pub save_as: Option<String>,
+    pub undo: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Action {
+    Add,
+    Replace,
+    Delete,
+    Agreed,
+    DestinationOnly,
+    Conflict,
+    KeepDestination,
+    KeepBoth,
+    RequiresExactPath,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Entry {
+    pub path: String,
+    pub base: Option<Image>,
+    pub source: Option<Image>,
+    pub before: Option<Image>,
+    pub action: Action,
+    pub parent: Identity,
+    pub automation_or_executable: bool,
+}
+
+impl Entry {
+    pub fn writes(&self) -> bool {
+        matches!(
+            self.action,
+            Action::Add | Action::Replace | Action::Delete | Action::KeepBoth
+        )
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Plan {
+    pub request: Request,
+    pub workspace: Identity,
+    pub draft: PathBuf,
+    pub host: PathBuf,
+    pub draft_identity: Identity,
+    pub host_identity: Identity,
+    pub generation: u64,
+    pub policy: Option<Image>,
+    pub issued: u64,
+    pub recovery: bool,
+    pub entries: Vec<Entry>,
+    pub excluded: BTreeSet<String>,
+}
+
+fn sensitive(path: &str, source: &Option<Image>, dest: &Option<Image>) -> bool {
+    source.iter().chain(dest).any(|f| f.mode & 0o111 != 0)
+        || path.starts_with('.')
+        || path.contains("/.")
+        || matches!(
+            split(path).1,
+            "build.rs"
+                | "Makefile"
+                | "CMakeLists.txt"
+                | "package.json"
+                | "Cargo.toml"
+                | "Dockerfile"
+        )
+        || path.ends_with(".sh")
+}
+
+fn operation(source: &Option<Image>, before: &Option<Image>) -> Action {
+    if source.is_none() {
+        Action::Delete
+    } else if before.is_none() {
+        Action::Add
+    } else {
+        Action::Replace
+    }
+}
+
+impl Plan {
+    pub fn build(
+        pair: &Pair,
+        state: &State,
+        store: &Store,
+        request: Request,
+        issued: u64,
+    ) -> Result<Self> {
+        let recovery = state.pending.is_some();
+        if let Some(pending) = &state.pending {
+            if request.undo.as_ref() != Some(pending) {
+                return Err(Error::Pending(pending.clone()));
+            }
+        }
+        let mut plan = Self {
+            request,
+            workspace: state.workspace,
+            draft: pair.project.clone(),
+            host: state.host.clone(),
+            host_identity: state.host_identity,
+            draft_identity: identity(&pair.draft)?,
+            policy: image(
+                &tree::open_root(pair.project.parent().unwrap())?,
+                "bay.lock",
+            )?,
+            generation: state.generation,
+            issued,
+            recovery,
+            entries: Vec::new(),
+            excluded: BTreeSet::new(),
+        };
+        let (source, dest) = plan.request.direction.roots(pair);
+        if let Some(id) = &plan.request.undo {
+            if !recovery && !matches!(state.receipts.get(id), Some(None)) {
+                return Err(Error::Unsafe("unknown or already reversed receipt"));
+            }
+            plan.reverse(state, dest, store.plan(id)?)?;
+        } else {
+            plan.compare(state, source, dest)?;
+        }
+        Ok(plan)
+    }
+
+    fn compare(&mut self, state: &State, source: &File, dest: &File) -> Result<()> {
+        let mut names = BTreeSet::new();
+        let paths = &self.request.paths;
+        if paths.is_empty() {
+            for root in [source, dest] {
+                tree::list(root, "", false, &mut names, &mut self.excluded)?;
+            }
+            names.extend(state.base.keys().cloned());
+        }
+        for path in paths {
+            if let Some(subtree) = path.strip_suffix('/') {
+                validate(subtree)?;
+                for root in [source, dest] {
+                    tree::list(root, subtree, false, &mut names, &mut self.excluded)?;
+                }
+                names.extend(state.base.keys().filter(|p| p.starts_with(path)).cloned());
+            } else {
+                validate(path)?;
+                names.insert(path.clone());
+            }
+        }
+        for path in names {
+            let src = parent(source, &path)?;
+            let dst = parent(dest, &path)?;
+            let leaf = split(&path).1;
+            let incoming = image(&src, leaf).map_err(|e| Error::Path(path.clone(), Box::new(e)))?;
+            let before = image(&dst, leaf).map_err(|e| Error::Path(path.clone(), Box::new(e)))?;
+            let base = state.base.get(&path);
+            let risky = sensitive(&path, &incoming, &before);
+            let mut action = if equivalent(incoming.as_ref(), before.as_ref()) {
+                if equivalent(base, incoming.as_ref()) {
+                    continue;
+                }
+                Action::Agreed
+            } else if equivalent(incoming.as_ref(), base) {
+                Action::DestinationOnly
+            } else if equivalent(before.as_ref(), base) {
+                if !paths.contains(&path) && (risky || before.is_none() || incoming.is_none()) {
+                    Action::RequiresExactPath
+                } else {
+                    operation(&incoming, &before)
+                }
+            } else {
+                Action::Conflict
+            };
+            if matches!(action, Action::Conflict | Action::DestinationOnly) {
+                match self.request.choice {
+                    Some(Choice::Source) => action = operation(&incoming, &before),
+                    Some(Choice::Destination) => action = Action::KeepDestination,
+                    Some(Choice::Both) => {
+                        let sibling = self
+                            .request
+                            .save_as
+                            .as_deref()
+                            .ok_or(Error::Unsafe("keep both requires --save-as PATH"))?;
+                        validate(sibling)?;
+                        if incoming.is_none()
+                            || before.is_none()
+                            || split(sibling).0 != split(&path).0
+                            || state.base.contains_key(sibling)
+                            || image(&dst, split(sibling).1)?.is_some()
+                            || image(&src, split(sibling).1)?.is_some()
+                        {
+                            return Err(Error::Unsafe(
+                                "keep both requires two regular files and an unused sibling name",
+                            ));
+                        }
+                        self.entries.push(Entry {
+                            path: sibling.to_owned(),
+                            base: None,
+                            before: None,
+                            source: incoming.clone(),
+                            action: Action::KeepBoth,
+                            parent: identity(&dst)?,
+                            automation_or_executable: sensitive(sibling, &incoming, &None),
+                        });
+                        action = Action::KeepDestination;
+                    }
+                    None => {}
+                }
+            } else if self.request.choice.is_some() {
+                return Err(Error::Unsafe("selected path is not a conflict"));
+            }
+            self.entries.push(Entry {
+                path,
+                base: base.cloned(),
+                source: incoming,
+                before,
+                action,
+                parent: identity(&dst)?,
+                automation_or_executable: risky,
+            });
+        }
+        Ok(())
+    }
+
+    fn reverse(&mut self, state: &State, dest: &File, old: Plan) -> Result<()> {
+        if old.request.direction != self.request.direction
+            || old.host_identity != self.host_identity
+            || old.workspace != self.workspace
+            || old.draft_identity != self.draft_identity
+                && self.request.direction == Direction::Absorb
+        {
+            return Err(Error::Unsafe("receipt direction or destination mismatch"));
+        }
+        for entry in old.entries.into_iter().filter(Entry::writes) {
+            let dir = parent(dest, &entry.path)?;
+            if identity(&dir)? != entry.parent {
+                return Err(Error::Stale);
+            }
+            let actual = image(&dir, split(&entry.path).1)?;
+            if self.recovery && actual == entry.before {
+                continue;
+            }
+            if actual != entry.source {
+                return Err(Error::LaterEdit(entry.path));
+            }
+            self.entries.push(Entry {
+                base: state.base.get(&entry.path).cloned(),
+                action: operation(&entry.before, &actual),
+                path: entry.path,
+                source: entry.before,
+                before: actual,
+                parent: entry.parent,
+                automation_or_executable: entry.automation_or_executable,
+            });
+        }
+        Ok(())
+    }
+
+    pub fn executable(&self) -> bool {
+        (self.recovery || self.entries.iter().any(Entry::writes))
+            && !self
+                .entries
+                .iter()
+                .any(|entry| matches!(entry.action, Action::Conflict | Action::RequiresExactPath))
+    }
+}

@@ -1,0 +1,137 @@
+//! Reviewed, offline, one-way Draft file transfers on Linux. The controller
+//! owns the workspace lock and authorizes the operator, roots and direction.
+
+mod cli;
+mod review;
+mod store;
+mod transaction;
+mod tree;
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::path::{Path, PathBuf};
+
+use rustix::fs::{FlockOperation, flock};
+use store::{State, Store};
+use tree::{identity, inventory, open_dir, open_root};
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Linux(#[from] rustix::io::Errno),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Arguments(#[from] clap::Error),
+    #[error("invalid or protected project path: {0:?}")]
+    InvalidPath(String),
+    #[error("{0:?}: {1}")]
+    Path(String, #[source] Box<Error>),
+    #[error("{0}")]
+    Unsafe(&'static str),
+    #[error("stale transfer inputs; review a new plan")]
+    Stale,
+    #[error("destination changed since transfer: {0:?}; refusing to undo")]
+    LaterEdit(String),
+    #[error("recovery required: review bay undo {0} --dry-run before continuing")]
+    Pending(String),
+    #[error("transfer interrupted: {source}; recovery required: review bay undo {id} --dry-run")]
+    Interrupted {
+        id: String,
+        #[source]
+        source: Box<Error>,
+    },
+}
+
+struct Pair {
+    project: PathBuf,
+    draft: File,
+    host: File,
+}
+
+impl Pair {
+    fn open(ws: &Path, host: &Path) -> Result<Self> {
+        let workspace = open_root(ws)?;
+        let draft = open_dir(&workspace, "project")?;
+        let root = open_root(host)?;
+        if ws.starts_with(host)
+            || host.starts_with(ws)
+            || identity(&root)? == identity(&draft)?
+            || identity(&root)? == identity(&workspace)?
+        {
+            return Err(Error::Unsafe("overlapping host and workspace roots"));
+        }
+        flock(&root, FlockOperation::NonBlockingLockExclusive)?;
+        Ok(Self {
+            project: ws.join("project"),
+            draft,
+            host: root,
+        })
+    }
+
+    fn revalidate(&self, state: &State) -> Result<()> {
+        if identity(&open_root(self.project.parent().unwrap())?)? != state.workspace
+            || identity(&self.host)? != state.host_identity
+            || identity(&open_root(&state.host)?)? != state.host_identity
+            || identity(&open_root(&self.project)?)? != identity(&self.draft)?
+        {
+            return Err(Error::Unsafe(
+                "replaced or moved project root; re-approval required",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Establish a common base only after verifying the independently copied seed.
+pub fn seed(ws: &Path, host: &Path) -> Result<()> {
+    let pair = Pair::open(ws, host)?;
+    let base = inventory(&pair.draft)?;
+    if tree::differences(&inventory(&pair.host)?, &base) != 0 {
+        return Err(Error::Unsafe(
+            "host and copied Draft differ; cannot establish a common base",
+        ));
+    }
+    let workspace = open_root(ws)?;
+    let state = State {
+        version: 1,
+        workspace: identity(&workspace)?,
+        host: host.to_owned(),
+        host_identity: identity(&pair.host)?,
+        generation: 0,
+        base,
+        pending: None,
+        receipts: BTreeMap::new(),
+    };
+    pair.revalidate(&state)?;
+    Store::create(&workspace, &state)
+}
+
+/// Block new workspace writers until an interrupted operation is reconciled.
+pub fn ensure_ready(ws: &Path) -> Result<()> {
+    let (_, state) = Store::load(ws)?;
+    if let Some(id) = state.pending {
+        return Err(Error::Pending(id));
+    }
+    Ok(())
+}
+
+/// Count regular project files diverging from the agreed base without touching
+/// the host. Git administrative and private excluded paths are not project files.
+pub fn changed(ws: &Path) -> Result<u64> {
+    let (_, state) = Store::load(ws)?;
+    if let Some(id) = state.pending {
+        return Err(Error::Pending(id));
+    }
+    let files = inventory(&open_dir(&open_root(ws)?, "project")?)?;
+    Ok(tree::differences(&files, &state.base))
+}
+
+/// Returns a receipt only for a newly committed, nonempty outbound Apply.
+pub fn run(ws: &Path, host: &Path, args: &[String]) -> Result<Option<String>> {
+    cli::run(ws, host, args)
+}
