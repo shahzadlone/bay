@@ -1,6 +1,6 @@
 # Bay Console · `bay -i`
 
-**Proposed UX and implementation contract, not an installed command.** Run `bay --interactive` or `bay -i` from any directory to see all Bays in the selected local library. One terminal, no project directory, Session Map installation, multiplexer on the host or subscription required. Close the console without closing your work. See [today's commands](../getting-started.md), [workspace identity](workspace-contract.md) and [Original, Copy and Apply](checkpoints.md).
+**Proposed UX and implementation contract, not an installed command.** Run `bay --interactive` or `bay -i` from any directory to see all Bays in the selected local library. One terminal, no project directory, Session Map installation, multiplexer on the host or subscription required. Close the console without closing your work. See [today's commands](../getting-started.md), [workspace identity](workspace-contract.md) and [Live Mode — Original Workspace, Draft Mode — Copy Workspace and Apply](checkpoints.md).
 
 ## What belongs where
 
@@ -20,8 +20,9 @@ Keep Session Map in its own repository. A Bay-only user should never have to imp
  ──────────────────────────────────────────────────────────────────────────
    Workspaces                 │ Atlas · 7fe52cde                Running
  > Atlas       OMP   Detached │ Overview  Sessions  Changes  History  More
-   Docs        Pi    In use   │ Copy · process sandbox · balanced
+   Docs        Pi    In use   │ Draft Mode — Copy Workspace
    Parser      Shell Stopped  │ Edits stay here until Apply
+                              │ Process sandbox · balanced
    Tools       OMP   Repair   │ Destination   /projects/atlas
                               │ Terminal      OMP · detached · 0 viewers
                               │ Last point    cp-018 · verified · 6m ago
@@ -32,7 +33,7 @@ Keep Session Map in its own repository. A Bay-only user should never have to imp
 
 1. Run `bay -i` in a fresh Herdr pane. The list is populated from registrations, not directory scans. `/atl` filters by name. Enter accepts the search, the next Enter attaches to Atlas. If already selected, a single Enter suffices. Keep an explicit action verb in the footer.
 2. See the same OMP conversation and pending work. Detach using the visible provider hint (today, guest tmux `Ctrl-b`, then `d`). Return to the same row, tab, filter and scroll position. An ordinary non-console open returns to the shell instead. The agent can continue after detach.
-3. Pick Docs. Someone has the keyboard. Enter shows **Watch / Request control / Cancel**; it does not inject keys or claim the session. Watch only after an explicit choice. See [two terminals](#two-terminals-one-keyboard) below.
+3. Pick Docs. Someone has the keyboard. Enter shows **Watch / Request control / Open separate shell / Cancel** with [inline explanations](#joining-an-occupied-terminal); it does not inject keys or claim the session. Watch only after an explicit choice. See [two terminals](#two-terminals-one-keyboard) below.
 4. Pick Parser. **Start** prepares the runtime without starting the configured agent. **Open** handles both startup and entry. Stopping it later releases runtime resources but keeps its files and history. `q` exits the library, not the running workspaces.
 5. Pick Tools. **Repair** explains the missing or inconsistent state and offers inspection, verification, or recovery from a known copy. No startup, reset, re-clone or fallback to an unconfined shell.
 
@@ -66,7 +67,7 @@ Keep these identities separate: **Bay** (durable files and UUID), **run** (one r
 | Starting / stopping / moving / restoring | View operation | Show progress and safe cancellation points; never submit a duplicate. |
 | Running, no terminal | Open entry | Show configured argv and cwd, or manual shell. A completed or uncertain one-shot gets **Inspect result**, never implicit replay. |
 | Running, one detached terminal | Attach | Resume this terminal, not a new process. If it exited during selection, refresh; no replacement. |
-| Running, controlled | Choose how to join | Watch, request control, or cancel. Unsupported options show why. |
+| Running, controlled | Choose how to join | Watch, request control, open a separate shell, or cancel. Unsupported options show why. |
 | Several terminals | Choose terminal | Show exact IDs, type, controller and viewers; no guessing the most recent. |
 | Needs unlock / permission review | Review locally | No remote prompt, agent approval or credential echo. Cancel leaves state unchanged. |
 | Missing history, unknown owner, broken disk, stale or contradictory evidence | Inspect and repair | No automatic start, Apply or adoption; do not equate unknown with stopped. |
@@ -74,13 +75,34 @@ Keep these identities separate: **Bay** (durable files and UUID), **run** (one r
 
 **Start** checks owner, admission, grants and any required pre-write points before a runtime can modify files; no terminal or conversation is created. **Open** runs those same checks if cold, then the configured entry. Native OMP/Pi require exact recorded history when expected. **Attach** targets a specific live terminal only. **Detach** drops this client, not the child. **Stop** shows all affected sessions, viewers, running jobs if known, unverified state and possible unsaved buffers. Default Cancel. Require owner authorization, separately acknowledge other clients and notify them before quiescing. Fence new input, capture durable state, stop gracefully and verify termination. A timeout is not success; show partial progress, recovery and retry. Never convert a failed stop into a kill. No forced stop in the first console release.
 
+## Joining an occupied terminal
+
+Show the Bay name, terminal ID, agent, controller and viewer count from verified metadata. Keep **What would you like to do?** and all four options visible. Place the complete description of the highlighted option beside the list, or immediately below on narrow screens. This is persistent inline help, not a tooltip that times out. Never show the other terminal's output as a preview.
+
+| Option | Full explanation shown on hover or keyboard focus |
+|---|---|
+| **Watch** | See this terminal’s output as it happens. You cannot type, paste or resize the other person’s terminal. They keep control. Leave the view to return here without interrupting their work. Watching never grants control. |
+| **Request control** | Ask the current controller to hand you the keyboard for this same session. They keep control until they approve and Bay saves an opening checkpoint. If they decline or the request expires after 30 seconds, nothing changes. On success their terminal leaves the session; the agent keeps running. |
+| **Open separate shell** | Start a new command prompt inside this same Bay, without joining the agent’s terminal or starting another agent. You share the workspace, processes and permissions. Your commands can change files the agent is using. For independent edits, fork the Bay instead. |
+| **Cancel** | Return to the previous screen or calling terminal. No request is sent, no new shell opens and the current session keeps running. |
+
+Append the actual consequence to **Open separate shell**: “Live Mode — Original Workspace: edits immediately change `<absolute folder>`” or “Draft Mode — Copy Workspace: edits affect this shared copy, not the host destination until Apply.” Make the same consequence visible during control handoff. For a remote or unsupported terminal never substitute a local shell.
+
+**Interaction rules**
+
+- Start with **Cancel** focused and its explanation visible. Up/Down, j/k and Tab/Shift-Tab change focus and explanation immediately. Pointer motion over a row previews that row’s description immediately without moving keyboard focus. Show a distinct preview marker. Leaving the list restores focused help. Any keyboard navigation clears hover preview. If preview and focus differ, Enter first restores focused help without activating anything.
+- Click or tap a row to focus and explain it, not execute it. Enter on the focused choice or an explicit action button activates it. Ignore the opening key repeat. Esc cancels. No action, network request, terminal attachment or checkpoint on hover, focus or scrolling. Inside an attached application do not intercept its mouse or typing for console help.
+- Keep disabled choices discoverable by keyboard and pointer. Show the **same full explanation** plus a specific reason and next step, for example “Watch unavailable: this provider cannot prevent input. Ask the controller to detach.” Block activation. Missing handoff support must not silently evict the controller. Revalidate occupancy, permissions and terminal identity on submit; if changed, cancel the stale action, explain and refresh rather than joining a different terminal.
+- Without mouse tracking, use exactly the same inline text on keyboard focus. Wrap long paths, keep the option name visible and allow help scrolling with Page Up/Down. Never truncate consequences or require color or a pointer. If the screen cannot fit a review, permit help and Cancel only until resized. Restore the caller’s terminal settings on exit.
+- Acceptance: exercise all four options by hover, keyboard and tap, including disabled states. Test pointer parked over a different row, resize, mouse disabled, held Enter, Escape, lost controller and expired authorization. Confirm the correct complete text appears before action and that merely exploring the menu creates zero clients, shells, checkpoints or requests.
+
 ## Two terminals, one keyboard
 
 **Decision:** at most one input controller per terminal. Other approved clients may watch. This is not a second workspace writer lease, a guarantee of filesystem serialization, or permission for the watching user to run commands. An independent shell would share files, processes and grants with the agent. Offer it only as an explicit **New shell** if the backend and policy allow, explain that risk, give it its own PTY, and never resume the same conversation in it. For independent edits use a separate Bay fork. Concurrent agent processes writing one native history are not supported.
 
 | Situation | What the user sees | What Bay must enforce |
 |---|---|---|
-| A controls, B opens | “In use · 1 controller. Watch, request control or cancel?” | No auto-attach, silent eviction, second agent or resize. No transcript preview in the list. |
+| A controls, B opens | “In use · 1 controller. What would you like to do?” | No auto-attach, silent eviction, second agent or resize. No transcript preview in the list. |
 | B watches | Persistent **Watching · input disabled** and local Leave action | Only authorized output. No input, paste, mouse, terminal replies, clipboard, focus or resize forwarded. Leave affects B alone. No automatic upgrade. |
 | B asks for control | A gets a trusted out-of-band request with client identity; allow once or decline. Expires after 30 seconds. | Keep A in control until approval and a new opening checkpoint succeed. If the backend has no trusted prompt, have A detach deliberately and B explicitly retry. |
 | A approves | Both see who now controls. A returns to the console, not silent monitoring. | Pause forwarding, drain/discard pending input at the boundary, invalidate A, grant B a new generation, then accept B's size/input. Neither side replays buffered keystrokes. |
@@ -107,13 +129,13 @@ This tests tmux behavior, **not** an installed guest image, a Bay-to-VM transpor
 
 - **Overview:** name, short and full ID, owner/location, mode, real writable root, actual barrier and engine, network, selected profile revisions and drift, last verified point and backup, observations with timestamps. Distinguish pending configuration from enforced policy. Show resource figures only with source, age and scope; unknown is not zero. Don't add shared memory twice or label a disk ceiling as consumed storage.
 - **Sessions:** one row per observed terminal, main entry first. Distinguish detached, controlled, watchers and completed command results. Native conversation references are separate, only inspect metadata on request. No auto-scroll through private content, background terminal capture or implicit login. Filter by running across the library; expose all observed sessions without starting stopped Bays. For providers without a census display **Unknown**, not an empty roster.
-- **Changes:** compare on demand; show comparison time, both endpoints and excluded paths. Original → host already changed; inspect or restore. Copy → review [Apply](checkpoints.md#apply-copy--host-folder), optionally from a checkpoint. No destination → configure one separately. Git Push and peer proposals are separate permissions; never chain them to Apply. No hidden `git fetch`, editor execution or watcher-triggered apply.
+- **Changes:** compare on demand; show comparison time, both endpoints and excluded paths. Live Mode — Original Workspace → edits affect the host immediately; inspect or restore. Draft Mode — Copy Workspace → review [Apply](checkpoints.md#apply-copy--host-folder), optionally from a checkpoint. No destination → configure one separately. Git Push and peer proposals are separate permissions; never chain them to Apply. No hidden `git fetch`, editor execution or watcher-triggered apply.
 - **History:** Beginning, this open, named, safety and all points by event sequence; verify coverage, inspect diff, extract, restore selected scope, undo via safety point. Keep existing Git bundle evidence under its own label, never under complete snapshots. Display backup and restore drill status independently. No destructive delete shortcut.
 - **More:** settings and profile provenance, barrier/mode migration, [inputs](protected-inputs.md), [channels](peer-channels.md), transfers, jobs, diagnostics and receipts. Expose only supported operations; visibly explain missing capabilities. Agent content is data, never a host prompt, control sequence, editor or command. Avoid storing sensitive paths, native prompt text, bearer material or captured screens in logs.
 
 ### Guided actions
 
-1. **New:** name → Original or Copy with consequence and actual source → entry and recipe → compatible barriers with reasons → access summary → enrollment review. Require explicit approval of writable paths, disclosure, resource costs and denied requirements. Verify Beginning before first write. Offer **Create stopped** and **Create and open** separately; no open after a failed step. Resume interrupted creation by operation ID. Missing folder in Original never becomes a new Copy automatically.
+1. **New:** name → Live Mode — Original Workspace or Draft Mode — Copy Workspace with consequence and actual source → entry and recipe → compatible barriers with reasons → access summary → enrollment review. Require explicit approval of writable paths, disclosure, resource costs and denied requirements. Verify Beginning before first write. Offer **Create stopped** and **Create and open** separately; no open after a failed step. Resume interrupted creation by operation ID. A missing Live Mode folder never becomes a Draft automatically.
 2. **Rename:** validate label, show old → new and stable ID, reject duplicates, commit under the metadata lock; preserve selection, attachments and history. Do not change a route alias or filesystem path. A stale action reopens review, never targets a newly matching name.
 3. **Edit settings:** show effective values and their sources, compare proposed vs running policy, highlight new permissions, validate on the trusted host, and require explicit approval. Show **Next start** for deferred changes; effective revocations must be immediate or the affected work stopped. Never load a host config from the project.
 4. **Move, switch mode or change barrier:** separate reviewed plans. Show protections lost, unsupported tools, estimated storage, path differences, safety backup and rollback. Reconcile conflicts first, stop once, stage and verify, fence the old writer, commit, leave stopped. No automatic downgrade or simultaneous writer. See [migration](workspace-contract.md#proposed-conversion-workflow).
@@ -132,7 +154,7 @@ For multi-client support, a trusted per-run terminal owner must mediate the stre
 | 1 · Library and plans | Disposable empty, large, stale, broken and mixed registries; no VM or account wakeups. PTY at 120×35, 80×24 and 50×10, resize, monochrome, wide names, redirected I/O, exact selection across refresh and duplicate labels. Verify both aliases and direct open unchanged. |
 | 2 · Lifecycle and return | Same handlers as CLI. Check cold/warm, Start without entry, one-shot exit, missing history, failed boot, concurrent opens, stop refusal, disconnect and restored terminal settings. Enforce single-controller reservation before enabling attach; unknown occupancy cannot mean free. |
 | 3 · Watch and handoff | Two real host clients per supported provider. Confirm no viewer input or resize, no second process, separate detach, denied watch, timed-out request, simultaneous approval/stop, lost controller, stale packets, complete checkpoint before control, no old writer after handoff. Include direct CLI vs picker, not only two consoles. |
-| 4 · Changes and recovery | Gate on actual snapshot support. Drill Original and Copy, no target, older point, conflict, host deletion, interrupted Apply, undo after later host edit, full reserve, restore and migration. Confirm no push or permission change. |
+| 4 · Changes and recovery | Gate on actual snapshot support. Drill Live and Draft modes, no target, older point, conflict, host deletion, interrupted Apply, undo after later host edit, full reserve, restore and migration. Confirm no push or permission change. |
 | 5 · Optional routing | Independently test Session Map → Bay by ID, missing/older CLI, renamed route, focus without launch and return to the original pane. A Bay-only install must pass without Session Map. |
 
 These are release tests to run when implemented. The two-client tmux experiment above is the only new runtime evidence on this page.

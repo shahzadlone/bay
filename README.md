@@ -71,7 +71,7 @@ Detach with `Ctrl-b`, then `d`. Back at the host prompt, `bay stop buoy` stops t
 
 - [Bay Console design](docs/design/console.md) — proposed `bay -i` for managing Bays and sharing a running terminal. Not an installed command.
 
-- [Workspace roadmap](docs/design/workspace-contract.md) — proposed barrier selection, Original and Copy modes, reviewed Apply, recovery history, protected inputs and cross-workspace sharing. [Linux process comparison](docs/design/process-pilot.md) is experimental, not a shipped runtime.
+- [Workspace roadmap](docs/design/workspace-contract.md) — proposed barrier selection, Live Mode (Original Workspace) and Draft Mode (Copy Workspace), reviewed Apply to a local folder, recovery history, protected inputs and cross-workspace sharing. [Linux process comparison](docs/design/process-pilot.md) is experimental, not a shipped runtime.
 
 - [Operator guide](docs/getting-started.md) — bind a folder, select an entry program, back up a project or open one through the optional Session Map picker.
 - [Checkpoints and workers](docs/reference/workflows.md) — capture a working tree or hand selected changes to a disposable guest.
