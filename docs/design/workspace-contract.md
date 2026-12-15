@@ -61,7 +61,7 @@ bay migrate --id "$id" --apply "$reviewed_plan"
 
 Example: a process sandbox in Draft Mode needs a separate kernel for a new dependency. Show the exact target, compatible volumes, extra bytes, guest path mappings, tools to rebuild, conversation adapters, disabled permissions and whether rollback remains possible. Live Mode cannot silently become Draft Mode; offer that separate change if necessary. A move to a lighter boundary must explicitly name what protection disappears. Native → confined imports only selected files and reviewed session packs. Confined → native is a separate unconfined export/launch warning, never automatic execution.
 
-Require a verified cold migration backup, not an automatic timeline checkpoint. Stage without privileges, validate manifests and metadata, restore private home and supported session attachments, remap cwd and verify exact native IDs. Rehydrate compatible caches only; disclose exclusions, missing tools and metadata losses before consent. No live RAM, terminals, granted accounts or automatic re-execution. Fence the source, commit a single writer and update the picker by UUID. Before cutover the old workspace remains recoverable. After cutover, rollback first protects new edits and reconciles ownership. A split or uncertain handoff leaves both stopped. Same-host conversion and physical-machine move need separate drills. See [checkpoint and mode transitions](checkpoints.md#backup-fork-move-and-change-of-barrier).
+Take the default pre-migration checkpoint and require a separate verified cold migration backup. Stage without privileges, validate manifests and metadata, restore private home and supported session attachments, remap cwd and verify exact native IDs. Rehydrate compatible caches only; disclose exclusions, missing tools and metadata losses before consent. No live RAM, terminals, granted accounts or automatic re-execution. Fence the source, commit a single writer and update the picker by UUID. Before cutover the old workspace remains recoverable. After cutover, rollback first protects new edits and reconciles ownership. A split or uncertain handoff leaves both stopped. Same-host conversion and physical-machine move need separate drills. See [checkpoint and mode transitions](checkpoints.md#backup-fork-move-and-change-of-barrier).
 
 ## Configuration as a portable contract
 
@@ -131,7 +131,9 @@ allocation = "host-shared"
 pool = "development"
 
 [checkpoints]
-before_write = [] # No automatic checkpoints; omit interval_minutes too.
+before_write = ["restore", "absorb", "peer-accept", "apply", "migrate"]
+on_open = true
+on_handoff = true
 retain = "all"
 
 [lifecycle]
@@ -163,7 +165,7 @@ Use the alternative [Live and Draft configuration examples](checkpoints.md#host-
 
 ### Absorbing profile and file updates
 
-**Detect automatically, approve separately in each Bay.** Following a profile or an individual configuration file means “tell me when it changes”, not “install the latest version”. This is the proposed behavior, not a change to [today’s profile commands](../getting-started.md). [Idle shutdown](console.md#idle-shutdown) is disabled by default. [Checkpoints](checkpoints.md#what-is-saved-and-when) stay local: Beginning once, then manual saves unless explicitly configured.
+**Detect automatically, approve separately in each Bay.** Following a profile or an individual configuration file means “tell me when it changes”, not “install the latest version”. This is the proposed behavior, not a change to [today’s profile commands](../getting-started.md). [Idle shutdown](console.md#idle-shutdown) is disabled by default. [Checkpoints](checkpoints.md#what-is-saved-and-when) stay local: Beginning, manual saves and seven default event triggers. Scheduled snapshots are opt-in.
 
 1. Track only explicitly approved source bindings and destinations. Observe changes on the trusted host and reconcile content digests on open to catch missed events. Never scan home directories, expand a grant, wake a stopped Bay or follow a replacement link. Pinned versions stay pinned. A missing source is a warning, not an instruction to delete a file. `seed` files keep private edits; tracking later revisions requires an explicit opt-in.
 2. **Settings → Updates** shows `Available`, `Approved for next start`, `Active`, `Conflict` or `Unavailable` per item. At the next interactive open, show the Bay, source, destination, old and new revision, changes and permissions. Offer **Absorb in this Bay** or **Later**. Declining, going offline or opening noninteractively leaves the previous approved version active if still authorized. Never block ordinary work merely for a pending update. If a required version is missing or revoked, refuse affected use. Do not interrupt an attached terminal to ask.
