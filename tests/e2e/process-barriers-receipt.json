@@ -1,0 +1,333 @@
+{
+  "scope": "2 simultaneous sessions per engine; one shared 4 GiB test scope; synthetic OMP extension starts nested OMP; no inference",
+  "platform": "Linux 7.3.8-1-cachyos x86_64",
+  "omp": "19.6.1",
+  "omp_sha256": "ce184ced5af38482d20be7ae5dabe8080ef175e30c1befe7cd6667887bd255a3",
+  "codex": "0.174.0",
+  "codex_sha256": "3ad531ae35b6619a9a6545d8d337aefb6efe9a63c7595da813a2c1e837944c1f",
+  "node": "22.22.0",
+  "packages": {
+    "node_modules/@anthropic-ai/sandbox-runtime": "0.0.83",
+    "node_modules/@pondwader/socks5-server": "1.0.10",
+    "node_modules/commander": "12.1.0",
+    "node_modules/node-forge": "1.4.5",
+    "node_modules/zod": "3.25.76"
+  },
+  "bwrap": "0.13.1",
+  "libseccomp": "2.6.2",
+  "fields": "start/end: monotonic seconds; allowed/denied: curl exit and HTTP:CONNECT status; rss_kib: child command before, touched, unmapped",
+  "observations": [
+    {
+      "engine": "direct",
+      "index": 0,
+      "seconds": 1.088,
+      "invalid_rc": 1,
+      "rc": 0,
+      "canary": true,
+      "main": {
+        "role": "main",
+        "start": 340330.245935592,
+        "read_denied": true,
+        "write_denied": true,
+        "delete_denied": true,
+        "workspace": true,
+        "allowed": [
+          6,
+          "000:000"
+        ],
+        "denied": [
+          6,
+          "000:000"
+        ],
+        "rss_kib": [
+          13064,
+          45836,
+          13068
+        ],
+        "end": 340330.587100255
+      },
+      "worker": {
+        "role": "worker",
+        "start": 340330.379089669,
+        "read_denied": true,
+        "write_denied": true,
+        "delete_denied": true,
+        "workspace": true,
+        "allowed": [
+          6,
+          "000:000"
+        ],
+        "denied": [
+          6,
+          "000:000"
+        ],
+        "rss_kib": [
+          13108,
+          45880,
+          13112
+        ],
+        "end": 340330.405546535
+      }
+    },
+    {
+      "engine": "direct",
+      "index": 1,
+      "seconds": 1.09,
+      "invalid_rc": 1,
+      "rc": 0,
+      "canary": true,
+      "main": {
+        "role": "main",
+        "start": 340330.246277009,
+        "read_denied": true,
+        "write_denied": true,
+        "delete_denied": true,
+        "workspace": true,
+        "allowed": [
+          6,
+          "000:000"
+        ],
+        "denied": [
+          6,
+          "000:000"
+        ],
+        "rss_kib": [
+          12996,
+          45768,
+          13000
+        ],
+        "end": 340330.586175991
+      },
+      "worker": {
+        "role": "worker",
+        "start": 340330.380618178,
+        "read_denied": true,
+        "write_denied": true,
+        "delete_denied": true,
+        "workspace": true,
+        "allowed": [
+          6,
+          "000:000"
+        ],
+        "denied": [
+          6,
+          "000:000"
+        ],
+        "rss_kib": [
+          13052,
+          45824,
+          13056
+        ],
+        "end": 340330.405554345
+      }
+    },
+    {
+      "engine": "srt",
+      "index": 0,
+      "seconds": 1.694,
+      "invalid_rc": 1,
+      "rc": 0,
+      "canary": true,
+      "main": {
+        "role": "main",
+        "start": 340331.683978447,
+        "read_denied": true,
+        "write_denied": true,
+        "delete_denied": true,
+        "workspace": true,
+        "allowed": [
+          0,
+          "200:200"
+        ],
+        "denied": [
+          22,
+          "000:403"
+        ],
+        "rss_kib": [
+          13344,
+          46112,
+          13344
+        ],
+        "end": 340332.374317638
+      },
+      "worker": {
+        "role": "worker",
+        "start": 340331.97411589,
+        "read_denied": true,
+        "write_denied": true,
+        "delete_denied": true,
+        "workspace": true,
+        "allowed": [
+          0,
+          "200:200"
+        ],
+        "denied": [
+          22,
+          "000:403"
+        ],
+        "rss_kib": [
+          13324,
+          46096,
+          13328
+        ],
+        "end": 340332.178533939
+      }
+    },
+    {
+      "engine": "srt",
+      "index": 1,
+      "seconds": 1.691,
+      "invalid_rc": 1,
+      "rc": 0,
+      "canary": true,
+      "main": {
+        "role": "main",
+        "start": 340331.679589768,
+        "read_denied": true,
+        "write_denied": true,
+        "delete_denied": true,
+        "workspace": true,
+        "allowed": [
+          0,
+          "200:200"
+        ],
+        "denied": [
+          22,
+          "000:403"
+        ],
+        "rss_kib": [
+          13372,
+          46140,
+          13372
+        ],
+        "end": 340332.374285438
+      },
+      "worker": {
+        "role": "worker",
+        "start": 340331.97559496,
+        "read_denied": true,
+        "write_denied": true,
+        "delete_denied": true,
+        "workspace": true,
+        "allowed": [
+          0,
+          "200:200"
+        ],
+        "denied": [
+          22,
+          "000:403"
+        ],
+        "rss_kib": [
+          13236,
+          46008,
+          13240
+        ],
+        "end": 340332.176699361
+      }
+    },
+    {
+      "engine": "codex",
+      "index": 0,
+      "seconds": 1.476,
+      "invalid_rc": 1,
+      "rc": 0,
+      "canary": true,
+      "main": {
+        "role": "main",
+        "start": 340333.169369192,
+        "read_denied": true,
+        "write_denied": true,
+        "delete_denied": true,
+        "workspace": true,
+        "allowed": [
+          0,
+          "200:200"
+        ],
+        "denied": [
+          22,
+          "000:403"
+        ],
+        "rss_kib": [
+          13324,
+          46092,
+          13324
+        ],
+        "end": 340333.870356557
+      },
+      "worker": {
+        "role": "worker",
+        "start": 340333.470251927,
+        "read_denied": true,
+        "write_denied": true,
+        "delete_denied": true,
+        "workspace": true,
+        "allowed": [
+          0,
+          "200:200"
+        ],
+        "denied": [
+          22,
+          "000:403"
+        ],
+        "rss_kib": [
+          13368,
+          46136,
+          13368
+        ],
+        "end": 340333.678819363
+      }
+    },
+    {
+      "engine": "codex",
+      "index": 1,
+      "seconds": 1.56,
+      "invalid_rc": 1,
+      "rc": 0,
+      "canary": true,
+      "main": {
+        "role": "main",
+        "start": 340333.165525129,
+        "read_denied": true,
+        "write_denied": true,
+        "delete_denied": true,
+        "workspace": true,
+        "allowed": [
+          0,
+          "200:200"
+        ],
+        "denied": [
+          22,
+          "000:403"
+        ],
+        "rss_kib": [
+          13372,
+          46140,
+          13372
+        ],
+        "end": 340333.951133224
+      },
+      "worker": {
+        "role": "worker",
+        "start": 340333.486305045,
+        "read_denied": true,
+        "write_denied": true,
+        "delete_denied": true,
+        "workspace": true,
+        "allowed": [
+          0,
+          "200:200"
+        ],
+        "denied": [
+          22,
+          "000:403"
+        ],
+        "rss_kib": [
+          13320,
+          46088,
+          13320
+        ],
+        "end": 340333.722654657
+      }
+    }
+  ]
+}

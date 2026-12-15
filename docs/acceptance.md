@@ -1,5 +1,7 @@
 # Verify Bay with real guests
 
+[Process-level OMP comparison](design/process-pilot.md) is a separate Linux lab: no Bay provider, registry or VM. For everyday performance compare like-for-like native work; historical fleet sizes below are optional stress workloads, not a product requirement.
+
 Run these commands **from the Bay Git root** (the `bay/` directory in the research workspace). Use `bin/bay`, `.build/guest-image.tar`, Python 3.11+, Git, unprivileged KVM and sufficient free space. The small scenarios run separately so a broker failure cannot mask a working editor:
 
 ```sh
