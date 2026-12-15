@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
-<title>Bay / Architecture review</title>
+<title>Bay / Open preferences</title>
 <style>
 *{box-sizing:border-box} :root{--ink:#edf5f6;--muted:#adbdcc;--line:#2b3d4e;--panel:#101c28;--mint:#74e0bf;--gold:#ffc788;--blue:#a0bcff;--bg:#09121c;scroll-padding-top:96px}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}header{position:sticky;top:0;z-index:1;border-bottom:1px solid var(--line);background:var(--bg)}.wrap,main{width:min(1180px,94%);margin:auto}.wrap,.brand,.actions,.top{display:flex;align-items:center;gap:10px}.wrap{min-height:74px;justify-content:space-between}.brand{font-size:24px;font-weight:800;letter-spacing:-1px}.brand small{font:14px system-ui;letter-spacing:0;border-left:1px solid var(--line);padding-left:14px;margin-left:6px;color:var(--muted)}
@@ -22,10 +22,10 @@ textarea{width:100%;display:block;resize:vertical;min-height:88px;padding:11px 1
 <main>
 <aside><strong id="count"></strong><progress value="0" aria-label="Topics with feedback"></progress><nav aria-label="Review sections"></nav><button id="next">Next unanswered ↓</button><span id="save" role="status"></span><p class="small">No account or network needed. Keep credentials out of your notes. Copy a backup before leaving.</p></aside>
 <div>
-<div class="eyebrow">Design proposals · not runtime settings</div>
-<h1>How should Bay work?</h1>
-<p class="intro">Choose <strong>Agree</strong>, <strong>Change</strong> or <strong>Explain more</strong> for any idea, or just leave a comment. Click a choice again to clear it. Skipped items stay undecided.</p>
-<p class="intro" style="margin-top:10px">Use <strong>Copy feedback</strong> to collect your responses, then paste them into our chat. Nothing is sent automatically.</p>
+<div class="eyebrow">Personal preferences · optional</div>
+<h1>Three open questions</h1>
+<p class="intro">Pick an answer or write your own. Click again to clear a choice. Skip anything you don’t care about. <strong>Copy feedback</strong> collects only your answers for you to paste into chat.</p>
+<p id="previous" hidden><button id="recover">View earlier feedback</button> Saved separately. No need to review it again.</p>
 <noscript>This local review needs JavaScript to display the questions and collect your answers. Open the downloaded HTML file in a browser.</noscript>
 <div id="topics"></div>
 <div class="end" id="notes"><h2><label for="general">Anything else?</label></h2><textarea id="general" rows="4" placeholder="Missing features, examples from your workflow, what to build first…"></textarea><div class="actions"><button class="primary" id="finish">Preview &amp; copy feedback</button><a href="#topics">Back to first topic ↑</a></div></div>
@@ -33,58 +33,24 @@ textarea{width:100%;display:block;resize:vertical;min-height:88px;padding:11px 1
 <dialog id="dialog" aria-labelledby="dialog-title"><div class="top"><h2 id="dialog-title">Your message to Bay</h2><button id="close" aria-label="Close preview">×</button></div><p>Only your responses and their proposal context are included. Close to edit your answers.</p><textarea id="message" aria-label="Complete feedback" readonly></textarea><div class="actions"><button class="primary" id="again">Copy all</button><button id="download">Save as Markdown</button><button id="back">Keep editing</button></div><p id="result" role="status"></p></dialog>
 <script>
 const sections = [
- ['work','Workspace & recovery',[
-  ['live','Live Mode — Original Workspace','Edit the approved host folder directly. Changes and deletions are immediate. Bay must verify the starting checkpoint before allowing writes. Live describes where edits land, not whether the agent is running.'],
-  ['draft','Draft Mode — Copy Workspace','Work in a persistent, independent tree. Stopping or reopening the Bay keeps your changes. Start from a local copy, a pinned Git revision or an empty folder. No host checkout is required.'],
-  ['initial','First workspace choice','Recommend Draft on first use, but ask you to confirm the mode and actual destination. Reopen with the same choice. Switching modes later requires a reviewed migration.'],
-  ['apply','Apply changes to the host','Preview selected changes from your Draft or any saved point. After confirmation, save the host’s prior state, then write once to the approved folder. No automatic sync, Git push or rewind of the Draft. Live already edits the original.'],
-  ['undo','Conflicts and Undo Apply','Preserve independent host edits. If both sides changed a file, stop for review. Confirm deletions separately. Undo uses the receipt to reverse only that Apply and protects newer edits.'],
-  ['identity','Names and permanent identity','Choose a name at creation. Renaming keeps the same ID, files, approvals and timeline. A fork gets its own identity and no inherited grants.']
+ ['storage','Storage',[
+  ['archive','When disk space runs low, where should older checkpoints go?',
+   'Keeping everything local avoids a second dependency. An archive frees local space, but recovery needs the other drive. If you prefer an archive, describe the destination in your comment.',
+   ['Keep local and warn','Offer an archive','Archive to an approved drive automatically']]
  ]],
- ['policy','Protection & resources',[
-  ['barrier','Initial barrier','Propose the lightest confined option meeting your requirements. Show alternatives and ask for confirmation. Never fall back to an unrestricted process when protection is unavailable.'],
-  ['migrate','Change barriers','Keep the Bay identity, work, checkpoints and compatible conversation history. Verify a cold backup and the destination before switching. Flag lost protections, stop the old writer and provide rollback.'],
-  ['network','Network access','Recommend Balanced for new personal profiles: approved services, not blanket access to host or LAN. Also support offline, explicit restrictions and opt-in broader Internet access. Existing offline projects stay offline.'],
-  ['resources','Memory, CPU and storage','Prefer host-like allocation with no mandatory individual session limits. Offer a shared resource budget and disk reserve. Disclose fixed VM ceilings and retained checkpoint space before choosing a barrier.'],
-  ['secrets','Credentials and protected files','Grant specific operations, not access to your vault. Use a broker where possible. A sealed file may travel encrypted; actually disclosing its plaintext to a reader is a separate approval.'],
-  ['auth','Operator authentication','Offer extra authentication for starting a sensitive Bay, changing policy, releasing protected data or approving a weaker boundary. Approval stays outside the agent’s workspace.']
+ ['idle','Idle shutdown',[
+  ['timeout','If you enable idle shutdown, how long should Bay wait?',
+   'The timer would count only verified inactivity after detach. Active jobs, pending agent requests and uncertain activity pause the timer. Give a different duration in the comment if needed.',
+   ['15 minutes','1 hour','Overnight (8 hours)','Never stop automatically']]
  ]],
- ['daily','Everyday use',[
-  ['agent','Default agent and resume','Choose OMP for your personal profile, or Pi, Codex, Claude, a shell, a command or no automatic entry. Resume the exact saved conversation; never guess or silently create a replacement.'],
-  ['console','Bay Console · bay -i','Browse all registered Bays without starting them. Search, inspect, start, stop, open, manage checkpoints and return to the same row after detaching. Bare bay still opens the bound project.'],
-  ['map','Session Map stays optional','Use Bay alone for Bay workspaces. Keep Session Map separate for custom trees, standalone agents, containers and approved Herdr pane shortcuts. Opening a Bay route should go straight to the workspace.'],
-  ['idle','Detach and idle behavior','Keep working after detach by default. Offer optional idle shutdown only when inactivity can be verified. A detached build, pending task or waiting agent is not automatically idle.'],
-  ['profiles','Profile updates','Reuse reviewed tool and dotfile profiles across Bays. Pin versions or follow approved updates. Activate changes on the next cold start, preserving local edits and surfacing conflicts.']
- ]],
- ['join','Multiple terminals',[
-  ['control','One keyboard per terminal','Allow one input controller and multiple authorized viewers. Opening the same terminal twice must not launch a second agent, steal control or resize the first client.'],
-  ['help','Help before choosing','Show the full consequences beside every option on hover or keyboard focus. Tap to inspect. Keep disabled choices visible with reasons. Default to Cancel; exploring must never start an action.'],
-  ['watch','Watch','Observe live output without typing, pasting or resizing. Leaving the view affects only you. Watching never grants control automatically.'],
-  ['request','Request control','Ask the controller to hand over the same session. On approval, save an opening checkpoint and switch input without restarting the agent. Decline or a 30-second timeout changes nothing.'],
-  ['shell','Open separate shell','Start another prompt inside the same Bay. Files, processes and permissions are shared. Show whether edits affect the Original or the Copy. Suggest a fork for independent experiments.'],
-  ['cancel','Cancel','Return to the previous screen without joining the terminal, requesting control, launching a shell or interrupting the existing agent.']
- ]],
- ['history','Checkpoints & backups',[
-  ['automatic','Automatic checkpoints','Keep an immutable Beginning before the first writable launch, a point for every writable open or handoff, and safety points before consequential changes. Watching does not count as opening for edits.'],
-  ['timer','Periodic checkpoints','Make scheduled snapshots optional. Let each profile choose an interval. Skip unchanged content, report missed captures and never wake a stopped Bay just to run a timer.'],
-  ['retention','Checkpoint retention','Keep all saved points by default. Never delete Beginning through Bay. Warn before running low on disk; refuse unsafe writes instead of silently evicting history.'],
-  ['restore','Restore and recover','Inspect a point without starting the workspace. Extract files elsewhere or restore selected paths after preview and a new safety point. Restoring does not erase later history or reactivate old permissions.'],
-  ['kits','Portable backups','Distinguish a clean rebuild recipe, an encrypted configuration kit and a full recovery kit with files, sessions and history. Keep the recovery key separate and reauthorize access on a new machine.']
- ]],
- ['peers','Sharing & machines',[
-  ['channels','Bay Channels','Disable sharing until both Bays approve. Choose incoming, outgoing, both or neither. Limit the types, paths, size and lifetime of transfers. Receiving a proposal does not automatically apply it.'],
-  ['move','Multiple machines','Transfer ownership explicitly before another machine becomes the writer. A move preserves identity; a fork is independent. Uncertain handoff leaves both stopped for reconciliation.'],
-  ['defra','DefraDB.rs integration','Keep local Bay usable without a database service. Consider DefraDB.rs for optional replicated configuration history, checkpoint metadata and receipts, not live permissions or raw workspace disks.']
- ]],
- ['explore','Questions to explore',[
-  ['growth','How should history grow?','Investigate deduplication, compression, copy-on-write and optional archival. Which caches need exact recovery? When should Bay warn you, and where would you archive older history?'],
-  ['shutdown','What should count as idle?','Should some profiles always run and others stop after a timeout? Which jobs, prompts or background services must prevent shutdown?'],
-  ['library','What should follow you to a new laptop?','A personal library could carry editor preferences, agent skills, tools, network rules and credential references. Which settings should follow automatically, and which need a fresh review?']
+ ['profiles','Profile updates',[
+  ['rollout','How should routine profile updates reach existing Bays?',
+   'For example, you edit a shared Vim setting. Should one approval cover every Bay following that profile, or should each Bay ask separately? This only concerns the next cold start, not new permissions or conflicting local edits.',
+   ['Approve once per profile version','Review in each Bay','Keep versions pinned']]
  ]]
 ];
 const $ = id => document.getElementById(id);
-const key = 'bay:architecture-review:v1';
-const choices = ['Agree','Change','Explain more'];
+const key = 'bay:open-preferences:v1';
 const cards = [], groups = [];
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(key)) || {}; } catch { /* Keep the form usable without browser storage. */ }
@@ -103,7 +69,7 @@ for (const [id, title, topics] of sections) {
  const section = add($('topics'),'section');
  section.id = id;
  add(section,'h2',title);
- for (const [slug, label, proposal] of topics) {
+ for (const [slug, label, proposal, choices] of topics) {
   const box = add(section,'article');
   const info = add(box,'div');
   add(info,'div',String(cards.length+1).padStart(2,'0'),'num');
@@ -165,9 +131,10 @@ $('next').onclick = () => {
 function preview() {
  const selected = cards.filter(answered);
  const general = $('general').value;
- const lines = ['# Bay architecture feedback',`${selected.length} of ${cards.length} topics answered. Skipped topics are undecided.`];
+ const lines = ['# Bay preferences'];
  for (const c of selected) {
-  lines.push('',`## ${c.label} — ${c.vote || 'Comment only'}`,`Proposal: ${c.proposal}`);
+  lines.push('',`## ${c.label}`);
+  if (c.vote) lines.push(`My answer: ${c.vote}`);
   if (c.field.value.trim()) lines.push('My comments:',c.field.value);
  }
  if (general.trim()) lines.push('','## Additional notes',general);
@@ -178,8 +145,25 @@ function preview() {
  if (!$('dialog').open) $('dialog').showModal();
  return !empty;
 }
+// Leave the previous questionnaire untouched; its choices answered different questions.
+try {
+ const old = JSON.parse(localStorage.getItem('bay:architecture-review:v1'));
+ const notes = Object.entries(old || {}).flatMap(([topic, entry]) => {
+  const text = topic === 'general' ? entry : [entry?.vote, entry?.note].filter(Boolean).join('\n');
+  return text?.trim() ? [`## ${topic}\n${text}`] : [];
+ });
+ if (notes.length) {
+  $('previous').hidden = false;
+  $('recover').onclick = () => {
+   $('message').value = ['# Earlier Bay review', ...notes].join('\n\n');
+   $('again').disabled = $('download').disabled = false;
+   $('result').textContent = 'Earlier responses only. Your new answers are saved separately.';
+   $('dialog').showModal();
+  };
+ }
+} catch { /* The earlier draft is optional. */ }
 async function copy() {
- if (!preview()) return;
+ if (!$('dialog').open && !preview()) return;
  try {
   await navigator.clipboard.writeText($('message').value);
   $('result').textContent = 'Copied. Paste the message into our chat with Ctrl+V or ⌘V.';
