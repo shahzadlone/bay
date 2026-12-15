@@ -1,0 +1,106 @@
+use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::*;
+
+#[test]
+fn append_persists_only_valid_observations_and_preserves_existing_events() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let id = Uuid::new_v4().to_string();
+    assert!(matches!(
+        observe(root, "/not-a-uuid", "running", None),
+        Err(Error::Observation)
+    ));
+    assert!(matches!(
+        observe(root, &id, "command output", Some(1)),
+        Err(Error::Observation)
+    ));
+    assert!(!root.join("catalog").exists());
+    observe(root, &id, "running", Some(4))?;
+    let path = root.join("catalog/00000000000000000001");
+    let first = fs::read(&path)?;
+    assert_eq!(path.metadata()?.mode() & 0o777, 0o600);
+    assert_eq!(root.join("catalog").metadata()?.mode() & 0o777, 0o700);
+    assert_eq!(
+        root.join("catalog.ed25519").metadata()?.mode() & 0o777,
+        0o600
+    );
+    observe(root, &id, "detached", None)?;
+    assert_eq!(fs::read(&path)?, first);
+    let entry: Value = serde_json::from_slice(&first)?;
+    assert_eq!(entry["observation"]["dirty"], 4);
+    let snapshot = journal::read(root, false, None)?;
+    assert_eq!(snapshot.cursor, 2);
+    assert_eq!(snapshot.latest[&journal::parse_id(&id)?].dirty, None);
+    Ok(())
+}
+
+#[test]
+fn replay_refuses_gaps_and_signed_content_changes_even_outside_query_filter() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let id = Uuid::new_v4();
+    observe(root, &Uuid::new_v4().to_string(), "stopped", Some(2))?;
+    observe(root, &id.to_string(), "stopped", Some(0))?;
+    let path = root.join("catalog/00000000000000000001");
+    let mut entry: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    entry["observation"]["dirty"] = Value::from(0);
+    fs::write(&path, serde_json::to_vec(&entry)?)?;
+    assert!(matches!(
+        journal::read(root, true, Some(id)),
+        Err(Error::Integrity)
+    ));
+    fs::remove_file(path)?;
+    assert!(matches!(
+        journal::read(root, false, None),
+        Err(Error::Integrity)
+    ));
+    Ok(())
+}
+
+#[test]
+fn private_journal_never_writes_through_a_link_or_into_a_shared_directory() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let target = tempfile::tempdir()?;
+    let path = root.join("catalog");
+    symlink(target.path(), &path)?;
+    let id = Uuid::new_v4().to_string();
+    assert!(observe(root, &id, "stopped", None).is_err());
+    assert!(fs::read_dir(target.path())?.next().is_none());
+    fs::remove_file(&path)?;
+    fs::create_dir(&path)?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+    assert!(matches!(
+        observe(root, &id, "stopped", None),
+        Err(Error::Private)
+    ));
+    Ok(())
+}
+
+#[test]
+fn service_use_requires_explicit_opt_in_and_never_falls_back() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let args = |text: &str| {
+        text.split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    run(root, &args("catalog query --json"))?;
+    assert!(fs::read_dir(root)?.next().is_none());
+    observe(root, &Uuid::new_v4().to_string(), "stopped", Some(1))?;
+    assert!(matches!(
+        run(root, &args("catalog rebuild")),
+        Err(Error::Usage)
+    ));
+    assert!(run(root, &args("catalog query --defra")).is_err());
+    assert!(run(root, &args("catalog rebuild --defra")).is_err());
+    observe(root, &Uuid::new_v4().to_string(), "running", None)?;
+    assert_eq!(journal::read(root, false, None)?.cursor, 2);
+    Ok(())
+}

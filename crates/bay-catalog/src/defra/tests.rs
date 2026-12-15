@@ -1,0 +1,183 @@
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
+use std::thread::{self, JoinHandle};
+
+use serde_json::json;
+
+use super::*;
+use crate::{journal, observe};
+
+enum Step {
+    DenyRead,
+    DenyCreate,
+    Query(Value),
+    Add(Value),
+    Public,
+}
+
+// A disposable Unix HTTP endpoint: no TCP, credentials or running database.
+fn serve(root: &Path, steps: Vec<Step>, replay: bool) -> Result<JoinHandle<Result<()>>> {
+    let path = root.join("defra.sock");
+    let listener = UnixListener::bind(&path)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    let (name, token) = if replay {
+        ("defra-rebuild.jwt", "fixture.replay.only")
+    } else {
+        ("defra-query.jwt", "fixture.read.only")
+    };
+    fs::write(root.join(name), token)?;
+    fs::set_permissions(root.join(name), fs::Permissions::from_mode(0o600))?;
+    Ok(thread::spawn(move || {
+        for step in steps {
+            let (stream, _) = listener.accept()?;
+            let mut input = BufReader::new(stream);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert_ne!(input.read_line(&mut headers)?, 0);
+            }
+            assert!(headers.starts_with("POST /api/v1/graphql HTTP/1.1\r\n"));
+            let size = headers
+                .lines()
+                .find_map(|line| line.strip_prefix("Content-Length: "))
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            let mut bytes = vec![0; size];
+            input.read_exact(&mut bytes)?;
+            let body: Value = serde_json::from_slice(&bytes)?;
+            let query = body["query"].as_str().unwrap();
+            if matches!(step, Step::Query(_) | Step::Add(_)) {
+                assert!(headers.contains(&format!("Authorization: Bearer {token}\r\n")));
+            } else {
+                assert!(!headers.contains("Authorization:"));
+                assert!(!query.contains("operator:"));
+            }
+            let response = match step {
+                Step::DenyRead | Step::DenyCreate => {
+                    assert_eq!(
+                        query.starts_with("mutation"),
+                        matches!(step, Step::DenyCreate)
+                    );
+                    json!({"data":null,"errors":[{"message":"not authorized to perform operation. Permission: get-collection"}]})
+                }
+                Step::Public => json!({"data":{"BayObservation":[]}}),
+                Step::Query(response) => {
+                    assert!(query.starts_with("query") && query.contains("audience: {_eq:"));
+                    response
+                }
+                Step::Add(document) => {
+                    assert!(query.starts_with("mutation { add_BayObservation(input:"));
+                    assert!(query.contains(&serde_json::to_string(&document["record"])?));
+                    json!({"data":{"add_BayObservation":[document]}})
+                }
+            };
+            let body = serde_json::to_vec(&response)?;
+            let mut stream = input.into_inner();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            )?;
+            stream.write_all(&body)?;
+        }
+        Ok(())
+    }))
+}
+
+#[test]
+fn replay_fills_gaps_verifies_membership_and_deduplicates_after_a_retry() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    for count in 1..=2 {
+        observe(root, &Uuid::new_v4().to_string(), "stopped", Some(count))?;
+    }
+    let journal = journal::read(root, true, None)?;
+    let all = json!({"data":{"BayObservation": journal.documents}});
+    let steps = vec![
+        Step::DenyRead,
+        Step::DenyCreate,
+        Step::Query(json!({"data":{"BayObservation":[journal.documents[1]]}})),
+        Step::Add(json!(journal.documents[0])),
+        Step::Query(all.clone()),
+        Step::DenyRead,
+        Step::DenyCreate,
+        Step::Query(all),
+    ];
+    let server = serve(root, steps, true)?;
+    assert_eq!(rebuild(root, &journal)?, 1);
+    assert_eq!(rebuild(root, &journal)?, 0);
+    server.join().unwrap()
+}
+
+#[test]
+fn partial_error_foreign_record_and_stale_membership_are_not_answers() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    observe(root, &Uuid::new_v4().to_string(), "running", Some(3))?;
+    let snapshot = journal::read(root, true, None)?;
+    let mut altered = json!(snapshot.documents[0]);
+    altered["record"] = Value::from("foreign");
+    let steps = vec![
+        Step::DenyRead,
+        Step::Query(json!({"data":{"BayObservation":[]}})),
+        Step::DenyRead,
+        Step::Query(json!({"data":{"BayObservation":[altered]}})),
+        Step::DenyRead,
+        Step::Query(
+            json!({"data":{"BayObservation":snapshot.documents},"errors":[{"message":"untrusted text"}]}),
+        ),
+        Step::DenyRead,
+        Step::Query(json!({"data":{"BayObservation":snapshot.documents}})),
+    ];
+    let server = serve(root, steps, false)?;
+    assert!(matches!(verify(root, &snapshot, None), Err(Error::Stale)));
+    assert!(matches!(
+        verify(root, &snapshot, None),
+        Err(Error::Conflict)
+    ));
+    assert!(matches!(verify(root, &snapshot, None), Err(Error::Service)));
+    verify(root, &snapshot, None)?;
+    server.join().unwrap()
+}
+
+#[test]
+fn public_or_header_injecting_credentials_never_reach_the_socket() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    observe(root, &Uuid::new_v4().to_string(), "stopped", None)?;
+    let snapshot = journal::read(root, true, None)?;
+    let socket = root.join("defra.sock");
+    let listener = UnixListener::bind(&socket)?;
+    listener.set_nonblocking(true)?;
+    fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
+    let token = root.join("defra-query.jwt");
+    fs::write(&token, "fixture.read.only")?;
+    fs::set_permissions(&token, fs::Permissions::from_mode(0o644))?;
+    assert!(matches!(verify(root, &snapshot, None), Err(Error::Private)));
+    fs::set_permissions(&token, fs::Permissions::from_mode(0o600))?;
+    fs::write(token, "fixture.read.only\r\nInjected: value")?;
+    assert!(matches!(
+        verify(root, &snapshot, None),
+        Err(Error::Authorization)
+    ));
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    Ok(())
+}
+
+#[test]
+fn replay_requires_anonymous_read_and_create_denials_before_disclosure() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    observe(root, &Uuid::new_v4().to_string(), "stopped", None)?;
+    let snapshot = journal::read(root, true, None)?;
+    let server = serve(root, vec![Step::Public, Step::DenyRead, Step::Public], true)?;
+    for _ in 0..2 {
+        assert!(matches!(rebuild(root, &snapshot), Err(Error::Anonymous)));
+    }
+    server.join().unwrap()
+}

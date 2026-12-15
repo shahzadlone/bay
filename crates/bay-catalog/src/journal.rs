@@ -1,0 +1,281 @@
+use std::collections::BTreeMap;
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::{ErrorKind, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::Path;
+
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use rand_core::{OsRng, RngCore};
+use rustix::fs::{FlockOperation, flock};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tempfile::NamedTempFile;
+use uuid::{Uuid, Variant, Version};
+use zeroize::Zeroizing;
+
+use crate::defra::Document;
+use crate::{Error, Result, now_ms};
+
+const KEY: &str = "catalog.ed25519";
+const JOURNAL: &str = "catalog";
+const MAX_RECORD: u64 = 2048;
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Phase {
+    Stopped,
+    Running,
+    Detached,
+    Unknown,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Observation {
+    pub sequence: u64,
+    pub id: Uuid,
+    pub phase: Phase,
+    pub dirty: Option<u64>,
+    pub observed_at_ms: u64,
+    predecessor: Option<String>,
+}
+
+impl Observation {
+    fn digest(&self) -> Result<[u8; 32]> {
+        let mut digest = Sha256::new();
+        digest.update(b"bay:operator:workspace-observation:v1\0");
+        digest.update(serde_json::to_vec(self)?);
+        Ok(digest.finalize().into())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    observation: Observation,
+    signature: String,
+}
+
+#[derive(Default)]
+pub(crate) struct Snapshot {
+    pub cursor: u64,
+    pub audience: Option<String>,
+    pub latest: BTreeMap<Uuid, Observation>,
+    pub documents: Vec<Document>,
+}
+
+pub(crate) fn parse_id(text: &str) -> Result<Uuid> {
+    let id = Uuid::parse_str(text).map_err(|_| Error::Observation)?;
+    if valid_id(&id) && id.hyphenated().encode_lower(&mut Uuid::encode_buffer()) == text {
+        Ok(id)
+    } else {
+        Err(Error::Observation)
+    }
+}
+
+fn valid_id(id: &Uuid) -> bool {
+    id.get_version() == Some(Version::Random) && id.get_variant() == Variant::RFC4122
+}
+
+pub(crate) fn private(metadata: &fs::Metadata) -> bool {
+    metadata.uid() == rustix::process::geteuid().as_raw() && metadata.mode() & 0o077 == 0
+}
+
+pub(crate) fn private_file(path: &Path) -> Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || !private(&metadata) || metadata.nlink() != 1 {
+        return Err(Error::Private);
+    }
+    Ok(file)
+}
+
+fn directory(path: &Path, write: bool) -> Result<File> {
+    let dir = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(path)?;
+    if !private(&dir.metadata()?) {
+        return Err(Error::Private);
+    }
+    let operation = if write {
+        FlockOperation::NonBlockingLockExclusive
+    } else {
+        FlockOperation::NonBlockingLockShared
+    };
+    flock(&dir, operation).map_err(std::io::Error::from)?;
+    Ok(dir)
+}
+
+// Temporary files live outside the sequence directory. An interrupted write
+// can never leave a partial record that looks like an issued observation.
+fn publish(root: &Path, path: &Path, bytes: &[u8], parent: &File) -> Result<()> {
+    let mut file = NamedTempFile::new_in(root)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist_noclobber(path).map_err(|e| e.error)?;
+    parent.sync_all()?;
+    Ok(())
+}
+
+fn signing_key(root: &Path, initialize: bool) -> Result<SigningKey> {
+    let path = root.join(KEY);
+    let mut seed = Zeroizing::new([0; 32]);
+    match private_file(&path) {
+        Ok(mut file) => {
+            if file.metadata()?.len() != 32 {
+                return Err(Error::Integrity);
+            }
+            file.read_exact(seed.as_mut())?;
+        }
+        Err(Error::Io(e)) if initialize && e.kind() == ErrorKind::NotFound => {
+            OsRng
+                .try_fill_bytes(seed.as_mut())
+                .map_err(std::io::Error::from)?;
+            publish(root, &path, seed.as_ref(), &File::open(root)?)?;
+        }
+        Err(e) => return Err(e),
+    }
+    Ok(SigningKey::from_bytes(&seed))
+}
+
+fn count(path: &Path) -> Result<u64> {
+    let mut count = 0;
+    let mut last = 0;
+    for entry in fs::read_dir(path)? {
+        let name = entry?.file_name();
+        let name = name.to_str().ok_or(Error::Integrity)?;
+        if name.len() != 20 || !name.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(Error::Integrity);
+        }
+        let sequence = name.parse::<u64>().map_err(|_| Error::Integrity)?;
+        if sequence == 0 {
+            return Err(Error::Integrity);
+        }
+        last = last.max(sequence);
+        count += 1;
+    }
+    if last != count {
+        return Err(Error::Integrity);
+    }
+    Ok(count)
+}
+
+fn verified(dir: &Path, sequence: u64, key: &VerifyingKey) -> Result<(Record, String)> {
+    let file = private_file(&dir.join(format!("{sequence:020}")))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_RECORD + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_RECORD {
+        return Err(Error::Integrity);
+    }
+    let record: Record = serde_json::from_slice(&bytes).map_err(|_| Error::Integrity)?;
+    let observation = &record.observation;
+    if observation.sequence != sequence || !valid_id(&observation.id) {
+        return Err(Error::Integrity);
+    }
+    let mut signature = [0; 64];
+    hex::decode_to_slice(&record.signature, &mut signature).map_err(|_| Error::Integrity)?;
+    let digest = observation.digest()?;
+    key.verify_strict(&digest, &Signature::from_bytes(&signature))
+        .map_err(|_| Error::Integrity)?;
+    Ok((record, hex::encode(digest)))
+}
+
+pub(crate) fn append(root: &Path, id: &str, phase: &str, dirty: Option<u64>) -> Result<()> {
+    let id = parse_id(id)?;
+    let phase = match phase {
+        "running" => Phase::Running,
+        "stopped" => Phase::Stopped,
+        "detached" => Phase::Detached,
+        "unknown" => Phase::Unknown,
+        _ => return Err(Error::Observation),
+    };
+    let path = root.join(JOURNAL);
+    match DirBuilder::new().mode(0o700).create(&path) {
+        Ok(()) => File::open(root)?.sync_all()?,
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
+        Err(e) => return Err(e.into()),
+    }
+    let dir = directory(&path, true)?;
+    let last = count(&path)?;
+    let key = signing_key(root, last == 0)?;
+    let predecessor = if last == 0 {
+        None
+    } else {
+        Some(verified(&path, last, &key.verifying_key())?.1)
+    };
+    let observation = Observation {
+        sequence: last + 1,
+        id,
+        phase,
+        dirty,
+        observed_at_ms: now_ms()?,
+        predecessor,
+    };
+    let record = Record {
+        signature: hex::encode(key.sign(&observation.digest()?).to_bytes()),
+        observation,
+    };
+    let destination = path.join(format!("{:020}", record.observation.sequence));
+    publish(root, &destination, &serde_json::to_vec(&record)?, &dir)
+}
+
+fn empty(project: bool) -> Result<Snapshot> {
+    if project {
+        Err(Error::Empty)
+    } else {
+        Ok(Snapshot::default())
+    }
+}
+
+pub(crate) fn read(root: &Path, project: bool, id: Option<Uuid>) -> Result<Snapshot> {
+    let path = root.join(JOURNAL);
+    let lock = match directory(&path, false) {
+        Ok(dir) => dir,
+        Err(Error::Io(e)) if e.kind() == ErrorKind::NotFound => {
+            if root.join(KEY).try_exists()? {
+                return Err(Error::Integrity);
+            }
+            return empty(project);
+        }
+        Err(e) => return Err(e),
+    };
+    let cursor = count(&path)?;
+    if cursor == 0 {
+        return empty(project);
+    }
+    let key = signing_key(root, false)?.verifying_key();
+    // Immutable prefix: no writer lock across the replay or optional service I/O.
+    drop(lock);
+    let mut snapshot = Snapshot {
+        cursor,
+        audience: project.then(|| format!("operator:{}", hex::encode(key.as_bytes()))),
+        ..Default::default()
+    };
+    let mut predecessor = None;
+    for sequence in 1..=cursor {
+        let (record, digest) = verified(&path, sequence, &key)?;
+        if record.observation.predecessor != predecessor {
+            return Err(Error::Integrity);
+        }
+        predecessor = Some(digest);
+        let workspace = record.observation.id;
+        if id.is_some_and(|wanted| wanted != workspace) {
+            continue;
+        }
+        if let Some(audience) = &snapshot.audience {
+            snapshot.documents.push(Document {
+                event: format!("{audience}:{sequence:020}"),
+                ordinal: format!("{sequence:020}"),
+                workspace,
+                audience: audience.clone(),
+                record: serde_json::to_string(&record)?,
+            });
+        }
+        snapshot.latest.insert(workspace, record.observation);
+    }
+    Ok(snapshot)
+}
