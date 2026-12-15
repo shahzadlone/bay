@@ -13,7 +13,7 @@ A **Bay** keeps the checkout, tools, private home and saved conversations togeth
 
 > **Product preview.** The screens and examples below illustrate the production workflow. The [current CLI](docs/getting-started.md) runs Linux microVMs with private checkouts. Guided setup, other barriers, Live editing and the recovery timeline are design previews.
 
-**Two projects, one workspace model.** This repository builds the practical Bay CLI using existing tools. [bay.vive](https://github.com/vive-code-lang/bay.vive) is a separate native Vive project with its own [library roadmap](https://github.com/vive-code-lang/bay.vive/blob/main/LIBRARIES.md). You don’t need that toolchain to run this Bay.
+**Two projects, one workspace model.** The current CLI and guest are built in Go. Practical Bay is [moving to Rust](docs/design/practical-architecture.md) in this repository, preserving existing workspaces and backups. [bay.vive](https://github.com/vive-code-lang/bay.vive) is an independent Vive implementation with its own [library roadmap](https://github.com/vive-code-lang/bay.vive/blob/main/LIBRARIES.md). Neither project requires the other.
 
 ## Two choices define a workspace
 
