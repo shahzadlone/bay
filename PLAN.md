@@ -6,7 +6,9 @@ Bay manages durable project workspaces. The current Linux implementation uses pr
 
 ## Two independent implementations
 
-**This repository is the practical track.** Keep the existing Go host, guest and working microVM path usable. Prefer maintained tools and libraries that meet the same safety and recovery tests. Vive is optional here: only adopt a small integration if it simplifies delivery and is safe to support. Do not require the Vive compiler, a native port of a dependency or another repository to build this checkout. We will choose the next implementation changes separately.
+**This repository is the practical track.** Keep the existing Go host, guest and working microVM path usable. Prefer maintained tools and libraries that meet the same safety and recovery tests. Vive is optional here: only adopt a small integration if it simplifies delivery and is safe to support. Do not require the Vive compiler, a native port of a dependency or another repository to build this checkout.
+
+**Next implementation:** follow the [practical architecture review](docs/design/practical-architecture.md). First separate read-only workspace discovery and provider observation from VM initialization, preserving the existing CLI, `bay -i` and Session Map contracts. Then qualify a Bubblewrap-based Linux launcher and persistent Draft storage together. Gate real writable entry on verified recovery, supervised shutdown and enforced policy. The first daily workflow is a private shell and optional OMP in a recoverable Draft, not a replacement for every barrier. The existing microVM path remains supported; no automatic conversions.
 
 **[bay.vive](https://github.com/vive-code-lang/bay.vive) is the native track.** It owns the full Vive host and guest, the [51-library roadmap](https://github.com/vive-code-lang/bay.vive/blob/main/LIBRARIES.md) and native PINC work. Both tracks share user-facing semantics, not a writable registry, release schedule or binary. Carry synthetic compatibility fixtures across implementations; never let two controllers write one live project. The historical Go CLI remains the reference for existing data, not proof of a feature in either roadmap.
 

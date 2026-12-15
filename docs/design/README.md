@@ -8,6 +8,8 @@ The Linux CLI runs projects in private microVMs. Start with [Getting started](..
 
 ## Planned workflows
 
+Start with [Practical Bay: architecture and implementation order](practical-architecture.md) for the next Go changes, component choices and release gates.
+
 The interactive previews show the intended experience. See the [implementation plan](../../PLAN.md) for approved priorities.
 
 - [Workspace contract](workspace-contract.md) — identity, configuration, first open and changing barriers.
