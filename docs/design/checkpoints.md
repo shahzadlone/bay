@@ -36,7 +36,7 @@ source = "/projects/atlas"
 
 [checkpoints]
 frequency = "minimal"
-retain = "all"
+retain = 3
 ```
 
 ```toml
@@ -50,13 +50,13 @@ apply_paths = ["src/", "tests/", "README.md"]
 
 [checkpoints]
 frequency = "minimal"
-retain = "all"
+retain = 3
 ```
 
 - `source` is the only writable Original root. Reject seed and Apply keys in A. For B, `copy` takes an independent copy of the approved tree, including dirty, staged, untracked and ignored data. Show the inventory and estimated bytes **before** approval. Do not assume `.gitignore` means safe to share. Move private inputs outside the root or choose a different seed before enrollment.
 - For `seed = "clone"`, use a credential-free approved repository source and a required `revision` resolved to a pinned commit before materialization. Preview selected history, submodules, large-file objects and missing local-only files. Require explicit approval for additional fetches; never follow repository-provided setup instructions on the host. Do not borrow mutable objects, hard links or alternates from the host. [Git documents both local clone races and shared-store dependencies](https://git-scm.com/docs/git-clone#Documentation/git-clone.txt---local). An empty directory and a non-Git project are valid copy inputs.
 - No `apply_target` or no allowed paths disables Apply. A trailing slash selects a subtree; other paths are literal root-relative files. No interpolation, traversal or implicit parent access. The list is a ceiling, not standing consent to write. It **never** narrows checkpoint coverage.
-- Defaults without `[checkpoints]`: local storage, Minimal, `retain = "all"` and no timer. Low space never authorizes moving or deleting history. Operator-initiated backups are separate.
+- Defaults without `[checkpoints]`: local storage, Minimal, `retain = 3` and no timer. Low space never authorizes moving or deleting history. Operator-initiated backups are separate.
 
 ### Checkpoint frequency
 
@@ -107,6 +107,8 @@ Resolve the preset first, then explicit overrides. `before_write` replaces the f
 | `on_stop` | Once after quiescing and flushing writers, before terminating a running Bay. Record operator, empty or idle as the reason. |
 
 **Stop ordering.** Use the same rule for CLI, console and policy stops. Recheck occupancy and authority, fence new writes, flush application state where supported, capture and verify the workspace, then shut down and verify termination. If capture fails, cancel shutdown, release the pause and surface the error. Never silently bypass the save or keep retrying an idle stop under storage pressure. A verified point survives shutdown failure. Retry only shutdown while the same state remains fenced; after writers resume, a new stop must capture again. An already stopped Bay, cancelled stop, crash, power loss or forced termination creates no synthetic point. Recovery after a crash depends on durable writes, not a promised final checkpoint.
+
+**Stop never replaces Beginning.** In Live, the stop point records the current original folder. In Draft it records only the current private tree, even after Apply. Stop does not read the host destination for comparison or create another host snapshot. A successful Apply updates agreement only for verified paths and keeps an undo record; even full equality does not move Beginning or replace its protected host bytes. A later paired checkpoint adds a separate event. Only [Start new history](#start-new-history) can replace the baseline.
 
 **History labels.** Store a stable cause separately from the optional user name, event ID, coverage, timestamp and operation outcome. Show it in `bay checkpoint list`, JSON, `bay -i` History and the latest-point summary. Filter by cause. Use `beginning`, `manual`, `stop`, `restore`, `absorb`, `peer-accept`, `apply`, `migrate`, `open`, `reattach`, `handoff` or `timer`. Distinguish new history from initial enrollment in Beginning's reason. Explicit **Checkpoint & Stop** records one `stop` with reason `operator` and an explicit-request marker, not a second manual point. Operation outcomes belong in linked receipts, not edits to a sealed manifest.
 
@@ -176,7 +178,7 @@ Stage privately, verify lengths and digests, durably write objects before publis
 
 ### Limit checkpoint history
 
-**History → Storage → Keep all** is the default. To bound the number of later saves per Bay, choose **Keep newest N**. This limits disk history, not RAM or bytes. For example:
+**History → Storage → Keep newest 3** is the default for new Bays. That means up to four timeline entries: protected Beginning plus the three most recent later saves. Any protected starting host snapshot is part of the baseline, not a fifth entry or a rolling slot. Choose **Keep all** (`retain = "all"`) for unlimited history or change the count. This limits disk history, not RAM or bytes. For example:
 
 ```toml
 [checkpoints]
@@ -184,7 +186,7 @@ retain = 10 # Positive integer, or "all" for unlimited history.
 ```
 
 - Keep Beginning, including any protected host starting snapshot, **plus** the newest ten later events by sequence, not clock. The eleventh successful save retires the oldest eligible event. Count manual, named, automatic, timer, host-only and paired events together. A pair with session data costs one slot; its components expire together. Reattaching often can therefore displace manual saves. Show this before approval. Reject zero, negative, fractional or ambiguous values.
-- Only an explicit host-operator approval can enable or lower a limit. Show the exact IDs, labels, coverage, lost restore options and estimated reclaimable bytes, even for a profile change. Until confirmed, keep the previous policy. Apply the approved reduction to existing history; thereafter enforce it after each verified save, never before. Raising the number or returning to `retain = "all"` stops further expiry beyond the new policy; it cannot resurrect expired saves.
+- Show the default and expiry consequences when enrolling a new Bay. Never retroactively trim an existing history on upgrade: preserve its previous effective policy until reviewed. Enabling or lowering a limit on an existing Bay requires explicit host-operator approval. Show the exact IDs, labels, coverage, lost restore options and estimated reclaimable bytes, even for a profile change. Until confirmed, keep the previous policy. Apply the approved reduction to existing history; thereafter enforce it after each verified save, never before. Raising the number or returning to `retain = "all"` stops further expiry beyond the new policy; it cannot resurrect expired saves.
 - A failed save never costs an older point. Record expiry durably before reclaiming data. Preserve small audit records so expired IDs say **Expired**, never resolve to a different save. A shared file may free zero bytes. Reclaim only objects unreachable from every retained manifest, protected starting snapshot, active reader, comparison base, fork, backup in progress and undo transaction. Defer collection on uncertainty, interruption or pending recovery. Report pending and actually freed bytes separately; never delete independent backups or undo receipts to meet a count.
 - Keep enough free space to stage the next save. If it cannot fit, offer a reviewed limit reduction or freeing space elsewhere. Never discard the only verified copy in anticipation of a successful replacement.
 
@@ -325,6 +327,7 @@ Use the same three-way comparison with **S = approved host source** and **H = Dr
 ## Acceptance gates (proposed, not results)
 
 - Capture divergent host and Draft files plus one selected conversation. Restore each component alone, both trees together, and files plus session. Verify unrelated conversations and managed credentials are absent. Reject unauthorized host reads, incompatible session formats and a failed second capture without a partial point.
+- With no settings, save four times and verify that only Beginning and saves 2–4 remain. Stop with divergent host edits, then stop after a fully matching Apply. Verify unchanged Beginning and host baseline digests in both cases and no new host capture. Upgrade an unlimited history without losing points.
 - Set `retain = 2`, mix named, automatic and paired saves, then lower, raise and disable the cap. Check protected starting components, exact expiry order, confirmation cancellation, shared-object survival and actual disk reclamation. Interrupt collection and resume. An unsuccessful save must not expire its predecessor.
 - Reset with newer uncheckpointed work in Live and in private, divergent and folderless Drafts. Exercise optional Apply separately. Interrupt before and after history cutover, revoke host access and exhaust staging space. Verify the surviving Beginning, unchanged host on private reset, old-ID invalidation, undo dependencies and first reopen with opening saves both on and off.
 

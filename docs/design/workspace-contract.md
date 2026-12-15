@@ -153,7 +153,7 @@ pool = "development"
 
 [checkpoints]
 frequency = "minimal"
-retain = "all" # Or a positive count of later saves; protected starting state is extra.
+retain = 3 # Beginning is extra. Use "all" for unlimited history.
 
 [lifecycle]
 on_detach = "keep"
