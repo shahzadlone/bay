@@ -153,7 +153,13 @@ pool = "development"
 
 [checkpoints]
 frequency = "minimal"
-retain = 3 # The protected point is extra. Use "all" for unlimited history.
+retain = 3 # Protected and pinned points are extra. "all" disables the count limit.
+
+[checkpoints.storage]
+compression = "auto"
+deduplication = "chunked"
+max_storage = "unlimited"
+allow_pinning = true
 
 [lifecycle]
 on_detach = "keep"
