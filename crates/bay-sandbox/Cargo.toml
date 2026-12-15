@@ -1,0 +1,15 @@
+[package]
+name = "bay-sandbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc.workspace = true
+libseccomp = "0.4"
+rustix = { workspace = true, features = ["pipe"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
