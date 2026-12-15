@@ -1,0 +1,144 @@
+//! A balanced run gets one private Unix stream socket. Bind only the socket
+//! into the sandbox and relay `127.0.0.1:48891` to it; do not mount its parent.
+//!
+//! The operator approves routes in `broker.json` directly under the trusted
+//! workspace directory, **outside** the project, home, checkpoints and exports.
+//! Use a regular, single-link `0600` file owned by the operator. Example (replace
+//! the example expiry with Unix seconds at most 24 hours in the future):
+//!
+//! ```json
+//! {"version":1,"grants":[
+//!   {"name":"local","kind":"model","model":"demo","expires":1700000000,
+//!    "url":"http://127.0.0.1:8080/v1/chat/completions"},
+//!   {"name":"origin","kind":"git","operation":"fetch","expires":1700000000,
+//!    "url":"https://git.example.org/team/demo.git"}
+//! ]}
+//! ```
+//!
+//! Use `http://127.0.0.1:48891/local/v1` as the text Chat Completions base
+//! URL, or `http://127.0.0.1:48891/origin/team/demo.git` for smart Git HTTP.
+//! Push requires its own `push` route and authorizes any ref accepted by that
+//! upstream. Every process within the same run can use these routes. Only
+//! explicit loopback IPs on unprivileged ports may use HTTP; HTTPS uses
+//! Mozilla roots. No proxy, redirects, credential fields or login discovery.
+//!
+//! Missing file or empty grants means no authority. Expired grants are inert.
+//! Unlink or atomically replace this file to withdraw **all** grants and
+//! interrupt active streams; only a new run reads new grants. Drop the broker
+//! for synchronous shutdown. Neither can undo operations already sent.
+
+mod endpoint;
+mod model;
+mod policy;
+mod server;
+
+use policy::Policy;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+use tempfile::TempDir;
+use tokio::runtime::Builder;
+use tokio::sync::oneshot;
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("broker I/O: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("invalid broker policy: {0}")]
+    Invalid(&'static str),
+    #[error("invalid service URI")]
+    Uri(#[from] hyper::http::uri::InvalidUri),
+    #[error("invalid service name")]
+    Name(#[from] tokio_rustls::rustls::pki_types::InvalidDnsNameError),
+    #[error("cannot inspect local networks")]
+    Interfaces(#[from] nix::errno::Errno),
+    #[error("broker operation timed out")]
+    Timeout(#[from] tokio::time::error::Elapsed),
+    #[error("invalid request")]
+    Request(#[from] hyper::http::Error),
+    #[error("service unavailable")]
+    Transport(#[from] hyper::Error),
+    #[error("route not granted")]
+    Denied,
+    #[error("request too large")]
+    TooLarge,
+    #[error("service rejected request")]
+    Rejected,
+}
+
+fn verify(valid: bool, reason: &'static str) -> Result<()> {
+    if valid {
+        Ok(())
+    } else {
+        Err(Error::Invalid(reason))
+    }
+}
+
+/// Holds the run's listener and all admitted requests, including live streams.
+#[must_use = "dropping the broker revokes the run's routes"]
+pub struct Broker {
+    _directory: TempDir,
+    path: PathBuf,
+    stop: Option<oneshot::Sender<()>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Broker {
+    pub fn socket(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for Broker {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+/// Start a fresh, default-deny relay for an operator-owned balanced workspace.
+pub fn start(ws: &Path) -> Result<Broker> {
+    let policy = Policy::load(ws)?;
+    // The workspace path can exceed sockaddr_un.sun_path. Never rely on an
+    // ambient TMPDIR or reuse an address from another run.
+    let directory = tempfile::Builder::new()
+        .prefix("bay-")
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")?;
+    let path = directory.path().join("broker.sock");
+    let listener = UnixListener::bind(&path)?;
+    fs::set_permissions(&path, Permissions::from_mode(0o600))?;
+    listener.set_nonblocking(true)?;
+    let runtime = Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()?;
+    let listener = {
+        let _entered = runtime.enter();
+        tokio::net::UnixListener::from_std(listener)?
+    };
+    let (stop, shutdown) = oneshot::channel();
+    let worker = thread::Builder::new()
+        .name("bay-broker".into())
+        .spawn(move || {
+            runtime.block_on(server::serve(listener, policy, shutdown));
+            // All socket tasks run on this thread. A blocking resolver call need
+            // not complete for revocation; it has no socket or request authority.
+            runtime.shutdown_timeout(Duration::ZERO);
+        })?;
+    Ok(Broker {
+        _directory: directory,
+        path,
+        stop: Some(stop),
+        worker: Some(worker),
+    })
+}
