@@ -176,7 +176,37 @@ Compare each eligible path in the selected immutable source **S**, the last agre
 | `H = B` | Propose the private change. List deletions separately; require explicit approval. |
 | Otherwise | Conflict, including edit/delete, competing additions and incompatible type changes. No writes. |
 
-For example, a host-only README edit survives a private parser fix. If both changed the parser, show both copies and the base. Keep host (skip), explicitly choose the saved version, or prepare a merged version in B and replan against the reviewed host bytes. Never auto-resolve binary changes, rename collisions or directory replacements. Treat renames as linked add/delete decisions; check all descendants before removing a directory. To intentionally undo a host-only change, explicitly select that difference for replacement in a new plan. An unresolved conflict blocks the entire selected plan; a smaller selection needs a new plan. Advance the base **only** for paths verified equal after a successful approved operation. A skipped host edit is not the new base. Applying an older point records that point's bytes, not B's current tip.
+For example, a host-only README edit survives a private parser fix. If both changed the parser, show both copies and the base. Use **Resolve** to skip, select a version, keep both files or review a staged merge. Never auto-resolve binary changes, rename collisions or directory replacements. Treat renames as linked add/delete decisions; check all descendants before removing a directory. To intentionally undo a host-only change, explicitly select that difference for replacement in a new plan. An unresolved conflict blocks the entire selected plan; a smaller selection needs a new plan. Advance the base **only** for paths verified equal after a successful approved operation. A skipped host edit is not the new base. Applying an older point records that point's bytes, not B's current tip.
+
+## Resolve conflicting edits
+
+**`bay resolve` decides what a transfer should do. Apply or Absorb performs it.** Merge is one choice inside Resolve, not another transfer command or a Git merge. Resolve never silently updates both working trees. It concerns Draft project transfers, not Git index conflicts, profile permissions or a disputed owner.
+
+```sh
+# From the bound folder, inspect the direction you intend to use.
+bay apply --dry-run
+bay resolve --direction apply --path src/parser.rs
+# Alternatively, resolve an inbound change instead:
+bay resolve --direction absorb --path src/parser.rs
+```
+
+Bare `bay resolve` offers **Apply · Draft → host** or **Absorb · host → Draft**; a conflict opened from an existing review inherits its direction, selected source point and scope. `--direction` selects the review only; it never authorizes execution. `--path` narrows, never broadens, the selection. With no binding use `--id`. No approved pair of roots, no conflicts or a Live workspace? Explain why there is nothing to resolve. No implicit enrollment, network, Git invocation or new permissions.
+
+Show the last agreed base (or **No common base**), the exact source and destination paths and both versions. Name the physical side explicitly: **Host**, **Draft** or **Draft · cp-018**, never “ours” and “theirs”. Preview these consequences on focus or hover:
+
+| Choice | Result after the separate transfer confirmation |
+|---|---|
+| **Keep destination** | Skip this path. Neither copy changes; the difference remains visible. |
+| **Use source** | Replace only the destination with the reviewed source. If source is absent, show **Delete destination** and require a separate deletion decision. |
+| **Keep both** | Leave the destination file intact. Write the incoming regular file beside it under a new reviewed name. For Apply suggest `parser.draft.rs`; for Absorb suggest `parser.host.rs`. Neither original is overwritten. |
+| **Merge** | For text with a known base, show a three-way candidate in private staging. Review non-overlapping edits and choose or edit overlapping hunks. Only the destination receives the approved result. |
+| **Decide later** | Leave the conflict unresolved and block the selected transfer. Cancel discards the staged decisions. A smaller transfer requires a new preview. |
+
+**Keep both** means two files, not concatenating text. Require the proposed new path to be independently allowed, inside the approved destination and absent at review and commit. A single-file grant does not allow a sibling. Check case and Unicode collisions, links and file types. If unavailable, explain why; never overwrite an existing sibling or silently widen permissions. Warn that extra source files may affect builds. For edit/delete show **Keep file** or **Accept deletion** with the affected side labeled; there is no second file to copy. No automatic merge for binaries, missing bases, ambiguous renames, links, directories or type changes. Reject incomplete hunk decisions; never write conflict markers into either tree as a side effect of review.
+
+**Example:** Both changed `src/parser.rs`. With Apply → Keep both, the reviewed host `src/parser.rs` stays put and the selected Draft bytes go to `src/parser.draft.rs`. The Draft remains unchanged. Undo Apply proposes removing only that new file, and refuses to erase subsequent host edits. To converge on one merged file, Absorb a reviewed merge into the Draft and explicitly Apply that result back; show any remaining difference and require fresh review. Do not claim agreement for unlike bytes.
+
+**Commit boundary:** Resolve returns a revised preview, never a write. Show the final diff, copies, skipped paths, removals and destination before the normal Apply or Absorb confirmation. Bind choices to both roots, source, base, destination preimages and proposed output digests. Changed inputs or policy invalidate the review. Use the same checkpoint, undo and interruption rules as the parent operation; no extra checkpoint on Resolve. A skipped path, renamed copy or merge that differs from the source does not advance the original path’s common base. No writes for dry runs or cancellation.
 
 ### Shared Restore and Apply transaction
 
@@ -208,7 +238,7 @@ Use the same three-way comparison with **S = approved host source** and **H = Dr
 
 ## Acceptance gates (proposed, not results)
 
-Exercise low-but-sufficient space, insufficient reserve, zero free inodes and a mid-save full disk. Require distinct warnings and no false success or lost prior points. Exercise all seven default events separately. Require one verified point before each, no duplicate on retry and no action on capture failure. Check the manual-only override, a timer alone and an individual write trigger. Check cancelled previews, failed captures, repeated requests and identical timer ticks. Reverse the Apply conflict and interruption drills for Absorb, including a changed host source and an unapproved inbound path.
+Exercise low-but-sufficient space, insufficient reserve, zero free inodes and a mid-save full disk. Require distinct warnings and no false success or lost prior points. Exercise all seven default events separately. Require one verified point before each, no duplicate on retry and no action on capture failure. Check the manual-only override, a timer alone and an individual write trigger. Check cancelled previews, failed captures, repeated requests and identical timer ticks. Reverse the Apply conflict and interruption drills for Absorb, including a changed host source and an unapproved inbound path. In both directions exercise each Resolve choice, a historical source where supported, identical sibling names, an out-of-scope sibling, a binary, edit/delete, incomplete merge, stale review and undo after a later edit. Verify that review alone changes neither tree and that only verified equal paths advance the base.
 
 Run with isolated synthetic folders and disposable registries for every advertised mode/barrier pair. Unsupported pairs must fail before exposing a writer.
 

@@ -75,6 +75,35 @@ Keep these identities separate: **Bay** (durable files and UUID), **run** (one r
 
 **Start** checks owner, admission, grants and any required pre-write points before a runtime can modify files; no terminal or conversation is created. **Open** runs those same checks if cold, then the configured entry. Native OMP/Pi require exact recorded history when expected. **Attach** targets a specific live terminal only. **Detach** drops this client, not the child. **Stop** shows all affected sessions, viewers, running jobs if known, unverified state and possible unsaved buffers. Default Cancel. Require owner authorization, separately acknowledge other clients and notify them before quiescing. Fence new input, capture durable state, stop gracefully and verify termination. A timeout is not success; show partial progress, recovery and retry. Never convert a failed stop into a kill. No forced stop in the first console release.
 
+### Stop a Draft and come back
+
+**Stop ends the run, not the Draft.** Use the same review from an interactive Stop and the console’s `S` action. Example with illustrative counts:
+
+```text
+Stop Defra · 7fe52cde?
+Draft Mode — Copy Workspace
+
+Since checkpoint cp-018: 12 modified · 3 added · 1 deleted
+2 active jobs · 1 attached terminal · 0 viewers
+
+Your Draft stays on disk. Your original folder won’t change.
+Processes will end. Save open buffers before stopping.
+
+[ Stop ]   [ Checkpoint & Stop ]   [ Cancel (default) ]
+```
+
+Label the comparison point and time. These are workspace differences, not a Git status or a claim about the host. Show **Not compared** or **Unknown** for unavailable counts. Never wake a guest or run repository code to populate this screen. In Live Mode say **Original Workspace — changes already affect the host folder** instead. Show the same full explanations on hover and keyboard focus; review affected clients again if occupancy changes.
+
+| Choice | Consequence |
+|---|---|
+| **Stop** | Gracefully end the runtime and verify shutdown. Keep all durable state. No new checkpoint, Apply, Absorb, reset or Git push. No checkpoint space required solely for this option. |
+| **Checkpoint & Stop** | Explicitly request one manual project checkpoint. After authorization, exclude writers, capture and verify it, then proceed to shutdown. If no consistent capture is possible or storage is insufficient, release the pause, report failure and do **not** fall back to Stop. If shutdown fails afterward, keep and show the checkpoint ID and actual runtime state. Retry the stop phase without saving twice. |
+| **Cancel** | Close the review without saving or stopping. Keep the terminal, processes and files as they were. Choose **Detach** instead to leave the agent working. |
+
+The extra checkpoint is a recovery point, not what makes the Draft persist. Modified, staged, untracked and ignored files, installed tools on durable volumes, saved conversations, configuration and checkpoints survive. RAM, running commands, terminal processes, temporary mounts and unsaved buffers do not survive a successful stop. Neither choice guarantees an application flushed its in-memory work. A checkpoint covers the [project tree](checkpoints.md#coverage-and-storage), not the entire private home.
+
+**Reopen:** `bay` in the binding or `bay open --id ID` starts the same persisted Draft, not a new seed, a restore of the last checkpoint or a fresh Git clone. Verify the opening checkpoint by default and follow the configured shell or exact conversation entry. Missing durable state leads to recovery, never reseeding. A missing host source alone does not invalidate a self-contained Draft. If an authorized comparison detects host changes while stopped, show **Host changed · Review changes** without blocking normal work. Never infer read permission from an Apply destination. If the source is unavailable or not authorized, show **Not compared**. Neither side updates automatically. Use [Resolve](checkpoints.md#resolve-conflicting-edits) for conflicting paths.
+
 ## Joining an occupied terminal
 
 Show the Bay name, terminal ID, agent, controller and viewer count from verified metadata. Keep **What would you like to do?** and all four options visible. Place the complete description of the highlighted option beside the list, or immediately below on narrow screens. This is persistent inline help, not a tooltip that times out. Never show the other terminal's output as a preview.
@@ -142,7 +171,7 @@ This tests tmux behavior, **not** an installed guest image, a Bay-to-VM transpor
 
 - **Overview:** name, short and full ID, owner/location, mode, real writable root, actual barrier and engine, network, selected profile revisions and drift, last verified point and backup, observations with timestamps. Distinguish pending configuration from enforced policy. Show resource figures only with source, age and scope; unknown is not zero. Don't add shared memory twice or label a disk ceiling as consumed storage.
 - **Sessions:** one row per observed terminal, main entry first. Distinguish detached, controlled, watchers and completed command results. Native conversation references are separate, only inspect metadata on request. No auto-scroll through private content, background terminal capture or implicit login. Filter by running across the library; expose all observed sessions without starting stopped Bays. For providers without a census display **Unknown**, not an empty roster.
-- **Changes:** compare on demand; show comparison time, both endpoints and excluded paths. Live Mode — Original Workspace → edits affect the host immediately; inspect or restore. Draft Mode — Copy Workspace → review [Apply](checkpoints.md#apply-copy--host-folder), optionally from a checkpoint. For the reverse direction review [Absorb](checkpoints.md#absorb-host-folder--draft) from an approved host source. No destination → configure one separately. Git Push and peer proposals are separate permissions; never chain them to Apply. No hidden `git fetch`, editor execution or watcher-triggered apply.
+- **Changes:** compare on demand; show comparison time, both endpoints and excluded paths. Live Mode — Original Workspace → edits affect the host immediately; inspect or restore. Draft Mode — Copy Workspace → review [Apply](checkpoints.md#apply-copy--host-folder), optionally from a checkpoint. Use [Resolve](checkpoints.md#resolve-conflicting-edits) to review conflicts. For the reverse direction review [Absorb](checkpoints.md#absorb-host-folder--draft) from an approved host source. No destination → configure one separately. Git Push and peer proposals are separate permissions; never chain them to Apply. No hidden `git fetch`, editor execution or watcher-triggered apply.
 - **History:** Beginning, manual saves and automatic points labeled by trigger by event sequence; verify coverage, inspect diff, extract, restore selected scope, undo via separate operation receipts. Keep existing Git bundle evidence under its own label, never under complete snapshots. Display backup and restore drill status independently. No destructive delete shortcut.
 - **More:** settings and profile provenance, barrier/mode migration, [inputs](protected-inputs.md), [channels](peer-channels.md), transfers, jobs, diagnostics and receipts. Expose only supported operations; visibly explain missing capabilities. Agent content is data, never a host prompt, control sequence, editor or command. Avoid storing sensitive paths, native prompt text, bearer material or captured screens in logs.
 
@@ -165,7 +194,7 @@ For multi-client support, a trusted per-run terminal owner must mediate the stre
 | Release slice | Proof required before exposing actions |
 |---|---|
 | 1 · Library and plans | Disposable empty, large, stale, broken and mixed registries; no VM or account wakeups. PTY at 120×35, 80×24 and 50×10, resize, monochrome, wide names, redirected I/O, exact selection across refresh and duplicate labels. Verify both aliases and direct open unchanged. |
-| 2 · Lifecycle and return | Same handlers as CLI. Check cold/warm, Start without entry, one-shot exit, missing history, failed boot, concurrent opens, stop refusal, disconnect and restored terminal settings. Enforce single-controller reservation before enabling attach; unknown occupancy cannot mean free. |
+| 2 · Lifecycle and return | Same handlers as CLI. Check cold/warm, Start without entry, one-shot exit, missing history, failed boot, concurrent opens, stop refusal, disconnect and restored terminal settings. Test Cancel, Stop and Checkpoint & Stop with a dirty Draft. Check saved files after cold reopen with a changed or missing host folder, capture failure without shutdown, and stop failure after a successful save. Enforce single-controller reservation before enabling attach; unknown occupancy cannot mean free. |
 | 3 · Watch and handoff | Two real host clients per supported provider. Confirm no viewer input or resize, no second process, separate detach, denied watch, timed-out request, simultaneous approval/stop, lost controller, stale packets, one checkpoint before successful control transfer by default, no old writer after handoff. Include direct CLI vs picker, not only two consoles. |
 | 4 · Changes and recovery | Gate on actual snapshot support. Drill Live and Draft modes, no target, older point, conflict, host deletion, interrupted Apply, undo after later host edit, full reserve, restore and migration. Confirm no push or permission change. |
 | 5 · Optional routing | Independently test Session Map → Bay by ID, missing/older CLI, renamed route, focus without launch and return to the original pane. A Bay-only install must pass without Session Map. |
