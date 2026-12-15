@@ -116,8 +116,8 @@ bay checkpoint create --id "$id" --name before-rewrite
 bay checkpoint list --id "$id"
 bay checkpoint diff --id "$id" origin cp-018
 bay checkpoint diff --id "$id" cp-018 current --path src/
-bay checkpoint restore --id "$id" cp-018 --to /recovery/atlas-review --plan
-bay checkpoint restore --id "$id" cp-018 --path src/parser.rs --plan
+bay checkpoint restore --id "$id" cp-018 --to /recovery/atlas-review --dry-run
+bay checkpoint restore --id "$id" cp-018 --path src/parser.rs --dry-run
 bay checkpoint restore --id "$id" --apply "$plan"       # exact reviewed plan ID
 ```
 
@@ -135,13 +135,13 @@ For in-place recovery, choose one file, a subtree or the whole tree. Preview rem
 
 In the console choose **Changes → Apply**, or select a historical point and choose **Apply**. Show the immutable source, destination, comparison base, destination-only edits, excluded files, conflicts, selected counts and space for undo. Begin with prospective ordinary adds/edits selected; keep deletions, local-only paths and executable or automation changes unchecked. Never split paired changes silently. Offer **Inspect**, **Keep host**, **Use saved** or **Cancel** where applicable. A selection change invalidates review. Require a fresh summary and explicit **Apply N changes**; default focus stays on Cancel. Show **Nothing to apply** without a write when empty. Receipt actions: **Inspect**, **Undo Apply**, **Done**. Undo has its own plan and safety image.
 
-`bay apply --id "$id"` alone previews current work; `--plan` makes that intent explicit. `--path` is repeatable and narrows the allowed set. `--undo` takes a receipt and excludes `--from` and `--path`. `--confirm` takes only the reviewed plan ID alongside `--id`; changing inputs requires replanning. A plan can stage immutable source bytes without adding a checkpoint but cannot write the host destination. Missing target or eligible paths? Offer **Configure destination** separately without granting anything. In Live Mode show **Already editing this folder** and offer **History**, not a second write path. No aliases for earlier design names; these were never shipped settings.
+`bay apply` in a bound folder previews current work and asks for confirmation interactively. `--dry-run` (short form `-n`) shows the preview and exits without prompting or executing the change. The same flag applies to Absorb, Restore and Migrate. Never combine it with execution flags. `--path` is repeatable and narrows the allowed set. `--undo` takes a receipt and excludes `--from` and `--path`. `--confirm` takes only the reviewed plan ID alongside `--id`; changing inputs requires replanning. A plan can stage immutable source bytes without adding a checkpoint but cannot write the host destination. Missing target or eligible paths? Offer **Configure destination** separately without granting anything. In Live Mode show **Already editing this folder** and offer **History**, not a second write path. No aliases for earlier design names; these were never shipped settings.
 
 ```sh
-bay apply --id "$id" --from current --plan
-bay apply --id "$id" --from cp-018 --path src/ --plan
+bay apply --id "$id" --from current --dry-run
+bay apply --id "$id" --from cp-018 --path src/ --dry-run
 bay apply --id "$id" --confirm "$plan"
-bay apply --id "$id" --undo "$receipt" --plan
+bay apply --id "$id" --undo "$receipt" --dry-run
 ```
 
 **Apply** is a one-way local filesystem change, never continuous mirroring. Choose current work (stage a stable view for that plan) or **any** saved workspace point, including `origin`, without rewinding B. No Git credentials, commit, push, host staging or edits to host `.git`. No private home, policy, secret mounts or automatic export of ignored/untracked files. Show excluded paths and require separate per-path review of eligible local-only files. Always flag executable changes, editor automation and build scripts; stop host watchers before applying. Live Mode has no Apply action. **Git push** is a separate disclosure with its own destination, history review, network policy and authorization; see the [existing Git flow](../reference/workflows.md#one-explicitly-approved-publication-optional). Neither action implies the other, a peer transfer or a backup.
@@ -172,9 +172,9 @@ For example, a host-only README edit survives a private parser fix. If both chan
 **Apply** sends selected Draft edits out to the host. **Absorb** brings selected host edits into a Draft. Both are one-time, reviewed changes, not background mirroring. “Pull” suggests a Git remote, “Import” already restores an archive, and “Refresh” hides which files change. Always show the direction and actual endpoints: `/projects/atlas → Atlas · Draft Mode — Copy Workspace`.
 
 ```sh
-bay absorb --id "$id" --path src/parser.rs --plan
+bay absorb --id "$id" --path src/parser.rs --dry-run
 bay absorb --id "$id" --confirm "$plan"
-bay absorb --id "$id" --undo "$receipt" --plan
+bay absorb --id "$id" --undo "$receipt" --dry-run
 ```
 
 In **Changes → Absorb**, require separately approved `workspace.absorb_source` and `workspace.absorb_paths` (both absent by default). Neither the original seed nor permission to Apply authorizes host reads. Use the same literal path rules as Apply. Never read the host home, private inputs, `.git`, ignored or untracked data implicitly. Live Mode already uses the original folder, so disable project Absorb there. A folderless Draft must bind a source first. [Tracked profile and configuration updates](workspace-contract.md#absorbing-profile-and-file-updates) have separate approval scopes in either mode.
@@ -185,7 +185,7 @@ Use the same three-way comparison with **S = approved host source** and **H = Dr
 
 - **Backup:** the TOML and lock describe intent, not the data. Capture a consistent cold workspace, private durable volumes, native state, configuration, locked profile and image artifacts, complete timeline including `origin`, Apply receipts and integrity inventory. Resolve pending transactions first. Include an actual copy of Original files, not just a path. Encrypt and authenticate on independent storage with a separately recoverable key. Exclude live grants, controller credentials, lease material and plaintext secret projections. Report missing dependencies, last verified backup and last independent restore drill separately. Today's [cold transfer](../reference/transfer.md) is not a promise to include this proposed store.
 - **Fork:** give the recovered Bay a fresh UUID and its own immutable `origin` equal to its starting state. Preserve the source timeline, including its original `origin`, as read-only ancestry addressed by source UUID and checkpoint ID, not as the new Bay's open history. Never attach a fork to the source's writable host folder or reuse its approvals. Restore Original backups into private staging first; require a fresh binding and explicit comparison before touching any original path.
-- **Move or change barrier:** `bay migrate --id "$id" --plan` must show mode, root mapping, captured volumes, metadata compatibility, tool/profile dependencies, permissions gained or lost and required host rebindings. Keep the UUID, sequence, history and `origin`. Quiesce, make a verified cold migration backup, verify staged data and destination enforcement, fence the old writer, then activate exactly one writer. Never silently downgrade protection or convert A to B. Missing native disk support or an incompatible architecture requires an explicit portable conversion with disclosed losses, or refusal. No claim of restoring live processes. A failed cutover requires reconciliation of ownership before either side restarts; rollback after new writes must preserve those writes first.
+- **Move or change barrier:** `bay migrate --id "$id" --dry-run` must show mode, root mapping, captured volumes, metadata compatibility, tool/profile dependencies, permissions gained or lost and required host rebindings. Keep the UUID, sequence, history and `origin`. Quiesce, make a verified cold migration backup, verify staged data and destination enforcement, fence the old writer, then activate exactly one writer. Never silently downgrade protection or convert A to B. Missing native disk support or an incompatible architecture requires an explicit portable conversion with disclosed losses, or refusal. No claim of restoring live processes. A failed cutover requires reconciliation of ownership before either side restarts; rollback after new writes must preserve those writes first.
 - **Change mode:** A → B seeds from a verified view of today's folder and leaves the host intact. B → A requires reviewed reconciliation with the destination first, including excluded/private-only files; retain private state separately rather than spill it. Preserve the historical `origin` in both directions and record the transition in the operation log. A moved, replaced or missing folder is never inferred from its name. Invalidate stale plans and Apply authority after migration; require a new host comparison. Restoring old project bytes never reverts the mode, barrier, peer permissions or host policy.
 
 ## Acceptance gates (proposed, not results)

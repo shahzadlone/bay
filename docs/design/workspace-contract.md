@@ -52,8 +52,10 @@ Personal target: ordinary filesystem allocation and host scheduling, no per-sess
 
 ### Proposed conversion workflow
 
+Use **Preview** in the UI and `--dry-run` (`-n`) on the command line. Show intended changes and exit without executing them. A preview is not authorization. Keep the existing `bay plan` command for inspecting the next open.
+
 ```sh
-bay migrate --id "$id" --barrier microvm --plan
+bay migrate --id "$id" --barrier microvm --dry-run
 bay migrate --id "$id" --apply "$reviewed_plan"
 ```
 
@@ -169,9 +171,9 @@ Use the alternative [Live and Draft configuration examples](checkpoints.md#host-
 4. **Optional group approval:** set `[updates] approval = "followers"` in each participating Bay or its reviewed reusable profile. This permits a separate **Approve for followers** action, not unattended installation. Show the specific profile or tracked file revision, exact eligible Bay IDs, destination mappings, exclusions and count before approval. Resolve membership on the trusted host at approval time; revalidate per recipient at activation. Never include future followers, another host, pinned or per-Bay recipients, unrelated changes or future revisions. A changed scope or conflicting file requires individual review. New permissions, executable inputs and secret access always require separate local approval. Revocations take effect immediately.
 
 ```sh
-bay absorb --id "$id" --profile rust-daily --plan
-bay absorb --id "$id" --file editor --plan
-bay absorb --id "$id" --file editor --followers --plan
+bay absorb --id "$id" --profile rust-daily --dry-run
+bay absorb --id "$id" --file editor --dry-run
+bay absorb --id "$id" --file editor --followers --dry-run
 bay absorb --id "$id" --confirm "$plan"
 ```
 
