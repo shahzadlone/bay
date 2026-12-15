@@ -76,13 +76,13 @@ Omitted keys inherit the defaults. An explicit `before_write` list replaces the 
 
 ## What is saved, and when
 
-**`origin` is the first checkpoint, forever.** It is the actual starting workspace, not a Git ref, an upstream URL or the last clean commit. A captures the existing folder. B captures the verified private seed *as materialized*, not a later reread of the source. For a copy, verify it against a stable source snapshot. For a clone, `origin` is the chosen checkout, not an unrelated dirty host destination. If an Apply destination exists, also record its initial approved path inventory separately, before work starts. A later binding has no assumed common base.
+**`origin` is the protected Beginning of the current history.** Only an explicit [Start new history](#start-new-history) can retire that history, never a retention limit. It is the actual starting workspace, not a Git ref, an upstream URL or the last clean commit. Live captures the existing folder. Draft captures the verified private seed *as materialized*, not a later reread of the source. For a copy, verify it against a stable source snapshot. For a clone, `origin` is the chosen checkout, not an unrelated dirty host destination. If an Apply destination exists, record its initial approved path inventory separately before work starts. This comparison inventory is not a restorable host copy. A later binding has no assumed common base.
 
 1. Reserve the UUID and take the lifecycle and root locks. Check ownership, physical root identity, overlap with other writable bindings, storage reserve and snapshot capabilities. Keep the controller, policy, history and transaction store outside every agent-writable root. Do not create even a marker file in A.
 2. Obtain a consistent view: a native point-in-time snapshot, or a cold copy with writers excluded throughout. Stop or quiesce processes for application consistency; explicitly label filesystem-only consistency. A controller lock does not stop editors, background jobs or a second checkout sharing Git metadata. If no safe view is possible, require the operator to quiesce or choose a supported source. Never accept a racing recursive copy as a snapshot.
 3. Capture, verify and durably commit `origin` **before** exposing writable access, boot-time setup, profile installation into the tree, hooks, shell, agent, worker or direct `exec`. If creation and first open are separate, show any intervening host changes and preserve Beginning separately from the opening checkpoint. No space, unreadable files or a failed commit means no launch. Resume an interrupted enrollment from a verified committed origin; never replace it. Missing or corrupt history of an established Bay means recovery, not reenrollment.
 4. **Seven event triggers are enabled by default.** Capture a verified local project checkpoint after authorization and revalidation, before the action can change files or grant input. Identify it by operation ID so a retry cannot duplicate it. Independent events get distinct IDs even for identical trees; reuse immutable content, not event IDs. An opening checkpoint does not replace Beginning.
-5. **Save checkpoint** appends even for identical content or a reused label. Serialize saves and preserve all earlier points. Show the committed ID only after verification. No automatic agent-initiated saves by default.
+5. **Save checkpoint** appends even for identical content or a reused label. Serialize saves, verify the new point, then enforce the approved retention policy. Show the committed ID only after verification. No automatic agent-initiated saves by default.
 
 | Trigger | State preserved before the action |
 |---|---|
@@ -95,6 +95,34 @@ Omitted keys inherit the defaults. An explicit `before_write` list replaces the 
 | `on_handoff` | Once after the controller approves, before input transfers. Do not also count it as a reattach. |
 
 No event save for `--dry-run`, a cancelled review, a rejected or expired request, an empty change set, Watch, detach, stop or ordinary editor writes. A failed capture blocks the protected action; never bypass a missing consistent snapshot. On a failed attach or handoff leave the current controller and agent intact. If the action itself fails after capture, keep the verified point and mark the operation outcome. Show the trigger, timestamp and checkpoint ID in History.
+
+### Choose checkpoint coverage
+
+**Proposed host controls, not today's Git bundle command.** History → Save shows the actual roots, consistency requirements, session selection and estimated additional disk space. Ordinary saves and automatic triggers capture **Workspace** only. Broader coverage is explicit; a previous selection never grants future access.
+
+```sh
+bay checkpoint create --name before-refactor
+bay checkpoint create --scope host --name host-before-upgrade
+bay checkpoint create --scope paired --name before-rewrite
+bay checkpoint create --include-session --name before-agent-change
+bay checkpoint create --scope paired --include-session --name before-handoff
+```
+
+| Scope | What one history entry can restore |
+|---|---|
+| `workspace` (default) | Live: original project. Draft: private project. Never a second copy of the same Live root. |
+| `host` | Draft only: the explicitly authorized original project, without the Draft or agent session. Not the host home or the whole machine. |
+| `paired` | Draft only: both trees, independently addressable under one ID, and their agreed comparison base or explicit **No common base**. Not an Apply, Absorb or assertion of equality. |
+
+**Protected host starting state.** For a Draft seeded from a full authorized folder copy, reference the same verified starting objects from both sides of Beginning. An independent host destination (for example, a dirty folder paired with a clone) needs separate approval to capture its full starting tree. Offer that at setup; otherwise show **Host baseline: comparison only** or **No host destination**. Never infer full read permission from an Apply grant. For a later binding offer a protected, dated **Host at binding** snapshot, not a claim about earlier contents. Protect these starting components alongside Beginning, outside the rolling count. A later ordinary `host` or `paired` save is not a new protected baseline.
+
+**Paired capture.** Revalidate both physical roots and full-tree read authority, including ignored data. Exclude writers across both roots for the capture window or use a coordinated point-in-time snapshot. A stopped VM does not freeze the host editor. If consistency, permissions or space are insufficient, fail the whole request without publishing a half-pair. Verify both manifests and the comparison metadata before committing one event. Share identical immutable objects within the same protection boundary. Record side, capture time, root identity and consistency per component. Saving never advances the base.
+
+**Paired recovery.** History → Inspect offers **Draft**, **Host**, **Compare**, **Extract elsewhere** and **Restore both**. Choose a side explicitly, even for a single file. Show exact paths, deletions and host-write warnings. Restore only under current write authority; a read grant is insufficient. Do not rewind agreement metadata blindly. Restoring both requires a joint preview, writer exclusion, undo records for both sides and one recovery journal. If interrupted, block further writes to both until reconciled; never promise atomic visibility across filesystems. Refuse combined restore if the provider cannot meet these conditions. A one-sided restore leaves the other side untouched.
+
+**Include session** adds selected durable application state to a Workspace or Paired save, not to Host alone. Show the harness, native conversation ID, approved history, notes, attachments and private settings with sizes. Only include explicitly selected, separable application data; exclude credentials, unrelated conversations, the rest of home, installed tools, RAM, terminal processes and unsaved buffers. Warn that transcripts can contain sensitive text. Require encrypted storage for this component and a recoverable key. Never expose transcript previews in the library or transfer this component through Apply, Absorb or Git.
+
+Use a supported application flush/export or stop the writer and capture complete consistent files, including database sidecars, with the project. If the adapter cannot isolate or verify the requested state, explain why and refuse rather than quietly saving files alone. Record adapter and format versions. Restore defaults to **Files only**; separately offer **Session only** or **Files and session**. Stop the harness, verify compatibility and workspace identity, secure undo for every affected component and require confirmation before replacing newer conversations. Prefer importing as a new conversation where supported. Never reactivate credentials, permissions or old commands. A session checkpoint is not a full cold backup.
 
 ### Low space and undo storage
 
@@ -114,14 +142,49 @@ A project point is **not** RAM, unsaved editor buffers, a running terminal, an e
 ```text
 $BAY_HOME/workspaces/<uuid>/bay.toml
 $BAY_HOME/workspaces/<uuid>/bay.lock
-$BAY_HOME/checkpoints/<uuid>/<checkpoint-id>/manifest.json
+$BAY_HOME/checkpoints/<uuid>/histories/<history-id>/<checkpoint-id>/manifest.json
 $BAY_HOME/checkpoints/<uuid>/objects/sha256/<digest>
 $BAY_HOME/checkpoints/<uuid>/transactions/<operation-id>/
 ```
 
 Reserve `origin` as the first ID; use opaque unique IDs thereafter. Keep a monotonic sequence, UTC time, kind, optional escaped label, workspace UUID, previous event, source point if restored, coverage, consistency, byte counts and a digest of the complete tree in each immutable manifest. Distinguish host pre-apply images from private workspace points. Store them under the same UUID with explicit target identity and scope. Names, dates and content hashes alone are not event identities. A local index is rebuildable from committed manifests. A manifest plus **all** its referenced objects is needed to recover it.
 
-Stage privately, verify lengths and digests, durably write objects before publishing a manifest without replacement, and sync affected directories as well as files ([`fsync(2)`](https://man7.org/linux/man-pages/man2/fsync.2.html)). Reconcile interrupted operations before collecting unreachable staging data. Use immutable content sharing or copy-on-write where supported; never hard-link to a writable tree. Show logical size, uniquely retained bytes and available reserve separately. Retain all points across close, rename, retirement, storage pressure and migration. No prune, reset, force or unpin path for `origin`; no automatic expiration of later points. Reclaim abandoned staging only after checking every manifest and pending transaction. Warn early; if full, refuse new protected operations and offer verified storage relocation, not eviction. This protects against Bay operations, **not** disk loss or an [unconfined operator identity](../operator-boundaries.md).
+Stage privately, verify lengths and digests, durably write objects before publishing a manifest without replacement, and sync affected directories as well as files ([`fsync(2)`](https://man7.org/linux/man-pages/man2/fsync.2.html)). Reconcile interrupted operations before collecting unreachable staging data. Use immutable content sharing or copy-on-write where supported; never hard-link to a writable tree. Show logical size, uniquely retained bytes and available reserve separately. Close, rename, retirement, storage pressure and migration never authorize deletion. Warn early; if full, refuse new protected operations and offer verified storage relocation, not eviction. This protects against Bay operations, **not** disk loss or an [unconfined operator identity](../operator-boundaries.md).
+
+### Limit checkpoint history
+
+**History → Storage → Keep all** is the default. To bound the number of later saves per Bay, choose **Keep newest N**. This limits disk history, not RAM or bytes. For example:
+
+```toml
+[checkpoints]
+retain = 10 # Positive integer, or "all" for unlimited history.
+```
+
+- Keep Beginning, including any protected host starting snapshot, **plus** the newest ten later events by sequence, not clock. The eleventh successful save retires the oldest eligible event. Count manual, named, automatic, timer, host-only and paired events together. A pair with session data costs one slot; its components expire together. Reattaching often can therefore displace manual saves. Show this before approval. Reject zero, negative, fractional or ambiguous values.
+- Only an explicit host-operator approval can enable or lower a limit. Show the exact IDs, labels, coverage, lost restore options and estimated reclaimable bytes, even for a profile change. Until confirmed, keep the previous policy. Apply the approved reduction to existing history; thereafter enforce it after each verified save, never before. Raising the number or returning to `retain = "all"` stops further expiry beyond the new policy; it cannot resurrect expired saves.
+- A failed save never costs an older point. Record expiry durably before reclaiming data. Preserve small audit records so expired IDs say **Expired**, never resolve to a different save. A shared file may free zero bytes. Reclaim only objects unreachable from every retained manifest, protected starting snapshot, active reader, comparison base, fork, backup in progress and undo transaction. Defer collection on uncertainty, interruption or pending recovery. Report pending and actually freed bytes separately; never delete independent backups or undo receipts to meet a count.
+- Keep enough free space to stage the next save. If it cannot fit, offer a reviewed limit reduction or freeing space elsewhere. Never discard the only verified copy in anticipation of a successful replacement.
+
+### Start new history
+
+**History → Storage → Start new history from current files** is the exceptional, irreversible way to keep just one checkpoint. It is not a normal prune, Git reset, fresh clone or deletion of the Bay. Run from the host in the bound folder or specify `--id`. These commands are proposed:
+
+```sh
+bay checkpoint reset --dry-run
+bay stop
+bay checkpoint reset
+# Alternatively, instead of interactive reset, review a stopped-state plan:
+# bay checkpoint reset --dry-run
+# bay checkpoint reset --confirm "$plan"
+```
+
+1. Preview the active Bay, mode, roots, unsaved-to-history changes, current Beginning, every point and session component to be lost, independent backup status and estimated reclaimable space. Offer **Back up first** and default to **Cancel**. A running preview is advisory only. Never invoke this from inside an agent, by timer, profile update, low-space handler or ordinary stop.
+2. In Draft, offer **Keep Draft private** (default) or **Review Apply first**. Apply is a separate authorized operation, never a prerequisite. A stopped Draft can become Beginning even with uncommitted files, no remote or no host folder. If the two trees differ, show both and preserve the real comparison base. Never mark them equal, overwrite the host or silently drop Draft-only files.
+3. Stop the Bay cleanly, exclude external writers, resolve incomplete transactions and verify current roots. Capture **current disk contents**, not merely the newest checkpoint. Live uses the original; Draft uses the private tree. If a protected host component exists, require a fresh authorized, consistent paired capture to replace it; otherwise block reset. Offer `--include-session` for the new point. Omitting it keeps current durable session files in place but discards historical session restore points.
+4. Stage and verify the new Beginning before removing anything. Show the final stopped-state preview. Require explicit destructive confirmation bound to the exact plan, Bay UUID, old history, new tree digests and retention setting. Interactive `reset` asks once; `--confirm` executes a previously reviewed stopped-state plan from `--dry-run`. No generic force option. A changed tree, failed validation, insufficient space or cancellation leaves the original history intact.
+5. Keep the Bay UUID, name, bindings, configuration and running-state policy. Assign a fresh history ID; qualify `origin` and all point references by history, never reuse IDs or redirect old receipts to new bytes. Atomically switch the active history only after durable verification. On interruption recover either the intact old history or the verified new one, never neither. Retire the old local timeline, including its Beginning, and reclaim only unreferenced content under the rules above. Show the new Beginning, actual reclaimed bytes and any retained dependencies. This is not secure erasure.
+6. Leave the Bay stopped with **one** checkpoint. The next open uses the same latest files. Normal triggers still apply, so `on_open = true` may immediately add a second event sharing identical content. To stay at one until a manual save, select the manual-only configuration above. Reset does not change the rolling limit.
+
 
 ## Find a mistake and undo it
 
@@ -237,6 +300,10 @@ Use the same three-way comparison with **S = approved host source** and **H = Dr
 - **Change mode:** A → B seeds from a verified view of today's folder and leaves the host intact. B → A requires reviewed reconciliation with the destination first, including excluded/private-only files; retain private state separately rather than spill it. Preserve the historical `origin` in both directions and record the transition in the operation log. A moved, replaced or missing folder is never inferred from its name. Invalidate stale plans and Apply authority after migration; require a new host comparison. Restoring old project bytes never reverts the mode, barrier, peer permissions or host policy.
 
 ## Acceptance gates (proposed, not results)
+
+- Capture divergent host and Draft files plus one selected conversation. Restore each component alone, both trees together, and files plus session. Verify unrelated conversations and managed credentials are absent. Reject unauthorized host reads, incompatible session formats and a failed second capture without a partial point.
+- Set `retain = 2`, mix named, automatic and paired saves, then lower, raise and disable the cap. Check protected starting components, exact expiry order, confirmation cancellation, shared-object survival and actual disk reclamation. Interrupt collection and resume. An unsuccessful save must not expire its predecessor.
+- Reset with newer uncheckpointed work in Live and in private, divergent and folderless Drafts. Exercise optional Apply separately. Interrupt before and after history cutover, revoke host access and exhaust staging space. Verify the surviving Beginning, unchanged host on private reset, old-ID invalidation, undo dependencies and first reopen with opening saves both on and off.
 
 Exercise low-but-sufficient space, insufficient reserve, zero free inodes and a mid-save full disk. Require distinct warnings and no false success or lost prior points. Exercise all seven default events separately. Require one verified point before each, no duplicate on retry and no action on capture failure. Check the manual-only override, a timer alone and an individual write trigger. Check cancelled previews, failed captures, repeated requests and identical timer ticks. Reverse the Apply conflict and interruption drills for Absorb, including a changed host source and an unapproved inbound path. In both directions exercise each Resolve choice, a historical source where supported, identical sibling names, an out-of-scope sibling, a binary, edit/delete, incomplete merge, stale review and undo after a later edit. Verify that review alone changes neither tree and that only verified equal paths advance the base.
 

@@ -155,7 +155,7 @@ pool = "development"
 before_write = ["restore", "absorb", "peer-accept", "apply", "migrate"]
 on_open = true
 on_handoff = true
-retain = "all"
+retain = "all" # Or a positive count of later saves; protected starting state is extra.
 
 [lifecycle]
 on_detach = "keep"
