@@ -34,6 +34,10 @@ For 50 saved projects you do **not** need RAM for 50 running VMs. Keep inactive 
 
 Before opening a cohort, `bay capacity defra` prints the **current** cold-boot resource decision for that project, including available RAM, disk, cgroup headroom and host memory pressure; a refusal returns a nonzero exit code. This is the launching process's resource view, not an estimate of safe session count. A live attach is different from a cold boot, and other work can consume capacity immediately afterwards. The [guarded desktop tests](acceptance.md#measuring-25-open-project-terminals-before-adding-inference) show why spare RAM alone is not enough.
 
+![A stopped guest reopens with an untracked file intact.](media/cold-restart.gif)
+
+This recording shows a disposable, offline guest called `buoy`. Git reports `?? tide-mark` after a cold start: the untracked file survived without a commit or a host mount.
+
 ## Which workspaces need a commit or push?
 
 Run `bay -i` (or `bay --interactive`) from any folder. For a plain terminal listing use `bay list`. Bay checks the workspace **inside each running guest**, never the host shortcut. A shell, OMP and Pi sharing that checkout share one Git status.
