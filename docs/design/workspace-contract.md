@@ -35,6 +35,27 @@ Today `bay` uses project slugs. Upgrade by inventorying stopped registrations, b
 4. **Leave**: detach keeps a live run. Stop quiesces writers and ends processes, not the project. **Save checkpoint** adds a point. **[Apply](checkpoints.md#apply-copy--host-folder)** writes selected changes from a Draft or its checkpoint into the approved local folder after review. It leaves the Draft intact and never pushes to Git. **Git push** approves a separate remote disclosure. **Back up** protects sessions, artifacts and history. **Restore** can extract to a new directory before touching live files. The picker should browse each operation without starting a guest.
 5. **Delegate**: same-run descendants inherit the boundary. A separate disposable Bay is a new identity seeded with selected work, limited by the parent's ceiling, with no automatic home, history, grants or peer rights. Collect a reviewed patch, not shared writable state. Report expiry and cleanup. Current [sibling VMs](../reference/workflows.md) are operator-driven, not automatic cross-barrier delegation.
 
+### Bare `bay` opens the configured workspace
+
+**Shell first, agents opt-in.** Resolve the nearest registered folder binding, including from subdirectories. It selects the Bay's trusted `$BAY_HOME/workspaces/<uuid>/bay.toml`, not a launch script from the checkout. The same entry rules apply to `bay open --id UUID` and the console. A project cannot opt itself into running an agent or host command by changing a tracked file.
+
+1. Reuse an existing terminal first. Reattach a detached shell **as it is**, including a manually started foreground program. If another client controls it, use the [join menu](console.md#joining-an-occupied-terminal). Never start another shell or agent just because the configuration changed.
+2. When a new terminal is needed, use the Bay's explicit `[entry]`, otherwise its approved profile entry, otherwise `kind = "shell"`. An explicit shell replaces an inherited agent entry as a unit: do not inherit its argv, resume flags or exit policy. No installed tool, prior chat or repo type implies an agent preference.
+3. With no shell override, use the selected environment's interactive shell: the guest account's configured shell in a VM, the image's configured interactive shell in a container, or the approved in-sandbox shell for a process barrier. Resolve and validate it **inside the boundary**, using the provider's declared default if the account defines none. Never inherit the launcher's `$SHELL` or run an image entrypoint as a guess. If a configured executable is missing or unusable, explain how to select an available shell; never fall through to the host. Show the effective executable, arguments, working directory and source in Preview. Revalidate on migration.
+4. Start in the workspace at the saved valid in-environment directory or configured initial directory. Cold opening a shell does not reconstruct its process memory or automatically resume a manually launched harness. Running `omp --auto-approve --continue` by hand leaves conversation selection to OMP. Ctrl-C goes to the foreground application. Exiting a manually started program returns to its shell; exiting that shell ends the terminal, not the workspace. Explicit agent or command entries can instead request `on_exit = "shell"` to open the same resolved shell on normal program exit, never as fallback for a failed launch.
+
+No entry block is needed for the ordinary shell default. To override a profile that launches an agent:
+
+```toml
+[entry]
+kind = "shell"
+cwd = "project:/"
+# Optional explicit shell installed inside this environment:
+# argv = ["/bin/zsh", "-i"]
+```
+
+Qualification: test a shell-only Bay without OMP installed, a guest default different from the host, an explicit shell overriding an agent profile, a missing shell, a detached shell with a foreground program, and a cold reopen after manual exit. Verify no host fallback, duplicate launch or implicit conversation selection. Today's microVM CLI uses a [fixed shell default or explicit guest argv](../getting-started.md#choose-what-starts), not yet this provider resolution scheme.
+
 ## Choosing a barrier and changing it
 
 `auto` is a **planning request**, not a runtime fallback chain. Filter by required enforcement, then prefer low measured overhead on this host. Show all compatible candidates, the reason for each exclusion, concrete mounts, networking, resource behavior and unverified properties. Require operator approval of the resolved choice. Lock it. If unavailable later, fail closed and offer repair or explicit migration. Never silently choose `none`, relax the policy or replace missing state with a new clone.

@@ -34,6 +34,17 @@ Before opening a cohort, `bay capacity defra` prints the **current** cold-boot r
 
 ## Choose what starts
 
+Enrollment defaults to a guest shell (`/bin/sh`) if you omit `--entry`. To change an existing project, stop it first. Choose **one** of these while stopped:
+
+```sh
+bay entry --preset shell defra                   # guest /bin/sh
+bay entry --preset shell defra -- /bin/bash -i   # instead, if installed in the guest
+```
+
+Run `bay` in the bound folder. At the guest prompt, run `omp --auto-approve --continue` yourself if desired. OMP chooses the conversation in this case, not Bay. Exiting that manually started OMP returns to the guest shell. Detach with `Ctrl-b`, then `d` to keep the terminal running, including any foreground program.
+
+Other entry examples:
+
 ```sh
 bay stop defra
 bay entry --preset exec --cwd /work/repo defra -- echo 'hello world'
