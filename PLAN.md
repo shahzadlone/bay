@@ -2,7 +2,7 @@
 
 Bay manages durable project workspaces. The current Linux implementation uses project-private microVMs; the [approved roadmap](#approved-workspace-first-roadmap) separates workspace identity from the runtime. This repository builds `bay` and `bay-guest`; [Session Map](https://github.com/shahzadlone/session-map) is a separate, optional navigator. Build artifacts, fresh test VMs, the compiler and evidence belong under `.build/` or an explicitly private test directory. No paid sandbox or cloud service is required.
 
-**Product deliverable:** [Bay · field guide and interactive product specification](docs/design/product.html) (download and open in a browser). The guide describes the intended experience. The [operator guide](docs/getting-started.md) and [acceptance report](docs/acceptance.md) remain authoritative about released commands and measured results. Technical contracts below govern implementation; where an older proposal differs, use the approved decisions and detailed contracts linked here.
+**Product deliverable:** [Bay · field guide and interactive product specification](docs/design/product.html) (download and open in a browser). The [published field guide](https://github.com/shahzadlone/notes/blob/main/notes/bay/index.html) mirrors the standalone HTML here. Keep both copies identical when publishing revisions. The guide describes the intended experience. The [operator guide](docs/getting-started.md) and [acceptance report](docs/acceptance.md) remain authoritative about released commands and measured results. Technical contracts below govern implementation; where an older proposal differs, use the approved decisions and detailed contracts linked here.
 
 ## Modular delivery contract
 

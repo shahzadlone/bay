@@ -1,10 +1,10 @@
 # Bay
 
-[![Bay — a private workspace for each project. Two guests sit on separate disks.](docs/media/project-berths.svg)](https://raw.githack.com/shahzadlone/bay/main/docs/design/product.html)
+[![Bay — a private workspace for each project. Two guests sit on separate disks.](docs/media/project-berths.svg)](https://raw.githack.com/shahzadlone/notes/main/notes/bay/index.html)
 
 **Give an agent a project, not your home directory.** Bay keeps a project’s checkout, tools and agent history together. Detach for lunch, stop to free memory, or come back tomorrow and open the same workspace from any terminal.
 
-[**Open your first project**](#open-your-first-project) · [**Interactive guide**](https://raw.githack.com/shahzadlone/bay/main/docs/design/product.html) · [Operator guide](docs/getting-started.md) · [Roadmap](PLAN.md#approved-workspace-first-roadmap)
+[**Open your first project**](#open-your-first-project) · [**Interactive guide**](https://raw.githack.com/shahzadlone/notes/main/notes/bay/index.html) · [Operator guide](docs/getting-started.md) · [Roadmap](PLAN.md#approved-workspace-first-roadmap)
 
 ## A day in Bay
 
@@ -31,7 +31,7 @@ A **workspace** is the project you return to. A **barrier** is what separates it
 | What happens when I rejoin? | Open the configured shell or agent. Multiple attached clients can type. | [One controller](docs/design/console.md) per terminal, with Watch, Request control and Open separate shell. |
 | What does it cost? | Fixed guest memory and disk ceilings; a sparse disk can grow within its limit. | [Process isolation](docs/design/process-pilot.md) with ordinary host allocation and optional shared resource limits. No fixed concurrency promise. |
 
-**Explore the design.** Try the [checkpoint timeline](https://raw.githack.com/shahzadlone/bay/main/docs/design/product.html#history) or the [DefraDB team demo](https://raw.githack.com/shahzadlone/bay/main/docs/design/product.html#defradb). These browser previews use raw.githack.com. You can also [download the standalone HTML](https://github.com/shahzadlone/bay/raw/refs/heads/main/docs/design/product.html) and open it offline.
+**Explore the design.** Try the [checkpoint timeline](https://raw.githack.com/shahzadlone/notes/main/notes/bay/index.html#history) or [how DefraDB helps two workspaces share a change](https://raw.githack.com/shahzadlone/notes/main/notes/bay/index.html#defradb). Explore the [barrier switcher](https://raw.githack.com/shahzadlone/notes/main/notes/bay/index.html#switcher), [tool comparisons](https://raw.githack.com/shahzadlone/notes/main/notes/bay/index.html#tools) and [command guide](https://raw.githack.com/shahzadlone/notes/main/notes/bay/index.html#commands). Browser previews use raw.githack.com. You can also [download the standalone HTML](https://github.com/shahzadlone/bay/raw/refs/heads/main/docs/design/product.html) and open it offline.
 
 The [proposed integration](PLAN.md#defradb-integration-and-independent-pinc-port) uses DefraDB to search approved history and PINC for transport. Bay still decides what may be shared. Neither is required to run Bay today.
 
