@@ -32,6 +32,26 @@ fn preview(args: &[String], hash: &str) -> Result<bool> {
     }
 }
 
+struct BeforeWrite<'a> {
+    ws: &'a Path,
+    cfg: &'a Config,
+}
+impl bay_reconcile::BeforeWrite for BeforeWrite<'_> {
+    fn capture(&self, direction: &str, plan: &str) -> bay_reconcile::Result<()> {
+        if self.cfg.checkpoints.before(direction) {
+            bay_history::save_once(
+                self.ws,
+                direction,
+                None,
+                self.cfg.checkpoints.limit(),
+                &format!("before:{plan}"),
+            )
+            .map_err(std::io::Error::other)?;
+        }
+        Ok(())
+    }
+}
+
 fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let (id, options) = args
         .split_first()
@@ -52,6 +72,9 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
                 &serde_json::json!({"plan_id":hash,"undo":receipt,"target":"private Draft","before":original.after_sha256,"after":original.before_sha256}),
             );
         }
+        if cfg.checkpoints.before("restore") {
+            bay_history::save(ws, "restore", None, cfg.checkpoints.limit())?;
+        }
         bay_history::undo_restore(ws, receipt, false)?;
         return Ok(());
     }
@@ -60,6 +83,25 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     if preview(options, &hash)? {
         output(&serde_json::json!({"plan_id":hash,"changes":plan,"target":"private Draft"}))
     } else {
+        if cfg.checkpoints.before("restore") && plan.before_sha256 != plan.after_sha256 {
+            let points = bay_history::list(ws)?;
+            let point = points
+                .iter()
+                .find(|p| p.id == *id)
+                .ok_or_else(|| Error::Refused("checkpoint expired".into()))?;
+            let pin = !point.protected && !point.pinned;
+            if pin {
+                bay_history::pin(ws, id, true, false, None)?;
+            }
+            let result = bay_history::save(ws, "restore", None, cfg.checkpoints.limit())
+                .map(|_| ())
+                .and_then(|_| bay_history::restore_reviewed(ws, id, &plan.before_sha256));
+            if pin {
+                bay_history::pin(ws, id, false, false, cfg.checkpoints.limit())?;
+            }
+            result?;
+            return Ok(());
+        }
         bay_history::restore_reviewed(ws, id, &plan.before_sha256)?;
         Ok(())
     }
@@ -115,6 +157,28 @@ pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     match cmd {
         "checkpoint" => return checkpoint(ws, &cfg, rest),
         "restore" => return restore(ws, &cfg, rest),
+        "migrate" => return crate::migration::run(root, ws, &cfg, args),
+        "entry" => match rest {
+            [op] if op == "status" => {
+                return output(
+                    &serde_json::json!({"entry":cfg.entry,"omp":bay_entry::selected(ws)?}),
+                );
+            }
+            [op] if op == "reset" => bay_entry::reset(
+                ws,
+                &cfg.entry.kind,
+                &cfg.entry.command()?,
+                &cfg.entry.path()?,
+            )?,
+            [op, id] if op == "select" && cfg.entry.kind == "omp" => {
+                bay_entry::select(ws, id, &cfg.entry.path()?)?
+            }
+            _ => {
+                return Err(Error::Refused(
+                    "entry status | reset | select UUID (OMP only)".into(),
+                ));
+            }
+        },
         "rename" if rest.len() == 1 => {
             let _guard = store::lock(root)?;
             workspace::unique(root, &rest[0], Some(cfg.id))?;
@@ -168,7 +232,9 @@ pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
             require!(host.canonicalize()? == host, "host destination moved");
             // Reconciliation holds its own host lock; reacquire for the
             // independent, full-tree comparison only after it returns.
-            if let Some(receipt) = bay_reconcile::run(ws, host, args)? {
+            if let Some(receipt) =
+                bay_reconcile::run_guarded(ws, host, args, &BeforeWrite { ws, cfg: &cfg })?
+            {
                 let _host_lock = store::lock(host).map_err(|e| {
                     Error::Refused(format!("Applied; could not compare for protection: {e}"))
                 })?;

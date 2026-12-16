@@ -11,6 +11,9 @@ path = "src/main.rs"
 
 [dependencies]
 bay-core = { path = "../bay-core" }
+bay-entry = { path = "../bay-entry" }
+bay-peers = { path = "../bay-peers" }
+tar = { version = "0.4.46", default-features = false }
 bay-sandbox = { path = "../bay-sandbox" }
 bay-profiles = { path = "../bay-profiles" }
 bay-broker = { path = "../bay-broker" }
@@ -24,7 +27,7 @@ libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-rustix.workspace = true
+rustix = {workspace = true, features=["net"]}
 tempfile.workspace = true
 thiserror.workspace = true
 toml.workspace = true

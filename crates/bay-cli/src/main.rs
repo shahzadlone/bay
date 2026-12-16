@@ -1,9 +1,13 @@
 #[macro_use]
 mod error;
 mod actions;
+mod clients;
 mod config;
 mod dashboard;
 mod git;
+mod image;
+mod join;
+mod migration;
 mod runtime;
 mod scope;
 mod store;
@@ -30,8 +34,15 @@ const HELP: &str = "Bay · Rust Linux preview
   bay start | stop | emergency-stop ID   supervise or end a run
   bay exec ID -- COMMAND ...             batch command on stopped Draft
   bay checkpoint [--label TEXT]          save a recovery point
-  bay checkpoint list|receipts|diff ID|verify ID|pin ID|unpin ID|reset
-  bay restore POINT [-n | --confirm PLAN]
+  bay checkpoint list|receipts|usage|budget BYTES|diff ID|verify ID|pin ID|unpin ID|reset
+  bay restore POINT | restore --undo RECEIPT [-n | --confirm PLAN]
+  bay entry status|reset|select UUID      manage native conversation or exec receipt
+  bay policy list|grant-model|grant-git|revoke
+  bay peer note|release|receive|list|cancel
+  bay image add --oci LAYOUT --digest sha256:HEX
+  bay migrate --barrier process|container [--oci DIGEST] --key KEY --out BACKUP -n
+  bay image add [--sha256 HEX] TAR       register a VM shell image
+  bay enroll --image HEX ID              create an offline microVM
   bay apply | absorb | resolve | undo    review before writing
   bay config explain | refresh           inspect settings or review changes
   bay profile list|diff|publish|resolve|status|refresh
@@ -98,6 +109,27 @@ fn run(mut args: Vec<String>) -> Result<()> {
         "profile" if !matches!(args.get(1).map(String::as_str), Some("status" | "refresh")) => {
             Ok(bay_profiles::run(&root, &args)?)
         }
+        "image" if args.get(2).is_some_and(|s| s == "--oci") => {
+            let [_, add, _, path, flag, digest] = args.as_slice() else {
+                return Err(Error::Refused(
+                    "image add --oci LAYOUT --digest sha256:HEX".into(),
+                ));
+            };
+            require!(
+                add == "add" && flag == "--digest",
+                "image add --oci LAYOUT --digest sha256:HEX"
+            );
+            image::import(&root, path, digest)
+        }
+        "image" => Ok(bay_msb::create(&root, &args)?),
+        "enroll"
+            if args
+                .iter()
+                .take_while(|s| s.as_str() != "--")
+                .any(|s| s == "--image" || s.starts_with("--image=")) =>
+        {
+            Ok(bay_msb::create(&root, &args)?)
+        }
         "enroll" => workspace::enroll(&root, &args).map(|_| ()),
         "list" => dashboard::list(&root, &args[1..]),
         "-i" | "--interactive" if args.len() == 1 => dashboard::browse(&root),
@@ -160,6 +192,18 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
     let cmd = args[0].as_str();
     let rest = &args[1..];
     match cmd {
+        "peer" => Ok(bay_peers::run(root, &ws, &args)?),
+        "attach" if rest.len() == 1 => {
+            require!(
+                io::stdin().is_terminal() && io::stdout().is_terminal(),
+                "attach needs a terminal"
+            );
+            let id = Uuid::parse_str(&rest[0])
+                .map_err(|_| Error::Refused("expected terminal UUID".into()))?;
+            runtime::client(&ws, &cfg, &format!("attach {id}"))
+        }
+        "terminals" if rest.is_empty() => runtime::client(&ws, &cfg, "terminals"),
+        "policy" => Ok(bay_broker::run(&ws, &args)?),
         "status" | "plan" => {
             require!(
                 rest.is_empty() || rest == ["--json"],

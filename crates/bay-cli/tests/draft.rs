@@ -67,6 +67,35 @@ impl Fixture {
 }
 
 #[test]
+fn changing_policy_invalidates_an_earlier_review() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let config = ws.join("bay.toml");
+    let original = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        format!("{original}\n[lifecycle]\non_detach=\"stop\"\n"),
+    )
+    .unwrap();
+    let preview = f.ok(&["config", "refresh", "-n"]);
+    let review = preview
+        .split_once("Review ID: ")
+        .unwrap()
+        .1
+        .lines()
+        .next()
+        .unwrap();
+    fs::write(
+        &config,
+        format!("{original}\n[lifecycle]\non_empty=\"stop\"\n"),
+    )
+    .unwrap();
+    let before = fs::read(ws.join("bay.lock")).unwrap();
+    f.bad(&["config", "refresh", "--confirm", review]);
+    assert_eq!(fs::read(ws.join("bay.lock")).unwrap(), before);
+}
+
+#[test]
 fn manual_restore_binds_approval_to_reviewed_tree() {
     let f = Fixture::new();
     let ws = f.enroll();

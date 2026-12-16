@@ -20,7 +20,7 @@ fn size((cols, rows): (u16, u16)) -> libc::winsize {
     }
 }
 
-pub(crate) fn open(mut command: Command) -> Result<(File, Child)> {
+pub(crate) fn open(mut command: Command, omp: Option<&std::path::Path>) -> Result<(File, Child)> {
     let (mut master, mut slave) = (-1, -1);
     // SAFETY: openpty writes exactly two owned descriptors. Attach the fresh
     // slave only; a host terminal must never be passed to an untrusted shell.
@@ -52,6 +52,14 @@ pub(crate) fn open(mut command: Command) -> Result<(File, Child)> {
             }
             Ok(())
         });
+    }
+    if let Some(ws) = omp {
+        let mut number = 0u32;
+        // SAFETY: TIOCGPTN writes one unsigned int for an open PTY master.
+        if unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCGPTN, &mut number) } < 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        bay_entry::register_terminal(ws, number)?;
     }
     Ok((master, command.spawn()?))
 }
@@ -89,7 +97,13 @@ impl Drop for Raw {
     }
 }
 
-pub(crate) fn attach(mut stream: UnixStream, watch: bool) -> Result<()> {
+pub(crate) fn attach(
+    mut stream: UnixStream,
+    watch: bool,
+    ws: &std::path::Path,
+    lease: uuid::Uuid,
+    on_detach: bool,
+) -> Result<()> {
     require!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "attachment requires a terminal"
@@ -125,8 +139,14 @@ pub(crate) fn attach(mut stream: UnixStream, watch: bool) -> Result<()> {
         }
         if tty_ready {
             let n = input.read(&mut buf)?;
-            if n == 0 || buf[..n].contains(&0x1d) {
+            if n == 0 {
                 break;
+            }
+            if buf[..n].contains(&0x1d) {
+                if watch || crate::clients::leave(ws, lease, on_detach)? {
+                    break;
+                }
+                continue;
             }
             if !watch {
                 stream.write_all(&[1])?;

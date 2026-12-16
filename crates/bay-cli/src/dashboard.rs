@@ -21,7 +21,7 @@ fn local(ws: &Path, cfg: &Config, live: bool) -> Value {
     } else {
         "unknown".into()
     };
-    json!({"version":2,"id":cfg.id,"name":cfg.name,"phase":phase,"barrier":"process","mode":"copy","network":cfg.network.mode,"binding":cfg.workspace.binding,"entry_kind":cfg.entry.kind,"generation":cfg.generation})
+    json!({"version":2,"id":cfg.id,"name":cfg.name,"phase":phase,"barrier":cfg.barrier.kind,"image":cfg.barrier.image,"mode":"copy","network":cfg.network.mode,"binding":cfg.workspace.binding,"entry_kind":cfg.entry.kind,"generation":cfg.generation})
 }
 
 pub(crate) fn describe(ws: &Path, cfg: &Config, json: bool) -> Result<()> {
@@ -40,8 +40,14 @@ pub(crate) fn describe(ws: &Path, cfg: &Config, json: bool) -> Result<()> {
         return actions::output(&value);
     }
     println!(
-        "{} · {} · {}\nProcess sandbox · Draft Mode — Copy Workspace · {}\nEntry: {} · Pending preferences: {}",
-        cfg.name, cfg.id, value["phase"], cfg.network.mode, cfg.entry.kind, pending
+        "{} · {} · {}\n{} · Draft Mode — Copy Workspace · {}\nEntry: {} · Pending preferences: {}",
+        cfg.name,
+        cfg.id,
+        text(&value, "phase"),
+        cfg.barrier.kind,
+        cfg.network.mode,
+        cfg.entry.kind,
+        pending
     );
     Ok(())
 }
@@ -73,7 +79,9 @@ fn name(row: &Value) -> &str {
     row["name"].as_str().unwrap_or_else(|| text(row, "id"))
 }
 fn line(row: &Value) -> String {
-    let mode = if row["version"] == 2 {
+    let mode = if row["barrier"] == "container" {
+        "Container · Draft"
+    } else if row["version"] == 2 {
         "Process · Draft"
     } else {
         "microVM"

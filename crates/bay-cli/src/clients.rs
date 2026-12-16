@@ -1,0 +1,151 @@
+use crate::{
+    Error, Result,
+    config::Config,
+    runtime::{connect, request},
+    terminal,
+};
+use std::{
+    fs::File,
+    io::{self, Write},
+    os::{fd::AsRawFd, unix::net::UnixStream},
+    path::Path,
+    process::Child,
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+
+pub(crate) struct Pending {
+    pub id: Uuid,
+    pub socket: UnixStream,
+    pub until: Instant,
+    pub pid: u32,
+}
+pub(crate) struct Shell {
+    pub id: Uuid,
+    pub master: File,
+    pub child: Child,
+    pub stream: Option<UnixStream>,
+}
+impl Shell {
+    pub fn pump(&mut self) -> Result<bool> {
+        use io::Read;
+        let mut buf = [0; 8192];
+        match self.master.read(&mut buf) {
+            Ok(n) if n > 0 => {
+                if self
+                    .stream
+                    .as_mut()
+                    .is_some_and(|s| s.write_all(&buf[..n]).is_err())
+                {
+                    self.stream = None
+                }
+            }
+            Err(e)
+                if e.kind() != io::ErrorKind::WouldBlock && e.raw_os_error() != Some(libc::EIO) =>
+            {
+                return Err(e.into());
+            }
+            _ => (),
+        }
+        if let Some(stream) = &mut self.stream {
+            if terminal::ready(stream.as_raw_fd(), -1, 0)?.0
+                && terminal::forward(stream, &mut self.master).is_err()
+            {
+                self.stream = None;
+            }
+        }
+        Ok(self.child.try_wait()?.is_some())
+    }
+}
+
+pub(crate) fn notify(
+    s: &mut UnixStream,
+    viewer: bool,
+    ws: &Path,
+    cfg: &Config,
+    reply: &str,
+) -> Result<()> {
+    let lease = reply
+        .strip_prefix("attached ")
+        .ok_or_else(|| Error::Refused(reply.into()))?;
+    let token =
+        Uuid::parse_str(lease).map_err(|_| Error::Refused("invalid terminal attachment".into()))?;
+    eprintln!(
+        "{} · {} · Draft Mode — Copy Workspace",
+        cfg.name, cfg.barrier.kind
+    );
+    terminal::attach(
+        s.try_clone()?,
+        viewer,
+        ws,
+        token,
+        cfg.lifecycle.on_detach == "stop",
+    )
+}
+
+pub(crate) fn occupied(ws: &Path, cfg: &Config, lease: &str) -> Result<()> {
+    let token =
+        Uuid::parse_str(lease).map_err(|_| Error::Refused("invalid session owner".into()))?;
+    let Some(action) = crate::join::choose(&cfg.name, &token.to_string())? else {
+        return Ok(());
+    };
+    let mut stream = connect(ws)?;
+    stream.set_read_timeout(Some(Duration::from_secs(35)))?;
+    if action == "request" {
+        eprintln!(
+            "Waiting up to 30 seconds. Ask the current writer to press Ctrl-] to review your request."
+        );
+    }
+    let reply = request(&mut stream, &format!("{action} {token}"))?;
+    notify(&mut stream, action == "watch", ws, cfg, &reply)
+}
+
+/// Only the attached client issues a decision on its own trusted host socket.
+/// Untrusted terminal output is never interpreted as a handoff or stop request.
+pub(crate) fn leave(ws: &Path, lease: Uuid, on_detach: bool) -> Result<bool> {
+    use crossterm::{
+        cursor,
+        event::{self, Event, KeyCode, KeyEventKind},
+        execute,
+        terminal::{Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
+    };
+    let mut socket = connect(ws)?;
+    let reply = request(&mut socket, &format!("leaving {lease}"))?;
+    if reply == "detach" || reply == "last" && !on_detach {
+        return Ok(true);
+    }
+    let question = if reply == "last" {
+        "Checkpoint policy applies. End this run? Files remain, unsaved process memory will be lost. y stop · Esc cancel".to_owned()
+    } else {
+        format!(
+            "Hand control to {reply}? You will disconnect. This Draft stays private until Apply. y approve · Esc decline"
+        )
+    };
+    let mut output = io::stdout();
+    execute!(
+        output,
+        EnterAlternateScreen,
+        Clear(ClearType::All),
+        cursor::MoveTo(0, 0)
+    )?;
+    write!(output, "Bay · Host review\r\n{question}\r\n")?;
+    output.flush()?;
+    let key = event::read();
+    execute!(output, LeaveAlternateScreen)?;
+    let approve =
+        matches!(key?,Event::Key(k) if k.kind==KeyEventKind::Press&&k.code==KeyCode::Char('y'));
+    if reply == "last" && !approve {
+        return Ok(false);
+    }
+    let mut decision = connect(ws)?;
+    decision.set_read_timeout(None)?;
+    let verb = if reply == "last" {
+        "end"
+    } else if approve {
+        "grant"
+    } else {
+        "decline"
+    };
+    let status = request(&mut decision, &format!("{verb} {lease} {reply}"))?;
+    Ok(status != "declined")
+}

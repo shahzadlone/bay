@@ -71,8 +71,32 @@ pub(crate) enum Retain {
 pub(crate) struct Checkpoints {
     pub frequency: String,
     pub retain: Retain,
+    pub on_stop: Option<bool>,
+    pub on_open: Option<bool>,
+    pub on_handoff: Option<bool>,
+    pub before_write: Option<Vec<String>>,
+    #[serde(default)]
+    pub interval_minutes: u64,
+}
+fn keep() -> String {
+    "keep".into()
 }
 impl Checkpoints {
+    pub fn stop(&self) -> bool {
+        self.on_stop.unwrap_or(self.frequency != "manual")
+    }
+    pub fn open(&self) -> bool {
+        self.on_open.unwrap_or(self.frequency == "frequent")
+    }
+    pub fn handoff(&self) -> bool {
+        self.on_handoff.unwrap_or(self.frequency == "frequent")
+    }
+    pub fn before(&self, event: &str) -> bool {
+        self.before_write.as_ref().map_or(
+            matches!(self.frequency.as_str(), "balanced" | "frequent"),
+            |list| list.iter().any(|e| e == event),
+        )
+    }
     pub fn limit(&self) -> Option<usize> {
         match self.retain {
             Retain::Count(n) => Some(n),
@@ -89,11 +113,17 @@ pub(crate) struct Network {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Lifecycle {
     pub on_empty: String,
+    #[serde(default = "keep")]
+    pub on_detach: String,
+    #[serde(default)]
+    pub idle_shutdown_minutes: u64,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Barrier {
     pub kind: String,
+    pub image: Option<String>,
+    pub inventory: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -112,6 +142,8 @@ pub(crate) struct Config {
     pub network: Network,
     pub lifecycle: Lifecycle,
     pub barrier: Barrier,
+    #[serde(default)]
+    pub peers: bay_peers::Peers,
 }
 impl Config {
     pub fn validate(&self) -> Result<()> {
@@ -134,15 +166,43 @@ impl Config {
             "invalid workspace name"
         );
         require!(
-            self.workspace.mode == "copy" && self.barrier.kind == "process",
-            "only process Drafts are qualified for this path"
+            self.workspace.mode == "copy"
+                && match self.barrier.kind.as_str() {
+                    "process" => self.barrier.image.is_none() && self.barrier.inventory.is_none(),
+                    "container" =>
+                        self.network.mode == "off"
+                            && self
+                                .barrier
+                                .image
+                                .as_deref()
+                                .and_then(|id| id.strip_prefix("sha256:"))
+                                .is_some_and(bay_core::valid_digest)
+                            && self
+                                .barrier
+                                .inventory
+                                .as_deref()
+                                .is_some_and(bay_core::valid_digest),
+                    _ => false,
+                },
+            "use a process Draft or an offline container with an imported, pinned OCI image"
         );
         require!(
             matches!(self.network.mode.as_str(), "off" | "balanced"),
             "unsupported network policy"
         );
         require!(
-            matches!(self.checkpoints.frequency.as_str(), "manual" | "minimal")
+            matches!(
+                self.checkpoints.frequency.as_str(),
+                "manual" | "minimal" | "balanced" | "frequent"
+            ) && self.checkpoints.interval_minutes <= 525600
+                && self
+                    .checkpoints
+                    .before_write
+                    .as_ref()
+                    .is_none_or(|list| list.iter().all(|e| matches!(
+                        e.as_str(),
+                        "apply" | "absorb" | "restore" | "migrate" | "peer-accept"
+                    )))
                 && !matches!(&self.checkpoints.retain,Retain::All(s) if s!="all"),
             "unsupported checkpoint policy"
         );
@@ -151,7 +211,9 @@ impl Config {
             "retention must be positive or all"
         );
         require!(
-            matches!(self.lifecycle.on_empty.as_str(), "keep" | "stop"),
+            matches!(self.lifecycle.on_empty.as_str(), "keep" | "stop")
+                && matches!(self.lifecycle.on_detach.as_str(), "keep" | "stop")
+                && self.lifecycle.idle_shutdown_minutes <= 525600,
             "invalid lifecycle policy"
         );
         require!(
@@ -161,8 +223,12 @@ impl Config {
             ) && (!self.workspace.exchange || self.workspace.source.is_some()),
             "invalid seed or exchange target"
         );
-        self.entry.command()?;
-        self.entry.path()?;
+        self.peers.validate(self.id)?;
+        bay_entry::validate(
+            &self.entry.kind,
+            &self.entry.command()?,
+            &self.entry.path()?,
+        )?;
         Ok(())
     }
 }
@@ -256,7 +322,14 @@ pub(crate) fn resolve(root: &Path, text: &str, generation: u64) -> Result<Config
     table.insert("generation".into(), toml::Value::try_from(generation)?);
     table.insert("owner".into(), store::owner(root)?.into());
     table.insert("digest".into(), digest_source(text).into());
-    let config: Config = toml::Value::Table(table).try_into()?;
+    let mut config: Config = toml::Value::Table(table).try_into()?;
+    require!(
+        config.barrier.inventory.is_none(),
+        "image inventory is a resolved lock field"
+    );
+    if let Some(id) = config.barrier.image.as_deref() {
+        config.barrier.inventory = Some(crate::image::resolve(root, id)?.1);
+    }
     config.validate()?;
     Ok(config)
 }

@@ -21,6 +21,10 @@ pub(crate) enum Error {
     #[error(transparent)]
     Registry(#[from] bay_core::Error),
     #[error(transparent)]
+    Session(#[from] bay_entry::Error),
+    #[error(transparent)]
+    Peers(#[from] bay_peers::Error),
+    #[error(transparent)]
     History(#[from] bay_history::Error),
     #[error(transparent)]
     Sandbox(#[from] bay_sandbox::Error),

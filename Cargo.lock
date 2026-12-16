@@ -141,18 +141,25 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 name = "bay-broker"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "libc",
+ "memchr",
  "nix",
  "rustix 1.1.6",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror",
  "tokio",
  "tokio-rustls",
+ "toml",
+ "uuid",
  "webpki-roots",
+ "zeroize",
 ]
 
 [[package]]
@@ -182,8 +189,10 @@ dependencies = [
  "bay-broker",
  "bay-catalog",
  "bay-core",
+ "bay-entry",
  "bay-history",
  "bay-msb",
+ "bay-peers",
  "bay-profiles",
  "bay-reconcile",
  "bay-sandbox",
@@ -195,6 +204,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tar",
  "tempfile",
  "thiserror",
  "toml",
@@ -214,6 +224,19 @@ dependencies = [
  "tempfile",
  "thiserror",
  "time",
+]
+
+[[package]]
+name = "bay-entry"
+version = "0.1.0"
+dependencies = [
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "uuid",
 ]
 
 [[package]]
@@ -255,6 +278,26 @@ version = "0.1.0"
 dependencies = [
  "bay-core",
  "bay-profiles",
+ "clap",
+ "libc",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "thiserror",
+ "toml",
+ "uuid",
+]
+
+[[package]]
+name = "bay-peers"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "getrandom 0.3.4",
+ "hmac",
  "libc",
  "rustix 1.1.6",
  "serde",
@@ -262,7 +305,9 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror",
+ "toml",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -635,6 +680,16 @@ name = "fiat-crypto"
 version = "0.2.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
+
+[[package]]
+name = "filetime"
+version = "0.2.30"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
+dependencies = [
+ "cfg-if",
+ "libc",
+]
 
 [[package]]
 name = "find-msvc-tools"
@@ -1575,6 +1630,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "tar"
+version = "0.4.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
+dependencies = [
+ "filetime",
+ "libc",
 ]
 
 [[package]]

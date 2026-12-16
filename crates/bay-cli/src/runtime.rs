@@ -1,9 +1,12 @@
+mod control;
+use crate::clients::{self, Pending, Shell};
 use crate::{
     Error, Result,
     config::{self, Config},
     scope::Scope,
     store, terminal,
 };
+use std::time::Instant;
 use std::{
     env,
     fs::{self, File},
@@ -19,17 +22,18 @@ use std::{
     process::{Child, Command, Stdio},
     time::Duration,
 };
+use uuid::Uuid;
 
 fn endpoint(dir: &File) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}/control.sock", dir.as_raw_fd()))
 }
-fn connect(ws: &Path) -> Result<UnixStream> {
+pub(crate) fn connect(ws: &Path) -> Result<UnixStream> {
     let directory = File::open(ws)?;
     let socket = UnixStream::connect(endpoint(&directory))?;
     socket.set_read_timeout(Some(Duration::from_secs(3)))?;
     Ok(socket)
 }
-fn request(s: &mut UnixStream, request: &str) -> Result<String> {
+pub(crate) fn request(s: &mut UnixStream, request: &str) -> Result<String> {
     require!(
         request.len() < 4096 && !request.contains('\n'),
         "invalid control message"
@@ -58,7 +62,11 @@ pub(crate) fn state(ws: &Path) -> String {
     if let Ok(mut s) = connect(ws) {
         return request(&mut s, "status").unwrap_or_else(|_| "unknown".into());
     }
-    if store::lock(ws).is_err() || ws.join("scope").exists() || ws.join("updating").exists() {
+    if store::lock(ws).is_err()
+        || ws.join("scope").exists()
+        || ws.join("updating").exists()
+        || ws.join("migrating").exists()
+    {
         return "unknown".into();
     }
     "stopped".into()
@@ -67,6 +75,7 @@ pub(crate) fn state(ws: &Path) -> String {
 pub(crate) fn offline(ws: &Path) -> Result<File> {
     let lock = store::lock(ws)?;
     Scope::reconcile(ws)?;
+    crate::migration::recover(ws)?;
     // Only a reconciled, exclusively owned workspace may retire a stale socket.
     let socket = endpoint(&lock);
     if socket.try_exists()? {
@@ -89,7 +98,7 @@ fn prepare(ws: &Path, cfg: &Config) -> Result<(Scope, Option<bay_broker::Broker>
         let p = ws.join(path);
         require!(p.symlink_metadata()?.is_dir(), "invalid writable root");
     }
-    bay_sandbox::preflight()?;
+    bay_sandbox::preflight_image(crate::image::runtime(ws, cfg)?.as_deref())?;
     let scope = Scope::create(ws)?;
     let broker = if cfg.network.mode == "balanced" {
         Some(bay_broker::start(ws)?)
@@ -108,12 +117,19 @@ pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
         "workspace settings changed; retry"
     );
     let (scope, broker) = prepare(ws, cfg)?;
-    let mut cmd = bay_sandbox::command(
-        ws,
-        argv,
-        &cfg.entry.path()?,
-        broker.as_ref().map(|b| b.socket()),
-    )?;
+    if cfg.checkpoints.open() {
+        bay_history::save(ws, "open", None, cfg.checkpoints.limit())?;
+    }
+    let mut cmd = if let Some(usr) = crate::image::runtime(ws, cfg)? {
+        bay_sandbox::container(ws, argv, &cfg.entry.path()?, &usr)?
+    } else {
+        bay_sandbox::command(
+            ws,
+            argv,
+            &cfg.entry.path()?,
+            broker.as_ref().map(|b| b.socket()),
+        )?
+    };
     // No host terminal descriptor is passed to a batch program.
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -130,7 +146,7 @@ pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
         .join()
         .map_err(|_| Error::Refused("stderr reader failed".into()))??;
     result?;
-    if cfg.checkpoints.frequency != "manual" {
+    if cfg.checkpoints.stop() {
         bay_history::save(ws, "on_stop", None, cfg.checkpoints.limit())?;
     }
     if !status.success() {
@@ -195,28 +211,14 @@ pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
-    match reply.as_str() {
-        "attached" => terminal::attach(s, op == "watch"),
-        "occupied" => {
-            let answer = crate::workspace::prompt(
-                "Terminal occupied. Watch read-only (w), or cancel (Enter)? ",
-            )?;
-            if answer == "w" {
-                let mut viewer = connect(ws)?;
-                require!(
-                    request(&mut viewer, "watch")? == "attached",
-                    "terminal changed"
-                );
-                terminal::attach(viewer, true)
-            } else {
-                Ok(())
-            }
-        }
-        _ => {
-            println!("{reply}");
-            Ok(())
-        }
+    if reply.starts_with("attached ") {
+        return clients::notify(&mut s, op == "watch", ws, cfg, &reply);
     }
+    if let Some(lease) = reply.strip_prefix("occupied ") {
+        return clients::occupied(ws, cfg, lease);
+    }
+    println!("{reply}");
+    Ok(())
 }
 
 struct Run<'a> {
@@ -228,6 +230,13 @@ struct Run<'a> {
     writer: Option<UnixStream>,
     watchers: Vec<UnixStream>,
     tail: std::collections::VecDeque<u8>,
+    lease: Uuid,
+    pending: Option<Pending>,
+    shells: Vec<Shell>,
+    empty_since: Instant,
+    last_save: Instant,
+    started: bool,
+    problem: Option<String>,
 }
 impl Run<'_> {
     fn phase(&self) -> &str {
@@ -244,27 +253,45 @@ impl Run<'_> {
             self.cfg.entry.command()?
         };
         require!(!argv.is_empty(), "no automatic entry; use bay shell");
-        let (mut cmd, mut ready) = bay_sandbox::terminal_ready(
-            self.ws,
-            &argv,
-            &self.cfg.entry.path()?,
-            self.broker.as_ref().map(|x| x.socket()),
-        )?;
+        let kind = if shell { "shell" } else { &self.cfg.entry.kind };
+        self.job = Some(self.spawn_terminal(kind, &argv, true)?);
+        self.started = true;
+        Ok(())
+    }
+    fn spawn_terminal(&self, kind: &str, argv: &[String], primary: bool) -> Result<(File, Child)> {
+        let cwd = self.cfg.entry.path()?;
+        let usr = crate::image::runtime(self.ws, &self.cfg)?;
+        let prepared;
+        let argv = if primary {
+            prepared = bay_entry::prepare(self.ws, kind, argv, &cwd)?;
+            prepared.as_slice()
+        } else {
+            argv
+        };
+        let (mut cmd, mut ready) = if let Some(usr) = usr {
+            bay_sandbox::container_terminal(self.ws, argv, &cwd, &usr)?
+        } else {
+            bay_sandbox::terminal_ready(
+                self.ws,
+                argv,
+                &cwd,
+                self.broker.as_ref().map(|x| x.socket()),
+            )?
+        };
         self.scope.join(&mut cmd)?;
-        let (master, mut child) = terminal::open(cmd)?;
+        let (master, mut child) = terminal::open(cmd, (kind == "omp").then_some(self.ws))?;
         let mut byte = [0];
         if !terminal::ready(ready.as_raw_fd(), -1, 8000)?.0
             || ready.read_exact(&mut byte).is_err()
             || byte != [b'1']
         {
-            self.scope.clear()?;
+            let _ = child.kill();
             child.wait()?;
             return Err(Error::Refused(
                 "sandbox setup failed; no terminal attached".into(),
             ));
         }
-        self.job = Some((master, child));
-        Ok(())
+        Ok((master, child))
     }
     fn capture(&self, cause: &str, label: Option<&str>, stop: bool) -> Result<String> {
         self.scope.freeze()?;
@@ -277,9 +304,14 @@ impl Run<'_> {
     fn handle(&mut self, s: &mut UnixStream, op: &str) -> Result<bool> {
         match op {
             "status" => writeln!(s, "{}", self.phase())?,
+            "terminals" => writeln!(
+                s,
+                "{}",
+                serde_json::json!({"primary":self.job.is_some(),"writer":self.writer.is_some(),"viewers":self.watchers.len(),"error":self.problem,"shells":self.shells.iter().map(|sh|serde_json::json!({"id":sh.id,"attached":sh.stream.is_some()})).collect::<Vec<_>>()})
+            )?,
             "start" => writeln!(s, "running")?,
             "stop" | "emergency-stop" => {
-                let point = if op == "stop" && self.cfg.checkpoints.frequency != "manual" {
+                let point = if op == "stop" && self.cfg.checkpoints.stop() {
                     Some(self.capture("on_stop", None, true)?)
                 } else {
                     None
@@ -289,6 +321,9 @@ impl Run<'_> {
                 if let Some((_, mut job)) = self.job.take() {
                     job.wait()?;
                 }
+                for mut shell in self.shells.drain(..) {
+                    shell.child.wait()?;
+                }
                 let _ = writeln!(
                     s,
                     "stopped · {}",
@@ -297,36 +332,38 @@ impl Run<'_> {
                 return Ok(true);
             }
             "open" | "shell" | "watch" => {
-                if op != "watch" && self.writer.is_some() {
-                    writeln!(s, "occupied")?;
+                if op == "watch" {
+                    self.watch(s)?;
+                    return Ok(false);
+                }
+                if self.writer.is_some() {
+                    writeln!(s, "occupied {}", self.lease)?;
                     return Ok(false);
                 }
                 if self.job.is_none() {
-                    require!(op != "watch", "no terminal");
+                    require!(
+                        self.shells.is_empty() || op == "shell" || self.cfg.entry.kind == "shell",
+                        "close extra shells before launching the configured entry"
+                    );
                     if op == "open" && self.cfg.entry.kind == "none" {
                         writeln!(s, "running · no entry configured · use bay shell")?;
                         return Ok(false);
                     }
+                    if self.cfg.checkpoints.open() {
+                        self.capture("open", None, false)?;
+                    }
                     self.entry(op == "shell")?;
+                } else if self.cfg.checkpoints.open() {
+                    self.capture("reattach", None, false)?;
                 }
-                require!(
-                    op != "watch" || self.watchers.len() < 16,
-                    "too many viewers"
-                );
-                writeln!(s, "attached")?;
-                s.write_all(self.tail.make_contiguous())?;
-                if op == "watch" {
-                    self.watchers.push(s.try_clone()?)
-                } else {
-                    self.writer = Some(s.try_clone()?)
-                }
+                self.writer(s)?;
             }
             _ if op.starts_with("checkpoint ") => {
                 let label = op.trim_start_matches("checkpoint ");
                 let point = self.capture("manual", (!label.is_empty()).then_some(label), false)?;
                 writeln!(s, "{point}")?;
             }
-            _ => return Err(Error::Refused("unsupported operation".into())),
+            _ => return self.control(s, op),
         }
         Ok(false)
     }
@@ -370,26 +407,27 @@ impl Run<'_> {
             }
         }
         if child.try_wait()?.is_some() {
-            self.scope.clear()?;
             self.tail.clear();
             self.job = None;
             self.writer = None;
             self.watchers.clear();
-            if self.cfg.lifecycle.on_empty == "stop" {
-                if self.cfg.checkpoints.frequency != "manual" {
-                    bay_history::save(self.ws, "on_stop", None, self.cfg.checkpoints.limit())?;
-                }
-                return Ok(true);
-            }
+            self.empty_since = Instant::now();
         }
         Ok(false)
     }
     fn serve(&mut self, listener: UnixListener) -> Result<()> {
         loop {
             let next = self.job.as_ref().map_or(-1, |(p, _)| p.as_raw_fd());
-            let (accept, _) =
-                terminal::ready(listener.as_raw_fd(), next, if next < 0 { -1 } else { 15 })?;
-            if self.pump()? {
+            let timeout = if next >= 0 || !self.shells.is_empty() {
+                15
+            } else if self.cfg.lifecycle.idle_shutdown_minutes > 0 {
+                1000
+            } else {
+                -1
+            };
+            let (accept, _) = terminal::ready(listener.as_raw_fd(), next, timeout)?;
+            self.pump()?;
+            if self.maintain()? {
                 break;
             }
             if accept {
@@ -404,7 +442,10 @@ impl Run<'_> {
                     Ok(false) => (),
                     Err(e) => {
                         let _ = writeln!(stream, "err {}", e.to_string().replace('\n', " "));
-                        if matches!(op.as_str(), "open" | "shell") && self.job.is_none() {
+                        if matches!(op.as_str(), "open" | "shell")
+                            && self.job.is_none()
+                            && self.shells.is_empty()
+                        {
                             break;
                         }
                     }
@@ -432,6 +473,13 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         watchers: vec![],
         job: None,
         tail: Default::default(),
+        lease: Uuid::new_v4(),
+        pending: None,
+        shells: vec![],
+        empty_since: Instant::now(),
+        last_save: Instant::now(),
+        started: false,
+        problem: None,
     };
     let result = run.serve(listener);
     drop(run);

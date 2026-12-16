@@ -35,6 +35,11 @@ struct Enroll {
     profile: Vec<String>,
     #[arg(long)]
     network: Option<String>,
+    #[arg(
+        long,
+        help = "Run an imported OCI manifest digest with a private, offline /usr"
+    )]
+    oci: Option<String>,
     #[arg(long)]
     entry: Option<String>,
     #[arg(long)]
@@ -153,6 +158,7 @@ struct Request<'a> {
     name: String,
     profiles: Option<Vec<String>>,
     network: Option<config::Network>,
+    barrier: Option<config::Barrier>,
     entry: Option<config::Entry>,
     workspace: &'a Workspace,
 }
@@ -179,7 +185,15 @@ pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
         id,
         name: opt.name,
         profiles: (!opt.profile.is_empty()).then_some(opt.profile),
-        network: opt.network.map(|mode| config::Network { mode }),
+        network: opt
+            .network
+            .or_else(|| opt.oci.as_ref().map(|_| "off".into()))
+            .map(|mode| config::Network { mode }),
+        barrier: opt.oci.map(|id| config::Barrier {
+            kind: "container".into(),
+            image: Some(id),
+            inventory: None,
+        }),
         entry: opt.entry.map(|kind| config::Entry {
             kind,
             argv: opt.argv,
@@ -189,7 +203,8 @@ pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
     })?;
     let locked = config::resolve(root, &text, 1)?;
     eprintln!(
-        "Draft Mode — Copy Workspace · process sandbox\n{}",
+        "Draft Mode — Copy Workspace · {}\n{}",
+        locked.barrier.kind,
         toml::to_string_pretty(&locked)?
     );
     if let Some(src) = &workspace.source {
@@ -297,7 +312,10 @@ pub(crate) fn review(root: &Path, ws: &Path, cfg: &Config, confirm: Option<&str>
         cfg.generation + 1,
     )?;
     require!(
-        cfg.id == next.id && cfg.workspace == next.workspace && cfg.name == next.name,
+        cfg.id == next.id
+            && cfg.workspace == next.workspace
+            && cfg.name == next.name
+            && cfg.barrier == next.barrier,
         "identity or workspace changes require rename or migration"
     );
     let hash = config::digest(&next)?;
