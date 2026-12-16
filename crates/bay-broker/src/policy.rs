@@ -1,25 +1,38 @@
+pub(crate) mod operator;
+
+use crate::audit::Audit;
+use crate::credential::{Credential, Stamp};
 use crate::endpoint::Endpoint;
 use crate::{Error, Result, verify};
-use rustix::fs::OFlags;
-use serde::Deserialize;
-use std::collections::HashMap;
+use rustix::fs::{FlockOperation, OFlags, flock};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, Metadata};
 use std::io::{ErrorKind, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use uuid::Uuid;
 
 const MAX_CONFIG: u64 = 64 * 1024;
 const MAX_TTL: Duration = Duration::from_secs(24 * 3600);
+const FILE: &str = "broker.json";
+const LOCK: &str = "broker.lock";
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
     version: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    binding: Option<Binding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<String>,
     grants: Vec<Grant>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 enum Grant {
     Model {
@@ -27,16 +40,20 @@ enum Grant {
         url: String,
         model: String,
         expires: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        credential: Option<Credential>,
     },
     Git {
         name: String,
         url: String,
         operation: Operation,
         expires: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        credential: Option<Credential>,
     },
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Operation {
     Fetch,
@@ -46,6 +63,15 @@ pub(crate) enum Operation {
 pub(crate) struct Policy {
     routes: HashMap<String, Route>,
     source: Option<Approval>,
+    settings: Option<Approval>,
+    head: Option<Approval>,
+    pub audit: Option<Audit>,
+}
+
+struct Record {
+    config: Config,
+    source: Approval,
+    head: Option<Approval>,
 }
 
 struct Approval {
@@ -65,43 +91,84 @@ pub(crate) enum Service {
     Git(Operation),
 }
 
-#[derive(Clone, Copy)]
+impl Service {
+    pub fn operation(&self) -> &'static str {
+        match self {
+            Self::Model(_) => "model.chat",
+            Self::Git(Operation::Fetch) => "git.fetch",
+            Self::Git(Operation::Push) => "git.push",
+        }
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct Lease {
-    expires: SystemTime,
+    pub expires: u64,
     deadline: Instant,
+    pub credential: Option<Arc<Credential>>,
 }
 
 impl Lease {
-    fn new(expires: u64) -> Result<Self> {
-        let expires = UNIX_EPOCH
+    fn new(expires: u64, credential: Option<Credential>) -> Result<Self> {
+        let end = UNIX_EPOCH
             .checked_add(Duration::from_secs(expires))
             .ok_or(Error::Invalid("invalid grant expiry"))?;
         let now = Instant::now();
-        let ttl = expires
-            .duration_since(SystemTime::now())
-            .unwrap_or_default();
+        let ttl = end.duration_since(SystemTime::now()).unwrap_or_default();
         verify(ttl <= MAX_TTL, "grant exceeds the 24h limit")?;
         Ok(Self {
             expires,
             deadline: now + ttl,
+            credential: credential.map(Arc::new),
         })
     }
 
-    pub fn live(self) -> bool {
-        Instant::now() < self.deadline && SystemTime::now() < self.expires
+    pub fn live(&self) -> bool {
+        Instant::now() < self.deadline
+            && unix_time() < self.expires
+            && self.credential.as_ref().is_none_or(|c| c.current())
     }
 }
 
+pub(crate) fn unix_time() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
 impl Grant {
-    fn resolve(self) -> Result<(String, Route)> {
-        let (name, endpoint, service, expires) = match self {
+    fn fields(&self) -> (&str, &str, u64, Option<&Credential>) {
+        match self {
             Self::Model {
                 name,
                 url,
-                model,
                 expires,
-            } => {
-                let endpoint = Endpoint::parse(&url)?;
+                credential,
+                ..
+            }
+            | Self::Git {
+                name,
+                url,
+                expires,
+                credential,
+                ..
+            } => (name, url, *expires, credential.as_ref()),
+        }
+    }
+
+    fn validate(&self) -> Result<Endpoint> {
+        let (name, url, _, _) = self.fields();
+        verify(
+            (1..=64).contains(&name.len())
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
+            "invalid grant name",
+        )?;
+        let endpoint = Endpoint::parse(url)?;
+        match self {
+            Self::Model { model, .. } => {
                 verify(
                     endpoint.path.ends_with("/chat/completions"),
                     "expected a Chat Completions path",
@@ -113,114 +180,292 @@ impl Grant {
                             .all(|b| b.is_ascii_alphanumeric() || b"_./:-".contains(&b)),
                     "expected one exact model ID",
                 )?;
-                (name, endpoint, Service::Model(model), expires)
             }
+            Self::Git { .. } => verify(
+                endpoint.path.ends_with(".git") && !endpoint.path.ends_with("/.git"),
+                "expected an exact Git repository",
+            )?,
+        }
+        Ok(endpoint)
+    }
+
+    fn resolve(self, endpoint: Endpoint) -> Result<(String, Route)> {
+        let (name, service, expires, credential) = match self {
+            Self::Model {
+                name,
+                model,
+                expires,
+                credential,
+                ..
+            } => (name, Service::Model(model), expires, credential),
             Self::Git {
                 name,
-                url,
                 operation,
                 expires,
-            } => {
-                let endpoint = Endpoint::parse(&url)?;
-                verify(
-                    endpoint.path.ends_with(".git") && !endpoint.path.ends_with("/.git"),
-                    "expected an exact Git repository",
-                )?;
-                (name, endpoint, Service::Git(operation), expires)
-            }
+                credential,
+                ..
+            } => (name, Service::Git(operation), expires, credential),
         };
-        verify(
-            (1..=64).contains(&name.len())
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
-            "invalid grant name",
-        )?;
-        let lease = Lease::new(expires)?;
         Ok((
             name,
             Route {
                 endpoint,
                 service,
-                lease,
+                lease: Lease::new(expires, credential)?,
             },
         ))
     }
 }
 
+fn workspace(ws: &Path) -> Result<Metadata> {
+    let parent = ws.symlink_metadata()?;
+    verify(
+        parent.is_dir()
+            && parent.uid() == rustix::process::geteuid().as_raw()
+            && parent.mode() & 0o022 == 0,
+        "broker requires an operator-owned workspace directory",
+    )?;
+    Ok(parent)
+}
+
+fn available(ws: &Path) -> Result<()> {
+    match ws.join("migrating").symlink_metadata() {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        _ => Err(Error::Invalid("workspace migration in progress")),
+    }
+}
+
+fn open(path: &Path) -> std::io::Result<File> {
+    File::options()
+        .read(true)
+        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32)
+        .open(path)
+}
+
+fn private(m: &Metadata) -> bool {
+    m.is_file()
+        && m.uid() == rustix::process::geteuid().as_raw()
+        && m.mode() & 0o7777 == 0o600
+        && m.nlink() == 1
+}
+
 impl Approval {
+    fn read(path: PathBuf, max: u64) -> Result<Option<(Self, Vec<u8>)>> {
+        let file = match open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let metadata = file.metadata()?;
+        verify(
+            private(&metadata) && metadata.len() <= max,
+            "expected a bounded, private, single-link 0600 operator record",
+        )?;
+        let mut bytes = Vec::with_capacity(metadata.len() as usize);
+        (&file).take(max + 1).read_to_end(&mut bytes)?;
+        let source = Self {
+            path,
+            file,
+            metadata,
+        };
+        verify(
+            source.unchanged() && bytes.len() as u64 <= max,
+            "operator record changed during admission",
+        )?;
+        Ok(Some((source, bytes)))
+    }
+
     // Pin the original inode. Replacing, editing or unlinking the file revokes
     // this run; an updated file can only authorize a subsequent start.
     fn unchanged(&self) -> bool {
-        let old = &self.metadata;
-        let same = |m: Metadata| {
-            m.dev() == old.dev()
-                && m.ino() == old.ino()
-                && m.ctime() == old.ctime()
-                && m.ctime_nsec() == old.ctime_nsec()
-                && m.len() == old.len()
-                && m.nlink() == 1
-        };
+        let same = |m: Metadata| private(&m) && Stamp::from(&m) == Stamp::from(&self.metadata);
         self.file.metadata().is_ok_and(same) && fs::symlink_metadata(&self.path).is_ok_and(same)
+    }
+}
+
+#[derive(Serialize, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Binding {
+    id: Uuid,
+    generation: u64,
+    uid: u32,
+    directory: (u64, u64),
+    lock: Stamp,
+    digest: String,
+}
+
+#[derive(Deserialize)]
+struct Settings {
+    id: Uuid,
+    generation: u64,
+    network: Network,
+    barrier: Barrier,
+    workspace: Roots,
+}
+
+#[derive(Deserialize)]
+struct Network {
+    mode: String,
+}
+#[derive(Deserialize)]
+struct Barrier {
+    kind: String,
+}
+#[derive(Deserialize)]
+struct Roots {
+    source: Option<PathBuf>,
+    binding: Option<PathBuf>,
+}
+
+struct Active {
+    source: Approval,
+    binding: Binding,
+    roots: Roots,
+    balanced: bool,
+}
+
+impl Active {
+    fn load(ws: &Path) -> Result<Option<Self>> {
+        let parent = workspace(ws)?;
+        let Some((source, bytes)) = Approval::read(ws.join("bay.lock"), 1 << 20)? else {
+            return Ok(None);
+        };
+        let invalid = || Error::Invalid("invalid workspace lock");
+        let settings: Settings =
+            toml::from_str(std::str::from_utf8(&bytes).map_err(|_| invalid())?)
+                .map_err(|_| invalid())?;
+        verify(
+            ws.file_name()
+                .is_some_and(|id| id == settings.id.to_string().as_str())
+                && settings.generation != 0,
+            "workspace identity mismatch",
+        )?;
+        let binding = Binding {
+            id: settings.id,
+            generation: settings.generation,
+            uid: parent.uid(),
+            directory: (parent.dev(), parent.ino()),
+            lock: Stamp::from(&source.metadata),
+            digest: format!("{:x}", Sha256::digest(&bytes)),
+        };
+        Ok(Some(Self {
+            source,
+            binding,
+            roots: settings.workspace,
+            balanced: settings.network.mode == "balanced" && settings.barrier.kind == "process",
+        }))
+    }
+}
+
+impl Config {
+    fn digest(&self) -> Result<String> {
+        let bytes = serde_json::to_vec(&(self.version, &self.binding, &self.grants))
+            .map_err(|_| Error::Invalid("invalid grant record"))?;
+        Ok(format!("{:x}", Sha256::digest(bytes)))
+    }
+
+    fn read(ws: &Path) -> Result<Option<Record>> {
+        let Some((source, bytes)) = Approval::read(ws.join(FILE), MAX_CONFIG)? else {
+            return Ok(None);
+        };
+        let config: Self =
+            serde_json::from_slice(&bytes).map_err(|_| Error::Invalid("malformed broker.json"))?;
+        let valid = match config.version {
+            1 => {
+                config.binding.is_none()
+                    && config.revision.is_none()
+                    && config.grants.iter().all(|g| g.fields().3.is_none())
+            }
+            2 => {
+                config.binding.is_some()
+                    && config.revision.as_deref() == Some(config.digest()?.as_str())
+            }
+            _ => false,
+        };
+        verify(valid, "unsupported or changed broker policy revision")?;
+        let head = if let Some(revision) = &config.revision {
+            let (pin, bytes) = Approval::read(ws.join(LOCK), 64)?
+                .ok_or(Error::Invalid("missing approval head"))?;
+            verify(bytes == revision.as_bytes(), "superseded broker policy")?;
+            Some(pin)
+        } else {
+            None
+        };
+        Ok(Some(Record {
+            config,
+            source,
+            head,
+        }))
+    }
+
+    fn validate(&self) -> Result<()> {
+        let mut names = HashSet::new();
+        for grant in &self.grants {
+            grant.validate()?;
+            let (name, _, expires, _) = grant.fields();
+            Lease::new(expires, None)?;
+            verify(names.insert(name), "duplicate grant name")?;
+        }
+        Ok(())
+    }
+
+    fn matches(&self, active: Option<&Active>) -> bool {
+        match active {
+            Some(a) => a.balanced && self.binding.as_ref().is_none_or(|b| *b == a.binding),
+            None => self.version == 1,
+        }
+    }
+
+    fn audit(&self, ws: &Path, runtime: bool) -> Option<Audit> {
+        let binding = self.binding.as_ref()?;
+        Some(Audit::new(
+            ws,
+            binding.id,
+            binding.generation,
+            self.revision.as_deref()?,
+            runtime,
+        ))
     }
 }
 
 impl Policy {
     pub fn load(ws: &Path) -> Result<Self> {
-        let path = ws.join("broker.json");
+        available(ws)?;
+        let active = Active::load(ws)?;
         let mut routes = HashMap::new();
-        let owner = rustix::process::geteuid().as_raw();
-        let parent = ws.symlink_metadata()?;
-        verify(
-            parent.is_dir() && parent.uid() == owner && parent.mode() & 0o022 == 0,
-            "broker requires an operator-owned workspace directory",
-        )?;
-        let file = match File::options()
-            .read(true)
-            .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
-            .open(&path)
+        let mut source = None;
+        let mut audit = None;
+        let mut head = None;
+        if let Some(Record {
+            config,
+            source: pin,
+            head: marker,
+        }) = Config::read(ws)?
         {
-            Ok(file) => file,
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                return Ok(Self {
-                    routes,
-                    source: None,
-                });
+            if config.matches(active.as_ref()) {
+                audit = config.audit(ws, true);
+                for grant in config.grants {
+                    let endpoint = grant.validate()?;
+                    let (name, route) = grant.resolve(endpoint)?;
+                    verify(routes.insert(name, route).is_none(), "duplicate grant name")?;
+                }
+                source = Some(pin);
+                head = marker;
             }
-            Err(e) => return Err(e.into()),
-        };
-        let metadata = file.metadata()?;
-        verify(
-            metadata.is_file()
-                && metadata.uid() == owner
-                && metadata.mode() & 0o7777 == 0o600
-                && metadata.nlink() == 1
-                && metadata.len() <= MAX_CONFIG,
-            "broker.json must be a private, single-link 0600 file of at most 64 KiB",
-        )?;
-        let mut bytes = Vec::with_capacity(metadata.len() as usize);
-        (&file).take(MAX_CONFIG + 1).read_to_end(&mut bytes)?;
-        let source = Approval {
-            path,
-            file,
-            metadata,
-        };
-        verify(source.unchanged(), "broker.json changed during admission")?;
-        let config: Config =
-            serde_json::from_slice(&bytes).map_err(|_| Error::Invalid("malformed broker.json"))?;
-        verify(config.version == 1, "unsupported broker.json version")?;
-        for grant in config.grants {
-            let (name, route) = grant.resolve()?;
-            verify(routes.insert(name, route).is_none(), "duplicate grant name")?;
         }
         Ok(Self {
             routes,
-            source: Some(source),
+            source,
+            settings: active.map(|a| a.source),
+            head,
+            audit,
         })
     }
 
     pub fn current(&self) -> bool {
         self.source.as_ref().is_some_and(Approval::unchanged)
+            && self.settings.as_ref().is_none_or(Approval::unchanged)
+            && self.head.as_ref().is_none_or(Approval::unchanged)
     }
 
     pub fn route(&self, name: &str) -> Result<&Route> {
@@ -228,5 +473,18 @@ impl Policy {
             .get(name)
             .filter(|route| route.lease.live() && self.current())
             .ok_or(Error::Denied)
+    }
+
+    // Each active request owns a separate shared lock on the admitted inode.
+    // An operator first replaces/unlinks that inode, then takes an exclusive
+    // lock on the old file to wait for both local and upstream sockets to close.
+    pub fn hold(&self) -> Result<Arc<File>> {
+        let source = self.source.as_ref().ok_or(Error::Denied)?;
+        let pin = open(&source.path).map_err(|_| Error::Denied)?;
+        flock(&pin, FlockOperation::NonBlockingLockShared).map_err(|_| Error::Denied)?;
+        if !self.current() || Stamp::from(&pin.metadata()?) != Stamp::from(&source.metadata) {
+            return Err(Error::Denied);
+        }
+        Ok(Arc::new(pin))
     }
 }

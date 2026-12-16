@@ -8,12 +8,16 @@ use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use std::convert::Infallible;
+use std::fs::File;
+use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
+use std::task::{Context, Poll, ready};
 use std::time::Duration;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{sleep, timeout};
+use uuid::Uuid;
 
 const MAX_CLIENTS: usize = 8;
 const MAX_JSON: usize = 4 << 20;
@@ -47,7 +51,7 @@ pub(crate) async fn serve(listener: UnixListener, policy: Policy, mut stop: ones
 // ownership of the upstream driver even after returning a streaming response.
 #[derive(Default)]
 struct Session {
-    lease: OnceLock<Lease>,
+    lease: OnceLock<(Lease, Arc<File>)>,
     upstream: OnceLock<JoinHandle<()>>,
 }
 
@@ -65,7 +69,14 @@ async fn session(stream: UnixStream, policy: Arc<Policy>) {
         let response = state
             .forward(&policy, request)
             .await
-            .unwrap_or_else(rejection);
+            .unwrap_or_else(|error| {
+                if matches!(error, Error::Denied | Error::TooLarge) {
+                    if let Some(audit) = &policy.audit {
+                        let _ = audit.record(Uuid::new_v4(), "denied", None);
+                    }
+                }
+                rejection(error)
+            });
         Ok::<_, Infallible>(response)
     });
     let connection = hyper::server::conn::http1::Builder::new()
@@ -80,7 +91,7 @@ async fn session(stream: UnixStream, policy: Arc<Policy>) {
             if state
                 .lease
                 .get()
-                .is_some_and(|lease| !lease.live() || !policy.current())
+                .is_some_and(|(lease, _)| !lease.live() || !policy.current())
             {
                 break;
             }
@@ -149,11 +160,20 @@ impl Session {
             .and_then(|s| s.split_once('/'))
             .ok_or(Error::Denied)?;
         let route = policy.route(name)?;
-        self.lease.set(route.lease).map_err(|_| Error::Denied)?;
-        let upstream = prepare(route, &parts, path, body).await?;
+        let hold = policy.hold()?;
+        self.lease
+            .set((route.lease.clone(), hold.clone()))
+            .map_err(|_| Error::Denied)?;
+        let mut upstream = prepare(route, &parts, path, body).await?;
         if !route.lease.live() || !policy.current() {
             return Err(Error::Denied);
         }
+        let secret = route
+            .lease
+            .credential
+            .as_ref()
+            .map(|credential| credential.inject(upstream.headers_mut()))
+            .transpose()?;
         let transport = route.endpoint.connect().await?;
         let (mut sender, connection) = hyper::client::conn::http1::Builder::new()
             .max_buf_size(MAX_HEAD)
@@ -162,12 +182,29 @@ impl Session {
         self.upstream.get_or_init(|| {
             tokio::spawn(async move {
                 let _ = connection.await;
+                drop(hold);
             })
         });
+        let scope = Some((name, route.service.operation(), route.lease.expires));
+        let intent = if let Some(audit) = &policy.audit {
+            let id = Uuid::new_v4();
+            audit.record(id, "use-intent", scope)?;
+            Some((audit, id))
+        } else {
+            None
+        };
         if !route.lease.live() || !policy.current() {
             return Err(Error::Denied);
         }
         let response = timeout(Duration::from_secs(120), sender.send_request(upstream)).await??;
+        if let Some((audit, id)) = intent {
+            let result = if response.status().is_success() {
+                "accepted"
+            } else {
+                "rejected"
+            };
+            audit.record(id, result, scope)?;
+        }
         if !response.status().is_success()
             || response.headers().contains_key(header::CONTENT_ENCODING)
         {
@@ -177,17 +214,95 @@ impl Session {
             .status(response.status())
             .header(header::CACHE_CONTROL, "no-store");
         if let Some(content_type) = response.headers().get(header::CONTENT_TYPE) {
+            if secret
+                .as_ref()
+                .is_some_and(|key| memchr::memmem::find(content_type.as_bytes(), key).is_some())
+            {
+                return Err(Error::Rejected);
+            }
             reply = reply.header(header::CONTENT_TYPE, content_type);
         }
         if let Some(length) = response.body().size_hint().exact() {
             reply = reply.header(header::CONTENT_LENGTH, length);
         }
-        let body = response
-            .into_body()
-            .map_frame(data_only)
-            .map_err(Error::Transport)
-            .boxed_unsync();
+        let body = match secret {
+            Some(key) => Guarded {
+                body: response.into_body(),
+                key,
+                pending: 0,
+            }
+            .boxed_unsync(),
+            None => response
+                .into_body()
+                .map_frame(data_only)
+                .map_err(Error::Transport)
+                .boxed_unsync(),
+        };
         Ok(reply.body(body)?)
+    }
+}
+
+// Defense in depth for a literal credential accidentally reflected in a
+// successful stream. Keep just a matching prefix across frame boundaries. This
+// is not a substitute for trusting the approved endpoint (e.g. encoded echoes).
+struct Guarded {
+    body: Incoming,
+    key: Bytes,
+    pending: usize,
+}
+
+impl Guarded {
+    fn check(&mut self, data: Bytes) -> Result<Bytes> {
+        let mut bytes = if self.pending == 0 {
+            data
+        } else {
+            let mut joined = Vec::with_capacity(self.pending + data.len());
+            joined.extend_from_slice(&self.key[..self.pending]);
+            joined.extend_from_slice(&data);
+            Bytes::from(joined)
+        };
+        if memchr::memmem::find(&bytes, &self.key).is_some() {
+            return Err(Error::Rejected);
+        }
+        let start = bytes.len().saturating_sub(self.key.len() - 1);
+        self.pending = memchr::memchr_iter(self.key[0], &bytes[start..])
+            .map(|n| &bytes[start + n..])
+            .find(|suffix| self.key.starts_with(suffix))
+            .map_or(0, <[u8]>::len);
+        bytes.truncate(bytes.len() - self.pending);
+        Ok(bytes)
+    }
+}
+
+impl Body for Guarded {
+    type Data = Bytes;
+    type Error = Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>>>> {
+        loop {
+            match ready!(Pin::new(&mut self.body).poll_frame(cx)) {
+                Some(Ok(frame)) => {
+                    let Ok(data) = frame.into_data() else {
+                        continue;
+                    };
+                    let bytes = self.check(data)?;
+                    if !bytes.is_empty() {
+                        return Poll::Ready(Some(Ok(Frame::data(bytes))));
+                    }
+                }
+                Some(Err(error)) => return Poll::Ready(Some(Err(error.into()))),
+                None if self.pending > 0 => {
+                    let n = std::mem::take(&mut self.pending);
+                    return Poll::Ready(Some(Ok(Frame::data(Bytes::copy_from_slice(
+                        &self.key[..n],
+                    )))));
+                }
+                None => return Poll::Ready(None),
+            }
+        }
     }
 }
 

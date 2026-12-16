@@ -20,17 +20,27 @@
 //! Push requires its own `push` route and authorizes any ref accepted by that
 //! upstream. Every process within the same run can use these routes. Only
 //! explicit loopback IPs on unprivileged ports may use HTTP; HTTPS uses
-//! Mozilla roots. No proxy, redirects, credential fields or login discovery.
+//! Mozilla roots. No proxy, redirects, inline credentials or login discovery.
+//!
+//! For operator-managed grants use [`run`]. Only those versioned approvals can
+//! reference a complete header value in an operator-provided, private tmpfs
+//! file. The operator controls the file's lifetime; Bay never copies it to disk.
+//! Keep the file outside all inputs and exports. The endpoint (including any
+//! service occupying an approved loopback port) must not echo its credentials.
 //!
 //! Missing file or empty grants means no authority. Expired grants are inert.
 //! Unlink or atomically replace this file to withdraw **all** grants and
 //! interrupt active streams; only a new run reads new grants. Drop the broker
 //! for synchronous shutdown. Neither can undo operations already sent.
 
+mod audit;
+mod credential;
 mod endpoint;
 mod model;
 mod policy;
 mod server;
+
+pub use policy::operator::{require_ungranted, run};
 
 use policy::Policy;
 use std::fs::{self, Permissions};
@@ -51,6 +61,16 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("invalid broker policy: {0}")]
     Invalid(&'static str),
+    #[error("policy change in progress")]
+    Busy,
+    #[error("withdraw all service grants before migrating")]
+    Granted,
+    #[error("policy withdrawn but local requests have not drained")]
+    Draining,
+    #[error("broker decision journal unavailable")]
+    Audit,
+    #[error("invalid or unavailable temporary credential reference")]
+    Credential,
     #[error("invalid service URI")]
     Uri(#[from] hyper::http::uri::InvalidUri),
     #[error("invalid service name")]

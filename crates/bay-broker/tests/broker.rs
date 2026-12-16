@@ -1,14 +1,15 @@
-use bay_broker::{Broker, start};
+use bay_broker::{Broker, Error, require_ungranted, run, start};
 use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, symlink};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tempfile::tempdir;
+use tempfile::{TempDir, tempdir};
+use uuid::Uuid;
 
 const CHAT: &str = "/local/v1/chat/completions";
 const PROMPT: &str = r#"{"model":"demo","messages":[{"role":"user","content":"hello"}]}"#;
@@ -61,6 +62,11 @@ fn response(mut stream: UnixStream, status: u16) -> String {
 }
 
 fn read_upstream(listener: &TcpListener) -> (TcpStream, String, String) {
+    let (stream, head, body) = read_exact_upstream(listener);
+    (stream, head.to_ascii_lowercase(), body)
+}
+
+fn read_exact_upstream(listener: &TcpListener) -> (TcpStream, String, String) {
     let (stream, _) = listener.accept().unwrap();
     stream.set_read_timeout(Some(WAIT)).unwrap();
     let mut reader = BufReader::new(stream);
@@ -68,8 +74,8 @@ fn read_upstream(listener: &TcpListener) -> (TcpStream, String, String) {
     while !head.ends_with("\r\n\r\n") {
         assert!(reader.read_line(&mut head).unwrap() > 0);
     }
-    let head = head.to_ascii_lowercase();
     let size = head
+        .to_ascii_lowercase()
         .lines()
         .find_map(|s| s.strip_prefix("content-length: "))
         .unwrap_or("0")
@@ -288,6 +294,321 @@ fn https_never_falls_back_to_plaintext() {
     let listener = witness.join().unwrap();
     listener.set_nonblocking(true).unwrap();
     assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+}
+
+fn put(path: &Path, value: &str) {
+    let mut file = File::options()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(path)
+        .unwrap();
+    file.write_all(value.as_bytes()).unwrap();
+}
+
+fn locked(root: &Path, network: &str) -> PathBuf {
+    let id = Uuid::new_v4();
+    let ws = root.join("workspaces").join(id.to_string());
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&ws)
+        .unwrap();
+    put(
+        &ws.join("bay.lock"),
+        &format!(
+            "id='{id}'\ngeneration=1\nowner='test'\n[network]\nmode='{network}'\n[barrier]\nkind='process'\n[workspace]\nmode='copy'\n"
+        ),
+    );
+    ws
+}
+
+fn ephemeral(value: &str) -> (TempDir, PathBuf) {
+    let dir = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in("/dev/shm")
+        .unwrap();
+    let path = dir.path().join("credential");
+    put(&path, value);
+    (dir, path)
+}
+
+fn command(ws: &Path, args: &[&str]) -> bay_broker::Result<()> {
+    run(
+        ws,
+        &std::iter::once("policy")
+            .chain(args.iter().copied())
+            .map(str::to_string)
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn grant_model(ws: &Path, listener: &TcpListener, reference: &Path) -> bay_broker::Result<()> {
+    let url = format!(
+        "http://{}/v1/chat/completions",
+        listener.local_addr().unwrap()
+    );
+    command(
+        ws,
+        &[
+            "grant-model",
+            "local",
+            "--ttl",
+            "5m",
+            "--url",
+            &url,
+            "--model",
+            "demo",
+            "--header",
+            "Authorization",
+            "--credential-ref",
+            reference.to_str().unwrap(),
+        ],
+    )
+}
+
+#[test]
+fn operator_injects_only_approved_header_and_withholds_other_scopes() {
+    let root = tempdir().unwrap();
+    let ws = locked(root.path(), "balanced");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (_dir, token) = ephemeral("Bearer SyNthetic-Only\n");
+    let (_dir2, git_key) = ephemeral("SyNthetic-Git");
+    grant_model(&ws, &listener, &token).unwrap();
+    assert!(grant_model(&ws, &listener, &token).is_err());
+    command(
+        &ws,
+        &[
+            "grant-git",
+            "--url",
+            &format!("http://{address}/team/p.git"),
+            "--operation",
+            "fetch",
+            "--header",
+            "X-Api-Key",
+            "--credential-ref",
+            git_key.to_str().unwrap(),
+            "--ttl",
+            "120s",
+            "origin",
+        ],
+    )
+    .unwrap();
+    command(&ws, &["list"]).unwrap();
+    let broker = start(&ws).unwrap();
+    let witness = thread::spawn(move || {
+        let (mut chat, head, _) = read_exact_upstream(&listener);
+        assert!(head.contains("authorization: Bearer SyNthetic-Only\r\n"));
+        assert_eq!(head.matches("authorization:").count(), 1);
+        assert!(!head.contains("GUEST-ONLY") && !head.contains("x-api-key"));
+        chat.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nAuthorization: SyNthetic-Only\r\n\r\ndone",
+        )
+        .unwrap();
+        let (mut git, head, _) = read_exact_upstream(&listener);
+        assert!(head.contains("x-api-key: SyNthetic-Git\r\n"));
+        assert!(!head.contains("authorization:") && !head.contains("guest-value"));
+        git.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 13\r\n\r\nSyNthetic-Git")
+            .unwrap();
+        listener
+    });
+    response(model(&broker, CHAT, &PROMPT.replace("demo", "other")), 403);
+    let reply = response(model(&broker, CHAT, PROMPT), 200);
+    assert!(reply.contains("done") && !reply.contains("SyNthetic"));
+    let git = "/origin/team/p.git/info/refs?service=git-upload-pack";
+    response(
+        request(&broker, "GET", &git.replace("upload", "receive"), "", ""),
+        403,
+    );
+    let rejected = response(
+        request(
+            &broker,
+            "GET",
+            git,
+            "X-Api-Key: guest-value\r\nAuthorization: guest-value\r\n",
+            "",
+        ),
+        502,
+    );
+    assert!(!rejected.contains("SyNthetic"));
+    let listener = witness.join().unwrap();
+    let other = locked(root.path(), "balanced");
+    let record = ws.join("broker.json");
+    fs::copy(&record, other.join("broker.json")).unwrap();
+    fs::copy(ws.join("broker.lock"), other.join("broker.lock")).unwrap();
+    response(model(&start(&other).unwrap(), CHAT, PROMPT), 403);
+    let data = fs::read_to_string(&record).unwrap();
+    assert!(!data.contains("SyNthetic"));
+    let audit = fs::read_to_string(ws.join("broker-audit.jsonl")).unwrap();
+    assert!(
+        audit.contains("use-intent")
+            && audit.contains("denied")
+            && audit.contains("accepted")
+            && audit.contains("rejected")
+    );
+    for forbidden in ["SyNthetic", "GUEST-ONLY", token.to_str().unwrap(), "hello"] {
+        assert!(!audit.contains(forbidden));
+    }
+    for changed in [
+        data.replace("demo", "evil"),
+        data.replace("fetch", "push"),
+        data.replace("/team/p.git", "/team/x.git"),
+        data.replace(token.to_str().unwrap(), git_key.to_str().unwrap()),
+    ] {
+        fs::write(&record, changed).unwrap();
+        assert!(start(&ws).is_err());
+    }
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+}
+
+#[test]
+fn operator_revoke_rotation_and_policy_change_cancel_active_streams() {
+    for change in ["revoke", "rotation", "revision"] {
+        let root = tempdir().unwrap();
+        let ws = locked(root.path(), "balanced");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (_dir, token) = ephemeral("Bearer SyNthetic-Only");
+        grant_model(&ws, &listener, &token).unwrap();
+        let broker = start(&ws).unwrap();
+        let witness = thread::spawn(move || {
+            let (mut upstream, _, _) = read_upstream(&listener);
+            upstream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: live\n\n",
+                )
+                .unwrap();
+            assert_eq!(upstream.read(&mut [0]).unwrap(), 0);
+            listener
+        });
+        let mut client = BufReader::new(model(&broker, CHAT, PROMPT));
+        let mut first = String::new();
+        while !first.contains("data: live") {
+            assert!(client.read_line(&mut first).unwrap() > 0);
+        }
+        match change {
+            "revoke" => command(&ws, &["revoke", "local"]).unwrap(),
+            "rotation" => {
+                fs::rename(&token, token.with_extension("old")).unwrap();
+                put(&token, "Bearer Replaced-Value");
+            }
+            _ => {
+                let lock = ws.join("bay.lock");
+                let prior = fs::read_to_string(&lock).unwrap();
+                fs::write(&lock, prior.replace("generation=1", "generation=2")).unwrap();
+            }
+        }
+        client.read_to_end(&mut Vec::new()).unwrap();
+        let listener = witness.join().unwrap();
+        response(model(&broker, CHAT, PROMPT), 403);
+        response(model(&start(&ws).unwrap(), CHAT, PROMPT), 403);
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+        command(&ws, &["revoke", "--all"]).unwrap();
+    }
+}
+
+#[test]
+fn operator_does_not_resolve_unsafe_or_malformed_values_or_allow_header_smuggling() {
+    let root = tempdir().unwrap();
+    let ws = locked(root.path(), "balanced");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (dir, token) = ephemeral("Bearer Synthetic\r\nCookie: invalid");
+    let link = dir.path().join("link");
+    symlink(&token, &link).unwrap();
+    assert!(grant_model(&ws, &listener, &link).is_err());
+    fs::set_permissions(&token, fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(grant_model(&ws, &listener, &token).is_err());
+    fs::set_permissions(&token, fs::Permissions::from_mode(0o600)).unwrap();
+    let second = dir.path().join("hard");
+    fs::hard_link(&token, &second).unwrap();
+    assert!(grant_model(&ws, &listener, &token).is_err());
+    fs::remove_file(second).unwrap();
+    assert!(grant_model(&ws, &listener, &token).is_err());
+    fs::write(&token, "Bearer Synthetic").unwrap();
+    grant_model(&ws, &listener, &token).unwrap();
+    fs::write(&token, "Bearer Different").unwrap();
+    response(model(&start(&ws).unwrap(), CHAT, PROMPT), 403);
+    fs::remove_file(token).unwrap();
+    response(model(&start(&ws).unwrap(), CHAT, PROMPT), 403);
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+}
+
+#[test]
+fn host_journal_is_required_before_disclosure_and_split_echoes_are_blocked() {
+    let root = tempdir().unwrap();
+    let ws = locked(root.path(), "balanced");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (_dir, token) = ephemeral("Bearer SyNthetic-Only");
+    let audit = ws.join("broker-audit.jsonl");
+    symlink(&token, &audit).unwrap();
+    assert!(matches!(
+        grant_model(&ws, &listener, &token),
+        Err(Error::Audit)
+    ));
+    assert!(!ws.join("broker.json").exists());
+    assert_eq!(fs::read_to_string(&token).unwrap(), "Bearer SyNthetic-Only");
+    fs::remove_file(audit).unwrap();
+    grant_model(&ws, &listener, &token).unwrap();
+    let broker = start(&ws).unwrap();
+    let witness = thread::spawn(move || {
+        let (mut upstream, _, _) = read_upstream(&listener);
+        upstream.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\na\r\nsafe SyNth\r\n9\r\netic-Only\r\n0\r\n\r\n").unwrap();
+    });
+    let mut bytes = Vec::new();
+    model(&broker, CHAT, PROMPT)
+        .read_to_end(&mut bytes)
+        .unwrap();
+    witness.join().unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("SyNth"));
+}
+
+#[test]
+fn migration_fences_grants_and_refuses_unrecognized_or_expired_routes() {
+    let root = tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://{}/v1/chat/completions",
+        listener.local_addr().unwrap()
+    );
+    let grant = [
+        "grant-model",
+        "local",
+        "--ttl",
+        "1h",
+        "--url",
+        &url,
+        "--model",
+        "demo",
+    ];
+    for mode in ["off", "open"] {
+        let ws = locked(root.path(), mode);
+        assert!(command(&ws, &grant).is_err());
+    }
+    let ws = locked(root.path(), "balanced");
+    let guard = require_ungranted(&ws).unwrap();
+    assert!(matches!(command(&ws, &grant), Err(Error::Busy)));
+    put(&ws.join("migrating"), "moving");
+    drop(guard);
+    assert!(command(&ws, &grant).is_err());
+    assert!(start(&ws).is_err());
+    fs::remove_file(ws.join("migrating")).unwrap();
+    command(&ws, &grant).unwrap();
+    assert!(matches!(require_ungranted(&ws), Err(Error::Granted)));
+    let body = fs::read_to_string(ws.join("broker.json")).unwrap();
+    put(&ws.join("migrating"), "moving");
+    command(&ws, &["revoke", "local"]).unwrap();
+    put(&ws.join("broker.json"), &body);
+    assert!(require_ungranted(&ws).is_err());
+    command(&ws, &["revoke", "--all"]).unwrap();
+    approve(&ws, json!([local(&listener, now() - 1)]));
+    assert!(matches!(require_ungranted(&ws), Err(Error::Granted)));
+    fs::write(ws.join("broker.json"), "{\"version\":99,\"grants\":[]}").unwrap();
+    assert!(require_ungranted(&ws).is_err());
+    command(&ws, &["revoke", "--all"]).unwrap();
+    drop(require_ungranted(&ws).unwrap());
 }
 
 #[test]
