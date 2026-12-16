@@ -1,0 +1,258 @@
+--- a/crates/gents-cli/src/cli/args/eval.rs
++++ b/crates/gents-cli/src/cli/args/eval.rs
+@@ -17,6 +17,8 @@
+     /// Default: each trial node runs in its own `gents runtime server` child process.
+     #[default]
+     ChildProcess,
++    /// Dedicated Bay Process Trial; requires GENTS_BAY_SPEC and --scope dedicated.
++    Bay,
+     /// In-process embedded runtime for fast conformance runs (capped by `EMBEDDED_TRIAL_CEILING`).
+     InProcess,
+ }
+--- a/crates/gents-cli/src/commands/eval/mod.rs
++++ b/crates/gents-cli/src/commands/eval/mod.rs
+@@ -102,6 +102,19 @@
+ 
+ pub(crate) async fn dispatch(command: EvalCommand, runtime: edge::Edge) -> Result<()> {
+     let contained = command.allows_host_bash();
++    let bay_spec = if command.executor_mode() == crate::cli::EvalExecutorArg::Bay {
++        anyhow::ensure!(
++            command.placement_scope() == crate::cli::EvalScopeModeArg::Dedicated
++                && !contained
++                && command.container_spec().is_none()
++                && command.trial_workspace().is_none(),
++            "Bay requires --scope dedicated, no host bash, container or workspace override"
++        );
++        let path = std::env::var_os("GENTS_BAY_SPEC").context("set GENTS_BAY_SPEC")?;
++        Some(std::fs::canonicalize(path).context("resolving GENTS_BAY_SPEC")?)
++    } else {
++        None
++    };
+     let container_spec = match command.container_spec() {
+         Some(path) => {
+             let bytes = std::fs::read(path)
+@@ -173,7 +186,7 @@
+     }
+     let ctx = EvalContext::resolve(command.scope(), runtime).await?;
+     let executor = match command.executor_mode() {
+-        crate::cli::EvalExecutorArg::ChildProcess => HostDrivenExecutor::child_process(
++        crate::cli::EvalExecutorArg::ChildProcess | crate::cli::EvalExecutorArg::Bay => HostDrivenExecutor::child_process(
+             std::env::current_exe().context("resolving gents executable for child-process eval")?,
+             Placement::dedicated_single(),
+             ctx.runs_dir(),
+@@ -187,7 +200,9 @@
+         )?,
+     }
+     .with_evaluator_identity(ctx.evaluator.clone(), ctx.client_signing.clone());
+-    let executor = if let Some(spec) = container_spec {
++    let executor = if let Some(spec) = bay_spec {
++        executor.with_bay(spec)?
++    } else if let Some(spec) = container_spec {
+         executor.with_container_spec(spec)
+     } else if contained {
+         tracing::warn!(
+--- a/crates/gents-eval/src/runner/cluster/mod.rs
++++ b/crates/gents-eval/src/runner/cluster/mod.rs
+@@ -1,3 +1,4 @@
++pub(crate) mod bay;
+ pub mod child_process;
+ pub mod eligibility;
+ pub mod in_process;
+@@ -443,6 +444,7 @@
+     signing_capability: ClientSigningCapability,
+     access: Vec<ConfigAccess>,
+     workspace_root: PathBuf,
++    pub(crate) runtime_root: Option<&'static Path>,
+ }
+ 
+ impl TenantHandle {
+@@ -469,6 +471,7 @@
+             signing_capability,
+             access,
+             workspace_root,
++            runtime_root: None,
+         })
+     }
+ 
+--- a/crates/gents-eval/src/runner/embedded/executor/host_driven.rs
++++ b/crates/gents-eval/src/runner/embedded/executor/host_driven.rs
+@@ -18,6 +18,7 @@
+     close, harnessed, infrastructure, observed_live, opened, recollect_retained,
+     trial_denied_read_paths, trial_tool_ceiling, unprovisioned,
+ };
++use crate::runner::cluster::bay::BayNodeControl;
+ use crate::runner::cluster::in_process::EventSourcesReadyObserver;
+ use crate::runner::cluster::{
+     prepare_home_for_server, prepare_home_for_server_with_mount_paths, AfterWaveIsolationOracle,
+@@ -240,6 +241,7 @@
+     core_pack_archives: gents::core_packs::Archives<'static>,
+     isolation: Isolation,
+     container_spec: Option<ContainerSpec>,
++    bay_spec: Option<(PathBuf, String)>,
+     on_cluster_ready: Option<ClusterReadyHook>,
+ }
+ 
+@@ -271,6 +273,7 @@
+             core_pack_archives: gents_core_packs::archives(),
+             isolation: Isolation::Process,
+             container_spec: None,
++            bay_spec: None,
+             on_cluster_ready: None,
+         })
+     }
+@@ -310,6 +313,7 @@
+             core_pack_archives: gents_core_packs::archives(),
+             isolation: Isolation::Embedded,
+             container_spec: None,
++            bay_spec: None,
+             on_cluster_ready: None,
+         })
+     }
+@@ -340,6 +344,22 @@
+         self
+     }
+ 
++    pub fn with_bay(mut self, spec: PathBuf) -> Result<Self> {
++        anyhow::ensure!(
++            matches!(self.backend, NodeBackend::ChildProcess { .. })
++                && self.placement == Placement::dedicated_single(),
++            "Bay requires a dedicated single child node"
++        );
++        let review: serde_json::Value = serde_json::from_slice(&std::fs::read(&spec)?)?;
++        let digest = review["synthetic_pack"].as_str().context(
++            "GENTS_BAY_SPEC requires the frozen digest of one reviewed synthetic subject pack",
++        )?;
++        anyhow::ensure!(digest.starts_with("sha256:") && digest.len() == 71, "invalid pack pin");
++        self.bay_spec = Some((spec, digest.to_owned()));
++        self.pooled_runner = None;
++        Ok(self)
++    }
++
+     pub fn with_container_spec(mut self, spec: ContainerSpec) -> Self {
+         self.isolation = Isolation::Contained;
+         self.container_spec = Some(spec);
+@@ -698,6 +718,18 @@
+     }
+ 
+     async fn provision_cluster(&self, spec: &TrialSpec) -> Result<TrialLocator> {
++        let bay = self.bay_spec.is_some();
++        if let Some((_, digest)) = &self.bay_spec {
++            anyhow::ensure!(digest == &spec.pack_digest, "unreviewed Bay subject pack");
++            let backend = &spec.inference.backend;
++            anyhow::ensure!(
++                !spec.host_bash && self.trial_workspace.is_none() && self.container_spec.is_none()
++                    && self.isolation == Isolation::Process
++                    && backend["auth"] == serde_json::json!({"kind": "unauthenticated"})
++                    && backend["endpoint"] == "http://127.0.0.1:48891/local/v1",
++                "Bay requires the credential-free local profile and private Process roots, no host bash"
++            );
++        }
+         let (evaluator, capability) = self
+             .evaluator
+             .as_ref()
+@@ -706,9 +738,9 @@
+         std::fs::create_dir_all(&workspace)
+             .with_context(|| format!("creating {}", workspace.display()))?;
+         anyhow::ensure!(
+-            !(self.container_spec.is_some()
++            !((bay || self.container_spec.is_some())
+                 && crate::runner::harness::trial_server(spec)?.is_some()),
+-            "contained --network none trials cannot reach host loopback fixture servers"
++            "isolated trials cannot reach host loopback fixture servers"
+         );
+         let (bound_spec, fixture) = harnessed(spec).await?;
+         let node_count = self.placement.node_count();
+@@ -718,7 +750,9 @@
+             .await
+             .context("install gate closed")?;
+ 
+-        let runtime_workspace = if self.container_spec.is_some() {
++        let runtime_workspace = if bay {
++            PathBuf::from("/work/repo")
++        } else if self.container_spec.is_some() {
+             PathBuf::from("/workspace")
+         } else {
+             workspace.clone()
+@@ -784,10 +818,17 @@
+                     let prep_workspace = workspace.clone();
+                     let containerized = self.container_spec.is_some();
+                     nuclei::task::spawn_blocking(move || {
+-                        if containerized {
++                        if bay {
+                             prepare_home_for_server_with_mount_paths(
+                                 &prep_dir,
+                                 &prep_did,
++                                Path::new("/home/dev"),
++                                Path::new("/work/repo"),
++                            )
++                        } else if containerized {
++                            prepare_home_for_server_with_mount_paths(
++                                &prep_dir,
++                                &prep_did,
+                                 Path::new("/eval/home"),
+                                 Path::new("/workspace"),
+                             )
+@@ -870,7 +911,7 @@
+         let ProvisionedCluster {
+             nodes,
+             locator,
+-            workspace,
++            mut workspace,
+         } = provisioned;
+         let (bound_spec, fixture, primary_installed, peer_agent_dids, cluster) = match nodes {
+             ProvisionedNodes::ChildProcess {
+@@ -893,6 +934,18 @@
+                 let bash_mode = self.bash_mode_for(bound_spec.host_bash);
+                 let mut handles = Vec::with_capacity(home_dirs.len());
+                 for (dir, did) in home_dirs.into_iter().zip(node_dids) {
++                    if let Some((path, _)) = &self.bay_spec {
++                        let control = match BayNodeControl::spawn(path, &dir, &workspace, did).await {
++                            Ok(control) => control,
++                            Err(error) => {
++                                return infrastructure(&spec.trial_id, locator, &error.into())
++                            }
++                        };
++                        workspace = control.project();
++                        let endpoint = GraphqlEndpoint::anonymous(control.graphql_url());
++                        handles.push(NodeHandle::new(endpoint, Box::new(control)));
++                        continue;
++                    }
+                     let mut config = ChildProcessConfig::new(
+                         binary.clone(),
+                         dir,
+@@ -1011,7 +1064,12 @@
+             capability.clone(),
+             workspace,
+         ) {
+-            Ok(tenant) => tenant,
++            Ok(mut tenant) => {
++                if self.bay_spec.is_some() {
++                    tenant.runtime_root = Some(Path::new("/work/repo"));
++                }
++                tenant
++            }
+             Err(error) => {
+                 cluster.shutdown().await;
+                 return infrastructure(&spec.trial_id, locator, &error.into());
+@@ -1141,6 +1199,7 @@
+ 
+     fn supports_pooled(&self) -> bool {
+         self.pooled_runner.is_some()
++            && self.bay_spec.is_none()
+             && self.container_spec.is_none()
+             && self.placement.node_count() == 1
+     }
+--- a/crates/gents-eval/src/runner/embedded/executor/stage.rs
++++ b/crates/gents-eval/src/runner/embedded/executor/stage.rs
+@@ -40,7 +40,10 @@
+         if let Err(error) = super::root_grants::grant_pending_root_readers(
+             env.tenant.primary_access(),
+             env.scope,
+-            env.tenant.workspace_root(),
++            match env.tenant.runtime_root {
++                Some(root) => root,
++                None => env.tenant.workspace_root(),
++            },
+             &mut root_grants,
+         )
+         .await
