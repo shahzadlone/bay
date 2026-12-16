@@ -54,6 +54,44 @@ def refusals(lab, ws, move, approve, pins, target, source):
                 lab.env[name] = saved
 
 
+def replay_publications(lab, ws, old_lock, prior, receipt):
+    """Reconstruct cold on-disk boundaries from a real completed transition.
+
+    Only the disposable, stopped route fixture is touched. Never boot a provider
+    while replaying, or claim that this models a hardware power cut.
+    """
+    lock, prefs, journal = ws / 'bay.lock', ws / 'bay.toml', ws / 'migrating'
+    new_lock, after = lock.read_bytes(), prefs.read_bytes()
+    require(not journal.exists() and not (ws / 'machine.json').exists()
+            and not (ws / 'scope').exists(), 'route still has a writer')
+    before_hash = hashlib.sha256(old_lock).hexdigest()
+    after_hash = hashlib.sha256(new_lock).hexdigest()
+    published = ws / 'migrations' / after_hash
+    original = published.read_bytes()
+    require(json.loads(original) == receipt and before_hash != after_hash, 'missing cutover proof')
+    intent = json.dumps(dict(before=before_hash, after=after_hash, prior=prior.decode(),
+                             next=after.decode(), receipt=receipt)).encode()
+    data = inventory(ws, ('project', 'history', 'home'))
+    for stage in ('journal', 'lock', 'receipt', 'preferences'):
+        committed = stage != 'journal'
+        if stage in ('journal', 'lock'):
+            published.unlink(missing_ok=True)
+        lock.write_bytes(new_lock if committed else old_lock)
+        prefs.write_bytes(after if stage == 'preferences' else prior)
+        journal.write_bytes(intent)
+        # A normal launch must not choose a provider from stale preferences.
+        lab.bay('manifest', '--id', ws.name)
+        require(not journal.exists() and lock.read_bytes() == (new_lock if committed else old_lock)
+                and prefs.read_bytes() == (after if committed else prior)
+                and published.exists() == committed, f'wrong owner at {stage}')
+        if committed:
+            require(json.loads(published.read_bytes()) == receipt, f'receipt changed at {stage}')
+        require(inventory(ws, ('project', 'history', 'home')) == data,
+                f'cold recovery changed project or history at {stage}')
+    lab.note('route-recovery', workspace=ws.name, prior=before_hash, committed=after_hash,
+             boundaries=['journal', 'lock', 'receipt', 'preferences'])
+
+
 def routes(lab, key, micro, full):
     lab.env['BAY_RUNSC'] = str(Path(os.environ['BAY_RUNSC']).resolve(strict=True))
     layout = lab.root / 'oci'
@@ -101,6 +139,7 @@ printf saved > ~/private; printf first > marker''')
             approve.extend(['--approve-startup', startup['review_id']])
             old_history = inventory(ws, ('history',))
             old_lock = (ws / 'bay.lock').read_bytes()
+            prior = (ws / 'bay.toml').read_bytes()
             refusals(lab, ws, move, approve, pins, target, source)
             changed = ws / 'home/after-review'
             changed.write_text('new')
@@ -120,6 +159,7 @@ printf saved > ~/private; printf first > marker''')
             receipts = [json.loads(file.read_text()) for file in (ws / 'migrations').iterdir()]
             require(receipts.count(fresh['transition']) == 1 and not (ws / 'migrating').exists(),
                     'missing, repeated or unfinished cutover receipt')
+            replay_publications(lab, ws, old_lock, prior, fresh['transition'])
         updated = tomllib.loads((ws / 'bay.lock').read_text())
         require(updated['generation'] == lock['generation'] + int(a != b) and updated['id'] == ident
                 and updated['barrier']['kind'] == target and inventory(ws) == current, 'cutover mismatch')
