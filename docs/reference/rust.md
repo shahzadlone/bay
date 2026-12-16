@@ -206,6 +206,8 @@ cwd = "project:/"
 
 For Pi use `kind = "pi"` and `argv = ["pi"]`. The guest owns the conversation record in its private home. Stop quiesces the terminal before capturing that home. Detach with F6; `bay shell` opens a separate shell. Select the default shell again before migrating away. The Process entry selector and reset command do not edit guest history.
 
+For a manual terminal use `kind = "none"` and omit `argv`. To run a command and then get a shell, use `kind = "exec"` and e.g. `argv = ["echo", "hello world"]`. On a normal cold reopen the guest remembers that it started this command, not whether it finished. Changing the entry may run it again. A guest can modify its own records: do not rely on this for exactly-once external effects.
+
 ### Independent offline VMs
 
 For a separate VM registration rather than a UUID Draft:

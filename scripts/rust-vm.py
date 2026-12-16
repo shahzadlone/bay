@@ -87,6 +87,32 @@ def terminal(lab, project, resume=False, agent=None):
             p.wait()
 
 
+def refresh_config(lab, ws, text):
+    (ws / 'bay.toml').write_text(text)
+    cmd = ['config', 'refresh', '--id', ws.name]
+    approval = lab.bay(*cmd, '-n').stdout.split('Review ID: ')[1].splitlines()[0]
+    lab.bay(*cmd, '--confirm', approval)
+
+
+def manual_entry(lab, ws):
+    initial = (ws / 'bay.toml').read_text()
+    ident = ws.name
+    for kind in ('exec', 'none'):
+        text = initial + f'\n[entry]\nkind="{kind}"\n'
+        if kind == 'exec':
+            text += 'argv=["/bin/sh", "-c", "echo once >> receipt"]\n'
+        refresh_config(lab, ws, text)
+        for _ in range(2 if kind == 'exec' else 1):
+            lab.admit()
+            terminal(lab, ident)
+            lab.admit()
+            lab.stop(ident)
+            require((ws / 'project/receipt').read_text() == 'once\n',
+                    'entry was skipped or silently replayed')
+    refresh_config(lab, ws, initial)
+    lab.note('manual-entry', project=ident)
+
+
 def cross_barrier_note(lab, vm, ws):
     src = lab.root / 'reviewer-seed'
     src.mkdir(mode=0o700)
@@ -105,11 +131,7 @@ def cross_barrier_note(lab, vm, ws):
             bridge += f'{tool}_sha256="{digest(path)}"\n'
 
     def refresh(actor, text):
-        path = ws.parent / actor / 'bay.toml'
-        path.write_text(text)
-        cmd = ['config', 'refresh', '--id', actor]
-        approval = lab.bay(*cmd, '-n').stdout.split('Review ID: ')[1].splitlines()[0]
-        lab.bay(*cmd, '--confirm', approval)
+        refresh_config(lab, ws.parent / actor, text)
 
     for actor, other, direction in [(vm, peer, 'out'), (peer, vm, 'in')]:
         configs[actor] = (ws.parent / actor / 'bay.toml').read_text()
@@ -191,6 +213,7 @@ def migration(lab, key, image):
             current = json.loads(lab.bay('checkpoint', 'list', '--id', ident).stdout)
             require(current[1:] == history, 'history changed or duplicate stop receipt')
             cross_barrier_note(lab, ident, ws)
+            manual_entry(lab, ws)
     require((ws / 'project/hello').read_text() == 'guest\n'
             and stat.S_IMODE((ws / 'project').stat().st_mode) == 0o755
             and (ws / 'home/note').read_text() == 'private\n'
@@ -454,12 +477,12 @@ def draft_entry(lab, key, image, agent):
     initial = path.read_text()
     cmd = ['config', 'refresh', '--id', ident]
     for kind in ['omp' if agent == 'pi' else 'pi', agent]:
-        path.write_text(initial + f'\n[entry]\nkind="{kind}"\nargv=["{kind}", "--model", "bench/qwen"]\n')
+        text = initial + f'\n[entry]\nkind="{kind}"\nargv=["{kind}", "--model", "bench/qwen"]\n'
         if kind != agent:
+            path.write_text(text)
             require(lab.bay(*cmd, '-n', expect=False).returncode, 'wrong guest harness accepted')
             continue
-        approval = lab.bay(*cmd, '-n').stdout.split('Review ID: ')[1].splitlines()[0]
-        lab.bay(*cmd, '--confirm', approval)
+        refresh_config(lab, ws, text)
     lab.admit()
     lab.guest(ident, 'mkdir', '-p', f'/home/dev/.{agent}/agent')
     configure_model(lab, ident, agent)
