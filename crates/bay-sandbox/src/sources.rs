@@ -86,6 +86,7 @@ pub(super) fn workspace(
     cmd: &mut Command,
     fds: &mut Descriptors,
     ws: &Path,
+    original: Option<File>,
     cwd: &str,
     observing: bool,
 ) -> Result<()> {
@@ -96,7 +97,10 @@ pub(super) fn workspace(
         return Err(Error::Cwd);
     }
     let root = directory(ws)?;
-    let project = below(&root, Path::new("project"), PATH_DIR)?;
+    let project = match original {
+        Some(file) => file,
+        None => below(&root, Path::new("project"), PATH_DIR)?,
+    };
     if project.metadata()?.uid() != geteuid().as_raw() {
         return Err(Error::InvalidPath(ws.into()));
     }

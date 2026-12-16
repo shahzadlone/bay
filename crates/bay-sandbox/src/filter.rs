@@ -4,78 +4,86 @@ use libseccomp::{ScmpAction, ScmpArgCompare, ScmpCompareOp, ScmpFilterContext, S
 
 use crate::{Result, data_file};
 
+pub(super) const DENY: &[&str] = &[
+    "add_key",
+    "request_key",
+    "keyctl",
+    "bpf",
+    "perf_event_open",
+    "userfaultfd",
+    "ptrace",
+    "process_vm_readv",
+    "process_vm_writev",
+    "pidfd_getfd",
+    "kcmp",
+    "unshare",
+    "setns",
+    "mount",
+    "umount2",
+    "pivot_root",
+    "chroot",
+    "open_tree",
+    "move_mount",
+    "fsopen",
+    "fsconfig",
+    "fsmount",
+    "fspick",
+    "mount_setattr",
+    "open_by_handle_at",
+    "name_to_handle_at",
+    "init_module",
+    "finit_module",
+    "delete_module",
+    "kexec_load",
+    "kexec_file_load",
+    "reboot",
+    "swapon",
+    "swapoff",
+    "iopl",
+    "ioperm",
+    "syslog",
+    "fanotify_init",
+    "quotactl",
+];
+
+// clone3 hides its flags behind a pointer. ENOSYS preserves libc's normal
+// fork/thread fallback. io_uring can perform operations outside this filter.
+pub(super) const UNSUPPORTED: &[&str] = &[
+    "clone3",
+    "io_uring_setup",
+    "io_uring_enter",
+    "io_uring_register",
+];
+
+pub(super) const NAMESPACES: &[i32] = &[
+    libc::CLONE_NEWUSER,
+    libc::CLONE_NEWNET,
+    libc::CLONE_NEWNS,
+    libc::CLONE_NEWPID,
+    libc::CLONE_NEWIPC,
+    libc::CLONE_NEWUTS,
+    libc::CLONE_NEWCGROUP,
+];
+
+pub(super) const TTY_OPS: &[u64] = &[libc::TIOCSTI, libc::TIOCLINUX, libc::TIOCVHANGUP];
+
 /// Supplement namespace and mount isolation. Only the native ABI is admitted;
 /// libseccomp also emits the x32 ABI check on x86-64.
 pub(super) fn program() -> Result<File> {
     let mut filter = ScmpFilterContext::new(ScmpAction::Allow)?;
     filter.set_act_badarch(ScmpAction::KillProcess)?;
     let deny = ScmpAction::Errno(libc::EPERM);
-    for name in [
-        "add_key",
-        "request_key",
-        "keyctl",
-        "bpf",
-        "perf_event_open",
-        "userfaultfd",
-        "ptrace",
-        "process_vm_readv",
-        "process_vm_writev",
-        "pidfd_getfd",
-        "kcmp",
-        "unshare",
-        "setns",
-        "mount",
-        "umount2",
-        "pivot_root",
-        "chroot",
-        "open_tree",
-        "move_mount",
-        "fsopen",
-        "fsconfig",
-        "fsmount",
-        "fspick",
-        "mount_setattr",
-        "open_by_handle_at",
-        "name_to_handle_at",
-        "init_module",
-        "finit_module",
-        "delete_module",
-        "kexec_load",
-        "kexec_file_load",
-        "reboot",
-        "swapon",
-        "swapoff",
-        "iopl",
-        "ioperm",
-        "syslog",
-        "fanotify_init",
-        "quotactl",
-    ] {
+    for &name in DENY {
         filter.add_rule(deny, ScmpSyscall::from_name(name)?)?;
     }
-    // clone3 hides its flags behind a pointer. ENOSYS preserves libc's normal
-    // fork/thread fallback. io_uring can perform operations outside this filter.
-    for name in [
-        "clone3",
-        "io_uring_setup",
-        "io_uring_enter",
-        "io_uring_register",
-    ] {
+    for &name in UNSUPPORTED {
         filter.add_rule(
             ScmpAction::Errno(libc::ENOSYS),
             ScmpSyscall::from_name(name)?,
         )?;
     }
     let clone = ScmpSyscall::from_name("clone")?;
-    for flag in [
-        libc::CLONE_NEWUSER,
-        libc::CLONE_NEWNET,
-        libc::CLONE_NEWNS,
-        libc::CLONE_NEWPID,
-        libc::CLONE_NEWIPC,
-        libc::CLONE_NEWUTS,
-        libc::CLONE_NEWCGROUP,
-    ] {
+    for &flag in NAMESPACES {
         let mask = flag as u64;
         filter.add_rule_conditional(
             deny,
@@ -112,7 +120,7 @@ pub(super) fn program() -> Result<File> {
     }
     // ioctl commands are unsigned int even on a 64-bit ABI. Do not let
     // terminal input injection or console operations cross the tty boundary.
-    for op in [libc::TIOCSTI, libc::TIOCLINUX, libc::TIOCVHANGUP] {
+    for &op in TTY_OPS {
         filter.add_rule_conditional(
             deny,
             ScmpSyscall::from_name("ioctl")?,

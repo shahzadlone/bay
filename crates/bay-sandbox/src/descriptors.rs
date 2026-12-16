@@ -37,6 +37,29 @@ impl Descriptors {
         ready: Option<File>,
     ) -> Result<()> {
         filter.rewind()?;
+        cmd.arg("--seccomp").arg(filter.as_raw_fd().to_string());
+        self.0.push(filter);
+        let (guard, handshake) = self.monitor(cmd, launcher, ready)?;
+        cmd.args([
+            "--",
+            "/usr/bin/bash",
+            "--noprofile",
+            "--norc",
+            "-euc",
+            concat!(include_str!("guard.sh"), "\n", include_str!("init.sh")),
+            "bay-init",
+        ])
+        .arg(guard.to_string())
+        .arg(handshake.to_string());
+        Ok(())
+    }
+
+    pub(super) fn monitor(
+        mut self,
+        cmd: &mut Command,
+        launcher: File,
+        ready: Option<File>,
+    ) -> Result<(i32, i32)> {
         let handshake = ready.as_ref().map_or(-1, AsRawFd::as_raw_fd);
         self.0.extend(ready);
         // Reserve a number before fork. Only in the child, replace it with a
@@ -46,23 +69,10 @@ impl Descriptors {
         if guard >= libc::FD_SETSIZE as i32
             || launcher.as_raw_fd() < 3
             || self.0.iter().any(|fd| fd.as_raw_fd() < 3)
-            || filter.as_raw_fd() < 3
             || guard < 3
         {
             return Err(Error::DescriptorRange);
         }
-        cmd.arg("--seccomp").arg(filter.as_raw_fd().to_string());
-        cmd.args([
-            "--",
-            "/usr/bin/bash",
-            "--noprofile",
-            "--norc",
-            "-euc",
-            include_str!("init.sh"),
-            "bay-init",
-        ])
-        .arg(guard.to_string())
-        .arg(handshake.to_string());
         let parent = rustix::process::getpid().as_raw_nonzero().get();
         // SAFETY: only async-signal-safe operations and direct Linux syscalls
         // after fork. The closure owns the files until exec or Command drop.
@@ -88,7 +98,7 @@ impl Descriptors {
                     return Err(io::Error::last_os_error());
                 }
                 libc::close(monitor);
-                for file in self.0.iter().chain([&filter]) {
+                for file in &self.0 {
                     if libc::fcntl(file.as_raw_fd(), libc::F_SETFD, 0) == -1 {
                         return Err(io::Error::last_os_error());
                     }
@@ -96,6 +106,6 @@ impl Descriptors {
                 Ok(())
             });
         }
-        Ok(())
+        Ok((guard, handshake))
     }
 }

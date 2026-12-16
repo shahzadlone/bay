@@ -1,13 +1,7 @@
 # Trusted PID 1. The kernel tears down this PID namespace, including detached
 # children and the relay, when this process exits. Never exec user code here.
-guard=$1
-handshake=$2
-shift 2
-# Bubblewrap sets PDEATHSIG after setup. Also reject a monitor which died
-# during setup, before that signal was armed. A dead pidfd is readable.
-[[ $BASHPID == 1 && -e /proc/self/fd/$guard ]] || exit 125
-if read -r -u "$guard" -t 0; then exit 125; fi
-exec {guard}<&-
+handshake=$1
+shift
 umask 077
 cd -Pe -- "$PWD"
 [[ $PWD == /work/repo || $PWD == /work/repo/* ]] || exit 125

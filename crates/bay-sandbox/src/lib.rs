@@ -1,8 +1,9 @@
-//! Linux shared-kernel confinement. The caller owns enrollment, the private
+//! Linux process and userspace-kernel confinement. The caller owns enrollment, the private
 //! workspace and its contents, tool approval, the broker lease and supervision.
 
 mod descriptors;
 mod filter;
+pub mod gvisor;
 mod sources;
 
 use std::fs::File;
@@ -27,6 +28,8 @@ pub enum Error {
     },
     #[error("expected Bubblewrap 0.13.1 at /usr/bin/bwrap")]
     Version,
+    #[error("expected verified gVisor release-20261207.4 (Linux x86-64) at {}: {source}", path.display())]
+    Gvisor { path: PathBuf, source: io::Error },
     #[error("sandbox setup refused ({status}): {message}")]
     Preflight { status: ExitStatus, message: String },
     #[error("sandbox command needs an absolute executable or PATH name and NUL-free arguments")]
@@ -81,19 +84,33 @@ pub fn preflight_image(usr: Option<&Path>) -> Result<()> {
 /// status, including failure to establish isolation, must never trigger a retry
 /// outside the sandbox.
 pub fn command(ws: &Path, argv: &[String], cwd: &str, broker: Option<&Path>) -> Result<Command> {
-    build(Some(ws), argv, cwd, broker, Session::Batch, None)
+    build(Some((ws, None)), argv, cwd, broker, Session::Batch, None)
 }
 
 /// Observe untrusted working files offline without mounting the persistent
 /// home, broker or staged tools. Git must not refresh the index on a status read.
 pub fn observe(ws: &Path, argv: &[String]) -> Result<Command> {
-    build(Some(ws), argv, "/work/repo", None, Session::Observe, None)
+    build(
+        Some((ws, None)),
+        argv,
+        "/work/repo",
+        None,
+        Session::Observe,
+        None,
+    )
 }
 
 /// As [`command`], but retain a **fresh** controlling PTY. The launcher must
 /// supply a new session and acquire its private PTY slave before executing.
 pub fn terminal(ws: &Path, argv: &[String], cwd: &str, broker: Option<&Path>) -> Result<Command> {
-    build(Some(ws), argv, cwd, broker, Session::Terminal(None), None)
+    build(
+        Some((ws, None)),
+        argv,
+        cwd,
+        broker,
+        Session::Terminal(None),
+        None,
+    )
 }
 
 /// As [`terminal`], with a one-byte setup handshake. Drop the command after
@@ -109,7 +126,7 @@ pub fn terminal_ready(
 }
 
 pub fn container(ws: &Path, argv: &[String], cwd: &str, usr: &Path) -> Result<Command> {
-    build(Some(ws), argv, cwd, None, Session::Batch, Some(usr))
+    build(Some((ws, None)), argv, cwd, None, Session::Batch, Some(usr))
 }
 
 pub fn container_terminal(
@@ -130,7 +147,7 @@ fn interactive(
 ) -> Result<(Command, File)> {
     let (read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
     let cmd = build(
-        Some(ws),
+        Some((ws, None)),
         argv,
         cwd,
         broker,
@@ -146,14 +163,45 @@ enum Session {
     Terminal(Option<File>),
 }
 
-fn build(
-    ws: Option<&Path>,
+pub fn live_command(ws: &Path, project: File, argv: &[String], cwd: &str) -> Result<Command> {
+    build(
+        Some((ws, Some(project))),
+        argv,
+        cwd,
+        None,
+        Session::Batch,
+        None,
+    )
+}
+pub fn live_observe(ws: &Path, project: File, argv: &[String]) -> Result<Command> {
+    build(
+        Some((ws, Some(project))),
+        argv,
+        "/work/repo",
+        None,
+        Session::Observe,
+        None,
+    )
+}
+pub fn live_terminal(
+    ws: &Path,
+    project: File,
     argv: &[String],
     cwd: &str,
-    broker: Option<&Path>,
-    session: Session,
-    usr: Option<&Path>,
-) -> Result<Command> {
+) -> Result<(Command, File)> {
+    let (read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
+    let cmd = build(
+        Some((ws, Some(project))),
+        argv,
+        cwd,
+        None,
+        Session::Terminal(Some(write.into())),
+        None,
+    )?;
+    Ok((cmd, read.into()))
+}
+
+fn launcher(argv: &[String]) -> Result<(Command, File)> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64"))
         || geteuid().is_root()
         || getuid() != geteuid()
@@ -181,7 +229,6 @@ fn build(
     let mut cmd = Command::new(exe);
     cmd.env_clear().current_dir("/").args([
         "--unshare-user",
-        "--disable-userns",
         "--unshare-pid",
         "--unshare-ipc",
         "--unshare-net",
@@ -199,6 +246,19 @@ fn build(
         "--as-pid-1",
         "--clearenv",
     ]);
+    Ok((cmd, launcher))
+}
+
+fn build(
+    ws: Option<(&Path, Option<File>)>,
+    argv: &[String],
+    cwd: &str,
+    broker: Option<&Path>,
+    session: Session,
+    usr: Option<&Path>,
+) -> Result<Command> {
+    let (mut cmd, launcher) = launcher(argv)?;
+    cmd.arg("--disable-userns");
     let observing = matches!(session, Session::Observe);
     let ready = match session {
         Session::Batch | Session::Observe => {
@@ -215,8 +275,8 @@ fn build(
         system_runtime(&mut cmd)?;
     }
     runtime(&mut cmd, &mut fds)?;
-    if let Some(root) = ws {
-        sources::workspace(&mut cmd, &mut fds, root, cwd, observing)?;
+    if let Some((root, project)) = ws {
+        sources::workspace(&mut cmd, &mut fds, root, project, cwd, observing)?;
     } else {
         cmd.args(["--dir", "/work/repo", "--dir", "/home/dev"]);
     }
@@ -272,6 +332,14 @@ fn runtime(cmd: &mut Command, fds: &mut Descriptors) -> Result<()> {
         "--tmpfs",
         "/run/user/1000",
     ]);
+    accounts(cmd, fds, "")?;
+    for &(key, value) in ENV {
+        cmd.args(["--setenv", key, value]);
+    }
+    Ok(())
+}
+
+fn accounts(cmd: &mut Command, fds: &mut Descriptors, prefix: &str) -> Result<()> {
     for (path, data) in [
         ("/etc/passwd", "dev:x:1000:1000:Bay:/home/dev:/bin/bash\n"),
         ("/etc/group", "dev:x:1000:\n"),
@@ -279,21 +347,20 @@ fn runtime(cmd: &mut Command, fds: &mut Descriptors) -> Result<()> {
     ] {
         let mut file = data_file()?;
         file.write_all(data.as_bytes())?;
-        fds.data(cmd, file, path)?;
-    }
-    for (key, value) in [
-        ("PATH", "/opt/bay/bin:/usr/bin:/bin"),
-        ("HOME", "/home/dev"),
-        ("USER", "dev"),
-        ("LOGNAME", "dev"),
-        ("SHELL", "/bin/bash"),
-        ("LANG", "C.UTF-8"),
-        ("TERM", "xterm-256color"),
-        ("TMPDIR", "/tmp"),
-        ("XDG_RUNTIME_DIR", "/run/user/1000"),
-        ("GIT_CONFIG_NOSYSTEM", "1"),
-    ] {
-        cmd.args(["--setenv", key, value]);
+        fds.data(cmd, file, &format!("{prefix}{path}"))?;
     }
     Ok(())
 }
+
+const ENV: &[(&str, &str)] = &[
+    ("PATH", "/opt/bay/bin:/usr/bin:/bin"),
+    ("HOME", "/home/dev"),
+    ("USER", "dev"),
+    ("LOGNAME", "dev"),
+    ("SHELL", "/bin/bash"),
+    ("LANG", "C.UTF-8"),
+    ("TERM", "xterm-256color"),
+    ("TMPDIR", "/tmp"),
+    ("XDG_RUNTIME_DIR", "/run/user/1000"),
+    ("GIT_CONFIG_NOSYSTEM", "1"),
+];
