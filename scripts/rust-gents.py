@@ -48,11 +48,34 @@ try:
         if exc.code not in (401, 403):
             raise
         access = 'protected'
-    print(ready['node_did'], access, flush=True)
+    if sys.argv[2] == 'turn':
+        import resource
+        started = time.monotonic()
+        debug = ['gents', 'utils', 'debug']
+        sent = subprocess.check_output([*debug, 'request', 'submit', '--graphql', endpoint,
+            '--content', sys.argv[3], '--no-wait'], timeout=10)
+        request = json.loads(sent)['request_id']
+        result = subprocess.run([*debug, 'response', 'wait', request, '--graphql', endpoint,
+            '--timeout-secs', '35'], stdout=subprocess.PIPE, timeout=40)
+        if result.returncode:
+            details = subprocess.check_output([*debug, 'request', 'show', request,
+                '--graphql', endpoint, '--output', 'json'], timeout=5)
+            raise RuntimeError('request failed: ' + details.decode()[-1200:])
+        output = json.loads(result.stdout)['output']
+        if output['kind'] not in ('terminal_message', 'published'):
+            raise RuntimeError('no final Gents answer: ' + output['kind'])
+        answer = output['presentation']['body_markdown'].strip()
+        assert answer
+    else:
+        print(ready['node_did'], access, flush=True)
 finally:
     if node.poll() is None:
         node.send_signal(signal.SIGKILL if sys.argv[2] == 'crash' else signal.SIGINT)
         node.wait(timeout=8)
+if sys.argv[2] == 'turn':
+    print(json.dumps(dict(answer=answer, init_s=round(started-start,3),
+        turn_s=round(time.monotonic()-started,3),
+        max_child_rss_kib=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)))
 '''
 
 
