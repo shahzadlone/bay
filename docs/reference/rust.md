@@ -2,7 +2,7 @@
 
 Start with a **disposable, synthetic project**. This is a separate binary from the [Go release](../getting-started.md). Don't point it at your personal registry. Keep a separate backup. A Draft protects the original, not the copy you allow an agent to edit. The host operator and other unrestricted processes under that account are trusted.
 
-## First open
+## First open · Draft Mode — Copy Workspace
 
 Use unprivileged x86-64 Linux, the pinned Rust toolchain, `/usr/bin/bwrap` 0.13.1, user namespaces, seccomp and a delegated cgroup v2 user session. Use a local filesystem and a short private path for Unix sockets. A refusal is not a request to launch the agent outside Bay.
 
@@ -61,6 +61,23 @@ idle_shutdown_minutes = 0
 
 Minimal saves before normal stop. Manual disables that automatic trigger. Balanced adds pre-write captures; frequent also captures opening, reattachment and handoff. Optional overrides include `on_open`, `on_stop` and `on_handoff`. Use `retain = "all"` for unlimited history. Protected and pinned points are separate. Idle shutdown concerns empty runtimes, not a quiet detached build. Process Drafts share host memory and filesystem capacity; checkpoint retention is not a RAM limit.
 
+## Live Mode — Original Workspace
+
+Choose this only when edits **and deletions** should immediately reach the host folder. Use a separate project, not a source already enrolled as a Draft.
+
+```sh
+mkdir -m 700 "$lab/direct"
+bay enroll direct --from "$lab/direct" --live --quiesced -n
+bay enroll direct --from "$lab/direct" --live --quiesced --yes
+bay open direct
+```
+
+Linux Process only, offline. Use an ordinary operator-owned `0700` directory on the registry mount with a trusted parent. The original cannot overlap another enrolled source. Keep external writers stopped; Bay's advisory lock cannot stop an editor. The private home, controller and history stay separate. Beginning must be durable before entry. There is no Apply or Absorb: writes are already on the host.
+
+Stop from another host terminal with `bay stop direct`. Preview `bay restore --id direct origin -n` before confirming. Restore exchanges the entire original directory, not just tracked files. Reopen your editor and `cd` into the path again. A manually substituted folder is not an approved target even if the contents match.
+
+## Recover without handing over permissions
+
 For an encrypted archive, keep the key **away from** the archive and project. Test recovery outside the registry:
 
 ```sh
@@ -71,6 +88,18 @@ bay import --key "$lab/key" --out "$lab/recovered" "$lab/demo.bay"
 ```
 
 Import produces inert files, not a running clone or fresh authorization. Review those files before using them. Do not expect credentials or active grants to transfer.
+
+To continue work from a workspace backup, choose a fresh name. Preview decrypts into private scratch space beside the registry. Keep enough free space for the restored tree and history.
+
+```sh
+bay fork recovered --key "$lab/key" "$lab/demo.bay" -n
+bay fork recovered --key "$lab/key" "$lab/demo.bay" --confirm "$plan_id"
+bay ancestry --id recovered
+mkdir -m 700 "$lab/earlier"
+bay ancestry --id recovered origin --out "$lab/earlier"
+```
+
+A fork has its own UUID, Beginning and offline shell. Even a Live backup opens as a private Draft. It restores project and private home, not permission to use a host directory, account, channel or startup command. Review private files for embedded secrets and executable startup hooks. Reinstall an exact pinned OCI image first if needed. Source checkpoints are separately browsable, not part of the fork's rolling retention. Keep the original archive: exporting a fork does not recursively archive its ancestors.
 
 For a Go v1 **VM backup**, use `bay import --vm --key KEY --out NEW_DIR ARCHIVE`. The private directory contains `manifest.json` and `object-000`, `object-001`, … in manifest order (I: image, S: snapshot, P: profile). Treat these as sensitive plaintext. Bay checks the authenticated end and every object before publishing the directory. It refuses owner-bound moves. Extraction neither boots nor registers the VM.
 
@@ -102,6 +131,10 @@ Use a stopped, ungranted shell Draft without peer channels. Repeat with `--confi
 
 The archive captures the reviewed history **before** a migration checkpoint can expire older points. If the backup fails, retention is unchanged. After interruption the approved lock determines which runtime resumes. Bay preserves conflicting manual edits and refuses to guess which preferences should win.
 
+**gVisor** uses the same image contract, but interposes a userspace kernel on the `ptrace` platform. It is not a VM. Use `--barrier gvisor --oci "$digest"` on enrollment or migration; `--barrier process` removes that layer and no longer takes an image. No direct host network, sockets or FIFOs. There is no retry with a different platform or provider.
+
+Use the [Linux x86-64 release 20261207.4](https://storage.googleapis.com/gvisor/releases/release/20261207.4/x86_64/gvisor.tar.zstd) with `runsc` and its sibling `gvisor-bin/` directory intact. Set `BAY_RUNSC` to the absolute executable path (default `/usr/local/bin/runsc`). Bay verifies [the five file digests and permissions](../../crates/bay-sandbox/src/gvisor/release.rs) before binding file descriptors. From the checkout, `scripts/rust-workspaces.py --runsc "$BAY_RUNSC"` exercises the dashboard, a real terminal, detached checkpoint, host restore, abrupt Draft controller loss and three-way provider round trip on synthetic files.
+
 **Offline microVM** is a separate enrollment, not that conversion. With KVM, a pinned MSB runtime, Python 3.11+, curl and the musl Rust target, from the checkout:
 
 ```sh
@@ -113,6 +146,17 @@ bay enroll --image "$image" --network off vm-demo
 ```
 
 Use a trusted runtime path without writable ancestors. `--repo ABSOLUTE_BUNDLE --commit OID` seeds an offline checkout. Default sizing is 768 MiB, one CPU and 2 GiB disk; supported disk sizes are 2, 4 and 8 GiB. This is not elastic host memory. The shell image overlays verified packages, not a general package-managed installation.
+
+For a **stopped offline VM**, export an encrypted backup, then restore as a **different** VM on a prepared host. Unlike `--out` extraction, `--as` provisions a private disk, boots to verify the paired guest, then leaves it stopped. Allow enough space for staged objects and an expanded disk. This is a fork, not a transfer of ownership.
+
+```sh
+bay export vm-demo --key "$lab/key" --out "$lab/cold.bay"
+bay verify --key "$lab/key" "$lab/cold.bay"
+bay import --vm --as vm-recovered --key "$lab/key" "$lab/cold.bay"
+bay status vm-recovered --json
+```
+
+Use only a trusted backup and guest image. The new VM has no folder binding or inherited network grants. Dirty, staged and untracked work and private-home data can be present. An interrupted import reserves the new ID for that archive. Retry the same command, not a different archive under that ID. A completed import cannot be replayed to overwrite later work. Do not use a move archive. Run the [guarded recovery drill](../../scripts/rust-vm.py) with a paired shell image and a disposable local runtime, not a personal registry.
 
 ## Exchange a note
 
@@ -140,4 +184,6 @@ bay peer --id "$receiver" receive "$sender" "$exchange" --confirm "$receiver_pla
 
 The first review produces an exchange ID and release plan. The receiver independently reviews the staged note. Receipt does not write a project file or execute text. This is same-host custody, **not** remote PINC replication or Vera authorization. `bay observe` and `bay catalog query --json` use the local observation journal. Do not grant administrative privileges to get a remote projection working.
 
-**Not a release replacement:** Live editing, arbitrary OCI images, transparent VM conversion, cross-machine authorization and complete backup compatibility remain outside this preview. See [the release gates](../../PLAN.md).
+For a synthetic private catalog, follow the [pinned DefraDB.rs fixture](../../crates/bay-catalog/src/lib.rs). Scoped replay and independent verification use separate non-admin identities on isolated loopback. `bay catalog rebuild --defra` repairs gaps; `bay catalog query --defra` refuses a stale projection. The v0.20.0 release does not honor the required direct grants. Do not grant admin as a workaround.
+
+**Not a release replacement:** arbitrary OCI images, transparent VM conversion, cross-machine authorization and complete backup compatibility remain outside this preview. See [the release gates](../../PLAN.md).
