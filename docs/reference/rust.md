@@ -455,6 +455,30 @@ done
 
 On **both** channel entries, below `review = "each"`, add `[peers.channels.bridge]` with `pinc_sha256` and `vera_sha256` set to the respective quoted lowercase digests. Approve both revisions independently. A missing binary, digest disagreement, timeout or denial blocks delivery; there is no downgrade to the ordinary local channel. Use `bay peer ... list` to check custody before retrying. Approval, expiry and cancellation still apply.
 
+### One status exchange over PINC
+
+For two directly reachable Linux hosts, first compare the UUID, `peer_key` **and** `pinc_key` shown by `bay peer identity` on each. Use the `status.v1` channel above. Install both helpers on each host as for the local note exercise. Instead of a note bridge, append this table to the status channel. These are documentation addresses, not reachable endpoints. Substitute your own dedicated local and remote IPv4 sockets, the **other** workspace’s `pinc_key`, and the checksums of **your own** installed helpers.
+
+```toml
+[peers.channels.direct]
+local = "192.0.2.1:44888"
+remote = "192.0.2.2:44888"
+peer_node = "OTHER_WORKSPACE_PINC_KEY"
+pinc_sha256 = "LOCAL_PINC_SHA256"
+vera_sha256 = "LOCAL_VERA_SHA256"
+```
+
+Reverse the addresses on the other side. Use distinct unicast sockets with ports above 1023. Approve each new config separately. Do not open an internet-facing port for this test. The host operator needs a route between hosts; the agent's own network can remain off.
+
+```sh
+# Source operator: accept one authenticated request, then exit.
+bay peer serve-status "$target" work --id "$source"
+# Recipient operator, in parallel: request and verify one observation.
+bay peer poll "$source" work --id "$target"
+```
+
+`serve-status` reports transport delivery, not the recipient's decision. Only `poll` prints the verified observation. The signed question and answer travel on a single PINC connection. Each controller independently requires its pinned Vera evaluator to allow the exact audience and signed answer digest. A missing helper, stale approval, bad pin or timeout fails the exchange. The manual commands cannot bypass a direct channel's helper requirements. Retry both commands after a connection failure; an unexpired pending poll uses the same question. No automatic listener, discovery, relay, database grant or workspace replication is enabled.
+
 ### Two-guest network drill
 
 `python3 -I scripts/rust-pair.py` runs **two disposable Linux kernels on one host**, outside the Bay launcher. Each guest starts with an empty Bay registry, a local in-memory DefraDB.rs fixture and fresh identities. Only the two virtio NICs share the emulated Ethernet cable. There is no host network adapter, internet route, shared folder or host account in either guest. The operator test driver conveys public peer pins, the approved digest and length over the serial consoles; the synthetic record itself travels over PINC.
@@ -472,7 +496,11 @@ python3 -I scripts/rust-pair.py --bay target/release/bay --probe "$probe" \
   --boot "$BAY_QEMU_BOOT" --modules "$kernel_release"
 ```
 
-This qualifies **a test-only, Bay-mediated projection**, not automatic DefraDB replication, real user grants, persistent device pairing or independent hardware failure. The `vm-lab` probe is not compiled into the production bridge. The regular Bay command still has no remote listener. The saved private receipt contains input hashes, link transitions and guard observations, not token files or guest disks.
+The base drill qualifies a **test-only, Bay-mediated projection**, not automatic DefraDB replication or independent hardware failure. The `vm-lab` probe is not compiled into the regular bridge. The saved private receipt contains input hashes, link transitions and guard observations, not token files or guest disks.
+
+Add `--pinc "$BAY_PINC_BIN"` to run the actual `serve-status` and `poll` commands between fresh workspaces on the two guests. This stage also needs `/usr/bin/ldconfig`. Only public identities, clock alignment and readiness are coordinated through the consoles. The challenge and answer travel over the private virtual cable. The driver requires a recipient receipt and checks refusal on both ends after changing a helper or removing the grant.
+
+The guest briefly holds both the boot archive and its expanded files in memory. The driver rejects combined fixture inputs above 560 MiB before starting either guest. Use stripped **copies** for large debug builds; never change an installed, pinned binary in place. For example, use `strip -o "$private/probe" "$probe"` and `strip -o "$private/bay-pinc" "$BAY_PINC_BIN"` and supply the copies to the driver. The drill records the digests of the binaries actually used.
 
 #### Native DefraDB replication trial
 
