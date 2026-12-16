@@ -226,6 +226,8 @@ bay import --vm --fork-prefix recovered- --key "$lab/key" "$lab/library.bay"
 
 `--all` covers independent VM registrations, **not UUID Drafts or Live folders**. Stop the VMs first. Retired registrations are excluded. Shared images need only one archive object. Review the inventory before restoring. Every resulting name must be valid and available. Restore checks the targets before provisioning, then verifies each guest separately. On interruption, retry with the same prefix, key and archive. Do not assume that failure rolled back already verified guests.
 
+For cross-client qualification only, add `--legacy /absolute/path/to/reference/bay --case backup` to `scripts/rust-vm.py`. The guarded drill uses a third disposable registry. It compares both clients' authenticated inventories, round-trips a two-VM library through the Go CLI, then transfers one retired Go registration back to Rust. This tests the paired Rust guest, not every historical guest image. The reference CLI is not a runtime dependency.
+
 ### Move one offline VM instead of forking
 
 Initialize an independent registry on the destination. Get its public ID with `bay owner` there. Verify that ID and that the original project name is free **before** retiring the source. Keep an independent backup. This requires an offline, stopped, independent VM without legacy broker authority.

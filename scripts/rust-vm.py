@@ -147,7 +147,62 @@ def migration(lab, key, image):
     lab.note('migration', workspace=ident, barriers=['process', 'microvm', 'process'])
 
 
-def exercise(lab, scenario):
+def compatibility(lab, legacy, key, archive, moved, library, alpha, beta):
+    """Only a disposable third registry is writable by the reference CLI."""
+    lab.stores['legacy'] = lab.root / 'legacy'
+    reference, sha = pin(legacy.resolve(strict=True), lab.root / 'reference', executable=True)
+
+    def old(*args, **kwargs):
+        return lab.cmd([reference, *args], dest='legacy', **kwargs)
+
+    for path in [archive, moved, library]:
+        inventory = json.loads(old('verify', '--key', key, path).stdout)
+        require(inventory == json.loads(lab.bay('verify', '--key', key, path).stdout),
+                'reference CLI and Rust disagree about the archive')
+    require(not lab.stores['legacy'].exists(), 'offline verify created a legacy registry')
+    old('init')
+    prefix = lab.prefix + '-old-'
+    lab.admit()
+    old('import', '--fork-prefix', prefix, '--key', key, library)
+    again = lab.root / 'legacy.bay'
+    old('export', '--all', '--key', key, '--out', again)
+    review = json.loads(lab.bay('verify', '--key', key, again).stdout)
+    require(sorted(review['projects']) == sorted([prefix + alpha, prefix + beta]),
+            'legacy library inventory differs')
+    lab.admit()
+    back = lab.prefix + '-round-'
+    lab.bay('import', '--vm', '--fork-prefix', back, '--key', key, again)
+    for name, expected in [(alpha, 'untracked'), (beta, 'local-change')]:
+        lab.admit()
+        project = back + prefix + name
+        observed = lab.guest(project, 'sh', '-ec', 'git show :tracked; cat tracked extra ~/note')
+        require(observed.splitlines() == ['indexed', 'dirty', expected, 'private'],
+                'cross-client round trip changed work')
+        lab.stop(project)
+    # The Go client retires its own writer. Exercise the reverse direction
+    # with an owner-bound archive, not just a set of independent forks.
+    successor = lab.bay('owner').stdout.strip()
+    move = lab.root / 'legacy-move.bay'
+    member = prefix + beta
+    old('move', '--to', successor, '--key', key, '--out', move, member)
+    retired = lab.projects(dest='legacy')[member]
+    require(retired['phase'] == 'retired' and retired['destination'] == successor,
+            'legacy source did not retire')
+    require(old('start', member, expect=False).returncode, 'legacy writer reopened')
+    require(lab.bay('start', member, dest='legacy', expect=False).returncode,
+            'Rust client reopened a Go-retired writer')
+    lab.admit()
+    lab.bay('import', '--vm', '--handoff', '--key', key, move)
+    transferred = stopped(lab, 's', member)
+    require(transferred['generation'] == retired['generation']
+            and transferred['owner'] == successor, 'legacy handoff changed ownership')
+    lab.admit()
+    require(lab.guest(member, 'cat', 'extra') == 'local-change\n', 'legacy handoff lost data')
+    lab.stop(member)
+    lab.note('compatibility', reference_sha256=sha, members=review['projects'])
+
+
+def exercise(lab, scenario, legacy):
     src, dst = lab.stores['s'], lab.stores['d']
     alpha, beta = lab.prefix + '-source', lab.prefix + '-fork'
     archive, key, wrong = (lab.root / name for name in ('cold.bay', 'key', 'wrong'))
@@ -260,6 +315,8 @@ def exercise(lab, scenario):
         require(lab.guest(prefix + name, 'cat', 'extra') == expected, 'wrong restored VM')
         lab.stop(prefix + name)
     lab.note('library', members=summary['projects'], bytes=library.stat().st_size)
+    if legacy:
+        compatibility(lab, legacy, key, archive, moved, library, alpha, beta)
     if scenario == 'all':
         migration(lab, key, image)
 
@@ -302,10 +359,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, default=ROOT / 'target/debug/bay')
     parser.add_argument('--case', choices=['all', 'backup', 'migration'], default='all')
+    parser.add_argument('--legacy', type=Path, help='also round-trip a library through this Go CLI')
     parser.add_argument('--msb', type=Path, default=os.environ.get('BAY_MSB', BUILD / 'runtime/msb'))
     parser.add_argument('--image', type=Path, default=BUILD / 'rust-guest-image/shell.tar')
     parser.add_argument('--in-scope', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.legacy and args.case == 'migration':
+        parser.error('--legacy requires --case backup or all')
     if not args.in_scope:
         os.execv('/usr/bin/systemd-run', ['systemd-run', '--user', '--scope', '--quiet',
                  '-p', 'MemoryMax=6G', '-p', 'MemorySwapMax=0', '-p', 'TasksMax=512',
@@ -328,7 +388,7 @@ def main():
     try:
         try:
             lab.begin_guard()
-            exercise(lab, args.case)
+            exercise(lab, args.case, args.legacy)
         finally:
             cleanup(lab)
             cleaned = True
