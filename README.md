@@ -34,6 +34,26 @@ A **Bay** keeps the checkout, tools, private home and saved conversations togeth
 
 **Task boundary — what can one tool do?** The [Rust task preview](docs/reference/rust.md#run-a-data-only-task) passes explicit bytes to a pinned WebAssembly worker. In the [broader design](docs/design/portable-workspaces.md#bounded-tasks), an analyzer could receive only two approved files and return a typed result. It does not replace the Linux environment running OMP or inherit the agent's account.
 
+**Trial — what if I only want to try an idea?** Start from selected files in a checkpoint, with a fresh home and no network by default. Review a result before bringing it back, keep the experiment as its own Draft, or discard it. Your original workspace stays put.
+
+<details>
+<summary>Try a separate Gents session with a local model (Rust preview)</summary>
+
+From a bound, stopped Process Draft with a staged Gents binary, an approved local model route named `local`, and a `src` directory in the latest checkpoint:
+
+```sh
+bay trial create --path src --tool gents --model local -n
+# Review the exact files, executable and model route. Use the printed plan_id.
+attempt=$(bay trial create --path src --tool gents --model local --confirm "$plan_id")
+bay trial inspect "$attempt"
+bay trial exec "$attempt" -- ls src
+bay trial discard "$attempt" -n
+```
+
+The tool and model are separate choices. Omit `--model local` to stay offline. Nothing copies your parent login or starts an agent automatically. [Initialize Gents with a local server](docs/reference/rust.md#give-one-trial-a-local-model) · [Review, import, promote or discard](docs/reference/rust.md#try-changes-without-sharing-a-home)
+
+</details>
+
 ## Open your first project
 
 Run **`bay` on the host**, in your project folder or an ordinary Herdr pane. Here’s the guided first open for a folder with no binding:
