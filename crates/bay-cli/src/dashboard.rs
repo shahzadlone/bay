@@ -13,6 +13,9 @@ use serde_json::{Value, json};
 use std::{
     io::{self, IsTerminal, Write},
     path::Path,
+    sync::mpsc,
+    thread,
+    time::Duration,
 };
 
 fn local(ws: &Path, cfg: &Config, live: bool) -> Value {
@@ -59,11 +62,11 @@ pub(crate) fn describe(ws: &Path, cfg: &Config, json: bool) -> Result<()> {
     Ok(())
 }
 
-fn rows(root: &Path, live: bool, git: bool) -> Result<Vec<Value>> {
+fn rows(root: &Path, live: bool, git: bool, interactive: bool) -> Result<Vec<Value>> {
     let mut items = Vec::new();
     for record in bay_core::list(root)? {
         let mut value = serde_json::to_value(&record)?;
-        if git {
+        if git || interactive {
             value["git"] = Value::String(
                 bay_core::git::last_label(root, &record)
                     .unwrap_or_else(|_| "Git status unknown".into()),
@@ -93,6 +96,9 @@ fn name(row: &Value) -> &str {
     row["name"].as_str().unwrap_or_else(|| text(row, "id"))
 }
 fn line(row: &Value) -> String {
+    line_with_git(row, "—")
+}
+fn line_with_git(row: &Value, fallback: &str) -> String {
     let mode = if row["mode"] == "original" {
         "Process · Live"
     } else if row["barrier"] == "fullvm" {
@@ -114,7 +120,7 @@ fn line(row: &Value) -> String {
         mode,
         text(row, "phase"),
         text(row, "network"),
-        text(row, "git")
+        row["git"].as_str().unwrap_or(fallback)
     )
 }
 
@@ -130,7 +136,7 @@ pub(crate) fn list(root: &Path, args: &[String]) -> Result<()> {
         println!("{}", serde_json::to_string(&bay_core::list(root)?)?);
         return Ok(());
     }
-    let items = rows(root, !json || git, git)?;
+    let items = rows(root, !json || git, git, false)?;
     if json {
         println!("{}", serde_json::to_string(&items)?);
     } else {
@@ -149,6 +155,63 @@ impl Drop for Screen {
     }
 }
 
+fn current(root: &Path, row: &Value) -> Result<Config> {
+    let ws = root.join("workspaces").join(text(row, "id"));
+    store::private(&ws)?;
+    let cfg = config::load(root, &ws)?;
+    require!(
+        row["generation"] == cfg.generation && row["name"] == cfg.name,
+        "Workspace changed; review the refreshed row"
+    );
+    Ok(cfg)
+}
+
+fn observe(root: &Path, row: &Value) -> Result<String> {
+    let cfg = current(root, row)?;
+    let ws = root.join("workspaces").join(text(row, "id"));
+    if ws.join("machine.json").try_exists()? {
+        return Ok("guest holds latest files · stop to inspect".into());
+    }
+    let label = crate::git::status(&ws, cfg.workspace.original())?;
+    current(root, row)?;
+    require!(!ws.join("machine.json").try_exists()?, "guest started");
+    Ok(label)
+}
+
+fn snapshot(
+    root: &Path,
+    items: &[Value],
+    selected: &mut usize,
+    notice: &str,
+) -> Result<&'static str> {
+    let trials = crate::trial::rows(root);
+    thread::scope(|scope| {
+        let (tx, rx) = mpsc::channel();
+        scope.spawn(move || {
+            for (index, row) in items.iter().enumerate() {
+                if row["version"] == 2 {
+                    let label = observe(root, row).unwrap_or_else(|_| "unknown".into());
+                    if tx.send((index, label)).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        choose(items, selected, notice, rx, trials.as_deref().ok())
+    })
+}
+
+fn invoke(root: &Path, row: &Value, action: &str) -> Result<()> {
+    if row["version"] == 2 {
+        current(root, row)?;
+    }
+    crate::dispatch(
+        root,
+        vec![action.into(), "--id".into(), text(row, "id").into()],
+        false,
+    )
+}
+
 pub(crate) fn browse(root: &Path) -> Result<()> {
     require!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
@@ -156,23 +219,22 @@ pub(crate) fn browse(root: &Path) -> Result<()> {
     );
     let mut selected = 0usize;
     let mut notice = String::new();
-    let mut items = rows(root, true, true)?;
+    let mut items = rows(root, true, false, true)?;
     loop {
-        let action = choose(&items, &mut selected, &notice)?;
+        let action = snapshot(root, &items, &mut selected, &notice)?;
         if action == "quit" {
             return Ok(());
         }
         let id = items.get(selected).map(|r| text(r, "id").to_owned());
         notice.clear();
-        if let Some(id) = &id {
+        if let Some(row) = items.get(selected) {
             if action != "refresh" {
-                let args = vec![action.into(), "--id".into(), id.clone()];
-                if let Err(e) = crate::dispatch(root, args, false) {
+                if let Err(e) = invoke(root, row, action) {
                     notice = format!("{e:?}");
                 }
             }
         }
-        items = rows(root, true, true)?;
+        items = rows(root, true, false, true)?;
         selected = items
             .iter()
             .position(|r| Some(text(r, "id")) == id.as_deref())
@@ -180,7 +242,15 @@ pub(crate) fn browse(root: &Path) -> Result<()> {
     }
 }
 
-fn choose(items: &[Value], selected: &mut usize, notice: &str) -> Result<&'static str> {
+fn choose(
+    items: &[Value],
+    selected: &mut usize,
+    notice: &str,
+    updates: mpsc::Receiver<(usize, String)>,
+    trials: Option<&[Value]>,
+) -> Result<&'static str> {
+    let mut git = vec![None; items.len()];
+    let mut outstanding = items.iter().filter(|row| row["version"] == 2).count();
     let mut out = io::stdout();
     terminal::enable_raw_mode()?;
     let _screen = Screen;
@@ -188,9 +258,13 @@ fn choose(items: &[Value], selected: &mut usize, notice: &str) -> Result<&'stati
     let mut pending = None;
     let mut query = String::new();
     let mut searching = false;
-    loop {
+    'draw: loop {
+        for (index, label) in updates.try_iter() {
+            git[index] = Some(label);
+            outstanding -= 1;
+        }
         let (width, height) = terminal::size()?;
-        let lines = usize::from(height.saturating_sub(9)).max(1);
+        let lines = usize::from(height.saturating_sub(10)).max(1);
         let filtered: Vec<_> = items
             .iter()
             .enumerate()
@@ -214,13 +288,13 @@ fn choose(items: &[Value], selected: &mut usize, notice: &str) -> Result<&'stati
         if filtered.is_empty() {
             writeln!(out, " No workspaces · bay enroll --help\r")?;
         }
-        for (i, (_, row)) in filtered
+        for (i, (index, row)) in filtered
             .iter()
             .enumerate()
             .skip((pos / lines) * lines)
             .take(lines)
         {
-            let content = line(row);
+            let content = line_with_git(row, git[*index].as_deref().unwrap_or("checking…"));
             let cut = content
                 .chars()
                 .take(width.saturating_sub(4).into())
@@ -234,6 +308,22 @@ fn choose(items: &[Value], selected: &mut usize, notice: &str) -> Result<&'stati
                 text(row, "id"),
                 text(row, "entry_kind")
             )?;
+            if let Some(all) = trials {
+                let mut count = 0;
+                let mut expired = 0;
+                for trial in all.iter().filter(|v| v["trial"]["parent"] == row["id"]) {
+                    count += 1;
+                    expired += usize::from(trial["expired"] == true);
+                }
+                if count > 0 {
+                    writeln!(
+                        out,
+                        " Trials: {count} retained · {expired} expired · bay trial list\r"
+                    )?;
+                }
+            } else {
+                writeln!(out, " Trial status unavailable · bay trial list\r")?;
+            }
             if row["mode"] == "original" {
                 writeln!(
                     out,
@@ -274,6 +364,13 @@ fn choose(items: &[Value], selected: &mut usize, notice: &str) -> Result<&'stati
         }
         write!(out, " {notice}")?;
         out.flush()?;
+        while outstanding > 0 && !event::poll(Duration::from_millis(60))? {
+            if let Ok((index, label)) = updates.try_recv() {
+                git[index] = Some(label);
+                outstanding -= 1;
+                continue 'draw;
+            }
+        }
         let Event::Key(key) = event::read()? else {
             continue;
         };

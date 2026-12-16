@@ -126,7 +126,10 @@ def exercise(base, runsc, pi):
 
         try:
             expect(marker)
-            if action == b'\x1d':
+            if callable(action):
+                action(master, expect, screen)
+                os.write(master, b'q')
+            elif action == b'\x1d':
                 os.write(master, action)
             elif action:
                 os.write(master, action)
@@ -191,6 +194,34 @@ def exercise(base, runsc, pi):
     assert (cwd / 'work').read_text() == 'before'
     print('Live: dashboard, PTY, detach, checkpoint, stop, host restore, sibling canary passed')
 
+    cwd = base / 'review'
+    cwd.mkdir(mode=0o700)
+    (cwd / 'example').write_text('seed')
+    ident = run('enroll', 'review', '--from', '.', '--quiesced', '--yes')
+    create = ['trial', 'create', '--path', 'example']
+    attempt = run(*create, '--confirm', json.loads(run(*create, '-n'))['plan_id'])
+    before = run('checkpoint', 'list')
+    def review(master, expect, screen):
+        os.write(master, b'/review\rc')
+        expect(b'Trials: 1 retained')
+        expect(b'Confirm checkpoint?')
+        (cwd / 'new').mkdir()
+        plan = json.loads(run('remap', 'new', '-n'))
+        run('remap', 'new', '--confirm', plan['plan_id'])
+        os.write(master, b'y')
+        expect(b'Workspace changed')
+        assert run('checkpoint', 'list', '--id', ident) == before
+        discard = ['trial', 'discard', attempt]
+        run(*discard, '--confirm', json.loads(run(*discard, '-n'))['plan_id'])
+        screen.clear()
+        os.write(master, b'R/review\r')
+        expect(b'1/2  /review')
+        os.write(master, b'c')
+        expect(b'Confirm checkpoint?')
+        assert b'Trials: 1 retained' not in screen.split(b'1/2  /review')[-1]
+        os.write(master, b'n')
+    terminal(['-i'], b'Workspaces', review)
+    print('Dashboard: stale confirmation refused, Trial count refreshed after discard')
     cwd = base / 'draft'
     cwd.mkdir(mode=0o700)
     ident = run('enroll', 'trial', '--empty', '--bind', '.', '--yes')

@@ -321,7 +321,7 @@ fn status(root: &Path, id: Uuid) -> Result<Value> {
             "promoted":ws.join("promoted").try_exists()? || root.join("workspaces").join(trial.promotion.to_string()).try_exists()?,
             "state":runtime::state(&ws),"barrier":"process","network":"off"}))
 }
-fn list(root: &Path) -> Result<()> {
+pub(crate) fn rows(root: &Path) -> Result<Vec<Value>> {
     let mut rows = Vec::new();
     let base = root.join("trials");
     if base.try_exists()? {
@@ -333,7 +333,7 @@ fn list(root: &Path) -> Result<()> {
             rows.push(status(root, id)?);
         }
     }
-    actions::output(&rows)
+    Ok(rows)
 }
 fn import(root: &Path, ws: &Path, trial: &Trial, path: String, request: Approval) -> Result<()> {
     require!(
@@ -491,7 +491,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 None,
             );
         }
-        Command::List => return list(root),
+        Command::List => return actions::output(&rows(root)?),
         Command::Inspect { id } => return actions::output(&status(root, id)?),
         Command::Exec { id, argv } => return adapter::trial_exec(root, id, argv),
         Command::Import { id, .. } | Command::Promote { id, .. } | Command::Discard { id, .. } => {

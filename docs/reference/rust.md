@@ -59,6 +59,8 @@ bay
 
 In the new terminal, write `echo edited > hello`. Press **Ctrl-]**. The shell stays alive. From the host, use `bay` again to reattach, or `bay -i` to browse. Git observations don't fetch and can't establish that a remote tracking ref is fresh.
 
+`bay -i` shows the workspace list while Git checks run one at a time. Search with `/`, select a row and press Enter to review opening it. The selected workspace shows retained and expired Trial counts when present. Press **R** to refresh after outside edits or Trial cleanup. Bay drops the previous screen’s observations on refresh and refuses a stale confirmation if the workspace configuration generation changed. No dashboard database or background service is needed.
+
 | Second terminal | Result |
 | --- | --- |
 | Watch | Output only. Ctrl-] leaves the viewer. |
