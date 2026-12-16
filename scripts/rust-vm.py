@@ -81,6 +81,61 @@ def terminal(lab, project, resume=False):
             p.wait()
 
 
+def cross_barrier_note(lab, vm, ws):
+    src = lab.root / 'reviewer-seed'
+    src.mkdir(mode=0o700)
+    peer = lab.bay('enroll', lab.prefix + '-reviewer', '--from', src, '--quiesced',
+                   '--network', 'off', '--yes').stdout.strip()
+    configs = {}
+    bridge = ''
+    if os.getenv('BAY_PINC_BIN') or os.getenv('BAY_VERA_BIN'):
+        helpers = lab.stores['s'] / 'helpers'
+        helpers.mkdir(mode=0o700, exist_ok=True)
+        bridge = '[peers.channels.bridge]\n'
+        for tool in ('pinc', 'vera'):
+            path = helpers / ('bay-' + tool)
+            shutil.copyfile(os.environ['BAY_' + tool.upper() + '_BIN'], path)
+            path.chmod(0o500)
+            bridge += f'{tool}_sha256="{digest(path)}"\n'
+
+    def refresh(actor, text):
+        path = ws.parent / actor / 'bay.toml'
+        path.write_text(text)
+        cmd = ['config', 'refresh', '--id', actor]
+        approval = lab.bay(*cmd, '-n').stdout.split('Review ID: ')[1].splitlines()[0]
+        lab.bay(*cmd, '--confirm', approval)
+
+    for actor, other, direction in [(vm, peer, 'out'), (peer, vm, 'in')]:
+        configs[actor] = (ws.parent / actor / 'bay.toml').read_text()
+        refresh(actor, configs[actor] + f'''
+[peers]
+direction="{direction}"
+[[peers.channels]]
+peer="{other}"
+direction="{direction}"
+channel="build"
+type="note.v1"
+max_bytes=1024
+ttl_seconds=600
+review="each"
+{bridge}''')
+    send = ['peer', '--id', vm]
+    recv = ['peer', '--id', peer]
+    note = json.loads(lab.bay(*send, 'note', peer, 'build', data='build passed').stdout)
+    exchange = note['exchange_id']
+    lab.bay(*send, 'release', peer, exchange, '--confirm', note['plan_id'])
+    review = json.loads(lab.bay(*recv, 'receive', vm, exchange, '-n').stdout)
+    require(review['escaped_text'] == 'build passed', 'wrong note delivered')
+    accept = [*recv, 'receive', vm, exchange, '--confirm', review['plan_id']]
+    lab.bay(*accept)
+    require(lab.bay(*accept, expect=False).returncode, 'replayed receipt')
+    require(lab.bay(*recv, 'note', vm, 'build', data='reply', expect=False).returncode,
+            'one-way note enabled reverse channel')
+    for actor, original in configs.items():
+        refresh(actor, original)
+    lab.note('cross-barrier-note', bridge=bool(bridge), sender=vm, receiver=peer)
+
+
 def migration(lab, key, image):
     name = lab.prefix + '-draft'
     src = lab.root / 'seed'
@@ -129,6 +184,7 @@ def migration(lab, key, image):
             require(not (ws / 'machine.json').exists(), 'VM retained writer authority')
             current = json.loads(lab.bay('checkpoint', 'list', '--id', ident).stdout)
             require(current[1:] == history, 'history changed or duplicate stop receipt')
+            cross_barrier_note(lab, ident, ws)
     require((ws / 'project/hello').read_text() == 'guest\n'
             and stat.S_IMODE((ws / 'project').stat().st_mode) == 0o755
             and (ws / 'home/note').read_text() == 'private\n'
@@ -389,8 +445,11 @@ def cleanup(lab):
             continue
         for project, row in lab.projects(dest=dest).items():
             if row.get('version') == 2:
-                require(row['name'] == lab.prefix + ('-adopted' if dest == 'legacy' else '-draft'),
+                allowed = ('-adopted',) if dest == 'legacy' else ('-draft', '-reviewer')
+                require(row['name'] in {lab.prefix + suffix for suffix in allowed},
                         'unexpected Draft in test home')
+                require(not (root / 'workspaces' / project / 'scope').exists(),
+                        'Process scope still present at shutdown')
                 marker = root / 'workspaces' / project / 'machine.json'
                 if marker.exists():
                     lab.bay('emergency-stop', project, dest=dest)

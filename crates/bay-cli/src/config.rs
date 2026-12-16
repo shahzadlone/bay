@@ -200,7 +200,6 @@ impl Config {
                             && self.entry.kind == "shell"
                             && self.entry.argv.is_empty()
                             && self.entry.cwd == "project:/"
-                            && self.peers == bay_peers::Peers::default()
                             && self.lifecycle.on_detach == "keep"
                             && self.lifecycle.idle_shutdown_minutes == 0
                             && self.checkpoints.interval_minutes == 0
@@ -220,7 +219,7 @@ impl Config {
                                 .is_some_and(bay_core::valid_digest),
                     _ => false,
                 },
-            "Live requires an offline process at the original. Container and gVisor need an offline OCI Draft. A microVM Draft needs an offline image, default shell at project root, no exchange, peer, timer or handoff policy, and keep on detach."
+            "Live requires an offline process at the original. Container and gVisor need an offline OCI Draft. A microVM Draft needs an offline image, default shell at project root, no exchange, timer or handoff policy, and keep on detach."
         );
         require!(
             matches!(self.network.mode.as_str(), "off" | "balanced"),

@@ -182,7 +182,7 @@ image=$(bay image add .build/rust-guest-image/shell.tar)
 bay migrate --id demo --barrier microvm --image "$image" --key "$lab/key" --out "$lab/before-vm.bay" -n
 ```
 
-Repeat with `--confirm PLAN_ID` to test the image and switch. Bay boots a disposable guest, copies both trees, shuts down, boots again and verifies the returned files before committing. Allow room for the encrypted backup, working disk and cold staging. This mode requires the default shell at project root, offline networking, keep on detach, no timer, handoff checkpoint, grants or peer channels. The guest gets one CPU, 768 MiB and a 2 GiB disk. Only `/work/repo` and `/home/dev` return. Don't put durable data elsewhere.
+Repeat with `--confirm PLAN_ID` to test the image and switch. Bay boots a disposable guest, copies both trees, shuts down, boots again and verifies the returned files before committing. Allow room for the encrypted backup, working disk and cold staging. This mode requires the default shell at project root, offline networking, keep on detach, no timer, handoff checkpoint or network grants. Approve [host-mediated notes](#exchange-a-note) separately after migration. The guest gets one CPU, 768 MiB and a 2 GiB disk. Only `/work/repo` and `/home/dev` return. Don't put durable data elsewhere.
 
 ```sh
 bay open demo             # F6 detaches; reopen to return to the same shell
@@ -260,7 +260,9 @@ Bay writes the source retirement record before the ownership manifest can be rec
 
 ## Exchange a note
 
-Two stopped local Drafts can opt into reciprocal channels in their approved configs. Use the other UUID on each side. Set both directions below to `out` on the sender and `in` on the receiver. `none` denies and `both` permits either direction subject to the other endpoint.
+Two stopped local Drafts can opt into reciprocal channels in their approved configs, even across barriers. For example, send a build result from a stopped microVM Draft to a Process Draft. Both commands run on the host. No guest network access, shared folder or agent permission is added. A VM awaiting cold recovery is not stopped for this purpose. Remove the channels and approve that change before switching barriers.
+
+Use the other UUID on each side. Set both directions below to `out` on the sender and `in` on the receiver. `none` denies and `both` permits either direction subject to the other endpoint.
 
 ```toml
 [peers]

@@ -477,6 +477,25 @@ fn canonical_size_and_rate_are_bounded_even_after_cancellation() {
 }
 
 #[test]
+fn outstanding_guest_custody_blocks_both_ends_and_revokes_the_note() {
+    for source in [false, true] {
+        let p = Pair::new();
+        let (id, token) = p.prepare();
+        let marker = p.ws(if source { p.a } else { p.b }).join("machine.json");
+        put(&marker, b"{}");
+        assert!(matches!(
+            p.act(p.a, Action::Release(id, Some(&token)), 101),
+            Err(Error::Busy)
+        ));
+        fs::remove_file(marker).unwrap();
+        assert!(matches!(
+            p.act(p.a, Action::Release(id, Some(&token)), 102),
+            Err(Error::Replay)
+        ));
+    }
+}
+
+#[test]
 fn aliases_busy_workspaces_and_remote_destinations_are_not_accepted() {
     let p = Pair::new();
     for id in [p.a, p.b] {

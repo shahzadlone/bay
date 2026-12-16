@@ -170,6 +170,7 @@ impl Endpoint {
         if store::exists(&dir.join("updating"))?
             || store::exists(&dir.join("scope"))?
             || store::exists(&dir.join("migrating"))?
+            || store::exists(&dir.join("machine.json"))?
         {
             return Err(Error::Busy);
         }
@@ -186,7 +187,7 @@ impl Endpoint {
             || lock.workspace.mode != "copy"
             || !matches!(
                 lock.barrier.kind.as_str(),
-                "process" | "container" | "gvisor"
+                "process" | "container" | "gvisor" | "microvm"
             )
             || lock.digest != digest(&candidate)
             || lock.peers != local.peers

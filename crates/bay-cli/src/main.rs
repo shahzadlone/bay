@@ -243,11 +243,8 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         return machine::handle(root, &ws, &args);
     }
     require!(
-        !vm || !matches!(
-            cmd,
-            "watch" | "terminals" | "attach" | "policy" | "peer" | "entry"
-        ),
-        "microVM Draft supports open, shell, start, exec and stop; no process terminal or peer grants"
+        !vm || !matches!(cmd, "watch" | "terminals" | "attach" | "policy" | "entry"),
+        "microVM Draft supports open, shell, start, exec and stop; no process terminal or network grants"
     );
     match cmd {
         "peer" => Ok(bay_peers::run(root, &ws, &args)?),
