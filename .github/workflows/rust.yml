@@ -1,0 +1,39 @@
+name: Rust
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libseccomp-dev pkg-config
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --locked --all-targets --all-features -- -D warnings
+      - uses: taiki-e/install-action@nextest
+      - run: cargo nextest run --workspace --locked --all-features
+      - run: cargo test --workspace --locked --doc
+  shape:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libseccomp-dev pkg-config
+      - run: bash scripts/code-shape.sh setup
+      - name: Verify subjects
+        env:
+          BASE: ${{ github.event.before || github.event.pull_request.base.sha }}
+          REV: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          git log --format=%s "$BASE..$REV" | while IFS= read -r subject; do
+            bash scripts/code-shape.sh title "$subject" || exit 1
+          done
+      - run: bash scripts/code-shape.sh native
