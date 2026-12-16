@@ -1,6 +1,6 @@
 //! Read-only discovery and observation for existing v1 Bay registries.
 
-mod git;
+pub mod git;
 mod inspect;
 mod msb;
 mod project;

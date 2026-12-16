@@ -30,7 +30,12 @@ fn readable(fd: &dyn AsFd, deadline: Instant) -> Result<()> {
 }
 
 fn collect(child: &mut Child, limit: usize, operation: &'static str) -> Result<Vec<u8>> {
-    let deadline = Instant::now() + Duration::from_secs(if operation == "list" { 10 } else { 300 });
+    let deadline = Instant::now()
+        + Duration::from_secs(match operation {
+            "git" => 5,
+            "list" => 10,
+            _ => 300,
+        });
     let mut stdout = child.stdout.take().expect("piped stdout");
     let mut buffer = [0; 8192];
     let mut reply = Vec::new();

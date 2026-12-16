@@ -55,6 +55,11 @@ def exercise(lab):
             'export accepted a running VM')
     lab.stop(alpha)
     before = stopped(lab, 's', alpha)
+    git = json.loads(lab.bay('status', alpha, '--json').stdout)['git']
+    require(git['source'] == 'cached' and git['kind'] == 'git' and git['dirty'] == 2,
+            'missing or stale stopped VM Git observation: ' + repr(git))
+    row = json.loads(lab.bay('list', '--git', '--json').stdout)[0]
+    require('last: Git · 2 dirty' in row['git'], 'stopped VM missing from Git dashboard')
     registration = src / 'projects' / (alpha + '.json')
     original = digest(registration)
     lab.bay(*export)

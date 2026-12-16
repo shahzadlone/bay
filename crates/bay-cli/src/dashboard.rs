@@ -56,9 +56,12 @@ pub(crate) fn describe(ws: &Path, cfg: &Config, json: bool) -> Result<()> {
 fn rows(root: &Path, live: bool, git: bool) -> Result<Vec<Value>> {
     let mut items = Vec::new();
     for record in bay_core::list(root)? {
-        let mut value = serde_json::to_value(record)?;
+        let mut value = serde_json::to_value(&record)?;
         if git {
-            value["git"] = Value::String("VM · use status".into());
+            value["git"] = Value::String(
+                bay_core::git::last_label(root, &record)
+                    .unwrap_or_else(|_| "Git status unknown".into()),
+            );
         }
         items.push(value);
     }

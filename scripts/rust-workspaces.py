@@ -175,6 +175,16 @@ def exercise(base, runsc):
     finally:
         if (ws / 'control.sock').exists():
             run('emergency-stop')
+    run('exec', 'trial', '--', '/bin/bash', '-ec',
+        'git init -q -b main; git remote add origin https://github.com/example/demo; '
+        'git add marker; git -c user.name=Test -c user.email=test@example.invalid commit -qm base; '
+        'git update-ref refs/remotes/origin/main HEAD; git branch -u origin/main >/dev/null; '
+        'git -c user.name=Test -c user.email=test@example.invalid commit --allow-empty -qm second; '
+        'printf dirty >untracked')
+    terminal(['-i'], b'1 ahead, 0 behind', None)
+    row = next(item for item in json.loads(run('list', '--git', '--json')) if item['id'] == ident)
+    assert row['git'] == 'GitHub · 1 dirty · 1 ahead, 0 behind', row
+    print('GitHub: uncommitted and unpushed work visible from the terminal dashboard')
     layout = base / 'image'
     digest = image(layout)
     run('image', 'add', '--oci', layout, '--digest', digest)

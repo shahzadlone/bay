@@ -29,6 +29,7 @@ pub(super) trait Machine {
     fn start(&self, project: &Project) -> Result<()>;
     fn stop(&self, project: &Project) -> Result<()>;
     fn guest(&self, project: &Project, args: &[&str], input: &[u8]) -> Result<Vec<u8>>;
+    fn git(&self, project: &Project) -> Option<bay_core::git::Report>;
 }
 
 pub(super) struct Native<'a> {
@@ -256,6 +257,13 @@ impl Machine for Native<'_> {
             self.state(project)? == State::Stopped,
             "runtime did not confirm shutdown",
         )
+    }
+
+    fn git(&self, project: &Project) -> Option<bay_core::git::Report> {
+        let mut cmd = self.exec(project, false);
+        cmd.args(["exec", "--"]).args(bay_core::git::COMMAND);
+        let bytes = msb_control(cmd, "git", &[], 1 << 20).ok()?;
+        bay_core::git::parse(&bytes)
     }
 
     fn guest(&self, project: &Project, args: &[&str], input: &[u8]) -> Result<Vec<u8>> {

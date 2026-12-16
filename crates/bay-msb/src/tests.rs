@@ -211,6 +211,11 @@ impl Machine for Guest {
         assert_eq!(self.state.replace(State::Stopped), State::Running);
         Ok(())
     }
+    fn git(&self, _: &Project) -> Option<bay_core::git::Report> {
+        assert_eq!(self.state.get(), State::Running);
+        assert!(!self.live.get());
+        None
+    }
     fn guest(&self, _: &Project, args: &[&str], input: &[u8]) -> Result<Vec<u8>> {
         assert_eq!(self.state.get(), State::Running);
         match args {

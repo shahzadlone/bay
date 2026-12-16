@@ -1,9 +1,15 @@
-use crate::{Project, registry::bytes};
+mod probe;
+use crate::{
+    Project,
+    registry::{Registry, bytes},
+};
+pub use probe::{COMMAND, parse};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
+use std::{io::Write, path::Path};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Receipt {
     vm: String,
     generation: u64,
@@ -11,7 +17,7 @@ struct Receipt {
 }
 
 #[derive(Deserialize, Serialize, Default)]
-pub(crate) struct Report {
+pub struct Report {
     kind: String,
     dirty: u64,
     tracking: String,
@@ -23,6 +29,37 @@ pub(crate) struct Report {
 }
 
 impl Report {
+    pub fn label(&self) -> String {
+        if self.source == "enrollment" {
+            return "GitHub seed · status unknown".into();
+        }
+        let prefix = if self.source == "cached" {
+            "last: "
+        } else {
+            ""
+        };
+        let label = match self.kind.as_str() {
+            "git" => "Git",
+            "github" => "GitHub",
+            "none" => return format!("{prefix}Not Git"),
+            _ => return "Git status unknown".into(),
+        };
+        let work = if self.dirty == 0 {
+            "clean".into()
+        } else {
+            format!("{} dirty", self.dirty)
+        };
+        let track = match self.tracking.as_str() {
+            "tracked" if self.ahead == 0 && self.behind == 0 => "in sync (local ref)".to_owned(),
+            "tracked" => format!("{} ahead, {} behind", self.ahead, self.behind),
+            "no-upstream" => "no upstream".into(),
+            "detached" => "detached HEAD".into(),
+            "unborn" => "no commits".into(),
+            _ => "upstream unknown".into(),
+        };
+        format!("{prefix}{label} · {work} · {track}")
+    }
+
     fn valid(&self) -> bool {
         let no_counts = self.ahead == 0 && self.behind == 0;
         match self.kind.as_str() {
@@ -48,6 +85,45 @@ fn cached(projects: &File, project: &Project) -> Option<Report> {
         && time <= OffsetDateTime::now_utc()
         && git.valid())
     .then_some(git)
+}
+
+/// Called with the VM project lock held, before granting a new writer.
+pub fn invalidate(root: &Path, p: &Project) -> crate::Result<()> {
+    let dir = root.join("projects");
+    match std::fs::remove_file(dir.join(format!("{}.git-state", p.id))) {
+        Ok(()) => File::open(dir)?.sync_all()?,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => (),
+        Err(err) => return Err(err.into()),
+    }
+    Ok(())
+}
+
+/// Cache only a successful probe of the stopped generation under its writer lock.
+pub fn remember(root: &Path, p: &Project, mut git: Report) -> crate::Result<()> {
+    git.source = "cached".into();
+    let data = Receipt {
+        vm: p.vm.clone(),
+        generation: p.generation,
+        git,
+    };
+    let dir = root.join("projects");
+    let mut stage = tempfile::NamedTempFile::new_in(&dir)?;
+    stage.write_all(&serde_json::to_vec(&data)?)?;
+    stage.as_file().sync_all()?;
+    stage
+        .persist(dir.join(format!("{}.git-state", p.id)))
+        .map_err(|e| e.error)?;
+    File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
+pub fn last_label(root: &Path, p: &Project) -> crate::Result<String> {
+    let registry = Registry::open(root)?;
+    let _guard = registry.project_lock(&p.id)?;
+    if registry.load(&p.id)? != *p {
+        return Err(crate::Error::InvalidRecord("project changed"));
+    }
+    Ok(status(&registry.projects, p, "stopped").label())
 }
 
 // A host binding is a shortcut, never a checkout. Live Git status would

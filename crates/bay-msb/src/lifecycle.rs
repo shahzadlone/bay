@@ -120,6 +120,7 @@ pub(super) fn boot(machine: &dyn Machine, db: &mut Locked<'_>, no_refresh: bool)
     } else {
         Some(bay_profiles::bundle(db.root, &db.project.profile)?)
     };
+    bay_core::git::invalidate(db.root, &db.project)?;
     db.phase("starting")?;
     let launch = || -> Result<()> {
         if state == State::Stopped {
@@ -153,6 +154,7 @@ pub(super) fn boot(machine: &dyn Machine, db: &mut Locked<'_>, no_refresh: bool)
 pub(super) fn stop(machine: &dyn Machine, db: &mut Locked<'_>) -> Result<()> {
     if machine.state(&db.project)? == State::Stopped {
         if db.project.phase != "stopped" {
+            bay_core::git::invalidate(db.root, &db.project)?;
             db.phase("stopped")?;
         }
         return Ok(());
@@ -171,8 +173,16 @@ pub(super) fn stop(machine: &dyn Machine, db: &mut Locked<'_>) -> Result<()> {
     )?;
     capture(&mut db.project, after);
     db.phase("stopping")?;
+    let git = machine.git(&db.project);
     machine.stop(&db.project)?;
-    db.phase("stopped")
+    bay_core::git::invalidate(db.root, &db.project)?;
+    db.phase("stopped")?;
+    if let Some(report) = git {
+        if let Err(error) = bay_core::git::remember(db.root, &db.project, report) {
+            eprintln!("VM stopped; Git observation unavailable: {error}");
+        }
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
