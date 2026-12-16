@@ -61,6 +61,7 @@ pub(crate) enum Operation {
 }
 
 pub(crate) struct Policy {
+    pub trial: bool,
     routes: HashMap<String, Route>,
     source: Option<Approval>,
     settings: Option<Approval>,
@@ -428,6 +429,87 @@ impl Config {
     }
 }
 
+/// A reviewed subset of the parent's policy, not a portable grant.
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TrialModel {
+    name: String,
+    model: String,
+    url: String,
+    expires: u64,
+    revision: String,
+}
+
+impl TrialModel {
+    pub fn review(parent: &Path, name: &str) -> Result<Self> {
+        Self::select(parent, name).map(|(selection, _)| selection)
+    }
+
+    pub(crate) fn policy(&self, parent: &Path) -> Result<Policy> {
+        let (actual, policy) = Self::select(parent, &self.name)?;
+        verify(actual == *self, "Trial model approval changed")?;
+        Ok(policy)
+    }
+
+    fn select(parent: &Path, selected: &str) -> Result<(Self, Policy)> {
+        available(parent)?;
+        let active = Active::load(parent)?.ok_or(Error::Denied)?;
+        let Record {
+            config,
+            source,
+            head,
+        } = Config::read(parent)?.ok_or(Error::Denied)?;
+        verify(config.matches(Some(&active)), "no matching balanced parent")?;
+        config.validate()?;
+        let audit = config.audit(parent, true);
+        let revision = serde_json::to_vec(&(
+            &active.binding,
+            Stamp::from(&source.metadata),
+            head.as_ref().map(|p| Stamp::from(&p.metadata)),
+            config.digest()?,
+        ))
+        .map_err(|_| Error::Invalid("invalid Trial binding"))?;
+        let grant = config
+            .grants
+            .into_iter()
+            .find(|g| g.fields().0 == selected)
+            .ok_or(Error::Denied)?;
+        let endpoint = grant.validate()?;
+        let Grant::Model {
+            name,
+            url,
+            model,
+            expires,
+            credential: None,
+        } = &grant
+        else {
+            return Err(Error::Denied);
+        };
+        verify(
+            url.starts_with("http://127.0.0.1:") && endpoint.path == "/v1/chat/completions",
+            "Trial requires a local /v1/chat/completions model",
+        )?;
+        let selection = Self {
+            name: name.clone(),
+            model: model.clone(),
+            url: url.clone(),
+            expires: *expires,
+            revision: format!("{:x}", Sha256::digest(revision)),
+        };
+        let route = grant.resolve(endpoint)?;
+        let policy = Policy {
+            trial: true,
+            routes: HashMap::from([route]),
+            source: Some(source),
+            settings: Some(active.source),
+            head,
+            audit,
+        };
+        policy.route(selected)?;
+        Ok((selection, policy))
+    }
+}
+
 impl Policy {
     pub fn load(ws: &Path) -> Result<Self> {
         available(ws)?;
@@ -454,6 +536,7 @@ impl Policy {
             }
         }
         Ok(Self {
+            trial: false,
             routes,
             source,
             settings: active.map(|a| a.source),

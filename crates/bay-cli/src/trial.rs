@@ -1,4 +1,4 @@
-//! Offline Process Trials. The registry, not the agent, owns the lease.
+//! Process Trials. The registry, not the agent, owns the lease.
 use crate::{
     Error, Result, actions, adapter,
     config::{self, Config},
@@ -40,6 +40,9 @@ enum Command {
         path: Vec<String>,
         #[arg(long)]
         tool: Vec<String>,
+        /// Only this credential-free loopback model route from a balanced parent.
+        #[arg(long)]
+        model: Option<String>,
         #[arg(long,default_value_t=3600,value_parser=clap::value_parser!(u64).range(1..=86400))]
         ttl: u64,
         #[command(flatten)]
@@ -87,6 +90,8 @@ struct Trial {
     inputs: Vec<Bundle>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     tools: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<bay_broker::TrialModel>,
     promotion: Uuid,
 }
 fn now() -> Result<u64> {
@@ -103,7 +108,22 @@ fn load(ws: &Path, cfg: &Config) -> Result<Trial> {
     );
     Ok(data)
 }
-pub(crate) fn remaining(ws: &Path, cfg: &Config) -> Result<u64> {
+pub(crate) struct Access {
+    pub remaining_ms: u64,
+    pub model: Option<bay_broker::TrialModel>,
+    parent: Uuid,
+}
+impl Access {
+    pub fn broker(&self, root: &Path) -> Result<Option<bay_broker::Broker>> {
+        let Some(model) = &self.model else {
+            return Ok(None);
+        };
+        let parent = root.join("workspaces").join(self.parent.to_string());
+        Ok(Some(bay_broker::start_trial(&parent, model)?))
+    }
+}
+
+pub(crate) fn access(ws: &Path, cfg: &Config) -> Result<Access> {
     let trial = load(ws, cfg)?;
     let root = ws.parent().unwrap().parent().unwrap();
     let (_, approved) = config::isolated(root, cfg.id, "trial")?;
@@ -117,7 +137,11 @@ pub(crate) fn remaining(ws: &Path, cfg: &Config) -> Result<u64> {
             && !ws.join("promoted").try_exists()?,
         "Trial policy changed or promoted"
     );
-    Ok(trial.expires.saturating_sub(now()?))
+    Ok(Access {
+        remaining_ms: trial.expires.saturating_sub(now()?),
+        model: trial.model,
+        parent: trial.parent,
+    })
 }
 fn scratch(root: &Path) -> Result<tempfile::TempDir> {
     Ok(tempfile::Builder::new()
@@ -239,6 +263,7 @@ struct Seed {
     from: String,
     paths: Vec<String>,
     tools: Vec<String>,
+    model: Option<String>,
     ttl: u64,
 }
 fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -> Result<()> {
@@ -266,9 +291,18 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
     let inputs = copy_inputs(&source, &project, &seed.paths)?;
     let policy = config::digest(&cfg)?;
     let tools = stage_tools(&parent, &stage, &seed.tools)?;
-    let details = json!({"action":"create","parent":cfg.id,"policy":policy,"point":point.id,
+    let model = seed
+        .model
+        .as_deref()
+        .map(|name| bay_broker::TrialModel::review(&parent, name))
+        .transpose()?;
+    let mut details = json!({"action":"create","parent":cfg.id,"policy":policy,"point":point.id,
         "digest":point.manifest_sha256,"inputs":inputs,"ttl_seconds":seed.ttl,"tools":tools,
         "effect":"Offline Process copy. Includes selected ignored files and only explicitly named read-only tools. No home data, grants, automatic entry or host binding."});
+    if let Some(route) = &model {
+        details["model"] = json!(route);
+        details["effect"] = "Private Process copy including selected ignored files and named tools. All Trial processes may send data to this local model and check its availability through filtered GET /v1/models. No other routes, credentials, home data, automatic entry or host binding.".into();
+    }
     let Some(hash) = review(&request, details)? else {
         return Ok(());
     };
@@ -290,6 +324,7 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
         expires: now()? + seed.ttl * 1000,
         inputs,
         tools: tool_pins(&stage)?,
+        model,
         promotion: Uuid::new_v4(),
     };
     store::put(&stage.join("trial.json"), &serde_json::to_vec(&trial)?)?;
@@ -319,7 +354,7 @@ fn status(root: &Path, id: Uuid) -> Result<Value> {
     let trial = load(&ws, &cfg)?;
     Ok(json!({"trial":trial,"expired":now()?>=trial.expires,
             "promoted":ws.join("promoted").try_exists()? || root.join("workspaces").join(trial.promotion.to_string()).try_exists()?,
-            "state":runtime::state(&ws),"barrier":"process","network":"off"}))
+            "state":runtime::state(&ws),"barrier":"process","network":if trial.model.is_some() {"local-model"} else {"off"}}))
 }
 pub(crate) fn rows(root: &Path) -> Result<Vec<Value>> {
     let mut rows = Vec::new();
@@ -475,6 +510,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             from,
             path,
             tool,
+            model,
             ttl,
             review,
         } => {
@@ -485,6 +521,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                     from,
                     paths: path,
                     tools: tool,
+                    model,
                     ttl,
                 },
                 review,
@@ -514,7 +551,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         Command::Discard { review, .. } => discard(root, &ws, &trial, review),
         Command::Promote { name, review, .. } => promote(root, &ws, &trial, name, review),
         Command::Import { path, review, .. } => {
-            require!(remaining(&ws, &cfg)? > 0, "expired Trial");
+            require!(access(&ws, &cfg)?.remaining_ms > 0, "expired Trial");
             import(root, &ws, &trial, path, review)
         }
         _ => unreachable!(),
@@ -543,7 +580,9 @@ fn retired(root: &Path, id: Uuid) -> std::path::PathBuf {
 impl Seed {
     fn binding(&self, parent: Uuid, approval: &str) -> Result<String> {
         let base = (parent, &self.from, &self.paths, self.ttl, approval);
-        if self.tools.is_empty() {
+        if let Some(model) = &self.model {
+            config::digest(&(base, &self.tools, model))
+        } else if self.tools.is_empty() {
             config::digest(&base)
         } else {
             config::digest(&(base, &self.tools))
@@ -558,6 +597,7 @@ pub(crate) fn provision(root: &Path, request: api::Provision) -> Result<()> {
         point,
         paths,
         tools,
+        model,
         ttl,
         approval,
     } = request;
@@ -573,6 +613,7 @@ pub(crate) fn provision(root: &Path, request: api::Provision) -> Result<()> {
         from: point,
         paths,
         tools,
+        model,
         ttl,
     };
     let ws = root.join("trials").join(op.to_string());

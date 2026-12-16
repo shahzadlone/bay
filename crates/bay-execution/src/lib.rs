@@ -46,6 +46,7 @@ pub const FEATURES: &[&str] = &[
     "trial_batch",
     "trial_lifecycle",
     "trial_tools",
+    "trial_model",
 ];
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -88,6 +89,8 @@ pub struct Provision {
     pub paths: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     pub ttl: u64,
     pub approval: String,
 }

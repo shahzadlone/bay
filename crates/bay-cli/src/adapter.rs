@@ -72,7 +72,7 @@ impl Response {
         self.meta.replay = replay;
     }
 }
-fn target(ws: &Path, cfg: &Config) -> Result<Target> {
+fn target(ws: &Path, cfg: &Config, access: Option<&crate::trial::Access>) -> Result<Target> {
     // Bind the approved tool set, not the bytes of a large executable on each call.
     // Old workspaces with inline ELFs need a full recipe review.
     let dir = ws.join("tools");
@@ -97,6 +97,10 @@ fn target(ws: &Path, cfg: &Config) -> Result<Target> {
     } else {
         config::digest(cfg)?
     };
+    let policy = match access.and_then(|a| a.model.as_ref()) {
+        Some(model) => config::digest(&(&policy, model))?,
+        None => policy,
+    };
     Ok(Target {
         workspace: cfg.id,
         owner: cfg.owner.clone(),
@@ -108,7 +112,7 @@ pub(crate) fn trial_exec(root: &Path, id: Uuid, argv: Vec<String>) -> Result<()>
     let ws = root.join("trials").join(id.to_string());
     store::private(&ws)?;
     let cfg = config::load(root, &ws)?;
-    let target = target(&ws, &cfg)?;
+    let target = target(&ws, &cfg, Some(&crate::trial::access(&ws, &cfg)?))?;
     let task = Task::Exec {
         argv,
         timeout_ms: api::MAX_MS,
@@ -207,9 +211,12 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         return Ok(());
     };
     let current = config::load(root, &ws)?;
-    let active = target(&ws, &current)?;
-    let deadline = if is_trial {
-        let ms = crate::trial::remaining(&ws, &current)?;
+    let access = is_trial
+        .then(|| crate::trial::access(&ws, &current))
+        .transpose()?;
+    let active = target(&ws, &current, access.as_ref())?;
+    let deadline = if let Some(lease) = &access {
+        let ms = lease.remaining_ms;
         if ms == 0 {
             response.meta.state = State::PolicyDenied;
             return Ok(());
@@ -239,6 +246,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
             task,
         } if target == active => {
             let job = Job {
+                access: access.as_ref(),
                 deadline,
                 ws: &ws,
                 cfg: &current,
@@ -296,6 +304,7 @@ fn observe(
     Ok(())
 }
 struct Job<'a> {
+    access: Option<&'a crate::trial::Access>,
     deadline: Option<Instant>,
     ws: &'a Path,
     cfg: &'a Config,
@@ -410,13 +419,21 @@ impl Job<'_> {
         record: &mut Receipt,
         response: &mut Response,
     ) -> Result<()> {
-        let (scope, _broker) = runtime::prepare(self.ws, self.cfg)?;
+        let (scope, broker) = runtime::prepare(self.ws, self.cfg)?;
+        let broker = match self.access {
+            Some(access) => access.broker(self.ws.parent().unwrap().parent().unwrap())?,
+            None => broker,
+        };
         let policy = &self.cfg.checkpoints;
         if policy.open() {
             bay_history::save(self.ws, "open", None, policy.limit())?;
         }
-        let (mut command, mut ready) =
-            bay_sandbox::batch_ready(self.ws, &exec.argv, &self.cfg.entry.path()?)?;
+        let (mut command, mut ready) = bay_sandbox::batch_ready(
+            self.ws,
+            &exec.argv,
+            &self.cfg.entry.path()?,
+            broker.as_ref().map(bay_broker::Broker::socket),
+        )?;
         scope.join(&mut command)?;
         let cancel = journal(self.ws, self.operation).join("cancel");
         let control = api::Control {

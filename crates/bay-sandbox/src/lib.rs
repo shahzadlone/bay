@@ -161,13 +161,18 @@ fn interactive(
 }
 
 /// Admit a batch with an isolated session and a setup receipt on a separate fd.
-pub fn batch_ready(ws: &Path, argv: &[String], cwd: &str) -> Result<(Command, File)> {
+pub fn batch_ready(
+    ws: &Path,
+    argv: &[String],
+    cwd: &str,
+    broker: Option<&Path>,
+) -> Result<(Command, File)> {
     let (read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
     let cmd = build(
         Some((ws, None)),
         argv,
         cwd,
-        None,
+        broker,
         Session::BatchReady(write.into()),
         None,
     )?;

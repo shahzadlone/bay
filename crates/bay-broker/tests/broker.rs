@@ -368,6 +368,63 @@ fn grant_model(ws: &Path, listener: &TcpListener, reference: &Path) -> bay_broke
 }
 
 #[test]
+fn trial_models_cannot_delegate_other_services_or_reactivate_replaced_policy() {
+    use bay_broker::{TrialModel, start_trial};
+    let root = tempdir().unwrap();
+    let ws = locked(root.path(), "balanced");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let expiry = now() + 60;
+    let grants = json!([
+        local(&listener, expiry),
+        {"kind":"model","name":"hosted","model":"x","expires":expiry,"url":"https://example.org/v1/chat/completions"},
+        {"kind":"git","name":"origin","operation":"fetch","expires":expiry,"url":"https://example.org/repo.git"},
+        {"kind":"model","name":"old","model":"demo","expires":now()-1,"url":"http://127.0.0.1:8080/v1/chat/completions"}
+    ]);
+    approve(&ws, grants.clone());
+    for name in ["hosted", "origin", "missing", "old"] {
+        assert!(TrialModel::review(&ws, name).is_err());
+    }
+    let reviewed = TrialModel::review(&ws, "local").unwrap();
+    let broker = start_trial(&ws, &reviewed).unwrap();
+    response(model(&broker, "/hosted/v1/chat/completions", PROMPT), 403);
+    let path = "/local/v1/models";
+    response(request(&start(&ws).unwrap(), "GET", path, "", ""), 403);
+    response(request(&broker, "GET", "/local/v1/models?all", "", ""), 403);
+    for (advertised, expected) in [("absent", 502), ("demo", 200)] {
+        let probe = request(&broker, "GET", path, "Cookie: ignored\r\n", "");
+        let (mut service, head, _) = read_upstream(&listener);
+        assert!(head.starts_with("get /v1/models ") && !head.contains("cookie:"));
+        let data =
+            json!({"data":[{"id":advertised,"path":"private"},{"id":"unrelated"}]}).to_string();
+        write!(
+            service,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
+            data.len(),
+            data
+        )
+        .unwrap();
+        let reply = response(probe, expected);
+        assert!(!reply.contains("private") && !reply.contains("unrelated"));
+        assert_eq!(reply.contains("demo"), expected == 200);
+    }
+    let mut client = model(&broker, CHAT, PROMPT);
+    let (mut upstream, headers, _) = read_upstream(&listener);
+    assert!(!headers.contains("authorization:"));
+    upstream
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: live\n\n")
+        .unwrap();
+    assert!(client.read(&mut [0; 64]).unwrap() > 0);
+    fs::remove_file(ws.join("broker.json")).unwrap();
+    approve(&ws, grants);
+    assert_eq!(upstream.read(&mut [0]).unwrap(), 0);
+    assert!(start_trial(&ws, &reviewed).is_err());
+    let other = locked(root.path(), "balanced");
+    let (_dir, secret) = ephemeral("Bearer fixture");
+    grant_model(&other, &listener, &secret).unwrap();
+    assert!(TrialModel::review(&other, "local").is_err());
+}
+
+#[test]
 fn operator_injects_only_approved_header_and_withholds_other_scopes() {
     let root = tempdir().unwrap();
     let ws = locked(root.path(), "balanced");

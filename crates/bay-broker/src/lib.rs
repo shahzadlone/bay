@@ -40,6 +40,7 @@ mod model;
 mod policy;
 mod server;
 
+pub use policy::TrialModel;
 pub use policy::operator::{require_ungranted, run};
 
 use policy::Policy;
@@ -127,7 +128,14 @@ impl Drop for Broker {
 
 /// Start a fresh, default-deny relay for an operator-owned balanced workspace.
 pub fn start(ws: &Path) -> Result<Broker> {
-    let policy = Policy::load(ws)?;
+    launch(Policy::load(ws)?)
+}
+
+pub fn start_trial(parent: &Path, approved: &TrialModel) -> Result<Broker> {
+    launch(approved.policy(parent)?)
+}
+
+fn launch(policy: Policy) -> Result<Broker> {
     // The workspace path can exceed sockaddr_un.sun_path. Never rely on an
     // ambient TMPDIR or reuse an address from another run.
     let directory = tempfile::Builder::new()

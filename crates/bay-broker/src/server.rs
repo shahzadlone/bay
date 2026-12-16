@@ -164,7 +164,17 @@ impl Session {
         self.lease
             .set((route.lease.clone(), hold.clone()))
             .map_err(|_| Error::Denied)?;
-        let mut upstream = prepare(route, &parts, path, body).await?;
+        let catalog = policy.trial && parts.method == Method::GET && path == "v1/models";
+        let mut upstream = if catalog {
+            if body.size_hint().exact() != Some(0) || route.lease.credential.is_some() {
+                return Err(Error::Denied);
+            }
+            Request::get("/v1/models")
+                .header(header::HOST, route.endpoint.authority.as_str())
+                .body(full(Bytes::new()))?
+        } else {
+            prepare(route, &parts, path, body).await?
+        };
         if !route.lease.live() || !policy.current() {
             return Err(Error::Denied);
         }
@@ -185,7 +195,12 @@ impl Session {
                 drop(hold);
             })
         });
-        let scope = Some((name, route.service.operation(), route.lease.expires));
+        let operation = if catalog {
+            "model.discover"
+        } else {
+            route.service.operation()
+        };
+        let scope = Some((name, operation, route.lease.expires));
         let intent = if let Some(audit) = &policy.audit {
             let id = Uuid::new_v4();
             audit.record(id, "use-intent", scope)?;
@@ -209,6 +224,32 @@ impl Session {
             || response.headers().contains_key(header::CONTENT_ENCODING)
         {
             return Err(Error::Rejected);
+        }
+        if catalog {
+            let Service::Model(model) = &route.service else {
+                return Err(Error::Denied);
+            };
+            let bytes = Limited::new(response.into_body(), MAX_JSON)
+                .collect()
+                .await
+                .map_err(|_| Error::Rejected)?
+                .to_bytes();
+            let listing: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|_| Error::Rejected)?;
+            if !listing["data"]
+                .as_array()
+                .is_some_and(|data| data.iter().any(|v| v["id"] == *model))
+                || !route.lease.live()
+                || !policy.current()
+            {
+                return Err(Error::Rejected);
+            }
+            // Do not reveal other models or host paths in provider metadata.
+            let body = serde_json::json!({"object":"list","data":[{"id":model,"object":"model"}]});
+            return Ok(Response::builder()
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::CACHE_CONTROL, "no-store")
+                .body(full(body.to_string().into()))?);
         }
         let mut reply = Response::builder()
             .status(response.status())
