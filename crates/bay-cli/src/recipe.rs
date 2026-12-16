@@ -38,7 +38,7 @@ struct Options {
     confirm: Option<String>,
 }
 
-fn inspect(path: &Path) -> Result<(File, String)> {
+pub(crate) fn inspect(path: &Path) -> Result<(File, String)> {
     let mut f = File::options()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
@@ -75,9 +75,8 @@ pub(crate) fn current(ws: &Path, cfg: &Config) -> Result<Recipe> {
     if !cfg.barrier.private_kernel() && dir.try_exists()? {
         store::private(&dir)?;
         for name in ["omp", "pi"] {
-            let path = dir.join(name);
-            if path.try_exists()? {
-                recipe.tools.insert(name.into(), inspect(&path)?.1);
+            if let Some(pin) = bay_sandbox::tools::installed_digest(ws, name)? {
+                recipe.tools.insert(name.into(), pin);
             }
         }
     }
@@ -129,16 +128,10 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         .prefix(".tools-")
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(ws)?;
+    let objects = ws.parent().unwrap().parent().unwrap().join("tool-store");
+    store::dir(&objects)?;
     for (name, input) in inputs {
-        let path = stage.path().join(name);
-        let mut out = File::create_new(&path)?;
-        io::copy(&mut input.take((512 << 20) + 1), &mut out)?;
-        out.set_permissions(fs::Permissions::from_mode(0o500))?;
-        out.sync_all()?;
-        require!(
-            inspect(&path)?.1 == next.tools[name],
-            "staged executable changed"
-        );
+        bay_sandbox::tools::stage(&objects, stage.path(), name, input, &next.tools[name])?;
     }
     File::open(stage.path())?.sync_all()?;
     let target = ws.join("tools");

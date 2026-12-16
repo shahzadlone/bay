@@ -5,6 +5,7 @@ mod descriptors;
 mod filter;
 pub mod gvisor;
 mod sources;
+pub mod tools;
 
 use std::fs::File;
 use std::io::{self, Write};

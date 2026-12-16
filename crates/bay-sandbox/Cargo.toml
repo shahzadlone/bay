@@ -9,9 +9,8 @@ publish.workspace = true
 libc.workspace = true
 libseccomp = "0.4"
 rustix = { workspace = true, features = ["pipe"] }
+serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-thiserror.workspace = true
-
-[dev-dependencies]
 tempfile.workspace = true
+thiserror.workspace = true

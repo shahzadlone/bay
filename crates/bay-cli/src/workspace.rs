@@ -8,7 +8,7 @@ use serde::Serialize;
 use std::{
     fs::{self, File},
     io::{self, IsTerminal, Write},
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -313,14 +313,10 @@ pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
         let Some(path) = binary else { continue };
         let tools = ws.join("tools");
         store::dir(&tools)?;
-        let to = tools.join(name);
-        require!(
-            path.symlink_metadata()?.is_file(),
-            "select a regular standalone binary"
-        );
-        fs::copy(path, &to)?;
-        fs::set_permissions(&to, fs::Permissions::from_mode(0o500))?;
-        File::open(to)?.sync_all()?;
+        let objects = root.join("tool-store");
+        store::dir(&objects)?;
+        let (input, digest) = crate::recipe::inspect(&path)?;
+        bay_sandbox::tools::stage(&objects, &tools, name, input, &digest)?;
         File::open(tools)?.sync_all()?;
     }
     if !locked.pins.is_empty() {

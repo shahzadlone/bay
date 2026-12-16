@@ -154,7 +154,7 @@ fn tool_rebuild_refuses_changed_artifacts_without_replacing_installed_tools() {
     spec["tools"]
         .as_table_mut()
         .unwrap()
-        .insert("pi".into(), pin.into());
+        .insert("pi".into(), pin.clone().into());
     fs::write(&recipe, toml::to_string(&spec).unwrap()).unwrap();
     fs::set_permissions(&recipe, fs::Permissions::from_mode(0o600)).unwrap();
     let mut args = vec![
@@ -173,8 +173,58 @@ fn tool_rebuild_refuses_changed_artifacts_without_replacing_installed_tools() {
     assert!(!ws.join("tools/pi").exists());
     fs::write(&path, &bytes).unwrap();
     f.ok(&args);
-    assert_eq!(fs::read(ws.join("tools/pi")).unwrap(), bytes);
+    assert_eq!(
+        fs::read(f.root.join("tool-store").join(&pin)).unwrap(),
+        bytes
+    );
+    assert_eq!(
+        toml::from_str::<toml::Table>(&f.ok(&["recipe"])).unwrap(),
+        spec
+    );
     f.bad(&args);
+}
+
+#[test]
+fn shared_tools_are_private_and_replacement_invalidates_every_reference() {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new();
+    let source = f._dir.path().join("executable");
+    fs::copy("/usr/bin/true", &source).unwrap();
+    let name = source.to_str().unwrap();
+    for project in ["first", "second"] {
+        f.ok(&[
+            "enroll",
+            project,
+            "--empty",
+            "--network",
+            "off",
+            "--omp-binary",
+            name,
+            "--yes",
+        ]);
+    }
+    let pin = format!("{:x}", Sha256::digest(fs::read(&source).unwrap()));
+    let dir = f.root.join("tool-store");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    let object = dir.join(&pin);
+    assert_eq!(
+        object.metadata().unwrap().permissions().mode() & 0o777,
+        0o500
+    );
+    fs::remove_file(&source).unwrap();
+    for project in ["first", "second"] {
+        let recipe: toml::Table = toml::from_str(&f.ok(&["recipe", "--id", project])).unwrap();
+        assert_eq!(recipe["tools"]["omp"].as_str(), Some(pin.as_str()));
+    }
+    let mut altered = fs::read(&object).unwrap();
+    *altered.last_mut().unwrap() ^= 1;
+    fs::write(&source, altered).unwrap();
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o500)).unwrap();
+    fs::rename(&source, object).unwrap();
+    for project in ["first", "second"] {
+        f.bad(&["recipe", "--id", project]);
+        f.bad(&["manifest", "--id", project]);
+    }
 }
 
 #[test]

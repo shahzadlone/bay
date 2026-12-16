@@ -178,6 +178,10 @@ bay recipe --id recovered --install "$lab/tools.toml" --artifacts "$lab/binaries
 
 Installation replaces the staged set atomically. It refuses omitted tools, changed pins and provider mismatches. It does not change the selected entry. MicroVM tools come from the image, not injected host binaries. The recipe is not a snapshot of host `/usr`.
 
+New OMP and Pi installations share one executable per SHA-256 in `$BAY_HOME/tool-store`. Each workspace gets a private pin, not a writable link. Process, Container and gVisor open the approved object read-only. The host account and registry are trusted: Bay compares device, inode, size and change time at launch and rehashes changed objects. Missing or corrupt objects block launch. Stop affected workspaces and restore the exact verified bytes under the original digest with mode `0500`; never edit a running object. Recipe inspection rehashes the bytes. Old standalone installations remain private until replaced. No automatic object deletion or cross-account sharing.
+
+Files you put in the project or private home remain ordinary mutable data. Bay never drops them from history because they look like tools. Compare a synthetic project executable with the same bytes staged outside history using `python3 -I scripts/rust-tool-cost.py --bay target/release/bay`. This measures a complete batch including its normal stop and a separate manual checkpoint, not an interactive shell command.
+
 ## Change the runtime
 
 `bay manifest --id demo` describes the stopped Draft as `bay.workspace.v1`. It identifies the generation, provider, fixed roots, tree fingerprints, history and profile-set digests. This is a comparison record, **not a backup**. It does not transfer authority. See the [portable workspace contract](../design/portable-workspaces.md).

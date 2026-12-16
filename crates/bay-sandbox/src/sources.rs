@@ -1,16 +1,15 @@
 use std::fs::{self, File};
-use std::os::unix::fs::{FileExt, FileTypeExt, MetadataExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Component, Path};
 use std::process::Command;
 
 use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
-use rustix::io::Errno;
 use rustix::process::geteuid;
 
 use crate::{Error, Result, descriptors::Descriptors};
 
 const PATH_DIR: OFlags = OFlags::PATH.union(OFlags::DIRECTORY);
-const READ: OFlags = OFlags::RDONLY.union(OFlags::NONBLOCK).union(OFlags::NOCTTY);
+pub(super) const READ: OFlags = OFlags::RDONLY.union(OFlags::NONBLOCK).union(OFlags::NOCTTY);
 
 pub(super) fn directory(path: &Path) -> Result<File> {
     if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
@@ -30,7 +29,7 @@ pub(super) fn directory(path: &Path) -> Result<File> {
     Ok(dir)
 }
 
-fn below(dir: &File, path: &Path, flags: OFlags) -> rustix::io::Result<File> {
+pub(super) fn below(dir: &File, path: &Path, flags: OFlags) -> rustix::io::Result<File> {
     openat2(
         dir,
         path,
@@ -59,27 +58,6 @@ pub(super) fn system_tool(path: &'static str) -> Result<File> {
         return Err(Error::InvalidPath(resolved));
     }
     Ok(file)
-}
-
-fn staged_tool(ws: &File, path: &str) -> Result<Option<File>> {
-    let file = match below(ws, Path::new(path), READ) {
-        Ok(file) => file,
-        Err(Errno::NOENT) => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    let meta = file.metadata()?;
-    let mut header = [0u8; 20];
-    if !meta.is_file()
-        || meta.uid() != geteuid().as_raw()
-        || meta.nlink() != 1
-        || meta.mode() & 0o6722 != 0o500
-        || file.read_at(&mut header, 0)? != header.len()
-        || !header.starts_with(b"\x7fELF\x02\x01\x01")
-        || !matches!(header[16..20], [2 | 3, 0, 62, 0])
-    {
-        return Err(Error::StagedTool);
-    }
-    Ok(Some(file))
 }
 
 pub(super) fn workspace(
@@ -132,10 +110,10 @@ pub(super) fn workspace(
     }
     fds.bind(cmd, "--bind-fd", project, "/work/repo");
     fds.bind(cmd, "--bind-fd", home, "/home/dev");
-    if let Some(omp) = staged_tool(&root, "tools/omp")? {
+    if let Some(omp) = crate::tools::resolve(ws, &root, "tools/omp")? {
         fds.bind(cmd, "--ro-bind-fd", omp, "/opt/bay/bin/omp");
     }
-    if let Some(pi) = staged_tool(&root, "tools/pi")? {
+    if let Some(pi) = crate::tools::resolve(ws, &root, "tools/pi")? {
         use std::io::{Seek, Write};
         fds.bind(cmd, "--ro-bind-fd", pi, "/opt/bay/bin/pi");
         let mut extension = crate::descriptors::data_file()?;
