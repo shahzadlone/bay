@@ -8,6 +8,7 @@ mod fork;
 mod git;
 mod image;
 mod join;
+mod machine;
 mod migration;
 mod runtime;
 mod scope;
@@ -43,9 +44,11 @@ const HELP: &str = "Bay · Rust Linux preview
   bay peer note|release|receive|list|cancel
   bay image add --oci LAYOUT --digest sha256:HEX
   bay migrate --barrier process|container|gvisor [--oci DIGEST] --key KEY --out BACKUP -n
+  bay migrate --barrier microvm --image HEX --key KEY --out BACKUP -n
   bay image add [--sha256 HEX] TAR       register a VM shell image
   bay enroll --image HEX ID              create an offline microVM
   bay apply | absorb | resolve | undo    review before writing
+  bay exchange enable|disable [-n | --confirm PLAN]
   bay config explain | refresh           inspect settings or review changes
   bay profile list|diff|publish|resolve|status|refresh
   bay rename NEW_NAME                    keep workspace UUID and history
@@ -56,6 +59,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay export --key KEY --out ARCHIVE | import [--vm] --key KEY --out NEW_DIR ARCHIVE
   bay export VM_ID --key KEY --out ARCHIVE | import --vm --as NEW_ID --key KEY ARCHIVE
   bay move VM_ID --to OWNER --key KEY --out ARCHIVE | import --vm --handoff --key KEY ARCHIVE
+  bay export --all --key KEY --out ARCHIVE | import --vm --fork-prefix PREFIX --key KEY ARCHIVE
 
 Use --id NAME_OR_UUID outside a bound folder. An enrollment copies ignored files
 and Git metadata too. Do not use this preview on a live personal registry.";
@@ -89,6 +93,20 @@ fn run(mut args: Vec<String>) -> Result<()> {
             return Ok(());
         }
         "verify" => return Ok(bay_transfer::run(Path::new(""), &args)?),
+        "export" if args.iter().any(|a| a == "--all") => {
+            let root = store::root()?;
+            store::owner(&root)?;
+            return Ok(bay_msb::backup(&root, &args)?);
+        }
+        "import"
+            if args
+                .iter()
+                .any(|a| a == "--fork-prefix" || a.starts_with("--fork-prefix=")) =>
+        {
+            let root = store::root()?;
+            store::owner(&root)?;
+            return Ok(bay_msb::backup(&root, &args)?);
+        }
         "move" | "import"
             if cmd == "move"
                 || args.iter().any(|a| {
@@ -211,6 +229,23 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
     }
     let cmd = args[0].as_str();
     let rest = &args[1..];
+    let vm = cfg.barrier.kind == "microvm";
+    if (vm
+        && matches!(
+            cmd,
+            "start" | "open" | "shell" | "exec" | "stop" | "emergency-stop"
+        ))
+        || (ws.join("machine.json").try_exists()? && matches!(cmd, "stop" | "emergency-stop"))
+    {
+        return machine::handle(root, &ws, &args);
+    }
+    require!(
+        !vm || !matches!(
+            cmd,
+            "watch" | "terminals" | "attach" | "policy" | "peer" | "entry"
+        ),
+        "microVM Draft supports open, shell, start, exec and stop; no process terminal or peer grants"
+    );
     match cmd {
         "peer" => Ok(bay_peers::run(root, &ws, &args)?),
         "attach" if rest.len() == 1 => {

@@ -28,10 +28,15 @@ pub(crate) fn describe(ws: &Path, cfg: &Config, json: bool) -> Result<()> {
     let mut value = local(ws, cfg, true);
     let pending = config::digest_source(&store::read(&ws.join("bay.toml"))?) != cfg.digest;
     value["settings_pending"] = pending.into();
-    value["entry_argv"] = json!(cfg.entry.command()?);
+    value["entry_argv"] = if cfg.barrier.kind == "microvm" {
+        json!(["/bin/sh"])
+    } else {
+        json!(cfg.entry.command()?)
+    };
     value["cwd"] = cfg.entry.path()?.into();
     value["decision"] = match value["phase"].as_str() {
         Some("running" | "detached") => "attach_or_start_entry",
+        Some("VM custody") => "verify_guest_before_reentry",
         Some("stopped") => "verify_before_cold_open",
         _ => "reconcile_before_open",
     }
@@ -68,7 +73,9 @@ fn rows(root: &Path, live: bool, git: bool) -> Result<Vec<Value>> {
     for ws in store::workspaces(root)? {
         let cfg = config::load(root, &ws)?;
         let mut value = local(&ws, &cfg, live);
-        if git {
+        if git && ws.join("machine.json").try_exists()? {
+            value["git"] = Value::String("guest holds latest files · stop to inspect".into());
+        } else if git {
             value["git"] = Value::String(
                 crate::git::status(&ws, cfg.workspace.original())
                     .unwrap_or_else(|_| "unknown".into()),
@@ -87,6 +94,8 @@ fn name(row: &Value) -> &str {
 fn line(row: &Value) -> String {
     let mode = if row["mode"] == "original" {
         "Process · Live"
+    } else if row["barrier"] == "microvm" {
+        "microVM · Draft"
     } else if row["barrier"] == "gvisor" {
         "gVisor · Draft"
     } else if row["barrier"] == "container" {

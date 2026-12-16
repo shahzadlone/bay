@@ -153,8 +153,9 @@ def base_layer(path, rootfs, replaced):
                 copy_member(layer, base, member)
         if account:
             raise SystemExit('Missing Alpine account files')
-        for name in ['home/dev', 'work']:
-            directory(layer, name, uid=1000, mode=0o700)
+        # Guest::prepare creates /home/dev on the writable layer. Copying up
+        # a lower-layer home introduces overlay xattrs into portable data.
+        directory(layer, 'work', uid=1000, mode=0o700)
 
 
 def image(tmp, rootfs, packages, binary, version):

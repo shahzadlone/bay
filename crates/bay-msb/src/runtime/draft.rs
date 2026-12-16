@@ -1,0 +1,161 @@
+//! Private boot disks for UUID Drafts. Never register one as a second v1 Bay.
+//! Caller holds the Draft lock and journals the VM identity before creation.
+use super::{Machine, Native, State};
+use crate::{Error, Result, admission, image, inspect, registry::exclusive, require};
+use bay_core::{Project, msb_control_file};
+use std::{io::Seek, path::Path, process::Child};
+use uuid::Uuid;
+
+pub struct Draft<'root> {
+    native: Native<'root>,
+    project: Project,
+}
+
+fn registration(root: &Path, vm: Uuid, image: &str) -> Result<Project> {
+    let p = Project {
+        version: 1,
+        id: "draft".into(),
+        vm: format!("bay-{}", vm.simple()),
+        image: image.into(),
+        owner: bay_core::owner(root)?,
+        generation: 1,
+        network: "off".into(),
+        phase: "creating".into(),
+        cpus: 1,
+        memory_mib: 768,
+        disk_gib: 2,
+        entry_kind: "shell".into(),
+        ..Project::default()
+    };
+    p.validate()?;
+    Ok(p)
+}
+
+/// Validate the image without creating a runtime or consuming capacity.
+pub fn draft_image(root: &Path, digest: &str) -> Result<()> {
+    image::retained(root, digest)?;
+    Ok(())
+}
+
+impl<'root> Draft<'root> {
+    pub fn connect(root: &'root Path, vm: Uuid, image: &str, initialize: bool) -> Result<Self> {
+        let project = registration(root, vm, image)?;
+        let catalog = exclusive(&root.join(".catalog.lock"))?;
+        require(
+            !bay_core::list(root)?.iter().any(|p| p.vm == project.vm),
+            "Draft disk also registered as a VM",
+        )?;
+        let native = Native::setup(root, initialize)?;
+        if initialize {
+            native.ensure_absent(&project)?;
+        }
+        drop(catalog);
+        Ok(Self { native, project })
+    }
+
+    pub fn create(&self, ws: &Path) -> Result<String> {
+        let p = &self.project;
+        let mut input = tempfile::tempfile_in(ws)?;
+        let id = bay_portable::send(&ws.join("project"), &ws.join("home"), &mut input)?;
+        input.rewind()?;
+        let guard = exclusive(&self.native.base.join("admission.lock"))?;
+        self.native.ensure_absent(p)?;
+        self.native
+            .load(p, image::retained(self.native.root, &p.image)?)?;
+        admission::snapshot(self.native.root, p).check()?;
+        self.native.launch(p, None)?;
+        drop(guard);
+        let mut cmd = self.native.exec(p, false);
+        cmd.arg("portable-load");
+        let identity = msb_control_file(cmd, "seed private Draft", input, 128)?;
+        if let Some(reason) = identity.strip_prefix(b"refused: ") {
+            return Err(std::io::Error::other(format!(
+                "guest refused Draft seed: {}",
+                reason.escape_ascii()
+            ))
+            .into());
+        }
+        require(
+            identity == id.as_bytes(),
+            "guest did not confirm the complete Draft",
+        )?;
+        let observed = self.native.guest(p, &["portable-digest"], &[])?;
+        require(observed == identity, "guest tree differs after copy")?;
+        Ok(id)
+    }
+
+    fn running(&self) -> Result<()> {
+        if self.native.state(&self.project)? == State::Stopped {
+            self.native.start(&self.project)?;
+        }
+        require(
+            self.native
+                .guest(&self.project, &["portable-version"], &[])?
+                == b"bay-portable-v1",
+            "guest lacks paired portable protocol",
+        )
+    }
+    pub fn start(&self) -> Result<()> {
+        self.running()
+    }
+    pub fn attach(&self) -> Result<Child> {
+        self.running()?;
+        Ok(self
+            .native
+            .exec(&self.project, true)
+            .arg("portable-open")
+            .spawn()?)
+    }
+    pub fn execute(&self, tty: bool, argv: &[String]) -> Result<Child> {
+        self.running()?;
+        self.native.execute(&self.project, tty, argv)
+    }
+    pub fn stop(&self) -> Result<()> {
+        if self.native.state(&self.project)? == State::Running {
+            self.native.stop(&self.project)?;
+        }
+        Ok(())
+    }
+    /// Start a cold disk without the workload. Only the data stream crosses to
+    /// the host. Never parse a path outside private staging or trust exit alone.
+    pub fn recover(&self, dir: &Path) -> Result<String> {
+        self.stop()?;
+        self.running()?;
+        let result = (|| -> Result<String> {
+            let mut cmd = self.native.exec(&self.project, false);
+            cmd.arg("portable-save");
+            let mut output = tempfile::tempfile_in(dir)?;
+            bay_core::msb_download(cmd, &mut output, 3 << 30)?;
+            output.rewind()?;
+            let id = bay_portable::receive(&dir.join("project"), &dir.join("home"), &mut output)?;
+            let observed = self
+                .native
+                .guest(&self.project, &["portable-digest"], &[])?;
+            require(
+                id.as_bytes() == observed,
+                "guest tree changed during cold capture",
+            )?;
+            Ok(id)
+        })();
+        self.stop()?;
+        result
+    }
+    /// Only unused or fully committed disks may reach this cleanup path.
+    pub fn discard(&self) -> Result<()> {
+        let p = &self.project;
+        self.native.quiesce_launch(p)?;
+        match self.native.census(p) {
+            Err(Error::MissingVm) => return Ok(()),
+            Ok(State::Stopped) => (),
+            Err(e) => return Err(e),
+            _ => return Err(Error::Refused("Draft still running")),
+        }
+        let inspection = self.native.admin("inspect", &["--format", "json", &p.vm])?;
+        inspect::owned_launch(&inspection, p, State::Stopped)?;
+        self.native.admin("remove", &["--quiet", &p.vm])?;
+        require(
+            matches!(self.native.census(p), Err(Error::MissingVm)),
+            "Draft disk removal not confirmed",
+        )
+    }
+}

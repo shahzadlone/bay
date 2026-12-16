@@ -59,6 +59,9 @@ fn message(s: &mut UnixStream) -> Result<String> {
     String::from_utf8(line).map_err(|_| Error::Refused("invalid control message".into()))
 }
 pub(crate) fn state(ws: &Path) -> String {
+    if ws.join("machine.json").exists() {
+        return "VM custody".into();
+    }
     if let Ok(mut s) = connect(ws) {
         return request(&mut s, "status").unwrap_or_else(|_| "unknown".into());
     }
@@ -81,6 +84,10 @@ pub(crate) fn offline(ws: &Path) -> Result<Locks> {
     let lock = store::lock(ws)?;
     Scope::reconcile(ws)?;
     crate::migration::recover(ws)?;
+    require!(
+        !ws.join("machine.json").try_exists()?,
+        "microVM holds the current Draft; finish bay stop before host operations"
+    );
     // Only a reconciled, exclusively owned workspace may retire a stale socket.
     let socket = endpoint(&lock);
     if socket.try_exists()? {
@@ -113,6 +120,10 @@ pub(crate) fn preflight(cfg: &Config, usr: Option<&Path>) -> Result<()> {
     Ok(())
 }
 fn prepare(ws: &Path, cfg: &Config) -> Result<(Scope, Option<bay_broker::Broker>)> {
+    require!(
+        cfg.barrier.kind != "microvm",
+        "refusing to run a microVM Draft under process isolation"
+    );
     require!(
         !ws.join("updating").try_exists()?,
         "configuration update incomplete"

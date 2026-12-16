@@ -11,7 +11,7 @@ pub use inspect::inspect;
 pub use msb::Msb;
 pub use project::{Project, valid_digest, valid_id};
 pub use registry::{list, owner, resolve};
-pub use transport::{msb_control, msb_control_file};
+pub use transport::{msb_control, msb_control_file, msb_download};
 
 use std::io;
 

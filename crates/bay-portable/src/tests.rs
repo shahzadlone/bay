@@ -1,0 +1,337 @@
+use std::fs::{self, File, Permissions};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+
+use rustix::fs::{
+    AtFlags, CWD, Mode, Timespec, Timestamps, XattrFlags, mkfifoat, setxattr, utimensat,
+};
+use tempfile::{Builder, TempDir};
+
+use super::*;
+
+fn private() -> Result<TempDir> {
+    Ok(Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir()?)
+}
+
+fn unpack(data: &[u8]) -> Result<String> {
+    receive(private()?.path(), private()?.path(), data)
+}
+
+fn stamp(path: &Path, nanos: i64) -> Result<()> {
+    let t = Timespec {
+        tv_sec: 1_648_500_123,
+        tv_nsec: nanos,
+    };
+    let times = Timestamps {
+        last_access: t,
+        last_modification: t,
+    };
+    utimensat(CWD, path, &times, AtFlags::SYMLINK_NOFOLLOW)?;
+    Ok(())
+}
+
+#[test]
+fn both_roots_are_reproducible_across_fresh_destinations() -> Result<()> {
+    let (src, user, dst, home) = (private()?, private()?, private()?, private()?);
+    let (src, user, dst, home) = (src.path(), user.path(), dst.path(), home.path());
+    let odd = OsStr::from_bytes(b"ignored-\xff");
+    let body = vec![0x8c; BUFFER * 3 + 7];
+    fs::create_dir(src.join("a"))?;
+    fs::create_dir(src.join("empty"))?;
+    fs::write(src.join("a/file"), &body)?;
+    fs::hard_link(src.join("a/file"), src.join("z"))?;
+    fs::hard_link(src.join("a/file"), src.join(odd))?;
+    fs::set_permissions(src.join("a/file"), Permissions::from_mode(0o450))?;
+    fs::set_permissions(src.join("a"), Permissions::from_mode(0o751))?;
+    symlink("./a/file", src.join("alias"))?;
+    fs::write(user.join("note"), b"offline home")?;
+    fs::write(user.join("z"), [])?;
+    for (name, nanos) in [
+        ("", 123),
+        ("a", 456),
+        ("a/file", 789),
+        ("alias", 999_999_999),
+    ] {
+        stamp(&src.join(name), nanos)?;
+    }
+    stamp(user, 123_456_789)?;
+    let mut data = Vec::new();
+    let id = send(src, user, &mut data)?;
+    assert_eq!(id, format!("{:x}", Sha256::digest(&data)));
+    assert!(
+        !data
+            .windows(src.as_os_str().len())
+            .any(|w| w == src.as_os_str().as_bytes())
+    );
+    assert_eq!(receive(dst, home, &data[..])?, id);
+    assert_eq!(fs::read(home.join("note"))?, b"offline home");
+    assert!(dst.join("empty").is_dir());
+    assert_eq!(fs::read_link(dst.join("alias"))?, Path::new("./a/file"));
+    assert_eq!(fs::read(dst.join("alias"))?, body);
+    let file = dst.join("a/file").metadata()?;
+    assert_eq!(file.nlink(), 3);
+    assert_eq!(file.ino(), dst.join(odd).metadata()?.ino());
+    assert_eq!(file.ino(), dst.join("z").metadata()?.ino());
+    assert_ne!(file.ino(), src.join("z").metadata()?.ino());
+    assert_eq!(file.mode() & 0o7777, 0o450);
+    assert_eq!(dst.join("a").metadata()?.mode() & 0o7777, 0o751);
+    assert_eq!(dst.join("a").metadata()?.mtime_nsec(), 456);
+    assert_eq!(
+        dst.join("alias").symlink_metadata()?.mtime_nsec(),
+        999_999_999
+    );
+    assert_eq!(dst.metadata()?.mtime_nsec(), 123);
+    assert_eq!(home.metadata()?.mtime_nsec(), 123_456_789);
+    let mut again = Vec::new();
+    assert_eq!(send(dst, home, &mut again)?, id);
+    assert_eq!(again, data);
+    Ok(())
+}
+
+#[test]
+fn refuse_outside_hard_links_without_sending_their_payload() -> Result<()> {
+    let (project, home) = (private()?, private()?);
+    let canary = b"not part of this project";
+    fs::write(home.path().join("outside"), canary)?;
+    fs::hard_link(home.path().join("outside"), project.path().join("inside"))?;
+    let mut bytes = Vec::new();
+    assert!(matches!(
+        send(project.path(), home.path(), &mut bytes),
+        Err(Error::Entry)
+    ));
+    assert!(!bytes.windows(canary.len()).any(|w| w == canary));
+    Ok(())
+}
+
+#[test]
+fn preflight_both_private_roots_before_writing() -> Result<()> {
+    let (project, home) = (private()?, private()?);
+    let (p, h) = (project.path(), home.path());
+    let mut data = Vec::new();
+    fs::write(p.join("sample"), b"sample")?;
+    send(p, h, &mut data)?;
+    fs::remove_file(p.join("sample"))?;
+    fs::write(h.join("keep"), b"keep")?;
+    assert!(matches!(receive(p, h, &data[..]), Err(Error::Root)));
+    assert!(!p.join("sample").exists());
+    assert_eq!(fs::read(h.join("keep"))?, b"keep");
+    fs::remove_file(h.join("keep"))?;
+    fs::set_permissions(h, Permissions::from_mode(0o750))?;
+    assert!(matches!(send(p, h, io::sink()), Err(Error::Root)));
+    assert!(matches!(receive(p, h, &data[..]), Err(Error::Root)));
+    assert!(matches!(receive(p, p, &data[..]), Err(Error::Root)));
+    fs::set_permissions(h, Permissions::from_mode(0o700))?;
+    let fd = File::open(p)?;
+    let magic = format!("/proc/self/fd/{}", fd.as_raw_fd());
+    assert!(matches!(
+        send(Path::new(&magic), h, io::sink()),
+        Err(Error::Filesystem(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn reject_external_git_dependencies_without_reading_them() -> Result<()> {
+    let (project, home) = (private()?, private()?);
+    let info = project.path().join(".git/objects/info");
+    fs::create_dir_all(&info)?;
+    fs::write(info.join("alternates"), b"/other/objects\n")?;
+    assert!(matches!(
+        send(project.path(), home.path(), io::sink()),
+        Err(Error::Entry)
+    ));
+    let pointer = b"gitdir: /other";
+    let file = Node {
+        size: pointer.len() as u64,
+        ..FILE
+    };
+    assert!(matches!(
+        unpack(&archive(&[(file, b".git", pointer)])),
+        Err(Error::Entry)
+    ));
+    Ok(())
+}
+
+#[test]
+fn reject_deeply_nested_stream_before_creating_the_excess_child() -> Result<()> {
+    let (project, home) = (private()?, private()?);
+    let mut bytes = MAGIC.to_vec();
+    bytes.extend(DIR.header(0));
+    let mut path = project.path().to_owned();
+    for _ in 0..=MAX_DEPTH {
+        bytes.extend(DIR.header(1));
+        bytes.push(b'x');
+        path.push("x");
+    }
+    assert!(matches!(
+        receive(project.path(), home.path(), &bytes[..]),
+        Err(Error::Limit)
+    ));
+    assert!(!path.exists());
+    Ok(())
+}
+
+#[test]
+fn capture_refuses_fifo_special_bits_xattrs_and_unsafe_symlinks() -> Result<()> {
+    let (project, home) = (private()?, private()?);
+    let (p, h) = (project.path(), home.path());
+    let leaf = p.join("special");
+    mkfifoat(CWD, &leaf, Mode::RUSR | Mode::WUSR)?;
+    assert!(matches!(send(p, h, io::sink()), Err(Error::Entry)));
+    fs::remove_file(&leaf)?;
+    for target in ["../outside", "a/../b", "/absolute"] {
+        symlink(target, &leaf)?;
+        assert!(matches!(send(p, h, io::sink()), Err(Error::Entry)));
+        fs::remove_file(&leaf)?;
+    }
+    fs::write(&leaf, [])?;
+    fs::set_permissions(&leaf, Permissions::from_mode(0o4700))?;
+    assert!(matches!(send(p, h, io::sink()), Err(Error::Entry)));
+    fs::set_permissions(&leaf, Permissions::from_mode(0o600))?;
+    setxattr(&leaf, "user.bay", b"extra", XattrFlags::empty())?;
+    assert!(matches!(send(p, h, io::sink()), Err(Error::Entry)));
+    Ok(())
+}
+
+// A malicious sender can recompute checksums. Exercise validation independently
+// of damage detection with complete, correctly sealed streams.
+const DIR: Node = Node {
+    kind: b'D',
+    attributes: Attributes {
+        mode: 0o700,
+        seconds: 10,
+        nanos: 1,
+    },
+    size: 0,
+    links: 0,
+};
+const FILE: Node = Node {
+    kind: b'F',
+    links: 1,
+    ..DIR
+};
+
+fn archive(entries: &[(Node, &[u8], &[u8])]) -> Vec<u8> {
+    let mut bytes = MAGIC.to_vec();
+    bytes.extend(DIR.header(0));
+    let mut payload = 0u64;
+    for (node, name, data) in entries {
+        bytes.extend(node.header(name.len() as u8));
+        bytes.extend_from_slice(name);
+        bytes.extend_from_slice(data);
+        payload += data.len() as u64;
+    }
+    bytes.push(b'E');
+    bytes.extend(DIR.header(0));
+    bytes.push(b'E');
+    bytes.extend((2 + entries.len() as u32).to_be_bytes());
+    bytes.extend(payload.to_be_bytes());
+    bytes.extend(Sha256::digest(&bytes));
+    bytes
+}
+
+#[test]
+fn refuse_unsafe_names_targets_attributes_and_link_groups() -> Result<()> {
+    assert!(unpack(&archive(&[(FILE, b"a", b"")])).is_ok());
+    for name in [
+        b"".as_slice(),
+        b".",
+        b"..",
+        b"/abs",
+        b"a/b",
+        b"a\0b",
+        b"../out",
+    ] {
+        assert!(unpack(&archive(&[(FILE, name, b"")])).is_err());
+    }
+    for target in [b"/outside".as_slice(), b"../out", b"a/../b", b"x\0y"] {
+        let link = Node {
+            kind: b'L',
+            size: target.len() as u64,
+            attributes: Attributes {
+                mode: 0o777,
+                ..DIR.attributes
+            },
+            ..DIR
+        };
+        assert!(matches!(
+            unpack(&archive(&[(link, b"x", target)])),
+            Err(Error::Entry)
+        ));
+    }
+    let pair = Node { links: 2, ..FILE };
+    let alias = Node {
+        kind: b'H',
+        size: 2,
+        ..DIR
+    };
+    for node in [
+        Node { kind: b'?', ..FILE },
+        Node { links: 0, ..FILE },
+        Node {
+            links: MAX_ENTRIES + 1,
+            ..FILE
+        },
+        Node {
+            size: u64::MAX,
+            ..FILE
+        },
+        Node {
+            attributes: Attributes {
+                mode: 0o4755,
+                ..FILE.attributes
+            },
+            ..FILE
+        },
+        Node {
+            attributes: Attributes {
+                nanos: 1_000_000_000,
+                ..FILE.attributes
+            },
+            ..FILE
+        },
+        pair,
+        alias,
+    ] {
+        assert!(unpack(&archive(&[(node, b"x", b"")])).is_err());
+    }
+    let a = (FILE, b"a".as_slice(), b"".as_slice());
+    let b = (FILE, b"b".as_slice(), b"".as_slice());
+    assert!(unpack(&archive(&[a, a])).is_err());
+    assert!(unpack(&archive(&[b, a])).is_err());
+    assert!(
+        unpack(&archive(&[
+            (pair, b"a", b""),
+            (alias, b"b", b""),
+            (alias, b"c", b"")
+        ]))
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn refuse_version_truncation_damage_counts_and_trailing_bytes() -> Result<()> {
+    let bytes = archive(&[(Node { size: 3, ..FILE }, b"x", b"abc")]);
+    let mut invalid = bytes.clone();
+    invalid[7] = 2;
+    assert!(matches!(unpack(&invalid), Err(Error::Version)));
+    for end in [0, 7, 20, MAGIC.len() + 58, bytes.len() - 1] {
+        assert!(unpack(&bytes[..end]).is_err());
+    }
+    let mut damaged = bytes.clone();
+    damaged[MAGIC.len() + 57] ^= 1;
+    assert!(matches!(unpack(&damaged), Err(Error::Invalid)));
+    for offset in [44, 33] {
+        let mut bad_count = bytes[..bytes.len() - 32].to_vec();
+        bad_count[bytes.len() - offset] ^= 1;
+        bad_count.extend(Sha256::digest(&bad_count));
+        assert!(matches!(unpack(&bad_count), Err(Error::Invalid)));
+    }
+    let mut extra = bytes;
+    extra.push(0);
+    assert!(matches!(unpack(&extra), Err(Error::Trailing)));
+    Ok(())
+}

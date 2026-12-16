@@ -160,6 +160,7 @@ pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         "ancestry" => return crate::fork::ancestry(ws, rest),
         "restore" => return restore(ws, &cfg, rest),
         "migrate" => return crate::migration::run(root, ws, &cfg, args),
+        "exchange" => return crate::migration::exchange(ws, &cfg, rest),
         "entry" => match rest {
             [op] if op == "status" => {
                 return output(

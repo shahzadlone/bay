@@ -10,6 +10,13 @@ import argparse
 import hashlib
 import json
 import os
+import fcntl
+import pty
+import select
+import struct
+import subprocess
+import termios
+import time
 from pathlib import Path
 import shutil
 import signal
@@ -32,7 +39,98 @@ def stopped(lab, dest, project):
     return p
 
 
-def exercise(lab):
+def terminal(lab, project, resume=False):
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 115, 0, 0))
+    p = subprocess.Popen([lab.bin, 'open', project], cwd=lab.root, env=lab.env,
+                         stdin=slave, stdout=slave, stderr=slave)
+    os.close(slave)
+    screen = bytearray()
+
+    def wait_for(needle):
+        deadline = time.monotonic() + 15
+        while needle not in screen:
+            require(select.select([master], [], [], max(0, deadline - time.monotonic()))[0],
+                    f'terminal did not show {needle!r}: {screen[-300:]!r}')
+            try:
+                screen.extend(os.read(master, 4096))
+            except OSError as e:
+                raise RuntimeError(screen[-300:]) from e
+
+    try:
+        wait_for(b'[bay]')
+        if resume:
+            os.write(master, b'echo restored=$session_value\r')
+            wait_for(b'restored=77')
+        else:
+            os.write(master, b'echo checked > from-terminal; session_value=$((7*11)); echo result=$session_value\r')
+            wait_for(b'result=77')
+        os.write(master, b'\x1b[17~')
+        wait_for(b'detached')
+        code = p.wait(timeout=10)
+        require(code == 0, f'detach returned {code}: {screen[-200:]!r}')
+    finally:
+        os.close(master)
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+
+
+def migration(lab, key, image):
+    name = lab.prefix + '-draft'
+    src = lab.root / 'seed'
+    src.mkdir()
+    (src / 'hello').write_text('local\n')
+    ident = lab.bay('enroll', name, '--from', src, '--allow-exchange', '--quiesced', '--network', 'off', '--yes').stdout.strip()
+    ws = lab.stores['s'] / 'workspaces' / ident
+    lab.bay('checkpoint', '--id', ident, '--label', 'before migration')
+    history = json.loads(lab.bay('checkpoint', 'list', '--id', ident).stdout)
+    for barrier in ['microvm', 'process']:
+        lab.admit()
+        switch = ['migrate', '--id', ident, '--barrier', barrier, '--key', key,
+                  '--out', lab.root / (barrier + '.bay')]
+        if barrier == 'microvm':
+            switch.extend(['--image', image])
+        review = json.loads(lab.bay(*switch, '-n').stdout)
+        lab.bay(*switch, '--confirm', review['plan_id'])
+        plan = json.loads(lab.bay('plan', ident).stdout)
+        require(plan['id'] == ident and plan['barrier'] == barrier and plan['network'] == 'off',
+                'wrong provider after reviewed migration')
+        if barrier == 'microvm':
+            lab.admit()
+            require(lab.guest(ident, 'sh', '-ec', 'cat hello; echo guest > hello; '
+                              'echo private > ~/note; sync') == 'local\n', 'missing guest seed')
+            require(lab.bay('checkpoint', 'list', '--id', ident, expect=False).returncode,
+                    'stale host tree used during guest custody')
+            require(lab.bay(*switch, '-n', expect=False).returncode, 'switch allowed while active')
+            terminal(lab, ident)
+            terminal(lab, ident, resume=True)
+            lab.bay('emergency-stop', ident)
+            lab.admit()
+            require(lab.guest(ident, 'cat', 'hello') == 'guest\n', 'reopen lost guest edits')
+            lab.admit()
+            lab.stop(ident)
+            require(not (ws / 'machine.json').exists(), 'VM retained writer authority')
+            current = json.loads(lab.bay('checkpoint', 'list', '--id', ident).stdout)
+            require(current[1:] == history, 'history changed or duplicate stop receipt')
+    require((ws / 'project/hello').read_text() == 'guest\n'
+            and (ws / 'home/note').read_text() == 'private\n'
+            and (ws / 'project/from-terminal').read_text() == 'checked\n'
+            and (src / 'hello').read_text() == 'local\n', 'cold VM round trip changed data')
+    apply = ['apply', '--id', ident, '--path', 'hello', '--json']
+    require(lab.bay(*apply, '-n', expect=False).returncode, 'migration inherited host privileges')
+    enable = ['exchange', 'enable', '--id', ident]
+    review = json.loads(lab.bay(*enable, '-n').stdout)
+    lab.bay(*enable, '--confirm', review['plan_id'])
+    require((src / 'hello').read_text() == 'local\n', 'approval implicitly applied files')
+    reviewed = json.loads(lab.bay(*apply, '-n').stdout)
+    lab.bay('apply', '--id', ident, '--confirm', reviewed['plan_id'])
+    require((src / 'hello').read_text() == 'guest\n' and not (src / 'from-terminal').exists(),
+            'Apply lost the original comparison base or exceeded approved paths')
+    lab.note('migration', workspace=ident, barriers=['process', 'microvm', 'process'])
+
+
+def exercise(lab, scenario):
     src, dst = lab.stores['s'], lab.stores['d']
     alpha, beta = lab.prefix + '-source', lab.prefix + '-fork'
     archive, key, wrong = (lab.root / name for name in ('cold.bay', 'key', 'wrong'))
@@ -45,6 +143,9 @@ def exercise(lab):
     lab.bay('keygen', key)
     lab.bay('keygen', wrong)
     lab.bay('image', 'add', '--sha256', image, lab.image)
+    if scenario == 'migration':
+        migration(lab, key, image)
+        return
     lab.admit()
     lab.bay('enroll', '--image', image, '--memory', '384', '--bind', binding, alpha)
     lab.admit()
@@ -128,6 +229,22 @@ def exercise(lab):
     require(lab.guest(alpha, 'cat', 'extra', dest='d') == 'untracked\n', 'handoff lost work')
     lab.stop(alpha, dest='d')
     lab.note('handoff', project=alpha, generation=new['generation'], network=new['network'])
+    library = lab.root / 'library.bay'
+    lab.bay('export', '--all', '--key', key, '--out', library, dest='d')
+    summary = json.loads(lab.bay('verify', '--key', key, library).stdout)
+    require(sorted(summary['projects']) == sorted([alpha, beta]), 'missing library members')
+    prefix = lab.prefix + '-copy-'
+    recover = ['import', '--vm', '--fork-prefix', prefix, '--key', key, library]
+    lab.admit()
+    lab.bay(*recover)
+    for name, expected in [(alpha, 'untracked\n'), (beta, 'local-change\n')]:
+        lab.admit()
+        stopped(lab, 's', prefix + name)
+        require(lab.guest(prefix + name, 'cat', 'extra') == expected, 'wrong restored VM')
+        lab.stop(prefix + name)
+    lab.note('library', members=summary['projects'], bytes=library.stat().st_size)
+    if scenario == 'all':
+        migration(lab, key, image)
 
 
 def cleanup(lab):
@@ -138,6 +255,13 @@ def cleanup(lab):
         if not (root / 'projects').exists():
             continue
         for project, row in lab.projects(dest=dest).items():
+            if row.get('version') == 2:
+                require(row['name'] == lab.prefix + '-draft', 'unexpected Draft in test home')
+                marker = root / 'workspaces' / project / 'machine.json'
+                if marker.exists():
+                    lab.bay('emergency-stop', project, dest=dest)
+                lab.note('draft-shutdown', project=project, runtime='stopped')
+                continue
             require(project.startswith(lab.prefix + '-'), 'unexpected registration in test home')
             if row['phase'] == 'retired':
                 status = json.loads(lab.bay('status', project, '--json', dest=dest).stdout)
@@ -160,6 +284,7 @@ def cleanup(lab):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, default=ROOT / 'target/debug/bay')
+    parser.add_argument('--case', choices=['all', 'backup', 'migration'], default='all')
     parser.add_argument('--msb', type=Path, default=os.environ.get('BAY_MSB', BUILD / 'runtime/msb'))
     parser.add_argument('--image', type=Path, default=BUILD / 'rust-guest-image/shell.tar')
     parser.add_argument('--in-scope', action='store_true', help=argparse.SUPPRESS)
@@ -186,7 +311,7 @@ def main():
     try:
         try:
             lab.begin_guard()
-            exercise(lab)
+            exercise(lab, args.case)
         finally:
             cleanup(lab)
             cleaned = True

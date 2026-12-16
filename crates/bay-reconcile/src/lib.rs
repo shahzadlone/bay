@@ -120,6 +120,20 @@ pub fn ensure_ready(ws: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Reconfirm a previously seeded host without reading its files or resetting
+/// the common base. A moved tree must not inherit an old exchange approval.
+pub fn check_pair(ws: &Path, host: &Path) -> Result<u64> {
+    let (_, state) = Store::load(ws)?;
+    if let Some(id) = state.pending {
+        return Err(Error::Pending(id));
+    }
+    if state.host != host {
+        return Err(Error::Unsafe("host differs from original enrollment"));
+    }
+    Pair::open(ws, host)?.revalidate(&state)?;
+    Ok(state.generation)
+}
+
 /// Count regular project files diverging from the agreed base without touching
 /// the host. Git administrative and private excluded paths are not project files.
 pub fn changed(ws: &Path) -> Result<u64> {

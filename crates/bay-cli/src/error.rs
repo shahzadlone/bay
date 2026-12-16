@@ -40,6 +40,8 @@ pub(crate) enum Error {
     Catalog(#[from] bay_catalog::Error),
     #[error(transparent)]
     Vm(#[from] bay_msb::Error),
+    #[error(transparent)]
+    Portable(#[from] bay_portable::Error),
     #[error("program exited with status {0}")]
     Exit(u8),
 }

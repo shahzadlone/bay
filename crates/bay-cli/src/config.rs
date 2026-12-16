@@ -187,6 +187,24 @@ impl Config {
                     && self.workspace.binding == self.workspace.source))
                 && match self.barrier.kind.as_str() {
                     "process" => self.barrier.image.is_none() && self.barrier.inventory.is_none(),
+                    "microvm" =>
+                        self.network.mode == "off"
+                            && self.workspace.mode == "copy"
+                            && !self.workspace.exchange
+                            && self.barrier.inventory.is_none()
+                            && self
+                                .barrier
+                                .image
+                                .as_deref()
+                                .is_some_and(bay_core::valid_digest)
+                            && self.entry.kind == "shell"
+                            && self.entry.argv.is_empty()
+                            && self.entry.cwd == "project:/"
+                            && self.peers == bay_peers::Peers::default()
+                            && self.lifecycle.on_detach == "keep"
+                            && self.lifecycle.idle_shutdown_minutes == 0
+                            && self.checkpoints.interval_minutes == 0
+                            && !self.checkpoints.handoff(),
                     "container" | "gvisor" =>
                         self.network.mode == "off"
                             && self
@@ -202,7 +220,7 @@ impl Config {
                                 .is_some_and(bay_core::valid_digest),
                     _ => false,
                 },
-            "Live requires an offline process bound to its original folder; container and gVisor require offline Drafts with pinned OCI images"
+            "Live requires an offline process at the original. Container and gVisor need an offline OCI Draft. A microVM Draft needs an offline image, default shell at project root, no exchange, peer, timer or handoff policy, and keep on detach."
         );
         require!(
             matches!(self.network.mode.as_str(), "off" | "balanced"),
@@ -347,7 +365,11 @@ pub(crate) fn resolve(root: &Path, text: &str, generation: u64) -> Result<Config
         "image inventory is a resolved lock field"
     );
     if let Some(id) = config.barrier.image.as_deref() {
-        config.barrier.inventory = Some(crate::image::resolve(root, id)?.1);
+        if config.barrier.kind == "microvm" {
+            bay_msb::draft_image(root, id)?;
+        } else {
+            config.barrier.inventory = Some(crate::image::resolve(root, id)?.1);
+        }
     }
     config.validate()?;
     Ok(config)

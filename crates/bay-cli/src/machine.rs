@@ -1,0 +1,293 @@
+//! A Draft has exactly one authority: its host tree when idle, its private VM
+//! disk from activation until a cold, verified two-root commit. A cache never
+//! becomes authoritative merely because the guest disappeared.
+use crate::{
+    Error, Result,
+    config::{self, Config},
+    store,
+};
+use bay_msb::Draft;
+use rustix::fs::{CWD, RenameFlags, renameat_with};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File},
+    io::{self, IsTerminal},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Phase {
+    Creating,
+    Active,
+    Capturing,
+    Install {
+        project: u64,
+        home: u64,
+        digest: String,
+    },
+    Committed,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    workspace: Uuid,
+    machine: Uuid,
+    image: String,
+    generation: u64,
+    phase: Phase,
+}
+
+fn stage(ws: &Path, record: &Record) -> PathBuf {
+    ws.join(format!(".capture-{}", record.machine))
+}
+fn update(ws: &Path, record: &mut Record, phase: Phase) -> Result<()> {
+    record.phase = phase;
+    store::put(&ws.join("machine.json"), &serde_json::to_vec(record)?)
+}
+fn read(ws: &Path, cfg: &Config) -> Result<Record> {
+    let r: Record = serde_json::from_str(&store::read(&ws.join("machine.json"))?)?;
+    require!(
+        r.workspace == cfg.id
+            && r.generation == cfg.generation
+            && bay_core::valid_digest(&r.image)
+            && (r.phase == Phase::Creating
+                || (cfg.barrier.kind == "microvm" && cfg.barrier.image.as_ref() == Some(&r.image))),
+        "VM record differs from the approved workspace; refusing to adopt it"
+    );
+    Ok(r)
+}
+
+fn cleanup(ws: &Path, record: &Record, vm: &Draft<'_>) -> Result<()> {
+    require!(
+        matches!(record.phase, Phase::Creating | Phase::Committed),
+        "cannot discard an authoritative disk"
+    );
+    vm.discard()?;
+    let dir = stage(ws, record);
+    if dir.try_exists()? {
+        store::private(&dir)?;
+        fs::remove_dir_all(dir)?;
+    }
+    fs::remove_file(ws.join("machine.json"))?;
+    File::open(ws)?.sync_all()?;
+    Ok(())
+}
+
+fn create<'root>(
+    root: &'root Path,
+    ws: &Path,
+    cfg: &Config,
+    image: &str,
+    probe: bool,
+) -> Result<Draft<'root>> {
+    require!(
+        !ws.join("machine.json").try_exists()?,
+        "VM recovery required before provisioning"
+    );
+    let mut record = Record {
+        workspace: cfg.id,
+        machine: Uuid::new_v4(),
+        image: image.into(),
+        generation: cfg.generation,
+        phase: Phase::Creating,
+    };
+    let vm = Draft::connect(root, record.machine, image, true)?;
+    update(ws, &mut record, Phase::Creating)?;
+    match vm.create(ws) {
+        Err(error) => {
+            cleanup(ws, &record, &vm)?;
+            return Err(error.into());
+        }
+        Ok(_) if probe => cleanup(ws, &record, &vm)?,
+        Ok(_) => update(ws, &mut record, Phase::Active)?,
+    }
+    Ok(vm)
+}
+
+/// The target boots without an interactive session. Re-read the whole seed in
+/// the guest before discarding the test disk and switching the approved lock.
+pub(crate) fn qualify(root: &Path, ws: &Path, cfg: &Config, image: &str) -> Result<()> {
+    create(root, ws, cfg, image, true).map(drop)
+}
+
+fn install(ws: &Path, dir: &Path, name: &str, inode: u64) -> Result<()> {
+    let target = ws.join(name);
+    let incoming = dir.join(name);
+    if target.symlink_metadata()?.ino() != inode {
+        require!(
+            incoming.symlink_metadata()?.ino() == inode,
+            "lost cold capture directory"
+        );
+        renameat_with(CWD, &target, CWD, &incoming, RenameFlags::EXCHANGE)?;
+    }
+    File::open(dir)?.sync_all()?;
+    File::open(ws)?.sync_all()?;
+    Ok(())
+}
+
+fn finish(ws: &Path, cfg: &Config, r: &mut Record, vm: &Draft<'_>) -> Result<()> {
+    let dir = stage(ws, r);
+    if matches!(r.phase, Phase::Active | Phase::Capturing) {
+        update(ws, r, Phase::Capturing)?;
+        if dir.try_exists()? {
+            store::private(&dir)?;
+            fs::remove_dir_all(&dir)?;
+        }
+        store::dir(&dir)?;
+        let incoming = |name: &str| -> Result<u64> {
+            let path = dir.join(name);
+            store::dir(&path)?;
+            Ok(path.metadata()?.ino())
+        };
+        let project = incoming("project")?;
+        let home = incoming("home")?;
+        let digest = vm.recover(&dir)?;
+        bay_history::fingerprint(&dir.join("project"))?;
+        File::open(&dir)?.sync_all()?;
+        update(
+            ws,
+            r,
+            Phase::Install {
+                project,
+                home,
+                digest,
+            },
+        )?;
+    }
+    if let Phase::Install {
+        project,
+        home,
+        ref digest,
+    } = r.phase
+    {
+        install(ws, &dir, "project", project)?;
+        install(ws, &dir, "home", home)?;
+        require!(
+            bay_portable::send(&ws.join("project"), &ws.join("home"), io::sink())? == *digest,
+            "cold capture mismatch; preserved original disk"
+        );
+        if cfg.checkpoints.stop() {
+            bay_history::save_once(
+                ws,
+                "on_stop",
+                None,
+                cfg.checkpoints.limit(),
+                &format!("vm-stop:{}", r.machine),
+            )?;
+        }
+        update(ws, r, Phase::Committed)?;
+    }
+    cleanup(ws, r, vm)
+}
+
+pub(crate) fn handle(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+    let guard = store::lock(ws)?;
+    crate::migration::recover(ws)?;
+    let cfg = config::load(root, ws)?;
+    let command = args[0].as_str();
+    let rest = &args[1..];
+    require!(
+        match command {
+            "exec" => rest.len() > 1 && rest[0] == "--",
+            "shell" | "open" =>
+                rest.is_empty() && io::stdin().is_terminal() && io::stdout().is_terminal(),
+            "start" | "stop" | "emergency-stop" => rest.is_empty(),
+            _ => false,
+        },
+        "use open or shell in a terminal, exec -- COMMAND, start or stop"
+    );
+    let existing = ws.join("machine.json").try_exists()?;
+    let vm = if existing {
+        let mut record = read(ws, &cfg)?;
+        let vm = Draft::connect(root, record.machine, &record.image, false)?;
+        if command == "stop" {
+            return finish(ws, &cfg, &mut record, &vm);
+        }
+        if command == "emergency-stop" {
+            if record.phase == Phase::Creating {
+                return cleanup(ws, &record, &vm);
+            }
+            return Ok(vm.stop()?);
+        }
+        if record.phase == Phase::Capturing {
+            // No host exchange is allowed before Install. An unsupported guest
+            // file can still be repaired by reopening the authoritative disk.
+            update(ws, &mut record, Phase::Active)?;
+        }
+        require!(
+            record.phase == Phase::Active,
+            "finish interrupted VM stop before reentry"
+        );
+        vm
+    } else {
+        require!(
+            cfg.barrier.kind == "microvm",
+            "workspace changed; reopen it"
+        );
+        if matches!(command, "stop" | "emergency-stop") {
+            return Ok(());
+        }
+        require!(
+            !ws.join("updating").try_exists()? && !ws.join("scope").try_exists()?,
+            "finish outstanding host recovery first"
+        );
+        bay_history::reconcile(ws)?;
+        bay_history::verify_protected(ws)?;
+        bay_profiles::verify_pins(ws, &cfg.pins)?;
+        if cfg.checkpoints.open() {
+            bay_history::save(ws, "open", None, cfg.checkpoints.limit())?;
+        }
+        create(root, ws, &cfg, cfg.barrier.image.as_deref().unwrap(), false)?
+    };
+    let mut child = match command {
+        "start" => return Ok(vm.start()?),
+        "open" => vm.attach()?,
+        "shell" => vm.execute(true, &["/bin/sh".into(), "-i".into()])?,
+        "exec" => vm.execute(false, &rest[1..])?,
+        _ => unreachable!(),
+    };
+    drop(guard);
+    let status = child.wait()?;
+    if !status.success() {
+        return Err(Error::Exit(status.code().unwrap_or(1) as u8));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cold_install_replays_each_directory_without_swapping_back() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let ws = tmp.path();
+        let dir = ws.join("capture");
+        store::dir(&dir)?;
+        let seed = |name: &str| -> Result<u64> {
+            for (path, bytes) in [(ws, "old"), (&dir, "new")] {
+                store::dir(&path.join(name))?;
+                fs::write(path.join(name).join("data"), bytes)?;
+            }
+            Ok(dir.join(name).metadata()?.ino())
+        };
+        let project = seed("project")?;
+        let home = seed("home")?;
+        install(ws, &dir, "project", project)?;
+        assert_eq!(fs::read_to_string(ws.join("home/data"))?, "old");
+        for _ in 0..2 {
+            install(ws, &dir, "project", project)?;
+            install(ws, &dir, "home", home)?;
+            for name in ["project", "home"] {
+                assert_eq!(fs::read_to_string(ws.join(name).join("data"))?, "new");
+                assert_eq!(fs::read_to_string(dir.join(name).join("data"))?, "old");
+            }
+        }
+        assert!(install(ws, &dir, "project", home).is_err());
+        Ok(())
+    }
+}

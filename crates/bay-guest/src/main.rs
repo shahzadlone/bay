@@ -3,6 +3,8 @@ pub enum Error {
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]
+    Portable(#[from] bay_portable::Error),
+    #[error(transparent)]
     System(#[from] rustix::io::Errno),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
@@ -140,6 +142,71 @@ impl Guest<'_> {
                 profile::apply(self.home, args.first().copied(), io::stdin().lock())
             }
             "relay" if args.is_empty() => relay::run(),
+            "portable-version" if args.is_empty() => {
+                print!("bay-portable-v1");
+                Ok(())
+            }
+            "portable-load" if args.is_empty() => {
+                use std::os::unix::fs::DirBuilderExt;
+                // Only fixed categories and errno reach the controller. Never echo
+                // guest names, file contents or untrusted diagnostics to a terminal.
+                let result = std::fs::DirBuilder::new()
+                    .mode(0o700)
+                    .create(self.repo)
+                    .map_err(bay_portable::Error::from)
+                    .and_then(|()| bay_portable::receive(self.repo, self.home, io::stdin().lock()));
+                match result {
+                    Ok(id) => print!("{id}"),
+                    Err(error) => print!("refused: {error}"),
+                }
+                Ok(())
+            }
+            "portable-digest" if args.is_empty() => {
+                print!("{}", bay_portable::send(self.repo, self.home, io::sink())?);
+                Ok(())
+            }
+            "portable-save" if args.is_empty() => {
+                let mut out = io::BufWriter::new(io::stdout().lock());
+                bay_portable::send(self.repo, self.home, &mut out)?;
+                io::Write::flush(&mut out)?;
+                Ok(())
+            }
+            "portable-open" if args.is_empty() => {
+                let tm = || {
+                    let mut cmd = self.command("/usr/bin/tmux");
+                    cmd.current_dir(self.repo).args([
+                        "-f",
+                        "/dev/null",
+                        "-S",
+                        "/tmp/bay-draft.sock",
+                    ]);
+                    cmd
+                };
+                if !tm()
+                    .args(["has-session", "-t", "=bay"])
+                    .stderr(Stdio::null())
+                    .status()?
+                    .success()
+                {
+                    checked(tm().args([
+                        "new-session",
+                        "-d",
+                        "-s",
+                        "bay",
+                        "/bin/sh",
+                        ";",
+                        "set-option",
+                        "assume-paste-time",
+                        "0",
+                        ";",
+                        "bind-key",
+                        "-n",
+                        "F6",
+                        "detach-client",
+                    ]))?;
+                }
+                Err(tm().args(["attach-session", "-t", "=bay"]).exec().into())
+            }
             "worker-tree" | "worker-seed" | "worker-apply" | "worker-patch" | "checkpoint"
             | "checkpoint-state" => {
                 self.transfer(action, &args, io::stdin().lock(), io::stdout().lock())

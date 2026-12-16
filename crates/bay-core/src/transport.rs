@@ -29,7 +29,12 @@ fn readable(fd: &dyn AsFd, deadline: Instant) -> Result<()> {
     }
 }
 
-fn collect(child: &mut Child, limit: usize, operation: &'static str) -> Result<Vec<u8>> {
+fn collect(
+    child: &mut Child,
+    mut limit: usize,
+    operation: &'static str,
+    reply: &mut dyn Write,
+) -> Result<()> {
     let deadline = Instant::now()
         + Duration::from_secs(match operation {
             "git" => 5,
@@ -38,17 +43,17 @@ fn collect(child: &mut Child, limit: usize, operation: &'static str) -> Result<V
         });
     let mut stdout = child.stdout.take().expect("piped stdout");
     let mut buffer = [0; 8192];
-    let mut reply = Vec::new();
     loop {
         readable(&stdout, deadline)?;
         let n = stdout.read(&mut buffer)?;
         if n == 0 {
             break;
         }
-        if n > limit - reply.len() {
+        if n > limit {
             return Err(Error::Runtime("msb control reply exceeds limit"));
         }
-        reply.extend_from_slice(&buffer[..n]);
+        reply.write_all(&buffer[..n])?;
+        limit -= n;
     }
     let pid = Pid::from_raw(child.id() as i32).expect("child PID");
     readable(&pidfd_open(pid, PidfdFlags::empty())?, deadline)?;
@@ -56,7 +61,12 @@ fn collect(child: &mut Child, limit: usize, operation: &'static str) -> Result<V
     if !status.success() {
         return Err(Error::Control { operation, status });
     }
-    Ok(reply)
+    Ok(())
+}
+
+/// Stream a bounded binary guest response into a private staging descriptor.
+pub fn msb_download(cmd: Command, output: &mut File, limit: usize) -> Result<()> {
+    stream(cmd, "cold capture", Stdio::null(), limit, output)
 }
 
 /// Only user-facing exec and attach inherit a terminal. Never let a guest
@@ -90,17 +100,29 @@ pub fn msb_control_file(
 }
 
 fn control(
-    mut command: Command,
+    command: Command,
     operation: &'static str,
     input: Stdio,
     limit: usize,
 ) -> Result<Vec<u8>> {
+    let mut result = Vec::new();
+    stream(command, operation, input, limit, &mut result)?;
+    Ok(result)
+}
+
+fn stream(
+    mut command: Command,
+    operation: &'static str,
+    input: Stdio,
+    limit: usize,
+    reply: &mut dyn Write,
+) -> Result<()> {
     let mut child = command
         .stdin(input)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;
-    let result = collect(&mut child, limit, operation);
+    let result = collect(&mut child, limit, operation, reply);
     if result.is_err() {
         // Kill only our CLI child, never a VM process. The caller reconciles
         // ambiguous start/stop results against a new exact-name census.

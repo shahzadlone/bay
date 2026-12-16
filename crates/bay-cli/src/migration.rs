@@ -20,6 +20,8 @@ struct Options {
     barrier: String,
     #[arg(long)]
     oci: Option<String>,
+    #[arg(long, conflicts_with = "oci")]
+    image: Option<String>,
     #[arg(long)]
     key: PathBuf,
     #[arg(long)]
@@ -76,10 +78,22 @@ pub(crate) fn recover(ws: &Path) -> Result<()> {
 }
 
 fn target(root: &Path, opts: &Options) -> Result<Barrier> {
+    if let Some(id) = &opts.image {
+        require!(
+            opts.barrier == "microvm",
+            "--image requires --barrier microvm"
+        );
+        bay_msb::draft_image(root, id)?;
+        return Ok(Barrier {
+            kind: "microvm".into(),
+            image: Some(id.clone()),
+            inventory: None,
+        });
+    }
     match (opts.barrier.as_str(),opts.oci.as_deref()){
         ("process",None)=>Ok(Barrier{kind:opts.barrier.clone(),image:None,inventory:None}),
         ("container"|"gvisor",Some(id))=>Ok(Barrier{kind:opts.barrier.clone(),image:Some(id.into()),inventory:Some(image::resolve(root,id)?.1)}),
-        _=>Err(Error::Refused("choose --barrier process or --barrier container|gvisor --oci sha256:…; no fallback to another engine".into()))
+        _=>Err(Error::Refused("choose process, container|gvisor --oci sha256:… or microvm --image HEX; no fallback to another engine".into()))
     }
 }
 
@@ -155,15 +169,20 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         "target":updated.barrier,"network":"off","exchange":false,"mode":"copy",
         "backup":opt.out,"key_path":opt.key,"state":tree,
         "preserved":["/work/repo","/home/dev","history","profiles","binding"],
-        "changes":"Process uses host tools. Container and gVisor use a pinned read-only /usr. Only gVisor intercepts syscalls in a userspace kernel (ptrace); switching away removes this layer. None provides a VM kernel. Host exchange is revoked; processes and account grants do not cross."
+        "changes":"Process uses host tools. Container and gVisor use a pinned read-only /usr. Leaving gVisor removes its userspace kernel. Only microVM supplies a separate guest kernel: leaving it returns to a shared kernel. Host exchange is revoked; processes and account grants do not cross.",
+        "vm":if updated.barrier.kind=="microvm"{Some("Offline shell, 1 CPU, 768 MiB RAM, 2 GiB disk. Only project and private home return on Stop. Requires cold capture space; no automatic terminal transfer.")}else{None}
     });
     let plan = actions::review_id(cfg, "migrate", (&receipt, &old_lock, &lock))?;
     let Some(confirm) = opt.confirm else {
         return actions::output(&serde_json::json!({"plan_id":plan,"transition":receipt}));
     };
     require!(plan == confirm, "migration review expired");
-    let usr = image::runtime(ws, &updated)?;
-    crate::runtime::preflight(&updated, usr.as_deref())?;
+    if updated.barrier.kind == "microvm" {
+        crate::machine::qualify(root, ws, cfg, updated.barrier.image.as_deref().unwrap())?;
+    } else {
+        let usr = image::runtime(ws, &updated)?;
+        crate::runtime::preflight(&updated, usr.as_deref())?;
+    }
     // The automatic checkpoint may expire older points. Back up exactly
     // what the operator reviewed before changing retention or the runtime.
     bay_transfer::export(ws, &opt.key, &opt.out)?;
@@ -187,10 +206,83 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     if cfg.checkpoints.before("migrate") {
         bay_history::save_once(ws, "migrate", None, cfg.checkpoints.limit(), &plan)?;
     }
-    store::put(&ws.join("migrating"), &bytes)?;
+    commit(ws, &lock, &bytes, &intent.receipt)
+}
+
+fn commit(ws: &Path, lock: &str, intent: &[u8], receipt: &serde_json::Value) -> Result<()> {
+    store::put(&ws.join("migrating"), intent)?;
     store::put(&ws.join("bay.lock"), lock.as_bytes())?;
     recover(ws)?;
-    actions::output(&intent.receipt)
+    actions::output(receipt)
+}
+
+pub(crate) fn exchange(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    let Some((verb, options)) = args.split_first() else {
+        return Err(Error::Refused(
+            "exchange enable|disable [-n | --confirm PLAN]".into(),
+        ));
+    };
+    let enable = match verb.as_str() {
+        "enable" => true,
+        "disable" => false,
+        _ => return Err(Error::Refused("expected enable or disable".into())),
+    };
+    require!(
+        cfg.workspace.mode == "copy"
+            && cfg.workspace.exchange != enable
+            && cfg.barrier.kind != "microvm"
+            && !ws.join("updating").try_exists()?,
+        "requires a stopped host Draft and a change of exchange setting"
+    );
+    let host = cfg
+        .workspace
+        .source
+        .as_deref()
+        .ok_or_else(|| Error::Refused("no original exchange enrollment".into()))?;
+    let prior = store::read(&ws.join("bay.toml"))?;
+    require!(
+        config::digest_source(&prior) == cfg.digest,
+        "review pending edits before changing exchange"
+    );
+    let mut prefs: toml::Table = toml::from_str(&prior)?;
+    let mut updated = cfg.clone();
+    updated.workspace.exchange = enable;
+    updated.generation += 1;
+    prefs.insert(
+        "workspace".into(),
+        toml::Value::try_from(&updated.workspace)?,
+    );
+    let next = toml::to_string_pretty(&prefs)?;
+    updated.digest = config::digest_source(&next);
+    updated.validate()?;
+    let old = store::read(&ws.join("bay.lock"))?;
+    let lock = toml::to_string_pretty(&updated)?;
+    let pair = if enable {
+        Some(bay_reconcile::check_pair(ws, host)?)
+    } else {
+        bay_reconcile::ensure_ready(ws)?;
+        None
+    };
+    let receipt = serde_json::json!({"workspace":cfg.id,"generation":updated.generation,"host":host,"exchange":enable,"base_generation":pair,"effect":"Host-side Apply and Absorb require separate review. The sandbox never mounts this folder."});
+    let plan = actions::review_id(cfg, "exchange", (&receipt, &old, &lock))?;
+    match options {
+        [] => return actions::output(&serde_json::json!({"plan_id":plan,"transition":receipt})),
+        [flag] if flag == "-n" || flag == "--dry-run" => {
+            return actions::output(&serde_json::json!({"plan_id":plan,"transition":receipt}));
+        }
+        [flag, value] if flag == "--confirm" && value == &plan => (),
+        _ => return Err(Error::Refused("invalid or stale exchange review".into())),
+    }
+    let intent = Intent {
+        before: config::digest_source(&old),
+        after: config::digest_source(&lock),
+        prior,
+        next,
+        receipt,
+    };
+    let bytes = serde_json::to_vec(&intent)?;
+    require!(bytes.len() <= 1 << 20, "transition record too large");
+    commit(ws, &lock, &bytes, &intent.receipt)
 }
 
 #[cfg(test)]

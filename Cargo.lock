@@ -193,6 +193,7 @@ dependencies = [
  "bay-history",
  "bay-msb",
  "bay-peers",
+ "bay-portable",
  "bay-profiles",
  "bay-reconcile",
  "bay-sandbox",
@@ -243,6 +244,7 @@ dependencies = [
 name = "bay-guest"
 version = "0.1.0"
 dependencies = [
+ "bay-portable",
  "http",
  "libc",
  "regex",
@@ -277,6 +279,7 @@ name = "bay-msb"
 version = "0.1.0"
 dependencies = [
  "bay-core",
+ "bay-portable",
  "bay-profiles",
  "bay-transfer",
  "clap",
@@ -310,6 +313,16 @@ dependencies = [
  "toml",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "bay-portable"
+version = "0.1.0"
+dependencies = [
+ "rustix 1.1.6",
+ "sha2",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

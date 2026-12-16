@@ -15,6 +15,7 @@ mod tests;
 
 pub use backup::backup;
 pub use enroll::create;
+pub use runtime::draft::{Draft, draft_image};
 
 use std::{
     io::{self, Write},
@@ -32,6 +33,8 @@ pub enum Error {
     Profile(#[from] bay_profiles::Error),
     #[error(transparent)]
     Transfer(#[from] bay_transfer::Error),
+    #[error(transparent)]
+    Portable(#[from] bay_portable::Error),
     #[error("microVM I/O: {0}")]
     Io(#[from] io::Error),
     #[error("invalid microVM JSON at line {}, column {}", .0.line(), .0.column())]

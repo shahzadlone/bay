@@ -86,7 +86,7 @@ impl Native<'_> {
         Ok(())
     }
 
-    fn launch(&self, p: &Project, snapshot: Option<&Path>) -> Result<()> {
+    pub(super) fn launch(&self, p: &Project, snapshot: Option<&Path>) -> Result<()> {
         let gib = p.disk_size_gib();
         let mut cmd = self.local();
         cmd.args([
