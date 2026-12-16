@@ -28,7 +28,30 @@ python3 -I scripts/rust-recovery.py --bay "$preview/bay" --boot "$BAY_QEMU_BOOT"
 
 The extracted Linux preview kit (archive SHA-256 `75321ec4acf578a1e49a17128912857f7d95848a5718168b49631485529d8385`) passed the workspace smoke test, storage and source-loss drills, peer tests and expanded route run. The optional helpers and database fixtures are separate artifacts. The combined network lab rejected oversized inputs before boot after an earlier unstripped debug bundle exhausted guest RAM. With stripped private copies, the combined drill passed without increasing the guest allowance. A concurrent route run was stopped by the host pressure guard; the reported pass is a separate, sequential run with cleanup confirmed.
 
-Before production promotion, distinguish cold recovery from interruption of live I/O, repeat recovery on independently powered hardware, and verify compatibility with the supported historical release set. Keep native sync disabled for user data until the entire grant lifecycle is enforced. A transport grant cannot authorize Apply or transfer ownership.
+### Historical compatibility of that kit
+
+The packaged Rust controller passed separate `--case historical` runs with the following OMP and Pi **images in shell mode**. Each drill enrolled with the reference controller, preserved its opaque guest for a reference-client restore, refused implicit conversion, then explicitly selected the paired Rust shell for a new Draft. The previous controller could no longer start the retired registration. The staged index, dirty file, untracked file, private home marker and protected origin were checked. This does not convert application credentials, migrate a running terminal or prove conversation resume on an arbitrary guest.
+
+| Input | SHA-256 |
+|---|---|
+| Reference controller | `0e6720be3bd201a019d800fe653968caf1e209220bd8736d2325290b2614e2f7` |
+| Historical OMP image | `0b80e56551b41ff4c23b8a9d0e3b24ad050b6990248630df64b271fdea6ca9eb` |
+| Historical Pi image | `f8244a4dec69fc9ea5866fcba92f9dc8b3550fc0507805c3ef49125a0f4d9988` |
+| Paired Rust shell image | `e64392cbf214b7be8f9a9801a74ce25aa05f10748c13e854d3b05ec7a0d622dc` |
+
+A separate `--case backup --legacy` run passed the two-client library round trip and owner handoff. To repeat after building the kit, supply absolute paths to the reference executable and both trusted images. The historical fixture takes its replacement shell from the local image build. Check that it matches the kit first.
+
+```sh
+cmp "$preview/shell.tar" .build/rust-guest-image/shell.tar || exit 1
+for old in "$legacy_omp" "$legacy_pi"; do
+    python3 -I scripts/rust-vm.py --case historical --bay "$preview/bay" \
+        --legacy "$reference_bay" --image "$old" || exit 1
+done
+python3 -I scripts/rust-vm.py --case backup --bay "$preview/bay" \
+    --legacy "$reference_bay" --image "$preview/shell.tar"
+```
+
+Before production promotion, distinguish cold recovery from interruption of live I/O and repeat recovery on independently powered hardware. Treat guest versions outside the tested set as unqualified. Keep native sync disabled for user data until the entire grant lifecycle is enforced. A transport grant cannot authorize Apply or transfer ownership.
 
 ## Portable workspace qualification
 
