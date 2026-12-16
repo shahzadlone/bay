@@ -1,6 +1,7 @@
 """Acceptance harness. All CLI children get an allowlisted environment and a new HOME."""
 import concurrent.futures
 import errno
+import fcntl
 import hashlib
 import json
 import os
@@ -89,6 +90,7 @@ class Lab:
         self.bin = args.bay.resolve()
         self.image = args.image.resolve()
         self.model = self.herdr = self.desktop = None
+        self.model_lock = None
         self.panes = {}
         self.launch_time = {}
         self.scenario = args.scenario
@@ -219,7 +221,6 @@ class Lab:
 
     def preflight(self):
         # KVM_GET_API_VERSION via an opened fd checks real permission, not /dev/kvm's mere existence.
-        import fcntl
         with open('/dev/kvm','rb+', buffering=0) as fp:
             require(fcntl.ioctl(fp,0xAE00)==12,'unsupported KVM API')
         for f in (self.bin, self.image, Path(self.env['BAY_MSB']), self.herd[0]):
@@ -238,6 +239,14 @@ class Lab:
 
     def start_model(self):
         model = FIX/'cache/qwen-verified.gguf'
+        if self.model_lock is None:
+            self.model_lock = model.open('rb')
+            try:
+                fcntl.flock(self.model_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                self.model_lock.close()
+                self.model_lock = None
+                raise RuntimeError('another lab owns the local model fixture') from error
         require(digest(model)==QWEN,'unexpected GGUF digest')
         self.note('verified-model',sha256=QWEN)
         with socket.socket() as sock:
@@ -334,6 +343,9 @@ class Lab:
                     child.wait(5)
                 except subprocess.TimeoutExpired:
                     child.kill(); child.wait()
+        if self.model_lock is not None:
+            self.model_lock.close()
+            self.model_lock = None
         self.note('cleanup', errors=errors)
         require(not errors, 'cleanup failed: '+'; '.join(errors))
 
