@@ -87,7 +87,7 @@ def interrupt(ws):
             events.seek(0)
 
 
-def exercise(base, runsc):
+def exercise(base, runsc, pi):
     state = base / 'state'
     cwd = base / 'original'
     cwd.mkdir(mode=0o700)
@@ -104,7 +104,7 @@ def exercise(base, runsc):
             raise RuntimeError((args, p.returncode, p.stdout, p.stderr))
         return p.stdout.strip()
 
-    def terminal(args, marker, action):
+    def terminal(args, marker, action, pointer=None):
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 35, 132, 0, 0))
         process = subprocess.Popen([BAY, *args], cwd=cwd, env=env, stdin=slave, stdout=slave, stderr=slave)
@@ -113,10 +113,12 @@ def exercise(base, runsc):
 
         def expect(token):
             until = time.monotonic() + 15
-            while token not in screen:
-                timeout = max(0, until - time.monotonic())
-                if not select.select([master], [], [], timeout)[0]:
+            while token not in screen or (pointer and not pointer.exists()):
+                timeout = until - time.monotonic()
+                if timeout <= 0:
                     raise RuntimeError((token, screen[-600:]))
+                if not select.select([master], [], [], min(timeout, .1) if pointer else timeout)[0]:
+                    continue
                 try:
                     screen.extend(os.read(master, 8192))
                 except OSError as e:
@@ -124,7 +126,9 @@ def exercise(base, runsc):
 
         try:
             expect(marker)
-            if action:
+            if action == b'\x1d':
+                os.write(master, action)
+            elif action:
                 os.write(master, action)
                 expect(b'proof=81')
                 os.write(master, b'\x1d')
@@ -137,6 +141,35 @@ def exercise(base, runsc):
             if process.poll() is None:
                 process.kill()
                 process.wait()
+
+    def exercise_pi():
+        agent = run('enroll', 'assistant', '--empty', '--network', 'off', '--pi-binary',
+                    pi.resolve(strict=True), '--entry', 'pi', '--yes', '--', 'pi', '--model', 'bench/qwen')
+        private = state / 'workspaces' / agent / 'home'
+        config = private / '.pi/agent'
+        config.mkdir(parents=True)
+        model = {'id': 'qwen', 'name': 'qwen', 'contextWindow': 32768, 'maxTokens': 64,
+                 'input': ['text'], 'reasoning': False,
+                 'cost': dict(input=0, output=0, cacheRead=0, cacheWrite=0)}
+        (config / 'models.json').write_text(json.dumps({'providers': {'bench': {
+            'api': 'openai-completions', 'baseUrl': 'http://127.0.0.1:48891/local/v1',
+            'apiKey': 'offline-test-only', 'models': [model]}}}))
+        chosen = '00000000-0000-4000-8000-000000000001'
+        histories = config / 'sessions'
+        histories.mkdir()
+        for sid in (chosen, chosen[:-1] + '2'):
+            header = {'type': 'session', 'version': 3, 'id': sid, 'cwd': '/work/repo',
+                      'timestamp': '2026-01-01T00:00:00.000Z'}
+            (histories / ('2026-01-01T00-00-00-000Z_' + sid + '.jsonl')).write_text(json.dumps(header) + '\n')
+        run('entry', 'select', chosen, '--id', agent)
+        for _ in range(2):
+            try:
+                terminal(['open', agent], b'qwen', b'\x1d', private / '.bay/pi-active')
+                assert (private / '.bay/pi-active').read_text().strip() == chosen
+            finally:
+                run('stop', agent)
+            assert json.loads(run('entry', 'status', '--id', agent))['pi'] == chosen
+        print('Pi: selected exact history across two offline Process PTYs')
 
     run('init')
     run('enroll', 'direct', '--from', '.', '--live', '--quiesced', '--yes')
@@ -194,8 +227,17 @@ def exercise(base, runsc):
         args = ['migrate', '--barrier', target, '--key', key, '--out', base / (target + '.bay')]
         if target != 'process':
             args.extend(['--oci', digest])
-        review = json.loads(run(*args, '-n'))['plan_id']
-        run(*args, '--confirm', review)
+        plan = json.loads(run(*args, '-n'))
+        transition = plan['transition']
+        assert transition['state'] == json.loads(run('manifest'))
+        approval = ['--confirm', plan['plan_id']]
+        if transition['startup_review']:
+            startup = transition['startup_review']
+            assert 'project/.git/config' in startup['inspect']
+            run(*args, *approval, refused=True)
+            assert not (base / (target + '.bay')).exists()
+            approval.extend(['--approve-startup', startup['review_id']])
+        run(*args, *approval)
         after = json.loads(run('plan'))
         assert (after['id'], after['barrier'], after['network']) == (ident, target, 'off')
         assert run('exec', 'trial', '--', '/usr/bin/cat', 'marker') == 'latest'
@@ -206,11 +248,14 @@ def exercise(base, runsc):
             if any(state.glob('workspaces/*/control.sock')):
                 run('emergency-stop')
         print(target + ': same identity, private file, PTY and cold stop passed')
+    if pi:
+        exercise_pi()
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--runsc', type=Path, help='include the pinned gVisor runtime')
+    parser.add_argument('--pi', type=Path, help='exercise a standalone Pi 1.9.1 executable')
     parser.add_argument('--bay', type=Path, default=BAY, help='test this built host executable')
     options = parser.parse_args()
     BAY = options.bay.resolve(strict=True)
@@ -218,4 +263,4 @@ if __name__ == '__main__':
         raise SystemExit('use unprivileged Python without -O')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-proof-') as temp:
-        exercise(Path(temp), options.runsc)
+        exercise(Path(temp), options.runsc, options.pi)

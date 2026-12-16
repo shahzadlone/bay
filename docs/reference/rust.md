@@ -124,6 +124,16 @@ bay import --key "$lab/key" --out "$lab/recovered" "$lab/demo.bay"
 
 Import produces inert files, not a running clone or fresh authorization. Review those files before using them. Do not expect credentials or active grants to transfer.
 
+For a stopped UUID Draft with a verified full backup, transfer only the changes to a destination that already has that base. Keep the original base and the same private key. A delta is not a standalone recovery archive.
+
+```sh
+bay export --id demo --key "$lab/key" --base "$lab/demo.bay" --out "$lab/changes.delta"
+bay combine --key "$lab/key" --base "$lab/demo.bay" --delta "$lab/changes.delta" --out "$lab/new.bay"
+bay verify --key "$lab/key" "$lab/new.bay"
+```
+
+`combine` produces a new encrypted archive, not another writer. Never discard the base until the new archive has passed recovery. A migration still requires its own full rollback backup.
+
 To continue work from a workspace backup, choose a fresh name. Preview decrypts into private scratch space beside the registry. Keep enough free space for the restored tree and history.
 
 ```sh
@@ -149,11 +159,32 @@ bay policy grant-model local --url http://127.0.0.1:8080/v1/chat/completions --m
 bay policy list
 ```
 
-Configure the private OMP provider with the sandbox base URL `http://127.0.0.1:48891/local/v1` and model `demo` before opening. The example assumes a trusted compatible host service on port 8080. Your host subscriptions, login databases and home are **not inherited**. `bay entry status` inspects the selection. Bay supplies the session ID or exact resume path; don't add `--continue` to that preset. `bay entry select UUID` chooses existing history; `bay entry reset` forgets the selection, not the transcript. The Pi preset isn't qualified here.
+Configure the private OMP provider with the sandbox base URL `http://127.0.0.1:48891/local/v1` and model `demo` before opening. The example assumes a trusted compatible host service on port 8080. Your host subscriptions, login databases and home are **not inherited**. `bay entry status` inspects the selection. Bay supplies the session ID or exact resume path; don't add `--continue` to that preset. `bay entry select UUID` chooses existing history; `bay entry reset` forgets the selection, not the transcript.
+
+For Process Pi, use `bay enroll assistant --empty --bind . --network off --pi-binary /path/to/pi --entry pi --yes`. Supply a trusted standalone Linux x86-64 executable, not a Node launcher. Bay stages the executable and mounts the Pi session extension read-only. The private Pi home and selection are separate from OMP. The offline terminal drill uses Pi 1.9.1 with synthetic histories; this does not qualify a subscription.
 
 Balanced is a broker, not open Internet. Every process in a run can use that run's routes. Grant Git fetch and push separately; push can affect any ref the upstream accepts. For an authenticated route, `--header Authorization --credential-ref ABS_PATH` references a private operator-owned tmpfs file containing the complete header value. Never put credentials in argv, the project or an export. The approved service must not echo credentials. New grants require a new run. `bay policy revoke local` interrupts outstanding access; it can't undo an operation already sent. Use `--network off` at enrollment for no broker.
 
+## Rebuild a toolchain
+
+`bay recipe --id demo` prints a versioned Linux TOML recipe for the current provider, pinned image and staged OMP/Pi binaries. Save it **outside** the project. The recipe contains no installer, account or executable bytes. On another computer, prepare the same provider and place independently approved standalone binaries in a private directory named by their SHA-256 digests.
+
+```sh
+umask 077
+bay recipe --id demo > "$lab/tools.toml"
+bay recipe --id recovered --install "$lab/tools.toml" --artifacts "$lab/binaries" -n
+bay recipe --id recovered --install "$lab/tools.toml" --artifacts "$lab/binaries" --confirm "$plan_id"
+```
+
+Installation replaces the staged set atomically. It refuses omitted tools, changed pins and provider mismatches. It does not change the selected entry. MicroVM tools come from the image, not injected host binaries. The recipe is not a snapshot of host `/usr`.
+
 ## Change the runtime
+
+`bay manifest --id demo` describes the stopped Draft as `bay.workspace.v1`. It identifies the generation, provider, fixed roots, tree fingerprints, history and profile-set digests. This is a comparison record, **not a backup**. It does not transfer authority. See the [portable workspace contract](../design/portable-workspaces.md).
+
+Use `bay remap --id demo /new/shortcut -n` then repeat with `--confirm PLAN_ID` to change where bare `bay` finds that Draft. This changes neither its data nor its Apply destination. The target directory must already exist. Live originals cannot be rebound this way.
+
+**Inspect `transition.startup_review` in every migration preview.** If non-null, review the indicated files and both private trees. Until approved the entire tree stays behind the old barrier. Known names are hints, not an exhaustive list of executable inputs. Only after trusting that exact state, add `--approve-startup REVIEW_ID` alongside `--confirm PLAN_ID`. If unsure, leave the original in place. Removing a guest kernel or gVisor requires this additional review even when no hints were found.
 
 Process uses host system tools. Container uses a verified private `/usr` with the same host kernel. This is **not** a general Docker image importer. Supply a Linux amd64 OCI layout with one uncompressed regular-file/directory layer under `usr`, including Bash, `true` and their runtime libraries. No whiteouts, device files or links. Use the manifest digest from a trusted source.
 
@@ -308,6 +339,17 @@ bay status vm-demo --json
 ```
 
 Bay writes the source retirement record before the ownership manifest can be recovered. The source disk remains stopped. If publication fails after retirement, reissue only to the **same owner** at a new output path. Never remove the retirement record. Retry an interrupted import with the **exact** archive. The destination keeps the project ID and successor generation, not its old VM name or local binding. Bay rejects the wrong owner, a fork request, reuse of an occupied ID and replay after completion. Do not clone registry owner markers or start retained VMs directly. This coordinates two trusted operators; it is not a distributed lock.
+
+## Run a data-only task
+
+Use the optional [Wasmtime worker](../../tools/bay-wasm/) with a stopped workspace. Install the trusted helper at `$BAY_HOME/helpers/bay-wasm` (directory 0700, executable 0500). Compare the engine and module hashes against independently approved pins before running.
+
+```sh
+printf '%s' 'explicit input' | bay task --id demo task-v1 count.wasm \
+  --module-sha256 "$module_pin" --engine-sha256 "$engine_pin"
+```
+
+`task-v1` returns a signed integer; `transform-v1` returns UTF-8 text. Both use at most 64 KiB of input or output. Only one helper call runs per registry. The request digest covers the workspace, approved revision, operator, operation, pins and input. The result is untrusted JSON data, never an instruction. This operator invocation does not give an agent a controller socket, service grant or workspace mount.
 
 ## Exchange a note
 

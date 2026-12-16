@@ -10,9 +10,12 @@ mod image;
 mod join;
 mod machine;
 mod migration;
+mod portable;
+mod recipe;
 mod runtime;
 mod scope;
 mod store;
+mod task;
 mod terminal;
 mod upgrade;
 mod workspace;
@@ -30,6 +33,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay enroll NAME --from DIR --quiesced [--live | --allow-exchange] [--yes]
   bay enroll NAME --empty --barrier container|gvisor --oci sha256:HEX
   bay enroll NAME --empty [--bind DIR] [--network off|balanced]
+  bay enroll NAME --empty --pi-binary FILE --entry pi [-- pi OPTIONS]
   bay                                    open from a binding or offer creation
   bay -i | --interactive                 browse workspaces and Git observations
   bay list [--json] [--git]              registry only unless Git is requested
@@ -55,8 +59,14 @@ const HELP: &str = "Bay · Rust Linux preview
   bay config explain | refresh           inspect settings or review changes
   bay profile list|diff|publish|resolve|status|refresh
   bay rename NEW_NAME                    keep workspace UUID and history
+  bay remap DIR [-n | --confirm PLAN]    change only the local Draft shortcut
+  bay manifest                           inspect stopped portable Draft
+  bay recipe [--install FILE --artifacts DIR {-n | --confirm PLAN}]
+  bay task task-v1|transform-v1 MODULE --module-sha256 HEX --engine-sha256 HEX < TEXT
   bay observe | catalog query            record or display private observations
   bay keygen FILE | verify --key KEY ARCHIVE
+  bay export --key KEY --base ARCHIVE --out DELTA
+  bay combine --key KEY --base ARCHIVE --delta DELTA --out NEW_ARCHIVE
   bay fork NAME --key KEY ARCHIVE [-n | --confirm PLAN]
   bay ancestry [POINT --out EMPTY_PRIVATE_DIR] --id NAME
   bay export --key KEY --out ARCHIVE | import [--vm] --key KEY --out NEW_DIR ARCHIVE
@@ -121,6 +131,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
             store::owner(&root)?;
             return Ok(bay_msb::backup(&root, &args)?);
         }
+        "combine" => return portable::combine(&store::root()?, &args),
         "keygen" | "import" => return Ok(bay_transfer::run(&store::root()?, &args)?),
         _ => (),
     }
@@ -253,7 +264,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         return machine::handle(root, &ws, &args);
     }
     require!(
-        !vm || !matches!(cmd, "watch" | "terminals" | "attach" | "policy" | "entry"),
+        !vm || !matches!(cmd, "watch" | "terminals" | "attach" | "policy"),
         "microVM Draft supports open, shell, start, exec and stop; no process terminal or network grants"
     );
     match cmd {

@@ -30,6 +30,8 @@ struct Options {
     dry_run: bool,
     #[arg(long, alias = "apply")]
     confirm: Option<String>,
+    #[arg(long, requires = "confirm")]
+    approve_startup: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -97,17 +99,6 @@ fn target(root: &Path, opts: &Options) -> Result<Barrier> {
     }
 }
 
-fn state(ws: &Path) -> Result<String> {
-    let project = bay_history::fingerprint(&ws.join("project"))?;
-    let home = bay_history::fingerprint(&ws.join("home"))?;
-    config::digest(&(
-        project,
-        home,
-        bay_history::list(ws)?,
-        bay_history::receipts(ws)?,
-    ))
-}
-
 pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let opt = Options::try_parse_from(args)?;
     require!(
@@ -163,11 +154,13 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     updated.validate()?;
     let old_lock = store::read(&ws.join("bay.lock"))?;
     let lock = toml::to_string_pretty(&updated)?;
-    let tree = state(ws)?;
+    let tree = crate::portable::manifest(ws, cfg)?;
+    let startup = crate::portable::startup(ws, &cfg.barrier.kind, &updated.barrier.kind, &tree)?;
     let receipt = serde_json::json!({
         "workspace":cfg.id,"generation":updated.generation,"source":cfg.barrier,
         "target":updated.barrier,"network":"off","exchange":false,"mode":"copy",
-        "backup":opt.out,"key_path":opt.key,"state":tree,
+        "backup":opt.out,"key_path":opt.key,"state":tree,"startup_review":startup,
+        "strategy":if updated.barrier.kind=="microvm" {"private-volume-import"} else if cfg.barrier.kind=="microvm" {"verified-cold-volume"} else {"local-remap"},
         "preserved":["/work/repo","/home/dev","history","profiles","binding"],
         "changes":"Process uses host tools. Container and gVisor use a pinned read-only /usr. Leaving gVisor removes its userspace kernel. Only microVM supplies a separate guest kernel: leaving it returns to a shared kernel. Host exchange is revoked; processes and account grants do not cross.",
         "vm":if updated.barrier.kind=="microvm"{Some("Offline shell, 1 CPU, 768 MiB RAM, 2 GiB disk. Only project and private home return on Stop. Requires cold capture space; no automatic terminal transfer.")}else{None}
@@ -177,6 +170,10 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         return actions::output(&serde_json::json!({"plan_id":plan,"transition":receipt}));
     };
     require!(plan == confirm, "migration review expired");
+    require!(
+        opt.approve_startup.as_deref() == startup.as_ref().and_then(|v| v["review_id"].as_str()),
+        "startup files held at source; inspect the private trees and supply --approve-startup REVIEW_ID"
+    );
     if updated.barrier.kind == "microvm" {
         crate::machine::qualify(root, ws, cfg, updated.barrier.image.as_deref().unwrap())?;
     } else {
@@ -189,7 +186,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     let verified = bay_transfer::verify(&opt.key, &opt.out)?;
     require!(
         verified.projects == [cfg.id.to_string()]
-            && tree == state(ws)?
+            && tree == crate::portable::manifest(ws, cfg)?
             && store::read(&ws.join("bay.toml"))? == prior
             && store::read(&ws.join("bay.lock"))? == old_lock,
         "workspace changed during migration backup"
@@ -239,14 +236,34 @@ pub(crate) fn exchange(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         .source
         .as_deref()
         .ok_or_else(|| Error::Refused("no original exchange enrollment".into()))?;
+    let pair = if enable {
+        Some(bay_reconcile::check_pair(ws, host)?)
+    } else {
+        bay_reconcile::ensure_ready(ws)?;
+        None
+    };
+    let receipt = serde_json::json!({"workspace":cfg.id,"generation":cfg.generation+1,"host":host,"exchange":enable,"base_generation":pair,"effect":"Host-side Apply and Absorb require separate review. The sandbox never mounts this folder."});
+    let mut workspace = cfg.workspace.clone();
+    workspace.exchange = enable;
+    change_workspace(ws, cfg, workspace, "exchange", receipt, options)
+}
+
+pub(crate) fn change_workspace(
+    ws: &Path,
+    cfg: &Config,
+    workspace: config::Workspace,
+    verb: &str,
+    receipt: serde_json::Value,
+    options: &[String],
+) -> Result<()> {
     let prior = store::read(&ws.join("bay.toml"))?;
     require!(
         config::digest_source(&prior) == cfg.digest,
-        "review pending edits before changing exchange"
+        "review pending edits before changing workspace settings"
     );
     let mut prefs: toml::Table = toml::from_str(&prior)?;
     let mut updated = cfg.clone();
-    updated.workspace.exchange = enable;
+    updated.workspace = workspace;
     updated.generation += 1;
     prefs.insert(
         "workspace".into(),
@@ -257,21 +274,14 @@ pub(crate) fn exchange(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     updated.validate()?;
     let old = store::read(&ws.join("bay.lock"))?;
     let lock = toml::to_string_pretty(&updated)?;
-    let pair = if enable {
-        Some(bay_reconcile::check_pair(ws, host)?)
-    } else {
-        bay_reconcile::ensure_ready(ws)?;
-        None
-    };
-    let receipt = serde_json::json!({"workspace":cfg.id,"generation":updated.generation,"host":host,"exchange":enable,"base_generation":pair,"effect":"Host-side Apply and Absorb require separate review. The sandbox never mounts this folder."});
-    let plan = actions::review_id(cfg, "exchange", (&receipt, &old, &lock))?;
+    let plan = actions::review_id(cfg, verb, (&receipt, &old, &lock))?;
     match options {
         [] => return actions::output(&serde_json::json!({"plan_id":plan,"transition":receipt})),
         [flag] if flag == "-n" || flag == "--dry-run" => {
             return actions::output(&serde_json::json!({"plan_id":plan,"transition":receipt}));
         }
         [flag, value] if flag == "--confirm" && value == &plan => (),
-        _ => return Err(Error::Refused("invalid or stale exchange review".into())),
+        _ => return Err(Error::Refused(format!("invalid or stale {verb} review"))),
     }
     let intent = Intent {
         before: config::digest_source(&old),

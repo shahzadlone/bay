@@ -67,6 +67,117 @@ impl Fixture {
 }
 
 #[test]
+fn remapping_a_draft_never_redirects_exchange_or_replays_a_review() {
+    let f = Fixture::new();
+    f.enroll();
+    let target = f.src.join("shortcut");
+    fs::create_dir(&target).unwrap();
+    let before = f.json(&["manifest"]);
+    let plan = f.json(&["remap", "shortcut", "-n"]);
+    let approve = [
+        "remap",
+        "shortcut",
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ];
+    fs::rename(&target, f.src.join("old")).unwrap();
+    fs::create_dir(&target).unwrap();
+    f.bad(&approve);
+    let plan = f.json(&["remap", "shortcut", "-n"]);
+    let changed = f.json(&[
+        "remap",
+        "shortcut",
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(changed["source"], f.src.to_str().unwrap());
+    assert_eq!(changed["binding"], target.to_str().unwrap());
+    f.bad(&["manifest"]);
+    let after = f.json(&["manifest", "--id", "demo"]);
+    assert_eq!(before["roots"], after["roots"]);
+    assert_eq!(before["history"], after["history"]);
+    assert_eq!(before["id"], after["id"]);
+    assert_eq!(after["generation"], 2);
+}
+
+#[test]
+fn combined_draft_recovers_deletions_and_new_private_files() {
+    let f = Fixture::new();
+    fs::set_permissions(f._dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let ws = f.enroll();
+    f.ok(&["keygen", "../key"]);
+    f.ok(&["export", "--key", "../key", "--out", "../base"]);
+    fs::remove_file(ws.join("project/hello")).unwrap();
+    fs::write(ws.join("home/work"), "retained").unwrap();
+    f.ok(&[
+        "export", "--key", "../key", "--base", "../base", "--out", "../delta",
+    ]);
+    f.ok(&[
+        "combine",
+        "--key",
+        "../key",
+        "--base",
+        "../base",
+        "--delta",
+        "../delta",
+        "--out",
+        "../combined",
+    ]);
+    f.ok(&[
+        "import",
+        "--key",
+        "../key",
+        "--out",
+        "../recovered",
+        "../combined",
+    ]);
+    let result = f._dir.path().join("recovered");
+    assert!(!result.join("project/hello").exists());
+    assert_eq!(
+        fs::read_to_string(result.join("home/work")).unwrap(),
+        "retained"
+    );
+}
+
+#[test]
+fn tool_rebuild_refuses_changed_artifacts_without_replacing_installed_tools() {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let bytes = fs::read("/usr/bin/true").unwrap();
+    let pin = format!("{:x}", Sha256::digest(&bytes));
+    let path = f._dir.path().join(&pin);
+    fs::set_permissions(f._dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    let recipe = f._dir.path().join("tools.toml");
+    let mut spec: toml::Table = toml::from_str(&f.ok(&["recipe"])).unwrap();
+    spec["tools"]
+        .as_table_mut()
+        .unwrap()
+        .insert("pi".into(), pin.into());
+    fs::write(&recipe, toml::to_string(&spec).unwrap()).unwrap();
+    fs::set_permissions(&recipe, fs::Permissions::from_mode(0o600)).unwrap();
+    let mut args = vec![
+        "recipe",
+        "--install",
+        "../tools.toml",
+        "--artifacts",
+        f._dir.path().to_str().unwrap(),
+        "-n",
+    ];
+    let plan = f.json(&args);
+    args.pop();
+    args.extend(["--confirm", plan["plan_id"].as_str().unwrap()]);
+    fs::write(&path, "wrong").unwrap();
+    f.bad(&args);
+    assert!(!ws.join("tools/pi").exists());
+    fs::write(&path, &bytes).unwrap();
+    f.ok(&args);
+    assert_eq!(fs::read(ws.join("tools/pi")).unwrap(), bytes);
+    f.bad(&args);
+}
+
+#[test]
 fn live_and_draft_cannot_claim_overlapping_host_sources() {
     for first_live in [true, false] {
         let f = Fixture::new();

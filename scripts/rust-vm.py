@@ -185,7 +185,12 @@ def migration(lab, key, image):
         if barrier == 'microvm':
             switch.extend(['--image', image])
         review = json.loads(lab.bay(*switch, '-n').stdout)
-        lab.bay(*switch, '--confirm', review['plan_id'])
+        startup = review['transition']['startup_review']
+        extra = ['--approve-startup', startup['review_id']] if startup else []
+        if barrier == 'process':
+            require(startup and lab.bay(*switch, '--confirm', review['plan_id'], expect=False).returncode,
+                    'private-kernel downgrade bypassed startup review')
+        lab.bay(*switch, '--confirm', review['plan_id'], *extra)
         plan = json.loads(lab.bay('plan', ident).stdout)
         require(plan['id'] == ident and plan['barrier'] == barrier and plan['network'] == 'off',
                 'wrong provider after reviewed migration')

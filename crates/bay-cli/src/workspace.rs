@@ -49,6 +49,8 @@ struct Enroll {
     #[arg(long)]
     omp_binary: Option<PathBuf>,
     #[arg(long)]
+    pi_binary: Option<PathBuf>,
+    #[arg(long)]
     yes: bool,
     #[arg(short = 'n', long)]
     dry_run: bool,
@@ -56,7 +58,7 @@ struct Enroll {
     argv: Vec<String>,
 }
 
-fn path(root: &Path, p: &Path) -> Result<PathBuf> {
+pub(crate) fn path(root: &Path, p: &Path) -> Result<PathBuf> {
     let abs = p.canonicalize()?;
     require!(
         abs.is_dir() && !abs.starts_with(root) && !root.starts_with(&abs) && abs.parent().is_some(),
@@ -254,8 +256,11 @@ pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
             "{count} files/links · {bytes} logical bytes · includes ignored files and Git metadata"
         );
     }
-    if let Some(p) = &opt.omp_binary {
-        eprintln!("Stage executable: {p:?}");
+    let binaries = [("omp", opt.omp_binary), ("pi", opt.pi_binary)];
+    for (name, binary) in &binaries {
+        if let Some(path) = binary {
+            eprintln!("Stage executable {name}: {path:?}");
+        }
     }
     if opt.dry_run || (!opt.yes && prompt("Type create to approve: ")? != "create") {
         return Ok(None);
@@ -304,17 +309,19 @@ pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
     } else {
         bay_history::save(&ws, "origin", None, locked.checkpoints.limit())?;
     }
-    if let Some(omp) = opt.omp_binary {
+    for (name, binary) in binaries {
+        let Some(path) = binary else { continue };
         let tools = ws.join("tools");
         store::dir(&tools)?;
-        let to = tools.join("omp");
+        let to = tools.join(name);
         require!(
-            omp.symlink_metadata()?.is_file(),
+            path.symlink_metadata()?.is_file(),
             "select a regular standalone binary"
         );
-        fs::copy(omp, &to)?;
+        fs::copy(path, &to)?;
         fs::set_permissions(&to, fs::Permissions::from_mode(0o500))?;
         File::open(to)?.sync_all()?;
+        File::open(tools)?.sync_all()?;
     }
     if !locked.pins.is_empty() {
         bay_profiles::install(root, &ws, &locked.pins, false)?;

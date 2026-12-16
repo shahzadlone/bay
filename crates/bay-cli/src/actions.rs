@@ -160,6 +160,10 @@ pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         "ancestry" => return crate::fork::ancestry(ws, rest),
         "restore" => return restore(ws, &cfg, rest),
         "migrate" => return crate::migration::run(root, ws, &cfg, args),
+        "manifest" if rest.is_empty() => return output(&crate::portable::manifest(ws, &cfg)?),
+        "task" => return crate::task::run(root, &cfg, args),
+        "recipe" => return crate::recipe::run(ws, &cfg, args),
+        "remap" => return crate::portable::remap(root, ws, &cfg, rest),
         "exchange" => return crate::migration::exchange(ws, &cfg, rest),
         "entry" if cfg.barrier.kind == "microvm" => {
             require!(
@@ -171,7 +175,7 @@ pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         "entry" => match rest {
             [op] if op == "status" => {
                 return output(
-                    &serde_json::json!({"entry":cfg.entry,"omp":bay_entry::selected(ws)?}),
+                    &serde_json::json!({"entry":cfg.entry,"omp":bay_entry::selected(ws, "omp")?,"pi":bay_entry::selected(ws, "pi")?}),
                 );
             }
             [op] if op == "reset" => bay_entry::reset(
@@ -180,12 +184,12 @@ pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
                 &cfg.entry.command()?,
                 &cfg.entry.path()?,
             )?,
-            [op, id] if op == "select" && cfg.entry.kind == "omp" => {
-                bay_entry::select(ws, id, &cfg.entry.path()?)?
+            [op, id] if op == "select" && matches!(cfg.entry.kind.as_str(), "omp" | "pi") => {
+                bay_entry::select(ws, &cfg.entry.kind, id, &cfg.entry.path()?)?
             }
             _ => {
                 return Err(Error::Refused(
-                    "entry status | reset | select UUID (OMP only)".into(),
+                    "entry status | reset | select UUID (OMP or Pi)".into(),
                 ));
             }
         },
@@ -255,13 +259,21 @@ pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
             }
         }
         "export" => {
-            let [key, path, out, dest] = rest else {
-                return Err(Error::Refused("export --key FILE --out ARCHIVE".into()));
-            };
-            require!(
-                key == "--key" && out == "--out",
-                "export --key FILE --out ARCHIVE"
-            );
+            #[derive(clap::Parser)]
+            #[command(name = "bay export")]
+            struct Export {
+                #[arg(long)]
+                key: std::path::PathBuf,
+                #[arg(long)]
+                out: std::path::PathBuf,
+                #[arg(long)]
+                base: Option<std::path::PathBuf>,
+            }
+            let Export {
+                key: path,
+                out: dest,
+                base,
+            } = <Export as clap::Parser>::try_parse_from(args)?;
             require!(
                 !ws.join("updating").try_exists()?,
                 "configuration update incomplete"
@@ -269,15 +281,21 @@ pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
             bay_history::verify_protected(ws)?;
             bay_profiles::verify_pins(ws, &cfg.pins)?;
             if let Some(original) = cfg.workspace.original() {
+                require!(
+                    base.is_none(),
+                    "incremental export requires a stopped Draft"
+                );
                 bay_transfer::export_original(
                     ws,
-                    Path::new(path),
-                    Path::new(dest),
+                    &path,
+                    &dest,
                     original,
                     bay_history::original_directory(ws, original)?,
                 )?;
+            } else if let Some(base) = base {
+                bay_transfer::export_incremental(ws, &path, &base, &dest)?;
             } else {
-                bay_transfer::export(ws, Path::new(path), Path::new(dest))?;
+                bay_transfer::export(ws, &path, &dest)?;
             }
         }
         "observe" if rest.is_empty() => {
