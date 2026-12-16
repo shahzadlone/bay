@@ -7,7 +7,7 @@ use std::process;
 
 // Network tests must go through the same namespace boundary as the real CLI,
 // even when run directly with cargo test or nextest.
-fn isolated(test: impl Future<Output = Result<()>>) -> Result<()> {
+pub(super) fn isolated(test: impl Future<Output = Result<()>>) -> Result<()> {
     if process::id() != 1 {
         let (mut cmd, _exe) = crate::sandbox()?;
         let thread = std::thread::current();
@@ -38,6 +38,7 @@ fn refuses_wrong_peer_reverse_dial_and_revocation() -> Result<()> {
             Pin {
                 peer: sender.id(),
                 direction: Direction::Inbound,
+                alpn: ALPN,
             },
         )?;
         let item = Body::from(vec![0xff; 17]);

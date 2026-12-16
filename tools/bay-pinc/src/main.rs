@@ -1,5 +1,5 @@
-//! One local, synthetic PINC exchange. The host owns review, peer policy, AEAD,
-//! expiry, retries and staging. Neither this checksum nor a session is a grant.
+//! One PINC exchange. The host owns peer policy, review and acceptance.
+//! `status-v1` uses a separate direct session and a pipe-only identity seed.
 //! `bay-pinc reviewed-note-v1`: stdin = raw SHA-256 || ciphertext with 16-byte
 //! tag, to EOF. Success writes only the received ciphertext to stdout.
 
@@ -11,7 +11,7 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::process::{self, Command, ExitCode};
 
-use rustix::process::{Resource, Rlimit, setrlimit};
+use rustix::process::{DumpableBehavior, Resource, Rlimit, set_dumpable_behavior, setrlimit};
 use sha2::{Digest, Sha256};
 
 mod transport;
@@ -21,8 +21,14 @@ type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
-    #[error("usage: bay-pinc reviewed-note-v1")]
+    #[error(
+        "usage: bay-pinc reviewed-note-v1 | status-v1 poll|serve-status LOCAL_IPv4:PORT REMOTE_IPv4:PORT PEER_NODE_HEX"
+    )]
     Usage,
+    #[error("invalid status frame")]
+    InvalidFrame,
+    #[error("invalid status delivery acknowledgement")]
+    InvalidAck,
     #[error("private loopback required")]
     Isolation,
     #[error("invalid sealed ciphertext")]
@@ -89,17 +95,11 @@ fn read_note(mut input: impl Read) -> Result<pinc::Body> {
 fn run() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let mode = args.next().ok_or(Error::Usage)?;
-    if args.next().is_some() {
-        return Err(Error::Usage);
-    }
-    if mode == "reviewed-note-v1" {
+    if mode == "reviewed-note-v1" && args.len() == 0 {
         let (mut cmd, _exe) = sandbox()?;
         return Err(cmd.arg("--isolated").exec().into());
     }
-    if mode != "--isolated" {
-        return Err(Error::Usage);
-    }
-    require_private_loopback()?;
+    set_dumpable_behavior(DumpableBehavior::NotDumpable).map_err(io::Error::from)?;
     setrlimit(
         Resource::Core,
         Rlimit {
@@ -108,11 +108,18 @@ fn run() -> Result<()> {
         },
     )
     .map_err(io::Error::from)?;
-    let note = read_note(io::stdin().lock())?;
-    let received = tokio::runtime::Builder::new_current_thread()
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
-        .build()?
-        .block_on(transport::deliver(&note))?;
+        .build()?;
+    if mode == "status-v1" {
+        return runtime.block_on(transport::status::run(args));
+    }
+    if mode != "--isolated" || args.len() != 0 {
+        return Err(Error::Usage);
+    }
+    require_private_loopback()?;
+    let note = read_note(io::stdin().lock())?;
+    let received = runtime.block_on(transport::deliver(&note))?;
     let mut output = io::stdout().lock();
     output.write_all(&received)?;
     output.flush()?;

@@ -136,7 +136,12 @@ async fn transfer(db: &Local, sender: bool, owner: &str) -> Result<()> {
     } else {
         Direction::Inbound
     };
-    let ep = endpoint(&socket, identity, Pin { peer, direction })?;
+    let pin = Pin {
+        peer,
+        direction,
+        alpn: ALPN,
+    };
+    let ep = endpoint(&socket, identity, pin)?;
     assert!(!ep.admit(&Identity::generate()?.node_id(), ALPN, direction));
     if sender {
         assert_eq!(fields[1], digest);

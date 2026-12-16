@@ -1,7 +1,6 @@
 //! DefraDB.rs 9c9d52ae wires record discovery and peer exchange into its
-//! endpoint. A single Bay ciphertext needs neither that nor database sync.
-//! One fresh direct pair, one ALPN, one unidirectional stream, no background
-//! workers or durable retry. The caller retains the reviewed item on failure.
+//! endpoint. Bay uses one direct session and one pinned protocol per exchange.
+//! Reviewed notes use an ephemeral loopback pair; status has its own ALPN.
 
 use std::io;
 use std::net::Ipv4Addr;
@@ -13,6 +12,7 @@ use tokio::time::{sleep_until, timeout};
 
 use super::{Error, MAX, Result};
 
+pub(super) mod status;
 #[cfg(test)]
 mod tests;
 
@@ -21,11 +21,12 @@ const ALPN: &[u8] = b"bay/reviewed-note/1";
 struct Pin {
     peer: NodeId,
     direction: Direction,
+    alpn: &'static [u8],
 }
 
 impl Admission for Pin {
     fn admit(&self, peer: &NodeId, alpn: &[u8], direction: Direction) -> bool {
-        *peer == self.peer && direction == self.direction && alpn == ALPN
+        *peer == self.peer && direction == self.direction && alpn == self.alpn
     }
 }
 
@@ -45,8 +46,8 @@ fn endpoint(socket: &UdpSocket, identity: Identity, pin: Pin) -> Result<Endpoint
     // even an authenticated peer's request to change the destination.
     let endpoint = Pinc::builder()
         .identity(identity)
+        .alpn(pin.alpn)
         .acp(pin)
-        .alpn(ALPN)
         .local_addr(socket.local_addr()?)
         .limits(limits)
         .build(
@@ -112,10 +113,12 @@ fn pair(a: &UdpSocket, b: &UdpSocket) -> Result<(Endpoint<impl Hosted>, Endpoint
     let out = Pin {
         peer: target.node_id(),
         direction: Direction::Outbound,
+        alpn: ALPN,
     };
     let incoming = Pin {
         peer: source.node_id(),
         direction: Direction::Inbound,
+        alpn: ALPN,
     };
     Ok((endpoint(a, source, out)?, endpoint(b, target, incoming)?))
 }
