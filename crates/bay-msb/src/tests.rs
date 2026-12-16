@@ -54,7 +54,7 @@ fn fixture(p: &Project) -> Result<TempDir> {
 }
 
 fn lock(temp: &TempDir) -> Result<Locked<'_>> {
-    Locked::acquire(temp.path(), Some("sample"))
+    Locked::acquire(temp.path(), Some("sample"), false)
 }
 
 #[test]
@@ -137,6 +137,42 @@ fn missing_registration_and_invalid_argv_never_initialize() -> Result<()> {
         assert!(run(&missing, &args).is_err());
     }
     assert!(!missing.exists());
+    Ok(())
+}
+
+#[test]
+fn enrollment_cannot_reuse_a_draft_name_binding_or_vm() -> Result<()> {
+    let mut p = project();
+    let tmp = fixture(&p)?;
+    let root = tmp.path();
+    let dir = root.join("workspaces").join(UUID);
+    fs::create_dir_all(&dir)?;
+    for path in [&dir, &root.join("workspaces"), &root.join("runtime")] {
+        fs::create_dir_all(path)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    }
+    let draft = format!(
+        "schema = 1\nowner = '{}'\nid = '{UUID}'\nname = 'draft'\n[workspace]\nbinding = '/shortcut'\n",
+        p.owner
+    );
+    put(&dir.join("bay.lock"), draft.as_bytes())?;
+    p.id = "new".into();
+    assert!(Locked::reserve(root, p.clone()).is_err());
+    p.vm = "bay-other".into();
+    p.id = "draft".into();
+    assert!(Locked::reserve(root, p.clone()).is_err());
+    p.id = "new".into();
+    p.binding = "/shortcut".into();
+    assert!(Locked::reserve(root, p.clone()).is_err());
+    p.binding.clear();
+    p.phase = "creating".into();
+    let db = Locked::reserve(root, p)?;
+    db.publish(true)?;
+    drop(db);
+    assert!(Locked::acquire(root, Some("new"), false).is_err());
+    let interrupted = Locked::acquire(root, Some("new"), true)?;
+    assert_eq!(interrupted.project.phase, "creating");
+    assert_eq!(interrupted.project.vm, "bay-other");
     Ok(())
 }
 

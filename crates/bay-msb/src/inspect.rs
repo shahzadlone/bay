@@ -45,7 +45,7 @@ pub(super) fn census(bytes: &[u8], project: &Project) -> Result<State> {
     found.ok_or(Error::MissingVm)
 }
 
-fn image_name(project: &Project) -> String {
+pub(super) fn image_name(project: &Project) -> String {
     format!("bay.invalid/local:sha256-{}", project.image)
 }
 
@@ -56,6 +56,24 @@ struct Inspection {
     config: Value,
     active_config: Option<Value>,
     pending_changes: Vec<Value>,
+}
+
+// A failed launch may not have a usable disk yet. For shutdown, require
+// the fresh VM identity and ownership label, not a successfully booted disk.
+pub(super) fn owned_launch(bytes: &[u8], p: &Project, state: State) -> Result<()> {
+    let reply: Inspection = serde_json::from_slice(bytes)?;
+    let owned = |cfg: &Value| {
+        cfg["name"] == p.vm
+            && cfg["labels"]["bay.owner"] == p.owner
+            && cfg["image"]["Oci"]["reference"] == image_name(p)
+    };
+    require(
+        reply.name == p.vm
+            && reply.status == state
+            && owned(&reply.config)
+            && (state == State::Stopped || reply.active_config.as_ref().is_some_and(owned)),
+        "unconfirmed enrollment ownership; refusing to stop VM",
+    )
 }
 
 pub(super) fn verify(bytes: &[u8], project: &Project, state: State, digest: &str) -> Result<()> {
@@ -87,6 +105,12 @@ fn verify_config(config: &Value, p: &Project, digest: &str) -> Result<()> {
             && config["image_cache_dir"].is_null(),
         "unverified VM name, offline image or native manifest",
     )?;
+    if p.phase == "creating" {
+        require(
+            config["labels"]["bay.owner"] == p.owner,
+            "unexpected enrollment owner",
+        )?;
+    }
     let resources = &config["resources"];
     require(
         resources["cpus"] == p.cpus && resources["memory_mib"] == p.memory_mib,
@@ -105,11 +129,25 @@ fn verify_config(config: &Value, p: &Project, digest: &str) -> Result<()> {
         "native root disk differs from enrolled managed capacity",
     )?;
     let network = &config["network"];
+    // v0.8.4 spells --no-net as a strict firewall with deny defaults in
+    // both directions, not necessarily a disabled virtual adapter.
+    let empty = |value: &Value| value.as_array().is_some_and(Vec::is_empty);
+    let policy = &network["policy"];
+    let deny_all = network["enabled"] == true
+        && network["strict"] == true
+        && policy["default_ingress"] == "deny"
+        && policy["default_egress"] == "deny"
+        && empty(&policy["rules"])
+        && empty(&network["dns"]["nameservers"])
+        && empty(&network["secrets"]["secrets"])
+        && network["tls"]["enabled"] == false
+        && network["trust_host_cas"] == false;
+    let disabled = network["enabled"] == false && network["secrets"].is_null();
     require(
         p.network == "off"
-            && network["enabled"] == false
-            && network["ports"].as_array().is_some_and(Vec::is_empty)
-            && network["secrets"].is_null()
+            && (disabled || deny_all)
+            && empty(&network["ports"])
+            && network["outbound_proxy"].is_null()
             && config["vsock"].is_null(),
         "network-off project has unverified network or vsock resources",
     )?;
@@ -138,6 +176,39 @@ mod tests {
             census(&serde_json::to_vec(&[&row, &row])?, &p),
             Err(Error::Refused(_))
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn strict_native_no_net_denies_both_directions_without_exceptions() -> Result<()> {
+        let p = crate::tests::project();
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let mut config = json!({
+            "name":p.vm,"manifest_digest":digest,"pull_policy":"Never",
+            "image":{"Oci":{"reference":image_name(&p),"root_disk":{"kind":"managed","size_mib":2048}}},
+            "resources":{"cpus":p.cpus,"memory_mib":p.memory_mib},
+            "mounts":[],"patches":[],
+            "network":{
+                "enabled":true, "strict":true, "ports":[], "dns":{"nameservers":[]},
+                "policy":{"default_ingress":"deny","default_egress":"deny","rules":[]},
+                "secrets":{"secrets":[]}, "tls":{"enabled":false}, "trust_host_cas":false
+            }
+        });
+        verify_config(&config, &p, &digest)?;
+        for (path, replacement) in [
+            ("/policy/default_egress", json!("allow")),
+            ("/policy/default_ingress", json!("allow")),
+            ("/policy/rules", json!([{"action":"allow"}])),
+            ("/ports", json!([443])),
+            ("/dns/nameservers", json!(["127.0.0.1"])),
+            ("/secrets/secrets", json!([{}])),
+            ("/strict", json!(false)),
+        ] {
+            let previous = config["network"].pointer_mut(path).unwrap();
+            let old = std::mem::replace(previous, replacement);
+            assert!(verify_config(&config, &p, &digest).is_err(), "{path}");
+            *config["network"].pointer_mut(path).unwrap() = old;
+        }
         Ok(())
     }
 

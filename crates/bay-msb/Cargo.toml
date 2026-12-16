@@ -8,11 +8,14 @@ publish.workspace = true
 [dependencies]
 bay-core = { path = "../bay-core" }
 bay-profiles = { path = "../bay-profiles" }
+clap.workspace = true
 libc.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tar = { version = "0.4.46", default-features = false }
 tempfile.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 uuid.workspace = true

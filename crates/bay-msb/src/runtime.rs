@@ -1,3 +1,5 @@
+mod provision;
+
 use crate::{
     Result, admission, disk,
     inspect::{self, State},
@@ -11,7 +13,8 @@ use std::{
     io::{self, IsTerminal, Read},
     os::unix::{
         ffi::OsStrExt,
-        fs::{DirBuilderExt, MetadataExt, symlink},
+        fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink},
+        process::CommandExt,
     },
     path::{Path, PathBuf},
     process::{Child, Command},
@@ -83,7 +86,7 @@ fn check_database(base: &Path) -> Result<()> {
 }
 
 impl<'a> Native<'a> {
-    pub(super) fn open(root: &'a Path) -> Result<Self> {
+    pub(super) fn setup(root: &'a Path, initialize: bool) -> Result<Self> {
         require(
             !rustix::process::geteuid().is_root()
                 && rustix::process::getuid() == rustix::process::geteuid(),
@@ -91,6 +94,9 @@ impl<'a> Native<'a> {
         )?;
         let msb = Msb::open()?;
         let base = root.join("runtime");
+        if initialize && absent(&base)? {
+            Self::bootstrap(root, &base, &msb)?;
+        }
         let home = base.join("home");
         let tmp = base.join("tmp");
         let lib = base.join("lib");
@@ -118,9 +124,56 @@ impl<'a> Native<'a> {
         })
     }
 
+    // Do not expose a half-created database as an existing VM registry when
+    // the native storage checks (for example unsafe parent paths) fail.
+    fn bootstrap(root: &Path, base: &Path, msb: &Msb) -> Result<()> {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        let stage = tempfile::Builder::new()
+            .prefix(".runtime-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(root)?;
+        let path = stage.path();
+        for dir in ["lib", "home", "tmp", "images", "db"] {
+            fs::DirBuilder::new().mode(0o700).create(path.join(dir))?;
+        }
+        symlink(msb.firmware(), path.join("lib/libkrunfw.so.5"))?;
+        symlink("libkrunfw.so.5", path.join("lib/libkrunfw.so"))?;
+        let mut cmd = Self::command(msb, &path.join("home"), path, &path.join("tmp"));
+        cmd.args(["--local", "list", "--format", "json"]);
+        msb_control(
+            cmd,
+            "initialize local registry (requires protected ancestors)",
+            &[],
+            ADMIN_LIMIT,
+        )?;
+        check_database(path)?;
+        renameat_with(CWD, path, CWD, base, RenameFlags::NOREPLACE)?;
+        File::open(root)?.sync_all()?;
+        Ok(())
+    }
+
     fn local(&self) -> Command {
-        let mut cmd = self.msb.command(&self.home, &self.short, &self.tmp);
+        let mut cmd = self.image_command();
         cmd.arg("--local");
+        cmd
+    }
+
+    // v0.8.4 load and image inspect address the local image store directly
+    // and reject the sandbox-only --local switch.
+    fn image_command(&self) -> Command {
+        Self::command(&self.msb, &self.home, &self.short, &self.tmp)
+    }
+
+    fn command(msb: &Msb, home: &Path, base: &Path, tmp: &Path) -> Command {
+        let mut cmd = msb.command(home, base, tmp);
+        // SAFETY: the child only calls async-signal-safe umask before exec.
+        // Keep newly created database, sidecars and disk files operator-only.
+        unsafe {
+            cmd.pre_exec(|| {
+                rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
+                Ok(())
+            });
+        }
         cmd
     }
 
@@ -128,6 +181,16 @@ impl<'a> Native<'a> {
         let mut cmd = self.local();
         cmd.arg(operation).args(args);
         Ok(msb_control(cmd, operation, &[], ADMIN_LIMIT)?)
+    }
+
+    fn shutdown(&self, project: &Project) -> Result<()> {
+        self.admin("stop", &["--quiet", "--timeout", "30", &project.vm])?;
+        Ok(())
+    }
+
+    fn census(&self, project: &Project) -> Result<State> {
+        let bytes = self.admin("list", &["--format", "json"])?;
+        inspect::census(&bytes, project)
     }
 
     fn exec(&self, project: &Project, tty: bool) -> Command {
@@ -157,8 +220,7 @@ impl<'a> Native<'a> {
 
 impl Machine for Native<'_> {
     fn state(&self, project: &Project) -> Result<State> {
-        let bytes = self.admin("list", &["--format", "json"])?;
-        let state = inspect::census(&bytes, project)?;
+        let state = self.census(project)?;
         let receipt = self.base.join("images").join(&project.image);
         require(
             disk::regular(&receipt)?.len() == 71,
@@ -184,7 +246,7 @@ impl Machine for Native<'_> {
     }
 
     fn stop(&self, project: &Project) -> Result<()> {
-        self.admin("stop", &["--quiet", "--timeout", "30", &project.vm])?;
+        self.shutdown(project)?;
         require(
             self.state(project)? == State::Stopped,
             "runtime did not confirm shutdown",

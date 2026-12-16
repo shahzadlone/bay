@@ -57,21 +57,41 @@ fn collect(child: &mut Child, limit: usize, operation: &'static str) -> Result<V
 /// Only user-facing exec and attach inherit a terminal. Never let a guest
 /// diagnostic or a partial control response reach the operator as success.
 pub fn msb_control(
-    mut command: Command,
+    command: Command,
     operation: &'static str,
     input: &[u8],
     limit: usize,
 ) -> Result<Vec<u8>> {
     if input.is_empty() {
-        command.stdin(Stdio::null());
+        control(command, operation, Stdio::null(), limit)
     } else {
         // A bounded, anonymous input avoids bidirectional pipe deadlocks.
         let mut data = File::from(memfd_create(c"bay-guest", MemfdFlags::CLOEXEC)?);
         data.write_all(input)?;
         data.rewind()?;
-        command.stdin(data);
+        msb_control_file(command, operation, data, limit)
     }
+}
+
+/// Stream from an already verified descriptor at its current offset without
+/// duplicating an entire image or Git bundle in memory.
+pub fn msb_control_file(
+    command: Command,
+    operation: &'static str,
+    input: File,
+    limit: usize,
+) -> Result<Vec<u8>> {
+    control(command, operation, input.into(), limit)
+}
+
+fn control(
+    mut command: Command,
+    operation: &'static str,
+    input: Stdio,
+    limit: usize,
+) -> Result<Vec<u8>> {
     let mut child = command
+        .stdin(input)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;

@@ -52,6 +52,52 @@ pub(super) fn exclusive(path: &Path) -> Result<File> {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct Draft {
+    schema: u32,
+    owner: String,
+    id: uuid::Uuid,
+    name: String,
+    workspace: Binding,
+}
+
+#[derive(serde::Deserialize)]
+struct Binding {
+    binding: Option<String>,
+}
+
+fn check_drafts(root: &Path, p: &Project) -> Result<()> {
+    let dir = root.join("workspaces");
+    if absent(&dir)? {
+        return Ok(());
+    }
+    private(&dir)?;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        private(&entry.path())?;
+        let path = entry.path().join("bay.lock");
+        let meta = crate::disk::regular(&path)?;
+        require(
+            meta.nlink() == 1 && meta.mode() & 0o077 == 0 && meta.len() <= 1 << 20,
+            "unsafe Draft lock",
+        )?;
+        let draft: Draft = toml::from_str(&fs::read_to_string(path)?)
+            .map_err(|_| Error::Refused("invalid Draft lock"))?;
+        require(
+            draft.schema == 1
+                && draft.owner == p.owner
+                && entry.file_name() == draft.id.to_string().as_str(),
+            "unsupported or foreign Draft lock",
+        )?;
+        require(
+            draft.name != p.id
+                && (p.binding.is_empty() || draft.workspace.binding.as_deref() != Some(&p.binding)),
+            "ID or binding already in use by a Draft",
+        )?;
+    }
+    Ok(())
+}
+
 pub(super) struct Locked<'a> {
     pub root: &'a Path,
     pub project: Project,
@@ -59,7 +105,7 @@ pub(super) struct Locked<'a> {
 }
 
 impl<'a> Locked<'a> {
-    pub(super) fn acquire(root: &'a Path, id: Option<&str>) -> Result<Self> {
+    pub(super) fn acquire(root: &'a Path, id: Option<&str>, stopping: bool) -> Result<Self> {
         // Follow Go's catalog -> project lock ordering. An absent project never
         // initializes a registry, creates an owner or acquires a new VM name.
         let before = bay_core::resolve(root, id)?;
@@ -86,10 +132,10 @@ impl<'a> Locked<'a> {
         )?;
         require(
             project.destination.is_empty()
-                && matches!(
+                && (matches!(
                     project.phase.as_str(),
                     "stopped" | "starting" | "running" | "maintenance" | "stopping"
-                ),
+                ) || stopping && matches!(project.phase.as_str(), "creating" | "failed")),
             "fenced or incomplete registration; refusing lifecycle operation",
         )?;
         require(
@@ -100,6 +146,41 @@ impl<'a> Locked<'a> {
             project.network == "off",
             "only network-off microVMs supported; refusing to bypass the registered policy",
         )?;
+        Ok(Self {
+            root,
+            project,
+            _lock: lock,
+        })
+    }
+
+    // The caller holds the shared registry and exclusive catalog locks through
+    // publication. A Draft rename/enroll takes the exclusive registry lock.
+    pub(super) fn reserve(root: &'a Path, project: Project) -> Result<Self> {
+        project.validate()?;
+        private(&root.join("locks"))?;
+        let lock = exclusive(&root.join("locks").join(format!("{}.lock", project.id)))?;
+        let rows = bay_core::list(root)?;
+        require(
+            rows.is_empty() || !absent(&root.join("runtime"))?,
+            "registered VMs without a runtime; restore the registry first",
+        )?;
+        for existing in rows {
+            require(
+                existing.id != project.id && existing.vm != project.vm,
+                "project or VM already registered",
+            )?;
+            require(
+                project.binding.is_empty()
+                    || existing.phase == "retired"
+                    || existing.binding != project.binding,
+                "folder already bound to a VM",
+            )?;
+        }
+        require(
+            absent(&root.join("projects").join(format!("{}.swap", project.id)))?,
+            "interrupted network replacement; reconcile before enrollment",
+        )?;
+        check_drafts(root, &project)?;
         Ok(Self {
             root,
             project,
@@ -120,6 +201,11 @@ impl<'a> Locked<'a> {
             "project ownership or lifecycle changed under lock",
         )?;
         p.phase = phase.to_owned();
+        self.publish(false)
+    }
+
+    pub(super) fn publish(&self, new: bool) -> Result<()> {
+        let p = &self.project;
         p.validate()?;
         let dir = self.root.join("projects");
         let mut pending = tempfile::Builder::new()
@@ -133,9 +219,13 @@ impl<'a> Locked<'a> {
         )?;
         pending.write_all(&bytes)?;
         pending.as_file().sync_all()?;
-        pending
-            .persist(dir.join(format!("{}.json", p.id)))
-            .map_err(|e| e.error)?;
+        let target = dir.join(format!("{}.json", p.id));
+        if new {
+            pending.persist_noclobber(target)
+        } else {
+            pending.persist(target)
+        }
+        .map_err(|e| e.error)?;
         File::open(dir)?.sync_all()?;
         Ok(())
     }

@@ -8,6 +8,8 @@ const VERSION: &[u8] = concat!("bay-guest ", env!("CARGO_PKG_VERSION"), " protoc
 #[derive(Deserialize)]
 struct Status {
     initialized: bool,
+    #[serde(default)]
+    head: String,
     live: bool,
     mode: String,
     cwd: String,
@@ -57,6 +59,20 @@ fn pair(machine: &dyn Machine, p: &Project) -> Result<()> {
     require(
         machine.guest(p, &["version"], &[])? == VERSION,
         "incompatible guest: require the paired bay-guest protocol 1 release",
+    )
+}
+
+pub(super) fn initialize(
+    native: &crate::runtime::Native<'_>,
+    p: &Project,
+    seed: std::fs::File,
+) -> Result<()> {
+    pair(native, p)?;
+    native.seed(p, seed)?;
+    let status = inspect(native, p)?;
+    require(
+        status.initialized && !status.live && status.head == p.revision,
+        "guest checkout does not match the enrolled HEAD",
     )
 }
 

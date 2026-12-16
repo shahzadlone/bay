@@ -1,13 +1,17 @@
-//! Lifecycle operations on existing, operator-owned v1 microVM registrations.
+//! Offline enrollment and lifecycle operations on operator-owned v1 microVMs.
 
 mod admission;
 mod disk;
+mod enroll;
+mod image;
 mod inspect;
 mod lifecycle;
 mod registry;
 mod runtime;
 #[cfg(test)]
 mod tests;
+
+pub use enroll::create;
 
 use std::{
     io::{self, Write},
@@ -163,9 +167,12 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         writeln!(out)?;
         return snapshot.check();
     }
-    let mut db = registry::Locked::acquire(root, id)?;
-    let native = runtime::Native::open(root)?;
+    let mut db = registry::Locked::acquire(root, id, matches!(action, Action::Stop))?;
+    let native = runtime::Native::setup(root, false)?;
     if matches!(action, Action::Stop) {
+        if matches!(db.project.phase.as_str(), "creating" | "failed") {
+            return native.abort_enrollment(&mut db);
+        }
         return lifecycle::stop(&native, &mut db);
     }
     let skip = matches!(
