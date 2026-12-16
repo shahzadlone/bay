@@ -1,3 +1,4 @@
+use crate::original;
 use crate::store::{Store, timestamp};
 use crate::tree::{Identity, Tree};
 use crate::{Error, Result, check, disk, validate_retain};
@@ -56,7 +57,7 @@ pub fn reconcile(ws: &Path) -> Result<()> {
 pub fn preview(ws: &Path, id: &str) -> Result<Preview> {
     let store = Store::read(ws)?;
     let source = store.verified(id)?;
-    let current = Tree::scan(&ws.join("project"), None)?;
+    let current = Tree::scan(&original::project(ws)?, None)?;
     let mut changes = current.changes(&source.tree);
     changes.before_sha256 = current.digest()?;
     changes.after_sha256 = source.tree.digest()?;
@@ -107,8 +108,8 @@ pub fn undo_restore(ws: &Path, receipt: &str, dry_run: bool) -> Result<()> {
     target.verify(&store.objects)?;
     if dry_run {
         return check(
-            Tree::scan(&ws.join("project"), None)?.digest()? == prior.after_sha256,
-            "Draft changed since restore; refusing undo",
+            Tree::scan(&original::project(ws)?, None)?.digest()? == prior.after_sha256,
+            "workspace changed since restore; refusing undo",
         );
     }
     let expected = prior.after_sha256.clone();
@@ -126,7 +127,7 @@ impl Store {
     }
 
     fn prepare(&mut self, source: &str, target: &Tree, expected: Option<&str>) -> Result<bool> {
-        let project = self.ws.join("project");
+        let project = original::project(&self.ws)?;
         check(
             disk::mount(&project)? == disk::mount(&self.dir)?,
             "restore requires same-mount atomic exchange",
@@ -136,7 +137,7 @@ impl Store {
         let before_sha256 = current.digest()?;
         check(
             expected.is_none_or(|digest| digest == before_sha256),
-            "Draft changed since review or restore",
+            "workspace changed since review or restore",
         )?;
         let after_sha256 = target.digest()?;
         if before_sha256 == after_sha256 {
@@ -166,14 +167,26 @@ impl Store {
     }
 
     fn exchange(&self) -> Result<()> {
+        let project = original::project(&self.ws)?;
+        if project != self.ws.join("project") {
+            let pending = self
+                .state
+                .pending
+                .as_ref()
+                .ok_or(Error::Invalid("missing restore decision"))?;
+            check(
+                Tree::scan(&project, None)?.digest()? == pending.receipt.before_sha256,
+                "original changed during restore",
+            )?;
+        }
         renameat_with(
             CWD,
-            self.ws.join("project"),
+            &project,
             CWD,
             self.dir.join("restore-stage"),
             RenameFlags::EXCHANGE,
         )?;
-        disk::private_dir(&self.ws)?.sync_all()?;
+        original::sync_parent(&project)?;
         disk::private_dir(&self.dir)?.sync_all()?;
         Ok(())
     }
@@ -191,7 +204,8 @@ impl Store {
         let stage = self.dir.join("restore-stage");
         if let Some(pending) = self.state.pending.take() {
             self.undo_tree(&pending.receipt)?.verify(&self.objects)?;
-            let live = Tree::scan(&self.ws.join("project"), None)?;
+            let project = original::recovering(&self.ws, pending.before, pending.after)?;
+            let live = Tree::scan(&project, None)?;
             let other = Tree::scan(&stage, None)?;
             let before = &pending.receipt.before_sha256;
             let after = &pending.receipt.after_sha256;
@@ -208,9 +222,10 @@ impl Store {
                 "restore conflict: neither exact preimage nor postimage; preserve both roots",
             )?;
             // A previous controller may have lost power before either fsync.
-            disk::private_dir(&self.ws)?.sync_all()?;
+            original::sync_parent(&project)?;
             disk::private_dir(&self.dir)?.sync_all()?;
             if applied {
+                original::commit(&self.ws, &project, live.root)?;
                 self.state.receipts.push(pending.receipt);
             }
             disk::commit(&self.dir, &self.state)?;
@@ -282,6 +297,49 @@ mod tests {
         assert_eq!(receipts.len(), 1);
         undo_restore(&ws, &receipts[0].id, false)?;
         assert_eq!(fs::read(ws.join("project/item"))?, b"later");
+        Ok(())
+    }
+
+    #[test]
+    fn live_restore_recovers_both_sides_of_cutover() -> Result<()> {
+        for exchanged in [false, true] {
+            let tmp = tempfile::Builder::new()
+                .permissions(fs::Permissions::from_mode(0o700))
+                .tempdir()?;
+            let base = tmp.path().join("state/workspaces");
+            fs::create_dir_all(&base)?;
+            let ws = base.join(Uuid::new_v4().to_string());
+            let host = tmp.path().join("original");
+            disk::mkdir(&ws)?;
+            disk::mkdir(&host)?;
+            let path = host.join("file");
+            fs::write(&path, "first")?;
+            crate::bind_original(&ws, &host)?;
+            crate::save(&ws, "origin", None, None)?;
+            fs::write(&path, "second")?;
+            {
+                let mut store = Store::write(&ws)?;
+                let source = store.verified("origin")?;
+                assert!(store.prepare("origin", &source.tree, None)?);
+                if exchanged {
+                    store.exchange()?;
+                }
+            }
+            reconcile(&ws)?;
+            reconcile(&ws)?;
+            crate::original_directory(&ws, &host)?;
+            let history = receipts(&ws)?;
+            if exchanged {
+                assert_eq!(fs::read(&path)?, b"first");
+                assert_eq!(history.len(), 1);
+                undo_restore(&ws, &history[0].id, false)?;
+            } else {
+                assert!(history.is_empty());
+            }
+            assert_eq!(fs::read(&path)?, b"second");
+            crate::original_directory(&ws, &host)?;
+            assert!(!ws.join("project").exists());
+        }
         Ok(())
     }
 

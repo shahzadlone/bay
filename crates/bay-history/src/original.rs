@@ -1,0 +1,132 @@
+//! A Live target is enrolled separately from editable preferences. Never follow
+//! a replacement folder, even when its contents match an existing checkpoint.
+use crate::{Error, Result, check, disk, tree::Identity};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::File,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Original {
+    path: PathBuf,
+    identity: Identity,
+}
+
+fn physical(ws: &Path, path: &Path) -> Result<File> {
+    let parent = path
+        .parent()
+        .ok_or(Error::Invalid("missing original parent"))?;
+    let state = ws
+        .parent()
+        .and_then(Path::parent)
+        .ok_or(Error::Invalid("missing registry"))?;
+    check(
+        path.is_absolute()
+            && path.canonicalize()? == path
+            && !path.starts_with(state)
+            && !state.starts_with(path),
+        "unsafe original workspace location",
+    )?;
+    let dir = disk::private_dir(path)?;
+    let meta = dir.metadata()?;
+    let parent_meta = parent.metadata()?;
+    check(
+        meta.dev() == ws.metadata()?.dev()
+            && meta.dev() == parent_meta.dev()
+            && disk::mount(path)? == disk::mount(ws)?
+            && disk::mount(path)? == disk::mount(parent)?
+            && parent_meta.uid() == rustix::process::geteuid().as_raw()
+            && parent_meta.mode() & 0o022 == 0,
+        "Live requires a private ordinary folder with a trusted parent on the registry filesystem",
+    )?;
+    Ok(dir)
+}
+
+fn write(ws: &Path, path: &Path, identity: Identity, replace: bool) -> Result<()> {
+    let data = serde_json::to_vec(&Original {
+        path: path.into(),
+        identity,
+    })?;
+    disk::write_file(&ws.join("original.json"), &[&data], replace)?;
+    disk::private_dir(ws)?.sync_all()?;
+    Ok(())
+}
+
+/// Caller must fence the approved host writers until Beginning is durable.
+pub fn bind_original(ws: &Path, path: &Path) -> Result<()> {
+    check(
+        !ws.join("history").try_exists()? && !ws.join("project").try_exists()?,
+        "only a fresh workspace can bind an original",
+    )?;
+    let dir = physical(ws, path)?;
+    write(ws, path, Identity::of(&dir.metadata()?), false)
+}
+
+fn binding(ws: &Path) -> Result<Option<Original>> {
+    let marker = ws.join("original.json");
+    if !marker.try_exists()? {
+        return Ok(None);
+    }
+    check(
+        !ws.join("project").try_exists()?,
+        "conflicting project roots",
+    )?;
+    Ok(Some(serde_json::from_slice(&disk::read_file(
+        &marker, 16384,
+    )?)?))
+}
+
+/// Give the sandbox the exact checked directory descriptor, not a path to reopen.
+pub fn original_directory(ws: &Path, approved: &Path) -> Result<File> {
+    let original = binding(ws)?.ok_or(Error::Invalid("missing Live root binding"))?;
+    check(original.path == approved, "Live path differs from approval")?;
+    let file = physical(ws, approved)?;
+    check(
+        original.identity == Identity::of(&file.metadata()?),
+        "original directory replaced; refusing access",
+    )?;
+    Ok(file)
+}
+
+pub(crate) fn project(ws: &Path) -> Result<PathBuf> {
+    match binding(ws)? {
+        Some(original) => {
+            original_directory(ws, &original.path)?;
+            Ok(original.path)
+        }
+        None => Ok(ws.join("project")),
+    }
+}
+
+// Until the restore decision commits, only the two journaled identities can
+// appear here. The content comparison in recover_pending decides which won.
+pub(crate) fn recovering(ws: &Path, before: Identity, after: Identity) -> Result<PathBuf> {
+    let Some(original) = binding(ws)? else {
+        return Ok(ws.join("project"));
+    };
+    let current = Identity::of(&physical(ws, &original.path)?.metadata()?);
+    check(
+        [before, after].contains(&current) && [before, after].contains(&original.identity),
+        "unrecognized Live restore target",
+    )?;
+    Ok(original.path)
+}
+
+pub(crate) fn sync_parent(path: &Path) -> Result<()> {
+    File::open(
+        path.parent()
+            .ok_or(Error::Invalid("missing project parent"))?,
+    )?
+    .sync_all()?;
+    Ok(())
+}
+
+pub(crate) fn commit(ws: &Path, path: &Path, identity: Identity) -> Result<()> {
+    if path != ws.join("project") {
+        write(ws, path, identity, true)?;
+    }
+    Ok(())
+}

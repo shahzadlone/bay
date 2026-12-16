@@ -429,13 +429,20 @@ impl Store {
         if !self.state.events.is_empty() {
             self.verified(&self.state.protected)?;
         }
-        let project = self.ws.join("project");
+        let project = crate::original::project(&self.ws)?;
         check(
             disk::mount(&project)? == disk::mount(&self.ws)?,
             "project is an unaccounted mount",
         )?;
         self.begin_capture()?;
         let tree = Tree::scan(&project, Some(&self.objects))?;
+        if project != self.ws.join("project") {
+            let current = Tree::scan(&crate::original::project(&self.ws)?, None)?;
+            check(
+                tree.root == current.root && tree.digest()? == current.digest()?,
+                "original changed during checkpoint",
+            )?;
+        }
         let tree_sha256 = tree.digest()?;
         if cause == "timer" {
             if let Some((index, _)) = self.retained().next_back() {

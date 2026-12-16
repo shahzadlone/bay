@@ -5,6 +5,8 @@
 mod budget;
 mod disk;
 mod object;
+mod original;
+pub use original::{bind_original, original_directory};
 mod restore;
 mod store;
 mod tree;
@@ -287,7 +289,7 @@ pub fn reset(ws: &Path, host: Option<&Path>, dry_run: bool) -> Result<()> {
         store.check_host(host)?;
     }
     if dry_run {
-        Tree::scan(&ws.join("project"), None)?;
+        Tree::scan(&original::project(ws)?, None)?;
         if let Some(host) = host {
             Tree::scan(host, None)?;
         }
