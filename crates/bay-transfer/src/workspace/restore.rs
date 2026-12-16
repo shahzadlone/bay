@@ -14,7 +14,21 @@ use super::{Attributes, Catalog, MAX_DEPTH, Node, ROOTS, check_link, config, por
 use crate::storage::{Stage, check_space};
 use crate::{Error, Inventory, Result, stream::Reader};
 
-pub(crate) fn receive(mut reader: Reader<'_>, stage: Option<&mut Stage>) -> Result<Inventory> {
+pub(crate) fn receive(reader: Reader<'_>, stage: Option<&mut Stage>) -> Result<Inventory> {
+    receive_with(reader, stage, &mut |reader, len| {
+        reader.file(len, &mut io::sink())
+    })
+}
+
+type Visitor<'callback> = dyn FnMut(&mut Reader<'_>, u64) -> Result<[u8; 32]> + 'callback;
+
+// Verification may inspect regular file bodies without ever extracting them.
+// Descriptors, per-file digests, the canonical inventory and EOF are still checked here.
+pub(crate) fn receive_with<'a>(
+    mut reader: Reader<'_>,
+    stage: Option<&'a mut Stage>,
+    visit: &'a mut Visitor<'a>,
+) -> Result<Inventory> {
     let id = Uuid::from_bytes(reader.array()?);
     let [flags] = reader.array()?;
     if flags > 1 {
@@ -22,6 +36,7 @@ pub(crate) fn receive(mut reader: Reader<'_>, stage: Option<&mut Stage>) -> Resu
     }
     let mut tree = Restore {
         stage,
+        visit,
         links: HashMap::new(),
         catalog: Catalog::new(id, flags == 1)?,
     };
@@ -88,6 +103,7 @@ struct Group {
 
 struct Restore<'stage> {
     stage: Option<&'stage mut Stage>,
+    visit: &'stage mut Visitor<'stage>,
     links: HashMap<u64, Group>,
     catalog: Catalog,
 }
@@ -152,7 +168,7 @@ impl Restore<'_> {
                 let digest = if config(path) {
                     let mut bytes = vec![0; node.size as usize];
                     reader.read(&mut bytes)?;
-                    if portable(&bytes, &self.catalog)? != bytes {
+                    if portable(&bytes, &self.catalog, false)? != bytes {
                         return Err(Error::Workspace);
                     }
                     if let Some(f) = &mut file {
@@ -162,7 +178,7 @@ impl Restore<'_> {
                 } else if let Some(f) = &mut file {
                     reader.file(node.size, f)?
                 } else {
-                    reader.file(node.size, &mut io::sink())?
+                    (self.visit)(reader, node.size)?
                 };
                 self.digest(reader, digest)?;
                 if let (Some(dest), Some(file)) = (&dest, &file) {

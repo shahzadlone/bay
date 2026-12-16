@@ -1,3 +1,5 @@
+mod incremental;
+
 use std::ffi::OsStr;
 use std::fs::{self, File, Permissions};
 use std::os::unix::ffi::OsStrExt;

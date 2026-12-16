@@ -2,11 +2,13 @@
 //! A recovered tree is data, not an enrollment, a grant, or a new writer.
 #![forbid(unsafe_code)]
 
+mod incremental;
 mod legacy;
 mod storage;
 mod stream;
 mod workspace;
 
+pub use incremental::{export_incremental, materialize_incremental};
 pub use legacy::{
     VmBackup, VmCapture, VmExport, VmLibrary, stage_handoff, stage_library, stage_vm,
 };
@@ -47,6 +49,10 @@ pub enum Error {
     KeyDirectory,
     #[error("not a supported encrypted Bay archive")]
     Unsupported,
+    #[error("materialize this incremental archive with its exact full base first")]
+    Incremental,
+    #[error("incremental transfer requires the matching full archive of the same UUID Draft")]
+    Base,
     #[error("archive authentication failed")]
     Authentication,
     #[error("archive exceeds stream or object limit")]
@@ -92,6 +98,7 @@ pub fn verify(key: &Path, archive: &Path) -> Result<Inventory> {
     match reader.version {
         Version::Legacy => legacy::verify(reader),
         Version::Workspace => workspace::receive(reader, None),
+        Version::Incremental => Err(Error::Incremental),
     }
 }
 
@@ -120,12 +127,7 @@ pub fn export_original(
     export_tree(ws, key, dest, Some((original, dir)))
 }
 
-fn export_tree(
-    ws: &Path,
-    key: &Path,
-    dest: &Path,
-    original: Option<(&Path, std::fs::File)>,
-) -> Result<()> {
+fn export_root<'a>(ws: &'a Path, key: &Path) -> Result<&'a Path> {
     let root = ws.parent().and_then(Path::parent).ok_or(Error::Workspace)?;
     if ws.canonicalize()? != ws || !ws.starts_with(root.join("workspaces")) {
         return Err(Error::Workspace);
@@ -133,6 +135,16 @@ fn export_tree(
     if key.canonicalize()?.starts_with(root) {
         return Err(Error::KeyDirectory);
     }
+    Ok(root)
+}
+
+fn export_tree(
+    ws: &Path,
+    key: &Path,
+    dest: &Path,
+    original: Option<(&Path, std::fs::File)>,
+) -> Result<()> {
+    let root = export_root(ws, key)?;
     let key = storage::key(key)?;
     let output = storage::Output::new(root, dest, false)?;
     let mut file = output.temporary()?;
@@ -146,8 +158,10 @@ fn export_tree(
 pub fn import(root: &Path, key: &Path, archive: &Path, dest: &Path) -> Result<()> {
     let mut file = storage::archive(archive)?;
     let reader = Reader::new(&mut file, &*storage::key(key)?)?;
-    if reader.version != Version::Workspace {
-        return Err(Error::LegacyImport);
+    match reader.version {
+        Version::Legacy => return Err(Error::LegacyImport),
+        Version::Incremental => return Err(Error::Incremental),
+        Version::Workspace => {}
     }
     let output = storage::Output::new(root, dest, false)?;
     let mut stage = output.stage()?;

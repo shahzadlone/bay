@@ -18,8 +18,8 @@ use uuid::Uuid;
 
 use crate::{Error, Result, stream::MAX_PLAIN};
 
-pub(crate) use capture::send;
-pub(crate) use restore::receive;
+pub(crate) use capture::{Sink, send};
+pub(crate) use restore::{receive, receive_with};
 
 const ROOTS: [&str; 6] = [
     "bay.toml",
@@ -176,7 +176,7 @@ fn config(path: &Path) -> bool {
 
 // Keep the inert request and resolved preferences, not the registry owner,
 // approval digest, host binding, source directory or exchange permission.
-fn portable(bytes: &[u8], catalog: &Catalog) -> Result<Vec<u8>> {
+fn portable(bytes: &[u8], catalog: &Catalog, original: bool) -> Result<Vec<u8>> {
     let text = std::str::from_utf8(bytes).map_err(|_| Error::Workspace)?;
     let mut table: toml::Table = toml::from_str(text)?;
     if table.get("id").and_then(toml::Value::as_str) != Some(catalog.id.to_string().as_str())
@@ -211,7 +211,7 @@ fn portable(bytes: &[u8], catalog: &Catalog) -> Result<Vec<u8>> {
         .ok_or(Error::Workspace)?;
     match workspace.get("mode").and_then(toml::Value::as_str) {
         Some("copy") => (),
-        Some("original") => {
+        Some("original") if original => {
             // A recovery archive is data only, never Live authority.
             workspace.insert("mode".into(), "copy".into());
             workspace.insert("seed".into(), "copy".into());

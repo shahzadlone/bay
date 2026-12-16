@@ -1,0 +1,255 @@
+//! v3 is an encrypted recipe for a complete v2 plaintext stream. Its first
+//! digest identifies the exact sealed base (including header, tags and EOF);
+//! its last identifies the target before fresh v2 sealing. Between them, a
+//! big-endian u32 is a literal length, a high-bit-tagged base block ordinal,
+//! or zero (end). References are strictly increasing, so recovery needs one
+//! sequential pass over the base, no random reads or plaintext staging.
+use std::fs::File;
+use std::io::{self, Read, Seek};
+use std::path::Path;
+
+use sha2::{Digest, Sha256};
+
+use crate::stream::{MAX_PLAIN, Reader, Sealer, Version};
+use crate::{Error, Inventory, Result, export_root, storage, workspace};
+
+const COPY: u32 = 1 << 31;
+const BLOCK: usize = 128 << 10;
+type Hash = [u8; 32];
+
+struct Wire {
+    file: File,
+    hash: Sha256,
+}
+
+impl Read for Wire {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.file.read(buf)?;
+        self.hash.update(&buf[..n]);
+        Ok(n)
+    }
+}
+
+type ReadBlock<'input> = dyn FnMut(&mut [u8]) -> Result<()> + 'input;
+type VisitBlock<'output> = dyn FnMut(&[u8]) -> Result<()> + 'output;
+type VisitBase<'index> = dyn FnMut(u32, &[u8]) -> Result<()> + 'index;
+
+// Restart at each regular file. Added/deleted entries, metadata changes and
+// edits to earlier files don't shift every later block out of alignment.
+fn blocks(
+    buffer: &mut [u8],
+    mut len: u64,
+    read: &mut ReadBlock<'_>,
+    visit: &mut VisitBlock<'_>,
+) -> Result<Hash> {
+    let mut hash = Sha256::new();
+    while len != 0 {
+        let bytes = &mut buffer[..len.min(BLOCK as u64) as usize];
+        read(bytes)?;
+        hash.update(&*bytes);
+        visit(bytes)?;
+        len -= bytes.len() as u64;
+    }
+    Ok(hash.finalize().into())
+}
+
+fn scan(base: File, key: &[u8; 32], visit: &mut VisitBase<'_>) -> Result<(Inventory, Hash)> {
+    let mut wire = Wire {
+        file: base,
+        hash: Sha256::new(),
+    };
+    let reader = Reader::new(&mut wire, key)?;
+    if reader.version != Version::Workspace {
+        return Err(Error::Base);
+    }
+    let mut buffer = vec![0; BLOCK];
+    // At most MAX_PLAIN / BLOCK full blocks plus one tail per entry.
+    let mut ordinal = 0;
+    let inventory = workspace::receive_with(reader, None, &mut |reader, len| {
+        blocks(
+            &mut buffer,
+            len,
+            &mut |bytes| reader.read(bytes),
+            &mut |bytes| {
+                visit(ordinal, bytes)?;
+                ordinal += 1;
+                Ok(())
+            },
+        )
+    })?;
+    Ok((inventory, wire.hash.finalize().into()))
+}
+
+struct Recipe<'a> {
+    writer: Sealer<'a>,
+    target: Sha256,
+    total: u64,
+}
+
+impl Recipe<'_> {
+    fn emit(&mut self, data: &[u8], reference: Option<u32>) -> Result<()> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        self.total += data.len() as u64;
+        if self.total > MAX_PLAIN {
+            return Err(Error::StreamLimit);
+        }
+        self.target.update(data);
+        if let Some(index) = reference {
+            self.writer.write(&(COPY | index).to_be_bytes())
+        } else {
+            self.writer.write(&(data.len() as u32).to_be_bytes())?;
+            self.writer.write(data)
+        }
+    }
+}
+
+struct Capture<'a> {
+    recipe: Recipe<'a>,
+    index: Vec<(Hash, u32)>,
+    next: u32,
+    buffer: Vec<u8>,
+}
+
+impl workspace::Sink for Capture<'_> {
+    fn write(&mut self, data: &[u8]) -> Result<()> {
+        self.recipe.emit(data, None)
+    }
+
+    fn file(&mut self, input: &mut dyn Read, len: u64) -> Result<Hash> {
+        let digest = blocks(
+            &mut self.buffer,
+            len,
+            &mut |bytes| Ok(input.read_exact(bytes)?),
+            &mut |bytes| {
+                let hash = Sha256::digest(bytes).into();
+                let at = self.index.partition_point(|pair| *pair < (hash, self.next));
+                let reference = match self.index.get(at) {
+                    Some(&(digest, index)) if digest == hash => {
+                        self.next = index + 1;
+                        Some(index)
+                    }
+                    _ => None,
+                };
+                self.recipe.emit(bytes, reference)
+            },
+        )?;
+        if input.read(&mut [0])? != 0 {
+            return Err(Error::Changed);
+        }
+        Ok(digest)
+    }
+}
+
+/// Export a stopped Draft against an exact ordinary v2 backup. The caller
+/// must hold the same exclusive lifecycle lock and approvals as for `export`.
+pub fn export_incremental(ws: &Path, key: &Path, base: &Path, dest: &Path) -> Result<()> {
+    let root = export_root(ws, key)?;
+    let key = storage::key(key)?;
+    let output = storage::Output::new(root, dest, false)?;
+    let mut index = Vec::new();
+    let (inventory, identity) = scan(storage::archive(base)?, &key, &mut |ordinal, bytes| {
+        index.push((Sha256::digest(bytes).into(), ordinal));
+        Ok(())
+    })?;
+    if ws.file_name().and_then(|name| name.to_str()) != Some(inventory.projects[0].as_str()) {
+        return Err(Error::Base);
+    }
+    index.sort_unstable();
+    let mut file = output.temporary()?;
+    let mut writer = Sealer::new(&mut file, &key, Version::Incremental)?;
+    writer.write(&identity)?;
+    let mut capture = Capture {
+        recipe: Recipe {
+            writer,
+            target: Sha256::new(),
+            total: 0,
+        },
+        index,
+        next: 0,
+        buffer: vec![0; BLOCK],
+    };
+    workspace::send(ws, &mut capture, None)?;
+    let Recipe {
+        mut writer, target, ..
+    } = capture.recipe;
+    writer.write(&0u32.to_be_bytes())?;
+    writer.write(&target.finalize())?;
+    writer.finish()?;
+    output.publish(file)
+}
+
+// Drain literal runs directly from authenticated frames. An untrusted length
+// never controls allocation, a filesystem path, or a seek.
+fn literals(
+    delta: &mut Reader<'_>,
+    full: &mut Sealer<'_>,
+    hash: &mut Sha256,
+) -> Result<Option<u32>> {
+    loop {
+        let word = u32::from_be_bytes(delta.array()?);
+        if word == 0 {
+            return Ok(None);
+        }
+        if word & COPY != 0 {
+            return Ok(Some(word ^ COPY));
+        }
+        let mut left = u64::from(word);
+        while left != 0 {
+            let data = delta.take(left)?;
+            hash.update(data);
+            full.write(data)?;
+            left -= data.len() as u64;
+        }
+    }
+}
+
+/// Rebuild and verify an ordinary encrypted v2 backup, without a registry or
+/// plaintext extraction. Neither a partial archive nor an overwrite is published.
+pub fn materialize_incremental(
+    root: &Path,
+    key: &Path,
+    base: &Path,
+    delta: &Path,
+    dest: &Path,
+) -> Result<()> {
+    let key = storage::key(key)?;
+    let mut input = storage::archive(delta)?;
+    let mut delta = Reader::new(&mut input, &key)?;
+    if delta.version != Version::Incremental {
+        return Err(Error::Unsupported);
+    }
+    let expected = delta.array::<32>()?;
+    let base = storage::archive(base)?;
+    let output = storage::Output::new(root, dest, false)?;
+    let mut file = output.temporary()?;
+    let mut full = Sealer::new(&mut file, &key, Version::Workspace)?;
+    let mut target = Sha256::new();
+    let mut wanted = literals(&mut delta, &mut full, &mut target)?;
+    let (inventory, identity) = scan(base, &key, &mut |ordinal, data| {
+        if wanted == Some(ordinal) {
+            target.update(data);
+            full.write(data)?;
+            wanted = literals(&mut delta, &mut full, &mut target)?;
+            if wanted.is_some_and(|next| next <= ordinal) {
+                return Err(Error::Inventory);
+            }
+        }
+        Ok(())
+    })?;
+    if identity != expected {
+        return Err(Error::Base);
+    }
+    if wanted.is_some() || delta.array::<32>()? != Hash::from(target.finalize()) {
+        return Err(Error::Inventory);
+    }
+    delta.finish()?;
+    full.finish()?;
+    file.rewind()?;
+    let reader = Reader::new(&mut file, &key)?;
+    if workspace::receive(reader, None)?.projects != inventory.projects {
+        return Err(Error::Base);
+    }
+    output.publish(file)
+}

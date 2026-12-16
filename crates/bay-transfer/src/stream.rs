@@ -1,4 +1,4 @@
-//! Both payload formats use the original Bay frame protocol. The version byte
+//! All payload formats use the original Bay frame protocol. The version byte
 //! is also in the HKDF info, so an archive cannot be relabelled across formats.
 use std::io::{Read, Write};
 
@@ -16,6 +16,7 @@ pub(crate) const MAX_PLAIN: u64 = 256 << 30;
 pub(crate) enum Version {
     Legacy,
     Workspace,
+    Incremental,
 }
 
 impl Version {
@@ -23,6 +24,7 @@ impl Version {
         match self {
             Self::Legacy => b"BAY-XFER\x01",
             Self::Workspace => b"BAY-XFER\x02",
+            Self::Incremental => b"BAY-XFER\x03",
         }
     }
 }
@@ -158,7 +160,7 @@ impl<'archive> Reader<'archive> {
     pub(crate) fn new(input: &'archive mut dyn Read, key: &[u8; 32]) -> Result<Self> {
         let mut magic = [0; 9];
         input.read_exact(&mut magic)?;
-        let version = [Version::Legacy, Version::Workspace]
+        let version = [Version::Legacy, Version::Workspace, Version::Incremental]
             .into_iter()
             .find(|v| *v.magic() == magic)
             .ok_or(Error::Unsupported)?;
@@ -189,7 +191,7 @@ impl<'archive> Reader<'archive> {
             .map_err(|_| Error::Authentication)
     }
 
-    fn take(&mut self, max: u64) -> Result<&[u8]> {
+    pub(crate) fn take(&mut self, max: u64) -> Result<&[u8]> {
         if self.offset == self.len {
             self.frame()?;
             if self.len == 0 {

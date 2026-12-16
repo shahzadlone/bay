@@ -17,9 +17,24 @@ use super::{
 };
 use crate::{Error, Result, stream::Sealer};
 
+pub(crate) trait Sink {
+    fn write(&mut self, data: &[u8]) -> Result<()>;
+    fn file(&mut self, input: &mut dyn Read, len: u64) -> Result<[u8; 32]>;
+}
+
+impl Sink for Sealer<'_> {
+    fn write(&mut self, data: &[u8]) -> Result<()> {
+        self.write(data)
+    }
+
+    fn file(&mut self, input: &mut dyn Read, len: u64) -> Result<[u8; 32]> {
+        self.file(input, len)
+    }
+}
+
 pub(crate) fn send(
     ws: &Path,
-    output: &mut Sealer<'_>,
+    output: &mut dyn Sink,
     original: Option<(&Path, File)>,
 ) -> Result<()> {
     let name = ws
@@ -165,7 +180,7 @@ impl Capture<'_> {
         })
     }
 
-    fn entry(&mut self, output: &mut Sealer<'_>, path: &Path, depth: usize) -> Result<()> {
+    fn entry(&mut self, output: &mut dyn Sink, path: &Path, depth: usize) -> Result<()> {
         if depth > MAX_DEPTH {
             return Err(Error::StreamLimit);
         }
@@ -183,7 +198,7 @@ impl Capture<'_> {
                 }
                 let mut bytes = vec![0; node.size as usize];
                 file.read_exact(&mut bytes)?;
-                let bytes = portable(&bytes, &self.catalog)?;
+                let bytes = portable(&bytes, &self.catalog, self.original.is_some())?;
                 node.size = bytes.len() as u64;
                 data = Some(bytes);
             } else {
