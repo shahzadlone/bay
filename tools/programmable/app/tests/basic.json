@@ -1,0 +1,1 @@
+{"input":{"step":"read","grant":"example","value":{"n":2}},"expect":{"grant":"example","op":"write","path":"result.json","value":{"n":4}}}
