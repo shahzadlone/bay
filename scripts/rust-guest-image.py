@@ -103,6 +103,79 @@ def copy_member(layer, source, member):
     layer.addfile(member, source.extractfile(member) if member.isfile() else None)
 
 
+def harness_inputs(agent, fetch, env):
+    if not agent:
+        return []
+    cache = WORK / 'harness'
+    cache.mkdir(exist_ok=True)
+    paths = []
+    for url, pin in locked('rust-harness.sha256'):
+        name = url.rsplit('/', 1)[1]
+        if name.startswith('omp-') != (agent == 'omp'):
+            continue
+        path = cache / name
+        if fetch and not path.exists():
+            with tempfile.TemporaryDirectory(dir=cache) as tmp:
+                download = Path(tmp) / name
+                subprocess.run(['curl', '-qfsSL', '--proto', '=https', '--proto-redir', '=https',
+                                '-o', download, url], env=env, check=True)
+                verify(download, pin).replace(path)
+        paths.append(verify(path, pin))
+    return paths
+
+
+def pi_runtime(layer, packages):
+    # Pi's upstream binary needs the GNU loader. Keep its libraries separate
+    # from Alpine's musl tools. Read data only; no package installer or scripts.
+    directory(layer, 'lib64')
+    directory(layer, 'opt/pi-lib')
+    for package in packages:
+        data = subprocess.check_output(['ar', 'p', package, 'data.tar.xz'])
+        with tarfile.open(fileobj=io.BytesIO(data), mode='r:xz') as deb:
+            for member in deb:
+                name = member.name.removeprefix('./')
+                if name.startswith('usr/share/doc/') and name.endswith('/copyright'):
+                    member.name = f'{LICENSES}/{package.name}.copyright'
+                elif name.startswith('usr/lib/x86_64-linux-gnu/') and member.isfile():
+                    leaf = name.rsplit('/', 1)[1]
+                    if leaf == 'ld-linux-x86-64.so.2':
+                        member.name = 'lib64/' + leaf
+                    elif leaf.startswith('libstdc++.so.6.'):
+                        member.name = 'opt/pi-lib/libstdc++.so.6'
+                    elif leaf in ('libc.so.6', 'libm.so.6', 'libdl.so.2', 'libpthread.so.0',
+                                  'libgcc_s.so.1', 'librt.so.1', 'libresolv.so.2'):
+                        member.name = 'opt/pi-lib/' + leaf
+                    else:
+                        continue
+                else:
+                    continue
+                copy_member(layer, deb, member)
+
+
+def harness_layer(path, agent, inputs):
+    with tarfile.open(path, 'w') as layer:
+        for name, pin in locked('licenses/SHA256SUMS'):
+            if name.startswith(agent + '-'):
+                add(layer, f'{LICENSES}/{name}', verify(IMAGES / 'licenses' / name, pin))
+        if agent == 'omp':
+            add(layer, 'usr/local/bin/omp', inputs[0], 0o755)
+            return
+        directory(layer, 'opt')
+        pi_runtime(layer, inputs[1:])
+        with tarfile.open(inputs[0], 'r:gz') as archive:
+            for member in archive:
+                if not (member.name == 'pi' or member.name.startswith('pi/')) or '..' in member.name.split('/'):
+                    raise SystemExit('Unexpected Pi path')
+                member.name = 'opt/' + member.name
+                member.uid = member.gid = 0
+                member.uname = member.gname = ''
+                copy_member(layer, archive, member)
+        directory(layer, 'usr/local/share/bay')
+        add(layer, 'usr/local/share/bay/pi-session.mjs', IMAGES / 'pi-session.mjs')
+        add(layer, 'usr/local/bin/pi',
+            b'#!/bin/sh\nexport LD_LIBRARY_PATH=/opt/pi-lib\nexec /opt/pi/pi "$@"\n', 0o755)
+
+
 def tools_layer(path, packages, binary):
     # APK v2 concatenates signature, control and data tar streams. Never
     # unpack a path or follow a package symlink on the build host.
@@ -158,10 +231,13 @@ def base_layer(path, rootfs, replaced):
         directory(layer, 'work', uid=1000, mode=0o700)
 
 
-def image(tmp, rootfs, packages, binary, version):
+def image(tmp, rootfs, packages, binary, version, agent, inputs):
     layers = ['base.tar', 'tools.tar']
     replaced = tools_layer(tmp / 'tools.tar', packages, binary)
     base_layer(tmp / 'base.tar', rootfs, replaced)
+    if agent:
+        harness_layer(tmp / 'agent.tar', agent, inputs)
+        layers.append('agent.tar')
     config = {
         'architecture': 'amd64', 'os': 'linux',
         'config': {
@@ -172,13 +248,15 @@ def image(tmp, rootfs, packages, binary, version):
         },
         'rootfs': {'type': 'layers', 'diff_ids': ['sha256:' + digest(tmp / p) for p in layers]},
     }
+    if agent:
+        config['config']['Labels']['io.bay.guest.agent'] = agent
     manifest = [{'Config': 'config.json', 'RepoTags': ['bay-guest:local'], 'Layers': layers}]
     with tarfile.open(tmp / 'shell.tar', 'w') as archive:
         add(archive, 'manifest.json', json.dumps(manifest, separators=(',', ':')).encode())
         add(archive, 'config.json', json.dumps(config, separators=(',', ':')).encode())
         for name in layers:
             add(archive, name, tmp / name)
-    output = WORK / 'shell.tar'
+    output = WORK / f'{agent or "shell"}.tar'
     (tmp / 'shell.tar').replace(output)
     print(f'{digest(output)}  {output}')
 
@@ -186,7 +264,9 @@ def image(tmp, rootfs, packages, binary, version):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--fetch', action='store_true', help='download locked inputs only')
-    fetch = parser.parse_args().fetch
+    parser.add_argument('--agent', choices=['omp', 'pi'], help='build a separate native harness image')
+    args = parser.parse_args()
+    fetch = args.fetch
     os.umask(0o077)
     CACHE.mkdir(parents=True, exist_ok=True)
     (WORK / 'home').mkdir(exist_ok=True)
@@ -200,6 +280,7 @@ def main():
     if 'RUSTUP_HOME' in os.environ:
         env['RUSTUP_HOME'] = os.environ['RUSTUP_HOME']
     rootfs, = alpine('rust-base.sha256', 'releases', fetch, env)
+    inputs = harness_inputs(args.agent, fetch, env)
     packages = [p for lock in ('apks.sha256', 'git-apks.sha256', 'cxx-apks.sha256')
                 for p in alpine(lock, 'main', fetch, env)]
     if fetch:
@@ -207,7 +288,7 @@ def main():
                        env=env, cwd=ROOT, check=True)
         return
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
-        image(Path(tmp), rootfs, packages, *guest(env))
+        image(Path(tmp), rootfs, packages, *guest(env), args.agent, inputs)
 
 
 if __name__ == '__main__':

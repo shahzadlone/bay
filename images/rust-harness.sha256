@@ -1,0 +1,6 @@
+f34c33cc455733bf4a8c04ebd32d892d99459ae3986f4773e3f4ee7208c25445  https://github.com/can1357/oh-my-pi/releases/download/v19.4.11/omp-linux-musl-x64
+14ec898a01f6d0b7ab5a7ce4f91727a34f643ad4061bf1da33bdf3b9a0b242a0  https://github.com/earendil-works/pi/releases/download/v1.9.1/pi-linux-x64.tar.gz
+b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf  https://deb.debian.org/debian/pool/main/g/glibc/libc6_2.41-12+deb13u5_amd64.deb
+3c71917b490d1a17aed43196a2787a256ecf060526cdb20216a74bedc061b150  https://deb.debian.org/debian/pool/main/g/gcc-14/libgcc-s1_14.2.0-19_amd64.deb
+ab1fa05837aa7a92aae748fd07a18a35f7d18bb4a71c4724fe2bbf0e32089de0  https://deb.debian.org/debian/pool/main/g/gcc-14/libstdc++6_14.2.0-19_amd64.deb
+5b6825de4263824b78c4c51f6476414f3b4e89c2ab63e81dc8b9b5501e867cf6  https://deb.debian.org/debian/pool/main/g/gcc-14/gcc-14-base_14.2.0-19_amd64.deb
