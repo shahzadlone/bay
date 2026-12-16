@@ -1,0 +1,209 @@
+#!/usr/bin/env -S python3 -I
+"""Opt-in Linux acceptance: disposable Live, Draft, OCI and optional gVisor.
+
+Run after cargo build --locked -p bay-cli. No network or accounts. Requires
+an unprivileged delegated cgroup, merged /usr, ldd and the pinned runtimes.
+"""
+import argparse
+import fcntl
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import signal
+import socket
+import struct
+import subprocess
+import tarfile
+import tempfile
+import termios
+import time
+
+
+BAY = Path(__file__).resolve().parents[1] / 'target/debug/bay'
+
+
+def image(layout):
+    blobs = layout / 'blobs/sha256'
+    blobs.mkdir(parents=True)
+
+    def store(kind, payload):
+        if not isinstance(payload, bytes):
+            payload = json.dumps(payload).encode()
+        digest = hashlib.sha256(payload).hexdigest()
+        (blobs / digest).write_bytes(payload)
+        return {'digest': 'sha256:' + digest, 'size': len(payload),
+                'mediaType': 'application/vnd.oci.image.' + kind}
+
+    paths = {Path('/usr/bin') / name for name in ['bash', 'true', 'cat']}
+    for path in sorted(paths):
+        deps = subprocess.check_output(['/usr/bin/ldd', path], text=True,
+                                       env={'PATH': '/usr/bin', 'LC_ALL': 'C'})
+        paths.update(Path(name) for name in re.findall(r'(/[^\s]+) \(0x', deps))
+    layer = io.BytesIO()
+    with tarfile.open(fileobj=layer, mode='w', format=tarfile.USTAR_FORMAT, dereference=True) as archive:
+        for path in sorted(paths):
+            name = path.relative_to('/') if path.is_relative_to('/usr') else 'usr' + str(path)
+            archive.add(path, arcname=str(name), recursive=False)
+    data = store('layer.v1.tar', layer.getvalue())
+    config = store('config.v1+json', {'architecture': 'amd64', 'os': 'linux',
+                                     'rootfs': {'type': 'layers', 'diff_ids': [data['digest']]}})
+    return store('manifest.v1+json', {'schemaVersion': 2, 'config': config, 'layers': [data],
+                                      'mediaType': 'application/vnd.oci.image.manifest.v1+json'})['digest']
+
+
+def interrupt(ws):
+    """Signal only this trial's verified controller, via a stable pidfd."""
+    scope = Path((ws / 'scope').read_text())
+    for limit in ('memory.max', 'cpu.max'):
+        if (scope / limit).exists():
+            assert (scope / limit).read_text().split()[0] == 'max'
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.connect(str(ws / 'control.sock'))
+        pid, uid, _ = struct.unpack('3i', connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        fd = os.pidfd_open(pid)
+        try:
+            proc = Path('/proc') / str(pid)
+            if (uid != os.getuid() or not (proc / 'exe').samefile(BAY)
+                    or (proc / 'cmdline').read_bytes().split(b'\0')[1:] != [b'__serve', ws.name.encode(), b'']
+                    or b'BAY_HOME=' + bytes(ws.parents[1]) not in (proc / 'environ').read_bytes().split(b'\0')):
+                raise RuntimeError('unexpected controller identity')
+            signal.pidfd_send_signal(fd, signal.SIGKILL)
+            if not select.select([fd], [], [], 5)[0]:
+                raise RuntimeError('controller still active')
+        finally:
+            os.close(fd)
+    with (scope / 'cgroup.events').open() as events:
+        poll = select.poll()
+        poll.register(events, select.POLLPRI)
+        until = time.monotonic() + 8
+        while 'populated 0' not in events.read().splitlines():
+            if not poll.poll(max(0, int((until - time.monotonic()) * 1000))):
+                raise RuntimeError('workload survived controller loss')
+            events.seek(0)
+
+
+def exercise(base, runsc):
+    state = base / 'state'
+    cwd = base / 'original'
+    cwd.mkdir(mode=0o700)
+    canary = base / 'canary'
+    canary.write_text('untouched')
+    (cwd / 'work').write_text('before')
+    env = {'HOME': str(base), 'PATH': '/usr/bin:/bin', 'TERM': 'xterm-256color', 'BAY_HOME': str(state)}
+    if runsc:
+        env['BAY_RUNSC'] = str(runsc.resolve(strict=True))
+
+    def run(*args, refused=False):
+        p = subprocess.run([BAY, *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=30)
+        if (p.returncode == 0) == refused:
+            raise RuntimeError((args, p.returncode, p.stdout, p.stderr))
+        return p.stdout.strip()
+
+    def terminal(args, marker, action):
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 35, 132, 0, 0))
+        process = subprocess.Popen([BAY, *args], cwd=cwd, env=env, stdin=slave, stdout=slave, stderr=slave)
+        os.close(slave)
+        screen = bytearray()
+
+        def expect(token):
+            until = time.monotonic() + 15
+            while token not in screen:
+                timeout = max(0, until - time.monotonic())
+                if not select.select([master], [], [], timeout)[0]:
+                    raise RuntimeError((token, screen[-600:]))
+                try:
+                    screen.extend(os.read(master, 8192))
+                except OSError as e:
+                    raise RuntimeError(screen[-600:]) from e
+
+        try:
+            expect(marker)
+            if action:
+                os.write(master, action)
+                expect(b'proof=81')
+                os.write(master, b'\x1d')
+            else:
+                os.write(master, b'q')
+            if process.wait(8):
+                raise RuntimeError(screen[-600:])
+        finally:
+            os.close(master)
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+    run('init')
+    run('enroll', 'direct', '--from', '.', '--live', '--quiesced', '--yes')
+    terminal(['-i'], b'Live Mode', None)
+    try:
+        terminal([], b'Ctrl-]', b'echo changed > work; echo proof=$((9*9))\r')
+        assert (cwd / 'work').read_text().strip() == 'changed'
+        run('checkpoint', '--label', 'detached')
+        run('stop')
+    finally:
+        if any(state.glob('workspaces/*/control.sock')):
+            run('emergency-stop')
+    run('exec', 'direct', '--', '/bin/sh', '-ec',
+        'test ! -e "$1"; ! printf replaced > "$1"; printf durable > work', 'child', canary)
+    assert canary.read_text() == 'untouched' and (cwd / 'work').read_text() == 'durable'
+    preview = json.loads(run('restore', 'origin', '-n'))
+    assert str(cwd) in preview['target']
+    run('restore', 'origin', '--confirm', preview['plan_id'])
+    assert (cwd / 'work').read_text() == 'before'
+    print('Live: dashboard, PTY, detach, checkpoint, stop, host restore, sibling canary passed')
+
+    cwd = base / 'draft'
+    cwd.mkdir(mode=0o700)
+    ident = run('enroll', 'trial', '--empty', '--bind', '.', '--yes')
+    run('exec', 'trial', '--', '/bin/bash', '-c', 'echo original > marker')
+    before = json.loads(run('checkpoint', 'list'))
+    ws = state / 'workspaces' / ident
+    try:
+        terminal([], b'Ctrl-]', b'echo latest > marker; echo durable > ~/saved; sync; echo proof=$((9*9))\r')
+        interrupt(ws)
+        assert json.loads(run('checkpoint', 'list')) == before
+        terminal([], b'Ctrl-]', b'[[ $(<marker) = latest && $(<~/saved) = durable ]] && echo proof=$((9*9))\r')
+        run('stop')
+        assert len(json.loads(run('checkpoint', 'list'))) == len(before) + 1
+        print('Draft: abrupt controller loss, exact history, latest durable files and graceful reopen passed')
+    finally:
+        if (ws / 'control.sock').exists():
+            run('emergency-stop')
+    layout = base / 'image'
+    digest = image(layout)
+    run('image', 'add', '--oci', layout, '--digest', digest)
+    key = base / 'key'
+    run('keygen', key)
+    for target in ['container'] + (['gvisor'] if runsc else []) + ['process']:
+        args = ['migrate', '--barrier', target, '--key', key, '--out', base / (target + '.bay')]
+        if target != 'process':
+            args.extend(['--oci', digest])
+        review = json.loads(run(*args, '-n'))['plan_id']
+        run(*args, '--confirm', review)
+        after = json.loads(run('plan'))
+        assert (after['id'], after['barrier'], after['network']) == (ident, target, 'off')
+        assert run('exec', 'trial', '--', '/usr/bin/cat', 'marker') == 'latest'
+        try:
+            terminal([], b'Ctrl-]', b'echo proof=$((9*9))\r')
+            run('stop')
+        finally:
+            if any(state.glob('workspaces/*/control.sock')):
+                run('emergency-stop')
+        print(target + ': same identity, private file, PTY and cold stop passed')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--runsc', type=Path, help='include the pinned gVisor runtime')
+    options = parser.parse_args()
+    if not __debug__ or os.getuid() == 0:
+        raise SystemExit('use unprivileged Python without -O')
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-proof-') as temp:
+        exercise(Path(temp), options.runsc)
