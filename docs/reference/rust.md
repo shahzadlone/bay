@@ -185,7 +185,7 @@ This checks unique node identities, crash recovery and refreshed private GraphQL
 
 To run a staged harness in a Trial, add `--tool gents` (or `omp` or `pi`) to **both** creation commands. Review the exact SHA-256 in the preview. Bay copies a pin, not the executable or the parent identity. A parent update does not change an existing Trial. Omit `--tool` to grant no staged binaries. Promotions copy project data only; install any required tools separately.
 
-For a stopped **Process** parent, select the checkpoint inputs explicitly. Each Trial receives a different UUID, a private copy of the selected project data, an empty home, no grants and no network. It never runs the parent's entry command. The preview lists the selected manifests, including ignored files. Review them before confirmation. The current selection accepts non-hidden top-level files or trees with no hidden children, links or special files, up to 8 MiB combined. The checkpoint is materialized in private temporary storage during review, so allow space for the full tree.
+For a stopped **Process** parent, select the checkpoint inputs explicitly. Each Trial receives a different UUID, a private copy of the selected project data, an empty home and, by default, no grants or network. It never runs the parent's entry command. The preview lists the selected manifests, including ignored files. Review them before confirmation. The current selection accepts non-hidden top-level files or trees with no hidden children, links or special files, up to 8 MiB combined. The checkpoint is materialized in private temporary storage during review, so allow space for the full tree.
 
 ```sh
 bay trial create --from latest --path src --path Cargo.toml -n
@@ -208,6 +208,22 @@ bay trial discard "$attempt" --confirm "$discard_id"
 
 Promotion preserves the whole current project in a new offline Draft, not the Trial home or running processes. It blocks further execution in that Trial. Retrying the same promotion or discard confirmation does not duplicate the action. Discard removes only that attempt. Each registry admits at most 16 retained Trials. `--ttl` is seconds (default 3600, maximum 86400); expiry cuts off execution, not storage. Inspect and explicitly discard expired or failed attempts. This is not a disk quota or automated cleanup service. The host adapter accepts the Trial UUID for bounded tasks, transfer, receipts and cancellation; it is not a delegated controller for an untrusted agent.
 
+### Give one Trial a local model
+
+Use a balanced Process parent with a trusted Chat Completions server on `127.0.0.1` and no credentials. Approve a short-lived route in the parent, then review the exact model, URL, discovery scope and expiry with the selected inputs and tools:
+
+```sh
+bay policy grant-model local --model qwen --url http://127.0.0.1:8080/v1/chat/completions --ttl 15m
+bay trial create --path src --tool gents --model local -n
+attempt=$(bay trial create --path src --tool gents --model local --confirm "$plan_id")
+bay trial exec "$attempt" -- gents init --node-name test --model-name qwen \
+  --tool-package minimal --backend-preset llama-cpp --openai-wire-api chat-completions \
+  --inference-url http://127.0.0.1:48891/local/v1
+bay policy revoke local
+```
+
+`--model` names the **parent route**, not the model ID. Every process in this Trial can send project data to that service. The broker also checks the local server's `/v1/models` endpoint for Gents readiness, returning only the approved model ID, not the rest of the catalog. Keep the loopback port under your control. Other grants, credentials and direct Internet access stay unavailable. Replacing the parent policy or changing its approved configuration invalidates the selection, even if you later restore the original text. Revoke before shutting down the service. After revocation, create a newly reviewed Trial to run again; you can still inspect and discard the old one. Promotion never carries the route into the new Draft. Trusted adapter clients must negotiate `trial_model` and pass `model: "local"` alongside the reviewed `provision` fields.
+
 ## Private host adapter
 
 `bay adapter` reads framed requests on stdin and writes replies on stdout. **Only a trusted host client** should launch it. Do not give the pipe, registry or host binary to a workload. The v1 batch capability is for a **stopped Process Draft with network off**. It refuses Live, other barriers and other network modes rather than converting them. Use `bay` for interactive sessions. This adapter does not attach to a terminal, run a daemon or authorize a new agent.
@@ -224,6 +240,52 @@ Use `bay_execution::Client::connect` with the child's stdout, stdin and required
 The [Harbor provider](../../tools/harbor/bay_harbor.py) uses `import_path = "bay_harbor:BayEnvironment"` with `tools/harbor` on the trusted Python import path. Use Harbor 0.28.0, an empty environment definition, Linux and explicit `no-network`. Supply trusted host options `bay` (absolute executable), `registry` (private registry), `parent` (UUID), `point`, `paths`, `ttl` and `approval` (the exact Trial creation preview ID). Never accept these options from task content. A fresh instance provisions a separate Trial with the approved inputs. `stop(delete=False)` keeps the files until explicitly discarded, subject to expiry. `delete=True` authorizes disposal of that automated attempt, not the template.
 
 Run `python -I tools/harbor/qualify.py --bay target/debug/bay` from a Python environment with Harbor installed. The adapted arithmetic fixture compares a no-op leaving an incorrect initial answer untouched and a reference solution with native controls. It uses separate verifier Trials and checks missing evidence and deadlines. This does not qualify an unmodified benchmark, arbitrary Docker builds, a model or a privileged installer. Provide commands as Bash text, use `/work/repo`, and transfer to new paths only. Downloads are private, non-executable data. Unsupported users, resource settings, mounts and Internet access are refused.
+
+### Compare signed model requests
+
+Only one lab may claim the same model file at a time. A busy fixture, memory pressure or a low disk reserve aborts the run; resolve contention before starting a new comparison.
+
+Use the [pinned model fixture](../acceptance.md) (`llama/llama-server`, runtime libraries and `cache/qwen-verified.gguf` under `BAY_E2E_FIXTURES`), a trusted Gents rc8 executable and a delegated user scope. The stock Gents print command may try to manage a user service. This lab starts a private node explicitly and submits a signed request to its GraphQL endpoint instead.
+
+```sh
+systemd-run --user --quiet --scope -p MemoryMax=5G -p MemorySwapMax=0 \
+  -p TasksMax=512 -p CPUQuota=400% python3 -IB scripts/rust-inference.py \
+  --bay target/release/bay --gents /absolute/path/to/gents
+```
+
+Both runs use new homes, the same model and prompt, minimal tools, no host bash, and separate cold llama.cpp processes. The native control runs Gents without Bay inside a disposable bubblewrap namespace with a private relay to the test server. It is **not** an unrestricted host baseline. Compare `wall_s` (launch, init, request, shutdown), `max_child_rss_kib` (largest child, not total RAM) and `private_kib` (allocated files, excluding shared binaries and model weights). A wrong answer is a model result. Missing terminal output or no token generation is a failed infrastructure check.
+
+With Harbor 0.28.0 installed, append `--harbor` to run the [adapted model case](../../tools/harbor/local_grade.py). The host supplies reviewed `tools` and `model` options. Only `allowlist` with `allowed_hosts = ["127.0.0.1"]` in both policies permits the model, and only through the selected broker route. The agent can't select the provider or use the provider's host network. A fresh `no-network` verifier receives only the answer and ordinary checkpoint input, not the agent's home, tools or model. This uses Harbor's agent and environment factories, not the upstream Gents root installer or an unchanged benchmark suite.
+
+<details>
+<summary>What did the local check actually demonstrate?</summary>
+
+One signed arithmetic request asking for `21 × 2` on Linux with Gents rc8 and the pinned Qwen model. Each arm logged two token generations and returned the required terminal answer, `42`.
+
+| Run | Wall | Turn | Largest child RSS | Private allocation |
+| --- | ---: | ---: | ---: | ---: |
+| Process Trial | 7.947 s | 6.400 s | 548,736 KiB | 784 KiB |
+| Native control | 7.879 s | 6.171 s | 568,364 KiB | 740 KiB |
+
+The Harbor agent ran separately against a warm server. Its isolated verifier returned `1`; the no-op and reference controls returned `0` and `1`. These observations are not throughput, general coding quality or a performance guarantee. They exclude enrollment, model loading and the shared executable. A cold model process does not clear the host filesystem cache.
+
+</details>
+
+### Qualify the Gents evaluation node
+
+This is a [separate provider patch](../../tools/gents/rc8.patch), **not** a flag in the published Gents binary. Use the [rc8 source archive](https://github.com/gents-ai/gents/archive/refs/tags/v1.0.0-rc8.tar.gz) and the matching Linux x86-64 release binary. Both are checked by digest. Supply a **new** checkout directory. The smoke test uses Cargo offline for the controller; cache its dependencies first.
+
+```sh
+python3 -IB tools/gents/prepare.py "$archive" .build/gents-private
+systemd-run --user --quiet --scope -p MemoryMax=5G -p MemorySwapMax=0 \
+  -p TasksMax=512 -p CPUQuota=300% python3 -IB tools/gents/qualify.py \
+  --checkout .build/gents-private/gents-1.0.0-rc8 \
+  --bay target/release/bay --gents "$gents" --model
+```
+
+Without `--model`, the lifecycle drill stays offline. The [qualification driver](../../tools/gents/qualify.py) compiles the actual rc8 `NodeControl` interface with Bay's implementation. It uses a new synthetic node store, signed GraphQL requests, abrupt termination, same-identity restart, graceful stop and controller loss. The optional turn uses the same local Qwen fixture as above. This checks the controller with a real node, **not** Gents's full suite runner, scoring or optimizer.
+
+Restrict use to a trusted single-user lab. The helper exposes an ephemeral host loopback listener for the evaluator, not a remote service. It must be able to rename the two dedicated private directories into the Trial on the **same filesystem**. Keep the signing client separate. A missing cleanup receipt or unsafe output can leave data inside the private Trial. Stop work, inspect the reported Trial and both directory locations, and recover the store and project before confirming discard. Never point this at a personal home or an existing Gents account.
 
 ## Rebuild a toolchain
 
@@ -565,6 +627,14 @@ The base drill qualifies a **test-only, Bay-mediated projection**, not automatic
 Add `--pinc "$BAY_PINC_BIN"` to run the actual `serve-status` and `poll` commands between fresh workspaces on the two guests. This stage also needs `/usr/bin/ldconfig`. Only public identities, clock alignment and readiness are coordinated through the consoles. The challenge and answer travel over the private virtual cable. The driver requires a recipient receipt and checks refusal on both ends after changing a helper or removing the grant.
 
 The guest briefly holds both the boot archive and its expanded files in memory. The driver rejects combined fixture inputs above 560 MiB before starting either guest. Use stripped **copies** for large debug builds; never change an installed, pinned binary in place. For example, use `strip -o "$private/probe" "$probe"` and `strip -o "$private/bay-pinc" "$BAY_PINC_BIN"` and supply the copies to the driver. The drill records the digests of the binaries actually used.
+
+#### Experimental placement across the virtual cable
+
+Build `cargo +nightly-2026-08-20 build --locked --manifest-path tools/placement/Cargo.toml --features vm-lab` and add `--placement tools/placement/target/debug/bay-placement` to the pair command (adjust the target path if using `CARGO_TARGET_DIR`). Only the lab kernels run the scheduler. The normal Bay binary neither listens nor schedules work.
+
+One guest offers a fixed arithmetic grade to the other over mutually pinned PINC. The test kills the worker after it journals its first result, cuts the NIC until the two-second lease expires, and rejects that late result. A new epoch requires explicit retirement. Repeated requests return cached results. The coordinator kills its decision writer after publication, reads back the exact committed grade before checking a duplicate, and verifies refusal after revocation. This is **not exactly-once execution**: the fixture runs twice, once per epoch. Neither side can supply a command, arbitrary payload or model.
+
+Both journals are on disposable guest filesystems. The supervisors, PINC sessions and running kernels survive. Before enabling placement on real machines, use two independently administered devices with separate disks and verified identities. Test simultaneous disconnection, cold restart on both sides, late and conflicting receipts, lost acknowledgements, withdrawal and retirement of the original writer. Require recovery of one authorized decision without making two writable copies. A copy of a VM on the same host cannot demonstrate independent power loss or device custody.
 
 #### Native DefraDB replication trial
 
