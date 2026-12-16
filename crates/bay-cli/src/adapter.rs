@@ -144,6 +144,42 @@ pub(crate) fn trial_exec(root: &Path, id: Uuid, argv: Vec<String>) -> Result<()>
 }
 fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) -> Result<()> {
     let id = match &action {
+        Action::Provision {
+            operation,
+            parent,
+            point,
+            paths,
+            ttl,
+            approval,
+        } => {
+            require!(input.is_empty(), "unexpected lifecycle input");
+            crate::trial::provision(
+                root,
+                *operation,
+                *parent,
+                point.clone(),
+                paths.clone(),
+                *ttl,
+                approval.clone(),
+            )?;
+            return dispatch(
+                root,
+                Action::Inspect {
+                    workspace: *operation,
+                },
+                input,
+                response,
+            );
+        }
+        Action::Dispose {
+            operation,
+            approval,
+        } => {
+            require!(input.is_empty(), "unexpected lifecycle input");
+            crate::trial::dispose(root, *operation, approval.clone())?;
+            response.meta.state = State::Collected;
+            return Ok(());
+        }
         Action::Inspect { workspace } | Action::Receipt { workspace, .. } => *workspace,
         Action::Run { target, .. }
         | Action::Cancel { target, .. }

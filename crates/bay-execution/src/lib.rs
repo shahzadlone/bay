@@ -44,6 +44,7 @@ pub const FEATURES: &[&str] = &[
     "checkpoint",
     "transfer",
     "trial_batch",
+    "trial_lifecycle",
 ];
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -80,6 +81,18 @@ pub struct Request {
 #[derive(Deserialize, Serialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    Provision {
+        operation: Uuid,
+        parent: Uuid,
+        point: String,
+        paths: Vec<String>,
+        ttl: u64,
+        approval: String,
+    },
+    Dispose {
+        operation: Uuid,
+        approval: String,
+    },
     Inspect {
         workspace: Uuid,
     },

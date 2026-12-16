@@ -190,7 +190,7 @@ struct Seed {
     paths: Vec<String>,
     ttl: u64,
 }
-fn create(root: &Path, seed: Seed, request: Approval) -> Result<()> {
+fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -> Result<()> {
     let (parent, _) = workspace::select(root, seed.id.as_deref())?
         .ok_or_else(|| Error::Refused("select a parent workspace".into()))?;
     let _guard = runtime::offline(&parent)?;
@@ -207,7 +207,7 @@ fn create(root: &Path, seed: Seed, request: Approval) -> Result<()> {
     let source = scratch.path().join("source");
     store::dir(&source)?;
     bay_history::materialize(&parent, &point.id, &source)?;
-    let id = Uuid::new_v4();
+    let id = operation.unwrap_or_else(Uuid::new_v4);
     let stage = scratch.path().join(id.to_string());
     store::dir(&stage)?;
     let project = stage.join("project");
@@ -215,9 +215,9 @@ fn create(root: &Path, seed: Seed, request: Approval) -> Result<()> {
     let inputs = copy_inputs(&source, &project, &seed.paths)?;
     let policy = config::digest(&cfg)?;
     let details = json!({"action":"create","parent":cfg.id,"policy":policy,"point":point.id,"digest":point.manifest_sha256,"inputs":inputs,"ttl_seconds":seed.ttl,"effect":"Independent offline Process copy. Includes selected ignored files. No private home data, tools, grants, automatic entry or host binding."});
-    if review(&request, details)?.is_none() {
+    let Some(hash) = review(&request, details)? else {
         return Ok(());
-    }
+    };
     let _registry = store::lock(root)?;
     let trials = root.join("trials");
     store::dir(&trials)?;
@@ -238,8 +238,23 @@ fn create(root: &Path, seed: Seed, request: Approval) -> Result<()> {
         promotion: Uuid::new_v4(),
     };
     store::put(&stage.join("trial.json"), &serde_json::to_vec(&trial)?)?;
+    if operation.is_some() {
+        require!(
+            !root.join("workspaces").join(id.to_string()).try_exists()?
+                && !retired(root, id).try_exists()?,
+            "operation already used"
+        );
+        let binding = config::digest(&(cfg.id, &seed.from, &seed.paths, seed.ttl, &hash))?;
+        store::put(&stage.join("automation"), binding.as_bytes())?;
+        store::put(
+            &stage.join("disposal"),
+            config::digest(&("dispose", id, &hash))?.as_bytes(),
+        )?;
+    }
     publish(&stage, &trials, id)?;
-    println!("{id}");
+    if operation.is_none() {
+        println!("{id}");
+    }
     Ok(())
 }
 fn status(root: &Path, id: Uuid) -> Result<Value> {
@@ -379,6 +394,11 @@ fn discard(root: &Path, ws: &Path, trial: &Trial, request: Approval) -> Result<(
     let Some(hash) = review(&request, details)? else {
         return Ok(());
     };
+    retire(root, ws, trial, &hash)?;
+    println!("{}", trial.id);
+    Ok(())
+}
+fn retire(root: &Path, ws: &Path, trial: &Trial, hash: &str) -> Result<()> {
     let _registry = store::lock(root)?;
     let retired = root.join("retired-trials");
     store::dir(&retired)?;
@@ -390,7 +410,6 @@ fn discard(root: &Path, ws: &Path, trial: &Trial, request: Approval) -> Result<(
     File::open(ws.parent().unwrap())?.sync_all()?;
     fs::remove_dir_all(retired.join(trial.id.to_string()))?;
     File::open(retired)?.sync_all()?;
-    println!("{}", trial.id);
     Ok(())
 }
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
@@ -412,6 +431,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                     ttl,
                 },
                 review,
+                None,
             );
         }
         Command::List => return list(root),
@@ -424,7 +444,9 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let ws = root.join("trials").join(id.to_string());
     if let Command::Discard { ref review, .. } = cmd {
         if !ws.try_exists()? {
-            return retry_discard(root, id, review);
+            retry_discard(root, id, review)?;
+            println!("{id}");
+            return Ok(());
         }
     }
     store::private(&ws)?;
@@ -456,6 +478,75 @@ fn retry_discard(root: &Path, id: Uuid, request: &Approval) -> Result<()> {
         fs::remove_dir_all(path)?;
         File::open(base)?.sync_all()?;
     }
-    println!("{id}");
     Ok(())
+}
+fn retired(root: &Path, id: Uuid) -> std::path::PathBuf {
+    root.join("retired-trials").join(format!("{id}.receipt"))
+}
+pub(crate) fn provision(
+    root: &Path,
+    op: Uuid,
+    parent: Uuid,
+    point: String,
+    paths: Vec<String>,
+    ttl: u64,
+    approval: String,
+) -> Result<()> {
+    require!(
+        op.get_version_num() == 4
+            && !paths.is_empty()
+            && (1..=86400).contains(&ttl)
+            && bay_core::valid_digest(&approval),
+        "invalid Trial specification"
+    );
+    let ws = root.join("trials").join(op.to_string());
+    if ws.try_exists()? {
+        store::private(&ws)?;
+        let cfg = config::load(root, &ws)?;
+        let trial = load(&ws, &cfg)?;
+        require!(
+            trial.parent == parent
+                && store::read(&ws.join("automation"))?
+                    == config::digest(&(parent, &point, &paths, ttl, &approval))?,
+            "different provisioning request"
+        );
+        return Ok(());
+    }
+    create(
+        root,
+        Seed {
+            id: Some(parent.to_string()),
+            from: point,
+            paths,
+            ttl,
+        },
+        Approval {
+            dry_run: false,
+            confirm: Some(approval),
+        },
+        Some(op),
+    )
+}
+pub(crate) fn dispose(root: &Path, op: Uuid, approval: String) -> Result<()> {
+    let ws = root.join("trials").join(op.to_string());
+    let proof = config::digest(&("dispose", op, &approval))?;
+    if !ws.try_exists()? {
+        return retry_discard(
+            root,
+            op,
+            &Approval {
+                dry_run: false,
+                confirm: Some(proof),
+            },
+        );
+    }
+    store::private(&ws)?;
+    let _guard = runtime::offline(&ws)?;
+    let cfg = config::load(root, &ws)?;
+    let trial = load(&ws, &cfg)?;
+    require!(
+        store::read(&ws.join("disposal"))? == proof,
+        "not an approved automated Trial"
+    );
+    retire(root, &ws, &trial, &proof)
 }
