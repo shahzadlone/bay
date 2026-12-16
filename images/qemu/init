@@ -1,0 +1,49 @@
+#!/bin/sh
+# Run first as PID 1, then once per service under BusyBox init.
+set -eu
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin TERM=xterm-256color
+umask 022
+
+# A successful full-control return means shutdown. Fail closed on setup
+# errors or loss of either service too: never restart into a live session.
+trap 'poweroff -f' EXIT
+case ${1-} in
+    full-control|full-terminal)
+        /usr/local/bin/bay-guest "$1" </dev/null
+        exit 0 ;;
+    '') ;;
+    *) exit 1 ;;
+esac
+
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mkdir -p /dev/pts /dev/shm
+mount -t devpts -o gid=5,mode=0620,ptmxmode=0666 devpts /dev/pts
+mount -t tmpfs -o nosuid,nodev,mode=1777 tmpfs /dev/shm
+ln -s /proc/self/fd /dev/fd
+ln -s /proc/self/fd/0 /dev/stdin
+ln -s /proc/self/fd/1 /dev/stdout
+ln -s /proc/self/fd/2 /dev/stderr
+mount -t tmpfs -o nosuid,nodev,mode=0755 tmpfs /run
+mkdir /run/lock
+mount -t tmpfs -o nosuid,nodev,mode=1777 tmpfs /tmp
+
+# Virtio ports can appear asynchronously, even with built-in drivers.
+tries=100
+until [ -b /dev/vda ] && [ -c /dev/vport0p1 ] && [ -c /dev/vport0p2 ]; do
+    tries=$((tries - 1))
+    [ "$tries" -gt 0 ]
+    sleep 0.05
+done
+chmod 0600 /dev/vport0p1 /dev/vport0p2
+mount -t ext4 -o nosuid,nodev /dev/vda /volume
+chmod 0700 /volume
+mkdir -p /volume/work /volume/home
+chown 1000:1000 /volume/work
+chmod 0700 /volume/work
+mount -o bind /volume/work /work
+mount -o bind /volume/home /home
+
+# BusyBox reaps orphaned descendants. No getty, login shell or respawn.
+exec /sbin/init
