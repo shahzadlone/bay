@@ -101,10 +101,8 @@ fn private_defra_release_refusal() -> Result<()> {
         assert_eq!(local.latest[&journal::parse_id(&id)?].dirty, Some(0));
         return Ok(());
     }
-    let Some(binary) = env::var_os("BAY_DEFRA_TEST_BIN") else {
-        eprintln!("skipping private DefraDB check: BAY_DEFRA_TEST_BIN not set");
-        return Ok(());
-    };
+    let binary = env::var_os("BAY_DEFRA_TEST_BIN")
+        .expect("set BAY_DEFRA_TEST_BIN to the pinned v0.20.0 binary; see bay-catalog docs");
     assert!(Path::new(&binary).is_absolute());
     assert!(!rustix::process::geteuid().is_root());
     let status = Command::new("bwrap")

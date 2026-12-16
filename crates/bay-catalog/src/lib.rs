@@ -17,7 +17,9 @@
 //! On x86-64 Linux, unpack the release's `defra_v0.20.0_linux_amd64.tar.gz`
 //! (SHA-256 `654ecc7e48c88744a2d0bb3bd4697de95eec6b806b258c4ee2a639a871236c29`).
 //! Run `BAY_DEFRA_TEST_BIN=/absolute/path/to/defra cargo test -p bay-catalog private_defra_release_refusal -- --ignored --nocapture`.
-//! This checks **refusal**, not successful projection. Requires unprivileged
+//! This checks **refusal**, not successful projection. The test is ignored by
+//! default; explicitly running it without the binary fails rather than reporting
+//! an unexecuted qualification as passing. Requires unprivileged
 //! Bubblewrap, iproute2, socat, curl, jq, Python 3, OpenSSL and coreutils.
 //! The check pins the unpacked binary and uses an empty memory store, a private
 //! loopback namespace, no P2P or telemetry and synthetic identities only.
