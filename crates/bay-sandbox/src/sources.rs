@@ -12,7 +12,7 @@ use crate::{Error, Result, descriptors::Descriptors};
 const PATH_DIR: OFlags = OFlags::PATH.union(OFlags::DIRECTORY);
 const READ: OFlags = OFlags::RDONLY.union(OFlags::NONBLOCK).union(OFlags::NOCTTY);
 
-fn directory(path: &Path) -> Result<File> {
+pub(super) fn directory(path: &Path) -> Result<File> {
     if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
         return Err(Error::InvalidPath(path.into()));
     }

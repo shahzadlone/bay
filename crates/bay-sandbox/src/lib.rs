@@ -53,12 +53,18 @@ pub enum Error {
 
 /// Exercise the mandatory isolation controls with an empty, transient workspace.
 pub fn preflight() -> Result<()> {
+    preflight_image(None)
+}
+
+/// Test the exact operator-verified /usr tree with no project or home mounted.
+pub fn preflight_image(usr: Option<&Path>) -> Result<()> {
     let result = build(
         None,
         &["/usr/bin/true".into()],
         "/work/repo",
         None,
         Session::Batch,
+        usr,
     )?
     .output()?;
     if !result.status.success() {
@@ -75,19 +81,19 @@ pub fn preflight() -> Result<()> {
 /// status, including failure to establish isolation, must never trigger a retry
 /// outside the sandbox.
 pub fn command(ws: &Path, argv: &[String], cwd: &str, broker: Option<&Path>) -> Result<Command> {
-    build(Some(ws), argv, cwd, broker, Session::Batch)
+    build(Some(ws), argv, cwd, broker, Session::Batch, None)
 }
 
 /// Observe untrusted working files offline without mounting the persistent
 /// home, broker or staged tools. Git must not refresh the index on a status read.
 pub fn observe(ws: &Path, argv: &[String]) -> Result<Command> {
-    build(Some(ws), argv, "/work/repo", None, Session::Observe)
+    build(Some(ws), argv, "/work/repo", None, Session::Observe, None)
 }
 
 /// As [`command`], but retain a **fresh** controlling PTY. The launcher must
 /// supply a new session and acquire its private PTY slave before executing.
 pub fn terminal(ws: &Path, argv: &[String], cwd: &str, broker: Option<&Path>) -> Result<Command> {
-    build(Some(ws), argv, cwd, broker, Session::Terminal(None))
+    build(Some(ws), argv, cwd, broker, Session::Terminal(None), None)
 }
 
 /// As [`terminal`], with a one-byte setup handshake. Drop the command after
@@ -99,6 +105,29 @@ pub fn terminal_ready(
     cwd: &str,
     broker: Option<&Path>,
 ) -> Result<(Command, File)> {
+    interactive(ws, argv, cwd, broker, None)
+}
+
+pub fn container(ws: &Path, argv: &[String], cwd: &str, usr: &Path) -> Result<Command> {
+    build(Some(ws), argv, cwd, None, Session::Batch, Some(usr))
+}
+
+pub fn container_terminal(
+    ws: &Path,
+    argv: &[String],
+    cwd: &str,
+    usr: &Path,
+) -> Result<(Command, File)> {
+    interactive(ws, argv, cwd, None, Some(usr))
+}
+
+fn interactive(
+    ws: &Path,
+    argv: &[String],
+    cwd: &str,
+    broker: Option<&Path>,
+    usr: Option<&Path>,
+) -> Result<(Command, File)> {
     let (read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
     let cmd = build(
         Some(ws),
@@ -106,6 +135,7 @@ pub fn terminal_ready(
         cwd,
         broker,
         Session::Terminal(Some(write.into())),
+        usr,
     )?;
     Ok((cmd, read.into()))
 }
@@ -122,6 +152,7 @@ fn build(
     cwd: &str,
     broker: Option<&Path>,
     session: Session,
+    usr: Option<&Path>,
 ) -> Result<Command> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64"))
         || geteuid().is_root()
@@ -177,6 +208,12 @@ fn build(
         Session::Terminal(ready) => ready,
     };
     let mut fds = Descriptors::default();
+    if let Some(usr) = usr {
+        let file = sources::directory(usr)?;
+        fds.bind(&mut cmd, "--ro-bind-fd", file, "/usr");
+    } else {
+        system_runtime(&mut cmd)?;
+    }
     runtime(&mut cmd, &mut fds)?;
     if let Some(root) = ws {
         sources::workspace(&mut cmd, &mut fds, root, cwd, observing)?;
@@ -192,7 +229,7 @@ fn build(
     Ok(cmd)
 }
 
-fn runtime(cmd: &mut Command, fds: &mut Descriptors) -> Result<()> {
+fn system_runtime(cmd: &mut Command) -> Result<()> {
     // Use the distribution's merged-/usr runtime, not /, /usr/local, host
     // account databases, /etc configuration, host procfs or a session bus.
     for dir in [
@@ -207,6 +244,10 @@ fn runtime(cmd: &mut Command, fds: &mut Descriptors) -> Result<()> {
     if Path::new("/usr/libexec").try_exists()? {
         cmd.args(["--ro-bind", "/usr/libexec", "/usr/libexec"]);
     }
+    Ok(())
+}
+
+fn runtime(cmd: &mut Command, fds: &mut Descriptors) -> Result<()> {
     cmd.args([
         "--symlink",
         "usr/bin",
