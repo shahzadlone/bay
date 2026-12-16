@@ -304,6 +304,48 @@ def upgrade(lab, member, key, reference):
     lab.note('upgrade', source=member, workspace=ident)
 
 
+def historical(lab, legacy, name, key, archive, image):
+    """Create a real v1 guest and restore its opaque backup with its own client."""
+    reference, _ = pin(legacy.resolve(strict=True), lab.root / 'reference', executable=True)
+
+    def old(*args):
+        return lab.cmd([reference, *args])
+
+    old('image', 'add', '--sha256', image, lab.image)
+    lab.admit()
+    old('enroll', '--image', image, '--entry', 'shell', name)
+    lab.admit()
+    old('exec', name, '--', 'sh', '-ec', 'echo staged > item; git add item; '
+        'echo dirty > item; echo extra > other; echo home > ~/proof')
+    old('stop', name)
+    record = lab.stores['s'] / 'projects' / (name + '.json')
+    original = digest(record)
+    args = ['export', name, '--key', key, '--out', archive]
+    require(lab.bay(*args, expect=False).returncode and not archive.exists(),
+            'unpaired image passed normal backup validation')
+    lab.admit()
+    lab.bay(*args, '--preserve-guest')
+    require(digest(record) == original, 'preservation changed source ownership')
+    expected = {'kind': 'backup', 'projects': [name]}
+    for client in (old, lab.bay):
+        require(json.loads(client('verify', '--key', key, archive).stdout) == expected,
+                'unexpected historical inventory')
+    target = lab.prefix + '-historical'
+
+    def destination(*args):
+        return lab.cmd([reference, *args], dest='d')
+
+    destination('init')
+    lab.admit()
+    destination('import', '--fork', target, '--key', key, archive)
+    lab.admit()
+    result = destination('exec', target, '--', 'sh', '-ec', 'git show :item; cat item other ~/proof')
+    require(result.stdout.splitlines() == ['staged', 'dirty', 'extra', 'home'],
+            'historical guest did not recover private work')
+    destination('stop', target)
+    lab.note('historical-recovery', source=name, restored=target)
+
+
 def exercise(lab, scenario, legacy):
     src, dst = lab.stores['s'], lab.stores['d']
     alpha, beta = lab.prefix + '-source', lab.prefix + '-fork'
@@ -316,6 +358,9 @@ def exercise(lab, scenario, legacy):
     lab.bay('init')
     lab.bay('keygen', key)
     lab.bay('keygen', wrong)
+    if scenario == 'historical':
+        historical(lab, legacy, alpha, key, archive, image)
+        return
     lab.bay('image', 'add', '--sha256', image, lab.image)
     if scenario == 'migration':
         migration(lab, key, image)
@@ -477,16 +522,16 @@ def cleanup(lab):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, default=ROOT / 'target/debug/bay')
-    parser.add_argument('--case', choices=['all', 'backup', 'migration', 'upgrade'], default='all')
+    parser.add_argument('--case', choices=['all', 'backup', 'migration', 'upgrade', 'historical'], default='all')
     parser.add_argument('--legacy', type=Path, help='also round-trip a library through this Go CLI')
     parser.add_argument('--msb', type=Path, default=os.environ.get('BAY_MSB', BUILD / 'runtime/msb'))
     parser.add_argument('--image', type=Path, default=BUILD / 'rust-guest-image/shell.tar')
     parser.add_argument('--in-scope', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.legacy and args.case == 'migration':
-        parser.error('--legacy requires --case backup, upgrade or all')
-    if not args.legacy and args.case == 'upgrade':
-        parser.error('--case upgrade requires --legacy')
+        parser.error('--legacy is not used for the migration-only case')
+    if not args.legacy and args.case in ('upgrade', 'historical'):
+        parser.error('--case upgrade and historical require --legacy')
     if not args.in_scope:
         os.execv('/usr/bin/systemd-run', ['systemd-run', '--user', '--scope', '--quiet',
                  '-p', 'MemoryMax=6G', '-p', 'MemorySwapMax=0', '-p', 'TasksMax=512',

@@ -216,6 +216,19 @@ bay status vm-recovered --json
 
 Use only a trusted backup and guest image. The new VM has no folder binding or inherited network grants. Dirty, staged and untracked work and private-home data can be present. An interrupted import reserves the new ID for that archive. Retry the same command, not a different archive under that ID. A completed import cannot be replayed to overwrite later work. Do not use a move archive. Run the [guarded recovery drill](../../scripts/rust-vm.py) with a paired shell image and a disposable local runtime, not a personal registry.
 
+### Preserve a historical guest
+
+If a stopped v1 VM predates the Rust guest protocol, use its original client to stop it. Keep that client and the matching runtime available for restore. The Rust command below backs up the **existing guest unchanged**. It does not boot it, convert it, move ownership or certify that the Rust client can run it.
+
+```sh
+bay export vm-old --preserve-guest --key "$lab/key" --out "$lab/historical.bay"
+bay verify --key "$lab/key" "$lab/historical.bay"
+# Restore a separate fork with the compatible reference CLI.
+"$reference_bay" import --fork recovered-old --key "$lab/key" "$lab/historical.bay"
+```
+
+This single-VM operation checks the registered image digest and native cold snapshot, but treats guest contents as opaque. Restore only a trusted archive with a compatible client. Verify the recovered work before retiring anything. Never use this flag to authorize an image for execution.
+
 ### Back up a VM library
 
 ```sh

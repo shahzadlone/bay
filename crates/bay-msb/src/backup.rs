@@ -34,6 +34,8 @@ enum Command {
         id: Option<String>,
         #[arg(long)]
         all: bool,
+        #[arg(long, conflicts_with = "all")]
+        preserve_guest: bool,
         #[arg(long)]
         key: PathBuf,
         #[arg(long)]
@@ -71,15 +73,31 @@ enum Command {
 /// writer. `args` includes the subcommand. Never create an operator registry.
 pub fn backup(root: &Path, args: &[String]) -> Result<()> {
     let command = Args::try_parse_from(args).map_err(|_| Error::Refused(
-        "usage: bay export (ID | --all) --key KEY --out FILE | move ID --to OWNER --key KEY --out FILE | import --vm (--as NEW_ID | --fork-prefix PREFIX | --handoff) --key KEY ARCHIVE",
+        "usage: bay export (ID [--preserve-guest] | --all) --key KEY --out FILE | move ID --to OWNER --key KEY --out FILE | import --vm (--as NEW_ID | --fork-prefix PREFIX | --handoff) --key KEY ARCHIVE",
     ))?.command;
     let _guard = shared(root)?;
     match command {
-        Command::Export { id, key, out, .. } => match id {
-            Some(id) => export(root, &id, &key, &out, None),
+        Command::Export {
+            id,
+            key,
+            out,
+            preserve_guest,
+            ..
+        } => match id {
+            Some(id) => export(
+                root,
+                &id,
+                &key,
+                &out,
+                if preserve_guest {
+                    Purpose::Preserve
+                } else {
+                    Purpose::Backup
+                },
+            ),
             None => library(root, &key, &out),
         },
-        Command::Move { id, to, key, out } => export(root, &id, &key, &out, Some(to)),
+        Command::Move { id, to, key, out } => export(root, &id, &key, &out, Purpose::Move(to)),
         Command::Import {
             vm: _,
             handoff: _,
@@ -176,7 +194,18 @@ fn library(root: &Path, key: &Path, out: &Path) -> Result<()> {
     })
 }
 
-fn export(root: &Path, id: &str, key: &Path, out: &Path, to: Option<String>) -> Result<()> {
+enum Purpose {
+    Backup,
+    Preserve,
+    Move(String),
+}
+
+fn export(root: &Path, id: &str, key: &Path, out: &Path, purpose: Purpose) -> Result<()> {
+    let preserve = matches!(purpose, Purpose::Preserve);
+    let to = match purpose {
+        Purpose::Move(owner) => Some(owner),
+        _ => None,
+    };
     let mut db = Locked::select(root, Some(id), false, to.as_deref())?;
     let next = to.map(|dest| successor(&db, dest)).transpose()?;
     require(
@@ -184,7 +213,11 @@ fn export(root: &Path, id: &str, key: &Path, out: &Path, to: Option<String>) -> 
         "stop the VM before export",
     )?;
     let output = VmExport::new(root, key, out)?;
-    let image = source_image(root, &db.project.image)?;
+    let image = if preserve {
+        image::preservation_source(root, &db.project.image)?
+    } else {
+        source_image(root, &db.project.image)?
+    };
     let profile = if db.project.applied.is_empty() {
         None
     } else {

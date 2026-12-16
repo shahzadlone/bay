@@ -59,7 +59,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay fork NAME --key KEY ARCHIVE [-n | --confirm PLAN]
   bay ancestry [POINT --out EMPTY_PRIVATE_DIR] --id NAME
   bay export --key KEY --out ARCHIVE | import [--vm] --key KEY --out NEW_DIR ARCHIVE
-  bay export VM_ID --key KEY --out ARCHIVE | import --vm --as NEW_ID --key KEY ARCHIVE
+  bay export VM_ID [--preserve-guest] --key KEY --out ARCHIVE
+  bay import --vm --as NEW_ID --key KEY ARCHIVE
   bay move VM_ID --to OWNER --key KEY --out ARCHIVE | import --vm --handoff --key KEY ARCHIVE
   bay export --all --key KEY --out ARCHIVE | import --vm --fork-prefix PREFIX --key KEY ARCHIVE
 

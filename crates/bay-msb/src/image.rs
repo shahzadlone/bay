@@ -164,6 +164,12 @@ pub(super) fn open_retained(root: &Path, digest: &str) -> Result<File> {
     stored(root, digest, false)
 }
 
+/// For opaque backups only. VmExport checks the entire object against the
+/// registration pin as it streams. This file is never loaded as a guest.
+pub(super) fn preservation_source(root: &Path, digest: &str) -> Result<File> {
+    stored(root, digest, true)
+}
+
 fn stored(root: &Path, digest: &str, legacy: bool) -> Result<File> {
     require(bay_core::valid_digest(digest), "invalid image digest")?;
     let dir = root.join("images");
