@@ -228,6 +228,21 @@ bay import --vm --fork-prefix recovered- --key "$lab/key" "$lab/library.bay"
 
 For cross-client qualification only, add `--legacy /absolute/path/to/reference/bay --case backup` to `scripts/rust-vm.py`. The guarded drill uses a third disposable registry. It compares both clients' authenticated inventories, round-trips a two-VM library through the Go CLI, then transfers one retired Go registration back to Rust. This tests the paired Rust guest, not every historical guest image. The reference CLI is not a runtime dependency.
 
+### Upgrade a v1 registration to a Draft
+
+Use **only** an independent, stopped, network-off 2 GiB shell VM with the paired portable Rust guest. No pending network replacement, workers, broker authority, profiles or selected agent conversation. Historical images without the portable protocol cannot be converted. An upgrade keeps the private kernel; a later `migrate` can change that choice.
+
+```sh
+bay upgrade vm-demo --as demo-draft --key "$lab/key" --out "$lab/before-upgrade.bay" -n
+# Review the mapping, image, effective settings and losses before confirming.
+bay upgrade vm-demo --as demo-draft --key "$lab/key" --out "$lab/before-upgrade.bay" --confirm "$plan_id"
+bay plan demo-draft
+```
+
+The review maps the old name to a stable UUID and a new name. Bay verifies an independent encrypted disk backup, extracts the checkout and home by booting a disposable snapshot, tests a fresh destination guest and saves Beginning. It seals the retained image read-only, retires the old registration, then publishes the Draft. The old disk stays stopped. The new shell starts at the project root with no folder binding or inherited grants. OS changes outside the two trees remain in the backup only.
+
+If publication fails **after retirement**, fix the reported problem, repeat the same preview and confirm the recovery ID. Do not remove the retirement record or staging area. Before retirement the old VM remains authoritative; choose a new backup path if the previous one was already published.
+
 ### Move one offline VM instead of forking
 
 Initialize an independent registry on the destination. Get its public ID with `bay owner` there. Verify that ID and that the original project name is free **before** retiring the source. Keep an independent backup. This requires an offline, stopped, independent VM without legacy broker authority.
@@ -292,4 +307,4 @@ On **both** channel entries, below `review = "each"`, add `[peers.channels.bridg
 
 For a synthetic private catalog, follow the [pinned DefraDB.rs fixture](../../crates/bay-catalog/src/lib.rs). Scoped replay and independent verification use separate non-admin identities on isolated loopback. `bay catalog rebuild --defra` repairs gaps; `bay catalog query --defra` refuses a stale projection. The v0.20.0 release does not honor the required direct grants. Do not grant admin as a workaround.
 
-**Not a release replacement:** arbitrary OCI images, conversion of existing independent VM registrations to UUID Drafts, cross-machine authorization and complete backup compatibility remain outside this preview. See [the release gates](../../PLAN.md).
+**Not a release replacement:** arbitrary OCI images, unpaired legacy guests, cross-machine authorization and complete backup compatibility remain outside this preview. See [the release gates](../../PLAN.md).
