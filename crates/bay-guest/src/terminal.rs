@@ -461,7 +461,22 @@ impl Guest<'_> {
                 }
                 if action != "ensure" {
                     if portable {
-                        checked(&mut self.tm(true, &["bind-key", "-n", "F6", "detach-client"]))?;
+                        // As in portable-open, rapid input after a command must
+                        // not turn the detach key into pasted application text.
+                        checked(&mut self.tm(
+                            true,
+                            &[
+                                "set-option",
+                                "-g",
+                                "assume-paste-time",
+                                "0",
+                                ";",
+                                "bind-key",
+                                "-n",
+                                "F6",
+                                "detach-client",
+                            ],
+                        ))?;
                     }
                     drop(lock);
                     return Err(self
