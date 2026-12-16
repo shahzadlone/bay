@@ -2,6 +2,7 @@ use crate::{Error, Result, require};
 use bay_core::Project;
 use rustix::fs::{FlockOperation, flock};
 use std::{
+    collections::HashSet,
     fs::{self, File, OpenOptions},
     io::{self, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
@@ -81,12 +82,14 @@ struct Binding {
     binding: Option<String>,
 }
 
-fn check_drafts(root: &Path, p: &Project) -> Result<()> {
+fn drafts(root: &Path) -> Result<Vec<Draft>> {
     let dir = root.join("workspaces");
+    let mut drafts = Vec::new();
     if absent(&dir)? {
-        return Ok(());
+        return Ok(drafts);
     }
     private(&dir)?;
+    let owner = bay_core::owner(root)?;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         private(&entry.path())?;
@@ -100,17 +103,87 @@ fn check_drafts(root: &Path, p: &Project) -> Result<()> {
             .map_err(|_| Error::Refused("invalid Draft lock"))?;
         require(
             draft.schema == 1
-                && draft.owner == p.owner
+                && draft.owner == owner
                 && entry.file_name() == draft.id.to_string().as_str(),
             "unsupported or foreign Draft lock",
         )?;
+        drafts.push(draft);
+    }
+    Ok(drafts)
+}
+
+// Read the two catalogs once, after taking every target lock. In particular,
+// a later collision must not be discovered by publishing the earlier IDs.
+pub(super) struct Targets {
+    projects: Vec<Project>,
+    drafts: Vec<Draft>,
+}
+
+impl Targets {
+    pub(super) fn read(root: &Path) -> Result<Self> {
+        let projects = bay_core::list(root)?;
         require(
-            draft.name != p.id
-                && (p.binding.is_empty() || draft.workspace.binding.as_deref() != Some(&p.binding)),
-            "ID or binding already in use by a Draft",
+            projects.is_empty() || !absent(&root.join("runtime"))?,
+            "registered VMs without a runtime; restore the registry first",
+        )?;
+        Ok(Self {
+            projects,
+            drafts: drafts(root)?,
+        })
+    }
+}
+
+pub(super) struct Cold {
+    pub projects: Vec<Project>,
+    _locks: Vec<File>,
+}
+
+pub(super) fn cold(root: &Path) -> Result<Cold> {
+    // list() is sorted by ID. Keep the catalog until all lifecycle locks
+    // have been taken, then retain just those locks through archive publish.
+    bay_core::owner(root)?;
+    let _catalog = exclusive(&root.join(".catalog.lock"))?;
+    let mut projects = bay_core::list(root)?;
+    let mut names = HashSet::new();
+    let mut duplicates = HashSet::new();
+    for p in &projects {
+        if !names.insert(&p.vm) {
+            duplicates.insert(&p.vm);
+        }
+    }
+    for p in &projects {
+        if p.parent.is_empty() && p.phase != "retired" {
+            require(
+                !duplicates.contains(&p.vm),
+                "ambiguous VM ownership; reconcile duplicate registrations",
+            )?;
+        }
+    }
+    projects.retain(|p| p.parent.is_empty() && p.phase != "retired");
+    require(
+        (1..=256).contains(&projects.len()),
+        "select 1 to 256 non-worker projects",
+    )?;
+    let mut locks = Vec::with_capacity(projects.len());
+    for p in &projects {
+        locks.push(target_lock(root, &p.id)?);
+        require(
+            bay_core::resolve(root, Some(&p.id))? == *p,
+            "project changed during library selection; retry export",
+        )?;
+        require(
+            p.phase == "stopped" && p.network == "off" && p.destination.is_empty(),
+            "library export requires stopped network-off projects",
+        )?;
+        require(
+            absent(&root.join("projects").join(format!("{}.swap", p.id)))?,
+            "interrupted network replacement; reconcile before use",
         )?;
     }
-    Ok(())
+    Ok(Cold {
+        projects,
+        _locks: locks,
+    })
 }
 
 pub(super) struct Locked<'a> {
@@ -197,26 +270,41 @@ impl<'a> Locked<'a> {
                 "project ID reserved by an import",
             )?;
         }
-        Self::reserve_target(root, project, lock, false).map(|(db, _)| db)
+        Self::reserve_target(root, project, lock, &Targets::read(root)?, None).map(|(db, _)| db)
     }
 
     // Only a matching durable receipt can allow a retry. Require the complete
     // importing record, not just its ID, to match before touching native state.
     pub(super) fn reserve_target(
         root: &'a Path,
-        project: Project,
+        mut project: Project,
         lock: File,
-        claimed: bool,
+        targets: &Targets,
+        verified: Option<bool>,
     ) -> Result<(Self, bool)> {
         project.validate()?;
-        let rows = bay_core::list(root)?;
-        require(
-            rows.is_empty() || !absent(&root.join("runtime"))?,
-            "registered VMs without a runtime; restore the registry first",
-        )?;
         let mut resume = false;
-        for existing in rows {
-            if claimed && project.phase == "importing" && existing == project {
+        for existing in &targets.projects {
+            if verified.is_some() && project.phase == "importing" && existing.id == project.id {
+                if verified == Some(true)
+                    && matches!(existing.phase.as_str(), "running" | "stopped")
+                {
+                    // Only skipped, never re-published. Respect changes made
+                    // since a completed member was opened, including sessions.
+                    require(
+                        existing.vm == project.vm
+                            && existing.owner == project.owner
+                            && existing.generation == project.generation
+                            && existing.image == project.image
+                            && existing.network == "off"
+                            && existing.destination.is_empty()
+                            && existing.parent.is_empty(),
+                        "completed import identity changed",
+                    )?;
+                    project.clone_from(existing);
+                } else {
+                    require(*existing == project, "importing registration changed")?;
+                }
                 resume = true;
                 continue;
             }
@@ -235,7 +323,14 @@ impl<'a> Locked<'a> {
             absent(&root.join("projects").join(format!("{}.swap", project.id)))?,
             "interrupted network replacement; reconcile before enrollment",
         )?;
-        check_drafts(root, &project)?;
+        for draft in &targets.drafts {
+            require(
+                draft.name != project.id
+                    && (project.binding.is_empty()
+                        || draft.workspace.binding.as_deref() != Some(&project.binding)),
+                "ID or binding already in use by a Draft",
+            )?;
+        }
         Ok((
             Self {
                 root,
@@ -255,7 +350,8 @@ impl<'a> Locked<'a> {
                 && current.generation == p.generation
                 && current.phase == p.phase
                 && current.destination.is_empty()
-                && current.network == p.network,
+                && current.network == p.network
+                && (p.phase != "importing" || current == *p),
             "project ownership or lifecycle changed under lock",
         )?;
         p.phase = phase.to_owned();

@@ -7,7 +7,9 @@ mod storage;
 mod stream;
 mod workspace;
 
-pub use legacy::{VmBackup, VmExport, stage_handoff, stage_vm};
+pub use legacy::{
+    VmBackup, VmCapture, VmExport, VmLibrary, stage_handoff, stage_library, stage_vm,
+};
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

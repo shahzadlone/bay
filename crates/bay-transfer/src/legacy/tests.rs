@@ -185,6 +185,10 @@ fn cold_fork_preserves_work_and_pins_but_not_writer_authority() -> Result<()> {
         Err(Error::MoveImport)
     ));
     assert!(matches!(
+        crate::stage_library(&root, &key, &out, "fork-".into(), "b".repeat(32)),
+        Err(Error::MoveImport)
+    ));
+    assert!(matches!(
         crate::stage_handoff(&root, &key, &out, "c".repeat(32)),
         Err(Error::MoveImport)
     ));
@@ -237,6 +241,97 @@ fn one_target_cannot_consume_a_library() -> Result<()> {
     let meta = manifest();
     fs::write(&archive, sealed(&meta, b"")?)?;
     assert!(matches!(stage(), Err(Error::Fork)));
+    assert!(fs::read_dir(&root)?.next().is_none());
+    Ok(())
+}
+
+#[test]
+fn library_resolves_objects_by_kind_and_digest_and_checks_every_target() -> Result<()> {
+    let temp = tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir()?;
+    let root = temp.path().join("registry");
+    fs::create_dir(&root)?;
+    let key = temp.path().join("key");
+    let archive = temp.path().join("library");
+    crate::keygen(&root, &key)?;
+    let base = temp.path().join("image");
+    let disk = temp.path().join("disk");
+    fs::write(&base, b"base")?;
+    let profile = b"shared-profile";
+    let seal = |bad: bool| {
+        crate::VmExport::new(&root, &key, &archive)?.library(&mut |writer| -> Result<()> {
+            for (id, bytes, gib) in [
+                ("bravo", b"disk", 8),
+                ("alpha", b"base", 4),
+                ("xalpha", b"base", 4),
+            ] {
+                let p = bay_core::Project {
+                    version: 1,
+                    owner: "a".repeat(32),
+                    id: id.into(),
+                    vm: format!("bay-{id}"),
+                    generation: 7,
+                    phase: "stopped".into(),
+                    network: "off".into(),
+                    memory_mib: 512,
+                    cpus: 1,
+                    disk_gib: gib,
+                    image: format!("{:x}", Sha256::digest(b"base")),
+                    applied: format!("{:x}", Sha256::digest(profile)),
+                    ..Default::default()
+                };
+                let image = writer
+                    .needs_image(&p.image)
+                    .then(|| File::open(&base))
+                    .transpose()?;
+                let bundle = writer
+                    .needs_profile(&p.applied)
+                    .then_some(profile.as_slice());
+                fs::write(&disk, bytes)?;
+                if bad && id == "xalpha" {
+                    return Err(Error::Changed);
+                }
+                writer.add(p, image, bundle, File::open(&disk)?)?;
+            }
+            Ok(())
+        })
+    };
+    assert!(matches!(seal(true), Err(Error::Changed)));
+    assert!(!archive.exists());
+    seal(false)?;
+    assert_eq!(
+        crate::verify(&key, &archive)?.projects,
+        ["bravo", "alpha", "xalpha"]
+    );
+    let stage =
+        |prefix: &str| crate::stage_library(&root, &key, &archive, prefix.into(), "b".repeat(32));
+    // x + alpha is another source ID. A 59-byte prefix fits alpha but
+    // overflows on xalpha; neither may partially restore the inventory.
+    for prefix in ["", "../", "x", &"a".repeat(59)] {
+        assert!(matches!(stage(prefix), Err(Error::Fork)));
+        assert!(fs::read_dir(&root)?.next().is_none());
+    }
+    let members = stage("copy-")?;
+    let [(a, alpha), (b, bravo), (c, third)] = &members[..] else {
+        panic!("expected the complete library");
+    };
+    assert_eq!(alpha.id, "copy-alpha");
+    assert_eq!(bravo.id, "copy-bravo");
+    assert_eq!(third.id, "copy-xalpha");
+    assert_eq!((alpha.disk_gib, bravo.disk_gib), (4, 8));
+    assert_ne!(third.vm, alpha.vm);
+    assert_eq!(alpha.generation, 1);
+    assert_eq!(alpha.owner, "b".repeat(32));
+    assert_eq!(fs::read(&a.snapshot)?, b"base");
+    assert_eq!(fs::read(&b.snapshot)?, b"disk");
+    assert_ne!(a.image, a.snapshot);
+    assert_eq!(a.image, b.image);
+    assert_eq!(a.profile, b.profile);
+    assert_eq!(a.snapshot, c.snapshot);
+    assert_eq!(fs::read(a.profile.as_ref().unwrap())?, profile);
+    assert_eq!(fs::read_dir(a.image.parent().unwrap())?.count(), 4);
+    drop(members);
     assert!(fs::read_dir(&root)?.next().is_none());
     Ok(())
 }

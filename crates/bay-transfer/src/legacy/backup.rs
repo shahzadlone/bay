@@ -3,11 +3,12 @@ use crate::{Error, Reader, Result, Sealer, Version, storage};
 use bay_core::Project as Registration;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{File, Permissions},
-    io::Read,
+    io::{self, Read, Seek},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -77,10 +78,26 @@ impl VmExport {
         profile: Option<&[u8]>,
         snapshot: File,
     ) -> Result<()> {
-        if p.phase != "stopped" || !p.destination.is_empty() {
-            return Err(Error::ColdVm);
-        }
-        self.write(p, image, profile, snapshot, None)
+        let file = self.output.temporary()?;
+        let mut stream = file.as_file();
+        let mut library = VmLibrary::new(&mut stream, &self)?;
+        library.add(p, Some(image), profile, snapshot)?;
+        library.finish(None)?;
+        self.output.publish(file)
+    }
+
+    /// The caller holds every lifecycle lock through publication. Supply
+    /// members one at a time so only one plaintext disk needs to be staged.
+    pub fn library<E>(self, capture: &mut VmCapture<'_, E>) -> Result<(), E>
+    where
+        E: From<Error>,
+    {
+        let file = self.output.temporary()?;
+        let mut stream = file.as_file();
+        let mut library = VmLibrary::new(&mut stream, &self)?;
+        capture(&mut library)?;
+        library.finish(None)?;
+        self.output.publish(file).map_err(E::from)
     }
 
     /// `successor` is the proposed source tombstone. The caller must publish
@@ -99,41 +116,150 @@ impl VmExport {
         {
             return Err(Error::ColdVm);
         }
-        self.write(successor, image, profile, snapshot, Some(retire))
+        let file = self.output.temporary()?;
+        let mut stream = file.as_file();
+        let mut library = VmLibrary::new(&mut stream, &self)?;
+        library.push(successor, Some(image), profile, snapshot)?;
+        library.finish(Some((file.as_file(), retire)))?;
+        self.output.publish(file)
+    }
+}
+
+pub type VmCapture<'source, E> = dyn FnMut(&mut VmLibrary<'_>) -> Result<(), E> + 'source;
+
+pub struct VmLibrary<'output> {
+    output: &'output storage::Output,
+    writer: Sealer<'output>,
+    manifest: Manifest,
+}
+
+impl<'output> VmLibrary<'output> {
+    fn new(stream: &'output mut &File, export: &'output VmExport) -> Result<Self> {
+        Ok(Self {
+            output: &export.output,
+            writer: Sealer::new(stream, &export.key, Version::Legacy)?,
+            manifest: Manifest {
+                version: 1,
+                source_owner: String::new(),
+                destination_owner: String::new(),
+                architecture: go_arch().into(),
+                snapshot_format: "microsandbox/0.8.4:file-disk".into(),
+                root_disk_mib: 2048,
+                restore_network: "off".into(),
+                projects: Vec::new(),
+                objects: Vec::new(),
+            },
+        })
     }
 
-    fn write(
-        self,
+    fn contains(&self, kind: char, digest: &str) -> bool {
+        self.manifest
+            .objects
+            .iter()
+            .any(|o| o.kind == kind && o.sha256 == digest)
+    }
+
+    pub fn needs_image(&self, digest: &str) -> bool {
+        !self.contains('I', digest)
+    }
+
+    pub fn needs_profile(&self, digest: &str) -> bool {
+        !digest.is_empty() && !self.contains('P', digest)
+    }
+
+    /// Supply the image and applied bundle on their first use only.
+    pub fn add(
+        &mut self,
         p: Registration,
-        mut image: File,
+        image: Option<File>,
         profile: Option<&[u8]>,
-        mut snapshot: File,
-        retire: Option<&mut Retire<'_>>,
+        snapshot: File,
+    ) -> Result<()> {
+        if p.phase != "stopped" || !p.destination.is_empty() {
+            return Err(Error::ColdVm);
+        }
+        self.push(p, image, profile, snapshot)
+    }
+
+    fn pinned(&mut self, tag: u8, pin: &str, data: &mut dyn Read, size: u64) -> Result<()> {
+        check_size(tag, size)?;
+        self.output.check_space(size)?;
+        let item = object(&mut self.writer, tag, data, size)?;
+        if item.sha256 != pin {
+            return Err(Error::Inventory);
+        }
+        self.manifest.objects.push(item);
+        Ok(())
+    }
+
+    fn disk(&mut self, mut file: File) -> Result<String> {
+        let size = file.metadata()?.len();
+        check_size(b'S', size)?;
+        // Most snapshots are distinct sizes. Only pre-hash when the stream
+        // might already contain this disk; emitted bytes cannot be retracted.
+        if self
+            .manifest
+            .objects
+            .iter()
+            .any(|o| o.kind == 'S' && o.bytes == size)
+        {
+            let mut hash = Sha256::new();
+            if io::copy(&mut (&mut file).take(size + 1), &mut hash)? != size {
+                return Err(Error::Changed);
+            }
+            let digest = format!("{:x}", hash.finalize());
+            if self.contains('S', &digest) {
+                return Ok(digest);
+            }
+            file.rewind()?;
+        }
+        self.output.check_space(size)?;
+        let disk = object(&mut self.writer, b'S', &mut file, size)?;
+        let digest = disk.sha256.clone();
+        self.manifest.objects.push(disk);
+        Ok(digest)
+    }
+
+    fn push(
+        &mut self,
+        p: Registration,
+        image: Option<File>,
+        profile: Option<&[u8]>,
+        snapshot: File,
     ) -> Result<()> {
         if p.validate().is_err() || p.network != "off" || !p.parent.is_empty() {
             return Err(Error::ColdVm);
         }
-        let image_bytes = image.metadata()?.len();
-        let snapshot_bytes = snapshot.metadata()?.len();
-        check_size(b'I', image_bytes)?;
-        check_size(b'S', snapshot_bytes)?;
-        self.output.check_space(image_bytes + snapshot_bytes)?;
-        let file = self.output.temporary()?;
-        let mut stream = file.as_file();
-        let mut writer = Sealer::new(&mut stream, &self.key, Version::Legacy)?;
-        let mut objects = vec![object(&mut writer, b'I', &mut image, image_bytes)?];
+        if self.manifest.projects.len() == super::PROJECTS {
+            return Err(Error::StreamLimit);
+        }
+        if self.manifest.projects.is_empty() {
+            self.manifest.source_owner = p.owner;
+            self.manifest.destination_owner = p.destination;
+        } else if p.owner != self.manifest.source_owner {
+            return Err(Error::Manifest);
+        }
+        if image.is_some() != self.needs_image(&p.image)
+            || profile.is_some() != self.needs_profile(&p.applied)
+        {
+            return Err(Error::Inventory);
+        }
+        if let Some(mut file) = image {
+            let size = file.metadata()?.len();
+            self.pinned(b'I', &p.image, &mut file, size)?;
+        }
         if let Some(mut bytes) = profile {
             let size = bytes.len() as u64;
-            objects.push(object(&mut writer, b'P', &mut bytes, size)?);
+            self.pinned(b'P', &p.applied, &mut bytes, size)?;
         }
-        let disk = object(&mut writer, b'S', &mut snapshot, snapshot_bytes)?;
-        let project = Project {
+        let disk_snapshot = self.disk(snapshot)?;
+        self.manifest.projects.push(Project {
             id: p.id,
             generation: p.generation,
             image: p.image,
             applied: p.applied,
             wanted: p.profile,
-            disk_snapshot: disk.sha256.clone(),
+            disk_snapshot,
             memory_mib: p.memory_mib,
             cpus: p.cpus as u8,
             disk_gib: p.disk_gib as u8,
@@ -149,40 +275,31 @@ impl VmExport {
             entry_argv: p.entry.unwrap_or_default(),
             conversations: p.conversations.into(),
             entry_cwds: p.entry_cwds.into(),
-        };
-        objects.push(disk);
-        let manifest = Manifest {
-            version: 1,
-            source_owner: p.owner,
-            destination_owner: p.destination,
-            architecture: go_arch().into(),
-            snapshot_format: "microsandbox/0.8.4:file-disk".into(),
-            root_disk_mib: 2048,
-            restore_network: "off".into(),
-            projects: vec![project],
-            objects,
-        };
-        manifest.validate()?;
-        let json = manifest.encode()?;
+        });
+        Ok(())
+    }
+
+    fn finish(mut self, handoff: Option<(&File, &mut Retire<'_>)>) -> Result<()> {
+        self.manifest.validate()?;
+        let json = self.manifest.encode()?;
         check_size(b'M', json.len() as u64)?;
-        if let Some(retire) = retire {
-            writer.flush_payload()?;
-            file.as_file().sync_all()?;
+        if let Some((file, retire)) = handoff {
+            self.writer.flush_payload()?;
+            file.sync_all()?;
             // A recoverable move must never coexist with a writable source,
             // even if the operator finds an interrupted temporary file.
             retire()?;
         }
-        header(&mut writer, b'M', json.len() as u64)?;
-        writer.write(&json)?;
-        writer.finish()?;
-        self.output.publish(file)
+        header(&mut self.writer, b'M', json.len() as u64)?;
+        self.writer.write(&json)?;
+        self.writer.finish()
     }
 }
 
 /// Authenticated objects in a private, temporary directory. Native format and
 /// guest compatibility checks still belong to the pinned runtime adapter.
 pub struct VmBackup {
-    _stage: TempDir,
+    _stage: Arc<TempDir>,
     pub manifest: String,
     pub source_id: String,
     pub wanted: String,
@@ -200,7 +317,19 @@ pub fn stage_vm(
     id: String,
     owner: String,
 ) -> Result<(VmBackup, Registration)> {
-    stage(root, key, archive, Some(id), owner)
+    stage(root, key, archive, Target::Fork(id), owner)?
+        .pop()
+        .ok_or(Error::Fork)
+}
+
+pub fn stage_library(
+    root: &Path,
+    key: &Path,
+    archive: &Path,
+    prefix: String,
+    owner: String,
+) -> Result<Vec<(VmBackup, Registration)>> {
+    stage(root, key, archive, Target::Prefix(prefix), owner)
 }
 
 /// The destination owner must come from the locked local registry, not argv.
@@ -210,16 +339,24 @@ pub fn stage_handoff(
     archive: &Path,
     owner: String,
 ) -> Result<(VmBackup, Registration)> {
-    stage(root, key, archive, None, owner)
+    stage(root, key, archive, Target::Handoff, owner)?
+        .pop()
+        .ok_or(Error::Fork)
+}
+
+enum Target {
+    Fork(String),
+    Prefix(String),
+    Handoff,
 }
 
 fn stage(
     root: &Path,
     key: &Path,
     archive: &Path,
-    fork: Option<String>,
+    target: Target,
     owner: String,
-) -> Result<(VmBackup, Registration)> {
+) -> Result<Vec<(VmBackup, Registration)>> {
     if key.canonicalize()?.starts_with(root) {
         return Err(Error::KeyDirectory);
     }
@@ -232,46 +369,79 @@ fn stage(
         .prefix(".vm-import-")
         .permissions(Permissions::from_mode(0o700))
         .tempdir_in(root)?;
-    let (mut manifest, json) = receive(reader, Some(stage.path()))?;
-    if manifest.projects.len() != 1 {
-        return Err(Error::Fork);
-    }
-    let source = manifest.projects.pop().unwrap();
-    let (id, generation) = match fork {
-        Some(_) if !manifest.destination_owner.is_empty() => return Err(Error::MoveImport),
-        Some(id) if id != source.id => (id, 1),
-        Some(_) => return Err(Error::Fork),
-        None if manifest.destination_owner == owner
-            && !owner.is_empty()
-            && source.generation >= 2 =>
-        {
-            (source.id.clone(), source.generation)
+    let stage = Arc::new(stage);
+    let (manifest, json) = receive(reader, Some(stage.path()))?;
+    let moving = !manifest.destination_owner.is_empty();
+    match &target {
+        Target::Handoff if !moving || manifest.destination_owner != owner => {
+            return Err(Error::MoveImport);
         }
-        None => return Err(Error::MoveImport),
-    };
-    if !bay_core::valid_id(&id) || Uuid::parse_str(&id).is_ok() {
-        return Err(Error::Fork);
+        Target::Handoff => (),
+        _ if moving => return Err(Error::MoveImport),
+        Target::Fork(_) if manifest.projects.len() != 1 => return Err(Error::Fork),
+        Target::Prefix(prefix) if prefix.is_empty() => return Err(Error::Fork),
+        _ => (),
     }
-    if manifest.objects.len() != 2 + usize::from(!source.applied.is_empty()) {
-        return Err(Error::Inventory);
+    if let [source] = manifest.projects.as_slice() {
+        if manifest.objects.len() != 2 + usize::from(!source.applied.is_empty()) {
+            return Err(Error::Inventory);
+        }
     }
-    let path = |kind| {
-        manifest
-            .objects
-            .iter()
-            .position(|o| o.kind == kind)
-            .map(|index| stage.path().join(format!("object-{index:03}")))
+    let sources: HashSet<_> = manifest.projects.iter().map(|p| p.id.as_str()).collect();
+    let mut ids = Vec::with_capacity(sources.len());
+    for source in &manifest.projects {
+        let id = match &target {
+            Target::Fork(id) => id.clone(),
+            Target::Prefix(prefix) => format!("{prefix}{}", source.id),
+            Target::Handoff if source.generation >= 2 => source.id.clone(),
+            Target::Handoff => return Err(Error::MoveImport),
+        };
+        if !bay_core::valid_id(&id)
+            || Uuid::parse_str(&id).is_ok()
+            || !moving && sources.contains(id.as_str())
+        {
+            return Err(Error::Fork);
+        }
+        ids.push(id);
+    }
+    let objects: HashMap<_, _> = manifest
+        .objects
+        .iter()
+        .enumerate()
+        .map(|(i, o)| ((o.kind, o.sha256.as_str()), i))
+        .collect();
+    let path = |kind, digest: &str| {
+        objects
+            .get(&(kind, digest))
+            .map(|i| stage.path().join(format!("object-{i:03}")))
+            .ok_or(Error::Inventory)
     };
-    let backup = VmBackup {
-        manifest: format!("{:x}", Sha256::digest(json)),
-        source_id: source.id,
-        wanted: source.wanted,
-        image: path('I').ok_or(Error::Inventory)?,
-        profile: path('P'),
-        snapshot: path('S').ok_or(Error::Inventory)?,
-        _stage: stage,
-    };
-    let project = Registration {
+    let digest = format!("{:x}", Sha256::digest(json));
+    let mut members = Vec::with_capacity(ids.len());
+    for (mut source, id) in manifest.projects.into_iter().zip(ids) {
+        let backup = VmBackup {
+            manifest: digest.clone(),
+            source_id: std::mem::take(&mut source.id),
+            wanted: std::mem::take(&mut source.wanted),
+            image: path('I', &source.image)?,
+            profile: (!source.applied.is_empty())
+                .then(|| path('P', &source.applied))
+                .transpose()?,
+            snapshot: path('S', &source.disk_snapshot)?,
+            _stage: Arc::clone(&stage),
+        };
+        let generation = if moving { source.generation } else { 1 };
+        let project = registration(source, id, owner.clone(), generation);
+        project.validate().map_err(|_| Error::Manifest)?;
+        members.push((backup, project));
+    }
+    // Take every target lock in the same order, regardless of wire order.
+    members.sort_unstable_by(|a, b| a.1.id.cmp(&b.1.id));
+    Ok(members)
+}
+
+fn registration(source: Project, id: String, owner: String, generation: u64) -> Registration {
+    Registration {
         version: 1,
         id,
         owner,
@@ -294,7 +464,5 @@ fn stage(
         conversations: source.conversations.entries(),
         entry_cwds: source.entry_cwds.entries(),
         ..Registration::default()
-    };
-    project.validate().map_err(|_| Error::Manifest)?;
-    Ok((backup, project))
+    }
 }

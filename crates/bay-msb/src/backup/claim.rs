@@ -1,7 +1,13 @@
 use super::{Locked, Result, absent, directory, private, require};
+use crate::{
+    inspect::State,
+    registry::{Targets, target_lock},
+};
 use bay_core::Project;
+use bay_transfer::VmBackup;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     fs::File,
     io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
@@ -52,6 +58,72 @@ impl Claim {
     }
 }
 
+pub(super) struct Plan<'root> {
+    pub db: Locked<'root>,
+    pub data: VmBackup,
+    pub claim: Claim,
+    pub resume: bool,
+}
+
+impl Plan<'_> {
+    pub(super) fn done(&self) -> bool {
+        self.db.project.phase != "importing"
+    }
+
+    pub(super) fn check_verified(&self, state: State) -> Result<()> {
+        let expected = if self.db.project.phase == "running" {
+            State::Running
+        } else {
+            State::Stopped
+        };
+        require(
+            state == expected,
+            "verified VM disagrees with its registration; refusing to resume",
+        )
+    }
+}
+
+// The caller holds the catalog through runtime setup. Take every project
+// lock before reading the registry so a prior operation can finish first.
+pub(super) fn targets(root: &Path, members: Vec<(VmBackup, Project)>) -> Result<Vec<Plan<'_>>> {
+    require(
+        members.windows(2).all(|pair| pair[0].1.id < pair[1].1.id),
+        "expected unique, ordered target IDs",
+    )?;
+    let locks = members
+        .iter()
+        .map(|(_, project)| target_lock(root, &project.id))
+        .collect::<Result<Vec<_>>>()?;
+    let targets = Targets::read(root)?;
+    let mut plans = Vec::with_capacity(members.len());
+    for ((data, project), lock) in members.into_iter().zip(locks) {
+        let (db, claim, resume) = plan(
+            root,
+            project,
+            &data.manifest,
+            &data.source_id,
+            lock,
+            &targets,
+        )?;
+        plans.push(Plan {
+            db,
+            data,
+            claim,
+            resume,
+        });
+    }
+    let mut names = HashSet::new();
+    require(
+        plans.iter().all(|plan| names.insert(&plan.db.project.vm)),
+        "duplicate native VM in import reservations",
+    )?;
+    require(
+        plans.iter().any(|plan| !plan.done()),
+        "archive already imported; refusing registration collision",
+    )?;
+    Ok(plans)
+}
+
 // Called under the catalog lock. Never infer permission to discard a VM from
 // a receipt alone: reserve_target must find the exact importing record too.
 pub(super) fn plan<'a>(
@@ -59,8 +131,9 @@ pub(super) fn plan<'a>(
     mut project: Project,
     manifest: &str,
     source_id: &str,
+    lock: File,
+    targets: &Targets,
 ) -> Result<(Locked<'a>, Claim, bool)> {
-    let lock = crate::registry::target_lock(root, &project.id)?;
     let dir = root.join("transfer-receipts");
     let path = dir.join(format!("{}.json", project.id));
     if !absent(&dir)? {
@@ -106,7 +179,8 @@ pub(super) fn plan<'a>(
         project.vm.clone_from(&claim.vm);
         claim
     };
-    let (db, resume) = Locked::reserve_target(root, project, lock, claim.existing)?;
+    let verified = claim.existing.then_some(claim.ready);
+    let (db, resume) = Locked::reserve_target(root, project, lock, targets, verified)?;
     require(
         !claim.ready || resume,
         "verified import registration is missing",

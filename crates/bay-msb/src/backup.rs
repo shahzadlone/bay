@@ -1,21 +1,21 @@
 mod claim;
+mod restore;
 #[cfg(test)]
 mod tests;
 
 use crate::{
-    Error, Result, admission, image,
+    Error, Result, image,
     inspect::State,
-    registry::{Locked, absent, exclusive, private, shared},
+    registry::{Locked, absent, cold, private, shared},
     require,
     runtime::{Machine, Native},
-    snapshot,
 };
-use bay_transfer::{VmBackup, VmExport};
+use bay_transfer::VmExport;
 use clap::{Parser, Subcommand};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::{
     fs::{self, File, Permissions},
-    io::{self, Write},
+    io,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
 };
@@ -30,7 +30,10 @@ struct Args {
 #[derive(Subcommand)]
 enum Command {
     Export {
-        id: String,
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        id: Option<String>,
+        #[arg(long)]
+        all: bool,
         #[arg(long)]
         key: PathBuf,
         #[arg(long)]
@@ -50,10 +53,12 @@ enum Command {
         vm: bool,
         #[arg(
             long = "as",
-            required_unless_present = "handoff",
-            conflicts_with = "handoff"
+            required_unless_present_any = ["handoff", "fork_prefix"],
+            conflicts_with_all = ["handoff", "fork_prefix"]
         )]
         id: Option<String>,
+        #[arg(long, conflicts_with = "handoff")]
+        fork_prefix: Option<String>,
         #[arg(long)]
         handoff: bool,
         #[arg(long)]
@@ -62,29 +67,36 @@ enum Command {
     },
 }
 
-/// Export a stopped offline VM or restore a verified backup as a new offline
-/// project. `args` includes the subcommand. Never create an operator registry.
+/// Back up stopped offline VMs, restore independent forks or hand off one
+/// writer. `args` includes the subcommand. Never create an operator registry.
 pub fn backup(root: &Path, args: &[String]) -> Result<()> {
     let command = Args::try_parse_from(args).map_err(|_| Error::Refused(
-        "usage: bay export ID --key KEY --out FILE | move ID --to OWNER --key KEY --out FILE | import --vm (--as NEW_ID | --handoff) --key KEY ARCHIVE",
+        "usage: bay export (ID | --all) --key KEY --out FILE | move ID --to OWNER --key KEY --out FILE | import --vm (--as NEW_ID | --fork-prefix PREFIX | --handoff) --key KEY ARCHIVE",
     ))?.command;
     let _guard = shared(root)?;
     match command {
-        Command::Export { id, key, out } => export(root, &id, &key, &out, None),
+        Command::Export { id, key, out, .. } => match id {
+            Some(id) => export(root, &id, &key, &out, None),
+            None => library(root, &key, &out),
+        },
         Command::Move { id, to, key, out } => export(root, &id, &key, &out, Some(to)),
         Command::Import {
             vm: _,
             handoff: _,
             id,
+            fork_prefix,
             key,
             archive,
         } => {
             let owner = bay_core::owner(root)?;
-            let (data, project) = match id {
-                Some(id) => bay_transfer::stage_vm(root, &key, &archive, id, owner)?,
-                None => bay_transfer::stage_handoff(root, &key, &archive, owner)?,
+            let members = if let Some(prefix) = fork_prefix {
+                bay_transfer::stage_library(root, &key, &archive, prefix, owner)?
+            } else if let Some(id) = id {
+                vec![bay_transfer::stage_vm(root, &key, &archive, id, owner)?]
+            } else {
+                vec![bay_transfer::stage_handoff(root, &key, &archive, owner)?]
             };
-            restore(root, data, project)
+            restore::import(root, members)
         }
     }
 }
@@ -124,6 +136,46 @@ fn successor(db: &Locked<'_>, to: String) -> Result<bay_core::Project> {
     Ok(project)
 }
 
+fn source_image(root: &Path, digest: &str) -> Result<File> {
+    let mut image = image::open_retained(root, digest)?;
+    image::validate(&mut image)?;
+    Ok(image)
+}
+
+fn library(root: &Path, key: &Path, out: &Path) -> Result<()> {
+    let mut sources = cold(root)?;
+    let output = VmExport::new(root, key, out)?;
+    let native = Native::setup(root, false)?;
+    for p in &sources.projects {
+        require(
+            native.state(p)? == State::Stopped,
+            "cold backup requires every native VM to be stopped",
+        )?;
+    }
+    let stage = tempfile::Builder::new()
+        .prefix(".cold-disk-")
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir_in(root)?;
+    let path = stage.path().join("cold.msb");
+    output.library(&mut |writer| -> Result<()> {
+        for p in sources.projects.drain(..) {
+            let image = writer
+                .needs_image(&p.image)
+                .then(|| source_image(root, &p.image))
+                .transpose()?;
+            let profile = if writer.needs_profile(&p.applied) {
+                Some(bay_profiles::bundle(root, &p.applied)?.1)
+            } else {
+                None
+            };
+            let disk = native.capture(&p, &path)?;
+            fs::remove_file(&path)?;
+            writer.add(p, image, profile.as_deref(), disk)?;
+        }
+        Ok(())
+    })
+}
+
 fn export(root: &Path, id: &str, key: &Path, out: &Path, to: Option<String>) -> Result<()> {
     let mut db = Locked::select(root, Some(id), false, to.as_deref())?;
     let next = to.map(|dest| successor(&db, dest)).transpose()?;
@@ -132,8 +184,7 @@ fn export(root: &Path, id: &str, key: &Path, out: &Path, to: Option<String>) -> 
         "stop the VM before export",
     )?;
     let output = VmExport::new(root, key, out)?;
-    let mut image = image::open_retained(root, &db.project.image)?;
-    image::validate(&mut image)?;
+    let image = source_image(root, &db.project.image)?;
     let profile = if db.project.applied.is_empty() {
         None
     } else {
@@ -214,64 +265,6 @@ fn install_profile(root: &Path, source: &Path, pin: &str) -> Result<()> {
         install(&staged, &dest)?;
     } else {
         bay_profiles::bundle(root, pin)?;
-    }
-    Ok(())
-}
-
-fn restore(root: &Path, data: VmBackup, project: bay_core::Project) -> Result<()> {
-    let (digest, expanded) = snapshot::check(&data.snapshot, &project)?;
-    let catalog = exclusive(&root.join(".catalog.lock"))?;
-    let (mut db, mut claim, resume) = claim::plan(root, project, &data.manifest, &data.source_id)?;
-    let p = &db.project;
-    let native = Native::setup(root, !resume)?;
-    // Unlike enrollment, forks never claim a folder. The project lock fences
-    // this ID and the shared registry lock excludes Draft name changes. Let
-    // unrelated stops proceed during the expensive integrity and image checks.
-    drop(catalog);
-    if claim.ready {
-        // A crash between verification and the final registry rename must not
-        // cause us to overwrite the verified disk or adopt a replacement.
-        require(
-            native.state(p)? == State::Stopped,
-            "verified import unexpectedly running; refusing to commit",
-        )?;
-        image::retained(root, &p.image)?;
-        if !p.applied.is_empty() {
-            bay_profiles::bundle(root, &p.applied)?;
-        }
-    } else {
-        if !resume {
-            native.ensure_absent(p)?;
-        }
-        native.verify_snapshot(&data.snapshot, expanded)?;
-        let _guard = exclusive(&root.join("runtime/admission.lock"))?;
-        let image = install_image(root, &data.image, &p.image)?;
-        require(
-            native.load(p, image)? == digest,
-            "snapshot base manifest differs from the pinned local image",
-        )?;
-        if let Some(profile) = &data.profile {
-            install_profile(root, profile, &p.applied)?;
-        }
-        if !resume {
-            admission::snapshot(root, p).check()?;
-            claim.reserve(root)?;
-            db.publish(true)?;
-        }
-        // MSB create --from-snapshot boots. Keep the record fenced until the
-        // paired guest checks and a separate native shutdown census succeed.
-        native.restore(p, &data.snapshot, resume)?;
-        claim.verified(root)?;
-    }
-    db.phase("stopped")?;
-    let mut out = io::stdout().lock();
-    writeln!(out, "{}: imported stopped, network off", db.project.id)?;
-    if !data.wanted.is_empty() && data.wanted != db.project.applied {
-        writeln!(
-            out,
-            "{}: previous profile selection {} not activated",
-            db.project.id, data.wanted
-        )?;
     }
     Ok(())
 }

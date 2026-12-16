@@ -1,6 +1,8 @@
 //! The v1 VM wire format. Never project registry authority onto the wire.
 mod backup;
-pub use backup::{VmBackup, VmExport, stage_handoff, stage_vm};
+pub use backup::{
+    VmBackup, VmCapture, VmExport, VmLibrary, stage_handoff, stage_library, stage_vm,
+};
 #[cfg(test)]
 mod tests;
 
@@ -285,6 +287,8 @@ impl Manifest {
             || self.restore_network != "off"
             || !hex(&self.source_owner, 32)
             || self.projects.is_empty()
+            || self.projects.len() > PROJECTS
+            || self.objects.len() > OBJECTS
             || moving
                 && (self.projects.len() != 1
                     || !hex(&self.destination_owner, 32)
