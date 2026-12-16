@@ -100,6 +100,8 @@ bay migrate --id demo --barrier container --oci "$digest" --key "$lab/key" --out
 
 Use a stopped, ungranted shell Draft without peer channels. Repeat with `--confirm PLAN_ID` instead of `-n` after review. The destination runs offline. The UUID, files and history stay together; live memory does not migrate. Return with `--barrier process`, omitting `--oci` and choosing a new backup path. A changed image or stale review is not approval.
 
+The archive captures the reviewed history **before** a migration checkpoint can expire older points. If the backup fails, retention is unchanged. After interruption the approved lock determines which runtime resumes. Bay preserves conflicting manual edits and refuses to guess which preferences should win.
+
 **Offline microVM** is a separate enrollment, not that conversion. With KVM, a pinned MSB runtime, Python 3.11+, curl and the musl Rust target, from the checkout:
 
 ```sh

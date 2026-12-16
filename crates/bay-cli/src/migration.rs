@@ -154,17 +154,13 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     require!(plan == confirm, "migration review expired");
     let usr = image::runtime(ws, &updated)?;
     bay_sandbox::preflight_image(usr.as_deref())?;
-    let archived = if cfg.checkpoints.before("migrate") {
-        bay_history::save_once(ws, "migrate", None, cfg.checkpoints.limit(), &plan)?;
-        state(ws)?
-    } else {
-        tree
-    };
+    // The automatic checkpoint may expire older points. Back up exactly
+    // what the operator reviewed before changing retention or the runtime.
     bay_transfer::export(ws, &opt.key, &opt.out)?;
     let verified = bay_transfer::verify(&opt.key, &opt.out)?;
     require!(
         verified.projects == [cfg.id.to_string()]
-            && archived == state(ws)?
+            && tree == state(ws)?
             && store::read(&ws.join("bay.toml"))? == prior
             && store::read(&ws.join("bay.lock"))? == old_lock,
         "workspace changed during migration backup"
@@ -178,8 +174,57 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     };
     let bytes = serde_json::to_vec(&intent)?;
     require!(bytes.len() <= 1 << 20, "migration journal exceeds 1 MiB");
+    if cfg.checkpoints.before("migrate") {
+        bay_history::save_once(ws, "migrate", None, cfg.checkpoints.limit(), &plan)?;
+    }
     store::put(&ws.join("migrating"), &bytes)?;
     store::put(&ws.join("bay.lock"), lock.as_bytes())?;
     recover(ws)?;
     actions::output(&intent.receipt)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interrupted_switch_uses_durable_lock_not_candidate() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let ws = dir.path();
+        let journal = ws.join("migrating");
+        let lock = ws.join("bay.lock");
+        let prefs = ws.join("bay.toml");
+        let switch = Intent {
+            before: config::digest_source("old"),
+            after: config::digest_source("new"),
+            prior: "process".into(),
+            next: "container".into(),
+            receipt: serde_json::json!({"generation":2}),
+        };
+        let bytes = serde_json::to_vec(&switch)?;
+        let receipt = ws.join("migrations").join(&switch.after);
+        store::put(&journal, &bytes)?;
+        store::put(&prefs, b"container")?;
+        store::put(&lock, b"old")?;
+        recover(ws)?;
+        assert_eq!(store::read(&prefs)?, "process");
+        assert!(!receipt.exists() && !journal.exists());
+
+        store::put(&journal, &bytes)?;
+        store::put(&lock, b"new")?;
+        recover(ws)?;
+        assert_eq!(store::read(&prefs)?, "container");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&store::read(&receipt)?)?,
+            switch.receipt
+        );
+        assert!(!journal.exists());
+
+        store::put(&journal, &bytes)?;
+        store::put(&prefs, b"operator edit")?;
+        assert!(recover(ws).is_err());
+        assert_eq!(store::read(&prefs)?, "operator edit");
+        assert!(journal.exists());
+        Ok(())
+    }
 }
