@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::fs::{self, Metadata};
 use std::io::{self, BufWriter, Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::Path;
 
 use rustix::fs::{Mode, OFlags};
@@ -17,11 +17,22 @@ use crate::{
 /// Keep both roots exclusively inactive. The home requires 0700; a project
 /// with broader permissions needs a private 0700 parent. Discard partial output on error.
 pub fn send(project: &Path, home: &Path, output: impl Write) -> Result<String> {
+    encode(project, home, output, false)
+}
+
+/// A cold guest has no surviving daemon. Exclude only OMP's two runtime
+/// endpoints in its home, never their directory, state files or project data.
+pub fn send_cold_guest(project: &Path, home: &Path, output: impl Write) -> Result<String> {
+    encode(project, home, output, true)
+}
+
+fn encode(project: &Path, home: &Path, output: impl Write, guest: bool) -> Result<String> {
     let roots = Root::pair(project, home, false)?;
     let mut stream = Stream::new(BufWriter::with_capacity(BUFFER, output));
     stream.write_all(MAGIC)?;
     let mut capture = Capture::default();
     for root in &roots {
+        capture.guest_home = guest && root.base == home;
         capture.entry(&mut stream, root, Path::new(""), 0)?;
         if !capture.groups.is_empty() {
             return Err(Error::Entry);
@@ -36,6 +47,7 @@ pub fn send(project: &Path, home: &Path, output: impl Write) -> Result<String> {
 
 #[derive(Default)]
 struct Capture {
+    guest_home: bool,
     // Sorted children awaiting traversal need their own budget: the inventory
     // counts entries only as they are emitted, after listing the directory.
     listed: u32,
@@ -103,6 +115,16 @@ impl Capture {
         depth: usize,
     ) -> Result<()> {
         let meta = root.metadata(path)?;
+        if self.guest_home
+            && meta.file_type().is_socket()
+            && meta.nlink() == 1
+            && matches!(
+                path.to_str(),
+                Some(".omp/run/daemon/daemon.sock" | ".omp/run/daemon/touch.sock")
+            )
+        {
+            return root.unchanged(path, &meta);
+        }
         let (node, payload) = self.describe(&meta, output.inventory.entries + 1)?;
         output.inventory.add(path, depth, node)?;
         let name = path.file_name().unwrap_or_default().as_bytes();

@@ -23,7 +23,7 @@ use std::path::{Component, Path};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-pub use capture::send;
+pub use capture::{send, send_cold_guest};
 pub use restore::receive;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

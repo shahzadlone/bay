@@ -33,6 +33,30 @@ fn stamp(path: &Path, nanos: i64) -> Result<()> {
 }
 
 #[test]
+fn cold_guest_omits_only_runtime_sockets_in_the_private_home() -> Result<()> {
+    use std::os::unix::net::UnixListener;
+    let (project, user, dst, home) = (private()?, private()?, private()?, private()?);
+    let base = ".omp/run/daemon";
+    let path = user.path().join(base);
+    fs::create_dir_all(&path)?;
+    drop(UnixListener::bind(path.join("daemon.sock"))?);
+    fs::write(path.join("touch.sock"), b"regular file")?;
+    assert!(send(project.path(), user.path(), io::sink()).is_err());
+    let mut bytes = Vec::new();
+    send_cold_guest(project.path(), user.path(), &mut bytes)?;
+    receive(dst.path(), home.path(), bytes.as_slice())?;
+    assert!(!home.path().join(base).join("daemon.sock").exists());
+    assert_eq!(
+        fs::read(home.path().join(base).join("touch.sock"))?,
+        b"regular file"
+    );
+    assert!(send_cold_guest(user.path(), project.path(), io::sink()).is_err());
+    drop(UnixListener::bind(path.join("another.sock"))?);
+    assert!(send_cold_guest(project.path(), user.path(), io::sink()).is_err());
+    Ok(())
+}
+
+#[test]
 fn both_roots_are_reproducible_across_fresh_destinations() -> Result<()> {
     let (src, user, dst, home) = (private()?, private()?, private()?, private()?);
     let (src, user, dst, home) = (src.path(), user.path(), dst.path(), home.path());
