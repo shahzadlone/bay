@@ -1,0 +1,18 @@
+[workspace]
+
+[workspace.metadata.dylint]
+libraries = [{ path = "../../.build/defra-guides/tools/code-shape" }]
+
+[package]
+name = "bay-pinc"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# DefraDB.rs 9c9d52ae78eb5075aac63994ddff08d16b6c9fdf uses PINC 0.1.0.
+pinc = "=0.1.0"
+rustix = { version = "=1.1.6", features = ["process"] }
+sha2 = "=0.11.1"
+thiserror = "=2.0.21"
+tokio = { version = "=1.54.1", features = ["macros", "net", "rt", "time"] }
