@@ -53,6 +53,9 @@ chown 1000:1000 /scratch
 echo 'proof:x:1000:1000::/scratch:/bin/sh' >> /etc/passwd
 cd /scratch
 su -s /bin/sh proof -c 'export LD_LIBRARY_PATH=/lab HOME=/scratch BAY_HOME=/scratch/state; exec /probe --ignored --exact transport::tests::guests::projection --nocapture'
+if test -x /replica; then
+    su -s /bin/sh proof -c 'export LD_LIBRARY_PATH=/lab HOME=/scratch; exec /replica'
+fi
 echo BAY-PAIR-OK
 '''
 
@@ -61,6 +64,8 @@ def assemble(lab, args):
     builder = runpy.run_path(str(ROOT / 'scripts/rust-qemu-image.py'))
     target = lab.root / 'pair.cpio'
     binaries = {'node': args.node, 'probe': args.probe, 'bay': args.bay, 'vera': args.vera}
+    if args.replica:
+        binaries['replica'] = args.replica
     lab.note('pair-input', binaries={name: digest(path) for name, path in binaries.items()},
              kernel=digest(args.boot / 'kernel'), initrd=digest(lab.image))
     for name in ('libcrypto-awslc.so.1', 'libgcc_s.so.1', 'libc.so.6', 'libm.so.6', 'libseccomp.so.2'):
@@ -95,7 +100,9 @@ def boot(lab, args, role, cable, image):
                '-sandbox', 'on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny',
                '-L', args.boot, '-bios', args.boot / 'bios.bin', '-kernel', args.boot / 'kernel',
                '-machine', 'q35,accel=kvm', '-cpu', 'host', '-m', '1536', '-smp', '2',
-               '-initrd', image, '-append', f'console=ttyS0 quiet panic=1 rdinit=/pair-init baylab={role}',
+               # The native replica and HTTP fixtures coexist only in this
+               # bounded, disposable VM. Don't cap the root at half of free RAM.
+               '-initrd', image, '-append', f'console=ttyS0 quiet panic=1 rootfstype=ramfs rdinit=/pair-init baylab={role}',
                '-netdev', f'socket,id=wire,fd={cable.fileno()}', '-device',
                f'virtio-net-pci,id=nic,netdev=wire,mac=52:54:00:aa:bb:{mac},romfile=',
                '-serial', 'stdio', '-monitor', 'none']
@@ -123,7 +130,50 @@ def link(lab, up):
     lab.note('link', up=up)
 
 
-def exchange(lab, processes):
+class Native:
+    """Forward only public peer ids and barriers; compare independent document receipts."""
+    def __init__(self, children):
+        self.children = children
+        self.peers = {}
+        self.tickets = {}
+        self.checked = False
+
+    def send(self, role, data):
+        channel = self.children[role].stdin
+        channel.write(data + b'\n')
+        channel.flush()
+
+    def handle(self, role, line):
+        pin = re.fullmatch(rb'NATIVE ([0-9a-f]{64})', line)
+        if pin:
+            require(role not in self.peers, 'duplicate native pin')
+            self.peers[role] = pin[1]
+            if len(self.peers) == 2:
+                require(len(set(self.peers.values())) == 2, 'shared identity')
+                self.send('sender', self.peers['receiver'])
+                self.send('receiver', self.peers['sender'])
+        elif line == b'SUBSCRIBED' and role == 'receiver':
+            self.send('sender', b'subscribed')
+        elif line.startswith(b'CREATED ' if role == 'sender' else b'MERGED '):
+            fields = line.split()
+            require(role not in self.tickets and len(fields) == 3, 'bad document receipt')
+            self.tickets[role] = fields[1:]
+            if len(self.tickets) == 2:
+                require(self.tickets['sender'] == self.tickets['receiver'], 'document ID or CID mismatch')
+                self.send('sender', b'merged')
+        elif line == b'RETIRED' and role == 'sender':
+            self.send('receiver', b'retired')
+        elif line == b'CHECKED' and role == 'receiver':
+            require(len(self.tickets) == 2, 'missing native receipts')
+            self.send('sender', b'checked')
+            self.checked = True
+        else:
+            return False
+        return True
+
+
+def exchange(lab, processes, replica):
+    native = Native(processes) if replica else None
     pins, done, verified = {}, set(), False
     output = {key: b'' for key in processes}
     deadline = time.monotonic() + 45
@@ -166,11 +216,12 @@ def exchange(lab, processes):
                         processes['sender'].stdin.write(b'verified\n')
                         processes['sender'].stdin.flush()
                     elif line == b'BAY-PAIR-OK':
-                        require(verified and role not in done, 'guest skipped verification')
+                        require(verified and role not in done and (not native or native.checked),
+                                'guest skipped verification')
                         done.add(role)
                         mux.unregister(key.fileobj)
                         break
-                    elif line:
+                    elif line and not (native and native.handle(role, line)):
                         print(role, repr(line[:180]), flush=True)
     for child in processes.values():
         require(child.wait(timeout=6) == 0, 'unclean guest shutdown')
@@ -186,7 +237,10 @@ def run(lab, args):
         with left, right:
             for role, cable in [('receiver', left), ('sender', right)]:
                 processes[role] = boot(lab, args, role, cable, image)
-        exchange(lab, processes)
+        exchange(lab, processes, args.replica)
+        if args.replica:
+            lab.note('native-merge', same_document=True, same_cid=True, stopped_delivery=True)
+            print('Native DefraDB.rs replication: matching document and version CID; second write stayed local.')
         lab.admit()
         lab.note('pair-verified', transport='PINC', policy='Vera', projection='DefraDB.rs')
     finally:
@@ -204,6 +258,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('bay', 'node', 'probe', 'vera', 'boot'):
         parser.add_argument('--' + name, type=lambda p: Path(p).resolve(strict=True), required=True)
+    parser.add_argument('--replica', type=lambda p: Path(p).resolve(strict=True),
+                        help='also run the pinned native DefraDB P2P fixture')
     parser.add_argument('--modules', required=True, help='kernel release matching boot/kernel')
     parser.add_argument('--in-scope', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()

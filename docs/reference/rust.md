@@ -434,6 +434,24 @@ python3 -I scripts/rust-pair.py --bay target/release/bay --probe "$probe" \
 
 This qualifies **a test-only, Bay-mediated projection**, not automatic DefraDB replication, real user grants, persistent device pairing or independent hardware failure. The `vm-lab` probe is not compiled into the production bridge. The regular Bay command still has no remote listener. The saved private receipt contains input hashes, link transitions and guard observations, not token files or guest disks.
 
+#### Native DefraDB replication trial
+
+Pass `--replica` to run a **separate** native P2P check in those same two guests after the scoped copy. Build this fixture against the trusted, disposable directory printed by `build-private-defra.sh`, not a production node directory.
+
+```sh
+bash crates/bay-catalog/fixtures/build-replica.sh "$fixture_dir"
+python3 -I scripts/rust-pair.py --bay target/release/bay --probe "$probe" \
+  --node "$BAY_DEFRA_NODE_BIN" --vera "$BAY_VERA_BIN" \
+  --boot "$BAY_QEMU_BOOT" --modules "$kernel_release" \
+  --replica "$fixture_dir/target/debug/bay-native-replica"
+```
+
+The second trial uses a new pair of native DefraDB nodes, a synthetic `BayOffer` collection and new peer keys. Each guest admits only the other's public peer ID. An explicit direct dial names the private address and expected ID. The test driver compares document IDs and version CIDs returned by independent queries. It never copies the document. A successful push alone does not count as a merge. Removing the replicator and dropping the peer must leave the subsequent write local during the observation window.
+
+The native fixture separates document and transport principals. Anonymous subscription and reading as the network operator must fail. The sender's network operator can connect, disconnect, add and remove a replicator. The receiver's operator can subscribe and unsubscribe. The receiver's document reader has no write grant. The independent local owners configure the schema and grants only.
+
+The native trial does not put Vera in front of every database protocol message. The first trial tests Vera at the application boundary. Keep private journals, conversation content, grants and policy out of native replication. Neither trial enables a production network service.
+
 ## Inspect the observation catalog
 
 `bay observe` and `bay catalog query --json` use the local observation journal. Do not grant administrative privileges to get a remote projection working.
