@@ -104,6 +104,44 @@ fn target(ws: &Path, cfg: &Config) -> Result<Target> {
         policy,
     })
 }
+pub(crate) fn trial_exec(root: &Path, id: Uuid, argv: Vec<String>) -> Result<()> {
+    let ws = root.join("trials").join(id.to_string());
+    store::private(&ws)?;
+    let cfg = config::load(root, &ws)?;
+    let target = target(&ws, &cfg)?;
+    let task = Task::Exec {
+        argv,
+        timeout_ms: api::MAX_MS,
+        limit: api::MAX_DATA,
+    };
+    let mut response = Response::new(Uuid::new_v4());
+    dispatch(
+        root,
+        Action::Run {
+            target,
+            operation: Uuid::new_v4(),
+            task,
+        },
+        &[],
+        &mut response,
+    )?;
+    io::stdout().write_all(&response.out)?;
+    io::stderr().write_all(&response.err)?;
+    require!(
+        response.meta.state == State::Exited,
+        "Trial execution: {:?}",
+        response.meta.state
+    );
+    let receipt = response.meta.receipt.unwrap();
+    require!(
+        !receipt.stdout_truncated && !receipt.stderr_truncated,
+        "Trial output truncated"
+    );
+    match receipt.code {
+        Some(0) => Ok(()),
+        code => Err(crate::Error::Exit(code.unwrap_or(1) as u8)),
+    }
+}
 fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) -> Result<()> {
     let id = match &action {
         Action::Inspect { workspace } | Action::Receipt { workspace, .. } => *workspace,
@@ -111,7 +149,16 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::Cancel { target, .. }
         | Action::Download { target, .. } => target.workspace,
     };
-    let ws = root.join("workspaces").join(id.to_string());
+    let trial = root.join("trials").join(id.to_string());
+    let normal = root.join("workspaces").join(id.to_string());
+    let is_trial = trial.try_exists()?;
+    let ws = if is_trial {
+        store::private(&root.join("trials"))?;
+        require!(!normal.try_exists()?, "ambiguous identity");
+        trial
+    } else {
+        normal
+    };
     store::private(&ws)?;
     let cfg = config::load(root, &ws)?;
     if !input.is_empty()
@@ -146,6 +193,16 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
     };
     let current = config::load(root, &ws)?;
     let active = target(&ws, &current)?;
+    let deadline = if is_trial {
+        let ms = crate::trial::remaining(&ws, &current)?;
+        if ms == 0 {
+            response.meta.state = State::PolicyDenied;
+            return Ok(());
+        }
+        Some(Instant::now() + Duration::from_millis(ms))
+    } else {
+        None
+    };
     if current.generation != cfg.generation {
         response.meta.state = State::Stale;
         return Ok(());
@@ -167,6 +224,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
             task,
         } if target == active => {
             let job = Job {
+                deadline,
                 ws: &ws,
                 cfg: &current,
                 target,
@@ -223,6 +281,7 @@ fn observe(
     Ok(())
 }
 struct Job<'a> {
+    deadline: Option<Instant>,
     ws: &'a Path,
     cfg: &'a Config,
     target: Target,
@@ -316,6 +375,9 @@ impl Job<'_> {
                     return Ok(());
                 }
                 let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+                let deadline = self
+                    .deadline
+                    .map_or(deadline, |expiry| expiry.min(deadline));
                 let exec = Batch {
                     argv,
                     input,

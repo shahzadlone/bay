@@ -165,6 +165,31 @@ For Process Pi, use `bay enroll assistant --empty --bind . --network off --pi-bi
 
 Balanced is a broker, not open Internet. Every process in a run can use that run's routes. Grant Git fetch and push separately; push can affect any ref the upstream accepts. For an authenticated route, `--header Authorization --credential-ref ABS_PATH` references a private operator-owned tmpfs file containing the complete header value. Never put credentials in argv, the project or an export. The approved service must not echo credentials. New grants require a new run. `bay policy revoke local` interrupts outstanding access; it can't undo an operation already sent. Use `--network off` at enrollment for no broker.
 
+## Try changes without sharing a home
+
+For a stopped **Process** parent, select the checkpoint inputs explicitly. Each Trial receives a different UUID, a private copy of the selected project data, an empty home, no grants and no network. It never runs the parent's entry command. The preview lists the selected manifests, including ignored files. Review them before confirmation. The current selection accepts non-hidden top-level files or trees with no hidden children, links or special files, up to 8 MiB combined. The checkpoint is materialized in private temporary storage during review, so allow space for the full tree.
+
+```sh
+bay trial create --from latest --path src --path Cargo.toml -n
+attempt=$(bay trial create --from latest --path src --path Cargo.toml --confirm "$plan_id")
+bay trial list
+bay trial inspect "$attempt"
+bay trial exec "$attempt" -- bash -ec 'printf "%s\n" reviewed > result.txt'
+bay trial import "$attempt" --path result.txt -n
+bay trial import "$attempt" --path result.txt --confirm "$import_id"
+```
+
+Use the `plan_id` from each separate preview. A new latest point invalidates an earlier approval. Once created, a Trial has an independent Beginning; rotating the parent history does not invalidate it. `import` accepts one regular top-level result into a stopped Draft. An existing file must still match the shared input; an unshared path must be absent. Review changes to the parent or result again. Find the undo ID with `bay checkpoint receipts`. Nothing reaches the original without Apply. For a Live parent or divergent work, keep an independent alternative instead:
+
+```sh
+bay trial promote "$attempt" --name alternative -n
+bay trial promote "$attempt" --name alternative --confirm "$promotion_id"
+bay trial discard "$attempt" -n
+bay trial discard "$attempt" --confirm "$discard_id"
+```
+
+Promotion preserves the whole current project in a new offline Draft, not the Trial home or running processes. It blocks further execution in that Trial. Retrying the same promotion or discard confirmation does not duplicate the action. Discard removes only that attempt. Each registry admits at most 16 retained Trials. `--ttl` is seconds (default 3600, maximum 86400); expiry cuts off execution, not storage. Inspect and explicitly discard expired or failed attempts. This is not a disk quota or automated cleanup service. The host adapter accepts the Trial UUID for bounded tasks, transfer, receipts and cancellation; it is not a delegated controller for an untrusted agent.
+
 ## Private host adapter
 
 `bay adapter` reads framed requests on stdin and writes replies on stdout. **Only a trusted host client** should launch it. Do not give the pipe, registry or host binary to a workload. The v1 batch capability is for a **stopped Process Draft with network off**. It refuses Live, other barriers and other network modes rather than converting them. Use `bay` for interactive sessions. This adapter does not attach to a terminal, run a daemon or authorize a new agent.

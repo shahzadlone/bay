@@ -43,6 +43,7 @@ pub const FEATURES: &[&str] = &[
     "receipt",
     "checkpoint",
     "transfer",
+    "trial_batch",
 ];
 
 #[derive(Deserialize, Serialize, Debug)]

@@ -307,6 +307,31 @@ mode="balanced"
 on_empty="stop"
 "#;
 
+/// Isolated attempts must never inherit a default startup command or account.
+pub(crate) fn isolated(root: &Path, id: Uuid, name: &str) -> Result<(String, Config)> {
+    let mut table: toml::Table = toml::from_str(BASE)?;
+    table.insert("id".into(), id.to_string().into());
+    table.insert("name".into(), name.into());
+    table.insert("profiles".into(), toml::Value::Array(Vec::new()));
+    table.insert(
+        "workspace".into(),
+        toml::Value::Table(toml::toml! {mode="copy"
+        seed="empty"}),
+    );
+    table.insert(
+        "network".into(),
+        toml::Value::Table(toml::toml! {mode="off"}),
+    );
+    let text = toml::to_string_pretty(&table)?;
+    table.insert("pins".into(), toml::Value::Array(Vec::new()));
+    table.insert("generation".into(), 1.into());
+    table.insert("owner".into(), store::owner(root)?.into());
+    table.insert("digest".into(), digest_source(&text).into());
+    let cfg: Config = toml::Value::Table(table).try_into()?;
+    cfg.validate()?;
+    Ok((text, cfg))
+}
+
 pub(crate) fn resolve(root: &Path, text: &str, generation: u64) -> Result<Config> {
     resolve_source(root, text, generation, None)
 }

@@ -306,6 +306,28 @@ impl Tree {
             })
     }
 
+    pub(crate) fn accept_file(&mut self, mut selected: Self, path: &str) -> Result<()> {
+        let file = selected
+            .entries
+            .remove(path)
+            .ok_or(Error::Invalid("missing Trial output"))?;
+        check(
+            !git_admin(path)
+                && matches!(file.kind, Kind::File(_))
+                && self
+                    .entries
+                    .get(path)
+                    .is_none_or(|old| matches!(old.kind, Kind::File(_)))
+                && !self
+                    .entries
+                    .values()
+                    .any(|e| matches!(&e.kind,Kind::Hardlink(target) if target==path)),
+            "Trial import requires an independent regular project file",
+        )?;
+        self.entries.insert(path.into(), file);
+        validate(&self.entries)
+    }
+
     pub fn matches_project(&self, other: &Self) -> bool {
         fn project(tree: &Tree) -> impl Iterator<Item = (&String, u32, &Kind)> {
             tree.entries

@@ -13,7 +13,8 @@ mod tree;
 
 pub use budget::{Usage, set_budget, usage};
 pub use restore::{
-    Preview, Receipt, preview, receipts, reconcile, restore, restore_reviewed, undo_restore,
+    Preview, Receipt, import_file, preview, receipts, reconcile, restore, restore_reviewed,
+    undo_restore,
 };
 pub use store::Point;
 

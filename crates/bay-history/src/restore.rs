@@ -88,6 +88,26 @@ pub fn restore_reviewed(ws: &Path, id: &str, before_sha256: &str) -> Result<()> 
     store.replace(id, &source.tree, Some(before_sha256))
 }
 
+/// Accept one host-reviewed result through the normal restore/undo journal.
+/// `selected` is a private staging directory holding just the approved file.
+pub fn import_file(
+    ws: &Path,
+    selected: &Path,
+    path: &str,
+    before: &str,
+    source: &str,
+) -> Result<()> {
+    let mut store = Store::write(ws)?;
+    store.begin_capture()?;
+    let mut tree = Tree::scan(&original::project(ws)?, Some(&store.objects))?;
+    check(
+        tree.digest()? == before,
+        "parent changed since Trial review",
+    )?;
+    tree.accept_file(Tree::scan(selected, Some(&store.objects))?, path)?;
+    store.replace_captured(source, &tree, Some(before))
+}
+
 pub fn undo_restore(ws: &Path, receipt: &str, dry_run: bool) -> Result<()> {
     let mut store = if dry_run {
         Store::read(ws)?
@@ -132,7 +152,6 @@ impl Store {
             disk::mount(&project)? == disk::mount(&self.dir)?,
             "restore requires same-mount atomic exchange",
         )?;
-        self.begin_capture()?;
         let current = Tree::scan(&project, Some(&self.objects))?;
         let before_sha256 = current.digest()?;
         check(
@@ -192,6 +211,16 @@ impl Store {
     }
 
     fn replace(&mut self, source: &str, target: &Tree, expected: Option<&str>) -> Result<()> {
+        self.begin_capture()?;
+        self.replace_captured(source, target, expected)
+    }
+
+    fn replace_captured(
+        &mut self,
+        source: &str,
+        target: &Tree,
+        expected: Option<&str>,
+    ) -> Result<()> {
         if self.prepare(source, target, expected)? {
             self.exchange()?;
             self.recover_pending()?;

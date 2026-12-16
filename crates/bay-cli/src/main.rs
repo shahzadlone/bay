@@ -19,6 +19,7 @@ mod scope;
 mod store;
 mod task;
 mod terminal;
+mod trial;
 mod upgrade;
 mod workspace;
 use error::{Error, Result};
@@ -44,6 +45,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay start | stop | emergency-stop ID   supervise or end a run
   bay exec ID -- COMMAND ...             batch command on stopped workspace
   bay adapter                            private framed host stdio (v1)
+  bay trial create | list | inspect | exec | import | promote | discard
   bay checkpoint [--label TEXT]          save a recovery point
   bay checkpoint list|receipts|usage|budget BYTES|diff ID|verify ID|pin ID|unpin ID|reset
   bay restore POINT | restore --undo RECEIPT [-n | --confirm PLAN]
@@ -161,6 +163,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
             store::private(&ws)?;
             runtime::serve(&root, &ws)
         }
+        "trial" => trial::run(&root, &args),
         "fork" => fork::run(&root, &args),
         "upgrade" => upgrade::run(&root, &args),
         "entry"
