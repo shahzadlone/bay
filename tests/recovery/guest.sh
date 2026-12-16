@@ -1,0 +1,132 @@
+#!/bin/sh
+# PID 1 and the unprivileged recovery operator share only the guest ramfs.
+set -eu -o pipefail
+umask 077
+ulimit -c 0
+if [ "$(id -u)" = 0 ]; then
+    trap 'echo recovery-init-exit=$?; poweroff -f' EXIT
+    export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+    mount -t devtmpfs devtmpfs /dev
+    mount -t proc proc /proc
+    mount -t sysfs sysfs /sys
+    exec </dev/ttyS0 >/dev/ttyS0 2>&1
+    stty -echo
+    test "$(ls /sys/class/net)" = lo
+    for disk in /sys/block/*; do test ! -e "$disk/device"; done
+    mkdir /scratch
+    chown dev:dev /scratch
+    cd /scratch
+    echo "BAY boot $(cat /proc/sys/kernel/random/boot_id) $(uname -r)"
+    su -s /bin/sh dev -c 'exec /recovery-init'
+    echo BAY done
+    exit 0
+fi
+
+export HOME=/scratch BAY_HOME=/scratch/state LC_ALL=C GIT_OPTIONAL_LOCKS=0
+bay() { LD_LIBRARY_PATH=/lab /bay "$@"; }
+report() {
+    name=$1; shift
+    printf 'BAY %s ' "$name"
+    "$@" | tr -d '\n'
+    echo
+}
+
+# Compute independently of both Bay and the host Python walker. The synthetic
+# paths/links contain no tabs or newlines. Include root and empty directories.
+inventory() (
+    cd "$1"
+    find . -print | sort | while IFS= read -r path; do
+        if test -L "$path"; then
+            value=$(readlink "$path")
+        elif test -f "$path"; then
+            value=$(sha256sum < "$path" | cut -d ' ' -f1)
+        else
+            test -d "$path"
+            value=
+        fi
+        printf '%s\t%s\t%s\n' "$(stat -c %f "$path")" "$path" "$value"
+    done | sha256sum | cut -d ' ' -f1
+)
+
+# The right key isn't present even in the boot image. Request it only after
+# seeing an authentication failure (not a syntax or permissions error).
+bay keygen wrong
+if bay import --key wrong --out rejected /backup.bay 2>error; then exit 1; fi
+grep -q 'archive authentication failed' error
+test ! -e rejected
+test ! -e "$BAY_HOME"
+echo BAY key
+IFS= read -r encoded
+printf '%s' "$encoded" | base64 -d > key
+unset encoded
+report verified bay verify --key key /backup.bay
+bay import --key key --out extracted /backup.bay
+test ! -e "$BAY_HOME"
+test ! -e extracted/broker.json
+for tree in project home history; do report "import-$tree" inventory "extracted/$tree"; done
+rm -rf extracted
+
+report owner bay init
+fork() { bay fork recovered --key key /backup.bay "$@"; }
+report preview fork -n
+IFS= read -r approval
+id=$(fork --confirm "$approval")
+rm key
+report plan bay plan --id "$id"
+report entry bay entry status --id "$id"
+report grants bay policy list --id "$id"
+report beginning bay checkpoint list --id "$id"
+ws="$BAY_HOME/workspaces/$id"
+test ! -e "$ws/broker.json"
+for tree in project home; do report "fork-$tree" inventory "$ws/$tree"; done
+(
+    cd "$ws/project"
+    git fsck --full --no-progress
+    test "$(git show HEAD:tracked)" = committed
+    test "$(git show :tracked)" = staged
+    test "$(cat tracked)" = latest
+    git check-ignore -q ignored
+    git status --porcelain=v1 | grep -qx 'MM tracked'
+)
+report ancestry bay ancestry --id "$id"
+IFS= read -r points
+for point in $points; do
+    mkdir "$point"
+    bay ancestry --id "$id" "$point" --out "$PWD/$point"
+    report "$point" inventory "$point"
+done
+
+# The restored workspace starts unpaired. Exchange public identities after
+# checking recovery, and exercise each step in a new CLI process.
+report identity bay peer identity --id "$id"
+read -r remote pin
+cat >> "$ws/bay.toml" <<EOF
+[peers]
+direction="in"
+[[peers.channels]]
+peer="$remote"
+peer_key="$pin"
+channel="work"
+direction="in"
+type="status.v1"
+review="automatic"
+max_bytes=1024
+ttl_seconds=120
+EOF
+approval=$(bay config refresh --id "$id" -n | sed -n 's/^Review ID: //p')
+test -n "$approval"
+bay config refresh --id "$id" --confirm "$approval"
+report request bay peer request "$remote" work --id "$id"
+IFS= read -r response
+printf '%s\n' "$response" > packet
+report accepted bay peer accept "$remote" work --id "$id" <packet
+if bay peer accept "$remote" work --id "$id" <packet >duplicate 2>error; then exit 1; fi
+test ! -s duplicate
+grep -q 'already consumed' error
+echo BAY replay-denied
+report receipt bay peer receipt "$remote" work --id "$id" <packet
+for expected in clean unknown; do
+    report request bay peer request "$remote" work --id "$id"
+    IFS= read -r response
+    printf '%s\n' "$response" | report accepted bay peer accept "$remote" work --id "$id"
+done

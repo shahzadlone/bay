@@ -1,0 +1,337 @@
+#!/usr/bin/env -S python3 -I
+"""Restore a deleted synthetic Process Draft in a diskless, networkless Q35 guest.
+
+Supply --bay and the paired Linux/amd64 --boot directory (or BAY_QEMU_BOOT).
+Requires unprivileged systemd scopes, KVM, Git, and the host libraries used by
+rust-pair.py. The archive travels in the initrd; its key travels over serial.
+"""
+import argparse
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import selectors
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True
+pair = runpy.run_path(str(ROOT / 'scripts/rust-pair.py'))
+Lab, require, digest = pair['Lab'], pair['require'], pair['digest']
+sys.path.insert(0, str(ROOT / 'scripts'))
+from rust_routes import inventory
+
+
+def fingerprint(root):
+    entries = inventory(root, ('.',))
+    h = hashlib.sha256()
+    for name, (mode, value) in sorted(entries.items()):
+        path = '.' if name == '.' else './' + name
+        h.update(f'{mode:x}\t{path}\t{value or ""}\n'.encode())
+    return h.hexdigest()
+
+
+def capture(lab, archive, key):
+    checkout = lab.root / 'checkout'
+    checkout.mkdir()
+    # No ambient Git config, templates, remotes or repository discovery.
+    lab.cmd(['/bin/sh', '-ec', '''git init -q -b main --template=
+        printf committed > tracked; printf remove > deleted; printf move > old
+        printf 'ignored\\n' > .gitignore
+        git add .; git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm initial
+        printf staged > tracked; git add tracked; printf unstaged > tracked
+        printf 'a\\000b' > ignored; printf note > untracked
+        mkdir empty; printf tool > run; chmod 755 run; ln -s run link'''], cwd=checkout)
+    owner = lab.bay('init').stdout.strip()
+    # Create an actual route, then withhold it without ever opening the Draft.
+    # An off-only enrollment would make the no-inherited-grant test vacuous.
+    ident = lab.bay('enroll', 'source', '--from', checkout, '--quiesced', '--yes',
+                    '--network', 'balanced', '--entry', 'exec', '--', '/bin/false',
+                    record=False).stdout.strip()
+    ws = lab.stores['s'] / 'workspaces' / ident
+    project, home = ws / 'project', ws / 'home'
+    points = {'origin': fingerprint(checkout)}
+    require(points['origin'] == fingerprint(project), 'dirty enrollment changed the checkout')
+    lab.bay('policy', 'grant-model', 'local', '--url', 'http://127.0.0.1:48891/v1/chat/completions',
+            '--model', 'fixture', '--ttl', '15m', '--id', ident)
+    config = ws / 'bay.toml'
+    config.write_text(config.read_text().replace('"balanced"', '"off"'))
+    refresh = ['config', 'refresh', '--id', ident]
+    review = lab.bay(*refresh, '-n', record=False)
+    approval = (review.stdout + review.stderr).split('Review ID: ')[1].split()[0]
+    lab.bay(*refresh, '--confirm', approval)
+    grant, = json.loads(lab.bay('policy', 'list', '--id', ident).stdout)
+    require(grant['status'] == 'withheld', 'missing source policy control')
+
+    for version in ('first', 'second'):
+        (project / 'tracked').write_text(version)
+        expected = fingerprint(project)
+        point = lab.bay('checkpoint', '--id', ident, '--label', 'save').stdout.strip()
+        points[point] = expected
+    pin = ['checkpoint', 'pin', point, '--id', ident]
+    lab.bay(*pin, '--confirm', json.loads(lab.bay(*pin, '-n').stdout)['plan_id'])
+    (project / 'tracked').write_text('latest')
+    (project / 'old').rename(project / 'renamed')
+    (project / 'deleted').unlink()
+    (project / 'ignored').write_bytes(os.urandom(256))
+    (project / 'untracked').write_text('after the last save')
+    (home / '.private').mkdir()
+    (home / '.private/attachment').write_bytes(os.urandom(4096))
+    (home / '.private/note').write_text('only in the private home')
+    plan = json.loads(lab.bay('plan', '--id', ident).stdout)
+    require(plan['phase'] == 'stopped' and plan['mode'] == 'copy' and plan['network'] == 'off'
+            and plan['entry_kind'] == 'exec' and plan['binding'] == str(checkout), 'wrong source state')
+    history = json.loads(lab.bay('checkpoint', 'list', '--id', ident).stdout)
+    require([row['id'] for row in history] == list(reversed(points)) and len(points) == 3
+            and history[0]['pinned'] and history[-1]['protected'], 'missing retained checkpoints')
+    trees = {name: fingerprint(ws / name) for name in ('project', 'home', 'history')}
+    lab.bay('keygen', key)
+    lab.bay('export', '--id', ident, '--key', key, '--out', archive)
+    lab.note('cold-backup', source=ident, owner=owner, network='off', phase='stopped', grant='withheld',
+             entry='exec', trees=trees, points=points, archive=digest(archive), bytes=archive.stat().st_size)
+    shutil.rmtree(checkout)
+    shutil.rmtree(lab.stores['s'])
+    require(not checkout.exists() and not lab.stores['s'].exists(), 'source survived')
+    lab.note('source-deleted')
+    return owner, ident, trees, points, history
+
+
+def assemble(lab, args, archive):
+    # Use the paired shell and newc writer, but no pair network drivers or probes.
+    builder = runpy.run_path(str(ROOT / 'scripts/rust-qemu-image.py'))
+    target = lab.root / 'recovery.cpio'
+    lab.note('boot-inputs', kernel=digest(args.boot / 'kernel'), initrd=digest(lab.image),
+             cli=digest(lab.bin), host_boot=Path('/proc/sys/kernel/random/boot_id').read_text().strip())
+    binaries = {'bay': lab.bin, 'recovery-init': ROOT / 'tests/recovery/guest.sh',
+                'lib64/ld-linux-x86-64.so.2': Path('/usr/lib64/ld-linux-x86-64.so.2')}
+    for name in ('libcrypto-awslc.so.1', 'libgcc_s.so.1', 'libc.so.6', 'libm.so.6', 'libseccomp.so.2'):
+        binaries['lab/' + name] = Path('/usr/lib') / name
+    with target.open('xb') as out, lab.image.open('rb') as base:
+        shutil.copyfileobj(base, out)
+        cpio = builder['Newc'](out)
+        for name in ('lab', 'lib64'):
+            cpio.add(name, stat.S_IFDIR | 0o755)
+        for name, path in binaries.items():
+            with path.open('rb') as src:
+                cpio.add(name, stat.S_IFREG | 0o555, source=src, size=os.fstat(src.fileno()).st_size)
+        with archive.open('rb') as src:
+            cpio.add('backup.bay', stat.S_IFREG | 0o400, 1000, 1000, source=src, size=archive.stat().st_size)
+        cpio.add('TRAILER!!!', 0)
+        out.write(b'\0' * (-out.tell() % 512))
+    return target
+
+
+def reports(child):
+    deadline = time.monotonic() + 45
+    data = b''
+    with selectors.DefaultSelector() as mux:
+        mux.register(child.stdout, selectors.EVENT_READ)
+        while True:
+            require(mux.select(max(0, deadline - time.monotonic())) and time.monotonic() < deadline,
+                    'guest serial timeout')
+            chunk = os.read(child.stdout.fileno(), 4096)
+            require(chunk, 'guest exited before completion')
+            data += chunk
+            require(len(data) < 65536, 'oversized serial record')
+            while b'\n' in data:
+                raw, data = data.split(b'\n', 1)
+                line = raw.strip().decode(errors='replace')
+                if line.startswith('BAY '):
+                    name, _, payload = line[4:].partition(' ')
+                    yield name, payload
+                elif line:
+                    print('guest:', repr(line[:200]), flush=True)
+
+
+def pair_recovered(lab, receive, send, recovered):
+    """A new unrelated host workspace may answer only after bilateral review."""
+    identity = json.loads(receive('identity'))
+    require(identity['workspace'] == recovered and len(bytes.fromhex(identity['peer_key'])) == 32,
+            'invalid recovered public identity')
+    checkout = lab.root / 'independent'
+    checkout.mkdir()
+    lab.cmd(['git', 'init', '-q', '--template='], cwd=checkout)
+    (checkout / 'private-name').write_text('never in receipt')
+    lab.bay('init', dest='d')
+    source = lab.bay('enroll', 'independent', '--from', checkout, '--network', 'off',
+                     '--yes', '--quiesced', dest='d').stdout.strip()
+    peer = ['peer', '--id', source]
+    public = json.loads(lab.bay(*peer, 'identity', dest='d').stdout)
+    candidate = lab.stores['d'] / 'workspaces' / source / 'bay.toml'
+    original = candidate.read_text()
+    refresh = ['config', 'refresh', '--id', source]
+
+    def approve(text):
+        candidate.write_text(text)
+        preview = lab.bay(*refresh, '-n', dest='d').stdout
+        lab.bay(*refresh, '--confirm', preview.split('Review ID: ')[1].split()[0], dest='d')
+
+    approve(original + f'''
+[peers]
+direction="out"
+[[peers.channels]]
+peer="{recovered}"
+peer_key="{identity['peer_key']}"
+channel="work"
+direction="out"
+type="status.v1"
+review="automatic"
+max_bytes=1024
+ttl_seconds=60
+''')
+    send(f"{source} {public['peer_key']}".encode())
+    question = receive('request')
+    answer = [*peer, 'answer', recovered, 'work']
+    packet = lab.bay(*answer, data=question, dest='d').stdout.strip()
+    body = json.loads(packet)['body']
+    require(body['status'] == 'dirty' and 'private-name' not in packet, 'unexpected Git observation')
+    (candidate.parent / 'project' / 'private-name').unlink()
+    retry = lab.bay(*answer, data=question, dest='d').stdout.strip()
+    require(packet == retry, 'lost response was replaced after changes')
+    send(packet.encode())
+    receipt = json.loads(receive('accepted'))
+    require(receipt['source'] == source and receipt['request'] == body['nonce']
+            and receipt['status'] == 'dirty', 'incorrect receiver receipt')
+    receive('replay-denied')
+    require(json.loads(receive('receipt')) == receipt, 'lost acceptance receipt could not be recovered')
+    for expected in ('clean', 'unknown'):
+        if expected == 'unknown':
+            (candidate.parent / 'project' / '.git').rename(candidate.parent / 'offline-git')
+        followup = receive('request')
+        fresh = lab.bay(*answer, data=followup, dest='d').stdout.strip()
+        require(json.loads(fresh)['body']['status'] == expected, f'expected {expected} worktree')
+        send(fresh.encode())
+        require(json.loads(receive('accepted'))['status'] == expected, 'misclassified worktree')
+    approve(original)
+    refused = lab.bay(*answer, data=question, dest='d', expect=False)
+    require(refused.returncode and not refused.stdout and 'not permitted' in refused.stderr,
+            'revoked sender repeated a cached answer')
+    lab.note('paired-status', source=source, target=recovered, retry='identical',
+             status='dirty', replay='denied', after_revocation='denied')
+
+
+def recover(lab, child, key, owner, ident, trees, points, history):
+    messages = reports(child)
+
+    def receive(name):
+        observed, value = next(messages)
+        require(observed == name, f'expected {name}, received {observed}')
+        return value
+
+    def send(data):
+        child.stdin.write(data + b'\n')
+        child.stdin.flush()
+
+    boot, kernel = receive('boot').split()
+    require(str(uuid.UUID(boot)) != Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
+            'not a separate kernel boot')
+    lab.note('guest-boot', boot=boot, kernel=kernel, disks=0, nics=0)
+    receive('key')
+    lab.note('wrong-key-refused', published=False)
+    send(base64.b64encode(key.read_bytes()))
+    key.unlink()
+    require(json.loads(receive('verified')) == {'kind': 'backup', 'projects': [ident]}, 'wrong archive')
+    extracted = {name: receive('import-' + name) for name in trees}
+    require(extracted == trees, f'extracted inventory mismatch: {extracted} != {trees}')
+    lab.note('inert-import', trees=extracted)
+    target = receive('owner')
+    preview = json.loads(receive('preview'))
+    fork = preview['fork']
+    require(target and target != owner and fork['owner'] == target and fork['source'] == ident
+            and fork['network'] == 'off' and fork['entry'] == 'shell' and fork['source_points'] == len(points),
+            'wrong fork review')
+    send(preview['plan_id'].encode())
+    plan = json.loads(receive('plan'))
+    entry = json.loads(receive('entry'))
+    grants = json.loads(receive('grants'))
+    beginning, = json.loads(receive('beginning'))
+    require(plan['id'] != ident and plan['phase'] == 'stopped' and plan['network'] == 'off'
+            and plan['binding'] is None and plan['mode'] == 'copy' and plan['entry_kind'] == 'shell'
+            and entry['entry']['argv'] == [] and entry['omp'] is None and entry['pi'] is None and grants == [],
+            'inherited authority or launch')
+    require(beginning['id'] == 'origin' and beginning['protected'] and beginning['workspace'] == plan['id']
+            and beginning['history_id'] != history[-1]['history_id'], 'fork reused source history')
+    restored = {name: receive('fork-' + name) for name in ('project', 'home')}
+    require(all(trees[name] == value for name, value in restored.items()), 'fork changed files')
+    require(json.loads(receive('ancestry')) == {'source': ident, 'points': history}, 'ancestry changed')
+    send(' '.join(points).encode())
+    observed = {point: receive(point) for point in points}
+    require(observed == points, f'ancestry inventory mismatch: {observed} != {points}')
+    pair_recovered(lab, receive, send, plan['id'])
+    receive('done')
+    require(child.wait(timeout=6) == 0, 'unclean guest shutdown')
+    lab.note('recovered', owner=target, workspace=plan['id'], entry=plan['entry_kind'], phase=plan['phase'],
+             network=plan['network'], grants=len(grants), trees=restored, points=observed, git='MM tracked')
+
+
+def run(lab, args):
+    lab.begin_guard()
+    archive = lab.root / 'backup.bay'
+    with tempfile.TemporaryDirectory(prefix='bay-key-', dir='/tmp') as private:
+        key = Path(private) / 'key'
+        expected = capture(lab, archive, key)
+        image = assemble(lab, args, archive)
+        require(lab.admit()['available_mib'] > 6656, 'reserve 5 GiB after guest boot')
+        env = {'LD_LIBRARY_PATH': os.environ['BAY_QEMU_LIB']} if os.getenv('BAY_QEMU_LIB') else {}
+        cmd = [os.getenv('BAY_QEMU', '/usr/bin/qemu-system-x86_64'), '-no-user-config', '-nodefaults',
+               '-no-reboot', '-display', 'none', '-nic', 'none', '-monitor', 'none', '-serial', 'stdio',
+               '-sandbox', 'on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny',
+               '-L', args.boot, '-bios', args.boot / 'bios.bin', '-kernel', args.boot / 'kernel',
+               '-machine', 'q35,accel=kvm', '-cpu', 'host', '-m', '1536', '-smp', '2', '-initrd', image,
+               '-append', 'console=ttyS0 quiet panic=1 rdinit=/recovery-init']
+        with subprocess.Popen(cmd, env=env, cwd=lab.root, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
+            try:
+                recover(lab, child, key, *expected)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+        lab.admit()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bay', type=Path, required=True)
+    parser.add_argument('--boot', type=Path, default=os.getenv('BAY_QEMU_BOOT'),
+                        required=not os.getenv('BAY_QEMU_BOOT'))
+    parser.add_argument('--in-scope', action='store_true', help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    require(os.getuid() != 0, 'run without root')
+    if not args.in_scope:
+        os.execv('/usr/bin/systemd-run', ['systemd-run', '--user', '--scope', '--quiet',
+                 '-p', 'MemoryMax=6G', '-p', 'MemorySwapMax=0', '-p', 'TasksMax=256',
+                 sys.executable, '-I', __file__, '--in-scope', *sys.argv[1:]])
+    args.boot = args.boot.resolve(strict=True)
+    args.image, args.scenario, args.work_pilot = args.boot / 'initrd', 'recovery', False
+    with tempfile.TemporaryDirectory(prefix='bay-recovery-', dir='/tmp') as root:
+        os.environ['BAY_E2E_RUN_ROOT'] = root
+        lab = Lab(args)
+        lab.fleet = True
+
+        def interrupted(signum, frame):
+            raise RuntimeError(lab.guard_error or f'interrupted: {signum}')
+
+        signal.signal(signal.SIGTERM, interrupted)
+        try:
+            run(lab, args)
+        finally:
+            lab.stopping.set()
+            if lab.guard:
+                lab.guard.join(timeout=3)
+            lab.log.close()
+        receipt = Path(tempfile.mkdtemp(prefix='recovery-proof-', dir=ROOT / '.build'))
+        shutil.copyfile(lab.evidence / 'events.jsonl', receipt / 'events.jsonl')
+        print('Verified offline recovery, all checkpoints and reviewed status exchange; guest stopped.')
+        print('Saved evidence:', receipt)
+
+
+if __name__ == '__main__':
+    main()
