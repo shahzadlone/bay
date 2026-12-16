@@ -304,6 +304,62 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cutover_recovers_each_publication_boundary_without_switching_back() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let ws = dir.path();
+        let journal = ws.join("migrating");
+        let lock = ws.join("bay.lock");
+        let prefs = ws.join("bay.toml");
+        let log = ws.join("migrations");
+        let intent = Intent {
+            before: config::digest_source("first"),
+            after: config::digest_source("second"),
+            prior: "process".into(),
+            next: "fullvm".into(),
+            receipt: serde_json::json!({"target":{"kind":"fullvm"},"generation":2}),
+        };
+        let receipt = log.join(&intent.after);
+        let bytes = serde_json::to_vec(&intent)?;
+        store::put(&lock, b"first")?;
+        store::put(&prefs, intent.prior.as_bytes())?;
+
+        // An unavailable receipt store fails after the authoritative rename.
+        // It must not roll a committed generation back to the old provider.
+        store::put(&log, b"occupied")?;
+        assert!(commit(ws, "second", &bytes, &intent.receipt).is_err());
+        assert_eq!(store::read(&lock)?, "second");
+        assert_eq!(store::read(&prefs)?, "process");
+        assert_eq!(fs::read(&journal)?, bytes);
+        fs::remove_file(&log)?;
+        recover(ws)?;
+        let expected = serde_json::to_vec(&intent.receipt)?;
+        assert_eq!(fs::read(&receipt)?, expected);
+        assert_eq!(store::read(&prefs)?, "fullvm");
+
+        // Crash after receipt, then after preferences but before journal removal.
+        for text in [&intent.prior, &intent.next] {
+            store::put(&journal, &bytes)?;
+            store::put(&prefs, text.as_bytes())?;
+            recover(ws)?;
+            recover(ws)?;
+            assert_eq!(fs::read_dir(&log)?.count(), 1);
+            assert_eq!(fs::read(&receipt)?, expected);
+            assert_eq!(store::read(&lock)?, "second");
+            assert_eq!(store::read(&prefs)?, "fullvm");
+            assert!(!journal.exists());
+        }
+
+        // Neither side of a stale transition may override a newer owner.
+        store::put(&lock, b"third")?;
+        store::put(&journal, &bytes)?;
+        assert!(recover(ws).is_err());
+        assert_eq!(store::read(&lock)?, "third");
+        assert_eq!(fs::read(&journal)?, bytes);
+        assert_eq!(fs::read(&receipt)?, expected);
+        Ok(())
+    }
+
+    #[test]
     fn interrupted_switch_uses_durable_lock_not_candidate() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let ws = dir.path();
