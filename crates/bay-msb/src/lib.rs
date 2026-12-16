@@ -18,7 +18,7 @@ mod tests;
 
 pub use backup::backup;
 pub use enroll::create;
-pub use runtime::draft::{Draft, draft_image};
+pub use runtime::draft::{Draft, draft_agent, draft_image};
 
 use std::{
     io::{self, Write},

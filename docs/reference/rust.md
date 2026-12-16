@@ -195,6 +195,17 @@ While **VM custody** is shown, the disk owns the latest files. Host Git counts a
 
 Migration disables host exchange. After returning to a host Draft originally enrolled with `--allow-exchange`, review `bay exchange enable --id demo -n` and repeat with `--confirm PLAN_ID`. This checks the original folder identity without resetting the comparison base. Review Apply separately. `bay exchange disable` uses the same confirmation process.
 
+To have `bay` enter OMP or Pi inside a **microVM Draft**, migrate with the matching paired agent image below and the default shell. Once stopped, edit the Draft’s `bay.toml` and review `bay config refresh`. For example:
+
+```toml
+[entry]
+kind = "omp"
+argv = ["omp", "--auto-approve"]
+cwd = "project:/"
+```
+
+For Pi use `kind = "pi"` and `argv = ["pi"]`. The guest owns the conversation record in its private home. Stop quiesces the terminal before capturing that home. Detach with F6; `bay shell` opens a separate shell. Select the default shell again before migrating away. The Process entry selector and reset command do not edit guest history.
+
 ### Independent offline VMs
 
 For a separate VM registration rather than a UUID Draft:

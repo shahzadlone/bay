@@ -28,7 +28,10 @@ pub(crate) fn describe(ws: &Path, cfg: &Config, json: bool) -> Result<()> {
     let mut value = local(ws, cfg, true);
     let pending = config::digest_source(&store::read(&ws.join("bay.toml"))?) != cfg.digest;
     value["settings_pending"] = pending.into();
-    value["entry_argv"] = if cfg.barrier.kind == "microvm" {
+    value["entry_argv"] = if cfg.barrier.kind == "microvm"
+        && cfg.entry.kind == "shell"
+        && cfg.entry.argv.is_empty()
+    {
         json!(["/bin/sh"])
     } else {
         json!(cfg.entry.command()?)

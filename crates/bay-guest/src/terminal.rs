@@ -247,24 +247,32 @@ impl Guest<'_> {
         Ok(())
     }
 
-    fn tm(&self, args: &[&str]) -> Command {
+    fn tm(&self, portable: bool, args: &[&str]) -> Command {
         let mut tm = self.command("tmux");
+        let socket = if portable {
+            PathBuf::from("/tmp/bay-entry.sock")
+        } else {
+            self.home.join(".bay/tmux.sock")
+        };
         tm.arg("-S")
-            .arg(self.home.join(".bay/tmux.sock"))
+            .arg(socket)
             .args(["-f", "/dev/null"])
             .args(args);
         tm
     }
 
-    fn pane(&self) -> Result<Option<Pane>> {
+    fn pane(&self, portable: bool) -> Result<Option<Pane>> {
         let result = self
-            .tm(&[
-                "display-message",
-                "-p",
-                "-t",
-                "=bay:",
-                "#{pane_id}\n#{pane_pid}\n#{pane_tty}\n#{pane_current_path}",
-            ])
+            .tm(
+                portable,
+                &[
+                    "display-message",
+                    "-p",
+                    "-t",
+                    "=bay:",
+                    "#{pane_id}\n#{pane_pid}\n#{pane_tty}\n#{pane_current_path}",
+                ],
+            )
             .output()?;
         if result.status.code() == Some(1) {
             return Ok(None);
@@ -299,10 +307,10 @@ impl Guest<'_> {
         }))
     }
 
-    fn stop_native(&self, pane: &Pane) -> Result<()> {
+    fn stop_native(&self, pane: &Pane, portable: bool) -> Result<()> {
         let same = || -> Result<bool> {
             Ok(self
-                .pane()?
+                .pane(portable)?
                 .is_some_and(|current| current.id == pane.id && current.pid == pane.pid))
         };
         match pidfd_open(pane.pid, PidfdFlags::empty()) {
@@ -357,6 +365,7 @@ impl Guest<'_> {
     pub(super) fn terminal(
         &self,
         action: &str,
+        portable: bool,
         input: impl Read,
         mut out: impl Write,
     ) -> Result<()> {
@@ -371,7 +380,7 @@ impl Guest<'_> {
             .open(state.path().join("lock"))?;
         flock(&lock, FlockOperation::LockExclusive)?;
         let mut record = Record::read(&state, self)?;
-        let pane = self.pane()?;
+        let pane = self.pane(portable)?;
         let live = pane.is_some();
         let history = record.observe(self, &state, pane.as_ref())?;
         match action {
@@ -402,7 +411,7 @@ impl Guest<'_> {
                 record.save(&state)?;
                 if let ("quiesce", Some(pane)) = (action, pane) {
                     if record.config.native() {
-                        self.stop_native(&pane)?;
+                        self.stop_native(&pane, portable)?;
                         if !record.verified {
                             record.verified =
                                 self.history(&record.config.mode, &record.id)?.is_some();
@@ -410,7 +419,7 @@ impl Guest<'_> {
                             record.save(&state)?;
                         }
                     } else {
-                        checked(&mut self.tm(&["kill-session", "-t", "=bay"]))?;
+                        checked(&mut self.tm(portable, &["kill-session", "-t", "=bay"]))?;
                     }
                 }
             }
@@ -433,23 +442,32 @@ impl Guest<'_> {
                         "launch"
                     };
                     checked(
-                        self.tm(&[
-                            "new-session",
-                            "-d",
-                            "-s",
-                            "bay",
-                            "-c",
-                            &record.last_cwd,
-                            "--",
-                        ])
+                        self.tm(
+                            portable,
+                            &[
+                                "new-session",
+                                "-d",
+                                "-s",
+                                "bay",
+                                "-c",
+                                &record.last_cwd,
+                                "--",
+                            ],
+                        )
                         .arg(std::env::current_exe()?)
                         .arg(launch)
                         .args(entry),
                     )?;
                 }
                 if action != "ensure" {
+                    if portable {
+                        checked(&mut self.tm(true, &["bind-key", "-n", "F6", "detach-client"]))?;
+                    }
                     drop(lock);
-                    return Err(self.tm(&["attach-session", "-t", "=bay"]).exec().into());
+                    return Err(self
+                        .tm(portable, &["attach-session", "-t", "=bay"])
+                        .exec()
+                        .into());
                 }
             }
             _ => return Err(Protocol("unknown terminal command")),

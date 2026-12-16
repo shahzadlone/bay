@@ -152,6 +152,9 @@ fn capture(dir: &Path, vm: &Draft<'_>) -> Result<(u64, u64, String)> {
 fn finish(ws: &Path, cfg: &Config, r: &mut Record, vm: &Draft<'_>) -> Result<()> {
     let dir = stage(ws, r);
     if matches!(r.phase, Phase::Active | Phase::Capturing) {
+        if configured_entry(cfg) {
+            vm.quiesce_entry()?;
+        }
         update(ws, r, Phase::Capturing)?;
         if dir.try_exists()? {
             store::private(&dir)?;
@@ -194,6 +197,11 @@ fn finish(ws: &Path, cfg: &Config, r: &mut Record, vm: &Draft<'_>) -> Result<()>
         update(ws, r, Phase::Committed)?;
     }
     cleanup(ws, r, vm)
+}
+
+// The original paired guest's plain shell does not create entry metadata.
+fn configured_entry(cfg: &Config) -> bool {
+    cfg.entry.kind != "shell" || !cfg.entry.argv.is_empty() || cfg.entry.cwd != "project:/"
 }
 
 pub(crate) fn handle(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
@@ -266,6 +274,9 @@ pub(crate) fn handle(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     };
     let mut child = match command {
         "start" => return Ok(vm.start()?),
+        "open" if configured_entry(&cfg) => {
+            vm.open_entry(&cfg.entry.kind, &cfg.entry.argv, &cfg.entry.path()?)?
+        }
         "open" => vm.attach()?,
         "shell" => vm.execute(true, &["/bin/sh".into(), "-i".into()])?,
         "exec" => vm.execute(false, &rest[1..])?,

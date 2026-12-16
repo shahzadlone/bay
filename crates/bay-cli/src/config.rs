@@ -197,9 +197,6 @@ impl Config {
                                 .image
                                 .as_deref()
                                 .is_some_and(bay_core::valid_digest)
-                            && self.entry.kind == "shell"
-                            && self.entry.argv.is_empty()
-                            && self.entry.cwd == "project:/"
                             && self.lifecycle.on_detach == "keep"
                             && self.lifecycle.idle_shutdown_minutes == 0
                             && self.checkpoints.interval_minutes == 0
@@ -219,7 +216,7 @@ impl Config {
                                 .is_some_and(bay_core::valid_digest),
                     _ => false,
                 },
-            "Live requires an offline process at the original. Container and gVisor need an offline OCI Draft. A microVM Draft needs an offline image, default shell at project root, no exchange, timer or handoff policy, and keep on detach."
+            "Live requires an offline process at the original. Container and gVisor need an offline OCI Draft. A microVM Draft needs an offline image, no exchange, timer or handoff policy, and keep on detach."
         );
         require!(
             matches!(self.network.mode.as_str(), "off" | "balanced"),
@@ -260,11 +257,14 @@ impl Config {
             "invalid seed or exchange target"
         );
         self.peers.validate(self.id)?;
-        bay_entry::validate(
-            &self.entry.kind,
-            &self.entry.command()?,
-            &self.entry.path()?,
-        )?;
+        let cwd = self.entry.path()?;
+        let command = self.entry.command()?;
+        if self.barrier.kind == "microvm" && matches!(self.entry.kind.as_str(), "omp" | "pi") {
+            bay_entry::guest_options(&self.entry.kind, &command)?;
+            bay_entry::validate("none", &[], &cwd)?;
+        } else {
+            bay_entry::validate(&self.entry.kind, &command, &cwd)?;
+        }
         Ok(())
     }
 }
@@ -376,6 +376,8 @@ pub(crate) fn resolve_source(
         if config.barrier.kind == "microvm" {
             if let Some(upgrade) = source {
                 upgrade.check_image(id)?;
+            } else if matches!(config.entry.kind.as_str(), "omp" | "pi") {
+                bay_msb::draft_agent(root, id, &config.entry.kind)?;
             } else {
                 bay_msb::draft_image(root, id)?;
             }

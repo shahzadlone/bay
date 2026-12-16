@@ -161,6 +161,13 @@ pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         "restore" => return restore(ws, &cfg, rest),
         "migrate" => return crate::migration::run(root, ws, &cfg, args),
         "exchange" => return crate::migration::exchange(ws, &cfg, rest),
+        "entry" if cfg.barrier.kind == "microvm" => {
+            require!(
+                matches!(rest, [op] if op == "status"),
+                "VM entries use guest records; edit and approve the stopped configuration instead"
+            );
+            return output(&serde_json::json!({"entry":cfg.entry,"state":"guest"}));
+        }
         "entry" => match rest {
             [op] if op == "status" => {
                 return output(

@@ -162,12 +162,15 @@ impl Guest<'_> {
                 Ok(())
             }
             "portable-digest" if args.is_empty() => {
-                print!("{}", bay_portable::send(self.repo, self.home, io::sink())?);
+                print!(
+                    "{}",
+                    bay_portable::send_cold_guest(self.repo, self.home, io::sink())?
+                );
                 Ok(())
             }
             "portable-save" if args.is_empty() => {
                 let mut out = io::BufWriter::new(io::stdout().lock());
-                bay_portable::send(self.repo, self.home, &mut out)?;
+                bay_portable::send_cold_guest(self.repo, self.home, &mut out)?;
                 io::Write::flush(&mut out)?;
                 Ok(())
             }
@@ -215,7 +218,15 @@ impl Guest<'_> {
             | "reset-entry"
                 if args.is_empty() =>
             {
-                self.terminal(action, io::stdin().lock(), io::stdout().lock())
+                self.terminal(action, false, io::stdin().lock(), io::stdout().lock())
+            }
+            "portable-configure" | "portable-enter" | "portable-quiesce" if args.is_empty() => {
+                let action = match action {
+                    "portable-configure" => "configure",
+                    "portable-enter" => "open",
+                    _ => "quiesce",
+                };
+                self.terminal(action, true, io::stdin().lock(), io::stdout().lock())
             }
             _ => Err(Protocol("unknown guest command or unexpected arguments")),
         }

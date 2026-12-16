@@ -31,6 +31,11 @@ pub(crate) fn registration(root: &Path, vm: Uuid, image: &str) -> Result<Project
     Ok(p)
 }
 
+pub fn draft_agent(root: &Path, digest: &str, kind: &str) -> Result<()> {
+    image::for_entry(root, digest, Some(kind))?;
+    Ok(())
+}
+
 /// Validate the image without creating a runtime or consuming capacity.
 pub fn draft_image(root: &Path, digest: &str) -> Result<()> {
     image::retained(root, digest)?;
@@ -108,6 +113,26 @@ impl<'root> Draft<'root> {
             .exec(&self.project, true)
             .arg("portable-open")
             .spawn()?)
+    }
+    pub fn open_entry(&self, kind: &str, argv: &[String], cwd: &str) -> Result<Child> {
+        self.running()?;
+        let config = serde_json::to_vec(&serde_json::json!({"mode":kind,"argv":argv,"cwd":cwd}))?;
+        require(config.len() <= 65536, "guest entry exceeds protocol limit")?;
+        self.native
+            .guest(&self.project, &["portable-configure"], &config)?;
+        Ok(self
+            .native
+            .exec(&self.project, true)
+            .arg("portable-enter")
+            .spawn()?)
+    }
+
+    pub fn quiesce_entry(&self) -> Result<()> {
+        if self.native.state(&self.project)? == State::Running {
+            self.native
+                .guest(&self.project, &["portable-quiesce"], &[])?;
+        }
+        Ok(())
     }
     pub fn execute(&self, tty: bool, argv: &[String]) -> Result<Child> {
         self.running()?;

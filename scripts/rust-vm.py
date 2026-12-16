@@ -441,6 +441,40 @@ def native_entry(lab, project, image, agent):
     lab.note('native-cold-open', agent=agent, project=project)
 
 
+def draft_entry(lab, key, image, agent):
+    from workload import configure_model
+    ident = lab.bay('enroll', lab.prefix + '-draft', '--empty', '--network', 'off', '--yes').stdout.strip()
+    ws = lab.stores['s'] / 'workspaces' / ident
+    switch = ['migrate', '--id', ident, '--barrier', 'microvm', '--key', key,
+              '--out', lab.root / 'entry.bay', '--image', image]
+    review = json.loads(lab.bay(*switch, '-n').stdout)
+    lab.admit()
+    lab.bay(*switch, '--confirm', review['plan_id'])
+    path = ws / 'bay.toml'
+    initial = path.read_text()
+    cmd = ['config', 'refresh', '--id', ident]
+    for kind in ['omp' if agent == 'pi' else 'pi', agent]:
+        path.write_text(initial + f'\n[entry]\nkind="{kind}"\nargv=["{kind}", "--model", "bench/qwen"]\n')
+        if kind != agent:
+            require(lab.bay(*cmd, '-n', expect=False).returncode, 'wrong guest harness accepted')
+            continue
+        approval = lab.bay(*cmd, '-n').stdout.split('Review ID: ')[1].splitlines()[0]
+        lab.bay(*cmd, '--confirm', approval)
+    lab.admit()
+    lab.guest(ident, 'mkdir', '-p', f'/home/dev/.{agent}/agent')
+    configure_model(lab, ident, agent)
+    session = None
+    for _ in range(2):
+        lab.admit()
+        terminal(lab, ident, agent=agent)
+        lab.admit()
+        lab.stop(ident)
+        record = json.loads((ws / 'home/.bay/terminal.json').read_text())
+        require(record['ID'] and (not session or session == record['ID']), 'cold Draft changed native session')
+        session = record['ID']
+    lab.note('draft-native-cold-open', agent=agent, project=ident)
+
+
 def exercise(lab, scenario, legacy):
     src, dst = lab.stores['s'], lab.stores['d']
     alpha, beta = lab.prefix + '-source', lab.prefix + '-fork'
@@ -459,6 +493,7 @@ def exercise(lab, scenario, legacy):
     lab.bay('image', 'add', '--sha256', image, lab.image)
     if scenario in ('omp', 'pi'):
         native_entry(lab, alpha, image, scenario)
+        draft_entry(lab, key, image, scenario)
         return
     if scenario == 'migration':
         migration(lab, key, image)
