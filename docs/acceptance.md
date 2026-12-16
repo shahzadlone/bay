@@ -8,12 +8,24 @@
 |---|---|---|
 | Packaged shell | Extracted host and guest, empty registry, Live and Draft terminals, controller loss, Git status, Pi selection and cold migration passed. | Linux x86-64 with the tested local runtimes. No assurance for arbitrary images. |
 | Storage and ownership | Restored encrypted archives, tested the historical OMP and Pi images, interrupted upgrade and checked the retired writer. The [route drill](#portable-workspace-qualification) also checked backup history and the cutover receipt on every change. | Not a compatibility guarantee for every historical archive, owner or active guest. No independent physical disaster recovery trial. |
+| Exhausted storage | With an 8 MiB private tmpfs, forced `ENOSPC` during encrypted export, journal publication, lock replacement and receipt publication. The original tree, private home and protected and pinned history survived. Retrying after freeing space produced exactly one committed generation. | The test uses `exchange disable` to drive the shared cutover path. It does not fill the host volume or every provider's guest disk. |
+| Source loss | Deleted the disposable checkout and source registry. A diskless Q35 guest with no network rejected a wrong key, restored and independently hashed the archive, verified the Git index and all three points, then forked with a new ID and no inherited grants or command. | The key crossed a separate serial channel. Both operating systems still depended on the same physical host. |
+| Paired Git status | A new host Draft and the recovered guest exchanged signed clean, dirty and unknown observations. A retry after editing returned identical bytes. Duplicate acceptance failed, a lost receipt was recoverable, and a withdrawn sender refused another retry. Separate journal tests rejected conflicting signed answers. | The recovery test transports JSON over a private serial line, not database replication. Signed answers already released can survive until expiry. |
 | Transport and policy | [Two isolated Q35 guests](reference/rust.md#two-guest-network-drill) observed link loss and recovery, completed a single pending PINC handshake, checked Vera decisions and verified a synthetic row in separate DefraDB stores. | Ephemeral peers, not persistent device enrollment or offline authorization. |
 | Native replication | [Separate native trial](reference/rust.md#native-defradb-replication-trial) with DefraDB.rs `9c9d52ae78eb` matched the document ID and version CID in both guests. Anonymous subscription and network-operator reads were refused. One second after unsubscription only the sender had the second write. | One approved synthetic collection. No proof of long-term replay suppression, expiry across retries, multi-writer conflict handling or authorization of every discovery and history message. |
 
 The route tests ran on the optimized kit from `1de1695` with the expanded checks in `1cda976`. The native trial in `63d1000` used separate Linux kernels, identities and stores on **one physical host**. The QEMU driver enforces a dedicated resource scope; stops triggered by memory pressure are not passes. Raw receipts stay local. Only the synthetic experiments and their outcomes are public.
 
-Before production promotion, close the outstanding recovery and authorization cases below, including exhausted storage during cutover, and repeat on an independently recoverable destination. Keep native sync disabled for user data until the entire grant lifecycle is enforced. A transport grant cannot authorize Apply or transfer ownership.
+### Reproduce the storage and recovery checks
+
+Use an unprivileged Linux account with user systemd scopes and rootless bubblewrap. For recovery, also set up [the paired Q35 kernel and shell](reference/rust.md#full-vm--q35-on-linux) and set `BAY_QEMU_BOOT`. The helpers create their own disposable source; do not pass a personal checkout. Storage exhaustion is confined to a private tmpfs, not a free-space target on the actual disk.
+
+```sh
+python3 -I scripts/rust-storage.py --bay "$preview/bay"
+python3 -I scripts/rust-recovery.py --bay "$preview/bay" --boot "$BAY_QEMU_BOOT"
+```
+
+Before production promotion, complete the per-provider interruption cases below and repeat recovery on independently powered hardware. Keep native sync disabled for user data until the entire grant lifecycle is enforced. A transport grant cannot authorize Apply or transfer ownership.
 
 ## Portable workspace qualification
 
