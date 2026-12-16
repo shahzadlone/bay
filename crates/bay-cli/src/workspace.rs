@@ -1,0 +1,326 @@
+use crate::{
+    Result,
+    config::{self, Config, Workspace},
+    store,
+};
+use clap::Parser;
+use serde::Serialize;
+use std::{
+    fs::{self, File},
+    io::{self, IsTerminal, Write},
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    path::{Path, PathBuf},
+    process::Command,
+};
+use uuid::Uuid;
+
+#[derive(Parser)]
+#[command(
+    name = "bay enroll",
+    about = "Create a persistent process Draft. --from includes ignored and untracked files."
+)]
+struct Enroll {
+    name: String,
+    #[arg(long, requires = "quiesced", conflicts_with = "empty")]
+    from: Option<PathBuf>,
+    #[arg(long, required_unless_present = "from")]
+    empty: bool,
+    #[arg(long)]
+    quiesced: bool,
+    #[arg(long)]
+    bind: Option<PathBuf>,
+    #[arg(long, requires = "from")]
+    allow_exchange: bool,
+    #[arg(long)]
+    profile: Vec<String>,
+    #[arg(long)]
+    network: Option<String>,
+    #[arg(long)]
+    entry: Option<String>,
+    #[arg(long)]
+    omp_binary: Option<PathBuf>,
+    #[arg(long)]
+    yes: bool,
+    #[arg(short = 'n', long)]
+    dry_run: bool,
+    #[arg(last = true, requires = "entry")]
+    argv: Vec<String>,
+}
+
+fn path(root: &Path, p: &Path) -> Result<PathBuf> {
+    let abs = p.canonicalize()?;
+    require!(
+        abs.is_dir() && !abs.starts_with(root) && !root.starts_with(&abs) && abs.parent().is_some(),
+        "project and Bay state must be separate directories"
+    );
+    if let Some(home) = std::env::var_os("HOME") {
+        require!(
+            !Path::new(&home).starts_with(&abs),
+            "cannot enroll the host home or its ancestor"
+        );
+    }
+    Ok(abs)
+}
+
+pub(crate) fn prompt(label: &str) -> Result<String> {
+    require!(
+        io::stdin().is_terminal() && io::stderr().is_terminal(),
+        "interactive terminal required"
+    );
+    eprint!("{label}");
+    io::stderr().flush()?;
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    Ok(line.trim().to_owned())
+}
+
+pub(crate) fn wizard(root: &Path) -> Result<()> {
+    let name = prompt("Unbound folder · create a process Draft (blank cancels)\nName: ")?;
+    if name.is_empty() {
+        return Ok(());
+    }
+    if prompt(
+        "Copy this folder including .git, ignored and untracked files? Stop all external writers first. Type copy: ",
+    )? != "copy"
+    {
+        return Ok(());
+    }
+    let Some(id) = enroll(
+        root,
+        &[
+            "enroll".into(),
+            name,
+            "--from".into(),
+            ".".into(),
+            "--quiesced".into(),
+        ],
+    )?
+    else {
+        return Ok(());
+    };
+    crate::dispatch(
+        root,
+        vec!["open".into(), "--id".into(), id.to_string()],
+        false,
+    )
+}
+
+fn inventory(dir: &Path, dev: u64) -> Result<(u64, u64)> {
+    let mut count = 0;
+    let mut bytes = 0;
+    for item in fs::read_dir(dir)? {
+        let item = item?;
+        let meta = item.metadata()?;
+        require!(
+            meta.dev() == dev && (meta.is_file() || meta.is_dir() || meta.is_symlink()),
+            "mounts and special files are unsupported: {:?}",
+            item.path()
+        );
+        if meta.is_dir() {
+            let (n, b) = inventory(&item.path(), dev)?;
+            count += n;
+            bytes += b;
+        } else {
+            count += 1;
+            bytes += meta.len();
+        }
+    }
+    Ok((count, bytes))
+}
+
+pub(crate) fn unique(root: &Path, name: &str, except: Option<Uuid>) -> Result<()> {
+    require!(
+        !root
+            .join("projects")
+            .join(format!("{name}.json"))
+            .try_exists()?,
+        "name already belongs to a VM"
+    );
+    for ws in store::workspaces(root)? {
+        let config = config::load(root, &ws)?;
+        require!(
+            config.name != name || Some(config.id) == except,
+            "workspace name already in use"
+        );
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct Request<'a> {
+    schema: u32,
+    id: Uuid,
+    name: String,
+    profiles: Option<Vec<String>>,
+    network: Option<config::Network>,
+    entry: Option<config::Entry>,
+    workspace: &'a Workspace,
+}
+
+pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
+    let opt = Enroll::try_parse_from(args)?;
+    let source = opt.from.as_ref().map(|p| path(root, p)).transpose()?;
+    let binding = opt
+        .bind
+        .as_ref()
+        .map(|p| path(root, p))
+        .transpose()?
+        .or_else(|| source.clone());
+    let workspace = Workspace {
+        mode: "copy".into(),
+        seed: if source.is_some() { "copy" } else { "empty" }.into(),
+        source,
+        binding,
+        exchange: opt.allow_exchange,
+    };
+    let id = Uuid::new_v4();
+    let text = toml::to_string_pretty(&Request {
+        schema: 1,
+        id,
+        name: opt.name,
+        profiles: (!opt.profile.is_empty()).then_some(opt.profile),
+        network: opt.network.map(|mode| config::Network { mode }),
+        entry: opt.entry.map(|kind| config::Entry {
+            kind,
+            argv: opt.argv,
+            cwd: "project:/".into(),
+        }),
+        workspace: &workspace,
+    })?;
+    let locked = config::resolve(root, &text, 1)?;
+    eprintln!(
+        "Draft Mode — Copy Workspace · process sandbox\n{}",
+        toml::to_string_pretty(&locked)?
+    );
+    if let Some(src) = &workspace.source {
+        let (count, bytes) = inventory(src, src.metadata()?.dev())?;
+        eprintln!(
+            "{count} files/links · {bytes} logical bytes · includes ignored files and Git metadata"
+        );
+    }
+    if let Some(p) = &opt.omp_binary {
+        eprintln!("Stage executable: {p:?}");
+    }
+    if opt.dry_run || (!opt.yes && prompt("Type create to approve: ")? != "create") {
+        return Ok(None);
+    }
+    let _guard = store::lock(root)?;
+    unique(root, &locked.name, None)?;
+    let base = root.join("workspaces");
+    store::dir(&base)?;
+    let staging = tempfile::Builder::new()
+        .prefix(".enroll-")
+        .tempdir_in(root)?;
+    let ws = staging.path().join(id.to_string());
+    store::dir(&ws)?;
+    let project = ws.join("project");
+    store::dir(&project)?;
+    store::dir(&ws.join("home"))?;
+    store::put(&ws.join("bay.toml"), text.as_bytes())?;
+    store::put(
+        &ws.join("bay.lock"),
+        toml::to_string_pretty(&locked)?.as_bytes(),
+    )?;
+    if let Some(src) = &workspace.source {
+        require!(path(root, src)? == *src, "source changed during review");
+        let status = Command::new("/usr/bin/cp")
+            .env_clear()
+            .args(["--archive", "--one-file-system", "--reflink=auto", "--"])
+            .arg(src.join("."))
+            .arg(&project)
+            .status()?;
+        require!(status.success(), "could not make an independent copy");
+        bay_history::save_origin_copy(&ws, src, locked.checkpoints.limit())?;
+        if workspace.exchange {
+            bay_reconcile::seed(&ws, src)?;
+        }
+    } else {
+        bay_history::save(&ws, "origin", None, locked.checkpoints.limit())?;
+    }
+    if let Some(omp) = opt.omp_binary {
+        let tools = ws.join("tools");
+        store::dir(&tools)?;
+        let to = tools.join("omp");
+        require!(
+            omp.symlink_metadata()?.is_file(),
+            "select a regular standalone binary"
+        );
+        fs::copy(omp, &to)?;
+        fs::set_permissions(&to, fs::Permissions::from_mode(0o500))?;
+        File::open(to)?.sync_all()?;
+    }
+    if !locked.pins.is_empty() {
+        bay_profiles::install(root, &ws, &locked.pins, false)?;
+    }
+    bay_history::verify_protected(&ws)?;
+    File::open(&ws)?.sync_all()?;
+    fs::rename(&ws, base.join(id.to_string()))?;
+    File::open(base)?.sync_all()?;
+    println!("{id}");
+    Ok(Some(id))
+}
+
+pub(crate) fn select(root: &Path, query: Option<&str>) -> Result<Option<(PathBuf, Config)>> {
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    let mut matches = Vec::new();
+    let mut depth = 0;
+    for ws in store::workspaces(root)? {
+        let state = config::load(root, &ws)?;
+        if let Some(q) = query {
+            if q == state.name || q == state.id.to_string() {
+                matches.push((ws, state));
+            }
+        } else if let Some(dir) = &state.workspace.binding {
+            if cwd.starts_with(dir) {
+                let n = dir.components().count();
+                if n > depth {
+                    matches.clear();
+                    depth = n;
+                }
+                if n == depth {
+                    matches.push((ws, state));
+                }
+            }
+        }
+    }
+    require!(
+        matches.len() <= 1,
+        "ambiguous binding; select a workspace with --id"
+    );
+    Ok(matches.pop())
+}
+
+pub(crate) fn review(root: &Path, ws: &Path, cfg: &Config, confirm: Option<&str>) -> Result<()> {
+    let next = config::resolve(
+        root,
+        &store::read(&ws.join("bay.toml"))?,
+        cfg.generation + 1,
+    )?;
+    require!(
+        cfg.id == next.id && cfg.workspace == next.workspace && cfg.name == next.name,
+        "identity or workspace changes require rename or migration"
+    );
+    let hash = config::digest(&next)?;
+    match confirm {
+        None => {
+            println!(
+                "Active:\n{}\nProposed:\n{}\nReview ID: {hash}",
+                toml::to_string_pretty(cfg)?,
+                toml::to_string_pretty(&next)?
+            );
+            bay_profiles::install(root, ws, &next.pins, true)?;
+        }
+        Some(id) => {
+            require!(hash == id, "review expired; preview again");
+            store::put(&ws.join("updating"), id.as_bytes())?;
+            bay_profiles::install(root, ws, &next.pins, false)?;
+            store::put(
+                &ws.join("bay.lock"),
+                toml::to_string_pretty(&next)?.as_bytes(),
+            )?;
+            fs::remove_file(ws.join("updating"))?;
+            File::open(ws)?.sync_all()?;
+        }
+    }
+    Ok(())
+}

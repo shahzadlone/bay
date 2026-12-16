@@ -1,0 +1,150 @@
+use crate::{Error, Result};
+use rustix::fs::{FlockOperation, flock};
+use std::{
+    env,
+    fs::{self, File, OpenOptions},
+    io::{ErrorKind, Write},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+
+pub(crate) fn root() -> Result<PathBuf> {
+    let configured = |key| {
+        env::var_os(key)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+    };
+    let path = if let Some(dir) = configured("BAY_HOME") {
+        dir
+    } else if let Some(dir) = configured("XDG_STATE_HOME") {
+        dir.join("bay")
+    } else {
+        configured("HOME")
+            .ok_or_else(|| Error::Refused("set BAY_HOME".into()))?
+            .join(".local/state/bay")
+    };
+    require!(
+        path.is_absolute()
+            && path.parent().is_some()
+            && !path
+                .components()
+                .any(|p| p == std::path::Component::ParentDir),
+        "BAY_HOME must be an absolute dedicated directory"
+    );
+    Ok(path)
+}
+
+pub(crate) fn private(path: &Path) -> Result<()> {
+    let m = path.symlink_metadata()?;
+    require!(
+        m.is_dir()
+            && m.uid() == rustix::process::getuid().as_raw()
+            && m.mode() & 0o077 == 0
+            && path.canonicalize()? == path,
+        "expected an operator-owned private directory at {:?}",
+        path
+    );
+    Ok(())
+}
+
+pub(crate) fn dir(path: &Path) -> Result<()> {
+    match fs::DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => File::open(path.parent().unwrap())?.sync_all()?,
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
+        Err(e) => return Err(e.into()),
+    }
+    private(path)
+}
+
+pub(crate) fn lock(path: &Path) -> Result<File> {
+    let file = File::open(path)?;
+    flock(&file, FlockOperation::NonBlockingLockExclusive)
+        .map_err(|e| Error::Refused(format!("busy: {path:?} ({e})")))?;
+    Ok(file)
+}
+
+pub(crate) fn put(path: &Path, data: &[u8]) -> Result<()> {
+    let parent = path.parent().unwrap();
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    staged.write_all(data)?;
+    staged.as_file().sync_all()?;
+    staged.persist(path).map_err(|e| e.error)?;
+    File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
+pub(crate) fn read(path: &Path) -> Result<String> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let m = file.metadata()?;
+    require!(
+        m.is_file()
+            && m.nlink() == 1
+            && m.uid() == rustix::process::getuid().as_raw()
+            && m.mode() & 0o077 == 0
+            && m.len() <= 1 << 20,
+        "unsafe or oversized file at {path:?}"
+    );
+    let mut value = String::new();
+    std::io::Read::read_to_string(&mut file, &mut value)?;
+    Ok(value)
+}
+
+pub(crate) fn owner(path: &Path) -> Result<String> {
+    private(path)?;
+    let value = read(&path.join("owner"))?;
+    let id = value.trim();
+    require!(
+        id.len() == 32 && id.bytes().all(|x| x.is_ascii_hexdigit()),
+        "invalid registry owner"
+    );
+    Ok(id.into())
+}
+
+pub(crate) fn init(path: &Path) -> Result<String> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)?;
+    private(path)?;
+    let _guard = lock(path)?;
+    if !path.join("owner").try_exists()? {
+        require!(
+            fs::read_dir(path)?.next().is_none(),
+            "refusing to initialize nonempty unmarked registry"
+        );
+        put(
+            &path.join("owner"),
+            format!("{}\n", Uuid::new_v4().simple()).as_bytes(),
+        )?;
+    }
+    let id = owner(path)?;
+    for folder in ["locks", "images", "projects", "workspaces"] {
+        dir(&path.join(folder))?;
+    }
+    Ok(id)
+}
+
+pub(crate) fn workspaces(root: &Path) -> Result<Vec<PathBuf>> {
+    let base = root.join("workspaces");
+    if !base.try_exists()? {
+        return Ok(vec![]);
+    }
+    private(&base)?;
+    let mut out = Vec::new();
+    for entry in fs::read_dir(base)? {
+        let path = entry?.path();
+        let name = path.file_name().unwrap().to_string_lossy();
+        require!(
+            Uuid::parse_str(&name).is_ok_and(|id| id.to_string() == name),
+            "unrecognized workspace directory {path:?}"
+        );
+        private(&path)?;
+        out.push(path);
+    }
+    out.sort();
+    Ok(out)
+}

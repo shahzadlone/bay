@@ -1,0 +1,230 @@
+#[macro_use]
+mod error;
+mod actions;
+mod config;
+mod dashboard;
+mod git;
+mod runtime;
+mod scope;
+mod store;
+mod terminal;
+mod workspace;
+use error::{Error, Result};
+use std::{
+    env,
+    io::{self, IsTerminal},
+    path::Path,
+    process::ExitCode,
+};
+use uuid::Uuid;
+
+const HELP: &str = "Bay · Rust Linux preview
+  bay init | owner                       create or inspect a private registry
+  bay enroll NAME --from DIR --quiesced [--allow-exchange] [--yes]
+  bay enroll NAME --empty [--bind DIR] [--network off|balanced]
+  bay                                    open from a binding or offer creation
+  bay -i | --interactive                 browse workspaces and Git observations
+  bay list [--json] [--git]              registry only unless Git is requested
+  bay status | plan [ID] [--json]        observe without launching
+  bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
+  bay start | stop | emergency-stop ID   supervise or end a run
+  bay exec ID -- COMMAND ...             batch command on stopped Draft
+  bay checkpoint [--label TEXT]          save a recovery point
+  bay checkpoint list|receipts|diff ID|verify ID|pin ID|unpin ID|reset
+  bay restore POINT [-n | --confirm PLAN]
+  bay apply | absorb | resolve | undo    review before writing
+  bay config explain | refresh           inspect settings or review changes
+  bay profile list|diff|publish|resolve|status|refresh
+  bay rename NEW_NAME                    keep workspace UUID and history
+  bay observe | catalog query            record or display private observations
+  bay keygen FILE | verify --key KEY ARCHIVE
+  bay export --key KEY --out ARCHIVE | import --key KEY --out NEW_DIR ARCHIVE
+
+Use --id NAME_OR_UUID outside a bound folder. An enrollment copies ignored files
+and Git metadata too. Do not use this preview on a live personal registry.";
+
+fn main() -> ExitCode {
+    let args: Vec<_> = env::args().skip(1).collect();
+    let service = args.first().is_some_and(|s| s == "__serve");
+    match run(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) if service => {
+            println!("{}", e.to_string().replace('\n', " "));
+            ExitCode::FAILURE
+        }
+        Err(e) => e.report(),
+    }
+}
+
+fn run(mut args: Vec<String>) -> Result<()> {
+    let bare = args.is_empty();
+    if bare {
+        args.push("open".into())
+    }
+    let cmd = args[0].as_str();
+    match cmd {
+        "help" | "--help" | "-h" => {
+            println!("{HELP}");
+            return Ok(());
+        }
+        "version" | "--version" => {
+            println!("bay {} (Rust preview)", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        "verify" => return Ok(bay_transfer::run(Path::new(""), &args)?),
+        "keygen" | "import" => return Ok(bay_transfer::run(&store::root()?, &args)?),
+        _ => (),
+    }
+    let root = store::root()?;
+    if cmd == "init" {
+        require!(args.len() == 1, "usage: bay init");
+        println!("{}", store::init(&root)?);
+        return Ok(());
+    }
+    let owner = store::owner(&root)?;
+    match cmd {
+        "owner" if args.len() == 1 => {
+            println!("{owner}");
+            Ok(())
+        }
+        "__serve" if args.len() == 2 => {
+            let id = Uuid::parse_str(&args[1])
+                .map_err(|_| Error::Refused("invalid workspace".into()))?;
+            let ws = root.join("workspaces").join(id.to_string());
+            store::private(&ws)?;
+            runtime::serve(&root, &ws)
+        }
+        "catalog" => Ok(bay_catalog::run(&root, &args)?),
+        "profile" if !matches!(args.get(1).map(String::as_str), Some("status" | "refresh")) => {
+            Ok(bay_profiles::run(&root, &args)?)
+        }
+        "enroll" => workspace::enroll(&root, &args).map(|_| ()),
+        "list" => dashboard::list(&root, &args[1..]),
+        "-i" | "--interactive" if args.len() == 1 => dashboard::browse(&root),
+        _ => dispatch(&root, args, bare),
+    }
+}
+
+fn take_id(args: &mut Vec<String>) -> Result<Option<String>> {
+    let n = args.iter().position(|s| s == "--").unwrap_or(args.len());
+    if let Some(index) = args[..n].iter().position(|s| s == "--id") {
+        require!(
+            index + 1 < n && !args[index + 1].starts_with('-'),
+            "expected an ID after --id"
+        );
+        args.remove(index);
+        return Ok(Some(args.remove(index)));
+    }
+    if matches!(
+        args[0].as_str(),
+        "start"
+            | "stop"
+            | "shell"
+            | "status"
+            | "plan"
+            | "open"
+            | "watch"
+            | "exec"
+            | "emergency-stop"
+            | "capacity"
+    ) {
+        if let Some(i) = args[1..n].iter().position(|s| !s.starts_with('-')) {
+            return Ok(Some(args.remove(i + 1)));
+        }
+    }
+    Ok(None)
+}
+
+fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
+    let id = take_id(&mut args)?;
+    let selected = workspace::select(root, id.as_deref())?;
+    let Some((ws, cfg)) = selected else {
+        let selected = match bay_core::resolve(root, id.as_deref()) {
+            Ok(p) => p,
+            Err(bay_core::Error::Unbound) if bare => return workspace::wizard(root),
+            Err(e) => return Err(e.into()),
+        };
+        return vm(root, args, &selected.id);
+    };
+    if id.is_none() {
+        match bay_core::resolve(root, None) {
+            Err(bay_core::Error::Unbound) => (),
+            Err(e) => return Err(e.into()),
+            Ok(_) => {
+                return Err(Error::Refused(
+                    "binding overlaps a legacy VM; use --id".into(),
+                ));
+            }
+        }
+    }
+    let cmd = args[0].as_str();
+    let rest = &args[1..];
+    match cmd {
+        "status" | "plan" => {
+            require!(
+                rest.is_empty() || rest == ["--json"],
+                "usage: bay {cmd} [ID] [--json]"
+            );
+            dashboard::describe(&ws, &cfg, cmd == "plan" || !rest.is_empty())
+        }
+        "open" | "watch" | "shell" | "start" | "stop" | "emergency-stop" => {
+            require!(rest.is_empty(), "unexpected arguments");
+            if matches!(cmd, "watch" | "shell" | "open") {
+                require!(
+                    io::stdin().is_terminal() && io::stdout().is_terminal(),
+                    "use a terminal or bay exec"
+                );
+            }
+            runtime::client(&ws, &cfg, cmd)
+        }
+        "exec" => {
+            require!(
+                rest.first().is_some_and(|s| s == "--"),
+                "usage: bay exec [ID] -- COMMAND ..."
+            );
+            runtime::execute(&ws, &cfg, &rest[1..])
+        }
+        "checkpoint"
+            if (rest.is_empty() || matches!(rest,[label,_] if label=="--label"))
+                && matches!(runtime::state(&ws).as_str(), "running" | "detached") =>
+        {
+            runtime::client(
+                &ws,
+                &cfg,
+                &format!("checkpoint {}", rest.get(1).map_or("", String::as_str)),
+            )
+        }
+        _ => actions::stopped(root, &ws, &args),
+    }
+}
+
+fn vm(root: &Path, mut args: Vec<String>, id: &str) -> Result<()> {
+    let cmd = args[0].as_str();
+    match cmd {
+        "status" | "plan" => {
+            require!(
+                args.len() == 1 || args[1..] == ["--json"],
+                "unexpected arguments"
+            );
+            return Ok(bay_core::inspect(
+                root,
+                cmd,
+                Some(id),
+                cmd == "plan" || args.len() == 2,
+            )?);
+        }
+        "open" => {
+            args.splice(1..1, ["--id".to_owned(), id.to_owned()]);
+        }
+        "start" | "stop" | "shell" | "capacity" | "exec" => {
+            let index = args.iter().position(|s| s == "--").unwrap_or(args.len());
+            args.insert(index, id.into());
+        }
+        _ => {
+            return Err(Error::Refused(
+                "unsupported VM operation in Rust preview".into(),
+            ));
+        }
+    }
+    Ok(bay_msb::run(root, &args)?)
+}

@@ -1,0 +1,120 @@
+use crate::{Error, Result, store};
+use std::{
+    fs::{self, File, OpenOptions},
+    io,
+    os::{fd::AsRawFd, unix::process::CommandExt},
+    path::{Path, PathBuf},
+    process::Command,
+    thread,
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+
+fn wait_for(path: &Path, event: &str) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !fs::read_to_string(path.join("cgroup.events"))?
+        .lines()
+        .any(|line| line == event)
+    {
+        require!(Instant::now() < deadline, "cannot verify cgroup {event}");
+        thread::sleep(Duration::from_millis(8));
+    }
+    Ok(())
+}
+
+/// The controller is outside this private cgroup. Only its own children join.
+pub(crate) struct Scope {
+    dir: PathBuf,
+    record: PathBuf,
+}
+impl Scope {
+    pub fn reconcile(ws: &Path) -> Result<()> {
+        let record = ws.join("scope");
+        if record.try_exists()? {
+            let old = PathBuf::from(store::read(&record)?);
+            require!(
+                old.starts_with("/sys/fs/cgroup")
+                    && old
+                        .file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with("bay-")),
+                "invalid previous scope"
+            );
+            if old.try_exists()? {
+                require!(
+                    fs::read_to_string(old.join("cgroup.events"))?
+                        .lines()
+                        .any(|line| line == "populated 0"),
+                    "previous run has surviving tasks; reconcile it first"
+                );
+                fs::remove_dir(old)?;
+            }
+            fs::remove_file(&record)?;
+        }
+        Ok(())
+    }
+    pub fn create(ws: &Path) -> Result<Self> {
+        let record = ws.join("scope");
+        let current = fs::read_to_string("/proc/self/cgroup")?;
+        let parent = current
+            .trim()
+            .strip_prefix("0::/")
+            .ok_or_else(|| Error::Refused("unified cgroup v2 required".into()))?;
+        let dir = Path::new("/sys/fs/cgroup")
+            .join(parent)
+            .join(format!("bay-{}", Uuid::new_v4()));
+        fs::create_dir(&dir).map_err(|e| {
+            Error::Refused(format!(
+                "delegated cgroup v2 required ({e}); launch from a delegated systemd user scope"
+            ))
+        })?;
+        let scope = Self { dir, record };
+        scope.write("cgroup.freeze", b"0")?;
+        OpenOptions::new()
+            .write(true)
+            .open(scope.dir.join("cgroup.kill"))?;
+        store::put(&scope.record, scope.dir.as_os_str().as_encoded_bytes())?;
+        Ok(scope)
+    }
+    fn write(&self, key: &str, value: &[u8]) -> Result<()> {
+        fs::write(self.dir.join(key), value)?;
+        Ok(())
+    }
+    pub fn join(&self, command: &mut Command) -> Result<()> {
+        let group = File::options()
+            .write(true)
+            .open(self.dir.join("cgroup.procs"))?;
+        // SAFETY: Only an async-signal-safe write between fork and exec. The
+        // captured file stays open through the write and closes on exec.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::write(group.as_raw_fd(), b"0".as_ptr().cast(), 1) != 1 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        Ok(())
+    }
+    pub fn freeze(&self) -> Result<()> {
+        self.write("cgroup.freeze", b"1")?;
+        if let Err(e) = wait_for(&self.dir, "frozen 1") {
+            self.thaw()?;
+            return Err(e);
+        }
+        Ok(())
+    }
+    pub fn thaw(&self) -> Result<()> {
+        self.write("cgroup.freeze", b"0")
+    }
+    pub fn clear(&self) -> Result<()> {
+        self.write("cgroup.kill", b"1")?;
+        wait_for(&self.dir, "populated 0")
+    }
+}
+impl Drop for Scope {
+    fn drop(&mut self) {
+        if self.clear().is_ok() && fs::remove_dir(&self.dir).is_ok() {
+            let _ = fs::remove_file(&self.record);
+        }
+    }
+}

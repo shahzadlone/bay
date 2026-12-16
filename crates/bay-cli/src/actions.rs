@@ -1,0 +1,212 @@
+use crate::{
+    Error, Result,
+    config::{self, Config},
+    runtime, store, workspace,
+};
+use serde::Serialize;
+use std::path::Path;
+
+pub(crate) fn output<T>(value: &T) -> Result<()>
+where
+    T: Serialize,
+{
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(())
+}
+
+pub(crate) fn review_id<T>(cfg: &Config, kind: &str, state: T) -> Result<String>
+where
+    T: Serialize,
+{
+    config::digest(&(cfg.id, cfg.generation, kind, state))
+}
+
+fn preview(args: &[String], hash: &str) -> Result<bool> {
+    match args {
+        [] => Ok(true),
+        [flag] if flag == "--dry-run" || flag == "-n" => Ok(true),
+        [flag, value] if flag == "--confirm" && value == hash => Ok(false),
+        _ => Err(Error::Refused(
+            "invalid or stale review; run --dry-run first".into(),
+        )),
+    }
+}
+
+fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    let (id, options) = args
+        .split_first()
+        .ok_or_else(|| Error::Refused("restore CHECKPOINT [-n | --confirm PLAN]".into()))?;
+    if id == "--undo" {
+        let (receipt, options) = options
+            .split_first()
+            .ok_or_else(|| Error::Refused("restore --undo RECEIPT [-n | --confirm PLAN]".into()))?;
+        bay_history::undo_restore(ws, receipt, true)?;
+        let records = bay_history::receipts(ws)?;
+        let original = records
+            .iter()
+            .find(|r| r.id == *receipt)
+            .ok_or_else(|| Error::Refused("missing receipt".into()))?;
+        let hash = review_id(cfg, "undo-restore", original)?;
+        if preview(options, &hash)? {
+            return output(
+                &serde_json::json!({"plan_id":hash,"undo":receipt,"target":"private Draft","before":original.after_sha256,"after":original.before_sha256}),
+            );
+        }
+        bay_history::undo_restore(ws, receipt, false)?;
+        return Ok(());
+    }
+    let plan = bay_history::preview(ws, id)?;
+    let hash = review_id(cfg, "restore", (id, &plan))?;
+    if preview(options, &hash)? {
+        output(&serde_json::json!({"plan_id":hash,"changes":plan,"target":"private Draft"}))
+    } else {
+        bay_history::restore_reviewed(ws, id, &plan.before_sha256)?;
+        Ok(())
+    }
+}
+
+fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    let retain = cfg.checkpoints.limit();
+    match args {
+        []=>println!("{}",bay_history::save(ws,"manual",None,retain)?),
+        [flag,label] if flag=="--label"=>println!("{}",bay_history::save(ws,"manual",Some(label),retain)?),
+        [cmd] if cmd=="list"=>return output(&bay_history::list(ws)?),
+        [cmd] if cmd=="receipts"=>return output(&bay_history::receipts(ws)?),
+        [cmd] if cmd=="usage"=>return output(&bay_history::usage(ws)?),
+        [cmd,amount,options @ ..] if cmd=="budget"=>{
+            let limit=if amount=="unlimited"{None}else{Some(amount.parse::<u64>().map_err(|_|Error::Refused("use bytes or unlimited".into()))?)};
+            let usage=bay_history::set_budget(ws,limit,true)?;
+            let hash=review_id(cfg,cmd,(limit,&usage.expiring,bay_history::list(ws)?))?;
+            if preview(options,&hash)?{return output(&serde_json::json!({"plan_id":hash,"usage":usage}))}
+            return output(&bay_history::set_budget(ws,limit,false)?)
+        }
+        [cmd,id] if cmd=="diff"=>return output(&bay_history::preview(ws,id)?),
+        [cmd,id] if cmd=="verify"=>{bay_history::verify(ws,id)?;println!("verified {id}");}
+        [cmd,id,options @ ..] if cmd=="pin"||cmd=="unpin"=>{
+            let pending=bay_history::pin(ws,id,cmd=="pin",true,retain)?;
+            let hash=review_id(cfg,cmd,(id,&pending,bay_history::list(ws)?))?;
+            if preview(options,&hash)?{return output(&serde_json::json!({"plan_id":hash,"expire":pending}));}
+            bay_history::pin(ws,id,cmd=="pin",false,retain)?;
+        }
+        [cmd,options @ ..] if cmd=="reset"=>{
+            let source=cfg.workspace.source.as_deref();
+            require!(source.is_none()||cfg.workspace.exchange,"reset requires explicit paired host read approval");
+            let list=bay_history::list(ws)?;
+            let protected=list.iter().find(|p|p.protected).ok_or_else(||Error::Refused("missing protected checkpoint".into()))?;
+            let current=bay_history::preview(ws,&protected.id)?;
+            let hash=review_id(cfg,cmd,(&list,current))?;
+            let dry=preview(options,&hash)?;
+            bay_history::reset(ws,source,dry)?;
+            if dry{println!("Replaces the entire history with Beginning. Stop host writers before confirming.\nReview ID: {hash}");}
+        }
+        _=>return Err(Error::Refused("checkpoint [--label LABEL | list | receipts | diff ID | verify ID | pin ID | unpin ID | reset]".into())),
+    }
+    Ok(())
+}
+
+pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+    let _guard = runtime::offline(ws)?;
+    let cfg = config::load(root, ws)?;
+    let cmd = args[0].as_str();
+    let rest = &args[1..];
+    if cfg.workspace.exchange && !matches!(cmd, "undo" | "resolve" | "apply" | "absorb") {
+        bay_reconcile::ensure_ready(ws)?;
+    }
+    match cmd {
+        "checkpoint" => return checkpoint(ws, &cfg, rest),
+        "restore" => return restore(ws, &cfg, rest),
+        "rename" if rest.len() == 1 => {
+            let _guard = store::lock(root)?;
+            workspace::unique(root, &rest[0], Some(cfg.id))?;
+            let path = ws.join("bay.toml");
+            let original = store::read(&path)?;
+            require!(
+                config::digest_source(&original) == cfg.digest,
+                "review pending workspace edits before renaming"
+            );
+            let mut text: toml::Table = toml::from_str(&original)?;
+            let mut updated = cfg;
+            updated.name = rest[0].clone();
+            updated.validate()?;
+            text.insert("name".into(), updated.name.clone().into());
+            let new_text = toml::to_string_pretty(&text)?;
+            updated.digest = config::digest_source(&new_text);
+            updated.generation += 1;
+            store::put(&path, new_text.as_bytes())?;
+            store::put(
+                &ws.join("bay.lock"),
+                toml::to_string_pretty(&updated)?.as_bytes(),
+            )?;
+        }
+        "config" | "profile" => match rest {
+            [verb] if verb == "explain" => println!("{}", toml::to_string_pretty(&cfg)?),
+            [verb] if verb == "status" || verb == "refresh" => {
+                return workspace::review(root, ws, &cfg, None);
+            }
+            [verb, opt] if verb == "refresh" && (opt == "--dry-run" || opt == "-n") => {
+                return workspace::review(root, ws, &cfg, None);
+            }
+            [verb, opt, hash] if verb == "refresh" && opt == "--confirm" => {
+                return workspace::review(root, ws, &cfg, Some(hash));
+            }
+            _ => {
+                return Err(Error::Refused(
+                    "config explain | config refresh [-n | --confirm PLAN]".into(),
+                ));
+            }
+        },
+        "apply" | "absorb" | "undo" | "resolve" => {
+            require!(
+                cfg.workspace.exchange,
+                "no approved exchange: enrollment requires --allow-exchange"
+            );
+            let host = cfg
+                .workspace
+                .source
+                .as_deref()
+                .ok_or_else(|| Error::Refused("no approved host destination".into()))?;
+            require!(host.canonicalize()? == host, "host destination moved");
+            // Reconciliation holds its own host lock; reacquire for the
+            // independent, full-tree comparison only after it returns.
+            if let Some(receipt) = bay_reconcile::run(ws, host, args)? {
+                let _host_lock = store::lock(host).map_err(|e| {
+                    Error::Refused(format!("Applied; could not compare for protection: {e}"))
+                })?;
+                match bay_history::promote_matched(ws, host, &receipt, cfg.checkpoints.limit()) {
+                    Ok(point) => eprintln!("Protected matched Apply: {point}"),
+                    Err(e) => eprintln!("Applied; protection unchanged: {e}"),
+                }
+            }
+        }
+        "export" => {
+            let [key, path, out, dest] = rest else {
+                return Err(Error::Refused("export --key FILE --out ARCHIVE".into()));
+            };
+            require!(
+                key == "--key" && out == "--out",
+                "export --key FILE --out ARCHIVE"
+            );
+            require!(
+                !ws.join("updating").try_exists()?,
+                "configuration update incomplete"
+            );
+            bay_history::verify_protected(ws)?;
+            bay_profiles::verify_pins(ws, &cfg.pins)?;
+            bay_transfer::export(ws, Path::new(path), Path::new(dest))?;
+        }
+        "observe" if rest.is_empty() => {
+            let changed = if cfg.workspace.exchange {
+                Some(bay_reconcile::changed(ws)?)
+            } else {
+                None
+            };
+            bay_catalog::observe(root, &cfg.id.to_string(), "stopped", changed)?;
+        }
+        _ => {
+            return Err(Error::Refused(
+                "invalid command or arguments; see bay --help".into(),
+            ));
+        }
+    }
+    Ok(())
+}

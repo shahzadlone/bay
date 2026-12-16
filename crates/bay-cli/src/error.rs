@@ -1,0 +1,67 @@
+use std::{io, process::ExitCode};
+
+pub(crate) type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Error {
+    #[error("{0}")]
+    Refused(String),
+    #[error("{0}")]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Os(#[from] rustix::io::Errno),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Input(#[from] toml::de::Error),
+    #[error(transparent)]
+    Output(#[from] toml::ser::Error),
+    #[error(transparent)]
+    Usage(#[from] clap::Error),
+    #[error(transparent)]
+    Registry(#[from] bay_core::Error),
+    #[error(transparent)]
+    History(#[from] bay_history::Error),
+    #[error(transparent)]
+    Sandbox(#[from] bay_sandbox::Error),
+    #[error(transparent)]
+    Broker(#[from] bay_broker::Error),
+    #[error(transparent)]
+    Profiles(#[from] bay_profiles::Error),
+    #[error(transparent)]
+    Transfer(#[from] bay_transfer::Error),
+    #[error(transparent)]
+    Reconcile(#[from] bay_reconcile::Error),
+    #[error(transparent)]
+    Catalog(#[from] bay_catalog::Error),
+    #[error(transparent)]
+    Vm(#[from] bay_msb::Error),
+    #[error("program exited with status {0}")]
+    Exit(u8),
+}
+
+impl Error {
+    pub(crate) fn report(self) -> ExitCode {
+        match self {
+            Self::Usage(e) => {
+                let _ = e.print();
+                ExitCode::from(e.exit_code() as u8)
+            }
+            Self::Exit(status) => ExitCode::from(status),
+            Self::Vm(e) => {
+                eprintln!("bay: {e}");
+                ExitCode::from(e.exit_code())
+            }
+            other => {
+                eprintln!("bay: {other}");
+                ExitCode::FAILURE
+            }
+        }
+    }
+}
+
+macro_rules! require {
+    ($ok:expr, $($msg:tt)+) => {
+        if !$ok { return Err(crate::Error::Refused(format!($($msg)+))); }
+    };
+}

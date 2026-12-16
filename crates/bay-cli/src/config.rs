@@ -1,0 +1,283 @@
+use crate::{Error, Result, store};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Workspace {
+    pub mode: String,
+    pub seed: String,
+    pub source: Option<PathBuf>,
+    pub binding: Option<PathBuf>,
+    #[serde(default)]
+    pub exchange: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Entry {
+    pub kind: String,
+    #[serde(default)]
+    pub argv: Vec<String>,
+    #[serde(default = "root_cwd")]
+    pub cwd: String,
+}
+fn root_cwd() -> String {
+    "project:/".into()
+}
+impl Entry {
+    pub fn command(&self) -> Result<Vec<String>> {
+        require!(self.argv.iter().all(|s| !s.contains('\0')), "invalid argv");
+        match self.kind.as_str() {
+            "none" if self.argv.is_empty() => Ok(vec![]),
+            "shell" if self.argv.is_empty() => Ok(vec!["/bin/bash".into(), "-i".into()]),
+            "omp" | "pi" if self.argv.is_empty() => Ok(vec![self.kind.clone()]),
+            "omp" | "pi" if self.argv[0] == self.kind => Ok(self.argv.clone()),
+            "shell" | "exec" if !self.argv.is_empty() && !self.argv[0].is_empty() => {
+                Ok(self.argv.clone())
+            }
+            _ => Err(Error::Refused("invalid entry kind or argv".into())),
+        }
+    }
+    pub fn path(&self) -> Result<String> {
+        let sub = self
+            .cwd
+            .strip_prefix("project:/")
+            .ok_or_else(|| Error::Refused("cwd must start with project:/".into()))?;
+        require!(
+            Path::new(sub)
+                .components()
+                .all(|p| matches!(p, std::path::Component::Normal(_)))
+                && !sub.contains('\0'),
+            "invalid working directory"
+        );
+        Ok(if sub.is_empty() {
+            "/work/repo".into()
+        } else {
+            format!("/work/repo/{sub}")
+        })
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Retain {
+    Count(usize),
+    All(String),
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Checkpoints {
+    pub frequency: String,
+    pub retain: Retain,
+}
+impl Checkpoints {
+    pub fn limit(&self) -> Option<usize> {
+        match self.retain {
+            Retain::Count(n) => Some(n),
+            Retain::All(_) => None,
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Network {
+    pub mode: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Lifecycle {
+    pub on_empty: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Barrier {
+    pub kind: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Config {
+    pub schema: u32,
+    pub id: Uuid,
+    pub name: String,
+    pub owner: String,
+    pub generation: u64,
+    pub digest: String,
+    pub profiles: Vec<String>,
+    pub pins: Vec<String>,
+    pub workspace: Workspace,
+    pub entry: Entry,
+    pub checkpoints: Checkpoints,
+    pub network: Network,
+    pub lifecycle: Lifecycle,
+    pub barrier: Barrier,
+}
+impl Config {
+    pub fn validate(&self) -> Result<()> {
+        require!(
+            self.schema == 1 && self.generation > 0,
+            "unsupported workspace version"
+        );
+        require!(
+            self.name.len() <= 64
+                && self
+                    .name
+                    .as_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_lowercase)
+                && self
+                    .name
+                    .bytes()
+                    .all(|v| v.is_ascii_alphanumeric() || b"._-".contains(&v))
+                && Uuid::parse_str(&self.name).is_err(),
+            "invalid workspace name"
+        );
+        require!(
+            self.workspace.mode == "copy" && self.barrier.kind == "process",
+            "only process Drafts are qualified for this path"
+        );
+        require!(
+            matches!(self.network.mode.as_str(), "off" | "balanced"),
+            "unsupported network policy"
+        );
+        require!(
+            matches!(self.checkpoints.frequency.as_str(), "manual" | "minimal")
+                && !matches!(&self.checkpoints.retain,Retain::All(s) if s!="all"),
+            "unsupported checkpoint policy"
+        );
+        require!(
+            self.checkpoints.limit() != Some(0),
+            "retention must be positive or all"
+        );
+        require!(
+            matches!(self.lifecycle.on_empty.as_str(), "keep" | "stop"),
+            "invalid lifecycle policy"
+        );
+        require!(
+            matches!(
+                (self.workspace.seed.as_str(), &self.workspace.source),
+                ("empty", None) | ("copy", Some(_))
+            ) && (!self.workspace.exchange || self.workspace.source.is_some()),
+            "invalid seed or exchange target"
+        );
+        self.entry.command()?;
+        self.entry.path()?;
+        Ok(())
+    }
+}
+
+fn merge(base: &mut toml::Table, overlay: toml::Table) {
+    for (key, value) in overlay {
+        if key != "entry" {
+            if let (Some(toml::Value::Table(existing)), toml::Value::Table(new)) =
+                (base.get_mut(&key), &value)
+            {
+                merge(existing, new.clone());
+                continue;
+            }
+        }
+        base.insert(key, value);
+    }
+}
+
+const BASE: &str = r#"
+schema=1
+[barrier]
+kind="process"
+[entry]
+kind="shell"
+[checkpoints]
+retain=3
+frequency="minimal"
+[network]
+mode="balanced"
+[lifecycle]
+on_empty="stop"
+"#;
+
+pub(crate) fn resolve(root: &Path, text: &str, generation: u64) -> Result<Config> {
+    let local: toml::Table = toml::from_str(text)?;
+    let mut table: toml::Table = toml::from_str(BASE)?;
+    let defaults = root.join("defaults.toml");
+    if defaults.try_exists()? {
+        let overlay: toml::Table = toml::from_str(&store::read(&defaults)?)?;
+        require!(
+            overlay.keys().all(|k| matches!(
+                k.as_str(),
+                "schema"
+                    | "entry"
+                    | "checkpoints"
+                    | "network"
+                    | "lifecycle"
+                    | "barrier"
+                    | "profiles"
+            )),
+            "invalid global settings"
+        );
+        require!(
+            overlay
+                .get("schema")
+                .is_none_or(|v| v.as_integer() == Some(1)),
+            "unsupported defaults schema"
+        );
+        merge(&mut table, overlay);
+    }
+    let names: Vec<String> = local
+        .get("profiles")
+        .or_else(|| table.get("profiles"))
+        .cloned()
+        .map(toml::Value::try_into)
+        .transpose()?
+        .unwrap_or_default();
+    let mut pins = Vec::new();
+    for name in &names {
+        let pin = bay_profiles::pin(root, name)?;
+        let settings = bay_profiles::settings(root, &pin)?;
+        require!(
+            settings.keys().all(|k| matches!(
+                k.as_str(),
+                "entry" | "checkpoints" | "network" | "lifecycle"
+            )),
+            "profile cannot set workspace identity or access"
+        );
+        merge(&mut table, settings);
+        pins.push(pin);
+    }
+    require!(
+        !["pins", "owner", "generation", "digest"]
+            .iter()
+            .any(|k| local.contains_key(*k)),
+        "lock fields in workspace preferences"
+    );
+    merge(&mut table, local);
+    table.insert("profiles".into(), toml::Value::try_from(names)?);
+    table.insert("pins".into(), toml::Value::try_from(pins)?);
+    table.insert("generation".into(), toml::Value::try_from(generation)?);
+    table.insert("owner".into(), store::owner(root)?.into());
+    table.insert("digest".into(), digest_source(text).into());
+    let config: Config = toml::Value::Table(table).try_into()?;
+    config.validate()?;
+    Ok(config)
+}
+
+pub(crate) fn load(root: &Path, ws: &Path) -> Result<Config> {
+    let config: Config = toml::from_str(&store::read(&ws.join("bay.lock"))?)?;
+    require!(
+        ws.file_name().unwrap() == config.id.to_string().as_str()
+            && config.owner == store::owner(root)?,
+        "workspace ID or owner mismatch"
+    );
+    config.validate()?;
+    Ok(config)
+}
+
+pub(crate) fn digest_source(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text))
+}
+pub(crate) fn digest<T>(value: &T) -> Result<String>
+where
+    T: Serialize,
+{
+    Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(value)?)))
+}
