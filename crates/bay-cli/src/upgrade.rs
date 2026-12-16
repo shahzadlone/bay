@@ -17,6 +17,8 @@ use uuid::Uuid;
 #[command(name = "bay upgrade")]
 struct Options {
     source: String,
+    #[arg(long)]
+    image: Option<String>,
     #[arg(long = "as")]
     name: String,
     #[arg(long)]
@@ -36,6 +38,8 @@ struct Intent {
     id: Uuid,
     trial: Uuid,
     source: bay_core::Project,
+    #[serde(default)]
+    image: Option<String>,
     name: String,
     archive: PathBuf,
     verified: Option<String>,
@@ -59,7 +63,8 @@ fn publish(root: &Path, stage: &Path, intent: &Intent) -> Result<()> {
         cfg.name == intent.name
             && cfg.network.mode == "off"
             && cfg.barrier.kind == "microvm"
-            && cfg.barrier.image.as_ref() == Some(&intent.source.image)
+            && cfg.barrier.image.as_ref()
+                == Some(intent.image.as_ref().unwrap_or(&intent.source.image))
             && cfg.generation == intent.source.generation + 1,
         "upgrade destination changed"
     );
@@ -107,6 +112,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         require!(
             expected == p
                 && intent.archive == opt.out
+                && intent.image == opt.image
                 && intent.name == opt.name
                 && intent.verified.is_some()
                 && intent.id == identity(&intent.source)?,
@@ -130,6 +136,10 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         return publish(root, &stage, &intent);
     }
     require!(!opt.out.try_exists()?, "choose a fresh backup path");
+    if let Some(pin) = &opt.image {
+        locked.replace_image(pin)?;
+    }
+    let destination = opt.image.as_ref().unwrap_or(&p.image);
     let id = identity(&p)?;
     let generation = p
         .generation
@@ -155,11 +165,11 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         .unwrap()
         .as_table_mut()
         .unwrap()
-        .insert("image".into(), p.image.clone().into());
+        .insert("image".into(), destination.clone().into());
     let text = toml::to_string_pretty(&prefs)?;
     let cfg = config::resolve_source(root, &text, generation, Some(&locked))?;
     let lock = toml::to_string_pretty(&cfg)?;
-    let receipt = json!({"from":p.id,"to":id,"name":cfg.name,"image":p.image,"generation":generation,"archive":opt.out,"settings":cfg,"effect":"Seal the retained image read-only and retire the old VM. New offline microVM Draft, 768 MiB, 1 CPU, 2 GiB, shell at project root. Preserve project and private home only; no host binding, grants, live processes or prior disk history. Keep the independent encrypted backup."});
+    let receipt = json!({"from":p.id,"to":id,"name":cfg.name,"source_image":p.image,"image":destination,"generation":generation,"archive":opt.out,"settings":cfg,"effect":"Boot a disposable copy and read the project and home. Seal the destination image read-only and retire the old VM. New offline microVM Draft, 768 MiB, 1 CPU, 2 GiB, shell at project root. No installed system tools from the old image, host binding, grants, live processes or prior disk history. Keep the independent encrypted backup."});
     let plan = config::digest(&(&receipt, &opt.key, &p, locked.revision()?))?;
     let Some(confirmed) = opt.confirm else {
         return actions::output(&json!({"plan_id":plan,"upgrade":receipt}));
@@ -193,6 +203,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         id,
         trial: Uuid::new_v4(),
         source: p,
+        image: opt.image,
         name: opt.name,
         archive: opt.out,
         verified: None,

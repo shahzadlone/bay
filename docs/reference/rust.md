@@ -243,7 +243,7 @@ For cross-client qualification only, add `--legacy /absolute/path/to/reference/b
 
 ### Upgrade a v1 registration to a Draft
 
-Use **only** an independent, stopped, network-off 2 GiB shell VM with the paired portable Rust guest. No pending network replacement, workers, broker authority, profiles or selected agent conversation. Historical images without the portable protocol cannot be converted. An upgrade keeps the private kernel; a later `migrate` can change that choice.
+Use **only** an independent, stopped, network-off 2 GiB shell VM. No pending network replacement, workers, broker authority, profiles or selected agent conversation. An upgrade keeps the private kernel; a later `migrate` can change that choice.
 
 ```sh
 bay upgrade vm-demo --as demo-draft --key "$lab/key" --out "$lab/before-upgrade.bay" -n
@@ -253,6 +253,8 @@ bay plan demo-draft
 ```
 
 The review maps the old name to a stable UUID and a new name. Bay verifies an independent encrypted disk backup, extracts the checkout and home by booting a disposable snapshot, tests a fresh destination guest and saves Beginning. It seals the retained image read-only, retires the old registration, then publishes the Draft. The old disk stays stopped. The new shell starts at the project root with no folder binding or inherited grants. OS changes outside the two trees remain in the backup only.
+
+**Historical shell guests:** add `--image "$image"` to both upgrade commands to select a registered Rust shell image instead of the old system. Review both image digests. This boots a disposable copy of the old guest and runs the new image’s portable reader there as the guest developer. Only use a trusted source and destination. The source must support `bay-guest exec` and the two fixed data roots. The old system tools (including any bundled agent) are not installed in the new shell. Keep the original client for full-disk recovery.
 
 If publication fails **after retirement**, fix the reported problem, repeat the same preview and confirm the recovery ID. Do not remove the retirement record or staging area. Before retirement the old VM remains authoritative; choose a new backup path if the previous one was already published.
 

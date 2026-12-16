@@ -124,24 +124,42 @@ impl<'root> Draft<'root> {
     pub fn recover(&self, dir: &Path) -> Result<String> {
         self.stop()?;
         self.running()?;
-        let result = (|| -> Result<String> {
-            let mut cmd = self.native.exec(&self.project, false);
-            cmd.arg("portable-save");
-            let mut output = tempfile::tempfile_in(dir)?;
-            bay_core::msb_download(cmd, &mut output, 3 << 30)?;
-            output.rewind()?;
-            let id = bay_portable::receive(&dir.join("project"), &dir.join("home"), &mut output)?;
-            let observed = self
-                .native
-                .guest(&self.project, &["portable-digest"], &[])?;
-            require(
-                id.as_bytes() == observed,
-                "guest tree changed during cold capture",
-            )?;
-            Ok(id)
-        })();
+        let result = self.capture_tree(dir, &[]);
         self.stop()?;
         result
+    }
+
+    /// Only the disposable offline snapshot may use this adapter. Run the
+    /// destination reader as the old guest's developer, outside both trees.
+    pub(crate) fn read_snapshot(&self, dir: &Path, reader: std::fs::File) -> Result<String> {
+        let path = format!("/tmp/bay-reader-{}", Uuid::new_v4().simple());
+        let mut cmd = self.native.exec(&self.project, false);
+        cmd.args(["exec", "--", "/bin/sh", "-ec",
+            r#"umask 077; set -C; /bin/cat > "$1"; /bin/chmod 500 "$1"; exec "$1" portable-version"#,
+            "bay", &path]);
+        let version = msb_control_file(cmd, "prepare historical reader", reader, 128)?;
+        require(
+            version == b"bay-portable-v1",
+            "incompatible portable reader",
+        )?;
+        self.capture_tree(dir, &["exec", "--", &path])
+    }
+
+    fn capture_tree(&self, dir: &Path, prefix: &[&str]) -> Result<String> {
+        let mut cmd = self.native.exec(&self.project, false);
+        cmd.args(prefix).arg("portable-save");
+        let mut output = tempfile::tempfile_in(dir)?;
+        bay_core::msb_download(cmd, &mut output, 3 << 30)?;
+        output.rewind()?;
+        let id = bay_portable::receive(&dir.join("project"), &dir.join("home"), &mut output)?;
+        let mut check = self.native.exec(&self.project, false);
+        check.args(prefix).arg("portable-digest");
+        let observed = bay_core::msb_control(check, "verify cold tree", &[], 128)?;
+        require(
+            id.as_bytes() == observed,
+            "guest tree changed during cold capture",
+        )?;
+        Ok(id)
     }
     /// Only unused or fully committed disks may reach this cleanup path.
     pub fn discard(&self) -> Result<()> {

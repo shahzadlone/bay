@@ -344,6 +344,26 @@ def historical(lab, legacy, name, key, archive, image):
             'historical guest did not recover private work')
     destination('stop', target)
     lab.note('historical-recovery', source=name, restored=target)
+    shell = BUILD / 'rust-guest-image/shell.tar'
+    pin_id = digest(shell)
+    lab.bay('image', 'add', '--sha256', pin_id, shell)
+    out = lab.root / 'upgrade.bay'
+    switch = ['upgrade', name, '--as', lab.prefix + '-draft', '--out', out, '--key', key]
+    require(lab.bay(*switch, '-n', expect=False).returncode, 'unpaired guest implicitly selected')
+    switch.extend(['--image', pin_id])
+    review = json.loads(lab.bay(*switch, '-n').stdout)
+    require(review['upgrade']['image'] == pin_id and review['upgrade']['source_image'] == image
+            and not out.exists() and digest(record) == original, 'incorrect historical preview')
+    lab.admit()
+    ident = lab.bay(*switch, '--confirm', review['plan_id']).stdout.strip()
+    require(ident == review['upgrade']['to'], 'upgrade changed identity')
+    require(lab.cmd([reference, 'start', name], expect=False).returncode, 'old guest reopened')
+    lab.admit()
+    work = lab.guest(ident, 'sh', '-ec', 'git show :item; cat item other ~/proof')
+    require(work.splitlines() == result.stdout.splitlines(), 'historical conversion lost private files')
+    lab.stop(ident)
+    lab.bay('checkpoint', 'verify', 'origin', '--id', ident)
+    lab.note('historical-conversion', source=name, draft=ident)
 
 
 def exercise(lab, scenario, legacy):

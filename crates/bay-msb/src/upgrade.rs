@@ -15,6 +15,7 @@ pub struct Upgrade<'root> {
     db: Locked<'root>,
     native: Native<'root>,
     _catalog: File,
+    replacement: Option<String>,
 }
 
 impl<'root> Upgrade<'root> {
@@ -62,6 +63,7 @@ impl<'root> Upgrade<'root> {
             },
             native,
             _catalog: catalog,
+            replacement: None,
         })
     }
     pub fn project(&self) -> &Project {
@@ -91,12 +93,28 @@ impl<'root> Upgrade<'root> {
             project,
         })
     }
+    pub fn replace_image(&mut self, digest: &str) -> Result<()> {
+        require(
+            digest != self.project().image && bay_core::valid_digest(digest),
+            "choose a different, paired destination image",
+        )?;
+        self.replacement = Some(digest.into());
+        Ok(())
+    }
+    fn destination(&self) -> &str {
+        self.replacement.as_deref().unwrap_or(&self.project().image)
+    }
     pub fn check_image(&self, digest: &str) -> Result<()> {
         require(
-            self.project().image == digest,
-            "target must match the registered guest",
+            self.destination() == digest,
+            "target differs from the reviewed image",
         )?;
-        image::legacy(self.db.root, digest)?;
+        if self.replacement.is_some() {
+            image::preservation_source(self.db.root, &self.project().image)?;
+            image::portable_reader(self.db.root, digest)?;
+        } else {
+            image::legacy(self.db.root, digest)?;
+        }
         Ok(())
     }
     pub fn check_trial(&self, id: Uuid) -> Result<()> {
@@ -114,7 +132,7 @@ impl<'root> Upgrade<'root> {
         let disk = self.native.capture(p, &path)?;
         output.seal(
             p.clone(),
-            image::legacy(self.db.root, &p.image)?,
+            image::preservation_source(self.db.root, &p.image)?,
             None,
             disk,
         )?;
@@ -125,12 +143,20 @@ impl<'root> Upgrade<'root> {
             "cold backup verification failed",
         )?;
         let trial = self.trial(id)?;
+        let reader = self
+            .replacement
+            .as_deref()
+            .map(|pin| image::portable_reader(self.db.root, pin))
+            .transpose()?;
         let guard = registry::exclusive(&self.db.root.join("runtime/admission.lock"))?;
         self.native.ensure_absent(&trial.project)?;
         admission::snapshot(self.db.root, &trial.project).check()?;
         let launch = self.native.launch(&trial.project, Some(&path));
         drop(guard);
-        let result = launch.and_then(|()| trial.recover(dir));
+        let result = launch.and_then(|()| match reader {
+            Some(reader) => trial.read_snapshot(dir, reader),
+            None => trial.recover(dir),
+        });
         trial.discard()?;
         let digest = result?;
         std::fs::remove_file(path)?;
@@ -138,9 +164,9 @@ impl<'root> Upgrade<'root> {
         // the actual destination resources before fencing the original.
         let target = Draft {
             native: trial.native,
-            project: crate::runtime::draft::registration(self.db.root, id, &p.image)?,
+            project: crate::runtime::draft::registration(self.db.root, id, self.destination())?,
         };
-        let result = target.seed_tree(dir, image::legacy(self.db.root, &p.image)?);
+        let result = target.seed_tree(dir, image::legacy(self.db.root, self.destination())?);
         target.discard()?;
         require(
             result? == digest,
@@ -163,7 +189,7 @@ impl<'root> Upgrade<'root> {
         require(p.phase == "stopped", "already retired")?;
         // Go's archive importer installs the verified object as 0600. Seal
         // that same descriptor only at approved cutover, never on preview.
-        let file = image::legacy(self.db.root, &p.image)?;
+        let file = image::legacy(self.db.root, self.destination())?;
         if file.metadata()?.mode() & 0o200 != 0 {
             use std::os::unix::fs::PermissionsExt;
             file.set_permissions(std::fs::Permissions::from_mode(0o400))?;

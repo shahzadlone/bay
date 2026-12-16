@@ -160,6 +160,41 @@ pub(super) fn validate(file: &mut File) -> Result<()> {
     Ok(())
 }
 
+/// Read the portable reader from Bay's paired tools layer. Never unpack
+/// the guest filesystem or execute a member of it on the controller.
+pub(super) fn portable_reader(root: &Path, digest: &str) -> Result<File> {
+    let archive = retained(root, digest)?;
+    let mut outer = tar::Archive::new(archive);
+    for item in outer.entries_with_seek()?.raw(true) {
+        let layer = item?;
+        if layer.path_bytes().as_ref() != b"tools.tar" {
+            continue;
+        }
+        let mut inner = tar::Archive::new(layer);
+        for item in inner.entries()?.raw(true) {
+            let mut member = item?;
+            if member.path_bytes().as_ref() != b"usr/local/bin/bay-guest" {
+                continue;
+            }
+            let size = member.size();
+            require(
+                member.header().entry_type().is_file() && (1..=32 << 20).contains(&size),
+                "invalid portable reader",
+            )?;
+            let mut file = tempfile::tempfile_in(root)?;
+            require(
+                io::copy(&mut member, &mut file)? == size,
+                "truncated portable reader",
+            )?;
+            file.rewind()?;
+            return Ok(file);
+        }
+    }
+    Err(Error::Refused(
+        "destination needs the Bay shell tools layer",
+    ))
+}
+
 pub(super) fn open_retained(root: &Path, digest: &str) -> Result<File> {
     stored(root, digest, false)
 }
