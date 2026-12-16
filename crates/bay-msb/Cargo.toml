@@ -1,0 +1,18 @@
+[package]
+name = "bay-msb"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bay-core = { path = "../bay-core" }
+bay-profiles = { path = "../bay-profiles" }
+libc.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
