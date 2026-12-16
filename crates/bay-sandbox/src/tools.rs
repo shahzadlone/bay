@@ -167,7 +167,7 @@ pub(super) fn resolve(ws: &Path, root: &File, path: &str) -> Result<Option<File>
     let pin: Pin = serde_json::from_reader(descriptor.take(513)).map_err(|_| Error::StagedTool)?;
     let base = ws
         .parent()
-        .filter(|p| p.ends_with("workspaces"))
+        .filter(|p| p.ends_with("workspaces") || p.ends_with("trials"))
         .and_then(Path::parent)
         .ok_or(Error::StagedTool)?;
     if !valid(&pin.sha256) {

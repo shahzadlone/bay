@@ -1,6 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """Exercise one independently approved Gents CLI on a synthetic offline Process Draft."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -46,7 +47,7 @@ try:
     print(ready['node_did'], access, flush=True)
 finally:
     if node.poll() is None:
-        node.send_signal(signal.SIGINT)
+        node.send_signal(signal.SIGKILL if sys.argv[2] == 'crash' else signal.SIGINT)
         node.wait(timeout=8)
 '''
 
@@ -72,13 +73,31 @@ def exercise(base, bay, gents):
     created = identity.read_bytes()
     nodes = set()
     for port in ('19191', '19192'):
-        output = run('exec', ident, '--', 'python3', '-I', '-c', NODE, port)
+        output = run('exec', ident, '--', 'python3', '-I', '-c', NODE, port, 'graceful')
         did, access = output.split()
         nodes.add(did)
         assert did.startswith('did:') and identity.read_bytes() == created
         assert not (ws / 'scope').exists()
     assert len(nodes) == 1
     print(f'Gents: offline initialization, GraphQL ({access}), same DID on new port and cleanup passed')
+    run('exec', ident, '--', 'bash', '-ec', 'printf fixture > input')
+    create = ('trial', 'create', '--id', ident, '--path', 'input', '--tool', 'gents')
+    review = json.loads(run(*create, '-n'))
+    assert list(review['review']['tools']) == ['gents']
+    for index in range(2):
+        trial = run(*create, '--confirm', review['plan_id'])
+        exec_trial = ('trial', 'exec', trial, '--')
+        run(*exec_trial, 'bash', '-ec', 'test ! -e ~/.gents; gents init --node-name test --model-name offline')
+        attempts = set()
+        for port, mode in [('19201', 'crash'), ('19202', 'graceful')]:
+            result = run(*exec_trial, 'python3', '-I', '-c', NODE, port, mode)
+            attempts.add(result.split()[0])
+        assert len(attempts) == 1 and nodes.isdisjoint(attempts)
+        nodes.update(attempts)
+        discard = ('trial', 'discard', trial)
+        run(*discard, '--confirm', json.loads(run(*discard, '-n'))['plan_id'])
+    assert len(nodes) == 3 and identity.read_bytes() == created
+    print('Two Trials: fresh DIDs, server crash, same-identity restart, new endpoints and teardown passed')
 
 
 if __name__ == '__main__':

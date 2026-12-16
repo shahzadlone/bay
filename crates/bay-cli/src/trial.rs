@@ -38,6 +38,8 @@ enum Command {
         from: String,
         #[arg(long, required = true)]
         path: Vec<String>,
+        #[arg(long)]
+        tool: Vec<String>,
         #[arg(long,default_value_t=3600,value_parser=clap::value_parser!(u64).range(1..=86400))]
         ttl: u64,
         #[command(flatten)]
@@ -83,6 +85,8 @@ struct Trial {
     source_policy: String,
     expires: u64,
     inputs: Vec<Bundle>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    tools: std::collections::BTreeMap<String, String>,
     promotion: Uuid,
 }
 fn now() -> Result<u64> {
@@ -105,7 +109,7 @@ pub(crate) fn remaining(ws: &Path, cfg: &Config) -> Result<u64> {
     let (_, approved) = config::isolated(root, cfg.id, "trial")?;
     require!(
         config::digest(&approved)? == config::digest(cfg)?
-            && !ws.join("tools").try_exists()?
+            && tool_pins(ws)? == trial.tools
             && !root
                 .join("workspaces")
                 .join(trial.promotion.to_string())
@@ -184,10 +188,57 @@ fn copy_inputs(source: &Path, project: &Path, paths: &[String]) -> Result<Vec<Bu
     );
     Ok(bundles)
 }
+fn tool_pins(ws: &Path) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut pins = std::collections::BTreeMap::new();
+    let dir = ws.join("tools");
+    if dir.try_exists()? {
+        store::private(&dir)?;
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| Error::Refused("invalid tool name".into()))?;
+            require!(
+                bay_sandbox::tools::NAMES.contains(&name.as_str()),
+                "unknown Trial tool"
+            );
+            pins.insert(name, config::digest_source(&store::read(&entry.path())?));
+        }
+    }
+    Ok(pins)
+}
+fn stage_tools(
+    parent: &Path,
+    stage: &Path,
+    names: &[String],
+) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut reviewed = std::collections::BTreeMap::new();
+    for name in names {
+        require!(
+            bay_sandbox::tools::NAMES.contains(&name.as_str()) && !reviewed.contains_key(name),
+            "unknown or duplicate Trial tool"
+        );
+        let digest = bay_sandbox::tools::installed_digest(parent, name)?.ok_or_else(|| {
+            Error::Refused("install the selected tool in the parent first".into())
+        })?;
+        let pin = store::read(&parent.join("tools").join(name))?;
+        let dir = stage.join("tools");
+        store::dir(&dir)?;
+        let path = dir.join(name);
+        store::put(&path, pin.as_bytes())?;
+        let file = File::open(&path)?;
+        file.set_permissions(fs::Permissions::from_mode(0o400))?;
+        file.sync_all()?;
+        reviewed.insert(name.clone(), digest);
+    }
+    Ok(reviewed)
+}
 struct Seed {
     id: Option<String>,
     from: String,
     paths: Vec<String>,
+    tools: Vec<String>,
     ttl: u64,
 }
 fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -> Result<()> {
@@ -214,7 +265,10 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
     store::dir(&project)?;
     let inputs = copy_inputs(&source, &project, &seed.paths)?;
     let policy = config::digest(&cfg)?;
-    let details = json!({"action":"create","parent":cfg.id,"policy":policy,"point":point.id,"digest":point.manifest_sha256,"inputs":inputs,"ttl_seconds":seed.ttl,"effect":"Independent offline Process copy. Includes selected ignored files. No private home data, tools, grants, automatic entry or host binding."});
+    let tools = stage_tools(&parent, &stage, &seed.tools)?;
+    let details = json!({"action":"create","parent":cfg.id,"policy":policy,"point":point.id,
+        "digest":point.manifest_sha256,"inputs":inputs,"ttl_seconds":seed.ttl,"tools":tools,
+        "effect":"Offline Process copy. Includes selected ignored files and only explicitly named read-only tools. No home data, grants, automatic entry or host binding."});
     let Some(hash) = review(&request, details)? else {
         return Ok(());
     };
@@ -235,6 +289,7 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
         source_policy: policy,
         expires: now()? + seed.ttl * 1000,
         inputs,
+        tools: tool_pins(&stage)?,
         promotion: Uuid::new_v4(),
     };
     store::put(&stage.join("trial.json"), &serde_json::to_vec(&trial)?)?;
@@ -419,6 +474,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             id,
             from,
             path,
+            tool,
             ttl,
             review,
         } => {
@@ -428,6 +484,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                     id,
                     from,
                     paths: path,
+                    tools: tool,
                     ttl,
                 },
                 review,
@@ -518,6 +575,7 @@ pub(crate) fn provision(
             id: Some(parent.to_string()),
             from: point,
             paths,
+            tools: Vec::new(),
             ttl,
         },
         Approval {
