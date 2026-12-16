@@ -1,23 +1,47 @@
-//! Regression check for the scoped-grant blocker in the v0.20.0 Linux release.
+//! Isolated native projection and the scoped-grant blocker in v0.20.0.
 //! The only key in argv is the public RFC 8032 §7.1 test vector. Never run a
 //! real node with it. All other keys and the store exist only in the sandbox.
 
-use std::env;
 use std::process::{Command, Stdio};
+use std::{env, fs};
 
 use super::*;
 use crate::{journal, observe};
 
-const CHECK: &str = r#"
+const ISOLATE: &str = r#"
 set -eu
 umask 077
 ulimit -c 0
 test "$(id -u)" != 0
 test "$(ip -o link show | cut -d: -f2)" = ' lo'
+mkdir bay
+"#;
+
+const NATIVE: &str = r#"
+mkfifo ready
+for stage in first clean; do
+    /node >ready &
+    pid=$!
+    read -r signal port <ready
+    test "$signal" = ready
+    socat UNIX-LISTEN:bay/defra.sock,mode=0600,fork TCP:127.0.0.1:"$port" &
+    bridge=$!
+    test "$(ss -Hlnut | awk '{print $1, $5}')" = "tcp 127.0.0.1:$port"
+    mv outsider.jwt bay/defra-query.jwt
+    mv rebuild.jwt bay/defra-rebuild.jwt
+    BAY_PROOF_STAGE="$stage" /proof --ignored --exact "$1" --nocapture
+    test -f verified
+    rm verified
+    kill -TERM "$pid" "$bridge"
+    wait "$pid" || test $? = 143
+    wait "$bridge" || test $? = 143
+done
+"#;
+
+const RELEASE: &str = r#"
 echo 'c86682aa7c65bfca1759279159d24717264f479d187d56574a01a1c2b4b0ac99  /defra' | sha256sum -c -
 owner=9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
 export DEFRA_API_ADDRESS=127.0.0.1:9181 DEFRA_NO_KEYRING=true DEFRA_NO_TELEMETRY=true
-mkdir bay
 /defra start --no-p2p --store memory --node-acp-enable --identity "$owner" \
     --document-acp-type none --log-level error &
 pid=$!
@@ -82,27 +106,92 @@ for role in ['anonymous', 'outsider', 'query', 'rebuild']:
         client.close()
 PY
 /proof --ignored --exact "$1" --nocapture
+test -f verified
 "#;
 
 #[test]
 #[ignore = "opt-in v0.20.0 refusal check; see bay-catalog crate docs"]
 fn private_defra_release_refusal() -> Result<()> {
-    let test = env::current_exe()?;
-    if test == Path::new("/proof") {
-        let root = Path::new("bay");
-        let id = Uuid::new_v4().to_string();
-        observe(root, &id, "running", Some(2))?;
-        let snapshot = journal::read(root, true, None)?;
-        assert!(matches!(verify(root, &snapshot, None), Err(Error::Service)));
-        assert!(matches!(rebuild(root, &snapshot), Err(Error::Service)));
-        observe(root, &id, "stopped", Some(0))?;
-        let local = journal::read(root, false, None)?;
-        assert_eq!(local.cursor, 2);
-        assert_eq!(local.latest[&journal::parse_id(&id)?].dirty, Some(0));
-        return Ok(());
+    if env::current_exe()? != Path::new("/proof") {
+        return sandbox("BAY_DEFRA_TEST_BIN", "/defra", RELEASE);
     }
-    let binary = env::var_os("BAY_DEFRA_TEST_BIN")
-        .expect("set BAY_DEFRA_TEST_BIN to the pinned v0.20.0 binary; see bay-catalog docs");
+    let root = Path::new("bay");
+    let id = Uuid::new_v4().to_string();
+    observe(root, &id, "running", Some(2))?;
+    let snapshot = journal::read(root, true, None)?;
+    assert!(matches!(verify(root, &snapshot, None), Err(Error::Service)));
+    assert!(matches!(rebuild(root, &snapshot), Err(Error::Service)));
+    observe(root, &id, "stopped", Some(0))?;
+    let local = journal::read(root, false, None)?;
+    assert_eq!(local.cursor, 2);
+    assert_eq!(local.latest[&journal::parse_id(&id)?].dirty, Some(0));
+    fs::write("verified", [])?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "opt-in pinned native DefraDB projection; see bay-catalog crate docs"]
+fn private_defra_scoped_projection() -> Result<()> {
+    if env::current_exe()? != Path::new("/proof") {
+        return sandbox("BAY_DEFRA_NODE_BIN", "/node", NATIVE);
+    }
+    let root = Path::new("bay");
+    let outsider = Client::open(root, Access::Query)?;
+    fs::rename("query.jwt", root.join("defra-query.jwt"))?;
+    let reader = Client::open(root, Access::Query)?;
+    for probe in [READ_PROBE, WRITE_PROBE] {
+        assert!(denial(&outsider.post(probe, true)?, probe, NO_READ));
+    }
+    assert!(denial(
+        &reader.post(WRITE_PROBE, true)?,
+        WRITE_PROBE,
+        "not authorized to perform operation. Permission: update-document",
+    ));
+
+    let first = env::var("BAY_PROOF_STAGE").unwrap() == "first";
+    if first {
+        let id = Uuid::new_v4().to_string();
+        for count in 1..=PAGE {
+            observe(root, &id, "running", Some(count as u64))?;
+        }
+        observe(root, &Uuid::new_v4().to_string(), "unknown", None)?;
+    }
+    let snapshot = journal::read(root, true, None)?;
+    assert!(matches!(verify(root, &snapshot, None), Err(Error::Stale)));
+    if first {
+        // An interrupted replay left the last document but not its predecessors.
+        let writer = Client::open(root, Access::Rebuild)?;
+        require_denied(&writer, WRITE_PROBE)?;
+        add(&writer, &snapshot.documents[PAGE])?;
+        assert_eq!(rebuild(root, &snapshot)?, PAGE);
+        verify(root, &snapshot, None)?;
+        let id = snapshot.documents[0].workspace;
+        observe(root, &id.to_string(), "stopped", Some(2))?;
+        let changed = journal::read(root, true, Some(id))?;
+        assert!(matches!(
+            verify(root, &changed, Some(id)),
+            Err(Error::Stale)
+        ));
+        assert_eq!(rebuild(root, &journal::read(root, true, None)?)?, 1);
+    } else {
+        // A new in-memory store and fresh principals, same signed local journal.
+        assert_eq!(rebuild(root, &snapshot)?, PAGE + 2);
+    }
+
+    let projected = journal::read(root, true, None)?;
+    assert_eq!(rebuild(root, &projected)?, 0);
+    let id = projected.documents[0].workspace;
+    verify(root, &journal::read(root, true, Some(id))?, Some(id))?;
+    crate::query::compare_unapplied(root, id, (PAGE + 2) as u64)?;
+    let denied_read = outsider.post(READ_PROBE, true)?;
+    assert!(denial(&denied_read, READ_PROBE, NO_READ));
+    fs::write("verified", [])?;
+    Ok(())
+}
+
+fn sandbox(variable: &str, mount: &str, script: &str) -> Result<()> {
+    let binary = env::var_os(variable)
+        .unwrap_or_else(|| panic!("set {variable} to the pinned binary; see bay-catalog docs"));
     assert!(Path::new(&binary).is_absolute());
     assert!(!rustix::process::geteuid().is_root());
     let status = Command::new("bwrap")
@@ -116,11 +205,13 @@ fn private_defra_release_refusal() -> Result<()> {
         .args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
         .arg("--ro-bind")
         .arg(binary)
-        .arg("/defra")
+        .arg(mount)
         .arg("--ro-bind")
-        .arg(test)
+        .arg(env::current_exe()?)
         .arg("/proof")
-        .args(["--chdir", "/tmp", "--", "/bin/sh", "-c", CHECK, "check"])
+        .args(["--chdir", "/tmp", "--", "timeout", "45", "/bin/sh", "-c"])
+        .arg(format!("{ISOLATE}{script}"))
+        .arg("check")
         .arg(std::thread::current().name().unwrap())
         .status()?;
     assert!(status.success(), "private DefraDB check exited {status}");

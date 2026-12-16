@@ -16,6 +16,7 @@ mod tests;
 const PAGE: usize = 24;
 const FIELDS: &str = "event audience workspace ordinal record";
 const READ_PROBE: &str = "query { BayObservation(limit: 1) { event } }";
+const NO_READ: &str = "not authorized to perform operation. Permission: get-collection";
 const WRITE_PROBE: &str =
     r#"mutation { add_BayObservation(input: {event: "bay-denial-probe"}) { event } }"#;
 
@@ -29,26 +30,19 @@ pub(crate) struct Document {
     pub record: String,
 }
 
+// The pinned node refuses before collection access and explicitly aborts
+// denied mutations. A generic HTTP error or partial GraphQL data is not proof.
+fn denial(response: &Value, probe: &str, message: &str) -> bool {
+    let Some([error]) = response["errors"].as_array().map(Vec::as_slice) else {
+        return false;
+    };
+    response.get("data") == Some(&Value::Null)
+        && error["message"] == message
+        && (probe != WRITE_PROBE || error["extensions"]["outcome"] == "aborted")
+}
+
 fn require_denied(client: &Client<'_>, probe: &str) -> Result<()> {
-    let response = client.post(probe, false)?;
-    // The pinned source returns a GraphQL error. Neither an empty result
-    // nor a proxy/older server's HTTP authorization failure proves this.
-    let denied = response["errors"].as_array().is_some_and(|errors| {
-        !errors.is_empty()
-            && errors.iter().all(|error| {
-                error["message"].as_str().is_some_and(|message| {
-                    message
-                        .contains("not authorized to perform operation. Permission: get-collection")
-                })
-            })
-    });
-    let data = &response["data"];
-    if !denied
-        || !(data.is_null()
-            || data
-                .as_object()
-                .is_some_and(|map| map.values().all(Value::is_null)))
-    {
+    if !denial(&client.post(probe, false)?, probe, NO_READ) {
         return Err(Error::Anonymous);
     }
     Ok(())

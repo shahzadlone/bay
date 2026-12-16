@@ -113,6 +113,30 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
     Ok(())
 }
 
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+pub(crate) fn compare_unapplied(root: &Path, changed: Uuid, cursor: u64) -> Result<()> {
+    let mut options = Options {
+        unapplied: true,
+        ..Default::default()
+    };
+    let local = query(root, &options)?;
+    options.defra = true;
+    let projected = query(root, &options)?;
+    for report in [&local, &projected] {
+        assert_eq!(report.cursor, cursor);
+        assert_eq!(report.unknown, 1);
+        assert!(
+            matches!(&report.observations[..], [row] if row.id == changed
+                && row.sequence == cursor && row.dirty == Some(2) && row.unapplied == Some(true))
+        );
+    }
+    assert_eq!(
+        local.observations[0].observed_at_ms,
+        projected.observations[0].observed_at_ms
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

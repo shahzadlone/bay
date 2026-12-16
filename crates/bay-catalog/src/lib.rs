@@ -7,20 +7,34 @@
 //!
 //! The wire contract targets [9c9d52ae78eb](https://github.com/sourcenetwork/defradb.rs/tree/9c9d52ae78eb5075aac63994ddff08d16b6c9fdf),
 //! POST /api/v1/graphql. Bay starts no node, bridge, account, keyring or listener.
-//! **Not qualified for real data.** [DefraDB.rs v0.20.0](https://github.com/sourcenetwork/defradb.rs/releases/tag/v0.20.0)
+//! **Synthetic local proof only.** No real data, PINC replication or Vera
+//! authorization is qualified. The fixture builds the native `defra-node`
+//! library with only `native` and `http`, outside the Bay workspace. The
+//! pinned archive and upstream lock seed a separate, disposable build.
+//!
+//! On x86-64 Linux with unprivileged Bubblewrap, iproute2, socat, curl,
+//! coreutils and Rustup's `nightly-2026-08-20` toolchain, run
+//! `bash crates/bay-catalog/fixtures/build-private-defra.sh`. Use its printed
+//! absolute binary path in
+//! `BAY_DEFRA_NODE_BIN=/absolute/path/to/bay-private-defra cargo test -p bay-catalog private_defra_scoped_projection -- --ignored --nocapture`.
+//! Only the build downloads sources. The test runs on isolated loopback with
+//! ephemeral DIDs and a memory store. It checks anonymous and unrelated-DID
+//! denials, refused writes by the reader, gap repair, stale detection,
+//! multi-page replay, idempotence and the unapplied-work result against the
+//! direct journal. A second empty node rebuilds from the same journal with
+//! fresh principals. Delete the disposable build directory when finished.
+//!
+//! **Incompatible release:** [DefraDB.rs v0.20.0](https://github.com/sourcenetwork/defradb.rs/releases/tag/v0.20.0)
 //! acknowledged individual grants but denied the granted query DID with HTTP 401.
 //! Its [NAC policy](https://github.com/sourcenetwork/defradb.rs/blob/27342659b06960e3a3f86c2c8117aa86755e0198/crates/acp/src/nac/policy.rs#L57-L67)
 //! checks owner or admin, not direct grants. Do not grant admin or disable NAC.
-//! The pinned source includes direct grants; end-to-end replay and clean rebuild
-//! against that revision still require qualification.
 //!
 //! On x86-64 Linux, unpack the release's `defra_v0.20.0_linux_amd64.tar.gz`
 //! (SHA-256 `654ecc7e48c88744a2d0bb3bd4697de95eec6b806b258c4ee2a639a871236c29`).
 //! Run `BAY_DEFRA_TEST_BIN=/absolute/path/to/defra cargo test -p bay-catalog private_defra_release_refusal -- --ignored --nocapture`.
-//! This checks **refusal**, not successful projection. The test is ignored by
-//! default; explicitly running it without the binary fails rather than reporting
-//! an unexecuted qualification as passing. Requires unprivileged
-//! Bubblewrap, iproute2, socat, curl, jq, Python 3, OpenSSL and coreutils.
+//! This checks **refusal**, not successful projection. It additionally needs
+//! jq, Python 3 and OpenSSL. Both tests are ignored by default and fail if
+//! explicitly selected without their respective binaries.
 //! The check pins the unpacked binary and uses an empty memory store, a private
 //! loopback namespace, no P2P or telemetry and synthetic identities only.
 //!

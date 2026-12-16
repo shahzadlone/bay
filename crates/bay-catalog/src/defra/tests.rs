@@ -12,6 +12,7 @@ use crate::{journal, observe};
 enum Step {
     DenyRead,
     DenyCreate,
+    UnconfirmedCreate,
     InvalidDenial,
     Query(Value),
     Add(Value),
@@ -60,12 +61,16 @@ fn serve(root: &Path, steps: Vec<Step>, replay: bool) -> Result<JoinHandle<Resul
                 _ => "200 OK",
             };
             let response = match step {
-                Step::DenyRead | Step::DenyCreate => {
+                Step::DenyRead | Step::UnconfirmedCreate => {
                     assert_eq!(
                         query.starts_with("mutation"),
-                        matches!(step, Step::DenyCreate)
+                        matches!(step, Step::UnconfirmedCreate)
                     );
-                    json!({"data":null,"errors":[{"message":"not authorized to perform operation. Permission: get-collection"}]})
+                    json!({"data":null,"errors":[{"message":NO_READ}]})
+                }
+                Step::DenyCreate => {
+                    assert_eq!(query, WRITE_PROBE);
+                    json!({"data":null,"errors":[{"message":NO_READ,"extensions":{"outcome":"aborted"}}]})
                 }
                 Step::InvalidDenial => json!({"error":"not authorized to perform operation"}),
                 Step::Public => json!({"data":{"BayObservation":[]}}),
@@ -188,11 +193,13 @@ fn replay_requires_anonymous_read_and_create_denials_before_disclosure() -> Resu
             Step::Public,
             Step::DenyRead,
             Step::Public,
+            Step::DenyRead,
+            Step::UnconfirmedCreate,
         ],
         true,
     )?;
     assert!(matches!(rebuild(root, &snapshot), Err(Error::Service)));
-    for _ in 0..2 {
+    for _ in 0..3 {
         assert!(matches!(rebuild(root, &snapshot), Err(Error::Anonymous)));
     }
     server.join().unwrap()
