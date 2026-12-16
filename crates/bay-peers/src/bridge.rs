@@ -22,7 +22,7 @@ pub(crate) struct Bridge {
     vera_sha256: String,
 }
 
-fn executable(root: &Path, name: &str, expected: &str) -> Result<File> {
+pub(crate) fn executable(root: &Path, name: &str, expected: &str) -> Result<File> {
     let dir = root.join("helpers");
     store::directory(&dir)?;
     let mut file = File::options()
@@ -46,7 +46,7 @@ fn executable(root: &Path, name: &str, expected: &str) -> Result<File> {
     Ok(file)
 }
 
-fn invoke(
+pub(crate) fn invoke(
     root: &Path,
     binary: File,
     args: &[&str],

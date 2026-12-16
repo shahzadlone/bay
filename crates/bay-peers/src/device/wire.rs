@@ -23,11 +23,11 @@ struct Packet<T> {
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Challenge {
-    source: Uuid,
+    pub(super) source: Uuid,
     target: Uuid,
     audience: String,
     requester: String,
-    channel: String,
+    pub(super) channel: String,
     pub nonce: Uuid,
     issued: u64,
     pub until: u64,
@@ -74,8 +74,8 @@ impl<'a> Grant<'a> {
         outbound: bool,
         now: u64,
     ) -> Result<Self> {
-        let (pin, limit, ttl) = endpoint.status_grant(remote, channel, outbound)?;
-        let pin = verify_key(pin)?;
+        let policy = endpoint.status_grant(remote, channel, outbound)?;
+        let pin = verify_key(policy.pin)?;
         if key.verifying_key() == pin {
             return Err(Error::Denied);
         }
@@ -84,8 +84,8 @@ impl<'a> Grant<'a> {
             remote,
             channel,
             now,
-            ttl,
-            limit,
+            ttl: policy.ttl,
+            limit: policy.limit,
             key,
             pin,
         })

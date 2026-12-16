@@ -78,6 +78,42 @@ impl Link {
 }
 
 #[test]
+fn a_direct_route_cannot_be_downgraded_to_manual_or_unpinned_transport() {
+    let link = Link::new();
+    let peer = identity(&link.sender);
+    let receiver = &link.receiver;
+    let config = format!(
+        "{}[peers.channels.direct]\nlocal='192.0.2.1:45190'\nremote='192.0.2.2:45190'\npeer_node={}\npinc_sha256='{}'\nvera_sha256='{}'\n",
+        config(&peer, "in", 60),
+        peer["pinc_key"],
+        "a".repeat(64),
+        "b".repeat(64)
+    );
+    receiver.configure(receiver.a, 3, &config);
+    assert!(matches!(
+        link.call("request", &Value::Null, 10, || unreachable!()),
+        Err(Error::Denied)
+    ));
+    for bad in [
+        config.replace("192.0.2.1", "0.0.0.0"),
+        config.replace("192.0.2.2", "192.0.2.1"),
+        config.replace("45190", "80"),
+        config.replace("192.0.2.2", "example.invalid"),
+        config.replace(
+            peer["pinc_key"].as_str().unwrap(),
+            peer["peer_key"].as_str().unwrap(),
+        ),
+        config.replace(&"b".repeat(64), "not-pinned"),
+    ] {
+        receiver.configure(receiver.a, 4, &bad);
+        assert!(matches!(
+            Endpoint::load(&receiver.ws(receiver.a), receiver.a, OWNER),
+            Err(Error::Policy)
+        ));
+    }
+}
+
+#[test]
 fn lost_answer_is_identical_and_can_be_consumed_only_once() {
     let link = Link::new();
     let question = link.ask();

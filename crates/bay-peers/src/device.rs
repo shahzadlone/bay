@@ -1,5 +1,7 @@
 //! One signed, single-use question per observation. Transport is untrusted;
 //! only the host operator can install the other workspace's verification key.
+mod direct;
+pub(crate) use direct::Direct;
 mod wire;
 use crate::{
     Endpoint, Error, Result,
@@ -161,7 +163,8 @@ impl Devices {
         let key = self.identity(id, args == ["identity"])?;
         if args == ["identity"] {
             return Ok(
-                json!({"workspace":id, "peer_key":hex::encode(key.verifying_key().as_bytes())}),
+                json!({"workspace":id, "peer_key":hex::encode(key.verifying_key().as_bytes()),
+                    "pinc_key":direct::public_key(&key)}),
             );
         }
         let [verb, other, channel] = args else {
@@ -170,6 +173,23 @@ impl Devices {
         let grant = Grant::new(endpoint, key, uuid(other)?, channel, verb == "answer", now)?;
         match verb.as_str() {
             "request" => {
+                if endpoint
+                    .status_grant(grant.remote, channel, false)?
+                    .direct
+                    .is_some()
+                {
+                    // An uncertain network failure must retry the same challenge.
+                    if let Some(slot) = self.requests.values().find(|s| {
+                        !s.retired
+                            && s.answer.is_none()
+                            && s.revision == endpoint.revision
+                            && s.question.source == grant.remote
+                            && s.question.channel == grant.channel
+                            && s.question.until > now
+                    }) {
+                        return grant.sign(&slot.question);
+                    }
+                }
                 let question = grant.ask();
                 let packet = grant.sign(&question)?;
                 self.reserve(&grant, question, None)?;
@@ -203,6 +223,18 @@ pub(super) fn transact(
     clock: impl Clock,
     probe: impl Probe,
 ) -> Result<Value> {
+    process(root, ws, args, bytes, clock, probe, None)
+}
+
+fn process(
+    root: &Path,
+    ws: &Path,
+    args: &[String],
+    bytes: &[u8],
+    clock: impl Clock,
+    probe: impl Probe,
+    connection: Option<&direct::Route>,
+) -> Result<Value> {
     let id = uuid(
         ws.file_name()
             .and_then(|s| s.to_str())
@@ -225,10 +257,27 @@ pub(super) fn transact(
     state.journal.advance(start)?;
     let result = state.journal.observe(id, &endpoint).and_then(|()| {
         let endpoint = endpoint?;
+        if let [verb, other, channel] = args {
+            let peer = uuid(other)?;
+            let outbound = verb == "answer";
+            let grant = endpoint.status_grant(peer, channel, outbound)?;
+            match (connection, grant.direct) {
+                (Some(route), Some(_)) if route.matches(&endpoint, peer, channel) => {
+                    if verb == "accept" {
+                        route.authorize(root, id, bytes)?;
+                    }
+                }
+                (None, None) => {}
+                _ => return Err(Error::Denied),
+            }
+        }
         let packet = state
             .journal
             .devices
             .apply(&endpoint, args, bytes, start, probe)?;
+        if let Some(route) = connection.filter(|_| args[0] == "answer") {
+            route.authorize(root, uuid(&args[1])?, &serde_json::to_vec(&packet)?)?;
+        }
         // A config editor need not honor Bay's locks during the Git probe.
         let latest = Endpoint::load(ws, id, &owner);
         state.journal.observe(id, &latest)?;
@@ -272,7 +321,12 @@ pub fn device(root: &Path, ws: &Path, args: &[String], probe: WorktreeProbe) -> 
             return Err(Error::Quota);
         }
     }
-    let packet = transact(root, ws, args, &bytes, now, || probe(ws))?;
+    let packet = match args {
+        [verb, other, channel] if matches!(verb.as_str(), "poll" | "serve-status") => {
+            direct::exchange(root, ws, verb, uuid(other)?, channel, probe)?
+        }
+        _ => transact(root, ws, args, &bytes, now, || probe(ws))?,
+    };
     let mut output = io::stdout().lock();
     serde_json::to_writer(&mut output, &packet)?;
     writeln!(output)?;
