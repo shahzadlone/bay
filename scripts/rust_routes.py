@@ -10,15 +10,48 @@ import tomllib
 from lab import digest, require
 
 
-def inventory(root):
+def inventory(root, names=('project', 'home')):
     tree = {}
-    for name in ('project', 'home'):
+    for name in names:
         top = root / name
         for path in [top, *top.rglob('*')]:
             mode = path.lstat().st_mode
             data = os.readlink(path) if stat.S_ISLNK(mode) else digest(path) if stat.S_ISREG(mode) else None
             tree[str(path.relative_to(root))] = (mode, data)
     return tree
+
+
+def refusals(lab, ws, move, approve, pins, target, source):
+    """Vary one input at a time; the old approval must not transfer."""
+    alternate = lab.root / 'other.bay'
+    redirected = move.copy()
+    redirected[-1] = alternate
+    require(lab.bay(*redirected, *approve, expect=False).returncode and not alternate.exists(),
+            'approval survived backup destination change')
+    candidate = ws / 'bay.toml'
+    original = candidate.read_bytes()
+    try:
+        candidate.write_bytes(original + b'\\n# pending revision\\n')
+        require(lab.bay(*move, *approve, expect=False).returncode, 'pending policy accepted')
+    finally:
+        candidate.write_bytes(original)
+    # Use a real, registered alternate provider. A parser error on an invalid
+    # digest is not evidence that the approval is bound to the target.
+    other = next(p for p in pins if p not in (source, target))
+    altered = [*move[:4], other, *pins[other], *move[-4:]]
+    require('migration review expired' in lab.bay(*altered, *approve, expect=False).stderr,
+            'approval not bound to target provider')
+    if target in ('fullvm', 'gvisor'):
+        name = 'BAY_QEMU' if target == 'fullvm' else 'BAY_RUNSC'
+        saved = lab.env.get(name)
+        try:
+            lab.env[name] = str(lab.root / 'absent-runtime')
+            require(lab.bay(*move, *approve, expect=False).returncode, 'missing engine accepted')
+        finally:
+            if saved is None:
+                del lab.env[name]
+            else:
+                lab.env[name] = saved
 
 
 def routes(lab, key, micro, full):
@@ -66,11 +99,15 @@ printf saved > ~/private; printf first > marker''')
             require(startup and 'project/.git/config' in startup['inspect'], 'missed startup input')
             require(lab.bay(*move, *approve, expect=False).returncode, 'missing approval accepted')
             approve.extend(['--approve-startup', startup['review_id']])
+            old_history = inventory(ws, ('history',))
+            old_lock = (ws / 'bay.lock').read_bytes()
+            refusals(lab, ws, move, approve, pins, target, source)
             changed = ws / 'home/after-review'
             changed.write_text('new')
             require(lab.bay(*move, *approve, expect=False).returncode, 'stale approval accepted')
             changed.unlink()
-            require(not archive.exists() and not (ws / 'machine.json').exists() and inventory(ws) == current,
+            require(not archive.exists() and not (ws / 'machine.json').exists() and inventory(ws) == current
+                    and inventory(ws, ('history',)) == old_history and (ws / 'bay.lock').read_bytes() == old_lock,
                     'preview or refusal changed custody')
             # Removing the extra file does not restore the directory timestamp.
             fresh = json.loads(lab.bay(*move, '-n').stdout)
@@ -78,18 +115,26 @@ printf saved > ~/private; printf first > marker''')
                     fresh['transition']['startup_review']['review_id'])
             recovered = lab.root / f'restored-{number}'
             lab.bay('import', '--key', key, '--out', recovered, archive)
-            require(inventory(recovered) == current and (recovered / 'bay.lock').is_file(), 'backup mismatch')
+            require(inventory(recovered) == current and inventory(recovered, ('history',)) == old_history
+                    and (recovered / 'bay.lock').is_file(), 'backup mismatch')
+            receipts = [json.loads(file.read_text()) for file in (ws / 'migrations').iterdir()]
+            require(receipts.count(fresh['transition']) == 1 and not (ws / 'migrating').exists(),
+                    'missing, repeated or unfinished cutover receipt')
         updated = tomllib.loads((ws / 'bay.lock').read_text())
         require(updated['generation'] == lock['generation'] + int(a != b) and updated['id'] == ident
                 and updated['barrier']['kind'] == target and inventory(ws) == current, 'cutover mismatch')
         new = f'edge-{number}'
-        for attempt in range(2 if a == b else 1):
+        for attempt in range(2):
             shell = '/usr/bin/bash' if target in ('container', 'gvisor') else '/bin/sh'
             lab.bay('exec', ident, '--', shell, '-ec', '''test "$PWD" = /work/repo; test "$HOME" = /home/dev
                 test ! -e "$1"; test -x link; test ! -e deleted; test "$(cat marker)" = "$2"
                 test "$(cat ~/private)" = saved; printf %s "$3" > marker''', 'check', canary, marker, new)
             if target in ('microvm', 'fullvm'):
+                require((ws / 'machine.json').is_file(), 'missing live disk authority')
+                require(lab.bay('manifest', '--id', ident, expect=False).returncode,
+                        'stale host generation remained accessible during guest custody')
                 lab.stop(ident)
+                require(not (ws / 'machine.json').exists(), 'stale writer after stop')
             marker = new
         current['project/marker'] = (current['project/marker'][0], hashlib.sha256(marker.encode()).hexdigest())
         require(inventory(ws) == current and canary.read_text() == 'untouched', 'round trip changed inventory')
