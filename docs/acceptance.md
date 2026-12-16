@@ -1,5 +1,20 @@
 # Verify Bay with real guests
 
+## Rust preview qualification decision
+
+**Keep the existing release.** The Linux kit is suitable for isolated evaluation. Do not install it over a working controller, expose a remote service or rely on it as the sole copy of a project. This is a qualification report, not a signed release. [Build and verify the private kit](reference/rust.md#build-a-private-preview-kit).
+
+| Area | Observed result | Limit |
+|---|---|---|
+| Packaged shell | Extracted host and guest, empty registry, Live and Draft terminals, controller loss, Git status, Pi selection and cold migration passed. | Linux x86-64 with the tested local runtimes. No assurance for arbitrary images. |
+| Storage and ownership | Restored encrypted archives, tested the historical OMP and Pi images, interrupted upgrade and checked the retired writer. The [route drill](#portable-workspace-qualification) also checked backup history and the cutover receipt on every change. | Not a compatibility guarantee for every historical archive, owner or active guest. No independent physical disaster recovery trial. |
+| Transport and policy | [Two isolated Q35 guests](reference/rust.md#two-guest-network-drill) observed link loss and recovery, completed a single pending PINC handshake, checked Vera decisions and verified a synthetic row in separate DefraDB stores. | Ephemeral peers, not persistent device enrollment or offline authorization. |
+| Native replication | [Separate native trial](reference/rust.md#native-defradb-replication-trial) with DefraDB.rs `9c9d52ae78eb` matched the document ID and version CID in both guests. Anonymous subscription and network-operator reads were refused. One second after unsubscription only the sender had the second write. | One approved synthetic collection. No proof of long-term replay suppression, expiry across retries, multi-writer conflict handling or authorization of every discovery and history message. |
+
+The route tests ran on the optimized kit from `1de1695` with the expanded checks in `1cda976`. The native trial in `63d1000` used separate Linux kernels, identities and stores on **one physical host**. The QEMU driver enforces a dedicated resource scope; stops triggered by memory pressure are not passes. Raw receipts stay local. Only the synthetic experiments and their outcomes are public.
+
+Before production promotion, close the outstanding recovery and authorization cases below, including exhausted storage during cutover, and repeat on an independently recoverable destination. Keep native sync disabled for user data until the entire grant lifecycle is enforced. A transport grant cannot authorize Apply or transfer ownership.
+
 ## Portable workspace qualification
 
 [Interactive experiment and measurements](https://raw.githack.com/shahzadlone/bay/main/docs/artifacts/bay-portability-lab.html) · [Design gates](design/portable-workspaces.md). On 2026-12-16 a disposable experimental build demonstrated all six directed migrations among Process, a restricted OCI userspace and gVisor. The separate five-by-five data probe included microsandbox and a minimal QEMU Q35 guest. **25 payload round trips do not qualify 25 migrations.** Four full-VM outbound routes had no Bay adapter to call. The full VM booted a disposable initramfs, not a persistent development workstation.
