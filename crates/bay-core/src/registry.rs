@@ -127,7 +127,10 @@ pub(crate) struct Registry {
 
 impl Registry {
     pub fn open(path: &Path) -> Result<Self> {
-        let root = open_root(path)?;
+        Self::from_root(open_root(path)?)
+    }
+
+    fn from_root(root: File) -> Result<Self> {
         let owner = marker(&root)?;
         let projects = directory(&root, "projects")?;
         Ok(Self {
@@ -217,6 +220,12 @@ fn nearest(rows: Vec<Project>, cwd: &Path) -> Result<Project> {
 /// Read the ordered legacy inventory. No provider, Git or guest access.
 pub fn list(root: &Path) -> Result<Vec<Project>> {
     Registry::open(root)?.list()
+}
+
+/// Use an already pinned and exclusively locked root during binding changes.
+/// Opening the path again would contend with our own exclusive lease.
+pub fn list_locked(root: &File) -> Result<Vec<Project>> {
+    Registry::from_root(checked(root.try_clone()?, "BAY_HOME", true)?)?.list()
 }
 
 /// An explicit ID ignores bindings. Otherwise the nearest unambiguous,
