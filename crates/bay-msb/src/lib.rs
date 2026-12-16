@@ -10,6 +10,8 @@ mod lifecycle;
 mod registry;
 mod runtime;
 mod snapshot;
+mod upgrade;
+pub use upgrade::Upgrade;
 #[cfg(test)]
 mod tests;
 

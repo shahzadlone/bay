@@ -7,11 +7,11 @@ use std::{io::Seek, path::Path, process::Child};
 use uuid::Uuid;
 
 pub struct Draft<'root> {
-    native: Native<'root>,
-    project: Project,
+    pub(crate) native: Native<'root>,
+    pub(crate) project: Project,
 }
 
-fn registration(root: &Path, vm: Uuid, image: &str) -> Result<Project> {
+pub(crate) fn registration(root: &Path, vm: Uuid, image: &str) -> Result<Project> {
     let p = Project {
         version: 1,
         id: "draft".into(),
@@ -54,14 +54,17 @@ impl<'root> Draft<'root> {
     }
 
     pub fn create(&self, ws: &Path) -> Result<String> {
+        self.seed_tree(ws, image::retained(self.native.root, &self.project.image)?)
+    }
+
+    pub(crate) fn seed_tree(&self, ws: &Path, archive: std::fs::File) -> Result<String> {
         let p = &self.project;
         let mut input = tempfile::tempfile_in(ws)?;
         let id = bay_portable::send(&ws.join("project"), &ws.join("home"), &mut input)?;
         input.rewind()?;
         let guard = exclusive(&self.native.base.join("admission.lock"))?;
         self.native.ensure_absent(p)?;
-        self.native
-            .load(p, image::retained(self.native.root, &p.image)?)?;
+        self.native.load(p, archive)?;
         admission::snapshot(self.native.root, p).check()?;
         self.native.launch(p, None)?;
         drop(guard);

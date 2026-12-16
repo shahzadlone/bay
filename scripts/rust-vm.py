@@ -199,7 +199,53 @@ def compatibility(lab, legacy, key, archive, moved, library, alpha, beta):
     lab.admit()
     require(lab.guest(member, 'cat', 'extra') == 'local-change\n', 'legacy handoff lost data')
     lab.stop(member)
+    upgrade(lab, prefix + alpha, key, reference)
     lab.note('compatibility', reference_sha256=sha, members=review['projects'])
+
+
+def upgrade(lab, member, key, reference):
+    def run(*args, **kwargs):
+        return lab.bay(*args, dest='legacy', **kwargs)
+
+    archive = lab.root / 'before-upgrade.bay'
+    name = lab.prefix + '-adopted'
+    switch = ['upgrade', member, '--as', name, '--key', key, '--out', archive]
+    review = json.loads(run(*switch, '-n').stdout)
+    require(not archive.exists(), 'upgrade preview published an archive')
+    require(run(*switch, '--confirm', '0' * 64, expect=False).returncode,
+            'stale upgrade approval accepted')
+    lab.admit()
+    workspaces = lab.stores['legacy'] / 'workspaces'
+    workspaces.mkdir(mode=0o700, exist_ok=True)
+    workspaces.chmod(0o500)
+    try:
+        failed = run(*switch, '--confirm', review['plan_id'], expect=False)
+        require(failed.returncode and not (workspaces / review['upgrade']['to']).exists(),
+                'publication occurred in a read-only registry')
+    finally:
+        workspaces.chmod(0o700)
+    require(lab.projects(dest='legacy')[member]['phase'] == 'retired',
+            'publication failure did not leave the old writer fenced: ' + failed.stderr)
+    retry = json.loads(run(*switch, '-n').stdout)
+    require(retry['resume'] == review['upgrade']['to'] and retry['plan_id'] == review['plan_id'],
+            'publication recovery selected another workspace')
+    ident = run(*switch, '--confirm', review['plan_id']).stdout.strip()
+    require(ident == review['upgrade']['to'], 'different UUID adopted')
+    require(json.loads(run('verify', '--key', key, archive).stdout)['projects'] == [member],
+            'missing cold backup')
+    require(run('start', member, expect=False).returncode, 'old VM restarted')
+    require(lab.cmd([reference, 'start', member], dest='legacy', expect=False).returncode,
+            'old CLI ignored retirement')
+    require(run(*switch, '--confirm', review['plan_id'], expect=False).returncode,
+            'upgrade replayed')
+    lab.admit()
+    result = lab.guest(ident, 'sh', '-ec', 'git show :tracked; cat tracked extra ~/note', dest='legacy')
+    require(result.splitlines() == ['indexed', 'dirty', 'untracked', 'private'],
+            'adoption lost index, local changes or home')
+    lab.admit()
+    lab.stop(ident, dest='legacy')
+    run('checkpoint', 'verify', 'origin', '--id', ident)
+    lab.note('upgrade', source=member, workspace=ident)
 
 
 def exercise(lab, scenario, legacy):
@@ -217,6 +263,19 @@ def exercise(lab, scenario, legacy):
     lab.bay('image', 'add', '--sha256', image, lab.image)
     if scenario == 'migration':
         migration(lab, key, image)
+        return
+    if scenario == 'upgrade':
+        lab.stores['legacy'] = lab.root / 'legacy'
+        reference, _ = pin(legacy.resolve(strict=True), lab.root / 'reference', executable=True)
+        lab.bay('init', dest='legacy')
+        lab.bay('image', 'add', '--sha256', image, lab.image, dest='legacy')
+        lab.admit()
+        lab.bay('enroll', '--image', image, alpha, dest='legacy')
+        lab.admit()
+        lab.guest(alpha, 'sh', '-ec', 'echo indexed >tracked; git add tracked; echo dirty >tracked; '
+                  'echo untracked >extra; echo private >~/note', dest='legacy')
+        lab.stop(alpha, dest='legacy')
+        upgrade(lab, alpha, key, reference)
         return
     lab.admit()
     lab.bay('enroll', '--image', image, '--memory', '384', '--bind', binding, alpha)
@@ -330,7 +389,8 @@ def cleanup(lab):
             continue
         for project, row in lab.projects(dest=dest).items():
             if row.get('version') == 2:
-                require(row['name'] == lab.prefix + '-draft', 'unexpected Draft in test home')
+                require(row['name'] == lab.prefix + ('-adopted' if dest == 'legacy' else '-draft'),
+                        'unexpected Draft in test home')
                 marker = root / 'workspaces' / project / 'machine.json'
                 if marker.exists():
                     lab.bay('emergency-stop', project, dest=dest)
@@ -358,14 +418,16 @@ def cleanup(lab):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, default=ROOT / 'target/debug/bay')
-    parser.add_argument('--case', choices=['all', 'backup', 'migration'], default='all')
+    parser.add_argument('--case', choices=['all', 'backup', 'migration', 'upgrade'], default='all')
     parser.add_argument('--legacy', type=Path, help='also round-trip a library through this Go CLI')
     parser.add_argument('--msb', type=Path, default=os.environ.get('BAY_MSB', BUILD / 'runtime/msb'))
     parser.add_argument('--image', type=Path, default=BUILD / 'rust-guest-image/shell.tar')
     parser.add_argument('--in-scope', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.legacy and args.case == 'migration':
-        parser.error('--legacy requires --case backup or all')
+        parser.error('--legacy requires --case backup, upgrade or all')
+    if not args.legacy and args.case == 'upgrade':
+        parser.error('--case upgrade requires --legacy')
     if not args.in_scope:
         os.execv('/usr/bin/systemd-run', ['systemd-run', '--user', '--scope', '--quiet',
                  '-p', 'MemoryMax=6G', '-p', 'MemorySwapMax=0', '-p', 'TasksMax=512',

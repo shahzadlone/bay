@@ -189,7 +189,7 @@ pub(super) fn cold(root: &Path) -> Result<Cold> {
 pub(super) struct Locked<'a> {
     pub root: &'a Path,
     pub project: Project,
-    _lock: File,
+    pub(super) _lock: File,
 }
 
 impl<'a> Locked<'a> {

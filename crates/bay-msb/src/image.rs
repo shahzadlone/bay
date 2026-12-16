@@ -161,20 +161,33 @@ pub(super) fn validate(file: &mut File) -> Result<()> {
 }
 
 pub(super) fn open_retained(root: &Path, digest: &str) -> Result<File> {
+    stored(root, digest, false)
+}
+
+fn stored(root: &Path, digest: &str, legacy: bool) -> Result<File> {
     require(bay_core::valid_digest(digest), "invalid image digest")?;
     let dir = root.join("images");
     private(&dir)?;
     let (file, _) = input(&dir.join(format!("{digest}.tar")), MAX)?;
     let meta = file.metadata()?;
     require(
-        crate::registry::owned(&meta) && meta.mode() & 0o277 == 0 && meta.nlink() == 1,
+        crate::registry::owned(&meta)
+            && (meta.mode() & 0o7777 == 0o400 || legacy && meta.mode() & 0o7777 == 0o600)
+            && meta.nlink() == 1,
         "unsafe retained archive",
     )?;
     Ok(file)
 }
 
 pub(super) fn retained(root: &Path, digest: &str) -> Result<File> {
-    let mut file = open_retained(root, digest)?;
+    verified(open_retained(root, digest)?, digest)
+}
+
+pub(super) fn legacy(root: &Path, digest: &str) -> Result<File> {
+    verified(stored(root, digest, true)?, digest)
+}
+
+fn verified(mut file: File, digest: &str) -> Result<File> {
     let len = file.metadata()?.len();
     let mut hash = Sha256::new();
     require(

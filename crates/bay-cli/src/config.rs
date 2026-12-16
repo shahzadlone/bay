@@ -300,6 +300,15 @@ on_empty="stop"
 "#;
 
 pub(crate) fn resolve(root: &Path, text: &str, generation: u64) -> Result<Config> {
+    resolve_source(root, text, generation, None)
+}
+
+pub(crate) fn resolve_source(
+    root: &Path,
+    text: &str,
+    generation: u64,
+    source: Option<&bay_msb::Upgrade<'_>>,
+) -> Result<Config> {
     let local: toml::Table = toml::from_str(text)?;
     let mut table: toml::Table = toml::from_str(BASE)?;
     let defaults = root.join("defaults.toml");
@@ -366,7 +375,11 @@ pub(crate) fn resolve(root: &Path, text: &str, generation: u64) -> Result<Config
     );
     if let Some(id) = config.barrier.image.as_deref() {
         if config.barrier.kind == "microvm" {
-            bay_msb::draft_image(root, id)?;
+            if let Some(upgrade) = source {
+                upgrade.check_image(id)?;
+            } else {
+                bay_msb::draft_image(root, id)?;
+            }
         } else {
             config.barrier.inventory = Some(crate::image::resolve(root, id)?.1);
         }
