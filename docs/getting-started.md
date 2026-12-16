@@ -1,5 +1,7 @@
 # Running a Bay project
 
+This page covers the **Go release**. For a separate Linux process Draft, see the [Rust preview guide](reference/rust.md). Do not share a writable registry between versions.
+
 Run a coding agent inside a **persistent, project-private microVM**, from a normal terminal or an existing Herdr pane. `bay` in a bound folder enters its guest checkout. `session-map` picks the same project without needing a host checkout. Neither command mounts the current directory or your home. The guest can delete its own code and sessions: keep an **independent encrypted backup**.
 
 This guide covers **the current CLI**. For the proposed Live and Draft modes, additional barriers and checkpoint timeline, see the [interactive product guide](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/design/product.html). The current shell default is `/bin/sh`; a recipe may select a different entry. Stop preserves the guest disk, not a new automatic checkpoint.

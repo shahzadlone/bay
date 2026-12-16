@@ -11,9 +11,9 @@ A **Bay** keeps the checkout, tools, private home and saved conversations togeth
 
 [First open](#open-your-first-project) · [Configuration](#configure-a-bay) · [Commands](#command-reference) · [Interactive walkthrough](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-private-workspaces-for-coding-agents.html) · [Install on Linux](docs/getting-started.md#first-project-on-this-laptop)
 
-> **Product preview.** The screens and examples below illustrate the production workflow. The [current CLI](docs/getting-started.md) runs Linux microVMs with private checkouts. Guided setup, other barriers, Live editing and the recovery timeline are design previews.
+> **Which commands can I run?** The [Rust preview](docs/reference/rust.md) supports Linux process Drafts, checkpoints, reviewed changes, scoped routes, a restricted OCI runtime and offline microVMs. The [Go release](docs/getting-started.md) uses private microVM checkouts. Screens below describe the target experience, including Live editing and providers that aren’t available yet.
 
-**Two projects, one workspace model.** The current CLI and guest are built in Go. Practical Bay is [moving to Rust](docs/design/practical-architecture.md) in this repository, preserving existing workspaces and backups. [bay.vive](https://github.com/vive-code-lang/bay.vive) is an independent Vive implementation with its own [library roadmap](https://github.com/vive-code-lang/bay.vive/blob/main/LIBRARIES.md). Neither project requires the other.
+**Two projects, one workspace model.** This repository builds a [Rust host and guest](docs/design/practical-architecture.md) without Go or Vive. Keep preview data separate from the Go release. [bay.vive](https://github.com/vive-code-lang/bay.vive) is an independent implementation with its own [library roadmap](https://github.com/vive-code-lang/bay.vive/blob/main/LIBRARIES.md).
 
 ## Two choices define a workspace
 
