@@ -5,12 +5,27 @@
 //!
 //! # Optional private DefraDB.rs service
 //!
-//! The wire contract targets [this revision](https://github.com/sourcenetwork/defradb.rs/tree/9c9d52ae78eb5075aac63994ddff08d16b6c9fdf),
-//! POST /api/v1/graphql. No node, bridge, account, keyring or listener is started by
-//! Bay. Use a dedicated empty store in an isolated network namespace with loopback
-//! only. Start DefraDB.rs there with `start --no-p2p --node-acp-owner OWNER_DID`;
-//! do not enable Postgres, telemetry, discovery, replication or external ACP.
-//! As the owner in that namespace use `client collection add` with this SDL:
+//! The wire contract targets [9c9d52ae78eb](https://github.com/sourcenetwork/defradb.rs/tree/9c9d52ae78eb5075aac63994ddff08d16b6c9fdf),
+//! POST /api/v1/graphql. Bay starts no node, bridge, account, keyring or listener.
+//! **Not qualified for real data.** [DefraDB.rs v0.20.0](https://github.com/sourcenetwork/defradb.rs/releases/tag/v0.20.0)
+//! acknowledged individual grants but denied the granted query DID with HTTP 401.
+//! Its [NAC policy](https://github.com/sourcenetwork/defradb.rs/blob/27342659b06960e3a3f86c2c8117aa86755e0198/crates/acp/src/nac/policy.rs#L57-L67)
+//! checks owner or admin, not direct grants. Do not grant admin or disable NAC.
+//! The pinned source includes direct grants; end-to-end replay and clean rebuild
+//! against that revision still require qualification.
+//!
+//! On x86-64 Linux, unpack the release's `defra_v0.20.0_linux_amd64.tar.gz`
+//! (SHA-256 `654ecc7e48c88744a2d0bb3bd4697de95eec6b806b258c4ee2a639a871236c29`).
+//! Run `BAY_DEFRA_TEST_BIN=/absolute/path/to/defra cargo test -p bay-catalog private_defra_release_refusal -- --ignored --nocapture`.
+//! This checks **refusal**, not successful projection. Requires unprivileged
+//! Bubblewrap, iproute2, socat, curl, jq, Python 3, OpenSSL and coreutils.
+//! The check pins the unpacked binary and uses an empty memory store, a private
+//! loopback namespace, no P2P or telemetry and synthetic identities only.
+//!
+//! For the pinned source use a dedicated empty store in an isolated namespace
+//! with loopback only. Start `defradb start --no-p2p --node-acp-owner OWNER_DID`;
+//! keep Postgres, telemetry, discovery, replication and external ACP disabled.
+//! As the owner use `client collection add` with this SDL:
 //!
 //! ```graphql
 //! type BayObservation {
@@ -22,8 +37,8 @@
 //! }
 //! ```
 //!
-//! Use `client acp node relationship add --actor DID --relation RELATION` once
-//! per grant: `get-collection` and `read-document` for a dedicated query DID;
+//! Scope `client acp node relationship add --actor DID --relation RELATION`
+//! grants to `get-collection` and `read-document` for a dedicated query DID;
 //! the same plus `update-document` for a separate replay DID. Never use the
 //! node, owner or an admin as either client. Do not grant wildcard permissions.
 //! A dedicated node matters: these are node-wide permissions. Test denied reads

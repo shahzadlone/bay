@@ -12,6 +12,7 @@ use crate::{journal, observe};
 enum Step {
     DenyRead,
     DenyCreate,
+    InvalidDenial,
     Query(Value),
     Add(Value),
     Public,
@@ -54,6 +55,10 @@ fn serve(root: &Path, steps: Vec<Step>, replay: bool) -> Result<JoinHandle<Resul
                 assert!(!headers.contains("Authorization:"));
                 assert!(!query.contains("operator:"));
             }
+            let status = match step {
+                Step::InvalidDenial => "401 Unauthorized",
+                _ => "200 OK",
+            };
             let response = match step {
                 Step::DenyRead | Step::DenyCreate => {
                     assert_eq!(
@@ -62,6 +67,7 @@ fn serve(root: &Path, steps: Vec<Step>, replay: bool) -> Result<JoinHandle<Resul
                     );
                     json!({"data":null,"errors":[{"message":"not authorized to perform operation. Permission: get-collection"}]})
                 }
+                Step::InvalidDenial => json!({"error":"not authorized to perform operation"}),
                 Step::Public => json!({"data":{"BayObservation":[]}}),
                 Step::Query(response) => {
                     assert!(query.starts_with("query") && query.contains("audience: {_eq:"));
@@ -77,7 +83,7 @@ fn serve(root: &Path, steps: Vec<Step>, replay: bool) -> Result<JoinHandle<Resul
             let mut stream = input.into_inner();
             write!(
                 stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n",
                 body.len()
             )?;
             stream.write_all(&body)?;
@@ -175,7 +181,17 @@ fn replay_requires_anonymous_read_and_create_denials_before_disclosure() -> Resu
     let root = dir.path();
     observe(root, &Uuid::new_v4().to_string(), "stopped", None)?;
     let snapshot = journal::read(root, true, None)?;
-    let server = serve(root, vec![Step::Public, Step::DenyRead, Step::Public], true)?;
+    let server = serve(
+        root,
+        vec![
+            Step::InvalidDenial,
+            Step::Public,
+            Step::DenyRead,
+            Step::Public,
+        ],
+        true,
+    )?;
+    assert!(matches!(rebuild(root, &snapshot), Err(Error::Service)));
     for _ in 0..2 {
         assert!(matches!(rebuild(root, &snapshot), Err(Error::Anonymous)));
     }

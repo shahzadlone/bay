@@ -8,6 +8,8 @@ use crate::journal::Snapshot;
 use crate::transport::{Access, Client};
 use crate::{Error, Result};
 
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+mod private_service;
 #[cfg(test)]
 mod tests;
 
@@ -29,8 +31,8 @@ pub(crate) struct Document {
 
 fn require_denied(client: &Client<'_>, probe: &str) -> Result<()> {
     let response = client.post(probe, false)?;
-    // An empty dataset or a syntax error proves nothing. The pinned NAC
-    // implementation denies anonymous collection lookup for both operations.
+    // The pinned source returns a GraphQL error. Neither an empty result
+    // nor a proxy/older server's HTTP authorization failure proves this.
     let denied = response["errors"].as_array().is_some_and(|errors| {
         !errors.is_empty()
             && errors.iter().all(|error| {
