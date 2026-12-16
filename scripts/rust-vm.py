@@ -85,9 +85,14 @@ def migration(lab, key, image):
     name = lab.prefix + '-draft'
     src = lab.root / 'seed'
     src.mkdir()
+    src.chmod(0o755)
     (src / 'hello').write_text('local\n')
     ident = lab.bay('enroll', name, '--from', src, '--allow-exchange', '--quiesced', '--network', 'off', '--yes').stdout.strip()
     ws = lab.stores['s'] / 'workspaces' / ident
+    require(stat.S_IMODE(src.stat().st_mode) == 0o755
+            and stat.S_IMODE((ws / 'project').stat().st_mode) == 0o755
+            and stat.S_IMODE(ws.stat().st_mode) == 0o700,
+            'copy exposed the Draft or changed host permissions')
     lab.bay('checkpoint', '--id', ident, '--label', 'before migration')
     history = json.loads(lab.bay('checkpoint', 'list', '--id', ident).stdout)
     for barrier in ['microvm', 'process']:
@@ -125,6 +130,7 @@ def migration(lab, key, image):
             current = json.loads(lab.bay('checkpoint', 'list', '--id', ident).stdout)
             require(current[1:] == history, 'history changed or duplicate stop receipt')
     require((ws / 'project/hello').read_text() == 'guest\n'
+            and stat.S_IMODE((ws / 'project').stat().st_mode) == 0o755
             and (ws / 'home/note').read_text() == 'private\n'
             and (ws / 'project/from-terminal').read_text() == 'checked\n'
             and (src / 'hello').read_text() == 'local\n', 'cold VM round trip changed data')

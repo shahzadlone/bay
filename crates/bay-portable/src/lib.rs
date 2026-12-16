@@ -34,7 +34,7 @@ pub enum Error {
     Io(#[from] io::Error),
     #[error("portable filesystem operation: {0}")]
     Filesystem(#[from] rustix::io::Errno),
-    #[error("expected disjoint operator-owned 0700 roots, empty for receive")]
+    #[error("expected private disjoint roots, empty and mode 0700 for receive")]
     Root,
     #[error("unsafe portable tree entry or unsupported metadata")]
     Entry,
@@ -123,7 +123,9 @@ struct Inventory {
 
 impl Inventory {
     fn add(&mut self, path: &Path, depth: usize, node: Node) -> Result<()> {
-        if !node.valid() || depth == 0 && (node.kind != b'D' || node.attributes.mode != 0o700) {
+        if !node.valid()
+            || depth == 0 && (node.kind != b'D' || node.attributes.mode & 0o700 != 0o700)
+        {
             return Err(Error::Entry);
         }
         // Keep a checkout self-contained. Git can interpret a regular file as

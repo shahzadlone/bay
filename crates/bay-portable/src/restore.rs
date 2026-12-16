@@ -29,6 +29,9 @@ pub fn receive(project: &Path, home: &Path, input: impl Read) -> Result<String> 
         if !name.is_empty() {
             return Err(Error::Invalid);
         }
+        if !root.private_parent && node.attributes.mode != 0o700 {
+            return Err(Error::Root);
+        }
         stream.entry(root, &mut groups, Path::new(""), node, 0)?;
         if !groups.is_empty() {
             return Err(Error::Invalid);

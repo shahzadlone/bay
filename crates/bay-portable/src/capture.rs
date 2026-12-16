@@ -14,8 +14,8 @@ use crate::{
 };
 
 /// Write a canonical stream and return the lowercase SHA-256 of all its bytes.
-/// Keep the two disjoint operator-owned 0700 directories exclusively inactive
-/// throughout capture. Discard partial output on error.
+/// Keep both roots exclusively inactive. The home requires 0700; a project
+/// with broader permissions needs a private 0700 parent. Discard partial output on error.
 pub fn send(project: &Path, home: &Path, output: impl Write) -> Result<String> {
     let roots = Root::pair(project, home, false)?;
     let mut stream = Stream::new(BufWriter::with_capacity(BUFFER, output));

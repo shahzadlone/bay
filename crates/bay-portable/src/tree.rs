@@ -10,13 +10,17 @@ use crate::{Attributes, Error, Result};
 pub(super) struct Root<'tree> {
     pub base: &'tree Path,
     pub dir: File,
+    pub private_parent: bool,
     uid: u32,
     gid: u32,
 }
 
 impl<'tree> Root<'tree> {
     pub fn pair(project: &'tree Path, home: &'tree Path, empty: bool) -> Result<[Self; 2]> {
-        let roots = [Self::new(project)?, Self::new(home)?];
+        let roots = [
+            Self::new(project, true, empty)?,
+            Self::new(home, false, empty)?,
+        ];
         let project = project.canonicalize()?;
         let home = home.canonicalize()?;
         if project.starts_with(&home) || home.starts_with(&project) {
@@ -32,7 +36,7 @@ impl<'tree> Root<'tree> {
         Ok(roots)
     }
 
-    fn new(base: &'tree Path) -> Result<Self> {
+    fn new(base: &'tree Path, project: bool, empty: bool) -> Result<Self> {
         let dir = File::from(openat2(
             CWD,
             base,
@@ -49,14 +53,21 @@ impl<'tree> Root<'tree> {
             ResolveFlags::NO_XDEV,
         )?);
         let meta = dir.metadata()?;
+        let parent = parent.metadata()?;
+        // A copied checkout retains its original mode for history and Apply.
+        // It may do so only behind a separate private directory boundary.
+        let private_parent =
+            project && parent.uid() == getuid().as_raw() && parent.mode() & 0o7777 == 0o700;
         let root = Self {
+            private_parent,
             base,
             dir,
             uid: getuid().as_raw(),
             gid: getgid().as_raw(),
         };
-        let parent = parent.metadata()?;
-        if meta.mode() & 0o7777 != 0o700 || parent.dev() == meta.dev() && parent.ino() == meta.ino()
+        if meta.mode() & 0o700 != 0o700
+            || (empty || !private_parent) && meta.mode() & 0o077 != 0
+            || parent.dev() == meta.dev() && parent.ino() == meta.ino()
         {
             return Err(Error::Root);
         }
