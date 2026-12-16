@@ -30,6 +30,10 @@ struct Enroll {
     #[arg(long)]
     bind: Option<PathBuf>,
     #[arg(long)]
+    profile: Option<String>,
+    #[arg(long, default_value = "/work/repo")]
+    cwd: String,
+    #[arg(long)]
     repo: Option<PathBuf>,
     #[arg(long, requires = "repo")]
     commit: Option<String>,
@@ -61,7 +65,7 @@ pub fn create(root: &Path, args: &[String]) -> Result<()> {
         }
         [cmd, ..] if cmd == "enroll" => {
             let opt = Enroll::try_parse_from(args).map_err(|_| Error::Refused(
-                "usage: bay enroll --image HEX [--repo ABSOLUTE_BUNDLE [--commit OID]] [--bind DIR] [--entry shell|none|exec|omp|pi] [--network off] [--memory MiB] [--cpus N] [--disk-gib 2|4|8] ID [-- COMMAND ...]",
+                "usage: bay enroll --image HEX [--repo ABSOLUTE_BUNDLE [--commit OID]] [--bind DIR] [--profile PIN|@CHANNEL] [--cwd DIR] [--entry shell|none|exec|omp|pi] [--network off] [--memory MiB] [--cpus N] [--disk-gib 2|4|8] ID [-- COMMAND ...]",
             ))?;
             enroll(root, owner, opt)?
         }
@@ -92,14 +96,17 @@ fn enroll(root: &Path, owner: String, opt: Enroll) -> Result<String> {
         Uuid::parse_str(&opt.id).is_err(),
         "VM ID must not be a workspace UUID",
     )?;
-    let entry = match opt.entry.as_str() {
-        "shell" if opt.argv.is_empty() => Some(vec!["/bin/sh".into()]),
-        "none" if opt.argv.is_empty() => None,
-        "exec" if opt.argv.first().is_some_and(|s| !s.is_empty()) => Some(opt.argv),
-        "omp" | "pi" if opt.argv.is_empty() => Some(vec![opt.entry.clone()]),
-        "omp" | "pi" if bay_entry::guest_options(&opt.entry, &opt.argv).is_ok() => Some(opt.argv),
-        _ => return Err(Error::Refused("entry and command do not match")),
-    };
+    let entry = crate::entry::command(&opt.entry, opt.argv)?;
+    require(
+        !opt.cwd.is_empty(),
+        "expected a guest directory under /work/repo",
+    )?;
+    let profile = opt
+        .profile
+        .as_deref()
+        .map(|reference| bay_profiles::pin_vm(root, reference))
+        .transpose()?
+        .unwrap_or_default();
     let mut project = Project {
         version: 1,
         id: opt.id,
@@ -115,7 +122,8 @@ fn enroll(root: &Path, owner: String, opt: Enroll) -> Result<String> {
         disk_gib: opt.disk_gib,
         entry_kind: opt.entry,
         entry,
-        cwd: "/work/repo".into(),
+        cwd: opt.cwd,
+        profile,
         ..Project::default()
     };
     project.validate()?;

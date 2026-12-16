@@ -380,9 +380,18 @@ def native_entry(lab, project, image, agent):
                  ['--entry', 'exec', project]]:
         result = lab.bay('enroll', '--image', image, *args, expect=False)
         require(result.returncode and not lab.projects(), 'invalid native enrollment published')
+    vimrc = lab.root / 'vimrc'
+    vimrc.write_text('set number\n')
+    profile = lab.bay('profile', 'diff-file', '--channel', 'native', '--mode', 'managed',
+                      '--to', '.vimrc', vimrc).stdout.split('digest ')[-1].strip()
+    lab.bay('profile', 'publish', '--channel', 'native', '--approve-scope', profile)
     lab.admit()
-    lab.bay('enroll', '--image', image, '--entry', agent, project, '--', agent,
-            '--model', 'bench/qwen')
+    lab.bay('enroll', '--image', image, '--profile', '@native', '--entry', agent, project,
+            '--', '--model', 'bench/qwen')
+    require(lab.projects()[project]['profile'] == profile, 'unreviewed channel retained')
+    require(lab.guest(project, 'cat', '/home/dev/.vimrc') == 'set number\n', 'missing profile')
+    require(lab.bay('entry', '--preset', 'shell', project, expect=False).returncode,
+            'changed entry on an active VM')
     lab.admit()
     version = lab.guest(project, agent, '--version')
     require(('19.4.11' if agent == 'omp' else '1.9.1') in version, 'wrong harness release')
@@ -402,6 +411,33 @@ def native_entry(lab, project, image, agent):
         require(session in argv and '--session-id' in argv, 'wrong native process selection')
         lab.stop(project)
         stopped(lab, 's', project)
+    import uuid
+    chosen = str(uuid.uuid4())
+    root = f'/home/dev/.{agent}/agent/sessions'
+    lab.guest(project, 'mkdir', '-p', root)
+    for n, ident in enumerate([chosen, str(uuid.uuid4())]):
+        filename = f'{root}/2026-01-0{n+1}T00-00-00-000Z_{ident}.jsonl'
+        header = dict(type='session', version=3, id=ident, timestamp='2026-01-01T00:00:00Z',
+                      cwd='/work/repo')
+        lab.guest(project, 'sh', '-ec', 'cat > "$1"', 'sh', filename,
+                  data=json.dumps(header) + '\n')
+    lab.stop(project)
+    change = ['entry', '--preset', agent]
+    require(lab.bay(*change, '--resume-id', 'latest', project, expect=False).returncode,
+            'ambiguous resume selected')
+    lab.bay(*change, '--resume-id', chosen, project, '--', '--model', 'bench/qwen')
+    lab.bay('entry', '--preset', 'shell', project)
+    lab.bay(*change, project, '--', '--model', 'bench/qwen')
+    lab.admit()
+    terminal(lab, project, agent=agent)
+    pid = lab.guest(project, 'tmux', '-S', '/home/dev/.bay/tmux.sock',
+                    'display-message', '-p', '-t', '=bay:', '#{pane_pid}').strip()
+    argv = lab.guest(project, 'cat', f'/proc/{int(pid)}/cmdline').split('\0')
+    flag = '--resume' if agent == 'omp' else '--session'
+    require(flag in argv and argv[argv.index(flag)+1].endswith(chosen + '.jsonl'),
+            'selected transcript replaced by a competing history')
+    lab.stop(project)
+    require(stopped(lab, 's', project)['conversation'] == chosen, 'wrong selection persisted')
     lab.note('native-cold-open', agent=agent, project=project)
 
 

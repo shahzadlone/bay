@@ -41,6 +41,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint list|receipts|usage|budget BYTES|diff ID|verify ID|pin ID|unpin ID|reset
   bay restore POINT | restore --undo RECEIPT [-n | --confirm PLAN]
   bay entry status|reset|select UUID      manage native conversation or exec receipt
+  bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
   bay policy list|grant-model|grant-git|revoke
   bay peer note|release|receive|list|cancel
   bay image add --oci LAYOUT --digest sha256:HEX
@@ -144,6 +145,14 @@ fn run(mut args: Vec<String>) -> Result<()> {
         }
         "fork" => fork::run(&root, &args),
         "upgrade" => upgrade::run(&root, &args),
+        "entry"
+            if args
+                .iter()
+                .take_while(|s| s.as_str() != "--")
+                .any(|s| s == "--preset" || s.starts_with("--preset=")) =>
+        {
+            Ok(bay_msb::run(&root, &args)?)
+        }
         "catalog" => Ok(bay_catalog::run(&root, &args)?),
         "profile" if !matches!(args.get(1).map(String::as_str), Some("status" | "refresh")) => {
             Ok(bay_profiles::run(&root, &args)?)

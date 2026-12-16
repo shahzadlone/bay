@@ -224,6 +224,10 @@ bay enroll --image "$image" --entry exec greeting -- echo 'hello world'
 
 The optional builds verify [pinned downloads](../../images/rust-harness.sha256) separately from the default shell. Pi also requires `ar` at build time for its GNU runtime libraries. These guests are offline. They do not inherit host logins or authorize inference. For unrestricted manual arguments, open the shell instead.
 
+For a stopped independent VM, `bay entry --preset shell assistant` changes the next open without booting it. Switch back with `bay entry --preset omp assistant -- --auto-approve` or `bay entry --preset pi assistant` on the matching image. The two harnesses remember their own selected UUID and last directory. Add `--resume-id UUID` before the VM name to select a particular transcript already inside the guest. An absent or ambiguous transcript blocks launch. `--cwd /work/repo/subdir` selects an existing checkout directory; the guest verifies it on open.
+
+Pass `--profile @daily` or `--profile SHA256` at enrollment to copy a [reviewed file-only profile](profiles.md) into the guest home. This resolves a channel once and records its digest. Publishing later changes does not grant them to a newly pinned VM.
+
 For a **stopped offline VM**, export an encrypted backup, then restore as a **different** VM on a prepared host. Unlike `--out` extraction, `--as` provisions a private disk, boots to verify the paired guest, then leaves it stopped. Allow enough space for staged objects and an expanded disk. This is a fork, not a transfer of ownership.
 
 ```sh

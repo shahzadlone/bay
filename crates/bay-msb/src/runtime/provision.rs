@@ -138,6 +138,10 @@ impl Native<'_> {
             self.launch(p, None)?;
             drop(guard);
             lifecycle::initialize(self, p, seed)?;
+            if !p.profile.is_empty() {
+                let (pin, bytes) = bay_profiles::bundle(db.root, &p.profile)?;
+                self.guest(p, &["profile-apply", &pin], &bytes)?;
+            }
             self.stop(p)
         })();
         if let Err(cause) = result {
@@ -149,6 +153,7 @@ impl Native<'_> {
                 }),
             };
         }
+        db.project.applied.clone_from(&db.project.profile);
         db.phase("stopped")
     }
 

@@ -16,7 +16,7 @@ struct Status {
     conversation: String,
 }
 
-fn native(id: &str) -> bool {
+pub(super) fn native(id: &str) -> bool {
     Uuid::try_parse(id).is_ok_and(|uuid| uuid.hyphenated().encode_lower(&mut [0; 36]) == id)
 }
 

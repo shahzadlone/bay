@@ -4,6 +4,7 @@ mod admission;
 mod backup;
 mod disk;
 mod enroll;
+mod entry;
 mod image;
 mod inspect;
 mod lifecycle;
@@ -168,6 +169,9 @@ fn parse(args: &[String]) -> Result<(Option<&str>, Action<'_>)> {
 
 /// `args` includes the subcommand. Does not initialize registries or create VMs.
 pub fn run(root: &Path, args: &[String]) -> Result<()> {
+    if args.first().is_some_and(|arg| arg == "entry") {
+        return entry::change(root, args);
+    }
     let (id, action) = parse(args)?;
     if matches!(action, Action::Capacity) {
         let p = bay_core::resolve(root, id)?;
