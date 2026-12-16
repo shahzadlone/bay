@@ -311,6 +311,21 @@ fn verifies_go_move_but_cannot_restore_it_as_a_draft() -> Result<()> {
         import(temp.path(), &key, &archive, &dest),
         Err(Error::LegacyImport)
     ));
+    assert!(matches!(
+        run(
+            &temp.path().join("registry"),
+            &[
+                "import".into(),
+                "--vm".into(),
+                "--key".into(),
+                key.display().to_string(),
+                "--out".into(),
+                dest.display().to_string(),
+                archive.display().to_string()
+            ]
+        ),
+        Err(Error::MoveImport)
+    ));
     assert!(!dest.exists());
     Ok(())
 }

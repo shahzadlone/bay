@@ -19,7 +19,7 @@ fn manifest() -> String {
     )
 }
 
-fn check(metadata: &str, trailing: &[u8]) -> Result<Inventory> {
+fn sealed(metadata: &str, trailing: &[u8]) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let key = [17; 32];
     let mut stream = Sealer::new(&mut bytes, &key, Version::Legacy)?;
@@ -34,7 +34,59 @@ fn check(metadata: &str, trailing: &[u8]) -> Result<Inventory> {
     }
     stream.write(trailing)?;
     stream.finish()?;
-    verify(Reader::new(&mut Cursor::new(bytes), &key)?)
+    Ok(bytes)
+}
+
+fn check(metadata: &str, trailing: &[u8]) -> Result<Inventory> {
+    verify(Reader::new(
+        &mut Cursor::new(sealed(metadata, trailing)?),
+        &[17; 32],
+    )?)
+}
+
+#[test]
+fn vm_recovery_publishes_only_complete_backups() -> Result<()> {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let temp = tempfile::tempdir()?;
+    let base = temp.path();
+    let key = base.join("key");
+    fs::write(&key, [17; 32])?;
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o600))?;
+    let archive = base.join("backup");
+    let target = base.join("recovered");
+    let recover = || {
+        crate::run(
+            &base.join("registry"),
+            &[
+                "import".into(),
+                "--vm".into(),
+                "--key".into(),
+                key.display().to_string(),
+                "--out".into(),
+                target.display().to_string(),
+                archive.display().to_string(),
+            ],
+        )
+    };
+    let meta = manifest();
+    let mut broken = sealed(&meta, b"")?;
+    broken.pop();
+    for bytes in [
+        broken,
+        sealed(&meta.replace("\"bytes\":4", "\"bytes\":3"), b"")?,
+        sealed(&meta, b"extra")?,
+    ] {
+        fs::write(&archive, bytes)?;
+        assert!(recover().is_err());
+        assert!(!target.exists());
+    }
+    fs::write(&archive, sealed(&meta, b"")?)?;
+    recover()?;
+    assert_eq!(fs::read_to_string(target.join("manifest.json"))?, meta);
+    assert_eq!(fs::read(target.join("object-000"))?, b"base");
+    assert_eq!(fs::read(target.join("object-001"))?, b"disk");
+    assert!(recover().is_err());
+    Ok(())
 }
 
 #[test]

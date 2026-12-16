@@ -49,7 +49,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay rename NEW_NAME                    keep workspace UUID and history
   bay observe | catalog query            record or display private observations
   bay keygen FILE | verify --key KEY ARCHIVE
-  bay export --key KEY --out ARCHIVE | import --key KEY --out NEW_DIR ARCHIVE
+  bay export --key KEY --out ARCHIVE | import [--vm] --key KEY --out NEW_DIR ARCHIVE
 
 Use --id NAME_OR_UUID outside a bound folder. An enrollment copies ignored files
 and Git metadata too. Do not use this preview on a live personal registry.";

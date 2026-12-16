@@ -57,6 +57,8 @@ pub enum Error {
     Inventory,
     #[error("VM archives require VM recovery, not a process workspace import")]
     LegacyImport,
+    #[error("owner-bound moves require ownership transfer, not cold VM extraction")]
+    MoveImport,
     #[error("expected a complete UUID Draft workspace with matching configuration")]
     Workspace,
     #[error("unsupported workspace entry, metadata, mount, or escaping link")]
@@ -145,6 +147,8 @@ enum Command {
     },
     Import {
         #[arg(long)]
+        vm: bool,
+        #[arg(long)]
         key: PathBuf,
         #[arg(long, value_name = "NEW_DIRECTORY")]
         out: PathBuf,
@@ -162,6 +166,27 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             writeln!(out)?;
             Ok(())
         }
-        Command::Import { key, out, archive } => import(root, &key, &archive, &out),
+        Command::Import {
+            vm: false,
+            key,
+            out,
+            archive,
+        } => import(root, &key, &archive, &out),
+        Command::Import {
+            vm: true,
+            key,
+            out,
+            archive,
+        } => {
+            let mut file = storage::archive(&archive)?;
+            let reader = Reader::new(&mut file, &*storage::key(&key)?)?;
+            if reader.version != Version::Legacy {
+                return Err(Error::Unsupported);
+            }
+            let output = storage::Output::new(root, &out, false)?;
+            let stage = output.stage()?;
+            legacy::receive(reader, Some(stage.dir.path()))?;
+            output.install(stage)
+        }
     }
 }

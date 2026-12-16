@@ -1,4 +1,4 @@
-//! Read-only compatibility with internal/transfer's v1 object stream.
+//! Authenticate v1 VM streams; only cold backups can become inert files.
 #[cfg(test)]
 mod tests;
 
@@ -11,7 +11,8 @@ use serde::de::{SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::ser::{Formatter, Serializer};
 
-use crate::{Error, Inventory, Result, stream::Reader};
+use crate::{Error, Inventory, Result, storage, stream::Reader};
+use std::{fs::File, os::unix::fs::OpenOptionsExt, path::Path};
 
 const PROJECTS: usize = 256;
 const OBJECTS: usize = PROJECTS * 3;
@@ -316,7 +317,19 @@ impl Manifest {
     }
 }
 
-pub(crate) fn verify(mut reader: Reader<'_>) -> Result<Inventory> {
+pub(crate) fn verify(reader: Reader<'_>) -> Result<Inventory> {
+    receive(reader, None)
+}
+
+fn create(path: &Path) -> Result<File> {
+    Ok(File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?)
+}
+
+pub(crate) fn receive(mut reader: Reader<'_>, stage: Option<&Path>) -> Result<Inventory> {
     let mut actual = Vec::new();
     loop {
         let [tag] = reader.array()?;
@@ -341,12 +354,29 @@ pub(crate) fn verify(mut reader: Reader<'_>) -> Result<Inventory> {
             if json != canonical {
                 return Err(Error::Manifest);
             }
-            return manifest.validate(&actual);
+            let inventory = manifest.validate(&actual)?;
+            if let Some(dir) = stage {
+                if inventory.destination_owner.is_some() {
+                    return Err(Error::MoveImport);
+                }
+                let mut metadata = create(&dir.join("manifest.json"))?;
+                metadata.write_all(&json)?;
+                metadata.sync_all()?;
+            }
+            return Ok(inventory);
         }
         if actual.len() == OBJECTS {
             return Err(Error::StreamLimit);
         }
-        let digest = reader.file(size, &mut io::sink())?;
+        let digest = if let Some(dir) = stage {
+            storage::check_space(dir, size)?;
+            let mut file = create(&dir.join(format!("object-{:03}", actual.len())))?;
+            let digest = reader.file(size, &mut file)?;
+            file.sync_all()?;
+            digest
+        } else {
+            reader.file(size, &mut io::sink())?
+        };
         actual.push(Object {
             kind: tag as char,
             bytes: size,
