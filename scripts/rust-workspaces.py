@@ -211,7 +211,9 @@ def exercise(base, runsc):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--runsc', type=Path, help='include the pinned gVisor runtime')
+    parser.add_argument('--bay', type=Path, default=BAY, help='test this built host executable')
     options = parser.parse_args()
+    BAY = options.bay.resolve(strict=True)
     if not __debug__ or os.getuid() == 0:
         raise SystemExit('use unprivileged Python without -O')
     os.umask(0o077)

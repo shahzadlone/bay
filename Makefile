@@ -3,8 +3,12 @@ export GOCACHE ?= $(CURDIR)/.build/gocache
 export GOTOOLCHAIN = local
 
 BINDIR ?= bin
+.DEFAULT_GOAL := build
 
-.PHONY: build test check release-check
+.PHONY: build test check release-check rust-package
+rust-package:
+	sh scripts/rust-package.sh
+
 build:
 	mkdir -p "$(BINDIR)"
 	CGO_ENABLED=0 "$(GO)" build -trimpath -o "$(BINDIR)/" ./cmd/...
