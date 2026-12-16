@@ -1,0 +1,209 @@
+use crate::{Error, Result, digest, store};
+use serde::{Deserialize, Serialize};
+use std::{collections::HashSet, path::Path};
+use uuid::Uuid;
+
+pub(crate) const MAX_BYTES: usize = 64 << 10;
+pub(crate) const MAX_TTL: u64 = 3600;
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Direction {
+    #[default]
+    None,
+    In,
+    Out,
+    Both,
+}
+
+impl Direction {
+    fn allows(self, outbound: bool) -> bool {
+        matches!(
+            (self, outbound),
+            (Self::Both, _) | (Self::In, false) | (Self::Out, true)
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub(crate) enum Kind {
+    #[serde(rename = "note.v1")]
+    Note,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+enum Review {
+    #[serde(rename = "each")]
+    Each,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Channel {
+    #[serde(deserialize_with = "canonical_id")]
+    peer: Uuid,
+    channel: String,
+    direction: Direction,
+    #[serde(rename = "type")]
+    kind: Kind,
+    max_bytes: usize,
+    ttl_seconds: u64,
+    review: Review,
+}
+
+/// A ceiling and explicit per-peer grants. Neither implies the other.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Peers {
+    direction: Direction,
+    channels: Vec<Channel>,
+}
+
+fn canonical_id<'de, D>(deserializer: D) -> Result<Uuid, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    crate::uuid(&value).map_err(serde::de::Error::custom)
+}
+pub(crate) fn valid_uuid(id: Uuid) -> bool {
+    id.get_version_num() == 4 && id.get_variant() == uuid::Variant::RFC4122
+}
+
+impl Peers {
+    pub fn validate(&self, id: Uuid) -> Result<()> {
+        if !valid_uuid(id) || self.channels.len() > 256 {
+            return Err(Error::Policy);
+        }
+        let mut seen = HashSet::new();
+        for row in &self.channels {
+            let name = row.channel.as_bytes();
+            if !valid_uuid(row.peer)
+                || row.peer == id
+                || !seen.insert((row.peer, &row.channel))
+                || name.len() > 64
+                || !name.first().is_some_and(u8::is_ascii_alphanumeric)
+                || !name
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(b))
+                || !(1..=MAX_BYTES).contains(&row.max_bytes)
+                || !(1..=MAX_TTL).contains(&row.ttl_seconds)
+            {
+                return Err(Error::Policy);
+            }
+        }
+        Ok(())
+    }
+
+    fn grant(&self, peer: Uuid, channel: &str, outbound: bool) -> Result<&Channel> {
+        self.channels
+            .iter()
+            .find(|row| {
+                self.direction.allows(outbound)
+                    && row.direction.allows(outbound)
+                    && row.peer == peer
+                    && row.channel == channel
+                    && row.kind == Kind::Note
+            })
+            .ok_or(Error::Denied)
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Revision {
+    pub id: Uuid,
+    pub generation: u64,
+    lock_sha256: String,
+}
+
+pub(crate) struct Endpoint {
+    pub revision: Revision,
+    peers: Peers,
+}
+
+// Only workspace settings relevant to this host-only adapter. The entire lock,
+// including settings not projected here, is pinned by the exchange revision.
+#[derive(Deserialize)]
+struct Lock {
+    schema: u32,
+    #[serde(deserialize_with = "canonical_id")]
+    id: Uuid,
+    owner: String,
+    generation: u64,
+    digest: String,
+    workspace: Workspace,
+    barrier: Barrier,
+    #[serde(default)]
+    peers: Peers,
+}
+#[derive(Deserialize)]
+struct Workspace {
+    mode: String,
+}
+#[derive(Deserialize)]
+struct Barrier {
+    kind: String,
+}
+#[derive(Deserialize)]
+struct Candidate {
+    #[serde(deserialize_with = "canonical_id")]
+    id: Uuid,
+    schema: Option<u32>,
+    #[serde(default)]
+    peers: Peers,
+}
+
+fn parse<T>(bytes: &[u8]) -> Result<T>
+where
+    T: serde::de::DeserializeOwned,
+{
+    let text = std::str::from_utf8(bytes).map_err(|_| Error::Policy)?;
+    toml::from_str(text).map_err(|_| Error::Policy)
+}
+
+impl Endpoint {
+    pub fn load(dir: &Path, id: Uuid, owner: &str) -> Result<Self> {
+        if store::exists(&dir.join("updating"))?
+            || store::exists(&dir.join("scope"))?
+            || store::exists(&dir.join("migrating"))?
+        {
+            return Err(Error::Busy);
+        }
+        let bytes = store::read(&dir.join("bay.lock"), 1 << 20)?;
+        let lock: Lock = parse(&bytes)?;
+        let candidate = store::read(&dir.join("bay.toml"), 1 << 20)?;
+        let local: Candidate = parse(&candidate)?;
+        if lock.id != id
+            || local.id != id
+            || lock.schema != 1
+            || local.schema.is_some_and(|v| v != 1)
+            || lock.owner != owner
+            || lock.generation == 0
+            || lock.workspace.mode != "copy"
+            || !matches!(lock.barrier.kind.as_str(), "process" | "container")
+            || lock.digest != digest(&candidate)
+            || lock.peers != local.peers
+        {
+            return Err(Error::Approval);
+        }
+        lock.peers.validate(id)?;
+        Ok(Self {
+            revision: Revision {
+                id,
+                generation: lock.generation,
+                lock_sha256: digest(&bytes),
+            },
+            peers: lock.peers,
+        })
+    }
+
+    pub fn authorize(&self, target: &Self, channel: &str, length: usize) -> Result<u64> {
+        let send = self.peers.grant(target.revision.id, channel, true)?;
+        let receive = target.peers.grant(self.revision.id, channel, false)?;
+        if length > send.max_bytes.min(receive.max_bytes) {
+            return Err(Error::Quota);
+        }
+        Ok(send.ttl_seconds.min(receive.ttl_seconds))
+    }
+}

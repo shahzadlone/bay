@@ -1,0 +1,417 @@
+use super::*;
+use std::{
+    fs,
+    os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
+};
+use tempfile::TempDir;
+
+const OWNER: &str = "0123456789abcdef0123456789abcdef";
+const NOTE: &str = "synthetic-private-note\n\u{1b}[2J\u{202e}\"\\";
+
+fn put(path: &Path, data: &[u8]) {
+    fs::write(path, data).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+struct Pair {
+    root: TempDir,
+    a: Uuid,
+    b: Uuid,
+}
+
+fn policy(peer: Uuid, ceiling: &str, row: &str, bytes: usize, ttl: u64) -> String {
+    format!(
+        r#"
+[peers]
+direction = "{ceiling}"
+[[peers.channels]]
+peer = "{peer}"
+channel = "review"
+direction = "{row}"
+type = "note.v1"
+max_bytes = {bytes}
+ttl_seconds = {ttl}
+review = "each"
+"#
+    )
+}
+
+impl Pair {
+    fn new() -> Self {
+        let pair = Self {
+            root: tempfile::Builder::new()
+                .permissions(fs::Permissions::from_mode(0o700))
+                .tempdir()
+                .unwrap(),
+            a: Uuid::new_v4(),
+            b: Uuid::new_v4(),
+        };
+        put(&pair.root.path().join("owner"), OWNER.as_bytes());
+        for id in [pair.a, pair.b] {
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .recursive(true)
+                .create(pair.ws(id).join("project"))
+                .unwrap();
+        }
+        pair.configure(pair.a, 1, &policy(pair.b, "out", "out", 2048, 120));
+        pair.configure(pair.b, 1, &policy(pair.a, "in", "in", 1024, 60));
+        pair
+    }
+
+    fn ws(&self, id: Uuid) -> PathBuf {
+        self.root.path().join("workspaces").join(id.to_string())
+    }
+
+    fn configure(&self, id: Uuid, generation: u64, channels: &str) {
+        let source = format!(
+            "schema = 1\nid = \"{id}\"\n[workspace]\nmode = \"copy\"\n[barrier]\nkind = \"process\"\n{channels}"
+        );
+        let hash = digest(source.as_bytes());
+        let lock = format!(
+            "owner = \"{OWNER}\"\ngeneration = {generation}\ndigest = \"{hash}\"\n{source}"
+        );
+        put(&self.ws(id).join("bay.toml"), source.as_bytes());
+        put(&self.ws(id).join("bay.lock"), lock.as_bytes());
+    }
+
+    fn act(&self, actor: Uuid, action: Action<'_>, now: u64) -> Result<Value> {
+        let peer = if actor == self.a { self.b } else { self.a };
+        Host::lock(self.root.path(), &self.ws(actor), peer)?.execute(action, now)
+    }
+
+    fn note(&self, text: &str) -> Result<Value> {
+        self.act(
+            self.a,
+            Action::Note {
+                channel: "review",
+                text: Zeroizing::new(text.into()),
+            },
+            100,
+        )
+    }
+
+    fn prepare(&self) -> (Uuid, String) {
+        let result = self.note(NOTE).unwrap();
+        (
+            uuid(result["exchange_id"].as_str().unwrap()).unwrap(),
+            result["plan_id"].as_str().unwrap().to_owned(),
+        )
+    }
+}
+
+#[test]
+fn every_ceiling_pair_in_both_directions_and_per_channel() {
+    let p = Pair::new();
+    let directions = ["none", "in", "out", "both"];
+    for (i, left) in directions.iter().enumerate() {
+        for (j, right) in directions.iter().enumerate() {
+            for row_limit in [false, true] {
+                let limits = |peer, d| {
+                    if row_limit {
+                        policy(peer, "both", d, 64, 60)
+                    } else {
+                        policy(peer, d, "both", 64, 60)
+                    }
+                };
+                p.configure(p.a, 1, &limits(p.b, left));
+                p.configure(p.b, 1, &limits(p.a, right));
+                let a = Endpoint::load(&p.ws(p.a), p.a, OWNER).unwrap();
+                let b = Endpoint::load(&p.ws(p.b), p.b, OWNER).unwrap();
+                assert_eq!(
+                    a.authorize(&b, "review", 64).is_ok(),
+                    i & 2 != 0 && j & 1 != 0
+                );
+                assert_eq!(
+                    b.authorize(&a, "review", 64).is_ok(),
+                    j & 2 != 0 && i & 1 != 0
+                );
+            }
+        }
+    }
+    p.configure(p.a, 2, &policy(p.b, "out", "in", 64, 60));
+    assert!(matches!(p.note("no"), Err(Error::Denied)));
+}
+
+#[test]
+fn refuses_untyped_or_ambiguous_channel_permissions() {
+    let p = Pair::new();
+    let valid = policy(p.b, "out", "out", 128, 60);
+    let (_, row) = valid.split_once("[[peers.channels]]").unwrap();
+    for bad in [
+        format!("{valid}[[peers.channels]]{row}"),
+        valid.replace("each", "automatic"),
+        valid.replace("note.v1", "note.v2"),
+        valid.replace("note.v1", "files.v1"),
+        valid.replace("max_bytes = 128", "max_bytes = 0"),
+        valid.replace(&p.b.to_string(), &p.b.simple().to_string()),
+        valid.replace("ttl_seconds = 60", "ttl_seconds = -1"),
+        valid.replace("\"review\"", "\"*\""),
+        format!("{valid}paths = [\"foo\"]"),
+        format!("{valid}transform = \"custom\""),
+        policy(p.a, "out", "out", 128, 10),
+        policy(Uuid::nil(), "out", "out", 128, 10),
+    ] {
+        p.configure(p.a, 1, &bad);
+        assert!(matches!(
+            Endpoint::load(&p.ws(p.a), p.a, OWNER),
+            Err(Error::Policy)
+        ));
+    }
+    p.configure(p.a, 1, "");
+    assert!(matches!(p.note("no"), Err(Error::Denied)));
+    p.configure(p.a, 2, &valid.replace("\"review\"", "\"different\""));
+    assert!(matches!(p.note("no"), Err(Error::Denied)));
+    assert!(!p.root.path().join("peers").exists());
+}
+
+#[test]
+fn previews_are_inert_and_only_approvals_advance_the_correct_side() {
+    let p = Pair::new();
+    let (id, release) = p.prepare();
+    assert_eq!(
+        p.act(p.b, Action::List, 100).unwrap(),
+        serde_json::json!([])
+    );
+    assert!(p.act(p.b, Action::Receive(id, None), 100).is_err());
+    assert!(
+        p.act(p.b, Action::Release(id, Some(&release)), 100)
+            .is_err()
+    );
+    let out = p.act(p.a, Action::Release(id, None), 101).unwrap();
+    assert_eq!(out["plan_id"], release);
+    assert_eq!(out["escaped_text"], NOTE.escape_default().to_string());
+    assert_eq!(out["expires_at"], 160);
+    let staged = p
+        .act(p.a, Action::Release(id, Some(&release)), 101)
+        .unwrap();
+    assert_eq!(staged["state"], "staged");
+    assert!(staged.get("escaped_text").is_none());
+    let incoming = p.act(p.b, Action::Receive(id, None), 102).unwrap();
+    assert_eq!(incoming["escaped_text"], out["escaped_text"]);
+    assert_ne!(incoming["plan_id"], release);
+    assert!(matches!(
+        p.act(p.b, Action::Receive(id, Some(&release)), 102),
+        Err(Error::Review)
+    ));
+    let plan = incoming["plan_id"].as_str().unwrap();
+    let received = p.act(p.b, Action::Receive(id, Some(plan)), 103).unwrap();
+    assert_eq!(received["state"], "received");
+    assert!(received.get("escaped_text").is_none());
+    assert_eq!(received["staged_receipt"], staged["staged_receipt"]);
+    assert_eq!(p.act(p.a, Action::List, 104).unwrap()[0]["state"], "staged");
+    assert!(matches!(
+        p.act(p.b, Action::Receive(id, Some(plan)), 104),
+        Err(Error::Replay)
+    ));
+    assert!(!p.root.path().join(format!("peers/note-{id}")).exists());
+    for id in [p.a, p.b] {
+        assert!(
+            fs::read_dir(p.ws(id).join("project"))
+                .unwrap()
+                .next()
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn crash_before_commit_and_lost_ack_do_not_stage_twice() {
+    let p = Pair::new();
+    let (id, token) = p.prepare();
+    let root = p.root.path();
+    let dir = root.join("peers");
+    let contents = || {
+        fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect::<Vec<_>>()
+    };
+    let snapshot = contents()
+        .into_iter()
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("journal-")
+        })
+        .unwrap();
+    let old_bytes = fs::read(snapshot).unwrap();
+    for file in contents() {
+        assert!(
+            !fs::read(file)
+                .unwrap()
+                .windows(22)
+                .any(|w| w == b"synthetic-private-note")
+        );
+    }
+    {
+        let mut store = store::Store::open(root, OWNER).unwrap();
+        let a = Endpoint::load(&p.ws(p.a), p.a, OWNER).unwrap();
+        let b = Endpoint::load(&p.ws(p.b), p.b, OWNER).unwrap();
+        store
+            .apply(&a, &b, Action::Release(id, Some(&token)))
+            .unwrap();
+        // Simulate death with an uncommitted note object and journal snapshot.
+        store
+            .apply(
+                &a,
+                &b,
+                Action::Note {
+                    channel: "review",
+                    text: Zeroizing::new("orphan".into()),
+                },
+            )
+            .unwrap();
+        put(&dir.join("journal-interrupted"), &old_bytes);
+    }
+    assert_eq!(
+        p.act(p.b, Action::List, 101).unwrap(),
+        serde_json::json!([])
+    );
+    assert_eq!(contents().len(), 3);
+    let first = p.act(p.a, Action::Release(id, Some(&token)), 102).unwrap();
+    assert!(matches!(
+        p.act(p.a, Action::Release(id, Some(&token)), 103),
+        Err(Error::Replay)
+    ));
+    let inbox = p.act(p.b, Action::List, 103).unwrap();
+    assert_eq!(inbox, serde_json::json!([first]));
+    // An old ciphertext cannot stand in for the now-committed journal.
+    let current = contents()
+        .into_iter()
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("journal-")
+        })
+        .unwrap();
+    put(&current, &old_bytes);
+    assert!(matches!(
+        p.act(p.a, Action::Release(id, Some(&token)), 104),
+        Err(Error::Custody)
+    ));
+}
+
+#[test]
+fn expired_cancelled_or_tampered_notes_never_release() {
+    let p = Pair::new();
+    let (id, token) = p.prepare();
+    let (expired, old) = p.prepare();
+    let (cancel, plan) = p.prepare();
+    let blob = p.root.path().join(format!("peers/note-{id}"));
+    let mut bytes = fs::read(&blob).unwrap();
+    bytes[0] ^= 1;
+    put(&blob, &bytes);
+    assert!(matches!(
+        p.act(p.a, Action::Release(id, Some(&token)), 101),
+        Err(Error::Custody)
+    ));
+    p.act(p.a, Action::Release(cancel, Some(&plan)), 101)
+        .unwrap();
+    let incoming = p.act(p.b, Action::Receive(cancel, None), 101).unwrap();
+    p.act(p.a, Action::Cancel(cancel), 102).unwrap();
+    assert!(matches!(
+        p.act(
+            p.b,
+            Action::Receive(cancel, incoming["plan_id"].as_str()),
+            102
+        ),
+        Err(Error::Replay)
+    ));
+    assert!(matches!(
+        p.act(p.a, Action::Release(expired, Some(&old)), 160),
+        Err(Error::Replay)
+    ));
+    assert!(matches!(
+        p.act(p.a, Action::Release(expired, Some(&old)), 159),
+        Err(Error::Rollback)
+    ));
+    assert!(!blob.exists());
+}
+
+#[test]
+fn rechecks_both_candidates_owners_and_exact_revisions() {
+    for at_source in [true, false] {
+        let p = Pair::new();
+        let id = if at_source { p.a } else { p.b };
+        let (exchange, token) = p.prepare();
+        let path = p.ws(id).join("bay.toml");
+        let old = fs::read_to_string(&path).unwrap();
+        put(&path, format!("{old}\n").as_bytes());
+        assert!(matches!(
+            p.act(p.a, Action::Release(exchange, Some(&token)), 100),
+            Err(Error::Approval)
+        ));
+        put(&path, old.as_bytes());
+        assert!(matches!(
+            p.act(p.a, Action::Release(exchange, Some(&token)), 100),
+            Err(Error::Replay)
+        ));
+        let (exchange, token) = p.prepare();
+        let path = p.ws(id).join("bay.lock");
+        let old = fs::read_to_string(&path).unwrap();
+        put(&path, old.replace(OWNER, "different").as_bytes());
+        assert!(matches!(
+            p.act(p.a, Action::Release(exchange, Some(&token)), 100),
+            Err(Error::Approval)
+        ));
+        put(&path, old.as_bytes());
+        let (exchange, token) = p.prepare();
+        p.act(p.a, Action::Release(exchange, Some(&token)), 100)
+            .unwrap();
+        let received = p.act(p.b, Action::Receive(exchange, None), 100).unwrap();
+        put(
+            &path,
+            old.replace("generation = 1", "generation = 2").as_bytes(),
+        );
+        assert!(matches!(
+            p.act(
+                p.b,
+                Action::Receive(exchange, received["plan_id"].as_str()),
+                101
+            ),
+            Err(Error::Replay)
+        ));
+        put(&path, old.as_bytes());
+        assert!(matches!(
+            p.act(p.b, Action::List, 102),
+            Err(Error::Rollback)
+        ));
+    }
+}
+
+#[test]
+fn canonical_size_and_rate_are_bounded_even_after_cancellation() {
+    let p = Pair::new();
+    assert!(matches!(p.note(&"x".repeat(1024)), Err(Error::Quota)));
+    assert!(matches!(p.note(&"\n".repeat(512)), Err(Error::Quota)));
+    for _ in 0..8 {
+        let (id, _) = p.prepare();
+        p.act(p.a, Action::Cancel(id), 100).unwrap();
+    }
+    assert!(matches!(p.note("x"), Err(Error::Quota)));
+}
+
+#[test]
+fn aliases_busy_workspaces_and_remote_destinations_are_not_accepted() {
+    let p = Pair::new();
+    for id in [p.a, p.b] {
+        let _guard = store::lock(&p.ws(id)).unwrap();
+        assert!(matches!(p.note("x"), Err(Error::Busy)));
+    }
+    let lock = p.ws(p.b).join("bay.lock");
+    fs::rename(&lock, lock.with_extension("backup")).unwrap();
+    symlink(lock.with_extension("backup"), lock).unwrap();
+    assert!(p.note("x").is_err());
+    let args = ["peer", "note", "https://example.invalid", "review"].map(String::from);
+    assert!(matches!(
+        parse(&args, NOTE.as_bytes()),
+        Err(Error::Identity)
+    ));
+    let args = ["peer", "note", &p.b.to_string(), "review"].map(String::from);
+    assert!(matches!(parse(&args, &[0xff][..]), Err(Error::Text)));
+}
