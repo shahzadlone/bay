@@ -1,0 +1,167 @@
+//! Standalone verification of legacy VM backups and cold Draft recovery.
+//! A recovered tree is data, not an enrollment, a grant, or a new writer.
+#![forbid(unsafe_code)]
+
+mod legacy;
+mod storage;
+mod stream;
+mod workspace;
+
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use clap::{Parser, Subcommand};
+use serde::Serialize;
+use stream::{Reader, Sealer, Version};
+use thiserror::Error;
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[derive(Debug, Error)]
+pub enum Error {
+    #[error(transparent)]
+    Usage(#[from] clap::Error),
+    #[error("transfer I/O: {0}")]
+    Io(#[from] io::Error),
+    #[error("transfer filesystem operation: {0}")]
+    Filesystem(#[from] rustix::io::Errno),
+    #[error("secure random generation failed: {0}")]
+    Random(#[from] getrandom::Error),
+    #[error("invalid archive JSON")]
+    Json(#[from] serde_json::Error),
+    #[error("invalid workspace TOML")]
+    Config(#[from] toml::de::Error),
+    #[error("cannot serialize workspace TOML")]
+    Encode(#[from] toml::ser::Error),
+    #[error("key must be an operator-owned 32-byte regular file with no group/other access")]
+    Key,
+    #[error("expected a regular archive file")]
+    Archive,
+    #[error("choose a new output name outside BAY_HOME in a trusted directory")]
+    Output,
+    #[error("recovery key directory must be private (0700) and outside BAY_HOME")]
+    KeyDirectory,
+    #[error("not a supported encrypted Bay archive")]
+    Unsupported,
+    #[error("archive authentication failed")]
+    Authentication,
+    #[error("archive exceeds stream or object limit")]
+    StreamLimit,
+    #[error("archive ended before its inventory was complete")]
+    EarlyEnd,
+    #[error("trailing data after archive manifest or authenticated end")]
+    Trailing,
+    #[error("invalid or noncanonical archive manifest")]
+    Manifest,
+    #[error("missing, undeclared or mismatched archive contents")]
+    Inventory,
+    #[error("VM archives require VM recovery, not a process workspace import")]
+    LegacyImport,
+    #[error("expected a complete UUID Draft workspace with matching configuration")]
+    Workspace,
+    #[error("unsupported workspace entry, metadata, mount, or escaping link")]
+    UnsafeEntry,
+    #[error("workspace changed during cold capture")]
+    Changed,
+    #[error("insufficient recovery space including a 256 MiB reserve")]
+    Space,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Inventory {
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destination_owner: Option<String>,
+    pub projects: Vec<String>,
+}
+
+/// Authenticate the entire stream without touching a registry or staging plaintext.
+pub fn verify(key: &Path, archive: &Path) -> Result<Inventory> {
+    let mut file = storage::archive(archive)?;
+    let reader = Reader::new(&mut file, &*storage::key(key)?)?;
+    match reader.version {
+        Version::Legacy => legacy::verify(reader),
+        Version::Workspace => workspace::receive(reader, None),
+    }
+}
+
+/// The caller must hold the exclusive workspace lifecycle lock, verify the
+/// approved record and exclude writers (including active recovery operations).
+pub fn export(ws: &Path, key: &Path, dest: &Path) -> Result<()> {
+    let root = ws.parent().and_then(Path::parent).ok_or(Error::Workspace)?;
+    if ws.canonicalize()? != ws || !ws.starts_with(root.join("workspaces")) {
+        return Err(Error::Workspace);
+    }
+    if key.canonicalize()?.starts_with(root) {
+        return Err(Error::KeyDirectory);
+    }
+    let key = storage::key(key)?;
+    let output = storage::Output::new(root, dest, false)?;
+    let mut file = output.temporary()?;
+    let mut writer = Sealer::new(&mut file, &key, Version::Workspace)?;
+    workspace::send(ws, &mut writer)?;
+    writer.finish()?;
+    output.publish(file)
+}
+
+/// Recover only to a fresh private directory. Never install a registry entry.
+pub fn import(root: &Path, key: &Path, archive: &Path, dest: &Path) -> Result<()> {
+    let mut file = storage::archive(archive)?;
+    let reader = Reader::new(&mut file, &*storage::key(key)?)?;
+    if reader.version != Version::Workspace {
+        return Err(Error::LegacyImport);
+    }
+    let output = storage::Output::new(root, dest, false)?;
+    let mut stage = output.stage()?;
+    workspace::receive(reader, Some(&mut stage))?;
+    output.install(stage)
+}
+
+pub fn keygen(root: &Path, dest: &Path) -> Result<()> {
+    let output = storage::Output::new(root, dest, true)?;
+    let mut bytes = zeroize::Zeroizing::new([0; 32]);
+    getrandom::fill(bytes.as_mut())?;
+    let mut file = output.temporary()?;
+    file.write_all(bytes.as_ref())?;
+    output.publish(file)
+}
+
+#[derive(Parser)]
+#[command(name = "bay", no_binary_name = true)]
+struct Args {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    Keygen {
+        new_private_file: PathBuf,
+    },
+    Verify {
+        #[arg(long)]
+        key: PathBuf,
+        archive: PathBuf,
+    },
+    Import {
+        #[arg(long)]
+        key: PathBuf,
+        #[arg(long, value_name = "NEW_DIRECTORY")]
+        out: PathBuf,
+        archive: PathBuf,
+    },
+}
+
+pub fn run(root: &Path, args: &[String]) -> Result<()> {
+    match Args::try_parse_from(args)?.command {
+        Command::Keygen { new_private_file } => keygen(root, &new_private_file),
+        Command::Verify { key, archive } => {
+            let inventory = verify(&key, &archive)?;
+            let mut out = io::stdout().lock();
+            serde_json::to_writer(&mut out, &inventory)?;
+            writeln!(out)?;
+            Ok(())
+        }
+        Command::Import { key, out, archive } => import(root, &key, &archive, &out),
+    }
+}

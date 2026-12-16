@@ -1,0 +1,316 @@
+use std::ffi::OsStr;
+use std::fs::{self, File, Permissions};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
+
+use bay_transfer::{Error, Result, export, import, keygen, run, verify};
+use tempfile::TempDir;
+
+const ID: &str = "7fe52cde-0919-45e6-9220-3c1c38a7d122";
+
+fn private() -> Result<TempDir> {
+    Ok(tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir()?)
+}
+
+fn put(path: &Path, bytes: &[u8]) -> Result<()> {
+    fs::write(path, bytes)?;
+    fs::set_permissions(path, Permissions::from_mode(0o600))?;
+    Ok(())
+}
+
+struct Fixture {
+    _temp: TempDir,
+    root: PathBuf,
+    ws: PathBuf,
+    key: PathBuf,
+    archive: PathBuf,
+    dest: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Result<Self> {
+        let temp = private()?;
+        let root = temp.path().join("registry");
+        let ws = root.join("workspaces").join(ID);
+        for dir in ["project", "home", "history"] {
+            fs::create_dir_all(ws.join(dir))?;
+        }
+        let conf = format!(
+            "schema = 1\nid = '{ID}'\nname = 'alpha'\n[workspace]\nmode = 'copy'\nseed = 'copy'\nsource = '/source'\nbinding = '/host'\nexchange = true\n[network]\nmode = 'balanced'\n"
+        );
+        put(&ws.join("bay.toml"), conf.as_bytes())?;
+        put(
+            &ws.join("bay.lock"),
+            format!("owner = 'old-owner'\ngeneration = 1\ndigest = 'approval'\n{conf}").as_bytes(),
+        )?;
+        let key = temp.path().join("transfer.key");
+        let archive = temp.path().join("backup.bay");
+        let dest = temp.path().join("recovered");
+        run(
+            &root,
+            &["keygen".into(), key.to_string_lossy().into_owned()],
+        )?;
+        Ok(Self {
+            _temp: temp,
+            root,
+            ws,
+            key,
+            archive,
+            dest,
+        })
+    }
+
+    fn backup(&self) -> Result<()> {
+        export(&self.ws, &self.key, &self.archive)
+    }
+
+    fn recover(&self) -> Result<()> {
+        import(&self.root, &self.key, &self.archive, &self.dest)
+    }
+}
+
+#[test]
+fn recovers_without_source_registry_and_never_enrolls() -> Result<()> {
+    let f = Fixture::new()?;
+    let work = f.ws.join("project");
+    let content = b"work in progress and ignored data\0\xff";
+    let file = work.join("dirty");
+    put(&file, content)?;
+    fs::set_permissions(&file, Permissions::from_mode(0o751))?;
+    File::open(&file)?.set_modified(UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789))?;
+    fs::create_dir(work.join("sub"))?;
+    fs::create_dir(work.join("sub/empty"))?;
+    fs::hard_link(&file, work.join("sub/alias"))?;
+    symlink("../dirty", work.join("sub/ref"))?;
+    let raw = OsStr::from_bytes(b"nonutf8-\xff");
+    put(&work.join(raw), b"filename bytes")?;
+    put(&f.ws.join("history/object"), b"checkpoint and receipts")?;
+    put(&f.ws.join("profiles.lock"), b"{\"pins\":[]}")?;
+    fs::create_dir_all(f.ws.join("home/.omp/agent/sessions"))?;
+    put(
+        &f.ws.join("home/.omp/agent/sessions/chosen.jsonl"),
+        b"native transcript",
+    )?;
+    for path in [
+        "broker.json",
+        "authority",
+        "run.lock",
+        "home/.omp/agent/agent.db",
+        "home/.omp/agent/agent.db-wal",
+        "home/.netrc",
+    ] {
+        put(&f.ws.join(path), b"private capability")?;
+    }
+    f.backup()?;
+    assert_eq!(f.archive.metadata()?.mode() & 0o777, 0o600);
+    assert!(
+        !fs::read(&f.archive)?
+            .windows(content.len())
+            .any(|w| w == content)
+    );
+    fs::remove_dir_all(&f.root)?;
+    assert_eq!(verify(&f.key, &f.archive)?.projects, [ID]);
+    run(
+        &f.root,
+        &[
+            "verify".into(),
+            "--key".into(),
+            f.key.display().to_string(),
+            f.archive.display().to_string(),
+        ],
+    )?;
+    assert!(!f.root.exists());
+    run(
+        &f.root,
+        &[
+            "import".into(),
+            "--key".into(),
+            f.key.display().to_string(),
+            "--out".into(),
+            f.dest.display().to_string(),
+            f.archive.display().to_string(),
+        ],
+    )?;
+    assert!(!f.root.exists());
+    assert_eq!(f.dest.metadata()?.mode() & 0o777, 0o700);
+    let draft = f.dest.join("project");
+    let dirty = draft.join("dirty");
+    assert_eq!(fs::read(&dirty)?, content);
+    assert_eq!(dirty.metadata()?.mode() & 0o777, 0o751);
+    assert_eq!(dirty.metadata()?.mtime_nsec(), 123_456_789);
+    assert_eq!(
+        dirty.metadata()?.ino(),
+        draft.join("sub/alias").metadata()?.ino()
+    );
+    assert_eq!(fs::read_link(draft.join("sub/ref"))?, Path::new("../dirty"));
+    assert!(draft.join("sub/empty").is_dir());
+    assert_eq!(fs::read(draft.join(raw))?, b"filename bytes");
+    assert_eq!(
+        fs::read(f.dest.join("home/.omp/agent/sessions/chosen.jsonl"))?,
+        b"native transcript"
+    );
+    assert_eq!(fs::read(f.dest.join("profiles.lock"))?, b"{\"pins\":[]}");
+    assert_eq!(
+        fs::read(f.dest.join("history/object"))?,
+        b"checkpoint and receipts"
+    );
+    for path in [
+        "broker.json",
+        "authority",
+        "run.lock",
+        "home/.omp/agent/agent.db",
+        "home/.omp/agent/agent.db-wal",
+        "home/.netrc",
+    ] {
+        assert!(!f.dest.join(path).exists());
+    }
+    for path in ["bay.toml", "bay.lock"] {
+        let conf: toml::Table = toml::from_str(&fs::read_to_string(f.dest.join(path))?)?;
+        assert_eq!(conf["id"].as_str(), Some(ID));
+        assert_eq!(conf["network"]["mode"].as_str(), Some("off"));
+        assert!(!conf.contains_key("owner") && !conf.contains_key("digest"));
+        for host in ["binding", "source", "exchange"] {
+            assert!(conf["workspace"].get(host).is_none());
+        }
+    }
+    assert!(f.recover().is_err());
+    assert_eq!(fs::read(dirty)?, content);
+    Ok(())
+}
+
+#[test]
+fn authenticates_order_and_end_before_publication() -> Result<()> {
+    let f = Fixture::new()?;
+    let data = vec![42; 600_000];
+    fs::create_dir(f.ws.join("project/readonly"))?;
+    put(&f.ws.join("project/readonly/content"), &data)?;
+    fs::set_permissions(f.ws.join("project/readonly"), Permissions::from_mode(0o555))?;
+    f.backup()?;
+    fs::set_permissions(f.ws.join("project/readonly"), Permissions::from_mode(0o700))?;
+    let wire = fs::read(&f.archive)?;
+    let wrong = f._temp.path().join("wrong");
+    keygen(&f.root, &wrong)?;
+    assert!(matches!(
+        verify(&wrong, &f.archive),
+        Err(Error::Authentication)
+    ));
+    assert!(import(&f.root, &wrong, &f.archive, &f.dest).is_err());
+    let mut reordered = wire.clone();
+    const FRAME: usize = 4 + (256 << 10) + 16;
+    reordered[41..41 + FRAME * 2].rotate_left(FRAME);
+    let mut flipped = wire.clone();
+    flipped[59] ^= 1;
+    let mut extra = wire.clone();
+    extra.push(0);
+    for bytes in [
+        &wire[..wire.len() - 20],
+        &wire[..wire.len() - 1],
+        &wire[..111],
+        &extra,
+        &flipped,
+        &reordered,
+    ] {
+        fs::write(&f.archive, bytes)?;
+        assert!(verify(&f.key, &f.archive).is_err());
+        assert!(f.recover().is_err());
+        assert!(!f.dest.exists());
+        assert!(fs::read_dir(f._temp.path())?.all(|item| {
+            !item
+                .unwrap()
+                .file_name()
+                .as_bytes()
+                .starts_with(b".bay-recover-")
+        }));
+    }
+    fs::write(&f.archive, wire)?;
+    f.recover()?;
+    assert_eq!(fs::read(f.dest.join("project/readonly/content"))?, data);
+    fs::set_permissions(
+        f.dest.join("project/readonly"),
+        Permissions::from_mode(0o700),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn blocks_ambient_authority_and_external_links() -> Result<()> {
+    let f = Fixture::new()?;
+    let indirect = f.ws.join("project/indirect");
+    for target in ["/etc", "../home", "sub/../../host"] {
+        symlink(target, &indirect)?;
+        assert!(f.backup().is_err());
+        assert!(!f.archive.exists());
+        fs::remove_file(&indirect)?;
+    }
+    fs::hard_link(&f.key, &indirect)?;
+    assert!(f.backup().is_err());
+    assert!(!f.archive.exists());
+    fs::remove_file(indirect)?;
+    let socket = std::os::unix::net::UnixListener::bind(f.ws.join("home/socket"))?;
+    assert!(f.backup().is_err());
+    assert!(!f.archive.exists());
+    drop(socket);
+    fs::remove_file(f.ws.join("home/socket"))?;
+    f.backup()?;
+    let before = fs::read(&f.archive)?;
+    assert!(f.backup().is_err());
+    assert_eq!(fs::read(&f.archive)?, before);
+    let alias = f._temp.path().join("registry-alias");
+    symlink(&f.root, &alias)?;
+    assert!(import(&f.root, &f.key, &f.archive, &alias.join("register")).is_err());
+    assert!(!f.root.join("register").exists());
+    symlink(&f.key, &f.dest)?;
+    assert!(f.recover().is_err());
+    assert_eq!(fs::read_link(&f.dest)?, f.key);
+    Ok(())
+}
+
+#[test]
+fn keys_are_private_independent_and_never_replaced() -> Result<()> {
+    let f = Fixture::new()?;
+    let bytes = fs::read(&f.key)?;
+    assert_eq!(bytes.len(), 32);
+    assert_eq!(f.key.metadata()?.mode() & 0o777, 0o600);
+    assert!(keygen(&f.root, &f.key).is_err());
+    assert_eq!(fs::read(&f.key)?, bytes);
+    assert!(keygen(&f.root, &f.root.join("secret")).is_err());
+    let shared = f._temp.path().join("public");
+    fs::create_dir(&shared)?;
+    fs::set_permissions(&shared, Permissions::from_mode(0o755))?;
+    assert!(keygen(&f.root, &shared.join("key")).is_err());
+    f.backup()?;
+    symlink(&f.key, &f.dest)?;
+    assert!(verify(&f.dest, &f.archive).is_err());
+    fs::set_permissions(&f.key, Permissions::from_mode(0o640))?;
+    assert!(matches!(verify(&f.key, &f.archive), Err(Error::Key)));
+    put(&f.key, &[11; 31])?;
+    assert!(matches!(verify(&f.key, &f.archive), Err(Error::Key)));
+    Ok(())
+}
+
+// Captured from internal/transfer.testWire on amd64. The synthetic move
+// includes two native adapters and characters escaped by Go's JSON encoder.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn verifies_go_move_but_cannot_restore_it_as_a_draft() -> Result<()> {
+    let temp = private()?;
+    let key = temp.path().join("key");
+    let archive = temp.path().join("move");
+    put(&key, &[11; 32])?;
+    put(&archive, include_bytes!("../fixtures/move-v1.bay"))?;
+    assert_eq!(
+        serde_json::to_string(&verify(&key, &archive)?)?,
+        r#"{"kind":"move","destination_owner":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","projects":["alpha"]}"#
+    );
+    let dest = temp.path().join("dest");
+    assert!(matches!(
+        import(temp.path(), &key, &archive, &dest),
+        Err(Error::LegacyImport)
+    ));
+    assert!(!dest.exists());
+    Ok(())
+}
