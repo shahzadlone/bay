@@ -15,6 +15,7 @@ Start with the [approved delivery order](../../PLAN.md#delivery-order-for-the-pr
 The interactive previews show the intended experience. See the [implementation plan](../../PLAN.md) for approved priorities.
 
 - [Workspace contract](workspace-contract.md) — identity, configuration, first open and changing barriers.
+- [Programmable workspaces](programmable-workspaces.md) — BWF, Gents, Afterburner, delegated APIs and document-backed Drafts. [Ten integration experiments](programmable-workspace-lab.md) cover source, deployment, Trials, transfer, search and cost.
 - [Console](console.md) — find a Bay, resume work and share a terminal.
 - [Checkpoints](checkpoints.md) — Live and Draft modes, recovery and reviewed transfers.
 - [Protected inputs](protected-inputs.md) and [peer channels](peer-channels.md) — control what agents can read, use and share.

@@ -28,6 +28,15 @@ The first release test is a developer opening a bound project, working normally,
 
 **Local storage decision:** keep the file journal authoritative and build a generation-checked in-memory view for `bay -i`. No mandatory Regolith dependency, toolchain increase or database service. Revisit a single-owner transactional adapter only for measured sustained Trial/evaluation traffic or a demonstrated atomicity requirement. The [Regolith experiments and adoption gates](docs/design/regolith.md) distinguish fast resident writes from independent CLI access and process recovery from power-loss safety.
 
+### Programmable workspaces alongside native Bay
+
+[Approved integration plan](docs/design/programmable-workspaces.md) · [Ten experiments and measurements](docs/design/programmable-workspace-lab.md). Keep everyday `bay` independent. Support both Gents running its embedded Afterburner inside a Bay and an optional delegated Bay package inside managed code. Reuse Gents source, verification, installation and wiring. Bay owns portable state, snapshots, reconciliation and reviewed dispatch, not a second language or installer.
+
+- **P0:** specify declarative BWF and reusable Rust operations. Separate source revision, built bytes, issuer receipts, deployment, data and session scope. Map Gents kinds without forcing a native repository into documents.
+- **P1:** prototype the scoped JS/TS binding, supervised document-to-Draft exchange and independent rollback. Test a bounded resident binding before shipping: cold per-operation Burn launches dominated the lab. Require conditional publication and independent verification of candidate bytes.
+- **P2:** qualify authorized DefraDB search, `.afb` references and capability-aware dispatch. Protected queries scanned in the pilot. Preserve access checks even when an index cannot serve them.
+- **P3:** extend to authorized peers only after separate-device transfer and recovery tests. A successful same-host fork is not a custody move.
+
 ## Portable workspace and task execution decisions
 
 The [portable workspace contract](docs/design/portable-workspaces.md) is the approved design for the practical implementation. It supersedes proposals to treat an image, a guest disk, a replicated record or a plugin as the workspace authority. [Illustrated guides and evidence](docs/artifacts/) separate intended UX from measured support.

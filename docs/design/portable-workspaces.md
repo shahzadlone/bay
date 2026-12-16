@@ -20,7 +20,9 @@ Each provider supplies capabilities, controlled startup, observation, writer qui
 
 ## Portable inventory
 
-**Bay Workspace Format (BWF)** is a working name for a logical, versioned inventory. It does not mandate a new archive codec or require another permanent copy. Reuse authenticated transfer and history primitives with explicit compatibility tests. A source's executable image is not the inventory.
+**Bay Workspace Format (BWF)** is the proposed public, declarative specification for a logical, versioned workspace inventory. It does not mandate a new archive codec, scripting language or permanent copy. Reuse authenticated transfer and history primitives with explicit compatibility tests. A source's executable image is not the inventory.
+
+The [programmable workspace contract](programmable-workspaces.md) extends this inventory to document-backed applications and independently scoped source, build, deployment, data and session snapshots. A representation change is not a barrier or mode change. Preserve distinct source, artifact, archive and receipt identities: [rebuilding the same source produced different bytes](programmable-workspace-lab.md#3-round-trip-a-bwf-inventory). The lab envelope is not a supported v1 format.
 
 | Domain | Preserve or reconstruct | Exclude or reapprove |
 | --- | --- | --- |

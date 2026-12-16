@@ -68,6 +68,14 @@ These are required tests for the [execution contract](design/execution-and-trial
 
 Report model and suite revisions, workload digest, runtime and tool versions, effective policy, cold/warm status, planned and graded counts, pass rate with uncertainty, tokens and calls per success, latency, resource peaks, disk charge and cleanup status. Keep infrastructure failures and incomplete grades separate from model failures. Do not compare native vs contained quality when tools, grading or permissions differ without labeling the adaptation.
 
+## Programmable workspace qualification
+
+[Ten experiments: protocol, results and limitations](design/programmable-workspace-lab.md) · [Approved scope and release gates](design/programmable-workspaces.md#implementation-order-and-release-gates)
+
+The Linux pilot exercised Gents rc8 source builds, a managed Burn broker, a fixture-specific BWF inventory, private Draft reconciliation, independent source and install state, protected DefraDB retrieval, Trial selection, native and managed JS, two local node identities and comparative timings. These separate experiments do **not** ship a package or qualify automatic cross-node moves.
+
+For release, repeat with a real embedded binding, conflicting writers, a lost result and revoked access. Require byte-specific receipts, explicit scope before restore, no implicit install, no host control transport in a workload, no search results after revocation and no silent policy relaxation for index speed. Include distinguishing test cases from outside the Trial. Compare matched end-to-end workloads, not engine startup against resident calls. Keep physical handoff and ownership recovery separately gated.
+
 ## Local metadata and recovery comparison
 
 The [Regolith v0.2.6 experiment record](design/regolith.md) includes the fixture, timings, resource use, two-terminal locking, compaction, interrupted batches, disk exhaustion, conflicting transactions, stale cache reconstruction and upstream fault-test filters. The file journal remains authoritative. The experiment did not qualify a database backend, physical power-loss durability or automatic dashboard invalidation.
