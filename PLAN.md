@@ -26,6 +26,8 @@ Bay manages durable project workspaces. The current Linux implementation uses pr
 
 The first release test is a developer opening a bound project, working normally, saving, reviewing Apply, undoing a mistake, switching via `bay -i`, restarting the machine and continuing. Compare against the same workload in an ordinary folder. Admission follows host headroom, not a fixed session count. No paid service or framework integration is required.
 
+**Local storage decision:** keep the file journal authoritative and build a generation-checked in-memory view for `bay -i`. No mandatory Regolith dependency, toolchain increase or database service. Revisit a single-owner transactional adapter only for measured sustained Trial/evaluation traffic or a demonstrated atomicity requirement. The [Regolith experiments and adoption gates](docs/design/regolith.md) distinguish fast resident writes from independent CLI access and process recovery from power-loss safety.
+
 ## Portable workspace and task execution decisions
 
 The [portable workspace contract](docs/design/portable-workspaces.md) is the approved design for the practical implementation. It supersedes proposals to treat an image, a guest disk, a replicated record or a plugin as the workspace authority. [Illustrated guides and evidence](docs/artifacts/) separate intended UX from measured support.

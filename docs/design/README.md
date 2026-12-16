@@ -18,6 +18,7 @@ The interactive previews show the intended experience. See the [implementation p
 - [Console](console.md) — find a Bay, resume work and share a terminal.
 - [Checkpoints](checkpoints.md) — Live and Draft modes, recovery and reviewed transfers.
 - [Protected inputs](protected-inputs.md) and [peer channels](peer-channels.md) — control what agents can read, use and share.
+- [Local metadata and Regolith](regolith.md) — dashboard and concurrent writer comparisons, recovery tests and conditions for reconsidering storage.
 - [Linux process pilot](process-pilot.md) — experimental results, not a supported alternative to microVMs.
 
 ## Historical decisions and proposals

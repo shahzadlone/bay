@@ -68,6 +68,12 @@ These are required tests for the [execution contract](design/execution-and-trial
 
 Report model and suite revisions, workload digest, runtime and tool versions, effective policy, cold/warm status, planned and graded counts, pass rate with uncertainty, tokens and calls per success, latency, resource peaks, disk charge and cleanup status. Keep infrastructure failures and incomplete grades separate from model failures. Do not compare native vs contained quality when tools, grading or permissions differ without labeling the adaptation.
 
+## Local metadata and recovery comparison
+
+The [Regolith v0.2.6 experiment record](design/regolith.md) includes the fixture, timings, resource use, two-terminal locking, compaction, interrupted batches, disk exhaustion, conflicting transactions, stale cache reconstruction and upstream fault-test filters. The file journal remains authoritative. The experiment did not qualify a database backend, physical power-loss durability or automatic dashboard invalidation.
+
+For the console, hold `bay -i` open while a second terminal saves, renames and advances a workspace. Exercise missed notifications, deletion and recreation under the same name, stale approvals and restart. Require reconciliation by UUID and generation without blocking the writer or authorizing from stale data. Any transactional storage proposal must also satisfy the [follow-up gates](design/regolith.md#follow-up-gates).
+
 ## Afterburner and Process comparison
 
 Historical Linux x86-64 pilot (kernel 7.3.8, Git 2.56.1). The [Burn 0.3.4 release](https://github.com/afterburner-sh/afterburner/releases/tag/v0.3.4) GNU/Linux x86-64 archive matched published SHA-256 `9b126fdb985fc0dcbde203878fde19174d11e28bd5bec6e5c4840e8ed7992b1b`. Local optimized Rust Bay binary SHA-256 `39078e6477ed325185d8e95004d378eafca9002524d1222317dd0670402d63d3`. No release guarantee. The temporary lab was removed. No personal registry, host account or paid service was used.
