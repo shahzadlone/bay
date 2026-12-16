@@ -5,7 +5,9 @@ use vera_identity::Did;
 use vera_modules::acp::{
     AcpModule,
     relationship_values::actor_relationship,
-    types::{AccessRequest, Actor, Object, Operation, PolicyCmd, PolicyMarshalingType, PolicyRecord},
+    types::{
+        AccessRequest, Actor, Object, Operation, PolicyCmd, PolicyMarshalingType, PolicyRecord,
+    },
 };
 
 use crate::{Check, Note, Result};
@@ -14,6 +16,13 @@ const POLICY: &str = "
 name: bay
 resources:
   - name: note
+    relations:
+      - name: recipient
+        types: [actor]
+    permissions:
+      - name: read
+        expr: recipient
+  - name: status
     relations:
       - name: recipient
         types: [actor]
@@ -40,7 +49,7 @@ fn workspace(text: &str) -> bool {
 }
 
 impl Note<'_> {
-    fn object(&self) -> Option<Object> {
+    fn object(&self, resource: &str) -> Option<Object> {
         if !workspace(self.audience)
             || self.digest.len() != 64
             || !self
@@ -51,7 +60,7 @@ impl Note<'_> {
             return None;
         }
         Some(Object {
-            resource: "note".into(),
+            resource: resource.into(),
             id: format!("{}-{}", self.audience, self.digest),
         })
     }
@@ -80,14 +89,19 @@ fn projection(owner: &Did, grant: Option<(Object, &Did)>) -> Result<(AcpModule, 
 }
 
 pub(super) fn evaluate(check: Check<'_>) -> Result<bool> {
-    if check.kind != "note.v1" || check.permission != "read" || !workspace(check.actor) {
+    let resource = match check.kind {
+        "note.v1" => "note",
+        "status.v1" => "status",
+        _ => return Ok(false),
+    };
+    if check.permission != "read" || !workspace(check.actor) {
         return Ok(false);
     }
     let requested = Note {
         audience: check.audience,
         digest: check.digest,
     };
-    let Some(object) = requested.object() else {
+    let Some(object) = requested.object(resource) else {
         return Ok(false);
     };
 
@@ -97,7 +111,7 @@ pub(super) fn evaluate(check: Check<'_>) -> Result<bool> {
     let actor = principal()?;
     let other;
     let grant = if let Some(grant) = check.grant {
-        let Some(approved) = grant.object() else {
+        let Some(approved) = grant.object(resource) else {
             return Ok(false);
         };
         // Name each distinct workspace exactly once in this evaluation.

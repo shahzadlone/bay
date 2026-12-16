@@ -3,6 +3,7 @@
 //! `audience` and `digest` identify the reviewed note. `grant` must come from
 //! the current, reciprocal operator approvals, never a peer or replica. Pass
 //! null on revocation. Send one JSON object (≤1024 bytes) then close stdin:
+//! `status.v1` uses the same schema in a distinct resource namespace.
 //! `{"type":"note.v1","permission":"read","actor":UUID,"audience":UUID,
 //! "digest":SHA256,"grant":{"audience":UUID,"digest":SHA256}}`.
 //! UUIDs are canonical v4 strings; digests are lowercase hex strings. Only a

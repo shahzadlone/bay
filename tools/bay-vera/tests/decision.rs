@@ -59,6 +59,24 @@ fn vera_checks_both_principal_and_audience_scoped_object() {
 }
 
 #[test]
+fn status_requires_the_current_recipient_and_exact_signed_body() {
+    let mut request = approved();
+    request["type"] = "status.v1".into();
+    decide(&request, b"allow\n");
+    for field in ["actor", "audience", "digest", "permission"] {
+        let mut changed = request.clone();
+        changed[field] = match field {
+            "permission" => "apply".into(),
+            "digest" => "f".repeat(64).into(),
+            _ => OTHER.into(),
+        };
+        decide(&changed, b"deny\n");
+    }
+    request["grant"] = Value::Null;
+    decide(&request, b"deny\n");
+}
+
+#[test]
 fn no_admin_or_other_operation_even_for_the_recipient() {
     for permission in ["owner", "admin", "recipient", "update", "delete", "apply"] {
         let mut request = approved();
@@ -95,7 +113,15 @@ fn reject_unbounded_ambiguous_or_extensible_requests_without_output() {
         valid.replacen('{', "{\"actor\":\"*\",", 1),
         valid.replacen('{', "{\"policy\":\"custom\",", 1),
         valid.replace("\"grant\":{", "\"grant\":{\"admin\":true,"),
-        json!(["note.v1", "read", REVIEW, REVIEW, DIGEST, approved()["grant"]]).to_string(),
+        json!([
+            "note.v1",
+            "read",
+            REVIEW,
+            REVIEW,
+            DIGEST,
+            approved()["grant"]
+        ])
+        .to_string(),
         {
             let mut request = approved();
             request["grant"] = json!([REVIEW, DIGEST]);
