@@ -65,6 +65,8 @@ Same-class changes of image, platform or authority can still require migration. 
 
 ## Bounded tasks
 
+Keep barrier, harness and task runtime independent. A task can run in an existing workspace or inside a [disposable Trial](execution-and-trials.md#trials-disposable-work-from-a-known-point). Prefer the harness's own managed execution where available. A runtime package is a [pinned dependency](execution-and-trials.md#immutable-tools-and-mutable-work), not the project, and transferring it never transfers authority. See the [integration decisions](execution-and-trials.md#integration-order-and-stop-conditions) before adding an engine or evaluator.
+
 **Implementation boundary:** the [data-only Rust preview](../reference/rust.md#run-a-data-only-task) uses a pinned helper with explicit input for stopped workspaces. The wider task and extension model below is a target, not permission to mount a workspace or launch arbitrary plugins.
 
 A [Wasmtime](https://docs.wasmtime.dev/security) worker is a separate optional task boundary, not a sixth general workstation. Keep OMP, Pi, Gents, shells and arbitrary native builds on a compatible provider. Allow native tasks to request disposable process, container or VM workers through a typed broker without exposing a management socket. Deny arbitrary provider management, including nested delegation that widens the parent grant.

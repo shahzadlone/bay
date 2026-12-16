@@ -10,7 +10,7 @@ The [Go release](../getting-started.md) runs projects in private microVMs. The [
 
 ## Planned workflows
 
-Start with [Practical Bay: migration to Rust](practical-architecture.md) for the port sequence, component choices and release gates.
+Start with the [approved delivery order](../../PLAN.md#delivery-order-for-the-practical-track) and [workspace execution and Trials](execution-and-trials.md) for the everyday workflow, independent runtime choices, immutable tools, client API and integration gates. [Practical Bay: migration to Rust](practical-architecture.md) describes the port and component choices.
 
 The interactive previews show the intended experience. See the [implementation plan](../../PLAN.md) for approved priorities.
 

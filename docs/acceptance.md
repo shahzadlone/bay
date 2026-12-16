@@ -53,6 +53,40 @@ python3 -I scripts/rust-vm.py --case backup --bay "$preview/bay" \
 
 Before production promotion, distinguish cold recovery from interruption of live I/O and repeat recovery on independently powered hardware. Treat guest versions outside the tested set as unqualified. Keep native sync disabled for user data until the entire grant lifecycle is enforced. A transport grant cannot authorize Apply or transfer ownership.
 
+## Workspace and Trial release gates
+
+These are required tests for the [execution contract](design/execution-and-trials.md), **not passes**. Use disposable registries, synthetic identities, a local model fixture where needed and the existing resource guard. For every failure, retain sanitized evidence of what happened to the writer, input, output, policy and leases. Never use a personal home, live session or real secret as a test fixture.
+
+| Stage | Required checks |
+| --- | --- |
+| Daily Process use | Compare paired native and Draft runs on the same project, cold and warm. Open shell and configured harness, detach, reconnect, inspect Git, checkpoint, preview Apply, reject stale changes, resolve, restore, stop and recover after reboot. Repeat crash tests with changing files. Verify Live host effects separately. |
+| Immutable tools | Compare otherwise identical workspaces: empty, fixtures only, same large tool in the mutable tree, tool referenced read-only, tool revision change. Measure enrollment, open, command, capture, stop and restore independently. Record hashed bytes, unique allocation, peak RSS and median/tail time. Include multiple Drafts, failed upgrades, missing dependencies, offline restore, concurrent collection and rollback. Never infer savings from logical size alone. |
+| Client compatibility | Drive both CLI and an independent client. Test version mismatch, wrong owner, invalid cwd, byte streams and EOF, stderr vs stdout, nonzero exit, PTY differences, partial transfer, truncation, disconnect and reconnect, duplicate requests, deadline, cancellation with children, failed cleanup and interrupted receipt publication. No second execution on retry or lost writer accounting. |
+| Trial independence | Create two Trials from one pinned checkpoint, edit the same file, verify parent and peer unchanged. Exercise parent divergence, denied inherited access, expiry, failed evidence collection, refusal to import stale output, retry of promotion, cleanup during interruption and parent recovery after disposal. No grants or peer identity travel with selected data. |
+| Runtime and evaluation | Verify the actual Gents node before advertising compatibility. Compare a pinned Harbor fixture with its reference provider: positive solution and negative no-op, missing verifier evidence, timeouts, separate grader and unsupported capabilities. Then use the existing Gents adapter and a local model. Compare native Gents with the same case, tool policy and model through the proposed node adapter. Restart retains identity only for the same Trial. |
+| Provider and machine coverage | Repeat compatible tasks on Process, Container, gVisor, microVM and full VM. Classify equivalent, adapted and unsupported independently. Test delegated agents, interruption and recovery, then two physical hosts with revoked policy, duplicate assignment and delayed receipts. No cross-machine claim from two guests on one host. |
+
+Report model and suite revisions, workload digest, runtime and tool versions, effective policy, cold/warm status, planned and graded counts, pass rate with uncertainty, tokens and calls per success, latency, resource peaks, disk charge and cleanup status. Keep infrastructure failures and incomplete grades separate from model failures. Do not compare native vs contained quality when tools, grading or permissions differ without labeling the adaptation.
+
+## Afterburner and Process comparison
+
+Historical Linux x86-64 pilot (kernel 7.3.8, Git 2.56.1). The [Burn 0.3.4 release](https://github.com/afterburner-sh/afterburner/releases/tag/v0.3.4) GNU/Linux x86-64 archive matched published SHA-256 `9b126fdb985fc0dcbde203878fde19174d11e28bd5bec6e5c4840e8ed7992b1b`. Local optimized Rust Bay binary SHA-256 `39078e6477ed325185d8e95004d378eafca9002524d1222317dd0670402d63d3`. No release guarantee. The temporary lab was removed. No personal registry, host account or paid service was used.
+
+**Comparison protocol.** Use a disposable, offline outer test enclosure with an empty home, a synthetic project, separate sibling marker and dummy environment label. This is the non-Bay control, not an unrestricted laptop. Compare with an offline Process Draft in a separate `BAY_HOME`. Use equivalent native shell and managed JavaScript workloads: read a known input, write a result, check unrelated synthetic data and the dummy label. Repeat with a fresh Draft and identical absolute sibling path. Compare default, sealed, explicitly scoped and combined execution. Verify the marker externally. Exercise Git init, local commit, diff and restore. In the Draft save managed output, reopen, checkpoint, overwrite, preview restore and verify the original bytes and untouched host output.
+
+- Explicitly sealed managed JavaScript denied the tested file operations and hid the label. Scoped execution admitted selected input and output, not unrelated files. Default execution and native shell passthrough retained broader surrounding access. Process excluded the sibling from native and combined runs, even when an inner grant named it. The native Git workflow and recovery of generated bytes passed. No claim of live runtime or conversation restoration.
+- The separate read/write flags did **not** establish directional isolation in the synthetic check. The finite arithmetic workload returned the same result with a one-unit CLI fuel request and without it. Do not infer a guaranteed budget or generalize either finding to Gents' embedded API. Independently enforce task boundaries until separately qualified.
+
+| Measurement | Non-Bay control | Inside Process Draft |
+| --- | ---: | ---: |
+| Native shell arithmetic, warm CLI median | 1.033 ms | 1.138 ms |
+| Burn arithmetic, first CLI invocation | 477.989 ms | 418.358 ms |
+| Burn arithmetic, warm CLI median | 69.652 ms | 66.564 ms |
+| Resident single-worker arithmetic, p50 / p99 | 322 / 408 µs | 325 / 457 µs |
+| Resident throughput | 3,061/s | 2,972/s |
+
+CLI timings used eleven subsequent invocations inside an open environment. Resident `burn bench` used 60 console-free arithmetic iterations, not model turns. Separately, full Bay batch `true` including stop measured **25.73 ms** for an empty Draft versus **1,086.85 ms** for a Draft with the 114,073,344-byte runtime, Git and fixtures (three measurements after one warmup). These are different trees. The result motivates the controlled storage comparison above; it does not isolate the cause or establish a speedup from sharing. No full agent session, networking, package portability, memory ceiling, production grading or licensing was qualified here.
+
 ## Portable workspace qualification
 
 [Interactive experiment and measurements](https://raw.githack.com/shahzadlone/bay/main/docs/artifacts/bay-portability-lab.html) · [Design gates](design/portable-workspaces.md). On 2026-12-16 a disposable experimental build demonstrated all six directed migrations among Process, a restricted OCI userspace and gVisor. The separate five-by-five data probe included microsandbox and a minimal QEMU Q35 guest. **25 payload round trips do not qualify 25 migrations.** Four full-VM outbound routes had no Bay adapter to call. The full VM booted a disposable initramfs, not a persistent development workstation.

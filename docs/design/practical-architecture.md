@@ -36,6 +36,8 @@ Preserve `bay init` as registry initialization. Bare `bay` in a genuinely new in
 
 **Persistence:** keep locked, atomic operator records for now. Pin approved defaults → profiles in order → workspace TOML in a separate resolved lock. Store UUID, local binding, generation, ownership and recovery references outside the agent tree. Reuse existing versioned JSON for machine interfaces. Do not introduce SQLite, a database daemon or a plugin ABI to dispatch two providers. Use a durable per-operation journal and a single committed generation referencing immutable records; an atomic rename of one file does not make three independent updates atomic. Revisit transactional storage if cross-workspace consistency or contention warrants it.
 
+The first database candidate for that comparison is [Source Network Regolith](execution-and-trials.md#regolith-evaluate-the-local-metadata-layer-first), initially as a rebuildable local index. Its qualification is independent of the optional DefraDB catalog and must not delay fixing tool capture costs.
+
 **Upgrade:** do not rewrite a v1 record on discovery. Preview the mapping from legacy slug to UUID and the exact capabilities lost or gained. Under exclusive ownership stop the source, verify a separate cold backup, stage and verify destination data and policy, durably fence the old writer, then activate one generation. Require old clients to see a non-writable source, not just a marker only new clients understand. Refuse conversion until this is demonstrated. Before commit, abort back to the unchanged source; after commit, reconcile ownership and any new writes before reversal. A missing migration receipt is not permission to run both. Never inherit grants. Preserve the [migration and fork distinction](checkpoints.md#backup-fork-move-and-change-of-barrier) and the original history, not running memory.
 
 ## 2. Qualify one Linux process provider
@@ -94,6 +96,8 @@ For database replication, use DefraDB's [PINC](https://github.com/sourcenetwork/
 4. Only then test two devices using PINC, with separate datasets per approved audience. Intersect both ends' `none`, `in`, `out`, `both` policies. Apply and secret access remain independent. Reject replay, revoked peers and unintended traffic during retries. If permissions cannot cover sync metadata and history, keep replication disabled. No checkpoint contents, credentials or conversations in the catalog by default.
 
 ## Implementation sequence and decision points
+
+These milestones describe the original port dependencies. For remaining work use the [current delivery order](../../PLAN.md#delivery-order-for-the-practical-track). Finish the Process daily workflow, immutable tools and one versioned execution interface before adding integration-specific launchers. [Trials](execution-and-trials.md#trials-disposable-work-from-a-known-point) reuse existing checkpoint, worker and fork primitives; normal development must not depend on the evaluation stack.
 
 | Order | Deliverable | Gate before advancing |
 | --- | --- | --- |
