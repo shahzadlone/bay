@@ -85,6 +85,34 @@ async def qualify(bay, base):
                 await agent.stop(True)
             finally:
                 await verifier.stop(True)
+    async def interrupt(coro):
+        operation = asyncio.create_task(coro)
+        await asyncio.sleep(0)  # Submit before cancelling, without waiting for a receipt.
+        operation.cancel()
+        try:
+            await asyncio.wait_for(operation, 5)
+        except asyncio.CancelledError:
+            return
+        raise AssertionError('cancellation lost')
+
+    await interrupt(make('interrupted').start(False))
+    assert not json.loads(cli('trial', 'list'))
+    retained = make('retained')
+    await retained.start(False)
+    try:
+        await retained.stop(delete=False)
+        await interrupt(retained.start(False))
+        await retained.start(False)
+        await interrupt(retained.exec('sleep 15; touch late'))
+        assert (await retained.exec('test ! -e late && cat problem')).stdout == '21\n'
+        assert (await retained.exec('truncate -s 4194304 bulk')).return_code == 0
+        await interrupt(retained.download_file('bulk', base / 'cancelled-download'))
+        assert not (base / 'cancelled-download').exists()
+        await retained.download_file('bulk', base / 'completed-download')
+        assert (base / 'completed-download').stat().st_size == 4194304
+    finally:
+        await retained.stop(True)
+    print('Harbor: cancelled creation removed, retained restart preserved, early command cancelled')
     missing = make('missing')
     await missing.start(False)
     try:

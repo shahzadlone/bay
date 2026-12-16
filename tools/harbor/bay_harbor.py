@@ -159,6 +159,9 @@ class BayEnvironment(BaseEnvironment):
             out, err = await receive(p.stdout, 3), await receive(p.stdout, 4)
             if await p.wait() or reply['request'] != request:
                 raise RuntimeError('Bay response mismatch')
+            if action['op'] == 'cancel' and reply['state'] == 'setup_failed':
+                # The other pipe may still be creating its operation journal.
+                return reply, out, err
             if reply['state'] == 'timed_out':
                 raise TimeoutError('Bay command deadline')
             if reply['state'] not in ('ready', 'exited', 'collected', 'cancel_requested', 'cancelled'):
@@ -167,23 +170,38 @@ class BayEnvironment(BaseEnvironment):
         finally:
             p.stdin.close()
             if p.returncode is None:
+                # A cancelled download may have filled the pipe. Waiting for
+                # process exit before consuming the remaining bytes can deadlock.
+                while await p.stdout.read(65536):
+                    pass
                 await p.wait()
 
     async def start(self, force_build=False):
         async with self.guard:
             if force_build or self.retired:
                 raise ValueError('a new environment is required')
-            reply, _, _ = await self._call(dict(op='provision', operation=self.attempt, **self.spec))
+            job = asyncio.create_task(self._call(dict(op='provision', operation=self.attempt, **self.spec)))
+            try:
+                reply, _, _ = await asyncio.shield(job)
+            except asyncio.CancelledError:
+                result, = await asyncio.gather(job, return_exceptions=True)
+                if not isinstance(result, BaseException) and not self.provisioned:
+                    self.provisioned = True
+                    await self._dispose()
+                raise
             self.target = reply['target']
             self.provisioned = True
             if self.target['workspace'] != self.attempt:
                 raise RuntimeError('Trial identity mismatch')
 
+    async def _dispose(self):
+        await self._call(dict(op='dispose', operation=self.attempt, approval=self.spec['approval']))
+        self.retired = True
+
     async def stop(self, delete=True):
         async with self.guard:
             if delete and not self.retired and self.provisioned:
-                await self._call(dict(op='dispose', operation=self.attempt, approval=self.spec['approval']))
-                self.retired = True
+                await self._dispose()
             self.target = None
 
     def _active(self):
@@ -199,7 +217,11 @@ class BayEnvironment(BaseEnvironment):
             return await asyncio.shield(job)
         except asyncio.CancelledError:
             try:
-                await self._call(dict(op='cancel', target=self.target, operation=operation))
+                while not job.done():
+                    reply, _, _ = await self._call(dict(op='cancel', target=self.target, operation=operation))
+                    if reply['state'] != 'setup_failed':
+                        break
+                    await asyncio.wait([job], timeout=0.05)
             finally:
                 await asyncio.gather(job, return_exceptions=True)
             raise
@@ -225,7 +247,13 @@ class BayEnvironment(BaseEnvironment):
 
     async def _download(self, name, path, directory):
         async with self.guard:
-            reply, data, _ = await self._call(dict(op='download', target=self._active(), path=relative(name)))
+            action = dict(op='download', target=self._active(), path=relative(name))
+            job = asyncio.create_task(self._call(action))
+            try:
+                reply, data, _ = await asyncio.shield(job)
+            except asyncio.CancelledError:
+                await asyncio.gather(job, return_exceptions=True)
+                raise
             await asyncio.to_thread(decode, reply['bundle'], data, path, directory)
 
     async def upload_file(self, source_path, target_path):
