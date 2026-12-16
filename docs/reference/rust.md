@@ -169,6 +169,16 @@ Balanced is a broker, not open Internet. Every process in a run can use that run
 
 Use a separately approved standalone Linux executable. `bay enroll assistant --empty --network off --gents-binary /absolute/path/to/gents --yes` stages it without starting a node, installing services or copying an existing identity. In `bay open --id assistant`, run `gents init` once, then `gents server --p2p-transport none --store-memory desktop`. Keep clients in the same network namespace. Restart the server with that same private home, not another project's node keys. The offline node cannot contact a model outside the sandbox. Gents owns its managed JavaScript engine; no standalone Burn runtime is installed or granted extra authority.
 
+To reproduce the offline node lifecycle and independent grader check, use the approved [Gents v1.0.0-rc8 Linux CLI](https://github.com/gents-ai/gents/releases/tag/v1.0.0-rc8) and [Engineer archive](https://codeload.github.com/gents-ai/engineer/tar.gz/14c54723a2b162c77ccaca9398efc5115c65b340). The archive is pinned; pass it without unpacking.
+
+```sh
+systemd-run --user --quiet --scope -p MemoryMax=3G -p MemorySwapMax=0 -p TasksMax=512 \
+  python3 -I scripts/rust-gents.py --bay target/release/bay \
+  --gents /absolute/path/to/gents --engineer /absolute/path/to/engineer.tar.gz
+```
+
+This checks unique node identities, crash recovery and refreshed private GraphQL endpoints. A separate Draft validates 10 delegation cases (no vectors supplied) and 12 workflow recovery cases with 152 grader vectors. These are **not** model scores. The command does not replace the native Gents evaluation launcher, give a host grader access to the Trial network or copy the grader suite into either subject.
+
 ## Try changes without sharing a home
 
 To run a staged harness in a Trial, add `--tool gents` (or `omp` or `pi`) to **both** creation commands. Review the exact SHA-256 in the preview. Bay copies a pin, not the executable or the parent identity. A parent update does not change an existing Trial. Omit `--tool` to grant no staged binaries. Promotions copy project data only; install any required tools separately.
