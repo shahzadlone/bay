@@ -1,0 +1,203 @@
+#!/usr/bin/env -S python3 -I
+"""Opt-in Linux ENOSPC qualification. Requires rootless bwrap and a user scope.
+
+Use export and exchange disable to drive the same encrypted backup and
+migration commit/recovery paths as barrier changes. Nested provider preflight
+would reject the unmapped owner of /usr in a rootless user namespace.
+"""
+import argparse
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tomllib
+
+
+VOLUME = Path('/trial')
+LIMIT = 8 * 1024**2
+
+
+def require(condition, reason):
+    if not condition:
+        raise RuntimeError(reason)
+
+
+def bay(*args, full=False):
+    proc = subprocess.run(['/bay', *args], capture_output=True, text=True, timeout=15)
+    if full:
+        require(proc.returncode > 0 and 'No space left on device' in proc.stderr,
+                (args, proc.returncode, proc.stderr))
+    else:
+        require(proc.returncode == 0, (args, proc.returncode, proc.stderr))
+    return proc.stdout.strip()
+
+
+@contextmanager
+def exhaust(blocks):
+    # Never infer the allocation size from free space on an arbitrary mount.
+    mounts = Path('/proc/self/mountinfo').read_text().splitlines()
+    volume = os.statvfs(VOLUME)
+    require(any(row.split()[4] == str(VOLUME) and ' - tmpfs ' in row for row in mounts)
+            and volume.f_blocks * volume.f_frsize == LIMIT and volume.f_frsize == 4096,
+            'expected a dedicated 8 MiB tmpfs with 4 KiB pages')
+    reserve = VOLUME / 'reserve'
+    with reserve.open('xb') as file:
+        os.posix_fallocate(file.fileno(), 0, (volume.f_bavail - blocks) * volume.f_frsize)
+        require(os.fstatvfs(file.fileno()).f_bavail == blocks, 'unexpected tmpfs allocation')
+        try:
+            yield
+        finally:
+            reserve.unlink()
+
+
+def inventory(ws):
+    result = {}
+    for name in ('project', 'home', 'history'):
+        root = ws / name
+        for item in [root, *root.rglob('*')]:
+            result[item.relative_to(ws)] = (item.stat().st_mode, item.read_bytes() if item.is_file() else None)
+    return result
+
+
+def exercise(stage, blocks):
+    root = VOLUME / stage
+    source = root / 'source'
+    output = root / 'output'
+    source.mkdir(parents=True)
+    output.mkdir()
+    os.chdir(source)
+    os.environ['BAY_HOME'] = str(root / 'state')
+    original = os.urandom(65536)
+    (source / 'marker').write_bytes(original)
+    bay('init')
+    ident = bay('enroll', 'trial', '--from', '.', '--quiesced', '--allow-exchange', '--network', 'off', '--yes')
+    registry = root / 'state/workspaces'
+    ws = registry / ident
+    (ws / 'project/marker').write_bytes(original[::-1])
+    (ws / 'home/private').write_text('saved')
+    saved = bay('checkpoint', '--label', 'before')
+    pin = ['checkpoint', 'pin', saved]
+    bay(*pin, '--confirm', json.loads(bay(*pin, '-n'))['plan_id'])
+    points = json.loads(bay('checkpoint', 'list'))
+    require(any(p['protected'] for p in points) and any(p['id'] == saved and p['pinned'] for p in points),
+            'missing protected or pinned fixture')
+    before = inventory(ws)
+    lock, prefs = ws / 'bay.lock', ws / 'bay.toml'
+    old, prior = lock.read_bytes(), prefs.read_bytes()
+    initial = tomllib.loads(old.decode())
+    journal, log = ws / 'migrating', ws / 'migrations'
+    key, archive = root / 'key', output / 'cold.bay'
+    bay('keygen', key)
+    export = ['export', '--key', key, '--out', archive]
+    if stage == 'backup':
+        with exhaust(blocks):
+            bay(*export, full=True)
+            require(not list(output.iterdir()), 'partial backup or staging file survived')
+            require((lock.read_bytes(), prefs.read_bytes()) == (old, prior) and inventory(ws) == before
+                    and not journal.exists() and not log.exists(), 'failed backup changed source')
+    bay(*export)
+    require(list(output.iterdir()) == [archive], 'unexpected backup artifacts')
+    move = ['exchange', 'disable']
+    review = json.loads(bay(*move, '-n'))
+    confirm = [*move, '--confirm', review['plan_id']]
+    if stage != 'backup':
+        # An open reader keeps the replaced lock's page allocated, so the
+        # receipt cannot borrow that page immediately after the rename.
+        with lock.open('rb'), exhaust(blocks):
+            bay(*confirm, full=True)
+            require(prefs.read_bytes() == prior and inventory(ws) == before, 'changed preferences or data')
+            require(not log.exists() or not list(log.iterdir()), 'published partial receipt')
+            require(journal.exists() == (stage != 'journal'), f'unexpected journal at {stage}')
+            if journal.exists():
+                intent = json.loads(journal.read_bytes())
+                require(intent['before'] == hashlib.sha256(old).hexdigest() and intent['prior'].encode() == prior
+                        and intent['receipt'] == review['transition'], 'journal does not match review')
+            if stage == 'receipt':
+                committed = lock.read_bytes()
+                require(committed != old and hashlib.sha256(committed).hexdigest() == intent['after']
+                        and log.is_dir(), 'did not reach receipt after lock rename')
+                bay('manifest', full=True)
+                require(lock.read_bytes() == committed and json.loads(journal.read_bytes()) == intent,
+                        'failed recovery changed committed authority')
+            else:
+                require(lock.read_bytes() == old, 'switched writer before lock publication')
+    bay('manifest')  # A fresh offline operation must reconcile the durable lock.
+    if stage == 'receipt':
+        require(lock.read_bytes() == committed and prefs.read_bytes() == intent['next'].encode(),
+                'recovery did not finish the committed transition')
+    else:
+        require(not journal.exists() and (lock.read_bytes(), prefs.read_bytes()) == (old, prior),
+                'recovery changed original authority')
+        bay(*confirm)
+    bay('manifest')
+    active = tomllib.loads(lock.read_text())
+    receipt = log / hashlib.sha256(lock.read_bytes()).hexdigest()
+    require(list(registry.iterdir()) == [ws] and active['id'] == ident and not active['workspace']['exchange']
+            and active['generation'] == initial['generation'] + 1
+            and not journal.exists() and list(log.iterdir()) == [receipt]
+            and json.loads(receipt.read_bytes()) == review['transition'], 'ambiguous or repeated cutover')
+    require(inventory(ws) == before and (source / 'marker').read_bytes() == original
+            and json.loads(bay('checkpoint', 'list')) == points, 'lost private data or history')
+    for point in points:
+        bay('checkpoint', 'verify', point['id'])
+    # Import requires a 256 MiB reserve. Its separate tmpfs is never filled.
+    restored = Path('/restore') / stage
+    bay('import', '--key', key, '--out', restored, archive)
+    cold = tomllib.loads((restored / 'bay.lock').read_text())
+    require(inventory(restored) == before and cold['id'] == ident and cold['generation'] == initial['generation']
+            and cold['workspace']['mode'] == 'copy' and not cold['workspace'].get('exchange')
+            and 'source' not in cold['workspace'] and 'binding' not in cold['workspace'],
+            'cold archive changed data or retained host authority')
+    print(f'{stage}: ENOSPC with {blocks} free pages; recovered once, cold backup and history intact', flush=True)
+
+
+def trial():
+    os.umask(0o077)
+    Path('/restore').chmod(0o700)
+    for stage, blocks in [('backup', 2), ('journal', 0), ('lock', 1), ('receipt', 2)]:
+        exercise(stage, blocks)
+
+
+def main():
+    root = Path(__file__).resolve().parents[1]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bay', type=Path, default=root / 'target/debug/bay')
+    parser.add_argument('--in-scope', action='store_true', help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    require(os.geteuid() != 0, 'run as an unprivileged user')
+    if not args.in_scope:
+        os.execv('/usr/bin/systemd-run', ['systemd-run', '--user', '--scope', '--quiet',
+                 '-p', 'MemoryMax=2G', '-p', 'MemorySwapMax=0', '-p', 'TasksMax=64',
+                 sys.executable, '-I', __file__, '--in-scope', *sys.argv[1:]])
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(root / 'tests/e2e'))
+    from lab import Lab
+    args.scenario, args.work_pilot, args.image = 'rust-storage', False, args.bay
+    lab = Lab(args)
+    lab.fleet = True
+    try:
+        lab.begin_guard()
+        subprocess.run(['/usr/bin/bwrap', '--unshare-all', '--die-with-parent', '--new-session',
+                        '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib64', '--symlink', 'usr/lib', '/lib',
+                        '--ro-bind', args.bay.resolve(strict=True), '/bay', '--ro-bind', Path(__file__).resolve(), '/probe.py',
+                        '--proc', '/proc', '--dev', '/dev', '--size', str(LIMIT), '--tmpfs', VOLUME,
+                        '--size', str(256 * 1024**2 + LIMIT), '--tmpfs', '/restore',
+                        '--chdir', VOLUME, '--remount-ro', '/', '--', '/usr/bin/python3', '-I', '-c',
+                        "import runpy; runpy.run_path('/probe.py')['trial']()"],
+                       env={'PATH': '/usr/bin', 'HOME': str(VOLUME), 'TMPDIR': str(VOLUME), 'LC_ALL': 'C'},
+                       check=True, timeout=60)
+        lab.admit()
+    finally:
+        lab.stopping.set()
+        if lab.guard:
+            lab.guard.join()
+        lab.log.close()
+        shutil.rmtree(lab.root)
+
+
+if __name__ == '__main__':
+    main()
