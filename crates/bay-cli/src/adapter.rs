@@ -143,47 +143,26 @@ pub(crate) fn trial_exec(root: &Path, id: Uuid, argv: Vec<String>) -> Result<()>
     }
 }
 fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) -> Result<()> {
-    let id = match &action {
-        Action::Provision {
-            operation,
-            parent,
-            point,
-            paths,
-            ttl,
-            approval,
-        } => {
+    let id = match action {
+        Action::Provision(spec) => {
             require!(input.is_empty(), "unexpected lifecycle input");
-            crate::trial::provision(
-                root,
-                *operation,
-                *parent,
-                point.clone(),
-                paths.clone(),
-                *ttl,
-                approval.clone(),
-            )?;
-            return dispatch(
-                root,
-                Action::Inspect {
-                    workspace: *operation,
-                },
-                input,
-                response,
-            );
+            let workspace = spec.operation;
+            crate::trial::provision(root, spec)?;
+            return dispatch(root, Action::Inspect { workspace }, input, response);
         }
         Action::Dispose {
             operation,
             approval,
         } => {
             require!(input.is_empty(), "unexpected lifecycle input");
-            crate::trial::dispose(root, *operation, approval.clone())?;
+            crate::trial::dispose(root, operation, approval)?;
             response.meta.state = State::Collected;
             return Ok(());
         }
-        Action::Inspect { workspace } | Action::Receipt { workspace, .. } => *workspace,
-        Action::Run { target, .. }
-        | Action::Cancel { target, .. }
-        | Action::Download { target, .. } => target.workspace,
+        Action::Inspect { workspace } | Action::Receipt { workspace, .. } => workspace,
+        Action::Run { ref target, .. }
+        | Action::Cancel { ref target, .. }
+        | Action::Download { ref target, .. } => target.workspace,
     };
     let trial = root.join("trials").join(id.to_string());
     let normal = root.join("workspaces").join(id.to_string());

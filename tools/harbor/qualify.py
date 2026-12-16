@@ -46,7 +46,9 @@ async def qualify(bay, base):
         except ValueError:
             continue
         raise AssertionError('unsupported definition admitted')
-    cases = [('noop', 'printf 0 > answer', 0), ('reference', 'echo $(( $(cat problem) * 2 )) > answer', 1)]
+    seed = base / 'initial-answer'
+    seed.write_bytes(b'0')
+    cases = [('noop', ':', 0), ('reference', 'echo $(( $(cat problem) * 2 )) > answer', 1)]
     for role, command, expected in cases:
         agent = make(role)
         verifier = make(role + '-grader')
@@ -54,6 +56,7 @@ async def qualify(bay, base):
         await verifier.start(False)
         try:
             assert agent.attempt != verifier.attempt
+            await agent.upload_file(seed, 'answer')
             assert (await agent.exec(command)).return_code == 0
             await agent.stop(delete=False)
             await agent.start(False)
@@ -71,6 +74,7 @@ async def qualify(bay, base):
             ref = base / (role + '-native')
             ref.mkdir()
             (ref / 'problem').write_bytes((source / 'problem').read_bytes())
+            (ref / 'answer').write_bytes(seed.read_bytes())
             subprocess.run(['/bin/bash', '-ec', command + '; ' + grading], cwd=ref,
                            env={'PATH': '/usr/bin:/bin'}, check=True, timeout=3)
             assert collected.read_bytes() == (ref / 'answer').read_bytes()

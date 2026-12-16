@@ -299,7 +299,7 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
                 && !retired(root, id).try_exists()?,
             "operation already used"
         );
-        let binding = config::digest(&(cfg.id, &seed.from, &seed.paths, seed.ttl, &hash))?;
+        let binding = seed.binding(cfg.id, &hash)?;
         store::put(&stage.join("automation"), binding.as_bytes())?;
         store::put(
             &stage.join("disposal"),
@@ -540,15 +540,27 @@ fn retry_discard(root: &Path, id: Uuid, request: &Approval) -> Result<()> {
 fn retired(root: &Path, id: Uuid) -> std::path::PathBuf {
     root.join("retired-trials").join(format!("{id}.receipt"))
 }
-pub(crate) fn provision(
-    root: &Path,
-    op: Uuid,
-    parent: Uuid,
-    point: String,
-    paths: Vec<String>,
-    ttl: u64,
-    approval: String,
-) -> Result<()> {
+impl Seed {
+    fn binding(&self, parent: Uuid, approval: &str) -> Result<String> {
+        let base = (parent, &self.from, &self.paths, self.ttl, approval);
+        if self.tools.is_empty() {
+            config::digest(&base)
+        } else {
+            config::digest(&(base, &self.tools))
+        }
+    }
+}
+
+pub(crate) fn provision(root: &Path, request: api::Provision) -> Result<()> {
+    let api::Provision {
+        operation: op,
+        parent,
+        point,
+        paths,
+        tools,
+        ttl,
+        approval,
+    } = request;
     require!(
         op.get_version_num() == 4
             && !paths.is_empty()
@@ -556,6 +568,13 @@ pub(crate) fn provision(
             && bay_core::valid_digest(&approval),
         "invalid Trial specification"
     );
+    let seed = Seed {
+        id: Some(parent.to_string()),
+        from: point,
+        paths,
+        tools,
+        ttl,
+    };
     let ws = root.join("trials").join(op.to_string());
     if ws.try_exists()? {
         store::private(&ws)?;
@@ -563,21 +582,14 @@ pub(crate) fn provision(
         let trial = load(&ws, &cfg)?;
         require!(
             trial.parent == parent
-                && store::read(&ws.join("automation"))?
-                    == config::digest(&(parent, &point, &paths, ttl, &approval))?,
+                && store::read(&ws.join("automation"))? == seed.binding(parent, &approval)?,
             "different provisioning request"
         );
         return Ok(());
     }
     create(
         root,
-        Seed {
-            id: Some(parent.to_string()),
-            from: point,
-            paths,
-            tools: Vec::new(),
-            ttl,
-        },
+        seed,
         Approval {
             dry_run: false,
             confirm: Some(approval),

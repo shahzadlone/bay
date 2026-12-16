@@ -45,6 +45,7 @@ pub const FEATURES: &[&str] = &[
     "transfer",
     "trial_batch",
     "trial_lifecycle",
+    "trial_tools",
 ];
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -79,16 +80,21 @@ pub struct Request {
     pub action: Action,
 }
 #[derive(Deserialize, Serialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Provision {
+    pub operation: Uuid,
+    pub parent: Uuid,
+    pub point: String,
+    pub paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
+    pub ttl: u64,
+    pub approval: String,
+}
+#[derive(Deserialize, Serialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
-    Provision {
-        operation: Uuid,
-        parent: Uuid,
-        point: String,
-        paths: Vec<String>,
-        ttl: u64,
-        approval: String,
-    },
+    Provision(Provision),
     Dispose {
         operation: Uuid,
         approval: String,

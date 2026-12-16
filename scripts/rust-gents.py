@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
+import uuid
 import subprocess
 import tarfile
 import tempfile
@@ -119,8 +121,22 @@ def exercise(base, bay, gents, archive):
     create = ('trial', 'create', '--id', ident, '--path', 'input', '--tool', 'gents')
     review = json.loads(run(*create, '-n'))
     assert list(review['review']['tools']) == ['gents']
+    protocol = runpy.run_path(str(Path(__file__).with_name('rust-adapter.py')))
     for index in range(2):
-        trial = run(*create, '--confirm', review['plan_id'])
+        if index == 0:
+            trial = run(*create, '--confirm', review['plan_id'])
+        else:
+            trial = str(uuid.uuid4())
+            request = dict(op='provision', operation=trial, parent=ident, point='latest',
+                           paths=['input'], tools=['gents'], ttl=3600, approval=review['plan_id'])
+            with protocol['connect'](bay, env, ['trial_tools', 'trial_lifecycle']) as pipe:
+                def send(action, client=pipe):
+                    return protocol['call'](client, action)[0]
+                assert send(dict(request, tools=[]))['state'] == 'setup_failed'
+                assert send(request)['target']['workspace'] == trial
+                assert send(request)['target']['workspace'] == trial
+                assert send(dict(request, tools=[]))['state'] == 'setup_failed'
+                assert send(dict(request, tools=['pi']))['state'] == 'setup_failed'
         exec_trial = ('trial', 'exec', trial, '--')
         run(*exec_trial, 'bash', '-ec', 'test ! -e ~/.gents; gents init --node-name test --model-name offline')
         attempts = set()
@@ -129,8 +145,14 @@ def exercise(base, bay, gents, archive):
             attempts.add(result.split()[0])
         assert len(attempts) == 1 and nodes.isdisjoint(attempts)
         nodes.update(attempts)
-        discard = ('trial', 'discard', trial)
-        run(*discard, '--confirm', json.loads(run(*discard, '-n'))['plan_id'])
+        if index == 0:
+            discard = ('trial', 'discard', trial)
+            run(*discard, '--confirm', json.loads(run(*discard, '-n'))['plan_id'])
+        else:
+            with protocol['connect'](bay, env) as pipe:
+                discard = dict(op='dispose', operation=trial, approval=review['plan_id'])
+                assert send(discard, pipe)['state'] == 'collected'
+                assert send(request, pipe)['state'] == 'setup_failed'
     assert len(nodes) == 3 and identity.read_bytes() == created
     print('Two Trials: fresh DIDs, server crash, same-identity restart, new endpoints and teardown passed')
     if archive is not None:

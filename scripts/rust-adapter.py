@@ -28,14 +28,15 @@ def receive(stream, expected):
 
 
 @contextlib.contextmanager
-def connect(bay, env):
+def connect(bay, env, required=('batch', 'receipt')):
     with subprocess.Popen([bay, 'adapter'], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as child:
         try:
-            child.stdin.write(frame(1, {'major': 1, 'required': ['batch', 'receipt']}))
+            child.stdin.write(frame(1, {'major': 1, 'required': required}))
             child.stdin.flush()
             hello = receive(child.stdout, 1)
             assert hello['major'] == 1 and hello['max_data'] == 8388608
+            assert set(required) <= set(hello['features'])
             yield child
         finally:
             child.stdin.close()
