@@ -1,5 +1,6 @@
-//! Reviewed same-host exchanges. No guest adapter, remote transport or file
-//! import: both endpoints are host-owned, stopped Drafts.
+//! Host-only exchanges: local sealed notes and signed cross-device status.
+mod device;
+pub use device::{Status, device};
 mod bridge;
 mod exchange;
 mod policy;
@@ -29,10 +30,16 @@ pub enum Error {
     Usage,
     #[error("peer requires distinct, canonical local workspace UUIDs")]
     Identity,
-    #[error("invalid peer policy; only explicit reviewed note.v1 channels are supported")]
+    #[error("invalid peer policy; expected reviewed local note.v1 or pinned automatic status.v1")]
     Policy,
     #[error("workspace approval is missing, stale or belongs to another owner")]
     Approval,
+    #[error(
+        "peer identity | request|answer|accept|receipt OTHER_UUID CHANNEL (answer, accept and receipt read signed JSON from stdin)"
+    )]
+    DeviceUsage,
+    #[error("conflicting signed responses for the same request; no replacement accepted")]
+    Conflict,
     #[error("peer channel not permitted at both endpoints")]
     Denied,
     #[error("peer size, item or rate limit exceeded")]

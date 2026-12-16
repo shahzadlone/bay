@@ -96,6 +96,8 @@ impl Record {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Journal {
     recorded_at: u64,
+    #[serde(default, skip_serializing_if = "crate::device::Devices::empty")]
+    pub(crate) devices: crate::device::Devices,
     revisions: BTreeMap<Uuid, Revision>,
     pub items: BTreeMap<Uuid, Record>,
 }
@@ -106,6 +108,7 @@ impl Journal {
             return Err(Error::Rollback);
         }
         self.recorded_at = now;
+        self.devices.expire(now);
         self.items.retain(|_, record| {
             if record.key.is_some() && record.envelope.expires_at <= now {
                 record.retire(State::Expired);
@@ -118,6 +121,7 @@ impl Journal {
 
     pub fn observe(&mut self, id: Uuid, endpoint: &Result<Endpoint>) -> Result<()> {
         let current = endpoint.as_ref().ok().map(|ep| &ep.revision);
+        self.devices.observe(id, current);
         for record in self.items.values_mut().filter(|r| r.key.is_some()) {
             let e = &record.envelope;
             if (e.source.id == id && current != Some(&e.source))

@@ -398,6 +398,46 @@ bay peer --id "$receiver" receive "$sender" "$exchange" --confirm "$receiver_pla
 
 The first review produces an exchange ID and release plan. The receiver independently reviews the staged note. Receipt does not write a project file or execute text. The default is local custody with no external service.
 
+## Pair two stopped Drafts for Git status
+
+A `status.v1` channel shares exactly **clean**, **dirty** or **unknown** about the current Git worktree. Clean does not mean pushed. Missing Git metadata or an unavailable probe means unknown. The signed messages include routing, timestamps and public identities, not paths, remotes, filenames or note text. They are **not encrypted**. Carry them over a private, authenticated channel. Nothing listens on a network port.
+
+1. Run `bay peer identity --id NAME` separately on each host. This creates or reopens a workspace signing key in the private peer journal. Compare the two UUIDs and full public keys over a trusted independent channel. A restored fork gets a new identity; never copy a registry to keep a pairing.
+2. On the sender, use the recipient's UUID and `peer_key` in the local `bay.toml` below. On the recipient, use the sender's values and change **both** directions to `in`. Merge into existing `[peers]` settings. `automatic` allows only this closed status type, never notes or files. The local operator still invokes each step.
+3. On each host, inspect `bay config refresh --id NAME -n` and approve the correct review ID with `bay config refresh --id NAME --confirm REVIEW_ID`. Keep both clocks synchronized.
+
+```toml
+[peers]
+direction = "out"
+[[peers.channels]]
+peer = "7fe52cde-0919-45e6-9220-3c1c38a7d122"
+peer_key = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+channel = "work"
+direction = "out"
+type = "status.v1"
+review = "automatic"
+max_bytes = 1024
+ttl_seconds = 60
+```
+
+Replace **both example values**. Use a fresh private directory outside all workspaces for each exchange. `$source` and `$target` are the verified UUIDs. Transfer only the indicated JSON files.
+
+```sh
+# Recipient: send the signed question to the source.
+umask 077
+bay peer request "$source" work --id "$target" > request.json
+# Source: return this signed answer to the recipient.
+bay peer answer "$target" work --id "$source" < request.json > answer.json
+# Recipient: accept once. A retry of accept is rejected.
+bay peer accept "$source" work --id "$target" < answer.json
+# If terminal output was lost, recover the same receipt, not a new acceptance.
+bay peer receipt "$source" work --id "$target" < answer.json
+```
+
+A retry of `answer` returns identical signed bytes, even after the worktree changes. Ask a new question for a fresh observation. Different signed answers to the same question conflict: the second never replaces the first. The shorter TTL runs from question creation. Receipt lookup requires the original signed answer, current approval and unexpired request. Maximum eight new exchanges per workspace per minute, 512 retained requests per registry. A stale candidate, changed approval, expired request or backward journal clock blocks reuse.
+
+Remove the channel and approve the change on **both** ends to disconnect. Neither side can recall bytes already delivered to the other host. An offline recipient cannot learn of sender revocation immediately: an already issued answer can remain valid until its signed deadline unless locally revoked. Do not use a status receipt as a grant, an ownership transfer or proof of backup. Signed status is separate from the experimental PINC and database drills below.
+
 ### Optional private PINC and Vera exercise
 
 Use synthetic notes only. This exercises a **pair on one host**, not remote discovery, persistent identities or database replication. The controller evaluates the current reciprocal approvals with [Vera](../../tools/bay-vera/src/policy.rs) before release and receiver review. A separate [PINC helper](../../tools/bay-pinc/src/transport.rs) carries only sealed bytes between two mutually pinned ephemeral peers on isolated loopback. The controller requires identical ciphertext back before marking the note staged. Neither helper can approve a filesystem write or expand a channel.
@@ -458,4 +498,4 @@ The native trial does not put Vera in front of every database protocol message. 
 
 For a synthetic private catalog, follow the [pinned DefraDB.rs fixture](../../crates/bay-catalog/src/lib.rs). Scoped replay and independent verification use separate non-admin identities on isolated loopback. `bay catalog rebuild --defra` repairs gaps; `bay catalog query --defra` refuses a stale projection. The v0.20.0 release does not honor the required direct grants. Do not grant admin as a workaround.
 
-**Not a release replacement:** arbitrary OCI images, unpaired legacy guests, cross-machine authorization and complete backup compatibility remain outside this preview. See [the release gates](../../PLAN.md).
+**Not a release replacement:** arbitrary OCI images, unpaired legacy guests, continuous remote synchronization and complete backup compatibility remain outside this preview. See [the release gates](../../PLAN.md).

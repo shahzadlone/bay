@@ -303,7 +303,9 @@ name = "bay-peers"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
+ "ed25519-dalek",
  "getrandom 0.3.4",
+ "hex",
  "hmac",
  "libc",
  "rustix 1.1.6",

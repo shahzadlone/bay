@@ -29,6 +29,11 @@ pub struct Report {
 }
 
 impl Report {
+    /// Local worktree changes only. No repository or no observation is not clean.
+    pub fn worktree_dirty(&self) -> Option<bool> {
+        matches!(self.kind.as_str(), "git" | "github").then_some(self.dirty != 0)
+    }
+
     pub fn label(&self) -> String {
         if self.source == "enrollment" {
             return "GitHub seed · status unknown".into();

@@ -10,6 +10,21 @@ use std::{
 // Never interpret checkout configuration on the host. Report only fixed labels
 // and numbers; branch names, paths and remote URL text are untrusted.
 pub(crate) fn status(ws: &Path, original: Option<&Path>) -> Result<String> {
+    observe(ws, original).map(|report| report.label())
+}
+
+pub(crate) fn remote_status(ws: &Path) -> bay_peers::Status {
+    match observe(ws, None)
+        .ok()
+        .and_then(|report| report.worktree_dirty())
+    {
+        Some(true) => bay_peers::Status::Dirty,
+        Some(false) => bay_peers::Status::Clean,
+        None => bay_peers::Status::Unknown,
+    }
+}
+
+fn observe(ws: &Path, original: Option<&Path>) -> Result<bay_core::git::Report> {
     let words: Vec<_> = bay_core::git::COMMAND
         .iter()
         .map(|s| s.to_string())
@@ -52,7 +67,5 @@ pub(crate) fn status(ws: &Path, original: Option<&Path>) -> Result<String> {
         status.success() && data.len() <= 1024 * 1024,
         "incomplete Git observation"
     );
-    bay_core::git::parse(&data)
-        .map(|r| r.label())
-        .ok_or_else(|| Error::Refused("malformed Git observation".into()))
+    bay_core::git::parse(&data).ok_or_else(|| Error::Refused("malformed Git observation".into()))
 }

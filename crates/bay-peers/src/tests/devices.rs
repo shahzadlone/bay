@@ -1,0 +1,174 @@
+use super::*;
+use crate::device::transact;
+
+struct Link {
+    sender: Pair,
+    receiver: Pair,
+}
+
+fn identity(p: &Pair) -> Value {
+    transact(
+        p.root.path(),
+        &p.ws(p.a),
+        &["identity".into()],
+        &[],
+        || Ok(1),
+        || unreachable!(),
+    )
+    .unwrap()
+}
+
+fn config(peer: &Value, direction: &str, ttl: u64) -> String {
+    let row = policy(
+        uuid(peer["workspace"].as_str().unwrap()).unwrap(),
+        direction,
+        direction,
+        1024,
+        ttl,
+    );
+    format!(
+        "{}peer_key = {}\n",
+        row.replace("note.v1", "status.v1")
+            .replace("each", "automatic"),
+        peer["peer_key"]
+    )
+}
+
+impl Link {
+    fn new() -> Self {
+        let sender = Pair::new();
+        let receiver = Pair::new();
+        let a = identity(&sender);
+        let b = identity(&receiver);
+        assert_eq!(a, identity(&sender));
+        sender.configure(sender.a, 2, &config(&b, "out", 30));
+        receiver.configure(receiver.a, 2, &config(&a, "in", 60));
+        Self { sender, receiver }
+    }
+
+    fn call(
+        &self,
+        verb: &str,
+        packet: &Value,
+        now: u64,
+        probe: impl crate::device::Probe,
+    ) -> Result<Value> {
+        let (local, remote) = if verb == "answer" {
+            (&self.sender, &self.receiver)
+        } else {
+            (&self.receiver, &self.sender)
+        };
+        let args = [verb.into(), remote.a.to_string(), "review".into()];
+        transact(
+            local.root.path(),
+            &local.ws(local.a),
+            &args,
+            &serde_json::to_vec(packet)?,
+            || Ok(now),
+            probe,
+        )
+    }
+    fn ask(&self) -> Value {
+        self.call("request", &Value::Null, 10, || unreachable!())
+            .unwrap()
+    }
+    fn accept(&self, packet: &Value, now: u64) -> Result<Value> {
+        self.call("accept", packet, now, || unreachable!())
+    }
+}
+
+#[test]
+fn lost_answer_is_identical_and_can_be_consumed_only_once() {
+    let link = Link::new();
+    let question = link.ask();
+    let answer = link
+        .call("answer", &question, 12, || Status::Dirty)
+        .unwrap();
+    let retry = link
+        .call("answer", &question, 13, || panic!("retried observation"))
+        .unwrap();
+    assert_eq!(answer, retry);
+    let mut changed = answer.clone();
+    changed["body"]["status"] = "clean".into();
+    assert!(matches!(link.accept(&changed, 14), Err(Error::Denied)));
+    assert!(matches!(
+        link.call("receipt", &retry, 14, || unreachable!()),
+        Err(Error::Replay)
+    ));
+    let receipt = link.accept(&retry, 15).unwrap();
+    assert_eq!(receipt["status"], "dirty");
+    assert_eq!(receipt["expires_at"], 40);
+    assert_eq!(
+        link.call("receipt", &retry, 15, || unreachable!()).unwrap(),
+        receipt
+    );
+    assert!(matches!(link.accept(&answer, 15), Err(Error::Replay)));
+    assert!(matches!(link.accept(&answer, 9), Err(Error::Rollback)));
+}
+
+#[test]
+fn conflicting_signed_answer_cannot_replace_a_receipt() {
+    let link = Link::new();
+    let q = link.ask();
+    // Two processes with the same synthetic pre-answer journal represent a
+    // restored clone. Each produces a real, independently signed observation.
+    let dir = link.sender.root.path().join("peers");
+    let original: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|row| {
+            let path = row.unwrap().path();
+            let data = fs::read(&path).unwrap();
+            (path, data)
+        })
+        .collect();
+    let first = link.call("answer", &q, 10, || Status::Clean).unwrap();
+    for (path, data) in original {
+        put(&path, &data);
+    }
+    let second = link.call("answer", &q, 10, || Status::Dirty).unwrap();
+    assert_eq!(link.accept(&first, 11).unwrap()["status"], "clean");
+    assert!(matches!(link.accept(&second, 12), Err(Error::Conflict)));
+    assert!(matches!(link.accept(&first, 13), Err(Error::Replay)));
+}
+
+#[test]
+fn candidate_changes_during_observation_and_after_signing_retire_the_nonce() {
+    let link = Link::new();
+    let q = link.ask();
+    let path = link.sender.ws(link.sender.a).join("bay.toml");
+    let original = fs::read(&path).unwrap();
+    let result = link.call("answer", &q, 12, || {
+        put(&path, b"new candidate");
+        Status::Dirty
+    });
+    assert!(result.is_err());
+    put(&path, &original);
+    assert!(matches!(
+        link.call("answer", &q, 13, || unreachable!()),
+        Err(Error::Replay)
+    ));
+    let q = link
+        .call("request", &Value::Null, 14, || unreachable!())
+        .unwrap();
+    let a = link.call("answer", &q, 14, || Status::Unknown).unwrap();
+    link.receiver.configure(link.receiver.a, 3, "");
+    assert!(matches!(link.accept(&a, 15), Err(Error::Denied)));
+    assert!(matches!(
+        link.call("answer", &q, 44, || unreachable!()),
+        Err(Error::Denied)
+    ));
+}
+
+#[test]
+fn unpaired_signer_and_expired_answer_do_not_consume_a_request() {
+    let link = Link::new();
+    let q = link.ask();
+    let answer = link.call("answer", &q, 11, || Status::Clean).unwrap();
+    let other = Link::new();
+    let unrelated = other
+        .call("answer", &other.ask(), 12, || Status::Dirty)
+        .unwrap();
+    assert!(matches!(link.accept(&unrelated, 12), Err(Error::Denied)));
+    assert!(matches!(link.accept(&answer, 40), Err(Error::Replay)));
+    assert!(matches!(link.accept(&answer, 39), Err(Error::Rollback)));
+}

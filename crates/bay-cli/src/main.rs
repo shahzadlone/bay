@@ -49,6 +49,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
   bay policy list|grant-model|grant-git|revoke
   bay peer note|release|receive|list|cancel
+  bay peer identity | request|answer|accept|receipt PEER_UUID CHANNEL
   bay image add --oci LAYOUT --digest sha256:HEX
   bay migrate --barrier process|container|gvisor [--oci DIGEST] --key KEY --out BACKUP -n
   bay migrate --barrier microvm|fullvm --image HEX --key KEY --out BACKUP -n
@@ -273,6 +274,14 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         "microVM Draft supports open, shell, start, exec and stop; no process terminal or network grants"
     );
     match cmd {
+        "peer"
+            if matches!(
+                rest.first().map(String::as_str),
+                Some("identity" | "request" | "answer" | "accept" | "receipt")
+            ) =>
+        {
+            Ok(bay_peers::device(root, &ws, rest, git::remote_status)?)
+        }
         "peer" => Ok(bay_peers::run(root, &ws, &args)?),
         "attach" if rest.len() == 1 => {
             require!(

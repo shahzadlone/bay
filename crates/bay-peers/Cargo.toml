@@ -6,6 +6,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+ed25519-dalek = "2.2"
+hex = "0.4"
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "zeroize"] }
 getrandom = { version = "0.3", features = ["std"] }
 hmac = "0.12"

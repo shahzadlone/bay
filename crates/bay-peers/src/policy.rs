@@ -29,12 +29,16 @@ impl Direction {
 pub(crate) enum Kind {
     #[serde(rename = "note.v1")]
     Note,
+    #[serde(rename = "status.v1")]
+    Status,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 enum Review {
     #[serde(rename = "each")]
     Each,
+    #[serde(rename = "automatic")]
+    Automatic,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -49,6 +53,8 @@ struct Channel {
     max_bytes: usize,
     ttl_seconds: u64,
     review: Review,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    peer_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bridge: Option<crate::bridge::Bridge>,
 }
@@ -91,6 +97,13 @@ impl Peers {
                 || !(1..=MAX_BYTES).contains(&row.max_bytes)
                 || !(1..=MAX_TTL).contains(&row.ttl_seconds)
                 || row.bridge.as_ref().is_some_and(|b| !b.valid())
+                || !match (&row.kind, &row.review, &row.peer_key) {
+                    (Kind::Note, Review::Each, None) => true,
+                    (Kind::Status, Review::Automatic, Some(key)) => {
+                        row.bridge.is_none() && crate::device::verify_key(key).is_ok()
+                    }
+                    _ => false,
+                }
             {
                 return Err(Error::Policy);
             }
@@ -203,6 +216,31 @@ impl Endpoint {
             },
             peers: lock.peers,
         })
+    }
+
+    pub(crate) fn status_grant(
+        &self,
+        peer: Uuid,
+        channel: &str,
+        outbound: bool,
+    ) -> Result<(&str, usize, u64)> {
+        let row = self
+            .peers
+            .channels
+            .iter()
+            .find(|row| {
+                row.kind == Kind::Status
+                    && row.peer == peer
+                    && row.channel == channel
+                    && self.peers.direction.allows(outbound)
+                    && row.direction.allows(outbound)
+            })
+            .ok_or(Error::Denied)?;
+        Ok((
+            row.peer_key.as_deref().ok_or(Error::Denied)?,
+            row.max_bytes,
+            row.ttl_seconds,
+        ))
     }
 
     pub fn bridge(&self, target: &Self, channel: &str) -> Result<Option<&crate::bridge::Bridge>> {
