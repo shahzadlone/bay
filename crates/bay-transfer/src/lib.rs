@@ -1,4 +1,4 @@
-//! Standalone verification of legacy VM backups and cold Draft recovery.
+//! Encrypted VM backups, standalone verification and cold Draft recovery.
 //! A recovered tree is data, not an enrollment, a grant, or a new writer.
 #![forbid(unsafe_code)]
 
@@ -6,6 +6,8 @@ mod legacy;
 mod storage;
 mod stream;
 mod workspace;
+
+pub use legacy::{VmBackup, VmExport, stage_vm};
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -57,8 +59,12 @@ pub enum Error {
     Inventory,
     #[error("VM archives require VM recovery, not a process workspace import")]
     LegacyImport,
-    #[error("owner-bound moves require ownership transfer, not cold VM extraction")]
+    #[error("owner-bound moves cannot be extracted or restored as backups")]
     MoveImport,
+    #[error("VM restore requires one backup project and a distinct new project ID")]
+    Fork,
+    #[error("expected a stopped, independent network-off VM")]
+    ColdVm,
     #[error("expected a complete UUID Draft workspace with matching configuration")]
     Workspace,
     #[error("unsupported workspace entry, metadata, mount, or escaping link")]
@@ -90,6 +96,34 @@ pub fn verify(key: &Path, archive: &Path) -> Result<Inventory> {
 /// The caller must hold the exclusive workspace lifecycle lock, verify the
 /// approved record and exclude writers (including active recovery operations).
 pub fn export(ws: &Path, key: &Path, dest: &Path) -> Result<()> {
+    export_tree(ws, key, dest, None)
+}
+
+/// The caller owns the exclusive lifecycle and original locks and supplies
+/// the descriptor checked against the registered Live identity.
+pub fn export_original(
+    ws: &Path,
+    key: &Path,
+    dest: &Path,
+    original: &Path,
+    dir: std::fs::File,
+) -> Result<()> {
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    if key.canonicalize()?.starts_with(original) || parent.canonicalize()?.starts_with(original) {
+        return Err(Error::Output);
+    }
+    export_tree(ws, key, dest, Some((original, dir)))
+}
+
+fn export_tree(
+    ws: &Path,
+    key: &Path,
+    dest: &Path,
+    original: Option<(&Path, std::fs::File)>,
+) -> Result<()> {
     let root = ws.parent().and_then(Path::parent).ok_or(Error::Workspace)?;
     if ws.canonicalize()? != ws || !ws.starts_with(root.join("workspaces")) {
         return Err(Error::Workspace);
@@ -101,7 +135,7 @@ pub fn export(ws: &Path, key: &Path, dest: &Path) -> Result<()> {
     let output = storage::Output::new(root, dest, false)?;
     let mut file = output.temporary()?;
     let mut writer = Sealer::new(&mut file, &key, Version::Workspace)?;
-    workspace::send(ws, &mut writer)?;
+    workspace::send(ws, &mut writer, original)?;
     writer.finish()?;
     output.publish(file)
 }
@@ -185,7 +219,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             }
             let output = storage::Output::new(root, &out, false)?;
             let stage = output.stage()?;
-            legacy::receive(reader, Some(stage.dir.path()))?;
+            legacy::extract(reader, stage.dir.path())?;
             output.install(stage)
         }
     }

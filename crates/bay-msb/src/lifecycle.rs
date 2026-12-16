@@ -76,6 +76,15 @@ pub(super) fn initialize(
     )
 }
 
+pub(super) fn verify_restore(machine: &dyn Machine, p: &Project) -> Result<()> {
+    pair(machine, p)?;
+    let status = inspect(machine, p)?;
+    require(
+        status.initialized && !status.live,
+        "restored checkout missing or guest terminal unexpectedly live",
+    )
+}
+
 fn rollback(machine: &dyn Machine, db: &mut Locked<'_>) -> Result<()> {
     if machine.state(&db.project)? == State::Running {
         machine.stop(&db.project)?;

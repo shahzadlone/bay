@@ -29,6 +29,21 @@ pub(super) fn absent(path: &Path) -> Result<bool> {
     }
 }
 
+pub(super) fn shared(root: &Path) -> Result<File> {
+    let guard = File::options()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(root)?;
+    flock(&guard, FlockOperation::NonBlockingLockShared)?;
+    Ok(guard)
+}
+
+pub(super) fn target_lock(root: &Path, id: &str) -> Result<File> {
+    require(bay_core::valid_id(id), "invalid project identity")?;
+    private(&root.join("locks"))?;
+    exclusive(&root.join("locks").join(format!("{id}.lock")))
+}
+
 pub(super) fn exclusive(path: &Path) -> Result<File> {
     let file = OpenOptions::new()
         .read(true)
@@ -135,7 +150,8 @@ impl<'a> Locked<'a> {
                 && (matches!(
                     project.phase.as_str(),
                     "stopped" | "starting" | "running" | "maintenance" | "stopping"
-                ) || stopping && matches!(project.phase.as_str(), "creating" | "failed")),
+                ) || stopping
+                    && matches!(project.phase.as_str(), "creating" | "failed" | "importing")),
             "fenced or incomplete registration; refusing lifecycle operation",
         )?;
         require(
@@ -156,15 +172,38 @@ impl<'a> Locked<'a> {
     // The caller holds the shared registry and exclusive catalog locks through
     // publication. A Draft rename/enroll takes the exclusive registry lock.
     pub(super) fn reserve(root: &'a Path, project: Project) -> Result<Self> {
+        let lock = target_lock(root, &project.id)?;
+        let receipts = root.join("transfer-receipts");
+        if !absent(&receipts)? {
+            private(&receipts)?;
+            require(
+                absent(&receipts.join(format!("{}.json", project.id)))?,
+                "project ID reserved by an import",
+            )?;
+        }
+        Self::reserve_target(root, project, lock, false).map(|(db, _)| db)
+    }
+
+    // Only a matching durable receipt can allow a retry. Require the complete
+    // importing record, not just its ID, to match before touching native state.
+    pub(super) fn reserve_target(
+        root: &'a Path,
+        project: Project,
+        lock: File,
+        claimed: bool,
+    ) -> Result<(Self, bool)> {
         project.validate()?;
-        private(&root.join("locks"))?;
-        let lock = exclusive(&root.join("locks").join(format!("{}.lock", project.id)))?;
         let rows = bay_core::list(root)?;
         require(
             rows.is_empty() || !absent(&root.join("runtime"))?,
             "registered VMs without a runtime; restore the registry first",
         )?;
+        let mut resume = false;
         for existing in rows {
+            if claimed && project.phase == "importing" && existing == project {
+                resume = true;
+                continue;
+            }
             require(
                 existing.id != project.id && existing.vm != project.vm,
                 "project or VM already registered",
@@ -181,11 +220,14 @@ impl<'a> Locked<'a> {
             "interrupted network replacement; reconcile before enrollment",
         )?;
         check_drafts(root, &project)?;
-        Ok(Self {
-            root,
-            project,
-            _lock: lock,
-        })
+        Ok((
+            Self {
+                root,
+                project,
+                _lock: lock,
+            },
+            resume,
+        ))
     }
 
     pub(super) fn phase(&mut self, phase: &str) -> Result<()> {

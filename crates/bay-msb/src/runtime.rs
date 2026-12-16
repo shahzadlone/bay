@@ -1,4 +1,5 @@
 mod provision;
+mod transfer;
 
 use crate::{
     Result, admission, disk,
@@ -193,6 +194,15 @@ impl<'a> Native<'a> {
         inspect::census(&bytes, project)
     }
 
+    fn image_digest(&self, project: &Project) -> Result<String> {
+        let receipt = self.base.join("images").join(&project.image);
+        require(
+            disk::regular(&receipt)?.len() == 71,
+            "invalid native image receipt",
+        )?;
+        Ok(fs::read_to_string(receipt)?)
+    }
+
     fn exec(&self, project: &Project, tty: bool) -> Command {
         let mut cmd = self.local();
         cmd.args(["exec", if tty { "--tty" } else { "--stream" }]);
@@ -221,12 +231,7 @@ impl<'a> Native<'a> {
 impl Machine for Native<'_> {
     fn state(&self, project: &Project) -> Result<State> {
         let state = self.census(project)?;
-        let receipt = self.base.join("images").join(&project.image);
-        require(
-            disk::regular(&receipt)?.len() == 71,
-            "invalid native image receipt",
-        )?;
-        let digest = fs::read_to_string(receipt)?;
+        let digest = self.image_digest(project)?;
         let bytes = self.admin("inspect", &["--format", "json", &project.vm])?;
         inspect::verify(&bytes, project, state, &digest)?;
         disk::verify(&self.base, &self.short, project)?;

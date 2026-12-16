@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "zeroize"] }
+bay-core = { path = "../bay-core" }
 clap.workspace = true
 getrandom = { version = "0.3", features = ["std"] }
 hkdf = "0.12"

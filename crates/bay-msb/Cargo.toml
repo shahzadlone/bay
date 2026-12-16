@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 bay-core = { path = "../bay-core" }
 bay-profiles = { path = "../bay-profiles" }
+bay-transfer = { path = "../bay-transfer" }
 clap.workspace = true
 libc.workspace = true
 rustix.workspace = true
@@ -19,3 +20,4 @@ tempfile.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 uuid.workspace = true
+zstd = { version = "0.13", default-features = false }

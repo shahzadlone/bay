@@ -1,4 +1,8 @@
-use std::io::Cursor;
+use std::{
+    fs::{self, File, Permissions},
+    io::Cursor,
+    os::unix::fs::{MetadataExt, PermissionsExt},
+};
 
 use sha2::{Digest, Sha256};
 
@@ -46,7 +50,6 @@ fn check(metadata: &str, trailing: &[u8]) -> Result<Inventory> {
 
 #[test]
 fn vm_recovery_publishes_only_complete_backups() -> Result<()> {
-    use std::{fs, os::unix::fs::PermissionsExt};
     let temp = tempfile::tempdir()?;
     let base = temp.path();
     let key = base.join("key");
@@ -86,6 +89,119 @@ fn vm_recovery_publishes_only_complete_backups() -> Result<()> {
     assert_eq!(fs::read(target.join("object-000"))?, b"base");
     assert_eq!(fs::read(target.join("object-001"))?, b"disk");
     assert!(recover().is_err());
+    Ok(())
+}
+
+#[test]
+fn cold_fork_preserves_work_and_pins_but_not_writer_authority() -> Result<()> {
+    let temp = tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir()?;
+    let base = temp.path();
+    let root = base.join("registry");
+    fs::create_dir(&root)?;
+    let key = base.join("key");
+    crate::keygen(&root, &key)?;
+    let archive = base.join("cold.bay");
+    let disk = base.join("disk");
+    let image = base.join("image");
+    let marker = b"private-cold-work";
+    let profile = b"immutable-profile";
+    fs::write(&disk, marker)?;
+    fs::write(&image, b"base")?;
+    let id = "b22b32f3-08ba-4bfe-91d2-b24063c9989a";
+    let p = bay_core::Project {
+        version: 1,
+        owner: "a".repeat(32),
+        id: "source".into(),
+        vm: "bay-synthetic".into(),
+        generation: 17,
+        phase: "stopped".into(),
+        binding: "/synthetic/host".into(),
+        network: "off".into(),
+        memory_mib: 512,
+        cpus: 2,
+        disk_gib: 4,
+        image: format!("{:x}", Sha256::digest(b"base")),
+        applied: format!("{:x}", Sha256::digest(profile)),
+        profile: "@daily".into(),
+        cwd: "/work/repo/sub".into(),
+        entry_kind: "omp".into(),
+        entry: Some(vec!["omp".into(), "<a&b>".into()]),
+        conversation: id.into(),
+        conversations: [("omp".into(), id.into())].into(),
+        entry_cwds: [("pi".into(), "/work/repo/other".into())].into(),
+        ..Default::default()
+    };
+    let seal = |p| {
+        crate::VmExport::new(&root, &key, &archive)?.seal(
+            p,
+            File::open(&image)?,
+            Some(profile),
+            File::open(&disk)?,
+        )
+    };
+    let mut invalid = p.clone();
+    invalid.phase = "running".into();
+    assert!(matches!(seal(invalid), Err(Error::ColdVm)));
+    fs::write(&image, b"changed")?;
+    assert!(matches!(seal(p.clone()), Err(Error::Inventory)));
+    assert!(!archive.exists());
+    fs::write(&image, b"base")?;
+    seal(p.clone())?;
+    assert!(matches!(seal(p.clone()), Err(Error::Output)));
+    assert_eq!(archive.metadata()?.mode() & 0o777, 0o600);
+    assert!(
+        !fs::read(&archive)?
+            .windows(marker.len())
+            .any(|w| w == marker)
+    );
+    assert_eq!(crate::verify(&key, &archive)?.projects, ["source"]);
+    let stage = |id: &str| crate::stage_vm(&root, &key, &archive, id.into(), "b".repeat(32));
+    for invalid in ["source", "../elsewhere", id] {
+        assert!(matches!(stage(invalid), Err(Error::Fork)));
+    }
+    let (data, fork) = stage("fork")?;
+    assert_eq!(fork.id, "fork");
+    assert_ne!(fork.vm, p.vm);
+    assert_eq!(fork.generation, 1);
+    assert_eq!(fork.owner, "b".repeat(32));
+    assert_eq!(fork.network, "off");
+    assert!(fork.binding.is_empty() && fork.parent.is_empty() && fork.destination.is_empty());
+    assert_eq!(fork.entry, p.entry);
+    assert_eq!(fork.conversation, id);
+    assert_eq!(fork.conversations, p.conversations);
+    assert_eq!(fork.entry_cwds, p.entry_cwds);
+    assert_eq!(fork.profile, p.applied);
+    assert_eq!(fork.disk_size_gib(), 4);
+    assert_eq!(data.wanted, "@daily");
+    assert_eq!(fs::read(&data.image)?, b"base");
+    assert_eq!(fs::read(&data.snapshot)?, marker);
+    assert_eq!(fs::read(data.profile.as_ref().unwrap())?, profile);
+    drop(data);
+    let mut bytes = fs::read(&archive)?;
+    let last = bytes.last_mut().unwrap();
+    *last ^= 1;
+    fs::write(&archive, bytes)?;
+    assert!(matches!(stage("fork"), Err(Error::Authentication)));
+    assert!(fs::read_dir(&root)?.next().is_none());
+    Ok(())
+}
+
+#[test]
+fn one_target_cannot_consume_a_library() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("registry");
+    fs::create_dir(&root)?;
+    let archive = temp.path().join("sealed");
+    let key = temp.path().join("key");
+    fs::write(&key, [17; 32])?;
+    fs::set_permissions(&key, Permissions::from_mode(0o600))?;
+    let stage = || crate::stage_vm(&root, &key, &archive, "new".into(), "b".repeat(32));
+    let meta = manifest();
+    fs::write(&archive, sealed(&meta, b"")?)?;
+    assert!(matches!(stage(), Err(Error::Fork)));
+    assert!(fs::read_dir(&root)?.next().is_none());
     Ok(())
 }
 

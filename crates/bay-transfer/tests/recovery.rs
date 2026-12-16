@@ -307,6 +307,13 @@ fn verifies_go_move_but_cannot_restore_it_as_a_draft() -> Result<()> {
         r#"{"kind":"move","destination_owner":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","projects":["alpha"]}"#
     );
     let dest = temp.path().join("dest");
+    let registry = temp.path().join("registry");
+    fs::create_dir(&registry)?;
+    assert!(matches!(
+        bay_transfer::stage_vm(&registry, &key, &archive, "fork".into(), "b".repeat(32)),
+        Err(Error::MoveImport)
+    ));
+    assert!(fs::read_dir(&registry)?.next().is_none());
     assert!(matches!(
         import(temp.path(), &key, &archive, &dest),
         Err(Error::LegacyImport)

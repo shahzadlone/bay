@@ -1,16 +1,14 @@
 use crate::{
     Error, Result, admission, image,
-    registry::{Locked, exclusive},
+    registry::{Locked, exclusive, shared},
     require,
     runtime::Native,
 };
 use bay_core::Project;
 use clap::Parser;
-use rustix::fs::{FlockOperation, flock};
 use std::{
     fs::File,
     io::{self, Read, Write},
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -51,11 +49,7 @@ struct Enroll {
 /// Register an operator-selected local Docker archive or enroll one offline VM.
 /// `args` includes the subcommand. Neither operation initializes BAY_HOME.
 pub fn create(root: &Path, args: &[String]) -> Result<()> {
-    let guard = File::options()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(root)?;
-    flock(&guard, FlockOperation::NonBlockingLockShared)?;
+    let _guard = shared(root)?;
     let owner = bay_core::owner(root)?;
     let result = match args {
         [image, add, ..] if image == "image" && add == "add" => {

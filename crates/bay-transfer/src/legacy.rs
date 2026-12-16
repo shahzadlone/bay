@@ -1,4 +1,6 @@
-//! Authenticate v1 VM streams; only cold backups can become inert files.
+//! The v1 VM wire format. Never project registry authority onto the wire.
+mod backup;
+pub use backup::{VmBackup, VmExport, stage_vm};
 #[cfg(test)]
 mod tests;
 
@@ -253,6 +255,7 @@ impl Project {
                 || self.conversation.is_empty()
                 || native_id(&self.conversation))
             && matches!(kind, "" | "shell" | "exec" | "none" | "omp" | "pi")
+            && self.entry_argv.len() <= 128
             && self
                 .entry_argv
                 .iter()
@@ -273,7 +276,7 @@ fn go_arch() -> &'static str {
 }
 
 impl Manifest {
-    fn validate(self, actual: &[Object]) -> Result<Inventory> {
+    fn validate(&self) -> Result<()> {
         let moving = !self.destination_owner.is_empty();
         if self.version != 1
             || self.architecture != go_arch()
@@ -289,9 +292,6 @@ impl Manifest {
         {
             return Err(Error::Manifest);
         }
-        if self.objects != actual {
-            return Err(Error::Inventory);
-        }
         let mut ids = HashSet::new();
         let mut needed = HashSet::new();
         for p in &self.projects {
@@ -305,20 +305,28 @@ impl Manifest {
             }
         }
         // Multiple projects can share a base or have byte-identical snapshots.
-        let present: HashSet<_> = actual.iter().map(|o| (o.kind, &o.sha256)).collect();
+        let present: HashSet<_> = self.objects.iter().map(|o| (o.kind, &o.sha256)).collect();
         if present != needed {
             return Err(Error::Inventory);
         }
-        Ok(Inventory {
-            kind: if moving { "move" } else { "backup" },
-            destination_owner: moving.then_some(self.destination_owner),
-            projects: self.projects.into_iter().map(|p| p.id).collect(),
-        })
+        Ok(())
+    }
+
+    fn encode(&self) -> Result<Vec<u8>> {
+        let mut canonical = Vec::new();
+        self.serialize(&mut Serializer::with_formatter(&mut canonical, GoJson))?;
+        Ok(canonical)
     }
 }
 
 pub(crate) fn verify(reader: Reader<'_>) -> Result<Inventory> {
-    receive(reader, None)
+    let (manifest, _) = receive(reader, None)?;
+    let moving = !manifest.destination_owner.is_empty();
+    Ok(Inventory {
+        kind: if moving { "move" } else { "backup" },
+        destination_owner: moving.then_some(manifest.destination_owner),
+        projects: manifest.projects.into_iter().map(|p| p.id).collect(),
+    })
 }
 
 fn create(path: &Path) -> Result<File> {
@@ -329,41 +337,50 @@ fn create(path: &Path) -> Result<File> {
         .open(path)?)
 }
 
-pub(crate) fn receive(mut reader: Reader<'_>, stage: Option<&Path>) -> Result<Inventory> {
+fn check_size(tag: u8, size: u64) -> Result<()> {
+    let limit = match tag {
+        b'I' => 32_u64 << 30,
+        b'S' => 8 << 30,
+        b'P' => 8 << 20,
+        b'M' => 1 << 20,
+        _ => return Err(Error::Manifest),
+    };
+    if size == 0 || size > limit {
+        return Err(Error::StreamLimit);
+    }
+    Ok(())
+}
+
+pub(super) fn extract(reader: Reader<'_>, dir: &Path) -> Result<()> {
+    let (_, json) = receive(reader, Some(dir))?;
+    let mut metadata = create(&dir.join("manifest.json"))?;
+    metadata.write_all(&json)?;
+    metadata.sync_all()?;
+    Ok(())
+}
+
+fn receive(mut reader: Reader<'_>, stage: Option<&Path>) -> Result<(Manifest, Vec<u8>)> {
     let mut actual = Vec::new();
     loop {
         let [tag] = reader.array()?;
         let size = u64::from_be_bytes(reader.array()?);
-        let limit = match tag {
-            b'I' => 32_u64 << 30,
-            b'S' => 8 << 30,
-            b'P' => 8 << 20,
-            b'M' => 1 << 20,
-            _ => return Err(Error::Manifest),
-        };
-        if size == 0 || size > limit {
-            return Err(Error::StreamLimit);
-        }
+        check_size(tag, size)?;
         if tag == b'M' {
             let mut json = vec![0; size as usize];
             reader.read(&mut json)?;
             reader.finish()?;
             let manifest: Manifest = serde_json::from_slice(&json)?;
-            let mut canonical = Vec::with_capacity(json.len());
-            manifest.serialize(&mut Serializer::with_formatter(&mut canonical, GoJson))?;
-            if json != canonical {
+            if json != manifest.encode()? {
                 return Err(Error::Manifest);
             }
-            let inventory = manifest.validate(&actual)?;
-            if let Some(dir) = stage {
-                if inventory.destination_owner.is_some() {
-                    return Err(Error::MoveImport);
-                }
-                let mut metadata = create(&dir.join("manifest.json"))?;
-                metadata.write_all(&json)?;
-                metadata.sync_all()?;
+            if manifest.objects != actual {
+                return Err(Error::Inventory);
             }
-            return Ok(inventory);
+            manifest.validate()?;
+            if stage.is_some() && !manifest.destination_owner.is_empty() {
+                return Err(Error::MoveImport);
+            }
+            return Ok((manifest, json));
         }
         if actual.len() == OBJECTS {
             return Err(Error::StreamLimit);

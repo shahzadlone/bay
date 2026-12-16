@@ -35,7 +35,7 @@ fn put(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn fixture(p: &Project) -> Result<TempDir> {
+pub(super) fn fixture(p: &Project) -> Result<TempDir> {
     let temp = tempfile::tempdir()?;
     for dir in [
         temp.path().to_owned(),

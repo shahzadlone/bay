@@ -111,6 +111,10 @@ impl Output {
         Ok(Self { parent, path })
     }
 
+    pub(crate) fn check_space(&self, bytes: u64) -> Result<()> {
+        check_space(&self.parent, bytes)
+    }
+
     pub(crate) fn temporary(&self) -> Result<NamedTempFile> {
         let file = NamedTempFile::new_in(&self.parent)?;
         file.as_file()

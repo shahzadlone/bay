@@ -17,7 +17,11 @@ use super::{
 };
 use crate::{Error, Result, stream::Sealer};
 
-pub(crate) fn send(ws: &Path, output: &mut Sealer<'_>) -> Result<()> {
+pub(crate) fn send(
+    ws: &Path,
+    output: &mut Sealer<'_>,
+    original: Option<(&Path, File)>,
+) -> Result<()> {
     let name = ws
         .file_name()
         .and_then(|s| s.to_str())
@@ -33,8 +37,12 @@ pub(crate) fn send(ws: &Path, output: &mut Sealer<'_>) -> Result<()> {
     };
     let root = File::open(ws)?;
     let dev = root.metadata()?.dev();
+    if let Some((path, file)) = &original {
+        unchanged(&file.metadata()?, &path.symlink_metadata()?)?;
+    }
     let mut tree = Capture {
         ws,
+        original,
         root,
         dev,
         listed: 0,
@@ -61,6 +69,7 @@ pub(crate) fn send(ws: &Path, output: &mut Sealer<'_>) -> Result<()> {
 
 struct Capture<'workspace> {
     ws: &'workspace Path,
+    original: Option<(&'workspace Path, File)>,
     root: File,
     dev: u64,
     listed: u64,
@@ -82,9 +91,28 @@ fn unchanged(before: &Metadata, after: &Metadata) -> Result<()> {
 }
 
 impl Capture<'_> {
+    fn source<'a>(&'a self, path: &'a Path) -> (&'a Path, &'a File, &'a Path) {
+        if let (Some((live, fd)), Ok(relative)) = (&self.original, path.strip_prefix("project")) {
+            return (
+                live,
+                fd,
+                if relative.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    relative
+                },
+            );
+        }
+        (self.ws, &self.root, path)
+    }
+    fn full(&self, path: &Path) -> std::path::PathBuf {
+        let (base, _, relative) = self.source(path);
+        base.join(relative)
+    }
     fn open(&self, path: &Path, flags: OFlags) -> Result<File> {
+        let (_, root, path) = self.source(path);
         Ok(File::from(openat2(
-            &self.root,
+            root,
             path,
             flags | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
@@ -97,7 +125,7 @@ impl Capture<'_> {
             || meta.gid() != getgid().as_raw()
             || meta.mode() & 0o7000 != 0
             || meta.dev() != self.dev
-            || llistxattr_query(self.ws.join(path))? != 0
+            || llistxattr_query(self.full(path))? != 0
         {
             return Err(Error::UnsafeEntry);
         }
@@ -143,7 +171,7 @@ impl Capture<'_> {
         }
         let meta = self.open(path, OFlags::PATH)?.metadata()?;
         let mut node = self.describe(path, &meta)?;
-        let full = self.ws.join(path);
+        let full = self.full(path);
         let mut source = None;
         let mut data = None;
         if node.kind == b'F' {

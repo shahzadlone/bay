@@ -1,6 +1,7 @@
 //! Offline enrollment and lifecycle operations on operator-owned v1 microVMs.
 
 mod admission;
+mod backup;
 mod disk;
 mod enroll;
 mod image;
@@ -8,9 +9,11 @@ mod inspect;
 mod lifecycle;
 mod registry;
 mod runtime;
+mod snapshot;
 #[cfg(test)]
 mod tests;
 
+pub use backup::backup;
 pub use enroll::create;
 
 use std::{
@@ -27,6 +30,8 @@ pub enum Error {
     Registry(#[from] bay_core::Error),
     #[error(transparent)]
     Profile(#[from] bay_profiles::Error),
+    #[error(transparent)]
+    Transfer(#[from] bay_transfer::Error),
     #[error("microVM I/O: {0}")]
     Io(#[from] io::Error),
     #[error("invalid microVM JSON at line {}, column {}", .0.line(), .0.column())]
@@ -170,6 +175,9 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     let mut db = registry::Locked::acquire(root, id, matches!(action, Action::Stop))?;
     let native = runtime::Native::setup(root, false)?;
     if matches!(action, Action::Stop) {
+        if db.project.phase == "importing" {
+            return native.quiesce_launch(&db.project);
+        }
         if matches!(db.project.phase.as_str(), "creating" | "failed") {
             return native.abort_enrollment(&mut db);
         }

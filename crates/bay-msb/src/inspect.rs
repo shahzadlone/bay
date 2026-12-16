@@ -105,7 +105,9 @@ fn verify_config(config: &Value, p: &Project, digest: &str) -> Result<()> {
             && config["image_cache_dir"].is_null(),
         "unverified VM name, offline image or native manifest",
     )?;
-    if p.phase == "creating" {
+    if matches!(p.phase.as_str(), "creating" | "importing")
+        || config["labels"].get("bay.owner").is_some()
+    {
         require(
             config["labels"]["bay.owner"] == p.owner,
             "unexpected enrollment owner",

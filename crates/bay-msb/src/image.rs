@@ -9,7 +9,7 @@ use std::{
     path::Path,
 };
 
-const MAX: u64 = 8 << 30;
+pub(super) const MAX: u64 = 8 << 30;
 
 pub(super) fn input(path: &Path, max: u64) -> Result<(File, u64)> {
     let file = File::options()
@@ -90,7 +90,7 @@ impl Member {
 
 // Docker-save only. No extraction, path aliases, extension records, alternate
 // indices, or manifest-selected URLs. Hash the uncompressed layer bytes.
-fn validate(file: &mut File) -> Result<()> {
+pub(super) fn validate(file: &mut File) -> Result<()> {
     file.rewind()?;
     let len = file.metadata()?.len();
     let mut members = HashMap::new();
@@ -160,16 +160,22 @@ fn validate(file: &mut File) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn retained(root: &Path, digest: &str) -> Result<File> {
+pub(super) fn open_retained(root: &Path, digest: &str) -> Result<File> {
     require(bay_core::valid_digest(digest), "invalid image digest")?;
     let dir = root.join("images");
     private(&dir)?;
-    let (mut file, len) = input(&dir.join(format!("{digest}.tar")), MAX)?;
+    let (file, _) = input(&dir.join(format!("{digest}.tar")), MAX)?;
     let meta = file.metadata()?;
     require(
         crate::registry::owned(&meta) && meta.mode() & 0o277 == 0 && meta.nlink() == 1,
         "unsafe retained archive",
     )?;
+    Ok(file)
+}
+
+pub(super) fn retained(root: &Path, digest: &str) -> Result<File> {
+    let mut file = open_retained(root, digest)?;
+    let len = file.metadata()?.len();
     let mut hash = Sha256::new();
     require(
         io::copy(&mut (&mut file).take(len + 1), &mut hash)? == len

@@ -209,8 +209,14 @@ fn portable(bytes: &[u8], catalog: &Catalog) -> Result<Vec<u8>> {
         .get_mut("workspace")
         .and_then(toml::Value::as_table_mut)
         .ok_or(Error::Workspace)?;
-    if workspace.get("mode").and_then(toml::Value::as_str) != Some("copy") {
-        return Err(Error::Workspace);
+    match workspace.get("mode").and_then(toml::Value::as_str) {
+        Some("copy") => (),
+        Some("original") => {
+            // A recovery archive is data only, never Live authority.
+            workspace.insert("mode".into(), "copy".into());
+            workspace.insert("seed".into(), "copy".into());
+        }
+        _ => return Err(Error::Workspace),
     }
     workspace.retain(|key, _| matches!(key, "mode" | "seed"));
     let mut network = toml::Table::new();
