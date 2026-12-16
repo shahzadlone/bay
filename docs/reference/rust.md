@@ -158,6 +158,21 @@ bay status vm-recovered --json
 
 Use only a trusted backup and guest image. The new VM has no folder binding or inherited network grants. Dirty, staged and untracked work and private-home data can be present. An interrupted import reserves the new ID for that archive. Retry the same command, not a different archive under that ID. A completed import cannot be replayed to overwrite later work. Do not use a move archive. Run the [guarded recovery drill](../../scripts/rust-vm.py) with a paired shell image and a disposable local runtime, not a personal registry.
 
+### Move one offline VM instead of forking
+
+Initialize an independent registry on the destination. Get its public ID with `bay owner` there. Verify that ID and that the original project name is free **before** retiring the source. Keep an independent backup. This requires an offline, stopped, independent VM without legacy broker authority.
+
+```sh
+# Source: permanently retire the source registration
+bay move vm-demo --to "$dest_owner" --key "$key" --out "$archive"
+# Destination: after transferring the archive and independently supplying the key
+bay verify --key "$key" "$archive"
+bay import --vm --handoff --key "$key" "$archive"
+bay status vm-demo --json
+```
+
+Bay writes the source retirement record before the ownership manifest can be recovered. The source disk remains stopped. If publication fails after retirement, reissue only to the **same owner** at a new output path. Never remove the retirement record. Retry an interrupted import with the **exact** archive. The destination keeps the project ID and successor generation, not its old VM name or local binding. Bay rejects the wrong owner, a fork request, reuse of an occupied ID and replay after completion. Do not clone registry owner markers or start retained VMs directly. This coordinates two trusted operators; it is not a distributed lock.
+
 ## Exchange a note
 
 Two stopped local Drafts can opt into reciprocal channels in their approved configs. Use the other UUID on each side. Set both directions below to `out` on the sender and `in` on the receiver. `none` denies and `both` permits either direction subject to the other endpoint.
@@ -182,7 +197,28 @@ bay peer --id "$receiver" receive "$sender" "$exchange" -n
 bay peer --id "$receiver" receive "$sender" "$exchange" --confirm "$receiver_plan"
 ```
 
-The first review produces an exchange ID and release plan. The receiver independently reviews the staged note. Receipt does not write a project file or execute text. This is same-host custody, **not** remote PINC replication or Vera authorization. `bay observe` and `bay catalog query --json` use the local observation journal. Do not grant administrative privileges to get a remote projection working.
+The first review produces an exchange ID and release plan. The receiver independently reviews the staged note. Receipt does not write a project file or execute text. The default is local custody with no external service.
+
+### Optional private PINC and Vera exercise
+
+Use synthetic notes only. This exercises a **pair on one host**, not remote discovery, persistent identities or database replication. The controller evaluates the current reciprocal approvals with [Vera](../../tools/bay-vera/src/policy.rs) before release and receiver review. A separate [PINC helper](../../tools/bay-pinc/src/transport.rs) carries only sealed bytes between two mutually pinned ephemeral peers on isolated loopback. The controller requires identical ciphertext back before marking the note staged. Neither helper can approve a filesystem write or expand a channel.
+
+Build separately from the checkout. Review the optional dependencies and licenses before distribution. Place the binaries outside every workspace in the private host registry.
+
+```sh
+mkdir -m 700 "$BAY_HOME/helpers"
+for tool in bay-vera bay-pinc; do
+    cargo build --locked --manifest-path "tools/$tool/Cargo.toml" --target-dir target/helpers
+    install -m 500 "target/helpers/debug/$tool" "$BAY_HOME/helpers/$tool"
+    sha256sum "$BAY_HOME/helpers/$tool"
+done
+```
+
+On **both** channel entries, below `review = "each"`, add `[peers.channels.bridge]` with `pinc_sha256` and `vera_sha256` set to the respective quoted lowercase digests. Approve both revisions independently. A missing binary, digest disagreement, timeout or denial blocks delivery; there is no downgrade to the ordinary local channel. Use `bay peer ... list` to check custody before retrying. Approval, expiry and cancellation still apply.
+
+## Inspect the observation catalog
+
+`bay observe` and `bay catalog query --json` use the local observation journal. Do not grant administrative privileges to get a remote projection working.
 
 For a synthetic private catalog, follow the [pinned DefraDB.rs fixture](../../crates/bay-catalog/src/lib.rs). Scoped replay and independent verification use separate non-admin identities on isolated loopback. `bay catalog rebuild --defra` repairs gaps; `bay catalog query --defra` refuses a stale projection. The v0.20.0 release does not honor the required direct grants. Do not grant admin as a workaround.
 
