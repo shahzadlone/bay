@@ -78,7 +78,7 @@ Proposed CLI vocabulary: `bay trial create --from latest`, `bay trial list`, `ba
 
 ### Gents and Afterburner
 
-Also support the reverse direction: [a delegated Bay package inside managed execution](programmable-workspaces.md#two-integration-directions). This is a client of scoped operations, not an administrative API or a second runtime around Gents. Keep build verification and deployment separate from importing Trial files. The [integration experiments](programmable-workspace-lab.md) exercised a finite message broker and actual source tools separately; a resident embedded binding remains unqualified.
+Also support the reverse direction: [a delegated Bay package inside managed execution](programmable-workspaces.md#two-integration-directions). This is a client of scoped operations, not an administrative API or a second runtime around Gents. Keep build verification and deployment separate from importing Trial files. The [integration experiments](programmable-workspace-lab.md) exercised the pieces separately. The [resident JS fixture](../../tools/programmable/README.md) combines them for one offline application, not a general client binding.
 
 **First run Gents as an ordinary confined harness.** Its [embedded engine](https://github.com/gents-ai/gents/blob/98d2582cba4d4c0d81717733f86bbf68dbc2fbd2/crates/gents-pack/src/plugin/script_engine.rs) already owns managed JavaScript execution. Do not wrap the node in a second copy of Burn or duplicate its tool registry. Qualify real node startup, model brokerage, child lifecycle and cold recovery with synthetic identities before advertising support.
 

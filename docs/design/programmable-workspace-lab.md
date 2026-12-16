@@ -4,6 +4,8 @@
 
 **Result:** a real Gents source plugin traveled through an experimental inventory, an offline Bay Draft, two Trials and a second node. A separately tested JavaScript broker requested real Bay operations. Protected semantic retrieval returned the right answers but did not use the vector index. These were **separate controlled runs**, not a shipped SDK or a production end-to-end pipeline.
 
+**Follow-up:** the [runnable joint prototype](../../tools/programmable/README.md) now connects a Rust profile, Gents and the host gate in one workflow. Its matched timing controls are separate from experiment 10. The ten original studies below used disposable probes.
+
 ## Setup and evidence boundary
 
 - Linux x86-64; optimized Bay binary SHA-256 `04a1ea4b0141974fc9d0f9e3105397ab631261a131f83575f42b5862bf69a995`. Private temporary directories, isolated homes and `BAY_HOME` registries, offline Process Drafts and Bubblewrap namespaces. The source, transfer and Gents control used tmpfs. Do not use a real user home, key, model subscription, registry or running service. Disposable nodes, archives, models and probes were removed. This is a repeat protocol, not a checked-in runner.

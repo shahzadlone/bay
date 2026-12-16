@@ -4,6 +4,8 @@
 
 A developer can enter a folder with `bay`, start a shell or OMP and recover work without a database, agent framework, JavaScript engine, account or paid service. An agent should also be able to create, inspect, test and propose changes to a workspace without opening a shell. Both paths should use the same identity, history and approval rules.
 
+**Try the [resident JS prototype](../../tools/programmable/README.md).** It connects the [Rust BWF source profile](../../tools/programmable/bwf/PROFILE.md) to real Gents builds on two local identities. One recipient conversation drives four embedded Afterburner calls with host-checked Bay operations between them. This implements a fixed application, not the full SDK below.
+
 ## Two integration directions
 
 ```mermaid

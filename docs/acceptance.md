@@ -74,7 +74,7 @@ Report model and suite revisions, workload digest, runtime and tool versions, ef
 
 The Linux pilot exercised Gents rc8 source builds, a managed Burn broker, a fixture-specific BWF inventory, private Draft reconciliation, independent source and install state, protected DefraDB retrieval, Trial selection, native and managed JS, two local node identities and comparative timings. These separate experiments do **not** ship a package or qualify automatic cross-node moves.
 
-For release, repeat with a real embedded binding, conflicting writers, a lost result and revoked access. Require byte-specific receipts, explicit scope before restore, no implicit install, no host control transport in a workload, no search results after revocation and no silent policy relaxation for index speed. Include distinguishing test cases from outside the Trial. Compare matched end-to-end workloads, not engine startup against resident calls. Keep physical handoff and ownership recovery separately gated.
+The [resident prototype and qualification commands](../tools/programmable/README.md#qualification) cover a bounded JS application, independent recipient build, cancellation and restart, lost checkpoint reply, revoked step grant and same-turn timing controls. The [Rust BWF profile](../tools/programmable/bwf/PROFILE.md) is source-only. For release, repeat against conflicting writers and an authenticated SDK. Require byte-specific receipts, explicit scope before restore, no implicit install, no host control transport in a workload, no search results after revocation and no silent policy relaxation for index speed. Include distinguishing test cases from outside the Trial. Keep physical handoff and ownership recovery separately gated.
 
 ## Local metadata and recovery comparison
 
