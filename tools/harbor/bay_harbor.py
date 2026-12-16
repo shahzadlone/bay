@@ -1,4 +1,4 @@
-"""Host-only Harbor provider for explicitly approved offline Process Trials."""
+"""Host-only Harbor provider for reviewed Process Trials and optional local inference."""
 import asyncio
 import hashlib
 import json
@@ -112,16 +112,24 @@ class BayEnvironment(BaseEnvironment):
 
     @property
     def capabilities(self):
-        return EnvironmentCapabilities(disable_internet=True)
+        return EnvironmentCapabilities(disable_internet=True, network_allowlist=True,
+                                       network_allowlist_ipv4_addresses=True)
 
     @classmethod
     def resource_capabilities(cls):
         return EnvironmentResourceCapabilities()
 
-    def __init__(self, *, bay, registry, parent, point, paths, ttl, approval, **kwargs):
+    def __init__(self, *, bay, registry, parent, point, paths, ttl, approval, tools=(), model=None, **kwargs):
         self.binary = str(Path(bay).resolve(strict=True))
         self.host_env = {'BAY_HOME': str(Path(registry).resolve(strict=True)), 'PATH': '/usr/bin:/bin'}
         self.spec = dict(parent=parent, point=point, paths=paths, ttl=ttl, approval=approval)
+        self.required = ['trial_lifecycle', 'trial_batch', 'transfer']
+        if tools:
+            self.spec['tools'] = list(tools)
+            self.required.append('trial_tools')
+        if model is not None:
+            self.spec['model'] = model
+            self.required.append('trial_model')
         self.attempt = str(uuid.uuid4())
         self.target = None
         self.retired = False
@@ -135,8 +143,12 @@ class BayEnvironment(BaseEnvironment):
         cfg = self.task_env_config
         if any(self.environment_dir.iterdir()) or cfg.docker_image or self._mounts:
             raise ValueError('use an empty definition and a reviewed Bay checkpoint')
-        if self.network_policy.network_mode != NetworkMode.NO_NETWORK or cfg.os != TaskOS.LINUX:
-            raise ValueError('only offline Linux supported')
+        mode = NetworkMode.ALLOWLIST if 'model' in self.spec else NetworkMode.NO_NETWORK
+        hosts = ['127.0.0.1'] if 'model' in self.spec else []
+        if (cfg.os != TaskOS.LINUX or self.network_policy.network_mode != mode
+                or self.network_policy.allowed_hosts != hosts or cfg.network_mode != mode
+                or (cfg.allowed_hosts or []) != hosts):
+            raise ValueError('explicit offline Linux or reviewed loopback model only')
         if any(x is not None for x in (cfg.cpus, cfg.memory_mb, cfg.storage_mb, cfg.gpus, cfg.tpu)):
             raise ValueError('resource overrides not supported')
         if cfg.healthcheck or cfg.mcp_servers or cfg.skills_dir or cfg.workdir not in (None, ROOT):
@@ -148,9 +160,9 @@ class BayEnvironment(BaseEnvironment):
         p = await asyncio.create_subprocess_exec(self.binary, 'adapter', env=self.host_env,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
         try:
-            p.stdin.write(frame(1, dict(major=1, required=['trial_lifecycle', 'trial_batch', 'transfer'])))
+            p.stdin.write(frame(1, dict(major=1, required=self.required)))
             hello = await receive(p.stdout, 1)
-            if hello['major'] != 1:
+            if hello['major'] != 1 or not set(self.required) <= set(hello['features']):
                 raise RuntimeError('wrong Bay protocol')
             p.stdin.write(message)
             await p.stdin.drain()

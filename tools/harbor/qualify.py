@@ -32,15 +32,18 @@ async def qualify(bay, base):
     parent = cli('enroll', 'template', '--from', '.', '--network', 'off', '--quiesced', '--yes')
     preview = json.loads(cli('trial', 'create', '--from', 'origin', '--path', 'problem', '--ttl', '90', '-n'))
 
-    def make(role, *, network=NetworkMode.NO_NETWORK, **overrides):
+    def make(role, *, network=NetworkMode.NO_NETWORK, hosts=None, model=None, **overrides):
         return EnvironmentFactory.create_environment_from_import_path(
             'bay_harbor:BayEnvironment', environment_dir=definition, environment_name='arithmetic',
             session_id=role, trial_paths=TrialPaths(trial_dir=base / role),
-            task_env_config=EnvironmentConfig(network_mode=network, **overrides),
-            network_policy=NetworkPolicy(network_mode=network), bay=bay, registry=root,
+            task_env_config=EnvironmentConfig(network_mode=network, allowed_hosts=hosts, **overrides),
+            network_policy=NetworkPolicy(network_mode=network, allowed_hosts=hosts or []),
+            bay=bay, registry=root, model=model,
             parent=parent, paths=['problem'], ttl=90, point='origin', approval=preview['plan_id'])
 
-    for unsupported in [dict(network=NetworkMode.PUBLIC), dict(cpus=1), dict(docker_image='unknown')]:
+    for unsupported in [dict(network=NetworkMode.PUBLIC), dict(cpus=1), dict(docker_image='unknown'),
+                        dict(model='local'), dict(network=NetworkMode.ALLOWLIST, hosts=['127.0.0.1']),
+                        dict(network=NetworkMode.ALLOWLIST, hosts=['192.0.2.1'], model='local')]:
         try:
             make('refuse', **unsupported)
         except ValueError:

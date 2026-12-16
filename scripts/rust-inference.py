@@ -1,6 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """Real Gents local inference. No user registry, remote account or host project."""
 import argparse
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests/e2e'))
 from lab import FIX, Lab, eventually, require
+from resume_fleet import gentle_gate
 
 PROMPT = 'What is 21 times 2? Answer with just the number. Do not call any tools.'
 TURN = '''
@@ -64,7 +66,17 @@ def native(lab, gents, home, project, command):
         relay.wait(timeout=5)
 
 
+def generations_since(path, mark):
+    with path.open('rb') as log:
+        log.seek(mark)
+        count = sum(b'print_timing:' in line and b'eval time =' in line
+                    and b'prompt eval' not in line for line in log)
+    require(count > 0, 'no confirmed token generation')
+    return count
+
+
 def comparison(lab, args):
+    gentle_gate(lab)
     lab.begin_guard()
     lab.start_model()
     require(lab.port != 48891, 'fixture port collision')
@@ -108,6 +120,10 @@ def comparison(lab, args):
         lab.admit()
         if role == 'native':
             # Do not give the second run a warm KV cache from the first.
+            cli('policy', 'revoke', '--all', '--id', parent)
+            cli(*execute, 'touch', 'must-not-run', ok=False)
+            assert not (base / 'registry/trials' / trial / 'project/must-not-run').exists()
+            cli(*create, '--confirm', review['plan_id'], ok=False)
             lab.model.terminate()
             lab.model.wait(timeout=5)
             (lab.evidence / 'model.log').rename(lab.evidence / 'trial.log')
@@ -126,21 +142,28 @@ def comparison(lab, args):
             raw = native(lab, args.gents, home, project, [*command, 'http://127.0.0.1:48891/v1'])
         elapsed = time.monotonic() - started
         report = json.loads(raw)
-        with (lab.evidence / 'model.log').open('rb') as log:
-            log.seek(mark)
-            lines = log.read().splitlines()
-        generations = sum(b'print_timing:' in line and b'eval time =' in line
-                          and b'prompt eval' not in line for line in lines)
-        require(generations > 0, f'{role} has no confirmed token generation')
+        generations = generations_since(lab.evidence / 'model.log', mark)
         report.update(role=role, correct=report.pop('answer') == '42', wall_s=round(elapsed, 3),
                       generations=generations, private_kib=int(subprocess.check_output(
                           ['du', '-sk', location], env=env).split()[0]))
         lab.note('model-result', **report)
         print(json.dumps(report), flush=True)
-    cli('policy', 'revoke', 'local', '--id', parent)
-    cli(*execute, 'touch', 'must-not-run', ok=False)
-    assert not (base / 'registry/trials' / trial / 'project/must-not-run').exists()
-    cli(*create, '--confirm', review['plan_id'], ok=False)
+    if args.harbor:
+        cli('policy', 'grant-model', 'local', '--id', parent, '--model', 'qwen', '--ttl', '5m',
+            '--url', f'http://127.0.0.1:{lab.port}/v1/chat/completions')
+        spec = dict(bay=lab.bin, registry=base / 'registry', parent=parent, paths=['input'],
+                    ttl=3600, point='latest')
+        agent = dict(spec, tools=['gents'], model='local', approval=json.loads(cli(*create, '-n'))['plan_id'])
+        verifier = dict(spec, approval=json.loads(cli('trial', 'create', '--id', parent,
+                                                    '--path', 'input', '-n'))['plan_id'])
+        sys.path.insert(0, str(ROOT / 'tools/harbor'))
+        os.environ['LITELLM_LOCAL_MODEL_COST_MAP'] = 'True'
+        from local_grade import evaluate
+        log = lab.evidence / 'model.log'
+        mark = log.stat().st_size
+        asyncio.run(evaluate(base, agent, verifier, PROMPT, TURN))
+        print('Harbor generations:', generations_since(log, mark))
+        cli('policy', 'revoke', 'local', '--id', parent)
     discard = ['trial', 'discard', trial]
     cli(*discard, '--confirm', json.loads(cli(*discard, '-n'))['plan_id'])
     assert not json.loads(cli('trial', 'list'))
@@ -152,6 +175,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('bay', 'gents'):
         parser.add_argument('--'+name, type=lambda p: Path(p).resolve(strict=True), required=True)
+    parser.add_argument('--harbor', action='store_true', help='also run the Harbor 0.28.0 model fixture')
     args = parser.parse_args()
     require(__debug__ and os.getuid() != 0, 'run unprivileged without -O')
     args.scenario, args.work_pilot, args.image = 'model', False, FIX / 'cache/qwen-verified.gguf'
