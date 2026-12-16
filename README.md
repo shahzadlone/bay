@@ -11,7 +11,7 @@ A **Bay** keeps the checkout, tools, private home and saved conversations togeth
 
 [First open](#open-your-first-project) · [Configuration](#configure-a-bay) · [Commands](#command-reference) · [Interactive walkthrough](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-private-workspaces-for-coding-agents.html) · [Install on Linux](docs/getting-started.md#first-project-on-this-laptop)
 
-> **Which commands can I run?** The [Rust preview](docs/reference/rust.md) supports Linux Drafts, explicit offline Live editing, recovery, scoped routes and reviewed switches between Process, Container and gVisor. Offline microVMs have a separate lifecycle. The [Go release](docs/getting-started.md) uses private microVM checkouts. The screens below illustrate the product design, not a compatibility guarantee.
+> **Which commands can I run?** The [Rust preview](docs/reference/rust.md) supports Linux Drafts, explicit offline Live editing, recovery, scoped routes and reviewed switches between Process, Container, gVisor and an [offline microVM](docs/reference/rust.md#move-a-draft-into-a-microvm). The [Go release](docs/getting-started.md) uses private microVM checkouts. The screens below illustrate the product design, not a compatibility guarantee.
 
 **Two projects, one workspace model.** This repository builds a [Rust host and guest](docs/design/practical-architecture.md) without Go or Vive. Keep preview data separate from the Go release. [bay.vive](https://github.com/vive-code-lang/bay.vive) is an independent implementation with its own [library roadmap](https://github.com/vive-code-lang/bay.vive/blob/main/LIBRARIES.md).
 

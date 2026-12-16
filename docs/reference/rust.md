@@ -135,13 +135,36 @@ The archive captures the reviewed history **before** a migration checkpoint can 
 
 Use the [Linux x86-64 release 20261207.4](https://storage.googleapis.com/gvisor/releases/release/20261207.4/x86_64/gvisor.tar.zstd) with `runsc` and its sibling `gvisor-bin/` directory intact. Set `BAY_RUNSC` to the absolute executable path (default `/usr/local/bin/runsc`). Bay verifies [the five file digests and permissions](../../crates/bay-sandbox/src/gvisor/release.rs) before binding file descriptors. From the checkout, `scripts/rust-workspaces.py --runsc "$BAY_RUNSC"` exercises the dashboard, a real terminal, detached checkpoint, host restore, abrupt Draft controller loss and three-way provider round trip on synthetic files.
 
-**Offline microVM** is a separate enrollment, not that conversion. With KVM, a pinned MSB runtime, Python 3.11+, curl and the musl Rust target, from the checkout:
+### Move a Draft into a microVM
+
+With KVM, a pinned MSB runtime, Python 3.11+, curl and the musl Rust target, build and register the paired shell image from the checkout:
 
 ```sh
 rustup target add x86_64-unknown-linux-musl
 scripts/rust-guest-image.py --fetch
 scripts/rust-guest-image.py
 image=$(bay image add .build/rust-guest-image/shell.tar)
+bay migrate --id demo --barrier microvm --image "$image" --key "$lab/key" --out "$lab/before-vm.bay" -n
+```
+
+Repeat with `--confirm PLAN_ID` to test the image and switch. Bay boots a disposable guest, copies both trees, shuts down, boots again and verifies the returned files before committing. Allow room for the encrypted backup, working disk and cold staging. This mode requires the default shell at project root, offline networking, keep on detach, no timer, handoff checkpoint, grants or peer channels. The guest gets one CPU, 768 MiB and a 2 GiB disk. Only `/work/repo` and `/home/dev` return. Don't put durable data elsewhere.
+
+```sh
+bay open demo             # F6 detaches; reopen to return to the same shell
+bay shell demo            # independent shell, shared writable files
+bay stop demo             # cold capture, verify, checkpoint per policy
+bay migrate --id demo --barrier process --key "$lab/key" --out "$lab/return.bay" -n
+```
+
+While **VM custody** is shown, the disk owns the latest files. Host Git counts and checkpoint operations must wait for Stop. Exiting a shell doesn't stop the VM. `bay emergency-stop demo` retains the disk without claiming a checkpoint. Reopen to recover saved files, not live processes or unflushed buffers. If Stop refuses a FIFO, escaping link, extended attributes or other unsupported metadata, reopen and repair it; don't delete the disk. If installation was interrupted, repeat Stop to finish both roots before opening.
+
+Migration disables host exchange. After returning to a host Draft originally enrolled with `--allow-exchange`, review `bay exchange enable --id demo -n` and repeat with `--confirm PLAN_ID`. This checks the original folder identity without resetting the comparison base. Review Apply separately. `bay exchange disable` uses the same confirmation process.
+
+### Independent offline VMs
+
+For a separate VM registration rather than a UUID Draft:
+
+```sh
 bay enroll --image "$image" --network off vm-demo
 ```
 
@@ -157,6 +180,16 @@ bay status vm-recovered --json
 ```
 
 Use only a trusted backup and guest image. The new VM has no folder binding or inherited network grants. Dirty, staged and untracked work and private-home data can be present. An interrupted import reserves the new ID for that archive. Retry the same command, not a different archive under that ID. A completed import cannot be replayed to overwrite later work. Do not use a move archive. Run the [guarded recovery drill](../../scripts/rust-vm.py) with a paired shell image and a disposable local runtime, not a personal registry.
+
+### Back up a VM library
+
+```sh
+bay export --all --key "$lab/key" --out "$lab/library.bay"
+bay verify --key "$lab/key" "$lab/library.bay"
+bay import --vm --fork-prefix recovered- --key "$lab/key" "$lab/library.bay"
+```
+
+`--all` covers independent VM registrations, **not UUID Drafts or Live folders**. Stop the VMs first. Retired registrations are excluded. Shared images need only one archive object. Review the inventory before restoring. Every resulting name must be valid and available. Restore checks the targets before provisioning, then verifies each guest separately. On interruption, retry with the same prefix, key and archive. Do not assume that failure rolled back already verified guests.
 
 ### Move one offline VM instead of forking
 
@@ -222,4 +255,4 @@ On **both** channel entries, below `review = "each"`, add `[peers.channels.bridg
 
 For a synthetic private catalog, follow the [pinned DefraDB.rs fixture](../../crates/bay-catalog/src/lib.rs). Scoped replay and independent verification use separate non-admin identities on isolated loopback. `bay catalog rebuild --defra` repairs gaps; `bay catalog query --defra` refuses a stale projection. The v0.20.0 release does not honor the required direct grants. Do not grant admin as a workaround.
 
-**Not a release replacement:** arbitrary OCI images, transparent VM conversion, cross-machine authorization and complete backup compatibility remain outside this preview. See [the release gates](../../PLAN.md).
+**Not a release replacement:** arbitrary OCI images, conversion of existing independent VM registrations to UUID Drafts, cross-machine authorization and complete backup compatibility remain outside this preview. See [the release gates](../../PLAN.md).
