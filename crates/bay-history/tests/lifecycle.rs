@@ -1,0 +1,221 @@
+use bay_history::{Error, Result, list, pin, promote_matched, save, verify};
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use tempfile::TempDir;
+use uuid::Uuid;
+
+fn workspace() -> Result<(TempDir, PathBuf)> {
+    let tmp = tempfile::tempdir()?;
+    let ws = tmp.path().join(Uuid::new_v4().to_string());
+    fs::create_dir_all(ws.join("project"))?;
+    fs::set_permissions(&ws, Permissions::from_mode(0o700))?;
+    fs::write(ws.join("project/file"), "start")?;
+    save(&ws, "origin", None, Some(3))?;
+    Ok((tmp, ws))
+}
+
+#[test]
+fn independent_stops_expire_by_admission_and_retries_are_idempotent() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let first = save(&ws, "manual", Some("name"), Some(3))?;
+    let second = save(&ws, "manual", Some("name"), Some(3))?;
+    assert_ne!(first, second);
+    let third = bay_history::save_once(&ws, "on_stop", Some("idle"), Some(3), "run-1")?;
+    assert_eq!(
+        third,
+        bay_history::save_once(&ws, "on_stop", Some("idle"), Some(3), "run-1")?
+    );
+    assert!(bay_history::save_once(&ws, "manual", Some("idle"), Some(3), "run-1").is_err());
+    let fourth = save(&ws, "on_stop", None, Some(3))?;
+    let points = list(&ws)?;
+    assert_eq!(
+        points.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+        [fourth.as_str(), &third, &second, "origin"]
+    );
+    assert!(points[3].protected);
+    assert_eq!(points[0].parent.as_deref(), Some(third.as_str()));
+    assert_eq!(points[0].cause, "stop");
+    assert_eq!(points[1].reason.as_deref(), Some("idle"));
+    assert!(matches!(verify(&ws, &first), Err(Error::Expired(_))));
+    assert!(save(&ws, "on_stop", None, Some(0)).is_err());
+    for p in points {
+        verify(&ws, &p.id)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn protection_moves_only_on_full_match_and_releases_beginning_as_newest() -> Result<()> {
+    let (tmp, ws) = workspace()?;
+    let host = tmp.path().join("host");
+    fs::create_dir_all(host.join(".git"))?;
+    fs::write(host.join(".git/HEAD"), "host")?;
+    fs::write(host.join("file"), "start")?;
+    fs::write(host.join("ignored"), "hidden")?;
+    let a = save(&ws, "manual", None, Some(2))?;
+    let b = save(&ws, "manual", None, Some(2))?;
+    assert!(promote_matched(&ws, &host, "attempt", Some(2)).is_err());
+    verify(&ws, &a)?;
+    fs::remove_file(host.join("ignored"))?;
+    let pair = promote_matched(&ws, &host, "apply-1", Some(2))?;
+    assert_eq!(promote_matched(&ws, &host, "apply-1", Some(2))?, pair);
+    assert!(matches!(verify(&ws, &a), Err(Error::Expired(_))));
+    verify(&ws, &b)?;
+    let points = list(&ws)?;
+    assert!(points[0].protected && !points[2].protected);
+    assert_eq!(points[0].coverage, "paired");
+    fs::write(host.join("file"), "later")?;
+    save(&ws, "on_stop", None, Some(2))?;
+    assert!(matches!(verify(&ws, &b), Err(Error::Expired(_))));
+    verify(&ws, "origin")?;
+    save(&ws, "on_stop", None, Some(2))?;
+    assert!(matches!(verify(&ws, "origin"), Err(Error::Expired(_))));
+    assert_eq!(list(&ws)?.iter().find(|p| p.protected).unwrap().id, pair);
+    let dest = tmp.path().join("review");
+    fs::create_dir(&dest)?;
+    fs::set_permissions(&dest, Permissions::from_mode(0o700))?;
+    bay_history::materialize_host(&ws, &pair, &dest)?;
+    assert_eq!(fs::read(dest.join(".git/HEAD"))?, b"host");
+    assert_eq!(fs::read(dest.join("file"))?, b"start");
+    assert!(bay_history::reset(&ws, None, false).is_err());
+    Ok(())
+}
+
+#[test]
+fn pins_survive_saves_and_reset_requires_separate_release() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let old = save(&ws, "manual", None, Some(1))?;
+    pin(&ws, &old, true, false, Some(1))?;
+    let later = save(&ws, "on_stop", None, Some(1))?;
+    assert!(bay_history::reset(&ws, None, false).is_err());
+    assert_eq!(pin(&ws, &old, false, true, Some(1))?, [later.as_str()]);
+    verify(&ws, &later)?;
+    pin(&ws, &old, false, false, Some(1))?;
+    assert!(matches!(verify(&ws, &later), Err(Error::Expired(_))));
+    let previous = list(&ws)?;
+    fs::write(ws.join("project/file"), "unsaved")?;
+    bay_history::reset(&ws, None, true)?;
+    verify(&ws, &old)?;
+    bay_history::reset(&ws, None, false)?;
+    let new = list(&ws)?;
+    assert_ne!(new[0].history_id, previous[0].history_id);
+    assert_ne!(new[0].tree_sha256, previous[0].tree_sha256);
+    assert_eq!(new[0].id, "origin");
+    assert!(new[0].protected);
+    assert!(verify(&ws, &old).is_err());
+    Ok(())
+}
+
+#[test]
+fn exact_restore_and_undo_reject_stale_inputs_and_keep_later_undo_after_expiry() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let p = ws.join("project");
+    fs::rename(p.join("file"), p.join("added"))?;
+    let preview = bay_history::preview(&ws, "origin")?;
+    assert_eq!(preview.added, ["file"]);
+    assert_eq!(preview.removed, ["added"]);
+    fs::write(p.join("added"), "after review")?;
+    assert!(bay_history::restore_reviewed(&ws, "origin", &preview.before_sha256).is_err());
+    bay_history::restore(&ws, "origin", true, None)?;
+    assert!(bay_history::receipts(&ws)?.is_empty());
+    assert_eq!(fs::read(p.join("added"))?, b"after review");
+    let preview = bay_history::preview(&ws, "origin")?;
+    bay_history::restore_reviewed(&ws, "origin", &preview.before_sha256)?;
+    assert!(!p.join("added").exists());
+    assert_eq!(fs::read(p.join("file"))?, b"start");
+    let receipt = bay_history::receipts(&ws)?.remove(0);
+    assert_eq!(receipt.before_sha256, preview.before_sha256);
+    assert_eq!(receipt.after_sha256, preview.after_sha256);
+    save(&ws, "manual", None, Some(1))?;
+    save(&ws, "manual", None, Some(1))?;
+    bay_history::undo_restore(&ws, &receipt.id, true)?;
+    assert_eq!(fs::read(p.join("file"))?, b"start");
+    bay_history::undo_restore(&ws, &receipt.id, false)?;
+    assert!(!p.join("file").exists());
+    assert_eq!(fs::read(p.join("added"))?, b"after review");
+    let undo = bay_history::receipts(&ws)?.remove(0);
+    fs::write(p.join("added"), "third version")?;
+    assert!(bay_history::undo_restore(&ws, &undo.id, false).is_err());
+    assert_eq!(fs::read(p.join("added"))?, b"third version");
+    Ok(())
+}
+
+#[test]
+fn budget_counts_shared_objects_once_and_never_evicts_to_fit_a_failed_stop() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let file = ws.join("project/file");
+    fs::write(&file, vec![b'x'; 50_000])?;
+    let manual = save(&ws, "manual", None, None)?;
+    let exact = bay_history::usage(&ws)?.charged_bytes;
+    let next = save(&ws, "manual", None, None)?;
+    let both = bay_history::usage(&ws)?;
+    let manifest = ws
+        .join("history/manifests")
+        .join(&list(&ws)?[0].manifest_sha256);
+    assert_eq!(both.charged_bytes - exact, fs::metadata(manifest)?.len());
+    let plan = bay_history::set_budget(&ws, Some(both.charged_bytes - 1), true)?;
+    assert_eq!(plan.expiring, [manual.as_str()]);
+    verify(&ws, &manual)?;
+    bay_history::set_budget(&ws, Some(both.charged_bytes), false)?;
+    pin(&ws, &manual, true, false, None)?;
+    assert!(matches!(
+        bay_history::set_budget(&ws, Some(1), false),
+        Err(Error::Budget { .. })
+    ));
+    fs::write(
+        &file,
+        (0..16_000u32)
+            .flat_map(u32::to_le_bytes)
+            .collect::<Vec<_>>(),
+    )?;
+    assert!(matches!(
+        save(&ws, "on_stop", None, Some(1)),
+        Err(Error::Budget { .. })
+    ));
+    verify(&ws, &manual)?;
+    verify(&ws, &next)?;
+    verify(&ws, "origin")?;
+    assert_eq!(bay_history::usage(&ws)?.charged_bytes, both.charged_bytes);
+    bay_history::set_budget(&ws, None, false)?;
+    save(&ws, "on_stop", None, Some(1))?;
+    assert!(matches!(verify(&ws, &next), Err(Error::Expired(_))));
+    verify(&ws, &manual)?;
+    Ok(())
+}
+
+#[test]
+fn paired_beginning_checks_all_seed_metadata_and_git_before_publication() -> Result<()> {
+    use std::fs::{File, FileTimes};
+    let (tmp, original) = workspace()?;
+    let ws = tmp.path().join(Uuid::new_v4().to_string());
+    fs::create_dir(&ws)?;
+    fs::set_permissions(&ws, Permissions::from_mode(0o700))?;
+    let host = original.join("project");
+    let draft = ws.join("project");
+    for root in [&host, &draft] {
+        fs::create_dir_all(root.join(".git"))?;
+        fs::write(root.join("file"), "start")?;
+        fs::write(root.join(".git/index"), "same")?;
+    }
+    let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    for root in [&host, &draft] {
+        for relative in ["", "file", ".git", ".git/index"] {
+            File::open(root.join(relative))?.set_times(FileTimes::new().set_modified(stamp))?;
+        }
+    }
+    fs::set_permissions(draft.join("file"), Permissions::from_mode(0o751))?;
+    assert!(bay_history::save_origin_copy(&ws, &host, None).is_err());
+    assert!(!ws.join("history").exists());
+    fs::set_permissions(
+        draft.join("file"),
+        fs::metadata(host.join("file"))?.permissions(),
+    )?;
+    bay_history::save_origin_copy(&ws, &host, None)?;
+    bay_history::verify_seed(&ws, &host)?;
+    fs::write(host.join(".git/index"), "changed")?;
+    assert!(bay_history::verify_seed(&ws, &host).is_err());
+    verify(&ws, "origin")?;
+    assert_eq!(list(&ws)?[0].coverage, "paired");
+    Ok(())
+}

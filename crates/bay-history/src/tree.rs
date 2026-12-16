@@ -1,0 +1,436 @@
+use crate::object::{Content, Writer};
+use crate::{Error, Result, check, disk};
+use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, UTIME_OMIT};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::fs::{self, File, Metadata, OpenOptions};
+use std::io;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+
+type Entries = BTreeMap<String, Entry>;
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Copy, Clone)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Identity {
+    dev: u64,
+    ino: u64,
+}
+
+impl Identity {
+    pub fn of(meta: &Metadata) -> Self {
+        Self {
+            dev: meta.dev(),
+            ino: meta.ino(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Tree {
+    pub root: Identity,
+    entries: Entries,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    mode: u32,
+    seconds: i64,
+    nanos: i64,
+    kind: Kind,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    Directory,
+    File(Content),
+    Symlink(String),
+    Hardlink(String),
+}
+
+fn parent(name: &str) -> &str {
+    name.rsplit_once('/').map_or("", |(p, _)| p)
+}
+
+fn git_admin(path: &str) -> bool {
+    path.split('/')
+        .any(|part| part.eq_ignore_ascii_case(".git"))
+}
+
+// Expand links within the inventory, never against the host filesystem. Checking
+// each link lexically in isolation misses a/../ escapes through a second link.
+fn safe_link(entries: &Entries, name: &str, target: &str) -> Result<()> {
+    check(
+        !target.is_empty()
+            && !target.starts_with('/')
+            && !target.contains('\0')
+            && target.len() < 4096,
+        "absolute, empty or malformed symlink",
+    )?;
+    let mut current = PathBuf::from(parent(name));
+    let mut pending: VecDeque<_> = target.split('/').collect();
+    let mut links = 1;
+    while let Some(part) = pending.pop_front() {
+        match part {
+            "" | "." => continue,
+            ".." => check(current.pop(), "symlink escapes project")?,
+            next => {
+                current.push(next);
+                let key = current
+                    .to_str()
+                    .ok_or(Error::Invalid("invalid link text"))?;
+                if let Some(Entry {
+                    kind: Kind::Symlink(link),
+                    ..
+                }) = entries.get(key)
+                {
+                    links += 1;
+                    check(
+                        links <= 40 && !link.starts_with('/'),
+                        "cyclic or escaping symlink chain",
+                    )?;
+                    current.pop();
+                    for part in link.split('/').rev() {
+                        pending.push_front(part);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate(entries: &Entries) -> Result<()> {
+    let is_dir = |p: &str| matches!(entries.get(p).map(|e| &e.kind), Some(Kind::Directory));
+    check(is_dir(""), "missing directory root")?;
+    for (path, entry) in entries {
+        if !path.is_empty() {
+            check(
+                path.len() < 4096
+                    && !path.contains('\0')
+                    && path.split('/').all(|c| !matches!(c, "" | "." | ".."))
+                    && is_dir(parent(path)),
+                "unsafe path or non-directory parent in checkpoint",
+            )?;
+        }
+        check(
+            entry.mode <= 0o777 && (0..1_000_000_000).contains(&entry.nanos),
+            "invalid mode or timestamp",
+        )?;
+        if git_admin(path) {
+            let leaf = path.rsplit('/').next().unwrap_or("");
+            if leaf.eq_ignore_ascii_case(".git") && !is_dir(path)
+                || matches!(entry.kind, Kind::Symlink(_))
+                || path.ends_with("/objects/info/alternates")
+                || path.ends_with("/objects/info/http-alternates")
+                || leaf == "commondir"
+            {
+                return Err(Error::Unsupported(
+                    path.into(),
+                    "external or linked Git metadata",
+                ));
+            }
+        }
+        match &entry.kind {
+            Kind::Symlink(target) => safe_link(entries, path, target)?,
+            Kind::Hardlink(target) => {
+                let main = entries
+                    .get(target)
+                    .ok_or(Error::Invalid("unknown hardlink target"))?;
+                check(
+                    target < path
+                        && matches!(main.kind, Kind::File(_))
+                        && entry.mode == main.mode
+                        && entry.seconds == main.seconds
+                        && entry.nanos == main.nanos,
+                    "invalid hardlink group",
+                )?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn metadata(path: &Path, dev: u64, mount: u64) -> Result<Metadata> {
+    let meta = path.symlink_metadata()?;
+    let reason = if meta.dev() != dev || disk::mount(path)? != mount {
+        "nested mount or subvolume"
+    } else if meta.uid() != rustix::process::geteuid().as_raw()
+        || meta.gid() != rustix::process::getegid().as_raw()
+    {
+        "foreign ownership"
+    } else if meta.mode() & 0o7000 != 0 {
+        "special permission bits"
+    } else if !meta.is_dir() && !meta.is_file() && !meta.is_symlink() {
+        "special file"
+    } else if meta.is_dir() && meta.mode() & 0o500 != 0o500
+        || meta.is_file() && meta.mode() & 0o400 == 0
+    {
+        "unreadable project entry"
+    } else if rustix::fs::llistxattr_query(path)? != 0 {
+        "extended attributes or ACLs"
+    } else {
+        return Ok(meta);
+    };
+    Err(Error::Unsupported(path.to_owned(), reason))
+}
+
+impl Tree {
+    // Requires an externally fenced root. Inventory hardlink groups and mounts
+    // before reading any file bytes, including those of externally linked files.
+    pub fn scan(root: &Path, objects: Option<&Path>) -> Result<Self> {
+        let root_meta = root.symlink_metadata()?;
+        check(
+            root_meta.is_dir(),
+            "project root is missing or not a physical directory",
+        )?;
+        let identity = Identity::of(&root_meta);
+        let mount = disk::mount(root)?;
+        let mut inventory = BTreeMap::new();
+        let mut pending = vec![String::new()];
+        while let Some(name) = pending.pop() {
+            let path = root.join(&name);
+            let meta = metadata(&path, identity.dev, mount)?;
+            if meta.is_dir() {
+                for item in fs::read_dir(&path)? {
+                    let leaf = item?
+                        .file_name()
+                        .into_string()
+                        .map_err(|_| Error::Invalid("unsupported non-UTF-8 path"))?;
+                    let relative = if name.is_empty() {
+                        leaf
+                    } else {
+                        format!("{name}/{leaf}")
+                    };
+                    pending.push(relative);
+                }
+                if objects.is_some() {
+                    File::open(&path)?.sync_all()?;
+                }
+            }
+            check(
+                inventory.insert(name, meta).is_none(),
+                "duplicate project path",
+            )?;
+        }
+        let mut links: HashMap<u64, (String, u64)> = HashMap::new();
+        for (name, meta) in &inventory {
+            if meta.is_file() && meta.nlink() > 1 {
+                let (_, count) = links
+                    .entry(meta.ino())
+                    .or_insert_with(|| (name.clone(), meta.nlink()));
+                *count = count
+                    .checked_sub(1)
+                    .ok_or(Error::Invalid("hardlink count changed"))?;
+            } else if meta.is_symlink() {
+                check(meta.nlink() == 1, "hard-linked symlink unsupported")?;
+            }
+        }
+        check(
+            links.values().all(|(_, n)| *n == 0),
+            "hardlink escapes project",
+        )?;
+        let mut entries = Entries::new();
+        let mut writer = Writer::new(objects);
+        for (name, meta) in inventory {
+            let path = root.join(&name);
+            let kind = if meta.is_dir() {
+                Kind::Directory
+            } else if meta.is_symlink() {
+                let text = fs::read_link(&path)?
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| Error::Invalid("unsupported non-UTF-8 symlink"))?;
+                Kind::Symlink(text)
+            } else if let Some((target, _)) = links.get(&meta.ino()).filter(|(p, _)| *p != name) {
+                Kind::Hardlink(target.clone())
+            } else {
+                let mut file = OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOATIME)
+                    .open(&path)?;
+                let start = file.metadata()?;
+                check(
+                    start.is_file() && Identity::of(&start) == Identity::of(&meta),
+                    "file replaced during capture",
+                )?;
+                if objects.is_some() {
+                    file.sync_all()?;
+                }
+                let content = writer.capture(&mut file, meta.len())?;
+                let end = file.metadata()?;
+                check(
+                    end.len() == meta.len()
+                        && end.ctime() == meta.ctime()
+                        && end.ctime_nsec() == meta.ctime_nsec(),
+                    "file changed during capture",
+                )?;
+                Kind::File(content)
+            };
+            entries.insert(
+                name,
+                Entry {
+                    mode: meta.mode() & 0o777,
+                    seconds: meta.mtime(),
+                    nanos: meta.mtime_nsec(),
+                    kind,
+                },
+            );
+        }
+        validate(&entries)?;
+        if let Some(dir) = objects {
+            disk::private_dir(dir)?.sync_all()?;
+        }
+        Ok(Self {
+            root: identity,
+            entries,
+        })
+    }
+
+    pub fn digest(&self) -> Result<String> {
+        disk::digest(&self.entries)
+    }
+
+    pub fn bytes(&self) -> Result<u64> {
+        self.entries
+            .values()
+            .try_fold(0u64, |total, e| match &e.kind {
+                Kind::File(content) => total
+                    .checked_add(content.size)
+                    .ok_or(Error::Invalid("project size overflow")),
+                _ => Ok(total),
+            })
+    }
+
+    pub fn matches_project(&self, other: &Self) -> bool {
+        fn project(tree: &Tree) -> impl Iterator<Item = (&String, u32, &Kind)> {
+            tree.entries
+                .iter()
+                .filter(|(name, _)| !name.is_empty() && !git_admin(name))
+                .map(|(name, entry)| (name, entry.mode, &entry.kind))
+        }
+        project(self).eq(project(other))
+    }
+
+    pub fn changes(&self, target: &Self) -> crate::Preview {
+        let mut preview = crate::Preview::default();
+        for (name, next) in &target.entries {
+            match self.entries.get(name) {
+                None => preview.added.push(name.clone()),
+                Some(old) if old != next => preview.modified.push(if name.is_empty() {
+                    ".".to_owned()
+                } else {
+                    name.clone()
+                }),
+                _ => {}
+            }
+        }
+        for name in self.entries.keys() {
+            if !target.entries.contains_key(name) {
+                preview.removed.push(name.clone());
+            }
+        }
+        preview
+    }
+
+    pub fn objects(&self) -> impl Iterator<Item = &str> {
+        self.entries
+            .values()
+            .filter_map(|e| match &e.kind {
+                Kind::File(content) => Some(&content.chunks),
+                _ => None,
+            })
+            .flatten()
+            .map(|chunk| chunk.sha256.as_str())
+    }
+
+    pub fn verify(&self, objects: &Path) -> Result<()> {
+        validate(&self.entries)?;
+        for entry in self.entries.values() {
+            if let Kind::File(content) = &entry.kind {
+                content.stream(objects, io::sink())?;
+            }
+        }
+        Ok(())
+    }
+
+    // The root and every parent are created privately. Paths are canonical,
+    // parent-first and never descend through a link, even in a forged manifest.
+    pub fn extract(&self, objects: &Path, dest: &Path, private: bool) -> Result<Identity> {
+        validate(&self.entries)?;
+        let root = disk::private_dir(dest)?;
+        check(
+            fs::read_dir(dest)?.next().is_none(),
+            "extraction destination must be empty",
+        )?;
+        let stat = rustix::fs::statvfs(dest)?;
+        check(
+            stat.f_bavail.saturating_mul(stat.f_frsize) >= self.bytes()?.saturating_add(1 << 20)
+                && (stat.f_files == 0 || stat.f_favail >= self.entries.len() as u64 + 4),
+            "insufficient space or inodes for extraction",
+        )?;
+        for (name, entry) in &self.entries {
+            if name.is_empty() {
+                continue;
+            }
+            let path = dest.join(name);
+            match &entry.kind {
+                Kind::Directory => disk::mkdir(&path)?,
+                Kind::Symlink(text) => symlink(text, path)?,
+                Kind::Hardlink(target) => fs::hard_link(dest.join(target), path)?,
+                Kind::File(content) => {
+                    let mut file = OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o600)
+                        .open(&path)?;
+                    content.stream(objects, &mut file)?;
+                }
+            }
+        }
+        for (name, entry) in self.entries.iter().rev() {
+            if matches!(entry.kind, Kind::Hardlink(_)) {
+                continue;
+            }
+            let path = dest.join(name);
+            let times = Timestamps {
+                last_access: Timespec {
+                    tv_sec: 0,
+                    tv_nsec: UTIME_OMIT,
+                },
+                last_modification: Timespec {
+                    tv_sec: entry.seconds,
+                    tv_nsec: entry.nanos,
+                },
+            };
+            rustix::fs::utimensat(CWD, &path, &times, AtFlags::SYMLINK_NOFOLLOW)?;
+            if !matches!(entry.kind, Kind::Symlink(_)) {
+                let file = OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NOFOLLOW)
+                    .open(path)?;
+                if !name.is_empty() || !private {
+                    file.set_permissions(fs::Permissions::from_mode(entry.mode))?;
+                }
+                file.sync_all()?;
+            }
+        }
+        root.sync_all()?;
+        let mut actual = Self::scan(dest, None)?;
+        if private {
+            // An extraction may not relax the caller's private root permissions.
+            if let Some(entry) = actual.entries.get_mut("") {
+                entry.mode = self.entries[""].mode;
+            }
+        }
+        check(
+            actual.entries == self.entries,
+            "extracted tree differs from checkpoint",
+        )?;
+        Ok(actual.root)
+    }
+}

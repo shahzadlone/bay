@@ -1,0 +1,302 @@
+//! Linux cold checkpoints. Callers must fence all writers for the entire
+//! operation, including both roots for a paired capture. The history lock only
+//! serializes controllers; it does not freeze editors or running workloads.
+
+mod budget;
+mod disk;
+mod object;
+mod restore;
+mod store;
+mod tree;
+
+pub use budget::{Usage, set_budget, usage};
+pub use restore::{
+    Preview, Receipt, preview, receipts, reconcile, restore, restore_reviewed, undo_restore,
+};
+pub use store::Point;
+
+use rustix::fs::{CWD, RenameFlags, renameat_with};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use store::{Capture, Store};
+use tree::Tree;
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("checkpoint I/O: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("checkpoint filesystem: {0}")]
+    Filesystem(#[from] rustix::io::Errno),
+    #[error("checkpoint record: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("checkpoint chunking: {0}")]
+    Chunk(#[from] fastcdc::v2020::Error),
+    #[error("unsupported checkpoint entry {0:?}: {1}")]
+    Unsupported(PathBuf, &'static str),
+    #[error("checkpoint: {0}")]
+    Invalid(&'static str),
+    #[error("checkpoint budget {limit} bytes insufficient; need at least {minimum} bytes")]
+    Budget { limit: u64, minimum: u64 },
+    #[error("history decision committed; cleanup pending: {0}")]
+    Cleanup(#[source] Box<Error>),
+    #[error("checkpoint expired: {0:?}")]
+    Expired(String),
+    #[error("checkpoint not found: {0:?}")]
+    Missing(String),
+}
+
+fn check(valid: bool, message: &'static str) -> Result<()> {
+    if !valid {
+        return Err(Error::Invalid(message));
+    }
+    Ok(())
+}
+
+fn validate_retain(retain: Option<usize>) -> Result<()> {
+    check(retain != Some(0), "retention must be positive or unlimited")
+}
+
+fn beginning(
+    ws: &Path,
+    host: Option<&Path>,
+    label: Option<&str>,
+    retain: Option<usize>,
+) -> Result<String> {
+    validate_retain(retain)?;
+    let root = disk::private_dir(ws)?;
+    check(
+        !ws.join("history").try_exists()?,
+        "history already exists; never replace Beginning",
+    )?;
+    let temp = tempfile::Builder::new()
+        .prefix(".seed-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in(ws)?;
+    let mut store = Store::create(ws, temp.path())?;
+    let id = store.append(
+        Capture {
+            cause: "beginning",
+            label,
+            host,
+            operation: None,
+        },
+        retain,
+    )?;
+    renameat_with(
+        CWD,
+        temp.path(),
+        CWD,
+        ws.join("history"),
+        RenameFlags::NOREPLACE,
+    )?;
+    root.sync_all()?;
+    Ok(id)
+}
+
+/// Seal Beginning for a full copy and independently compare every path of the
+/// approved host seed, including Git administration and modification times.
+pub fn save_origin_copy(ws: &Path, host: &Path, retain: Option<usize>) -> Result<String> {
+    beginning(ws, Some(host), None, retain)
+}
+
+pub fn save(ws: &Path, cause: &str, label: Option<&str>, retain: Option<usize>) -> Result<String> {
+    if cause == "origin" || cause == "beginning" {
+        return beginning(ws, None, label, retain);
+    }
+    save_event(ws, cause, label, retain, None)
+}
+
+/// Reuse a committed event only for the same operation. After writers resume,
+/// the next stop must have a fresh operation ID, even for identical bytes.
+pub fn save_once(
+    ws: &Path,
+    cause: &str,
+    label: Option<&str>,
+    retain: Option<usize>,
+    operation: &str,
+) -> Result<String> {
+    save_event(ws, cause, label, retain, Some(operation))
+}
+
+fn save_event(
+    ws: &Path,
+    cause: &str,
+    label: Option<&str>,
+    retain: Option<usize>,
+    operation: Option<&str>,
+) -> Result<String> {
+    validate_retain(retain)?;
+    let cause = match cause {
+        "on_stop" => "stop",
+        "on_open" => "open",
+        "on_handoff" => "handoff",
+        "manual" | "stop" | "restore" | "absorb" | "peer-accept" | "apply" | "migrate" | "open"
+        | "reattach" | "handoff" | "timer" => cause,
+        _ => return Err(Error::Invalid("unknown or reserved checkpoint cause")),
+    };
+    Store::write(ws)?.append(
+        Capture {
+            cause,
+            label,
+            host: None,
+            operation,
+        },
+        retain,
+    )
+}
+
+/// For use only after an authorized, nonempty, successful Apply. Requires
+/// complete capture authority and writer exclusion on both roots.
+pub fn promote_matched(
+    ws: &Path,
+    host: &Path,
+    receipt: &str,
+    retain: Option<usize>,
+) -> Result<String> {
+    validate_retain(retain)?;
+    Store::write(ws)?.append(
+        Capture {
+            cause: "apply-matched",
+            label: None,
+            host: Some(host),
+            operation: Some(receipt),
+        },
+        retain,
+    )
+}
+
+/// Newest first. Reads the committed index and sealed manifests, not file data.
+pub fn list(ws: &Path) -> Result<Vec<Point>> {
+    Store::read(ws)?.points()
+}
+
+pub fn verify(ws: &Path, id: &str) -> Result<()> {
+    Store::read(ws)?.verified(id)?;
+    Ok(())
+}
+
+pub fn verify_protected(ws: &Path) -> Result<()> {
+    let store = Store::read(ws)?;
+    store.verified(&store.state.protected)?;
+    Ok(())
+}
+
+pub fn verify_seed(ws: &Path, host: &Path) -> Result<()> {
+    let store = Store::read(ws)?;
+    store.check_host(host)?;
+    let origin = store.verified("origin")?;
+    check(
+        Tree::scan(host, None)?.digest()? == origin.tree.digest()?,
+        "copy differs from approved host seed",
+    )
+}
+
+/// Extract the Draft component without touching the live project. The caller's
+/// extraction directory stays private even if the project root was mode 0755.
+pub fn materialize(ws: &Path, id: &str, dest: &Path) -> Result<()> {
+    extract(ws, id, dest, false)
+}
+
+pub fn materialize_host(ws: &Path, id: &str, dest: &Path) -> Result<()> {
+    extract(ws, id, dest, true)
+}
+
+fn extract(ws: &Path, id: &str, dest: &Path, host: bool) -> Result<()> {
+    let store = Store::read(ws)?;
+    disk::private_dir(dest)?;
+    check(
+        dest.canonicalize()? == dest,
+        "review destination must be canonical",
+    )?;
+    check(
+        !dest.starts_with(ws) && !ws.starts_with(dest),
+        "review destination overlaps workspace",
+    )?;
+    let manifest = store.verified(id)?;
+    let tree = if host {
+        manifest
+            .host
+            .as_ref()
+            .ok_or(Error::Invalid("checkpoint has no host component"))?
+    } else {
+        &manifest.tree
+    };
+    tree.extract(&store.objects, dest, true)?;
+    Ok(())
+}
+
+/// Returns the exact rolling IDs that will expire (or did expire).
+pub fn pin(
+    ws: &Path,
+    id: &str,
+    pinned: bool,
+    dry_run: bool,
+    retain: Option<usize>,
+) -> Result<Vec<String>> {
+    validate_retain(retain)?;
+    let mut store = if dry_run {
+        Store::read(ws)?
+    } else {
+        Store::write(ws)?
+    };
+    store.verified(id)?;
+    if store.state.pins.contains(id) == pinned {
+        return Ok(Vec::new());
+    }
+    if pinned {
+        store.state.pins.insert(id.to_owned());
+        store.state.rolling.retain(|other| other != id);
+    } else {
+        store.state.pins.remove(id);
+        if store.state.protected != id {
+            store.state.rolling.push(id.to_owned());
+        }
+    }
+    let expired = store.expire(retain);
+    if !dry_run {
+        store.publish(!expired.is_empty())?;
+    }
+    Ok(expired)
+}
+
+/// Start a distinct history after separate stopped-state destructive approval.
+/// A paired protected point cannot silently become workspace-only.
+pub fn reset(ws: &Path, host: Option<&Path>, dry_run: bool) -> Result<()> {
+    let mut store = if dry_run {
+        Store::read(ws)?
+    } else {
+        Store::write(ws)?
+    };
+    check(
+        store.state.pins.is_empty(),
+        "unpin all pinned checkpoints before reset",
+    )?;
+    let protected = store.verified(&store.state.protected)?;
+    check(
+        protected.host.is_none() || host.is_some(),
+        "reset requires paired host capture authority",
+    )?;
+    if let Some(host) = host {
+        store.check_host(host)?;
+    }
+    if dry_run {
+        Tree::scan(&ws.join("project"), None)?;
+        if let Some(host) = host {
+            Tree::scan(host, None)?;
+        }
+        return Ok(());
+    }
+    store.new_history();
+    store.append(
+        Capture {
+            cause: "reset",
+            label: None,
+            host,
+            operation: None,
+        },
+        None,
+    )?;
+    Ok(())
+}

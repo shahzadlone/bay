@@ -1,0 +1,192 @@
+use crate::{Result, check, disk};
+use fastcdc::v2020::StreamCDC;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::Path;
+
+const MIN: u32 = 64 << 10;
+const AVERAGE: u32 = 256 << 10;
+const MAX: u32 = 1 << 20;
+const HEADER: usize = 13;
+const RAW: u8 = 0;
+const ZSTD: u8 = 1;
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Chunk {
+    pub sha256: String,
+    len: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Content {
+    pub size: u64,
+    pub sha256: String,
+    pub chunks: Vec<Chunk>,
+}
+
+pub(crate) struct Writer<'store> {
+    directory: Option<&'store Path>,
+    encoder: Option<zstd::bulk::Compressor<'static>>,
+    small: Vec<u8>,
+}
+
+impl<'store> Writer<'store> {
+    pub fn new(directory: Option<&'store Path>) -> Self {
+        Self {
+            directory,
+            encoder: None,
+            small: Vec::new(),
+        }
+    }
+
+    pub fn capture(&mut self, file: &mut File, size: u64) -> Result<Content> {
+        if size <= MAX as u64 {
+            self.small.resize(size as usize, 0);
+            file.read_exact(&mut self.small)?;
+            let chunk = store(self.directory, &mut self.encoder, &self.small)?;
+            return Ok(Content {
+                size,
+                sha256: chunk.sha256.clone(),
+                chunks: vec![chunk],
+            });
+        }
+        let mut total = 0;
+        let mut hash = Sha256::new();
+        let mut chunks = Vec::new();
+        for chunk in StreamCDC::new(file, MIN, AVERAGE, MAX) {
+            let data = chunk?.data;
+            total += data.len() as u64;
+            hash.update(&data);
+            chunks.push(store(self.directory, &mut self.encoder, &data)?);
+        }
+        check(total == size, "file size changed during capture")?;
+        Ok(Content {
+            size,
+            sha256: format!("{:x}", hash.finalize()),
+            chunks,
+        })
+    }
+}
+
+fn store(
+    dir: Option<&Path>,
+    encoder: &mut Option<zstd::bulk::Compressor<'static>>,
+    raw: &[u8],
+) -> Result<Chunk> {
+    let chunk = Chunk {
+        sha256: disk::hash(raw),
+        len: raw.len() as u32,
+    };
+    let Some(dir) = dir else { return Ok(chunk) };
+    let path = dir.join(&chunk.sha256);
+    // Reused objects are checked by the same read-back pass as new ones.
+    if path.try_exists()? {
+        return Ok(chunk);
+    }
+    let mut codec = RAW;
+    let mut data = raw;
+    let compressed;
+    if raw.len() > 48
+        && ![
+            b"PK\x03\x04".as_slice(),
+            b"\x1f\x8b",
+            b"\x89PNG",
+            b"\xff\xd8\xff",
+            b"\x28\xb5\x2f\xfd",
+        ]
+        .iter()
+        .any(|magic| raw.starts_with(magic))
+    {
+        let compressor = match encoder {
+            Some(c) => c,
+            None => encoder.insert(zstd::bulk::Compressor::new(3)?),
+        };
+        compressed = compressor.compress(raw)?;
+        if compressed.len() < raw.len() {
+            codec = ZSTD;
+            data = &compressed;
+        }
+    }
+    let stored = (data.len() as u32).to_le_bytes();
+    disk::write_file(
+        &path,
+        &[b"BAY1", &[codec], &chunk.len.to_le_bytes(), &stored, data],
+        false,
+    )?;
+    Ok(chunk)
+}
+
+impl Chunk {
+    fn read(&self, dir: &Path) -> Result<Vec<u8>> {
+        check(
+            disk::valid_hash(&self.sha256) && self.len <= MAX,
+            "invalid chunk address or length",
+        )?;
+        let bytes = disk::read_file(&dir.join(&self.sha256), HEADER + self.len as usize)?;
+        check(
+            bytes.len() >= HEADER
+                && &bytes[..4] == b"BAY1"
+                && bytes[5..9] == self.len.to_le_bytes()
+                && bytes[9..13] == ((bytes.len() - HEADER) as u32).to_le_bytes(),
+            "bad checkpoint object header",
+        )?;
+        let encoded = &bytes[HEADER..];
+        let (data, offset) = match bytes[4] {
+            RAW => (bytes, HEADER),
+            ZSTD => {
+                check(
+                    encoded.len() < self.len as usize
+                        && zstd::zstd_safe::find_frame_compressed_size(encoded)
+                            == Ok(encoded.len()),
+                    "invalid Zstandard frame",
+                )?;
+                (zstd::bulk::decompress(encoded, self.len as usize)?, 0)
+            }
+            _ => return Err(crate::Error::Invalid("unknown checkpoint codec")),
+        };
+        let raw = &data[offset..];
+        check(
+            raw.len() == self.len as usize && disk::hash(raw) == self.sha256,
+            "object checksum or length mismatch",
+        )?;
+        Ok(data)
+    }
+}
+
+impl Content {
+    pub fn stream<W>(&self, dir: &Path, mut out: W) -> Result<()>
+    where
+        W: Write,
+    {
+        check(!self.chunks.is_empty(), "missing file content")?;
+        let mut hash = Sha256::new();
+        let mut remaining = self.size;
+        for chunk in &self.chunks {
+            check(
+                (chunk.len > 0 || self.size == 0 && self.chunks.len() == 1)
+                    && chunk.len as u64 <= remaining,
+                "invalid chunk lengths",
+            )?;
+            let bytes = chunk.read(dir)?;
+            let raw = &bytes[bytes.len() - chunk.len as usize..];
+            if self.chunks.len() > 1 {
+                hash.update(raw);
+            }
+            out.write_all(raw)?;
+            remaining -= chunk.len as u64;
+        }
+        let valid = if self.chunks.len() == 1 {
+            self.sha256 == self.chunks[0].sha256
+        } else {
+            format!("{:x}", hash.finalize()) == self.sha256
+        };
+        check(
+            remaining == 0 && valid,
+            "reconstructed file checksum or length mismatch",
+        )
+    }
+}

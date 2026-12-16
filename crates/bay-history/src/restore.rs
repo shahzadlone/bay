@@ -1,0 +1,298 @@
+use crate::store::{Store, timestamp};
+use crate::tree::{Identity, Tree};
+use crate::{Error, Result, check, disk, validate_retain};
+use rustix::fs::{CWD, RenameFlags, renameat_with};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use uuid::Uuid;
+
+#[derive(Debug, Default, Serialize)]
+pub struct Preview {
+    pub history_id: String,
+    pub before_sha256: String,
+    pub after_sha256: String,
+    pub manifest_sha256: String,
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    pub modified: Vec<String>,
+    pub logical_bytes: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Receipt {
+    pub id: String,
+    pub source: String,
+    pub history_id: String,
+    pub created_at: u64,
+    pub before_sha256: String,
+    pub after_sha256: String,
+    pub(crate) undo: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Pending {
+    receipt: Receipt,
+    before: Identity,
+    after: Identity,
+}
+
+pub fn receipts(ws: &Path) -> Result<Vec<Receipt>> {
+    let mut all = Store::read(ws)?.state.receipts;
+    all.reverse();
+    Ok(all)
+}
+
+/// Reconcile before admitting writers. Never restore a checkpoint implicitly:
+/// the single exchange either happened or it did not. A third image blocks use.
+pub fn reconcile(ws: &Path) -> Result<()> {
+    Store::write(ws)?;
+    Ok(())
+}
+
+pub fn preview(ws: &Path, id: &str) -> Result<Preview> {
+    let store = Store::read(ws)?;
+    let source = store.verified(id)?;
+    let current = Tree::scan(&ws.join("project"), None)?;
+    let mut changes = current.changes(&source.tree);
+    changes.before_sha256 = current.digest()?;
+    changes.after_sha256 = source.tree.digest()?;
+    changes.manifest_sha256 = store.manifest_digest(id)?.to_owned();
+    changes.history_id = store.state.history_id;
+    changes.logical_bytes = source.tree.bytes()?;
+    Ok(changes)
+}
+
+/// Undo images are recovery records, not rolling saves. They never force out a
+/// named checkpoint, regardless of the caller's configured rolling limit.
+pub fn restore(ws: &Path, id: &str, dry_run: bool, retain: Option<usize>) -> Result<()> {
+    validate_retain(retain)?;
+    if dry_run {
+        preview(ws, id)?;
+        return Ok(());
+    }
+    let mut store = Store::write(ws)?;
+    let source = store.verified(id)?;
+    store.replace(id, &source.tree, None)
+}
+
+/// The caller must also bind its approval to the reviewed checkpoint and
+/// history ID. The live Draft is compared again while exclusively fenced.
+pub fn restore_reviewed(ws: &Path, id: &str, before_sha256: &str) -> Result<()> {
+    let mut store = Store::write(ws)?;
+    let source = store.verified(id)?;
+    store.replace(id, &source.tree, Some(before_sha256))
+}
+
+pub fn undo_restore(ws: &Path, receipt: &str, dry_run: bool) -> Result<()> {
+    let mut store = if dry_run {
+        Store::read(ws)?
+    } else {
+        Store::write(ws)?
+    };
+    let prior = store
+        .state
+        .receipts
+        .iter()
+        .find(|r| r.id == receipt)
+        .ok_or(Error::Invalid("unknown restore receipt"))?;
+    check(
+        prior.history_id == store.state.history_id,
+        "receipt belongs to a retired history",
+    )?;
+    let target = store.undo_tree(prior)?;
+    target.verify(&store.objects)?;
+    if dry_run {
+        return check(
+            Tree::scan(&ws.join("project"), None)?.digest()? == prior.after_sha256,
+            "Draft changed since restore; refusing undo",
+        );
+    }
+    let expected = prior.after_sha256.clone();
+    store.replace(&format!("undo:{receipt}"), &target, Some(&expected))
+}
+
+impl Store {
+    pub fn undo_tree(&self, receipt: &Receipt) -> Result<Tree> {
+        let tree: Tree = disk::unseal(&self.manifests, &receipt.undo)?;
+        check(
+            tree.digest()? == receipt.before_sha256,
+            "restore preimage checksum mismatch",
+        )?;
+        Ok(tree)
+    }
+
+    fn prepare(&mut self, source: &str, target: &Tree, expected: Option<&str>) -> Result<bool> {
+        let project = self.ws.join("project");
+        check(
+            disk::mount(&project)? == disk::mount(&self.dir)?,
+            "restore requires same-mount atomic exchange",
+        )?;
+        self.begin_capture()?;
+        let current = Tree::scan(&project, Some(&self.objects))?;
+        let before_sha256 = current.digest()?;
+        check(
+            expected.is_none_or(|digest| digest == before_sha256),
+            "Draft changed since review or restore",
+        )?;
+        let after_sha256 = target.digest()?;
+        if before_sha256 == after_sha256 {
+            self.finish_capture()?;
+            return Ok(false);
+        }
+        let receipt = Receipt {
+            id: Uuid::new_v4().to_string(),
+            source: source.to_owned(),
+            history_id: self.state.history_id.clone(),
+            created_at: timestamp()?,
+            before_sha256,
+            after_sha256,
+            undo: disk::seal(&self.manifests, &current)?,
+        };
+        self.undo_tree(&receipt)?.verify(&self.objects)?;
+        let stage = self.dir.join("restore-stage");
+        disk::mkdir(&stage)?;
+        let after = target.extract(&self.objects, &stage, false)?;
+        self.state.pending = Some(Pending {
+            receipt,
+            before: current.root,
+            after,
+        });
+        disk::commit(&self.dir, &self.state)?;
+        Ok(true)
+    }
+
+    fn exchange(&self) -> Result<()> {
+        renameat_with(
+            CWD,
+            self.ws.join("project"),
+            CWD,
+            self.dir.join("restore-stage"),
+            RenameFlags::EXCHANGE,
+        )?;
+        disk::private_dir(&self.ws)?.sync_all()?;
+        disk::private_dir(&self.dir)?.sync_all()?;
+        Ok(())
+    }
+
+    fn replace(&mut self, source: &str, target: &Tree, expected: Option<&str>) -> Result<()> {
+        if self.prepare(source, target, expected)? {
+            self.exchange()?;
+            self.recover_pending()?;
+            self.finish_capture()?;
+        }
+        Ok(())
+    }
+
+    pub fn recover_pending(&mut self) -> Result<()> {
+        let stage = self.dir.join("restore-stage");
+        if let Some(pending) = self.state.pending.take() {
+            self.undo_tree(&pending.receipt)?.verify(&self.objects)?;
+            let live = Tree::scan(&self.ws.join("project"), None)?;
+            let other = Tree::scan(&stage, None)?;
+            let before = &pending.receipt.before_sha256;
+            let after = &pending.receipt.after_sha256;
+            let applied = live.root == pending.after
+                && other.root == pending.before
+                && live.digest()? == *after
+                && other.digest()? == *before;
+            let untouched = live.root == pending.before
+                && other.root == pending.after
+                && live.digest()? == *before
+                && other.digest()? == *after;
+            check(
+                applied || untouched,
+                "restore conflict: neither exact preimage nor postimage; preserve both roots",
+            )?;
+            // A previous controller may have lost power before either fsync.
+            disk::private_dir(&self.ws)?.sync_all()?;
+            disk::private_dir(&self.dir)?.sync_all()?;
+            if applied {
+                self.state.receipts.push(pending.receipt);
+            }
+            disk::commit(&self.dir, &self.state)?;
+        }
+        // Only a privately staged copy or a durably receipted preimage remains.
+        if stage.try_exists()? {
+            let mount = disk::mount(&self.dir)?;
+            let mut dirs = vec![stage.clone()];
+            while let Some(path) = dirs.pop() {
+                check(
+                    path.symlink_metadata()?.is_dir() && disk::mount(&path)? == mount,
+                    "unsafe restore stage directory",
+                )?;
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+                for entry in fs::read_dir(path)? {
+                    let entry = entry?;
+                    if entry.file_type()?.is_dir() {
+                        dirs.push(entry.path());
+                    }
+                }
+            }
+            fs::remove_dir_all(&stage)?;
+            disk::private_dir(&self.dir)?.sync_all()?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn interrupted(exchange: bool) -> Result<(tempfile::TempDir, PathBuf)> {
+        let tmp = tempfile::tempdir()?;
+        let ws = tmp.path().join(Uuid::new_v4().to_string());
+        disk::mkdir(&ws)?;
+        disk::mkdir(&ws.join("project"))?;
+        let path = ws.join("project/item");
+        fs::write(&path, "beginning")?;
+        crate::save(&ws, "origin", None, None)?;
+        fs::write(&path, "later")?;
+        let mut store = Store::write(&ws)?;
+        let source = store.verified("origin")?;
+        assert!(store.prepare("origin", &source.tree, None)?);
+        if exchange {
+            store.exchange()?;
+        }
+        Ok((tmp, ws))
+    }
+
+    #[test]
+    fn interrupted_before_exchange_does_not_overwrite_newer_work() -> Result<()> {
+        let (_tmp, ws) = interrupted(false)?;
+        assert!(crate::verify_protected(&ws).is_err());
+        reconcile(&ws)?;
+        assert_eq!(fs::read(ws.join("project/item"))?, b"later");
+        assert!(receipts(&ws)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_after_exchange_finishes_once_and_preserves_undo() -> Result<()> {
+        let (_tmp, ws) = interrupted(true)?;
+        reconcile(&ws)?;
+        reconcile(&ws)?;
+        assert_eq!(fs::read(ws.join("project/item"))?, b"beginning");
+        let receipts = receipts(&ws)?;
+        assert_eq!(receipts.len(), 1);
+        undo_restore(&ws, &receipts[0].id, false)?;
+        assert_eq!(fs::read(ws.join("project/item"))?, b"later");
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_refuses_to_overwrite_a_third_value() -> Result<()> {
+        let (_tmp, ws) = interrupted(true)?;
+        fs::write(ws.join("project/item"), "unexpected")?;
+        assert!(reconcile(&ws).is_err());
+        assert!(crate::save(&ws, "manual", None, None).is_err());
+        assert_eq!(fs::read(ws.join("project/item"))?, b"unexpected");
+        assert_eq!(fs::read(ws.join("history/restore-stage/item"))?, b"later");
+        Ok(())
+    }
+}

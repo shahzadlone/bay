@@ -1,0 +1,143 @@
+use crate::store::Store;
+use crate::{Error, Result, check, disk};
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+#[derive(Debug, Serialize)]
+pub struct Usage {
+    pub max_storage: Option<u64>,
+    /// Retained manifests and unique encoded objects, not recovery receipts.
+    pub charged_bytes: u64,
+    pub logical_bytes: u64,
+    pub available_bytes: u64,
+    pub expiring: Vec<String>,
+}
+
+struct Object {
+    bytes: u64,
+    references: usize,
+}
+
+struct Charge {
+    bytes: u64,
+    logical: u64,
+    objects: HashSet<String>,
+}
+
+fn stored_bytes(dir: &Path, key: &str) -> Result<u64> {
+    check(disk::valid_hash(key), "invalid content address")?;
+    let meta = dir.join(key).symlink_metadata()?;
+    check(meta.is_file(), "missing or unsafe content file")?;
+    Ok(meta.len())
+}
+
+fn plus(a: u64, b: u64) -> Result<u64> {
+    a.checked_add(b)
+        .ok_or(Error::Invalid("storage charge overflow"))
+}
+
+/// Simulate expiry on a reference-counted inventory. Removing one copy never
+/// reclaims a chunk that remains in another protected, paired or rolling point.
+impl Store {
+    pub fn budget(&self, newest: Option<&str>) -> Result<Usage> {
+        let stat = rustix::fs::statvfs(&self.dir)?;
+        let mut usage = Usage {
+            max_storage: self.state.max_storage,
+            charged_bytes: 0,
+            logical_bytes: 0,
+            available_bytes: stat.f_bavail.saturating_mul(stat.f_frsize),
+            expiring: Vec::new(),
+        };
+        let mut charges = HashMap::new();
+        let mut refs = HashMap::new();
+        for (index, digest) in self.retained() {
+            let manifest = self.load(index)?;
+            let bytes = stored_bytes(&self.manifests, digest)?;
+            let mut logical = manifest.tree.bytes()?;
+            let mut objects: HashSet<_> = manifest.tree.objects().map(str::to_owned).collect();
+            if let Some(host) = manifest.host {
+                logical = plus(logical, host.bytes()?)?;
+                objects.extend(host.objects().map(str::to_owned));
+            }
+            usage.charged_bytes = plus(usage.charged_bytes, bytes)?;
+            usage.logical_bytes = plus(usage.logical_bytes, logical)?;
+            for key in &objects {
+                let object = match refs.entry(key.clone()) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        let bytes = stored_bytes(&self.objects, key)?;
+                        usage.charged_bytes = plus(usage.charged_bytes, bytes)?;
+                        entry.insert(Object {
+                            bytes,
+                            references: 0,
+                        })
+                    }
+                };
+                object.references += 1;
+            }
+            charges.insert(
+                manifest.id,
+                Charge {
+                    bytes,
+                    logical,
+                    objects,
+                },
+            );
+        }
+        if let Some(limit) = usage.max_storage {
+            for id in &self.state.rolling {
+                if usage.charged_bytes <= limit || Some(id.as_str()) == newest {
+                    break;
+                }
+                let charge = charges
+                    .remove(id)
+                    .ok_or(Error::Invalid("invalid rolling storage reference"))?;
+                usage.charged_bytes -= charge.bytes;
+                usage.logical_bytes -= charge.logical;
+                for key in charge.objects {
+                    let object = refs
+                        .get_mut(&key)
+                        .ok_or(Error::Invalid("invalid object storage reference"))?;
+                    object.references -= 1;
+                    if object.references == 0 {
+                        usage.charged_bytes -= object.bytes;
+                    }
+                }
+                usage.expiring.push(id.clone());
+            }
+            if usage.charged_bytes > limit {
+                return Err(Error::Budget {
+                    limit,
+                    minimum: usage.charged_bytes,
+                });
+            }
+        }
+        Ok(usage)
+    }
+}
+
+pub fn usage(ws: &Path) -> Result<Usage> {
+    Store::read(ws)?.budget(None)
+}
+
+/// A budget reduction requires independent approval. Dry-run returns the exact
+/// proposed charges and expiring IDs; no cleanup occurs until durable commit.
+pub fn set_budget(ws: &Path, max_storage: Option<u64>, dry_run: bool) -> Result<Usage> {
+    check(
+        max_storage != Some(0),
+        "checkpoint budget must be positive or unlimited",
+    )?;
+    let mut store = if dry_run {
+        Store::read(ws)?
+    } else {
+        Store::write(ws)?
+    };
+    store.state.max_storage = max_storage;
+    let usage = store.budget(None)?;
+    if !dry_run {
+        store.state.rolling.drain(..usage.expiring.len());
+        store.publish(!usage.expiring.is_empty())?;
+    }
+    Ok(usage)
+}

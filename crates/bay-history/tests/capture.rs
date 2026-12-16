@@ -1,0 +1,163 @@
+use bay_history::{Result, list, materialize, save, verify, verify_protected};
+use std::fs::{self, File, FileTimes, Permissions};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
+use tempfile::TempDir;
+use uuid::Uuid;
+
+fn workspace() -> Result<(TempDir, PathBuf)> {
+    let tmp = tempfile::tempdir()?;
+    let ws = tmp.path().join(Uuid::new_v4().to_string());
+    fs::create_dir_all(ws.join("project"))?;
+    fs::set_permissions(&ws, Permissions::from_mode(0o700))?;
+    Ok((tmp, ws))
+}
+
+fn private(path: &Path) -> Result<()> {
+    fs::create_dir(path)?;
+    fs::set_permissions(path, Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+#[test]
+fn extract_preserves_git_hardlinks_metadata_and_ignored_bytes_after_project_loss() -> Result<()> {
+    let (tmp, ws) = workspace()?;
+    let p = ws.join("project");
+    fs::create_dir(p.join(".git"))?;
+    fs::write(p.join(".git/index"), b"staged\0bytes")?;
+    fs::write(p.join(".gitignore"), "local")?;
+    fs::write(p.join("local"), b"ignored")?;
+    fs::write(p.join("tool"), b"worktree")?;
+    fs::create_dir_all(p.join("bin/empty"))?;
+    fs::hard_link(p.join("tool"), p.join("bin/tool"))?;
+    symlink("../tool", p.join("bin/link"))?;
+    fs::set_permissions(p.join("tool"), Permissions::from_mode(0o751))?;
+    let stamp = UNIX_EPOCH + Duration::new(1_591_000_000, 123_456_789);
+    for path in [p.join("tool"), p.join("bin/empty")] {
+        File::open(path)?.set_times(FileTimes::new().set_modified(stamp))?;
+    }
+    save(&ws, "origin", None, Some(3))?;
+    fs::remove_dir_all(&p)?;
+    let dest = tmp.path().join("review");
+    private(&dest)?;
+    materialize(&ws, "origin", &dest)?;
+    assert_eq!(fs::read(dest.join(".git/index"))?, b"staged\0bytes");
+    assert_eq!(fs::read(dest.join("local"))?, b"ignored");
+    assert_eq!(fs::read_link(dest.join("bin/link"))?, Path::new("../tool"));
+    assert_eq!(fs::read(dest.join("bin/link"))?, b"worktree");
+    let meta = fs::metadata(dest.join("tool"))?;
+    assert_eq!(meta.mode() & 0o777, 0o751);
+    assert_eq!(meta.nlink(), 2);
+    assert_eq!(meta.ino(), fs::metadata(dest.join("bin/tool"))?.ino());
+    assert_eq!(meta.modified()?, stamp);
+    assert_eq!(fs::metadata(dest.join("bin/empty"))?.modified()?, stamp);
+    fs::write(dest.join("tool"), b"later")?;
+    verify_protected(&ws)?;
+    assert!(materialize(&ws, "origin", &dest).is_err());
+    assert_eq!(fs::read(dest.join("tool"))?, b"later");
+    Ok(())
+}
+
+#[test]
+fn rejects_external_aliases_special_files_and_indirect_symlink_escape() -> Result<()> {
+    let (tmp, ws) = workspace()?;
+    let p = ws.join("project");
+    fs::write(tmp.path().join("outside"), "unrelated")?;
+    fs::hard_link(tmp.path().join("outside"), p.join("alias"))?;
+    assert!(save(&ws, "origin", None, None).is_err());
+    fs::remove_file(p.join("alias"))?;
+    fs::create_dir(p.join("nested"))?;
+    symlink("..", p.join("nested/back"))?;
+    symlink("nested/back/../outside", p.join("unsafe"))?;
+    assert!(save(&ws, "origin", None, None).is_err());
+    fs::remove_file(p.join("unsafe"))?;
+    let listener = std::os::unix::net::UnixListener::bind(p.join("socket"))?;
+    assert!(save(&ws, "origin", None, None).is_err());
+    drop(listener);
+    fs::remove_file(p.join("socket"))?;
+    fs::write(p.join(".git"), "gitdir: ../other")?;
+    assert!(save(&ws, "origin", None, None).is_err());
+    fs::remove_file(p.join(".git"))?;
+    fs::create_dir_all(p.join(".git/objects/info"))?;
+    fs::write(p.join(".git/objects/info/alternates"), "../other")?;
+    assert!(save(&ws, "origin", None, None).is_err());
+    assert!(!ws.join("history").exists());
+    assert_eq!(fs::read_to_string(tmp.path().join("outside"))?, "unrelated");
+    Ok(())
+}
+
+#[test]
+fn corrupted_object_or_manifest_cannot_modify_live_or_empty_review_root() -> Result<()> {
+    let (tmp, ws) = workspace()?;
+    let live = ws.join("project/data");
+    fs::write(&live, vec![b'a'; 16_384])?;
+    save(&ws, "origin", None, None)?;
+    let manifest = ws
+        .join("history/manifests")
+        .join(&list(&ws)?[0].manifest_sha256);
+    let dest = tmp.path().join("review");
+    private(&dest)?;
+    fs::write(&live, "newer")?;
+    let path = fs::read_dir(ws.join("history/objects"))?
+        .next()
+        .unwrap()?
+        .path();
+    let clean = fs::read(&path)?;
+    assert!(clean.len() < 16_384);
+    fs::set_permissions(&path, Permissions::from_mode(0o600))?;
+    for offset in [4, 5, 9, 14, clean.len() - 1] {
+        let mut bad = clean.clone();
+        bad[offset] ^= 0xff;
+        fs::write(&path, bad)?;
+        assert!(verify(&ws, "origin").is_err());
+        assert!(materialize(&ws, "origin", &dest).is_err());
+        assert!(bay_history::restore(&ws, "origin", false, None).is_err());
+        assert_eq!(fs::read(&live)?, b"newer");
+        assert!(fs::read_dir(&dest)?.next().is_none());
+    }
+    fs::write(&path, clean)?;
+    verify(&ws, "origin")?;
+    fs::set_permissions(&manifest, Permissions::from_mode(0o600))?;
+    fs::write(&manifest, "{}")?;
+    assert!(verify_protected(&ws).is_err());
+    assert!(list(&ws).is_err());
+    assert!(save(&ws, "origin", None, None).is_err());
+    Ok(())
+}
+
+#[test]
+fn insertion_reuses_raw_chunks_and_survives_expiry() -> Result<()> {
+    let (tmp, ws) = workspace()?;
+    let path = ws.join("project/data");
+    save(&ws, "origin", None, Some(1))?;
+    let mut seed = 33u32;
+    let mut data: Vec<_> = (0..(3 << 20))
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as u8
+        })
+        .collect();
+    fs::write(&path, &data)?;
+    let first = save(&ws, "manual", None, Some(1))?;
+    let files = fs::read_dir(ws.join("history/objects"))?
+        .map(|e| e.map(|e| e.path()))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    assert!(files.len() > 2);
+    assert!(files.iter().all(|p| fs::read(p).unwrap()[4] == 0));
+    data.insert(11, 127);
+    fs::write(&path, &data)?;
+    let second = save(&ws, "manual", None, Some(1))?;
+    assert!(matches!(
+        verify(&ws, &first),
+        Err(bay_history::Error::Expired(_))
+    ));
+    assert!(files.iter().filter(|p| p.exists()).count() > files.len() / 2);
+    let dest = tmp.path().join("review");
+    private(&dest)?;
+    materialize(&ws, &second, &dest)?;
+    assert_eq!(fs::read(dest.join("data"))?, data);
+    Ok(())
+}

@@ -1,0 +1,584 @@
+use crate::restore::{Pending, Receipt};
+use crate::tree::Tree;
+use crate::{Error, Result, check, disk};
+use rustix::fs::{FlockOperation, flock};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashSet};
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+use uuid::Uuid;
+
+#[derive(Debug, Serialize)]
+pub struct Point {
+    pub id: String,
+    pub history_id: String,
+    pub workspace: String,
+    pub sequence: u64,
+    pub parent: Option<String>,
+    pub cause: String,
+    pub label: Option<String>,
+    pub reason: Option<String>,
+    pub operation: Option<String>,
+    pub created_at: u64,
+    pub coverage: &'static str,
+    pub consistency: &'static str,
+    pub logical_bytes: u64,
+    pub tree_sha256: String,
+    pub host_sha256: Option<String>,
+    pub manifest_sha256: String,
+    pub protected: bool,
+    pub pinned: bool,
+}
+
+pub(crate) struct Capture<'request> {
+    pub cause: &'request str,
+    pub label: Option<&'request str>,
+    pub host: Option<&'request Path>,
+    pub operation: Option<&'request str>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Manifest {
+    version: u32,
+    workspace: String,
+    history_id: String,
+    sequence: u64,
+    pub id: String,
+    parent: Option<String>,
+    cause: String,
+    reason: Option<String>,
+    label: Option<String>,
+    created_at: u64,
+    operation: Option<String>,
+    tree_sha256: String,
+    host_sha256: Option<String>,
+    pub tree: Tree,
+    pub host: Option<Tree>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Event {
+    id: String,
+    digest: String,
+    operation: Option<String>,
+}
+
+// The one mutable decision record. Event positions stay stable after expiry;
+// membership in the protected/pinned/rolling sets determines reachability.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct State {
+    version: u32,
+    pub workspace: String,
+    pub history_id: String,
+    events: Vec<Event>,
+    pub protected: String,
+    pub pins: BTreeSet<String>,
+    pub rolling: Vec<String>,
+    pub receipts: Vec<Receipt>,
+    pub pending: Option<Pending>,
+    pub max_storage: Option<u64>,
+    collect: bool,
+}
+
+impl State {
+    fn new(workspace: String) -> Self {
+        Self {
+            version: 1,
+            workspace,
+            history_id: Uuid::new_v4().to_string(),
+            events: Vec::new(),
+            protected: "origin".to_owned(),
+            pins: BTreeSet::new(),
+            rolling: Vec::new(),
+            receipts: Vec::new(),
+            pending: None,
+            max_storage: None,
+            collect: false,
+        }
+    }
+
+    fn validate(&self, workspace: &str) -> Result<()> {
+        check(
+            self.version == 1
+                && self.workspace == workspace
+                && Uuid::parse_str(&self.history_id).is_ok(),
+            "wrong history version or workspace identity",
+        )?;
+        let mut ids = HashSet::new();
+        let mut operations = HashSet::new();
+        for (index, event) in self.events.iter().enumerate() {
+            check(
+                (index == 0 && event.id == "origin"
+                    || index > 0 && Uuid::parse_str(&event.id).is_ok())
+                    && disk::valid_hash(&event.digest)
+                    && ids.insert(&event.id)
+                    && event
+                        .operation
+                        .as_ref()
+                        .is_none_or(|op| operations.insert(op)),
+                "invalid event index",
+            )?;
+        }
+        let mut rolling = HashSet::new();
+        check(
+            ids.contains(&self.protected)
+                && self.pins.iter().all(|id| ids.contains(id))
+                && self.rolling.iter().all(|id| {
+                    ids.contains(id)
+                        && id != &self.protected
+                        && !self.pins.contains(id)
+                        && rolling.insert(id)
+                }),
+            "invalid checkpoint retention state",
+        )?;
+        Ok(())
+    }
+
+    fn retained(&self, id: &str) -> bool {
+        id == self.protected
+            || self.pins.contains(id)
+            || self.rolling.iter().any(|other| other == id)
+    }
+
+    fn locate(&self, id: &str) -> Result<usize> {
+        let index = self
+            .events
+            .iter()
+            .position(|event| event.id == id)
+            .ok_or_else(|| Error::Missing(id.to_owned()))?;
+        if !self.retained(id) {
+            return Err(Error::Expired(id.to_owned()));
+        }
+        Ok(index)
+    }
+}
+
+pub(crate) fn timestamp() -> Result<u64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::Invalid("system clock predates Unix epoch"))?
+        .as_secs())
+}
+
+pub(crate) struct Store {
+    pub ws: PathBuf,
+    pub dir: PathBuf,
+    pub manifests: PathBuf,
+    pub objects: PathBuf,
+    pub state: State,
+    _lock: File,
+}
+
+fn workspace_id(ws: &Path) -> Result<String> {
+    disk::private_dir(ws)?;
+    check(ws.canonicalize()? == ws, "workspace must be canonical")?;
+    let name = ws
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or(Error::Invalid("missing workspace ID"))?;
+    check(
+        Uuid::parse_str(name).is_ok(),
+        "workspace must have a UUID name",
+    )?;
+    Ok(name.to_owned())
+}
+
+impl Store {
+    pub fn create(ws: &Path, dir: &Path) -> Result<Self> {
+        let state = State::new(workspace_id(ws)?);
+        let lock = disk::private_dir(dir)?;
+        flock(&lock, FlockOperation::LockExclusive)?;
+        let objects = dir.join("objects");
+        let manifests = dir.join("manifests");
+        disk::mkdir(&objects)?;
+        disk::mkdir(&manifests)?;
+        Ok(Self {
+            ws: ws.to_owned(),
+            dir: dir.to_owned(),
+            objects,
+            manifests,
+            state,
+            _lock: lock,
+        })
+    }
+
+    fn open(ws: &Path, write: bool) -> Result<Self> {
+        let workspace = workspace_id(ws)?;
+        let dir = ws.join("history");
+        let lock = disk::private_dir(&dir)?;
+        flock(
+            &lock,
+            if write {
+                FlockOperation::LockExclusive
+            } else {
+                FlockOperation::LockShared
+            },
+        )?;
+        let mount = disk::mount(ws)?;
+        let objects = dir.join("objects");
+        let manifests = dir.join("manifests");
+        for path in [&dir, &objects, &manifests] {
+            disk::private_dir(path)?;
+            check(disk::mount(path)? == mount, "history crosses storage mount")?;
+        }
+        let state: State = disk::load(&dir)?;
+        state.validate(&workspace)?;
+        let mut store = Self {
+            ws: ws.to_owned(),
+            dir,
+            objects,
+            manifests,
+            state,
+            _lock: lock,
+        };
+        if write {
+            store.recover_pending()?;
+            if store.state.collect || store.dir.join("capture").try_exists()? {
+                store.collect()?;
+                store.finish_capture()?;
+            }
+        } else {
+            check(
+                store.state.pending.is_none(),
+                "restore reconciliation required",
+            )?;
+        }
+        Ok(store)
+    }
+
+    pub fn read(ws: &Path) -> Result<Self> {
+        Self::open(ws, false)
+    }
+
+    pub fn write(ws: &Path) -> Result<Self> {
+        Self::open(ws, true)
+    }
+
+    // Mark an unfinished capture before creating immutable objects. Unreachable
+    // data from a failed write is swept by the next exclusive opener, only
+    // after any pending exchange has been reconciled.
+    pub fn begin_capture(&self) -> Result<()> {
+        disk::write_file(&self.dir.join("capture"), &[b"1"], false)?;
+        self._lock.sync_all()?;
+        Ok(())
+    }
+
+    pub fn finish_capture(&self) -> Result<()> {
+        match fs::remove_file(self.dir.join("capture")) {
+            Ok(()) => self._lock.sync_all()?,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
+        }
+        Ok(())
+    }
+
+    pub fn new_history(&mut self) {
+        let mut next = State::new(self.state.workspace.clone());
+        next.receipts = std::mem::take(&mut self.state.receipts);
+        next.max_storage = self.state.max_storage;
+        next.collect = true;
+        self.state = next;
+    }
+
+    pub fn check_host(&self, host: &Path) -> Result<()> {
+        check(
+            host.canonicalize()? == host
+                && !host.starts_with(&self.ws)
+                && !self.ws.starts_with(host),
+            "host must be a canonical, independent root",
+        )
+    }
+
+    pub fn retained(&self) -> impl DoubleEndedIterator<Item = (usize, &str)> {
+        let rolling: HashSet<_> = self.state.rolling.iter().collect();
+        self.state
+            .events
+            .iter()
+            .enumerate()
+            .filter_map(move |(idx, event)| {
+                (event.id == self.state.protected
+                    || self.state.pins.contains(&event.id)
+                    || rolling.contains(&event.id))
+                .then_some((idx, event.digest.as_str()))
+            })
+    }
+
+    pub fn load(&self, index: usize) -> Result<Manifest> {
+        let event = &self.state.events[index];
+        let m: Manifest = disk::unseal(&self.manifests, &event.digest)?;
+        check(
+            m.version == 1
+                && m.workspace == self.state.workspace
+                && m.history_id == self.state.history_id
+                && m.id == event.id
+                && m.sequence == index as u64 + 1
+                && m.operation == event.operation
+                && m.parent.as_ref() == index.checked_sub(1).map(|i| &self.state.events[i].id)
+                && (m.id != self.state.protected
+                    || m.cause == "beginning"
+                    || m.cause == "apply-matched" && m.host.is_some()),
+            "checkpoint identity or provenance mismatch",
+        )?;
+        Ok(m)
+    }
+
+    pub fn manifest_digest(&self, id: &str) -> Result<&str> {
+        Ok(&self.state.events[self.state.locate(id)?].digest)
+    }
+
+    pub fn verified(&self, id: &str) -> Result<Manifest> {
+        let m = self.load(self.state.locate(id)?)?;
+        check(
+            m.tree.digest()? == m.tree_sha256
+                && m.host.as_ref().map(Tree::digest).transpose()? == m.host_sha256,
+            "tree checksum mismatch",
+        )?;
+        m.tree.verify(&self.objects)?;
+        if let Some(host) = &m.host {
+            host.verify(&self.objects)?;
+        }
+        Ok(m)
+    }
+
+    pub fn points(&self) -> Result<Vec<Point>> {
+        let mut result = Vec::new();
+        for (index, digest) in self.retained().rev() {
+            let m = self.load(index)?;
+            let logical_bytes = m
+                .tree
+                .bytes()?
+                .checked_add(m.host.as_ref().map(Tree::bytes).transpose()?.unwrap_or(0))
+                .ok_or(Error::Invalid("checkpoint size overflow"))?;
+            result.push(Point {
+                protected: m.id == self.state.protected,
+                pinned: self.state.pins.contains(&m.id),
+                id: m.id,
+                history_id: m.history_id,
+                workspace: m.workspace,
+                sequence: m.sequence,
+                parent: m.parent,
+                cause: m.cause,
+                label: m.label,
+                reason: m.reason,
+                operation: m.operation,
+                created_at: m.created_at,
+                coverage: if m.host.is_some() {
+                    "paired"
+                } else {
+                    "workspace"
+                },
+                consistency: "cold",
+                logical_bytes,
+                tree_sha256: m.tree_sha256,
+                host_sha256: m.host_sha256,
+                manifest_sha256: digest.to_owned(),
+            });
+        }
+        Ok(result)
+    }
+
+    pub fn append(&mut self, capture: Capture<'_>, retain: Option<usize>) -> Result<String> {
+        let Capture {
+            cause,
+            label,
+            host,
+            operation,
+        } = capture;
+        let reset = cause == "reset";
+        let reason = match cause {
+            "beginning" => Some("enrollment"),
+            "reset" => Some("reset"),
+            "stop" => Some(match label {
+                Some("idle") => "idle",
+                Some("empty") => "empty",
+                _ => "operator",
+            }),
+            _ => None,
+        };
+        let cause = if reset { "beginning" } else { cause };
+        check(
+            label.is_none_or(|name| name.len() <= 512 && !name.contains(char::is_control)),
+            "invalid checkpoint label",
+        )?;
+        if let Some(op) = operation {
+            check(
+                !op.is_empty() && op.len() <= 256 && !op.contains(char::is_control),
+                "invalid checkpoint operation ID",
+            )?;
+            if let Some(event) = self
+                .state
+                .events
+                .iter()
+                .find(|e| e.operation.as_deref() == Some(op))
+            {
+                let m = self.verified(&event.id)?;
+                check(
+                    m.cause == cause && m.label.as_deref() == label,
+                    "operation ID already used by another checkpoint",
+                )?;
+                return Ok(m.id);
+            }
+        }
+        if let Some(host) = host {
+            self.check_host(host)?;
+        }
+        if !self.state.events.is_empty() {
+            self.verified(&self.state.protected)?;
+        }
+        let project = self.ws.join("project");
+        check(
+            disk::mount(&project)? == disk::mount(&self.ws)?,
+            "project is an unaccounted mount",
+        )?;
+        self.begin_capture()?;
+        let tree = Tree::scan(&project, Some(&self.objects))?;
+        let tree_sha256 = tree.digest()?;
+        if cause == "timer" {
+            if let Some((index, _)) = self.retained().next_back() {
+                let last = self.load(index)?;
+                if last.tree_sha256 == tree_sha256 {
+                    let id = self.verified(&last.id)?.id;
+                    self.finish_capture()?;
+                    return Ok(id);
+                }
+            }
+        }
+        let paired = host
+            .map(|root| Tree::scan(root, Some(&self.objects)))
+            .transpose()?;
+        let host_sha256 = paired.as_ref().map(Tree::digest).transpose()?;
+        if let Some(other) = &paired {
+            check(tree.root != other.root, "paired roots alias one another")?;
+            if cause == "apply-matched" {
+                check(
+                    tree.matches_project(other),
+                    "host and current Draft differ; protection unchanged",
+                )?;
+            } else if !reset {
+                check(
+                    host_sha256.as_ref() == Some(&tree_sha256),
+                    "copy differs from approved host seed",
+                )?;
+            }
+        }
+        let id = if cause == "beginning" {
+            "origin".to_owned()
+        } else {
+            Uuid::new_v4().to_string()
+        };
+        let manifest = Manifest {
+            version: 1,
+            workspace: self.state.workspace.clone(),
+            history_id: self.state.history_id.clone(),
+            sequence: self.state.events.len() as u64 + 1,
+            id: id.clone(),
+            parent: self.state.events.last().map(|event| event.id.clone()),
+            created_at: timestamp()?,
+            cause: cause.to_owned(),
+            reason: reason.map(str::to_owned),
+            label: label.map(str::to_owned),
+            operation: operation.map(str::to_owned),
+            tree_sha256,
+            host_sha256,
+            tree,
+            host: paired,
+        };
+        let digest = disk::seal(&self.manifests, &manifest)?;
+        drop(manifest);
+        self.state.events.push(Event {
+            id: id.clone(),
+            digest,
+            operation: operation.map(str::to_owned),
+        });
+        match cause {
+            "beginning" => {}
+            "apply-matched" => {
+                let released = std::mem::replace(&mut self.state.protected, id.clone());
+                if !self.state.pins.contains(&released) {
+                    self.state.rolling.push(released);
+                }
+            }
+            _ => self.state.rolling.push(id.clone()),
+        }
+        // Re-open the sealed record and decode every referenced object before
+        // publishing any retention decision, including for deduplicated data.
+        self.verified(&id)?;
+        let mut expired = !self.expire(retain).is_empty();
+        if self.state.max_storage.is_some() {
+            let usage = self.budget(Some(&id))?;
+            expired |= !usage.expiring.is_empty();
+            self.state.rolling.drain(..usage.expiring.len());
+        }
+        self.publish(expired)?;
+        self.finish_capture()
+            .map_err(|e| Error::Cleanup(Box::new(e)))?;
+        Ok(id)
+    }
+
+    pub fn expire(&mut self, retain: Option<usize>) -> Vec<String> {
+        let excess = self
+            .state
+            .rolling
+            .len()
+            .saturating_sub(retain.unwrap_or(usize::MAX));
+        self.state.rolling.drain(..excess).collect()
+    }
+
+    pub fn publish(&mut self, collect: bool) -> Result<()> {
+        self.state.collect |= collect;
+        disk::commit(&self.dir, &self.state)?;
+        if self.state.collect {
+            self.collect().map_err(|e| Error::Cleanup(Box::new(e)))?;
+        }
+        Ok(())
+    }
+
+    fn collect(&mut self) -> Result<()> {
+        check(
+            self.state.pending.is_none(),
+            "cannot collect during restore",
+        )?;
+        let mut manifests = HashSet::new();
+        let mut objects = HashSet::new();
+        for (index, digest) in self.retained() {
+            let m = self.load(index)?;
+            manifests.insert(digest);
+            objects.extend(m.tree.objects().map(str::to_owned));
+            if let Some(host) = m.host {
+                objects.extend(host.objects().map(str::to_owned));
+            }
+        }
+        for receipt in &self.state.receipts {
+            let tree = self.undo_tree(receipt)?;
+            manifests.insert(receipt.undo.as_str());
+            objects.extend(tree.objects().map(str::to_owned));
+        }
+        for dir in [&self.manifests, &self.objects] {
+            for entry in fs::read_dir(dir)? {
+                let entry = entry?;
+                let name = entry.file_name();
+                let Some(key) = name
+                    .to_str()
+                    .filter(|key| disk::valid_hash(key) || key.starts_with(".tmp"))
+                else {
+                    continue;
+                };
+                let keep = if dir == &self.manifests {
+                    manifests.contains(key)
+                } else {
+                    objects.contains(key)
+                };
+                if !keep && entry.file_type()?.is_file() {
+                    fs::remove_file(entry.path())?;
+                }
+            }
+            disk::private_dir(dir)?.sync_all()?;
+        }
+        self.state.collect = false;
+        disk::commit(&self.dir, &self.state)
+    }
+}
