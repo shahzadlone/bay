@@ -1,0 +1,391 @@
+//! Private host pipe. Never mount the transport in the workspace.
+use crate::{
+    Result,
+    config::{self, Config},
+    runtime, store,
+};
+use bay_execution::{
+    self as api, Action, Hello, Kind, Receipt, Reply, Request, State, Target, Task, Usage, Welcome,
+};
+use sha2::{Digest, Sha256};
+use std::{
+    io::{self, BufRead, Write},
+    os::unix::process::ExitStatusExt,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+
+pub(crate) fn serve(root: &Path, owner: String) -> Result<()> {
+    let mut reader = io::stdin().lock();
+    let mut writer = io::stdout().lock();
+    let hello: Hello = api::read_json(&mut reader)?;
+    require!(
+        hello.major == 1
+            && hello
+                .required
+                .iter()
+                .all(|f| api::FEATURES.contains(&f.as_str())),
+        "unsupported protocol or required capability"
+    );
+    api::write_json(
+        &mut writer,
+        &Welcome {
+            major: 1,
+            features: api::FEATURES.iter().map(|s| s.to_string()).collect(),
+            owner,
+            max_data: api::MAX_DATA,
+            max_ms: api::MAX_MS,
+        },
+    )?;
+    writer.flush()?;
+    while !reader.fill_buf()?.is_empty() {
+        let req: Request = api::read_json(&mut reader)?;
+        let bytes = Kind::Input.read(&mut reader)?;
+        let mut response = Response::new(req.request);
+        if dispatch(root, req.action, &bytes, &mut response).is_err() {
+            response = Response::new(req.request);
+        }
+        api::write_json(&mut writer, &response.meta)?;
+        Kind::Output.write(&mut writer, &response.out)?;
+        Kind::Error.write(&mut writer, &response.err)?;
+        writer.flush()?;
+    }
+    Ok(())
+}
+struct Response {
+    meta: Reply,
+    out: Vec<u8>,
+    err: Vec<u8>,
+}
+impl Response {
+    fn new(id: Uuid) -> Self {
+        Self {
+            meta: Reply::new(id, State::SetupFailed),
+            out: vec![],
+            err: vec![],
+        }
+    }
+    fn finish(&mut self, receipt: Receipt, replay: bool) {
+        self.meta.state = receipt.state;
+        self.meta.receipt = Some(receipt);
+        self.meta.replay = replay;
+    }
+}
+fn target(ws: &Path, cfg: &Config) -> Result<Target> {
+    // Bind the approved tool set, not the bytes of a large executable on each call.
+    // Old workspaces with inline ELFs need a full recipe review.
+    let dir = ws.join("tools");
+    let policy = if dir.try_exists()? {
+        store::private(&dir)?;
+        let mut pins = Vec::new();
+        for name in ["omp", "pi"] {
+            let path = dir.join(name);
+            if path.try_exists()? {
+                if std::os::unix::fs::MetadataExt::mode(&path.symlink_metadata()?) & 0o7777 != 0o400
+                {
+                    pins.push((
+                        name,
+                        bay_sandbox::tools::installed_digest(ws, name)?.unwrap_or_default(),
+                    ));
+                } else {
+                    pins.push((name, store::read(&path)?));
+                }
+            }
+        }
+        config::digest(&(cfg, pins))?
+    } else {
+        config::digest(cfg)?
+    };
+    Ok(Target {
+        workspace: cfg.id,
+        owner: cfg.owner.clone(),
+        generation: cfg.generation,
+        policy,
+    })
+}
+fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) -> Result<()> {
+    let id = match &action {
+        Action::Inspect { workspace } | Action::Receipt { workspace, .. } => *workspace,
+        Action::Run { target, .. }
+        | Action::Cancel { target, .. }
+        | Action::Download { target, .. } => target.workspace,
+    };
+    let ws = root.join("workspaces").join(id.to_string());
+    store::private(&ws)?;
+    let cfg = config::load(root, &ws)?;
+    if !input.is_empty()
+        && !matches!(
+            action,
+            Action::Run {
+                task: Task::Exec { .. } | Task::Upload { .. },
+                ..
+            }
+        )
+    {
+        response.meta.state = State::PolicyDenied;
+        return Ok(());
+    }
+    match action {
+        Action::Receipt { operation, .. } => return observe(&ws, &cfg, operation, None, response),
+        Action::Cancel { target, operation } => {
+            return observe(&ws, &cfg, operation, Some(target), response);
+        }
+        _ => (),
+    }
+    if cfg.barrier.kind != "process"
+        || cfg.network.mode != "off"
+        || cfg.workspace.original().is_some()
+    {
+        response.meta.state = State::Unsupported;
+        return Ok(());
+    }
+    let Ok(_guard) = runtime::offline(&ws) else {
+        response.meta.state = State::Capacity;
+        return Ok(());
+    };
+    let current = config::load(root, &ws)?;
+    let active = target(&ws, &current)?;
+    if current.generation != cfg.generation {
+        response.meta.state = State::Stale;
+        return Ok(());
+    }
+    match action {
+        Action::Inspect { .. } => {
+            response.meta.target = Some(active);
+            response.meta.state = State::Ready;
+        }
+        Action::Download { target, path } if target == active => {
+            let (bundle, data) = api::download(&ws.join("project"), &path)?;
+            response.meta.bundle = Some(bundle);
+            response.out = data;
+            response.meta.state = State::Collected;
+        }
+        Action::Run {
+            target,
+            operation,
+            task,
+        } if target == active => {
+            let job = Job {
+                ws: &ws,
+                cfg: &current,
+                target,
+                operation,
+            };
+            job.run(task, input, response)?;
+        }
+        _ => response.meta.state = State::Stale,
+    }
+    Ok(())
+}
+
+fn journal(ws: &Path, operation: Uuid) -> PathBuf {
+    ws.join("operations").join(operation.to_string())
+}
+fn observe(
+    ws: &Path,
+    cfg: &Config,
+    op: Uuid,
+    cancel: Option<Target>,
+    response: &mut Response,
+) -> Result<()> {
+    let dir = journal(ws, op);
+    store::private(&dir)?;
+    let mut receipt: Receipt = serde_json::from_str(&store::read(&dir.join("receipt"))?)?;
+    require!(
+        receipt.target.workspace == cfg.id
+            && receipt.target.owner == cfg.owner
+            && receipt.operation == op,
+        "wrong operation owner"
+    );
+    if receipt.state == State::Running {
+        if let Ok(_guard) = store::lock(&dir) {
+            // A lost writer must never turn a receipt lookup into another execution.
+            receipt = serde_json::from_str(&store::read(&dir.join("receipt"))?)?;
+            if receipt.state == State::Running {
+                receipt.state = if ws.join("scope").try_exists()? {
+                    State::CleanupPending
+                } else {
+                    State::Lost
+                };
+            }
+        } else if let Some(expected) = cancel {
+            if expected != receipt.target {
+                response.meta.state = State::Stale;
+                return Ok(());
+            }
+            store::put(&dir.join("cancel"), b"")?;
+            response.meta.state = State::CancelRequested;
+            return Ok(());
+        }
+    }
+    response.finish(receipt, true);
+    Ok(())
+}
+struct Job<'a> {
+    ws: &'a Path,
+    cfg: &'a Config,
+    target: Target,
+    operation: Uuid,
+}
+impl Job<'_> {
+    fn run(&self, task: Task, input: &[u8], response: &mut Response) -> Result<()> {
+        let dir = journal(self.ws, self.operation);
+        store::dir(dir.parent().unwrap())?;
+        store::dir(&dir)?;
+        let _lease = store::lock(&dir)?;
+        let path = dir.join("receipt");
+        let digest = config::digest(&(&self.target, &task, Sha256::digest(input).as_slice()))?;
+        if path.try_exists()? {
+            let mut receipt: Receipt = serde_json::from_str(&store::read(&path)?)?;
+            if receipt.digest != digest || receipt.operation != self.operation {
+                response.meta.state = State::Stale;
+                return Ok(());
+            }
+            if receipt.state == State::Running {
+                receipt.state = State::Lost;
+            }
+            response.finish(receipt, true);
+            return Ok(());
+        }
+        let mut receipt = Receipt {
+            operation: self.operation,
+            target: self.target.clone(),
+            digest,
+            state: State::Running,
+            code: None,
+            signal: None,
+            checkpoint: None,
+            stdout_truncated: false,
+            stderr_truncated: false,
+            usage: Usage {
+                input_bytes: input.len(),
+                ..Usage::default()
+            },
+        };
+        let start = Instant::now();
+        store::put(&path, &serde_json::to_vec(&receipt)?)?;
+        let result = self.perform(task, input, &mut receipt, response);
+        if result.is_err() {
+            receipt.state = if self.ws.join("scope").try_exists()? {
+                State::CleanupPending
+            } else if receipt.state == State::Running {
+                State::SetupFailed
+            } else {
+                State::Lost
+            };
+        }
+        receipt.usage.elapsed_ms = start.elapsed().as_millis() as u64;
+        receipt.usage.stdout_bytes = response.out.len();
+        receipt.usage.stderr_bytes = response.err.len();
+        store::put(&path, &serde_json::to_vec(&receipt)?)?;
+        response.finish(receipt, false);
+        Ok(())
+    }
+    fn perform(
+        &self,
+        task: Task,
+        input: &[u8],
+        record: &mut Receipt,
+        response: &mut Response,
+    ) -> Result<()> {
+        match task {
+            Task::Checkpoint {} => {
+                record.checkpoint = Some(bay_history::save(
+                    self.ws,
+                    "manual",
+                    None,
+                    self.cfg.checkpoints.limit(),
+                )?);
+                record.state = State::Collected;
+            }
+            Task::Upload { bundle } => {
+                api::upload(&self.ws.join("project"), &bundle, input)?;
+                record.state = State::Collected;
+            }
+            Task::Exec {
+                argv,
+                timeout_ms,
+                limit,
+            } => {
+                if !(1..=api::MAX_MS).contains(&timeout_ms)
+                    || limit > api::MAX_DATA
+                    || argv.is_empty()
+                {
+                    record.state = State::PolicyDenied;
+                    return Ok(());
+                }
+                let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+                let exec = Batch {
+                    argv,
+                    input,
+                    deadline,
+                    limit,
+                };
+                self.execute(exec, record, response)?;
+            }
+        }
+        Ok(())
+    }
+    fn execute(
+        &self,
+        exec: Batch<'_>,
+        record: &mut Receipt,
+        response: &mut Response,
+    ) -> Result<()> {
+        let (scope, _broker) = runtime::prepare(self.ws, self.cfg)?;
+        let policy = &self.cfg.checkpoints;
+        if policy.open() {
+            bay_history::save(self.ws, "open", None, policy.limit())?;
+        }
+        let (mut command, mut ready) =
+            bay_sandbox::batch_ready(self.ws, &exec.argv, &self.cfg.entry.path()?)?;
+        scope.join(&mut command)?;
+        let cancel = journal(self.ws, self.operation).join("cancel");
+        let control = api::Control {
+            deadline: exec.deadline,
+            limit: exec.limit,
+            cancelled: &|| cancel.try_exists().unwrap_or(true),
+            clear: &|| scope.clear().map_err(io::Error::other),
+        };
+        if Instant::now() >= exec.deadline {
+            record.state = State::TimedOut;
+            return Ok(());
+        }
+        if (control.cancelled)() {
+            record.state = State::Cancelled;
+            return Ok(());
+        }
+        record.state = State::Lost;
+        let output = api::run(&mut command, exec.input, control)?;
+        drop(command);
+        let admitted = io::Read::read(&mut ready, &mut [0u8; 1])? == 1;
+        scope.account(&mut record.usage);
+        drop(scope);
+        record.code = output.status.code();
+        record.signal = output.status.signal();
+        record.stdout_truncated = output.stdout_truncated;
+        record.stderr_truncated = output.stderr_truncated;
+        response.out = output.stdout;
+        response.err = output.stderr;
+        if policy.stop() {
+            record.checkpoint = Some(bay_history::save(self.ws, "on_stop", None, policy.limit())?);
+        }
+        record.state = if output.cancelled {
+            State::Cancelled
+        } else if output.timed_out {
+            State::TimedOut
+        } else if !admitted {
+            State::SetupFailed
+        } else {
+            State::Exited
+        };
+        Ok(())
+    }
+}
+struct Batch<'a> {
+    argv: Vec<String>,
+    input: &'a [u8],
+    deadline: Instant,
+    limit: usize,
+}

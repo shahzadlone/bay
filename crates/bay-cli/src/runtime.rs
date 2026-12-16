@@ -119,7 +119,7 @@ pub(crate) fn preflight(cfg: &Config, usr: Option<&Path>) -> Result<()> {
     }
     Ok(())
 }
-fn prepare(ws: &Path, cfg: &Config) -> Result<(Scope, Option<bay_broker::Broker>)> {
+pub(crate) fn prepare(ws: &Path, cfg: &Config) -> Result<(Scope, Option<bay_broker::Broker>)> {
     require!(
         !cfg.barrier.private_kernel(),
         "refusing to run a microVM Draft under process isolation"

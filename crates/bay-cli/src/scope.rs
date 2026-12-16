@@ -95,6 +95,17 @@ impl Scope {
         }
         Ok(())
     }
+    pub(crate) fn account(&self, usage: &mut bay_execution::Usage) {
+        usage.cpu_us = fs::read_to_string(self.dir.join("cpu.stat"))
+            .ok()
+            .and_then(|s| {
+                s.lines()
+                    .find_map(|line| line.strip_prefix("usage_usec ")?.parse().ok())
+            });
+        usage.peak_bytes = fs::read_to_string(self.dir.join("memory.peak"))
+            .ok()
+            .and_then(|s| s.trim().parse().ok());
+    }
     pub fn freeze(&self) -> Result<()> {
         self.write("cgroup.freeze", b"1")?;
         if let Err(e) = wait_for(&self.dir, "frozen 1") {

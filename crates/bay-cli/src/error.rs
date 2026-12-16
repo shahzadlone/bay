@@ -29,6 +29,8 @@ pub(crate) enum Error {
     #[error(transparent)]
     Sandbox(#[from] bay_sandbox::Error),
     #[error(transparent)]
+    Execution(#[from] bay_execution::Error),
+    #[error(transparent)]
     Broker(#[from] bay_broker::Error),
     #[error(transparent)]
     Profiles(#[from] bay_profiles::Error),

@@ -190,6 +190,7 @@ dependencies = [
  "bay-catalog",
  "bay-core",
  "bay-entry",
+ "bay-execution",
  "bay-history",
  "bay-msb",
  "bay-peers",
@@ -231,6 +232,20 @@ dependencies = [
 name = "bay-entry"
 version = "0.1.0"
 dependencies = [
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
+name = "bay-execution"
+version = "0.1.0"
+dependencies = [
+ "libc",
  "rustix 1.1.6",
  "serde",
  "serde_json",

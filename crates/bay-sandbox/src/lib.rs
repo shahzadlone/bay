@@ -160,8 +160,23 @@ fn interactive(
     Ok((cmd, read.into()))
 }
 
+/// Admit a batch with an isolated session and a setup receipt on a separate fd.
+pub fn batch_ready(ws: &Path, argv: &[String], cwd: &str) -> Result<(Command, File)> {
+    let (read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
+    let cmd = build(
+        Some((ws, None)),
+        argv,
+        cwd,
+        None,
+        Session::BatchReady(write.into()),
+        None,
+    )?;
+    Ok((cmd, read.into()))
+}
+
 enum Session {
     Batch,
+    BatchReady(File),
     Observe,
     Terminal(Option<File>),
 }
@@ -267,6 +282,10 @@ fn build(
         Session::Batch | Session::Observe => {
             cmd.arg("--new-session");
             None
+        }
+        Session::BatchReady(writer) => {
+            cmd.arg("--new-session");
+            Some(writer)
         }
         Session::Terminal(ready) => ready,
     };

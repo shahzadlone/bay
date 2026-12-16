@@ -10,6 +10,7 @@ name = "bay"
 path = "src/main.rs"
 
 [dependencies]
+bay-execution = { path = "../bay-execution" }
 bay-portable = { path = "../bay-portable" }
 bay-core = { path = "../bay-core" }
 bay-entry = { path = "../bay-entry" }

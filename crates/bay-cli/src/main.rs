@@ -1,6 +1,7 @@
 #[macro_use]
 mod error;
 mod actions;
+mod adapter;
 mod clients;
 mod config;
 mod dashboard;
@@ -42,6 +43,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
   bay start | stop | emergency-stop ID   supervise or end a run
   bay exec ID -- COMMAND ...             batch command on stopped workspace
+  bay adapter                            private framed host stdio (v1)
   bay checkpoint [--label TEXT]          save a recovery point
   bay checkpoint list|receipts|usage|budget BYTES|diff ID|verify ID|pin ID|unpin ID|reset
   bay restore POINT | restore --undo RECEIPT [-n | --confirm PLAN]
@@ -147,6 +149,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
     }
     let owner = store::owner(&root)?;
     match cmd {
+        "adapter" if args.len() == 1 => adapter::serve(&root, owner),
         "owner" if args.len() == 1 => {
             println!("{owner}");
             Ok(())

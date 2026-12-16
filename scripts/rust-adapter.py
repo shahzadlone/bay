@@ -1,0 +1,101 @@
+#!/usr/bin/env -S python3 -I
+"""Independent v1 compatibility drill. No host credentials or real project."""
+import argparse
+import contextlib
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+import uuid
+
+
+def frame(kind, data):
+    if kind == 1:
+        data = json.dumps(data, separators=(',', ':')).encode()
+    return struct.pack('>BI', kind, len(data)) + data
+
+
+def receive(stream, expected):
+    kind, size = struct.unpack('>BI', stream.read(5))
+    if kind != expected or size > (65536 if kind == 1 else 8388608):
+        raise RuntimeError('unexpected frame')
+    data = stream.read(size)
+    if len(data) != size:
+        raise EOFError('frame ended early')
+    return json.loads(data) if kind == 1 else data
+
+
+@contextlib.contextmanager
+def connect(bay, env):
+    with subprocess.Popen([bay, 'adapter'], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as child:
+        try:
+            child.stdin.write(frame(1, {'major': 1, 'required': ['batch', 'receipt']}))
+            child.stdin.flush()
+            hello = receive(child.stdout, 1)
+            assert hello['major'] == 1 and hello['max_data'] == 8388608
+            yield child
+        finally:
+            child.stdin.close()
+            child.stdout.close()
+            try:
+                child.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                raise
+
+
+def call(child, action, data=b'', disconnect=False):
+    request = str(uuid.uuid4())
+    child.stdin.write(frame(1, {'request': request, 'action': action}) + frame(2, data))
+    child.stdin.flush()
+    if disconnect:
+        child.stdout.close()
+        return
+    result = receive(child.stdout, 1)
+    assert result['request'] == request
+    return result, receive(child.stdout, 3), receive(child.stdout, 4)
+
+
+def exercise(bay, base):
+    state = base / 'state'
+    env = {'HOME': str(base), 'BAY_HOME': str(state), 'PATH': '/usr/bin:/bin'}
+
+    def cli(*args):
+        return subprocess.check_output([bay, *args], cwd=base, env=env, text=True, timeout=10).strip()
+
+    cli('init')
+    ws = cli('enroll', 'isolated', '--empty', '--network', 'off', '--yes')
+    operation = str(uuid.uuid4())
+    with connect(bay, env) as pipe:
+        reply, _, _ = call(pipe, {'op': 'inspect', 'workspace': ws})
+        target = reply['target']
+        task = {'kind': 'exec', 'argv': ['bash', '-ec', 'cat >> saved; sleep 0.1'],
+                'timeout_ms': 3000, 'limit': 100}
+        run = {'op': 'run', 'target': target, 'operation': operation, 'task': task}
+        wrong = dict(target, owner='0' * 32)
+        assert call(pipe, dict(run, target=wrong))[0]['state'] == 'stale'
+        call(pipe, run, b'\x00\xff', disconnect=True)
+    assert pipe.returncode != 0
+    with connect(bay, env) as other:
+        receipt, _, _ = call(other, {'op': 'receipt', 'workspace': ws, 'operation': operation})
+        assert receipt['state'] == 'exited' and receipt['receipt']['code'] == 0
+        replay, out, err = call(other, run, b'\x00\xff')
+        assert replay['replay'] and not out and not err
+        result, out, err = call(other, {'op': 'download', 'target': target, 'path': 'saved'})
+        assert result['state'] == 'collected' and out == b'\x00\xff' and not err
+    assert not (state / 'workspaces' / ws / 'scope').exists()
+    print('v1: wrong owner denied; disconnect recovered; binary input written once; cleanup verified')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bay', type=Path, required=True)
+    args = parser.parse_args()
+    if not __debug__ or os.geteuid() == 0:
+        raise SystemExit('run as ordinary user without -O')
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-api-') as tmp:
+        exercise(args.bay.resolve(strict=True), Path(tmp))
