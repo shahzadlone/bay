@@ -9,15 +9,22 @@
 
 A **Bay** keeps the checkout, tools, private home and saved conversations together. The project keeps its identity even when you change how it runs. No cloud account or separate session picker required.
 
-[First open](#open-your-first-project) · [Configuration](#configure-a-bay) · [Commands](#command-reference) · [Interactive walkthrough](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-private-workspaces-for-coding-agents.html) · [Install on Linux](docs/getting-started.md#first-project-on-this-laptop)
+[First open](#open-your-first-project) · [Configuration](#configure-a-bay) · [Commands](#command-reference) · [Interactive guides](#illustrated-field-guides) · [Install on Linux](docs/getting-started.md#first-project-on-this-laptop)
 
 > **Which commands can I run?** The [Rust preview](docs/reference/rust.md) supports Linux Drafts, explicit offline Live editing, recovery, scoped routes and reviewed switches between Process, Container, gVisor and an [offline microVM](docs/reference/rust.md#move-a-draft-into-a-microvm). The [Go release](docs/getting-started.md) uses private microVM checkouts. The screens below illustrate the product design, not a compatibility guarantee.
 
 **Two projects, one workspace model.** This repository builds a [Rust host and guest](docs/design/practical-architecture.md) without Go or Vive. Keep preview data separate from the Go release. [bay.vive](https://github.com/vive-code-lang/bay.vive) is an independent implementation with its own [library roadmap](https://github.com/vive-code-lang/bay.vive/blob/main/LIBRARIES.md).
 
-### Illustrated field guides
+## Illustrated field guides
 
-[**Change barriers**](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-dynamic-barriers.html) · [**Restrict a tool with WebAssembly**](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-wasm.html) · [**Explore the 25-case lab**](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-portability-lab.html) · [All artifacts](docs/artifacts/)
+[**Start with the interactive walkthrough →**](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-private-workspaces-for-coding-agents.html) Follow a project from its first shell to a reviewed change on the host.
+
+| [Dynamic barriers](https://raw.githack.com/shahzadlone/notes/b15259278d97b686baf85fef2da9189e15933630/artifacts/bay-dynamic-barriers.html) | [WebAssembly tasks](https://raw.githack.com/shahzadlone/notes/b15259278d97b686baf85fef2da9189e15933630/artifacts/bay-wasm.html) | [The portability lab](https://raw.githack.com/shahzadlone/notes/b15259278d97b686baf85fef2da9189e15933630/artifacts/bay-portability-lab.html) |
+| :--- | :--- | :--- |
+| <a href="https://raw.githack.com/shahzadlone/notes/b15259278d97b686baf85fef2da9189e15933630/artifacts/bay-dynamic-barriers.html"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/artifacts/bay-dynamic-barriers.png"><img src="docs/artifacts/bay-dynamic-barriers.gif" width="280" alt="Explore five barriers and choose a migration route"></picture></a> | <a href="https://raw.githack.com/shahzadlone/notes/b15259278d97b686baf85fef2da9189e15933630/artifacts/bay-wasm.html"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/artifacts/bay-wasm.png"><img src="docs/artifacts/bay-wasm.gif" width="280" alt="Try granting a tool access to just two files"></picture></a> | <a href="https://raw.githack.com/shahzadlone/notes/b15259278d97b686baf85fef2da9189e15933630/artifacts/bay-portability-lab.html"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/artifacts/bay-portability-lab.png"><img src="docs/artifacts/bay-portability-lab.gif" width="280" alt="Inspect the results of 25 file transfers"></picture></a> |
+| Pick two barriers. See what moves, what gets rebuilt and when Bay needs your approval. | Give an analyzer two files. Try requesting more and see which permissions block it. | Follow a dirty Git checkout through six migrations. Compare them with 25 file-transfer tests. |
+
+[Product specification](https://raw.githack.com/shahzadlone/bay/main/docs/artifacts/product.html) · [Barrier comparison](https://raw.githack.com/shahzadlone/bay/main/docs/artifacts/barriers.html) · [All artifacts and archived reviews](docs/artifacts/)
 
 ## Two choices define a workspace
 
