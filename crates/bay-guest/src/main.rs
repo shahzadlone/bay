@@ -30,6 +30,7 @@ macro_rules! ensure {
     };
 }
 
+mod full;
 mod git;
 mod native;
 mod profile;
@@ -263,9 +264,16 @@ fn run() -> Result<()> {
     let mut args = env::args_os().skip(1);
     let action = args.next().ok_or(Protocol("missing guest command"))?;
     let action = action.to_str().ok_or(Protocol("expected guest command"))?;
-    if action == "version" && args.len() == 0 {
-        println!("bay-guest {} protocol=1", env!("CARGO_PKG_VERSION"));
-        return Ok(());
+    if args.len() == 0 {
+        match action {
+            "full-control" => return full::Service::Control.run(),
+            "full-terminal" => return full::Service::Terminal.run(),
+            "version" => {
+                println!("bay-guest {} protocol=1", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            _ => (),
+        }
     }
     let guest = Guest {
         home: Path::new("/home/dev"),
