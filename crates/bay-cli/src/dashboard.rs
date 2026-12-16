@@ -21,7 +21,7 @@ fn local(ws: &Path, cfg: &Config, live: bool) -> Value {
     } else {
         "unknown".into()
     };
-    json!({"version":2,"id":cfg.id,"name":cfg.name,"phase":phase,"barrier":cfg.barrier.kind,"image":cfg.barrier.image,"mode":"copy","network":cfg.network.mode,"binding":cfg.workspace.binding,"entry_kind":cfg.entry.kind,"generation":cfg.generation})
+    json!({"version":2,"id":cfg.id,"name":cfg.name,"phase":phase,"barrier":cfg.barrier.kind,"image":cfg.barrier.image,"mode":cfg.workspace.mode,"network":cfg.network.mode,"binding":cfg.workspace.binding,"entry_kind":cfg.entry.kind,"generation":cfg.generation})
 }
 
 pub(crate) fn describe(ws: &Path, cfg: &Config, json: bool) -> Result<()> {
@@ -40,11 +40,12 @@ pub(crate) fn describe(ws: &Path, cfg: &Config, json: bool) -> Result<()> {
         return actions::output(&value);
     }
     println!(
-        "{} · {} · {}\n{} · Draft Mode — Copy Workspace · {}\nEntry: {} · Pending preferences: {}",
+        "{} · {} · {}\n{} · {} · {}\nEntry: {} · Pending preferences: {}",
         cfg.name,
         cfg.id,
         text(&value, "phase"),
         cfg.barrier.kind,
+        cfg.workspace.label(),
         cfg.network.mode,
         cfg.entry.kind,
         pending
@@ -65,8 +66,10 @@ fn rows(root: &Path, live: bool, git: bool) -> Result<Vec<Value>> {
         let cfg = config::load(root, &ws)?;
         let mut value = local(&ws, &cfg, live);
         if git {
-            value["git"] =
-                Value::String(crate::git::status(&ws).unwrap_or_else(|_| "unknown".into()));
+            value["git"] = Value::String(
+                crate::git::status(&ws, cfg.workspace.original())
+                    .unwrap_or_else(|_| "unknown".into()),
+            );
         }
         items.push(value);
     }
@@ -79,7 +82,11 @@ fn name(row: &Value) -> &str {
     row["name"].as_str().unwrap_or_else(|| text(row, "id"))
 }
 fn line(row: &Value) -> String {
-    let mode = if row["barrier"] == "container" {
+    let mode = if row["mode"] == "original" {
+        "Process · Live"
+    } else if row["barrier"] == "gvisor" {
+        "gVisor · Draft"
+    } else if row["barrier"] == "container" {
         "Container · Draft"
     } else if row["version"] == 2 {
         "Process · Draft"
@@ -212,7 +219,13 @@ fn choose(items: &[Value], selected: &mut usize, notice: &str) -> Result<&'stati
                 text(row, "id"),
                 text(row, "entry_kind")
             )?;
-            if row["version"] == 2 {
+            if row["mode"] == "original" {
+                writeln!(
+                    out,
+                    " Live Mode — Original Workspace · Edits immediately change {}\r",
+                    row["binding"]
+                )?;
+            } else if row["version"] == 2 {
                 writeln!(
                     out,
                     " Draft Mode — Copy Workspace · Edits stay private until Apply\r"
@@ -232,7 +245,7 @@ fn choose(items: &[Value], selected: &mut usize, notice: &str) -> Result<&'stati
                     "End this run, including unsaved process memory. Durable workspace files remain."
                 }
                 "checkpoint" => {
-                    "Pause Draft writers and save files, not terminal memory or private home."
+                    "Pause Bay writers and save workspace files, not terminal memory or private home."
                 }
                 _ => unreachable!(),
             };

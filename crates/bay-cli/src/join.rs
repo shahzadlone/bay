@@ -14,11 +14,11 @@ const CHOICES: [(&str, &str); 4] = [
     ),
     (
         "Request control",
-        "Ask the writer to hand you this same session. The writer keeps control until approval. If they decline or the request expires after 30 seconds, nothing changes. On approval the writer leaves the session; the agent keeps running. Draft edits stay private until Apply.",
+        "Ask the writer to hand you this same session. The writer keeps control until approval. If they decline or the request expires after 30 seconds, nothing changes. On approval the writer leaves; the agent keeps running. Live edits change the original immediately.",
     ),
     (
         "Open separate shell",
-        "Start a new prompt inside this Bay, not the agent's terminal. Your commands share the workspace and permissions and can change files the agent is using. Draft Mode — Copy Workspace: edits affect the shared copy, not the host until Apply. For isolated edits use a different Bay.",
+        "Start a new prompt inside this Bay, not the agent's terminal. Your commands share the workspace and permissions and can change files the agent is using. Live edits affect the original immediately. Draft edits affect the shared copy. For isolated edits use a different Bay.",
     ),
     (
         "Cancel",

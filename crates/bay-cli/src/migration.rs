@@ -78,8 +78,8 @@ pub(crate) fn recover(ws: &Path) -> Result<()> {
 fn target(root: &Path, opts: &Options) -> Result<Barrier> {
     match (opts.barrier.as_str(),opts.oci.as_deref()){
         ("process",None)=>Ok(Barrier{kind:opts.barrier.clone(),image:None,inventory:None}),
-        ("container",Some(id))=>Ok(Barrier{kind:opts.barrier.clone(),image:Some(id.into()),inventory:Some(image::resolve(root,id)?.1)}),
-        _=>Err(Error::Refused("choose --barrier process or --barrier container --oci sha256:…; no fallback to another engine".into()))
+        ("container"|"gvisor",Some(id))=>Ok(Barrier{kind:opts.barrier.clone(),image:Some(id.into()),inventory:Some(image::resolve(root,id)?.1)}),
+        _=>Err(Error::Refused("choose --barrier process or --barrier container|gvisor --oci sha256:…; no fallback to another engine".into()))
     }
 }
 
@@ -96,6 +96,10 @@ fn state(ws: &Path) -> Result<String> {
 
 pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let opt = Options::try_parse_from(args)?;
+    require!(
+        cfg.workspace.original().is_none(),
+        "migration needs a stopped Draft; never copy an original implicitly"
+    );
     require!(
         opt.key.is_absolute() && opt.out.is_absolute() && !opt.out.try_exists()?,
         "use absolute --key and a new absolute --out path for the cold backup"
@@ -146,14 +150,20 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     let old_lock = store::read(&ws.join("bay.lock"))?;
     let lock = toml::to_string_pretty(&updated)?;
     let tree = state(ws)?;
-    let receipt = serde_json::json!({"workspace":cfg.id,"generation":updated.generation,"source":cfg.barrier,"target":updated.barrier,"network":"off","exchange":false,"mode":"copy","backup":opt.out,"key_path":opt.key,"state":tree,"preserved":["/work/repo","/home/dev","history","profiles","binding"],"changes":"Same host kernel, private mounts and seccomp. Process uses system tools; container uses the selected read-only /usr. Revoke host exchange. No running processes or account grants cross."});
+    let receipt = serde_json::json!({
+        "workspace":cfg.id,"generation":updated.generation,"source":cfg.barrier,
+        "target":updated.barrier,"network":"off","exchange":false,"mode":"copy",
+        "backup":opt.out,"key_path":opt.key,"state":tree,
+        "preserved":["/work/repo","/home/dev","history","profiles","binding"],
+        "changes":"Process uses host tools. Container and gVisor use a pinned read-only /usr. Only gVisor intercepts syscalls in a userspace kernel (ptrace); switching away removes this layer. None provides a VM kernel. Host exchange is revoked; processes and account grants do not cross."
+    });
     let plan = actions::review_id(cfg, "migrate", (&receipt, &old_lock, &lock))?;
     let Some(confirm) = opt.confirm else {
         return actions::output(&serde_json::json!({"plan_id":plan,"transition":receipt}));
     };
     require!(plan == confirm, "migration review expired");
     let usr = image::runtime(ws, &updated)?;
-    bay_sandbox::preflight_image(usr.as_deref())?;
+    crate::runtime::preflight(&updated, usr.as_deref())?;
     // The automatic checkpoint may expire older points. Back up exactly
     // what the operator reviewed before changing retention or the runtime.
     bay_transfer::export(ws, &opt.key, &opt.out)?;

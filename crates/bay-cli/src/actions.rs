@@ -53,6 +53,7 @@ impl bay_reconcile::BeforeWrite for BeforeWrite<'_> {
 }
 
 fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    let target=cfg.workspace.original().map_or_else(||"private Draft".to_owned(), |p|format!("Live Mode — Original Workspace · replace host directory {p:?}; stop external writers and reopen the folder afterwards"));
     let (id, options) = args
         .split_first()
         .ok_or_else(|| Error::Refused("restore CHECKPOINT [-n | --confirm PLAN]".into()))?;
@@ -69,7 +70,7 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         let hash = review_id(cfg, "undo-restore", original)?;
         if preview(options, &hash)? {
             return output(
-                &serde_json::json!({"plan_id":hash,"undo":receipt,"target":"private Draft","before":original.after_sha256,"after":original.before_sha256}),
+                &serde_json::json!({"plan_id":hash,"undo":receipt,"target":target,"before":original.after_sha256,"after":original.before_sha256}),
             );
         }
         if cfg.checkpoints.before("restore") {
@@ -81,7 +82,7 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let plan = bay_history::preview(ws, id)?;
     let hash = review_id(cfg, "restore", (id, &plan))?;
     if preview(options, &hash)? {
-        output(&serde_json::json!({"plan_id":hash,"changes":plan,"target":"private Draft"}))
+        output(&serde_json::json!({"plan_id":hash,"changes":plan,"target":target}))
     } else {
         if cfg.checkpoints.before("restore") && plan.before_sha256 != plan.after_sha256 {
             let points = bay_history::list(ws)?;
@@ -131,7 +132,7 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             bay_history::pin(ws,id,cmd=="pin",false,retain)?;
         }
         [cmd,options @ ..] if cmd=="reset"=>{
-            let source=cfg.workspace.source.as_deref();
+            let source=cfg.workspace.source.as_deref().filter(|_|cfg.workspace.original().is_none());
             require!(source.is_none()||cfg.workspace.exchange,"reset requires explicit paired host read approval");
             let list=bay_history::list(ws)?;
             let protected=list.iter().find(|p|p.protected).ok_or_else(||Error::Refused("missing protected checkpoint".into()))?;
@@ -156,6 +157,7 @@ pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     }
     match cmd {
         "checkpoint" => return checkpoint(ws, &cfg, rest),
+        "ancestry" => return crate::fork::ancestry(ws, rest),
         "restore" => return restore(ws, &cfg, rest),
         "migrate" => return crate::migration::run(root, ws, &cfg, args),
         "entry" => match rest {
@@ -258,7 +260,17 @@ pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
             );
             bay_history::verify_protected(ws)?;
             bay_profiles::verify_pins(ws, &cfg.pins)?;
-            bay_transfer::export(ws, Path::new(path), Path::new(dest))?;
+            if let Some(original) = cfg.workspace.original() {
+                bay_transfer::export_original(
+                    ws,
+                    Path::new(path),
+                    Path::new(dest),
+                    original,
+                    bay_history::original_directory(ws, original)?,
+                )?;
+            } else {
+                bay_transfer::export(ws, Path::new(path), Path::new(dest))?;
+            }
         }
         "observe" if rest.is_empty() => {
             let changed = if cfg.workspace.exchange {

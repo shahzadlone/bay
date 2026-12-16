@@ -17,7 +17,7 @@ use uuid::Uuid;
 #[derive(Parser)]
 #[command(
     name = "bay enroll",
-    about = "Create a persistent process Draft. --from includes ignored and untracked files."
+    about = "Create a Draft or explicitly edit the original with --live. Includes ignored and untracked files."
 )]
 struct Enroll {
     name: String,
@@ -31,6 +31,10 @@ struct Enroll {
     bind: Option<PathBuf>,
     #[arg(long, requires = "from")]
     allow_exchange: bool,
+    #[arg(long,requires="from",conflicts_with_all=["allow_exchange","bind","oci","barrier"])]
+    live: bool,
+    #[arg(long,requires="oci",value_parser=["container","gvisor"])]
+    barrier: Option<String>,
     #[arg(long)]
     profile: Vec<String>,
     #[arg(long)]
@@ -163,6 +167,23 @@ struct Request<'a> {
     workspace: &'a Workspace,
 }
 
+fn check_overlap(root: &Path, workspace: &Workspace) -> Result<()> {
+    let Some(src) = workspace.source.as_deref() else {
+        return Ok(());
+    };
+    for other in store::workspaces(root)? {
+        let existing = config::load(root, &other)?.workspace;
+        if let Some(target) = existing.source.as_deref() {
+            require!(
+                (workspace.original().is_none() && existing.original().is_none())
+                    || (!src.starts_with(target) && !target.starts_with(src)),
+                "source overlaps a Live workspace; use a separate directory"
+            );
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
     let opt = Enroll::try_parse_from(args)?;
     let source = opt.from.as_ref().map(|p| path(root, p)).transpose()?;
@@ -173,8 +194,15 @@ pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
         .transpose()?
         .or_else(|| source.clone());
     let workspace = Workspace {
-        mode: "copy".into(),
-        seed: if source.is_some() { "copy" } else { "empty" }.into(),
+        mode: if opt.live { "original" } else { "copy" }.into(),
+        seed: if opt.live {
+            "original"
+        } else if source.is_some() {
+            "copy"
+        } else {
+            "empty"
+        }
+        .into(),
         source,
         binding,
         exchange: opt.allow_exchange,
@@ -187,10 +215,10 @@ pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
         profiles: (!opt.profile.is_empty()).then_some(opt.profile),
         network: opt
             .network
-            .or_else(|| opt.oci.as_ref().map(|_| "off".into()))
+            .or_else(|| (opt.live || opt.oci.is_some()).then(|| "off".into()))
             .map(|mode| config::Network { mode }),
         barrier: opt.oci.map(|id| config::Barrier {
-            kind: "container".into(),
+            kind: opt.barrier.unwrap_or_else(|| "container".into()),
             image: Some(id),
             inventory: None,
         }),
@@ -203,10 +231,19 @@ pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
     })?;
     let locked = config::resolve(root, &text, 1)?;
     eprintln!(
-        "Draft Mode — Copy Workspace · {}\n{}",
+        "{} · {}\n{}",
+        workspace.label(),
         locked.barrier.kind,
         toml::to_string_pretty(&locked)?
     );
+    if let Some(original) = workspace.original() {
+        eprintln!(
+            "Edits and deletions immediately change {original:?}. Keep all external writers stopped while Bay owns it."
+        );
+        bay_history::check_original(root, original)?;
+        bay_history::fingerprint(original)?;
+    }
+    check_overlap(root, &workspace)?;
     if let Some(src) = &workspace.source {
         let (count, bytes) = inventory(src, src.metadata()?.dev())?;
         eprintln!(
@@ -229,14 +266,25 @@ pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
     let ws = staging.path().join(id.to_string());
     store::dir(&ws)?;
     let project = ws.join("project");
-    store::dir(&project)?;
+    if !opt.live {
+        store::dir(&project)?;
+    }
     store::dir(&ws.join("home"))?;
     store::put(&ws.join("bay.toml"), text.as_bytes())?;
     store::put(
         &ws.join("bay.lock"),
         toml::to_string_pretty(&locked)?.as_bytes(),
     )?;
-    if let Some(src) = &workspace.source {
+    check_overlap(root, &workspace)?;
+    let _original_lock = workspace
+        .original()
+        .map(store::lock_directory)
+        .transpose()?;
+    if let Some(src) = workspace.original() {
+        require!(path(root, src)? == *src, "original moved during review");
+        bay_history::bind_original(&ws, src)?;
+        bay_history::save(&ws, "origin", None, locked.checkpoints.limit())?;
+    } else if let Some(src) = &workspace.source {
         require!(path(root, src)? == *src, "source changed during review");
         let status = Command::new("/usr/bin/cp")
             .env_clear()

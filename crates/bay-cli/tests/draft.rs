@@ -67,6 +67,168 @@ impl Fixture {
 }
 
 #[test]
+fn live_and_draft_cannot_claim_overlapping_host_sources() {
+    for first_live in [true, false] {
+        let f = Fixture::new();
+        fs::set_permissions(&f.src, fs::Permissions::from_mode(0o700)).unwrap();
+        let nested = f.src.join("child");
+        fs::create_dir(&nested).unwrap();
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o700)).unwrap();
+        let enroll = |name, mode, final_arg| {
+            f.run(&[
+                "enroll",
+                name,
+                "--from",
+                if mode { "." } else { "child" },
+                "--quiesced",
+                if mode { "--live" } else { "--allow-exchange" },
+                final_arg,
+            ])
+        };
+        assert!(enroll("first", first_live, "--yes").status.success());
+        for option in ["-n", "--yes"] {
+            let denied = enroll("second", !first_live, option);
+            assert!(!denied.status.success());
+            assert!(String::from_utf8_lossy(&denied.stderr).contains("overlaps a Live workspace"));
+        }
+    }
+}
+
+#[test]
+fn live_restore_requires_the_approved_original_and_current_contents() {
+    let f = Fixture::new();
+    fs::set_permissions(f._dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&f.src, fs::Permissions::from_mode(0o700)).unwrap();
+    let args = [
+        "enroll",
+        "live",
+        "--from",
+        ".",
+        "--quiesced",
+        "--live",
+        "--yes",
+    ];
+    let id = f.ok(&args);
+    let ws = f.root.join("workspaces").join(id);
+    assert!(!ws.join("project").exists());
+    assert_eq!(f.json(&["plan"])["mode"], "original");
+    f.bad(&["apply", "-n"]);
+    f.bad(&[
+        "enroll",
+        "other",
+        "--from",
+        ".",
+        "--quiesced",
+        "--live",
+        "--yes",
+    ]);
+    let file = f.src.join("hello");
+    fs::write(&file, "change").unwrap();
+    let plan = f.json(&["restore", "origin", "-n"]);
+    assert!(
+        plan["target"]
+            .as_str()
+            .unwrap()
+            .contains(f.src.to_str().unwrap())
+    );
+    fs::write(&file, "another edit").unwrap();
+    f.bad(&[
+        "restore",
+        "origin",
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(read(&file), "another edit");
+    let plan = f.json(&["restore", "origin", "-n"]);
+    f.ok(&[
+        "restore",
+        "origin",
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(read(&file), "original");
+    let receipts = f.json(&["checkpoint", "receipts"]);
+    let receipt = receipts[0]["id"].as_str().unwrap();
+    let undo = f.json(&["restore", "--undo", receipt, "-n"]);
+    f.ok(&[
+        "restore",
+        "--undo",
+        receipt,
+        "--confirm",
+        undo["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(read(&file), "another edit");
+    fs::rename(&f.src, f._dir.path().join("moved")).unwrap();
+    fs::create_dir(&f.src).unwrap();
+    fs::set_permissions(&f.src, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(&file, "unrelated").unwrap();
+    f.bad(&["checkpoint"]);
+    f.bad(&["restore", "origin", "-n"]);
+    assert_eq!(read(&file), "unrelated");
+}
+
+#[test]
+fn live_backup_forks_privately_with_independent_history() {
+    let f = Fixture::new();
+    let base = f._dir.path();
+    for path in [base, &f.src] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let source = f.ok(&[
+        "enroll",
+        "live",
+        "--from",
+        ".",
+        "--quiesced",
+        "--live",
+        "--yes",
+    ]);
+    let key = base.join("key");
+    let archive = base.join("live.bay");
+    let key = key.to_str().unwrap();
+    let archive = archive.to_str().unwrap();
+    f.ok(&["keygen", key]);
+    fs::write(f.src.join("hello"), "after beginning").unwrap();
+    f.bad(&["export", "--key", key, "--out", "unsafe.bay"]);
+    f.ok(&["export", "--key", key, "--out", archive]);
+    let preview = f.json(&["fork", "trial", "--key", key, archive, "-n"]);
+    assert_eq!(f.json(&["list", "--json"]).as_array().unwrap().len(), 1);
+    let fork = f.ok(&[
+        "fork",
+        "trial",
+        "--key",
+        key,
+        archive,
+        "--confirm",
+        preview["plan_id"].as_str().unwrap(),
+    ]);
+    assert_ne!(fork, source);
+    let cfg = f.json(&["plan", "trial"]);
+    assert_eq!(cfg["mode"], "copy");
+    assert_eq!(cfg["network"], "off");
+    assert!(cfg["binding"].is_null());
+    let project = f.root.join("workspaces").join(&fork).join("project/hello");
+    assert_eq!(read(&project), "after beginning");
+    fs::write(&project, "fork edit").unwrap();
+    assert_eq!(read(&f.src.join("hello")), "after beginning");
+    let ancestry = f.json(&["ancestry", "--id", "trial"]);
+    assert_eq!(ancestry["source"], source);
+    let recovery = base.join("review");
+    fs::create_dir(&recovery).unwrap();
+    fs::set_permissions(&recovery, fs::Permissions::from_mode(0o700)).unwrap();
+    f.ok(&[
+        "ancestry",
+        "--id",
+        "trial",
+        "origin",
+        "--out",
+        recovery.to_str().unwrap(),
+    ]);
+    assert_eq!(read(&recovery.join("hello")), "original");
+    assert_eq!(read(&project), "fork edit");
+}
+
+#[test]
 fn changing_policy_invalidates_an_earlier_review() {
     let f = Fixture::new();
     let ws = f.enroll();

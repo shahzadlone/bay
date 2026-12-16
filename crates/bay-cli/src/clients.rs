@@ -71,9 +71,14 @@ pub(crate) fn notify(
     let token =
         Uuid::parse_str(lease).map_err(|_| Error::Refused("invalid terminal attachment".into()))?;
     eprintln!(
-        "{} · {} · Draft Mode — Copy Workspace",
-        cfg.name, cfg.barrier.kind
+        "{} · {} · {}",
+        cfg.name,
+        cfg.barrier.kind,
+        cfg.workspace.label()
     );
+    if let Some(path) = cfg.workspace.original() {
+        eprintln!("Edits change {path:?} immediately");
+    }
     terminal::attach(
         s.try_clone()?,
         viewer,
@@ -118,7 +123,7 @@ pub(crate) fn leave(ws: &Path, lease: Uuid, on_detach: bool) -> Result<bool> {
         "Checkpoint policy applies. End this run? Files remain, unsaved process memory will be lost. y stop · Esc cancel".to_owned()
     } else {
         format!(
-            "Hand control to {reply}? You will disconnect. This Draft stays private until Apply. y approve · Esc decline"
+            "Hand control to {reply}? You will disconnect. The new writer gets the same file access. y approve · Esc decline"
         )
     };
     let mut output = io::stdout();

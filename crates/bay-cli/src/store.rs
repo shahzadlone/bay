@@ -57,8 +57,19 @@ pub(crate) fn dir(path: &Path) -> Result<()> {
     private(path)
 }
 
+pub(crate) fn lock_directory(path: &Path) -> Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    locked(file, path)
+}
+
 pub(crate) fn lock(path: &Path) -> Result<File> {
-    let file = File::open(path)?;
+    locked(File::open(path)?, path)
+}
+
+fn locked(file: File, path: &Path) -> Result<File> {
     flock(&file, FlockOperation::NonBlockingLockExclusive)
         .map_err(|e| Error::Refused(format!("busy: {path:?} ({e})")))?;
     Ok(file)

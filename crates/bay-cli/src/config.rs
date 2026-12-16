@@ -15,6 +15,19 @@ pub(crate) struct Workspace {
     pub exchange: bool,
 }
 
+impl Workspace {
+    pub fn original(&self) -> Option<&Path> {
+        self.source.as_deref().filter(|_| self.mode == "original")
+    }
+    pub fn label(&self) -> &'static str {
+        if self.original().is_some() {
+            "Live Mode — Original Workspace"
+        } else {
+            "Draft Mode — Copy Workspace"
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Entry {
@@ -166,10 +179,15 @@ impl Config {
             "invalid workspace name"
         );
         require!(
-            self.workspace.mode == "copy"
+            (self.workspace.mode == "copy"
+                || (self.workspace.original().is_some()
+                    && self.barrier.kind == "process"
+                    && self.network.mode == "off"
+                    && !self.workspace.exchange
+                    && self.workspace.binding == self.workspace.source))
                 && match self.barrier.kind.as_str() {
                     "process" => self.barrier.image.is_none() && self.barrier.inventory.is_none(),
-                    "container" =>
+                    "container" | "gvisor" =>
                         self.network.mode == "off"
                             && self
                                 .barrier
@@ -184,7 +202,7 @@ impl Config {
                                 .is_some_and(bay_core::valid_digest),
                     _ => false,
                 },
-            "use a process Draft or an offline container with an imported, pinned OCI image"
+            "Live requires an offline process bound to its original folder; container and gVisor require offline Drafts with pinned OCI images"
         );
         require!(
             matches!(self.network.mode.as_str(), "off" | "balanced"),
@@ -219,8 +237,9 @@ impl Config {
         require!(
             matches!(
                 (self.workspace.seed.as_str(), &self.workspace.source),
-                ("empty", None) | ("copy", Some(_))
-            ) && (!self.workspace.exchange || self.workspace.source.is_some()),
+                ("empty", None) | ("copy", Some(_)) | ("original", Some(_))
+            ) && (self.workspace.seed == "original") == self.workspace.original().is_some()
+                && (!self.workspace.exchange || self.workspace.source.is_some()),
             "invalid seed or exchange target"
         );
         self.peers.validate(self.id)?;

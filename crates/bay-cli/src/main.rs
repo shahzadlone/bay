@@ -4,6 +4,7 @@ mod actions;
 mod clients;
 mod config;
 mod dashboard;
+mod fork;
 mod git;
 mod image;
 mod join;
@@ -24,7 +25,8 @@ use uuid::Uuid;
 
 const HELP: &str = "Bay · Rust Linux preview
   bay init | owner                       create or inspect a private registry
-  bay enroll NAME --from DIR --quiesced [--allow-exchange] [--yes]
+  bay enroll NAME --from DIR --quiesced [--live | --allow-exchange] [--yes]
+  bay enroll NAME --empty --barrier container|gvisor --oci sha256:HEX
   bay enroll NAME --empty [--bind DIR] [--network off|balanced]
   bay                                    open from a binding or offer creation
   bay -i | --interactive                 browse workspaces and Git observations
@@ -32,7 +34,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay status | plan [ID] [--json]        observe without launching
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
   bay start | stop | emergency-stop ID   supervise or end a run
-  bay exec ID -- COMMAND ...             batch command on stopped Draft
+  bay exec ID -- COMMAND ...             batch command on stopped workspace
   bay checkpoint [--label TEXT]          save a recovery point
   bay checkpoint list|receipts|usage|budget BYTES|diff ID|verify ID|pin ID|unpin ID|reset
   bay restore POINT | restore --undo RECEIPT [-n | --confirm PLAN]
@@ -40,7 +42,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay policy list|grant-model|grant-git|revoke
   bay peer note|release|receive|list|cancel
   bay image add --oci LAYOUT --digest sha256:HEX
-  bay migrate --barrier process|container [--oci DIGEST] --key KEY --out BACKUP -n
+  bay migrate --barrier process|container|gvisor [--oci DIGEST] --key KEY --out BACKUP -n
   bay image add [--sha256 HEX] TAR       register a VM shell image
   bay enroll --image HEX ID              create an offline microVM
   bay apply | absorb | resolve | undo    review before writing
@@ -49,7 +51,10 @@ const HELP: &str = "Bay · Rust Linux preview
   bay rename NEW_NAME                    keep workspace UUID and history
   bay observe | catalog query            record or display private observations
   bay keygen FILE | verify --key KEY ARCHIVE
+  bay fork NAME --key KEY ARCHIVE [-n | --confirm PLAN]
+  bay ancestry [POINT --out EMPTY_PRIVATE_DIR] --id NAME
   bay export --key KEY --out ARCHIVE | import [--vm] --key KEY --out NEW_DIR ARCHIVE
+  bay export VM_ID --key KEY --out ARCHIVE | import --vm --as NEW_ID --key KEY ARCHIVE
 
 Use --id NAME_OR_UUID outside a bound folder. An enrollment copies ignored files
 and Git metadata too. Do not use this preview on a live personal registry.";
@@ -83,6 +88,11 @@ fn run(mut args: Vec<String>) -> Result<()> {
             return Ok(());
         }
         "verify" => return Ok(bay_transfer::run(Path::new(""), &args)?),
+        "import" if args.iter().any(|a| a == "--as" || a.starts_with("--as=")) => {
+            let root = store::root()?;
+            store::owner(&root)?;
+            return Ok(bay_msb::backup(&root, &args)?);
+        }
         "keygen" | "import" => return Ok(bay_transfer::run(&store::root()?, &args)?),
         _ => (),
     }
@@ -105,6 +115,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
             store::private(&ws)?;
             runtime::serve(&root, &ws)
         }
+        "fork" => fork::run(&root, &args),
         "catalog" => Ok(bay_catalog::run(&root, &args)?),
         "profile" if !matches!(args.get(1).map(String::as_str), Some("status" | "refresh")) => {
             Ok(bay_profiles::run(&root, &args)?)
@@ -139,6 +150,9 @@ fn run(mut args: Vec<String>) -> Result<()> {
 
 fn take_id(args: &mut Vec<String>) -> Result<Option<String>> {
     let n = args.iter().position(|s| s == "--").unwrap_or(args.len());
+    if args[0] == "export" && args.get(1).is_some_and(|a| !a.starts_with('-')) {
+        return Ok(Some(args.remove(1)));
+    }
     if let Some(index) = args[..n].iter().position(|s| s == "--id") {
         require!(
             index + 1 < n && !args[index + 1].starts_with('-'),
@@ -259,6 +273,10 @@ fn vm(root: &Path, mut args: Vec<String>, id: &str) -> Result<()> {
         }
         "open" => {
             args.splice(1..1, ["--id".to_owned(), id.to_owned()]);
+        }
+        "export" => {
+            args.insert(1, id.into());
+            return Ok(bay_msb::backup(root, &args)?);
         }
         "start" | "stop" | "shell" | "capacity" | "exec" => {
             let index = args.iter().position(|s| s == "--").unwrap_or(args.len());

@@ -1,0 +1,164 @@
+//! Recovery never claims the source owner, binding, startup command or grants.
+use crate::{Error, Result, actions, config, store, workspace};
+use clap::Parser;
+use serde_json::json;
+use std::{
+    fs::{self, File},
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+
+#[derive(Parser)]
+#[command(name = "bay fork")]
+struct Args {
+    name: String,
+    #[arg(long)]
+    key: PathBuf,
+    archive: PathBuf,
+    #[arg(short = 'n', long, conflicts_with = "confirm")]
+    dry_run: bool,
+    #[arg(long)]
+    confirm: Option<String>,
+}
+
+pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
+    let opts = Args::try_parse_from(args)?;
+    let inventory = bay_transfer::verify(&opts.key, &opts.archive)?;
+    let [source] = inventory.projects.as_slice() else {
+        return Err(Error::Refused(
+            "fork needs a single workspace backup".into(),
+        ));
+    };
+    let id = Uuid::try_parse(source)
+        .map_err(|_| Error::Refused("fork requires a workspace UUID".into()))?;
+    require!(
+        id.to_string() == *source && inventory.destination_owner.is_none(),
+        "a move is not a fork"
+    );
+    workspace::unique(root, &opts.name, None)?;
+    let scratch = tempfile::Builder::new()
+        .prefix(".bay-fork-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(root.parent().unwrap())?;
+    let old = scratch.path().join(source);
+    bay_transfer::import(root, &opts.key, &opts.archive, &old)?;
+    let mut prefs: toml::Table = toml::from_str(&store::read(&old.join("bay.lock"))?)?;
+    require!(
+        prefs.get("id").and_then(|v| v.as_str()) == Some(source),
+        "source identity changed"
+    );
+    let points = bay_history::list(&old)?;
+    bay_history::verify_protected(&old)?;
+    for point in &points {
+        bay_history::verify(&old, &point.id)?;
+    }
+    let mut barrier: config::Barrier = prefs
+        .remove("barrier")
+        .ok_or_else(|| Error::Refused("missing source barrier".into()))?
+        .try_into()?;
+    let expected = barrier.inventory.take();
+    let request = toml::toml! {
+        schema=1
+        profiles=[]
+        [workspace]
+        mode="copy"
+        seed="empty"
+        [entry]
+        kind="shell"
+        [network]
+        mode="off"
+    };
+    let mut request = request;
+    request.insert("id".into(), source.clone().into());
+    request.insert("name".into(), opts.name.clone().into());
+    request.insert("barrier".into(), toml::Value::try_from(barrier)?);
+    for field in ["checkpoints", "lifecycle"] {
+        if let Some(value) = prefs.remove(field) {
+            request.insert(field.into(), value);
+        }
+    }
+    let mut cfg = config::resolve(root, &toml::to_string(&request)?, 1)?;
+    require!(
+        cfg.barrier.inventory == expected,
+        "reinstall the exact approved image before forking"
+    );
+    let receipt = json!({
+        "source":source,"source_points":points.len(),"name":cfg.name,"owner":cfg.owner,
+        "barrier":cfg.barrier,"checkpoint_policy":cfg.checkpoints,"lifecycle":cfg.lifecycle,
+        "project":bay_history::fingerprint(&old.join("project"))?,
+        "home":bay_history::fingerprint(&old.join("home"))?,
+        "history":bay_history::fingerprint(&old.join("history"))?,
+        "mode":"Draft Mode — Copy Workspace","entry":"shell","network":"off",
+        "authority":"New UUID and Beginning. No host binding, grants, peer approvals or automatic agent. Review restored startup files before opening."
+    });
+    let plan = config::digest(&receipt)?;
+    let Some(approval) = opts.confirm else {
+        return actions::output(&json!({"plan_id":plan,"fork":receipt}));
+    };
+    require!(approval == plan, "fork review expired");
+    let _guard = store::lock(root)?;
+    workspace::unique(root, &opts.name, None)?;
+    let new = Uuid::new_v4();
+    let stage = scratch.path().join(new.to_string());
+    store::dir(&stage)?;
+    for name in ["project", "home"] {
+        fs::rename(old.join(name), stage.join(name))?;
+    }
+    let ancestor = stage.join("ancestry");
+    store::dir(&ancestor)?;
+    fs::rename(&old, ancestor.join(source))?;
+    File::open(&ancestor)?.sync_all()?;
+    request.insert("id".into(), new.to_string().into());
+    let text = toml::to_string_pretty(&request)?;
+    cfg.id = new;
+    cfg.digest = config::digest_source(&text);
+    cfg.validate()?;
+    store::put(&stage.join("bay.toml"), text.as_bytes())?;
+    store::put(
+        &stage.join("bay.lock"),
+        toml::to_string_pretty(&cfg)?.as_bytes(),
+    )?;
+    store::put(&stage.join("fork.json"), &serde_json::to_vec(&receipt)?)?;
+    bay_history::save(&stage, "origin", None, cfg.checkpoints.limit())?;
+    bay_history::verify_protected(&stage)?;
+    let base = root.join("workspaces");
+    store::private(&base)?;
+    rustix::fs::renameat_with(
+        rustix::fs::CWD,
+        &stage,
+        rustix::fs::CWD,
+        base.join(new.to_string()),
+        rustix::fs::RenameFlags::NOREPLACE,
+    )?;
+    File::open(base)?.sync_all()?;
+    println!("{new}");
+    Ok(())
+}
+
+pub(crate) fn ancestry(ws: &Path, args: &[String]) -> Result<()> {
+    let receipt: serde_json::Value = serde_json::from_str(&store::read(&ws.join("fork.json"))?)?;
+    let source = receipt["source"]
+        .as_str()
+        .ok_or_else(|| Error::Refused("invalid fork receipt".into()))?;
+    require!(
+        Uuid::try_parse(source).is_ok_and(|id| id.to_string() == source),
+        "invalid ancestor UUID"
+    );
+    let old = ws.join("ancestry").join(source);
+    match args {
+        [] => actions::output(&json!({"source":source,"points":bay_history::list(&old)?})),
+        [point, flag, path] if flag == "--out" => {
+            let dest = Path::new(path);
+            let registry = ws.parent().unwrap().parent().unwrap();
+            require!(
+                !dest.canonicalize()?.starts_with(registry),
+                "extract outside BAY_HOME"
+            );
+            bay_history::materialize(&old, point, dest).map_err(Into::into)
+        }
+        _ => Err(Error::Refused(
+            "ancestry [POINT --out EMPTY_PRIVATE_DIR]".into(),
+        )),
+    }
+}

@@ -72,7 +72,12 @@ pub(crate) fn state(ws: &Path) -> String {
     "stopped".into()
 }
 
-pub(crate) fn offline(ws: &Path) -> Result<File> {
+pub(crate) struct Locks {
+    workspace: File,
+    _original: Option<File>,
+}
+
+pub(crate) fn offline(ws: &Path) -> Result<Locks> {
     let lock = store::lock(ws)?;
     Scope::reconcile(ws)?;
     crate::migration::recover(ws)?;
@@ -81,8 +86,31 @@ pub(crate) fn offline(ws: &Path) -> Result<File> {
     if socket.try_exists()? {
         fs::remove_file(socket)?;
     }
+    let cfg = config::load(ws.parent().unwrap().parent().unwrap(), ws)?;
+    let original = cfg.workspace.original();
+    require!(
+        original.is_some() == ws.join("original.json").try_exists()?,
+        "workspace binding disagrees with Live authority"
+    );
+    let host = original.map(store::lock_directory).transpose()?;
     bay_history::reconcile(ws)?;
-    Ok(lock)
+    if let Some(path) = original {
+        bay_history::original_directory(ws, path)?;
+    }
+    Ok(Locks {
+        workspace: lock,
+        _original: host,
+    })
+}
+pub(crate) fn preflight(cfg: &Config, usr: Option<&Path>) -> Result<()> {
+    if cfg.barrier.kind == "gvisor" {
+        bay_sandbox::gvisor::preflight(
+            usr.ok_or_else(|| Error::Refused("missing gVisor image".into()))?,
+        )?;
+    } else {
+        bay_sandbox::preflight_image(usr)?;
+    }
+    Ok(())
 }
 fn prepare(ws: &Path, cfg: &Config) -> Result<(Scope, Option<bay_broker::Broker>)> {
     require!(
@@ -94,11 +122,20 @@ fn prepare(ws: &Path, cfg: &Config) -> Result<(Scope, Option<bay_broker::Broker>
         bay_reconcile::ensure_ready(ws)?;
     }
     bay_profiles::verify_pins(ws, &cfg.pins)?;
-    for path in ["home", "project"] {
-        let p = ws.join(path);
-        require!(p.symlink_metadata()?.is_dir(), "invalid writable root");
+    require!(
+        ws.join("home").symlink_metadata()?.is_dir(),
+        "invalid private home"
+    );
+    if let Some(path) = cfg.workspace.original() {
+        bay_history::original_directory(ws, path)?;
+        bay_history::fingerprint(path)?;
+    } else {
+        require!(
+            ws.join("project").symlink_metadata()?.is_dir(),
+            "invalid writable root"
+        );
     }
-    bay_sandbox::preflight_image(crate::image::runtime(ws, cfg)?.as_deref())?;
+    preflight(cfg, crate::image::runtime(ws, cfg)?.as_deref())?;
     let scope = Scope::create(ws)?;
     let broker = if cfg.network.mode == "balanced" {
         Some(bay_broker::start(ws)?)
@@ -120,8 +157,20 @@ pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
     if cfg.checkpoints.open() {
         bay_history::save(ws, "open", None, cfg.checkpoints.limit())?;
     }
-    let mut cmd = if let Some(usr) = crate::image::runtime(ws, cfg)? {
-        bay_sandbox::container(ws, argv, &cfg.entry.path()?, &usr)?
+    let mut cmd = if let Some(path) = cfg.workspace.original() {
+        eprintln!("Live Mode — Original Workspace · Edits change {path:?} immediately");
+        bay_sandbox::live_command(
+            ws,
+            bay_history::original_directory(ws, path)?,
+            argv,
+            &cfg.entry.path()?,
+        )?
+    } else if let Some(usr) = crate::image::runtime(ws, cfg)? {
+        if cfg.barrier.kind == "gvisor" {
+            bay_sandbox::gvisor::command(ws, argv, &cfg.entry.path()?, &usr)?
+        } else {
+            bay_sandbox::container(ws, argv, &cfg.entry.path()?, &usr)?
+        }
     } else {
         bay_sandbox::command(
             ws,
@@ -169,6 +218,11 @@ fn launch(ws: &Path, cfg: &Config) -> Result<UnixStream> {
         .stdin(Stdio::null())
         .stdout(Stdio::from(fd))
         .stderr(Stdio::null());
+    if cfg.barrier.kind == "gvisor" {
+        if let Some(path) = env::var_os("BAY_RUNSC") {
+            cmd.env("BAY_RUNSC", path);
+        }
+    }
     // SAFETY: setsid is async-signal-safe; no descriptor from the host TTY is retained.
     unsafe {
         cmd.pre_exec(|| {
@@ -268,8 +322,19 @@ impl Run<'_> {
         } else {
             argv
         };
-        let (mut cmd, mut ready) = if let Some(usr) = usr {
-            bay_sandbox::container_terminal(self.ws, argv, &cwd, &usr)?
+        let (mut cmd, mut ready) = if let Some(path) = self.cfg.workspace.original() {
+            bay_sandbox::live_terminal(
+                self.ws,
+                bay_history::original_directory(self.ws, path)?,
+                argv,
+                &cwd,
+            )?
+        } else if let Some(usr) = usr {
+            if self.cfg.barrier.kind == "gvisor" {
+                bay_sandbox::gvisor::terminal(self.ws, argv, &cwd, &usr)?
+            } else {
+                bay_sandbox::container_terminal(self.ws, argv, &cwd, &usr)?
+            }
         } else {
             bay_sandbox::terminal_ready(
                 self.ws,
@@ -460,7 +525,7 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
     let lock = offline(ws)?;
     let cfg = config::load(root, ws)?;
     let (scope, broker) = prepare(ws, &cfg)?;
-    let sock = endpoint(&lock);
+    let sock = endpoint(&lock.workspace);
     let listener = UnixListener::bind(&sock)?;
     println!("ready");
     io::stdout().flush()?;

@@ -9,7 +9,7 @@ use std::{
 
 // Never interpret checkout configuration on the host. Report only fixed labels
 // and numbers; branch names, paths and remote URL text are untrusted.
-fn git(ws: &Path, args: &[&str]) -> Result<String> {
+fn git(ws: &Path, original: Option<&Path>, args: &[&str]) -> Result<String> {
     let words: Vec<_> = [
         "/usr/bin/git",
         "-c",
@@ -22,7 +22,13 @@ fn git(ws: &Path, args: &[&str]) -> Result<String> {
     .chain(args)
     .map(|s| s.to_string())
     .collect();
-    let mut child = bay_sandbox::observe(ws, &words)?
+    let mut command = match original {
+        Some(path) => {
+            bay_sandbox::live_observe(ws, bay_history::original_directory(ws, path)?, &words)?
+        }
+        None => bay_sandbox::observe(ws, &words)?,
+    };
+    let mut child = command
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
@@ -57,14 +63,19 @@ fn git(ws: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&data).into_owned())
 }
 
-pub(crate) fn status(ws: &Path) -> Result<String> {
-    match ws.join("project/.git").symlink_metadata() {
+pub(crate) fn status(ws: &Path, original: Option<&Path>) -> Result<String> {
+    let project = ws.join("project");
+    if let Some(path) = original {
+        bay_history::original_directory(ws, path)?;
+    }
+    match original.unwrap_or(&project).join(".git").symlink_metadata() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok("Not Git".into()),
         Err(e) => return Err(e.into()),
         _ => (),
     }
     let report = git(
         ws,
+        original,
         &[
             "status",
             "--porcelain=v2",
@@ -72,7 +83,7 @@ pub(crate) fn status(ws: &Path) -> Result<String> {
             "--ignore-submodules=all",
         ],
     )?;
-    let url = git(ws, &["config", "--get", "remote.origin.url"]).unwrap_or_default();
+    let url = git(ws, original, &["config", "--get", "remote.origin.url"]).unwrap_or_default();
     let kind = if [
         "https://github.com/",
         "git@github.com:",
