@@ -74,7 +74,7 @@ pub(crate) fn current(ws: &Path, cfg: &Config) -> Result<Recipe> {
     let dir = ws.join("tools");
     if !cfg.barrier.private_kernel() && dir.try_exists()? {
         store::private(&dir)?;
-        for name in ["omp", "pi"] {
+        for name in bay_sandbox::tools::NAMES {
             if let Some(pin) = bay_sandbox::tools::installed_digest(ws, name)? {
                 recipe.tools.insert(name.into(), pin);
             }
@@ -102,7 +102,7 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     require!(
         next.tools
             .keys()
-            .all(|s| matches!(s.as_str(), "omp" | "pi"))
+            .all(|s| bay_sandbox::tools::NAMES.contains(&s.as_str()))
             && old.tools.keys().all(|s| next.tools.contains_key(s)),
         "unsupported tool or omitted existing executable"
     );

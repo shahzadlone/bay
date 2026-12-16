@@ -165,6 +165,10 @@ For Process Pi, use `bay enroll assistant --empty --bind . --network off --pi-bi
 
 Balanced is a broker, not open Internet. Every process in a run can use that run's routes. Grant Git fetch and push separately; push can affect any ref the upstream accepts. For an authenticated route, `--header Authorization --credential-ref ABS_PATH` references a private operator-owned tmpfs file containing the complete header value. Never put credentials in argv, the project or an export. The approved service must not echo credentials. New grants require a new run. `bay policy revoke local` interrupts outstanding access; it can't undo an operation already sent. Use `--network off` at enrollment for no broker.
 
+### Gents as a private node
+
+Use a separately approved standalone Linux executable. `bay enroll assistant --empty --network off --gents-binary /absolute/path/to/gents --yes` stages it without starting a node, installing services or copying an existing identity. In `bay open --id assistant`, run `gents init` once, then `gents server --p2p-transport none --store-memory desktop`. Keep clients in the same network namespace. Restart the server with that same private home, not another project's node keys. The offline node cannot contact a model outside the sandbox. Gents owns its managed JavaScript engine; no standalone Burn runtime is installed or granted extra authority.
+
 ## Try changes without sharing a home
 
 For a stopped **Process** parent, select the checkpoint inputs explicitly. Each Trial receives a different UUID, a private copy of the selected project data, an empty home, no grants and no network. It never runs the parent's entry command. The preview lists the selected manifests, including ignored files. Review them before confirmation. The current selection accepts non-hidden top-level files or trees with no hidden children, links or special files, up to 8 MiB combined. The checkpoint is materialized in private temporary storage during review, so allow space for the full tree.
@@ -202,7 +206,7 @@ Use `bay_execution::Client::connect` with the child's stdout, stdin and required
 
 ## Rebuild a toolchain
 
-`bay recipe --id demo` prints a versioned Linux TOML recipe for the current provider, pinned image and staged OMP/Pi binaries. Save it **outside** the project. The recipe contains no installer, account or executable bytes. On another computer, prepare the same provider and place independently approved standalone binaries in a private directory named by their SHA-256 digests.
+`bay recipe --id demo` prints a versioned Linux TOML recipe for the current provider, pinned image and staged OMP, Pi and Gents binaries. Save it **outside** the project. The recipe contains no installer, account or executable bytes. On another computer, prepare the same provider and place independently approved standalone binaries in a private directory named by their SHA-256 digests.
 
 ```sh
 umask 077
@@ -213,7 +217,7 @@ bay recipe --id recovered --install "$lab/tools.toml" --artifacts "$lab/binaries
 
 Installation replaces the staged set atomically. It refuses omitted tools, changed pins and provider mismatches. It does not change the selected entry. MicroVM tools come from the image, not injected host binaries. The recipe is not a snapshot of host `/usr`.
 
-New OMP and Pi installations share one executable per SHA-256 in `$BAY_HOME/tool-store`. Each workspace gets a private pin, not a writable link. Process, Container and gVisor open the approved object read-only. The host account and registry are trusted: Bay compares device, inode, size and change time at launch and rehashes changed objects. Missing or corrupt objects block launch. Stop affected workspaces and restore the exact verified bytes under the original digest with mode `0500`; never edit a running object. Recipe inspection rehashes the bytes. Old standalone installations remain private until replaced. No automatic object deletion or cross-account sharing.
+New OMP, Pi and Gents installations share one executable per SHA-256 in `$BAY_HOME/tool-store`. Each workspace gets a private pin, not a writable link. Process, Container and gVisor open the approved object read-only. The host account and registry are trusted: Bay compares device, inode, size and change time at launch and rehashes changed objects. Missing or corrupt objects block launch. Stop affected workspaces and restore the exact verified bytes under the original digest with mode `0500`; never edit a running object. Recipe inspection rehashes the bytes. Old standalone installations remain private until replaced. No automatic object deletion or cross-account sharing.
 
 Files you put in the project or private home remain ordinary mutable data. Bay never drops them from history because they look like tools. Compare a synthetic project executable with the same bytes staged outside history using `python3 -I scripts/rust-tool-cost.py --bay target/release/bay`. This measures a complete batch including its normal stop and a separate manual checkpoint, not an interactive shell command.
 

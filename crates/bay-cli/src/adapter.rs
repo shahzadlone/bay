@@ -79,7 +79,7 @@ fn target(ws: &Path, cfg: &Config) -> Result<Target> {
     let policy = if dir.try_exists()? {
         store::private(&dir)?;
         let mut pins = Vec::new();
-        for name in ["omp", "pi"] {
+        for name in bay_sandbox::tools::NAMES {
             let path = dir.join(name);
             if path.try_exists()? {
                 if std::os::unix::fs::MetadataExt::mode(&path.symlink_metadata()?) & 0o7777 != 0o400

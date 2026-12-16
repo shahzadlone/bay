@@ -16,6 +16,8 @@ use std::{
 
 const MAX: u64 = 512 << 20;
 
+pub const NAMES: [&str; 3] = ["omp", "pi", "gents"];
+
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Stamp {
@@ -81,7 +83,7 @@ fn private_store(path: &Path) -> Result<File> {
 /// `store` and `stage` are private operator directories, never guest paths.
 /// A concurrent publisher of the same digest wins only after verification.
 pub fn stage(store: &Path, stage: &Path, name: &str, mut input: File, digest: &str) -> Result<()> {
-    if !matches!(name, "omp" | "pi") || !valid(digest) {
+    if !NAMES.contains(&name) || !valid(digest) {
         return Err(Error::StagedTool);
     }
     let dir = private_store(store)?;
@@ -184,7 +186,7 @@ pub(super) fn resolve(ws: &Path, root: &File, path: &str) -> Result<Option<File>
 
 /// Rehash the artifact for an explicit recipe or migration review.
 pub fn installed_digest(ws: &Path, name: &str) -> Result<Option<String>> {
-    if !matches!(name, "omp" | "pi") {
+    if !NAMES.contains(&name) {
         return Err(Error::StagedTool);
     }
     resolve(ws, &directory(ws)?, &format!("tools/{name}"))?

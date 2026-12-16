@@ -110,12 +110,15 @@ pub(super) fn workspace(
     }
     fds.bind(cmd, "--bind-fd", project, "/work/repo");
     fds.bind(cmd, "--bind-fd", home, "/home/dev");
-    if let Some(omp) = crate::tools::resolve(ws, &root, "tools/omp")? {
-        fds.bind(cmd, "--ro-bind-fd", omp, "/opt/bay/bin/omp");
-    }
-    if let Some(pi) = crate::tools::resolve(ws, &root, "tools/pi")? {
+    for name in crate::tools::NAMES {
+        let Some(tool) = crate::tools::resolve(ws, &root, &format!("tools/{name}"))? else {
+            continue;
+        };
+        fds.bind(cmd, "--ro-bind-fd", tool, &format!("/opt/bay/bin/{name}"));
+        if name != "pi" {
+            continue;
+        }
         use std::io::{Seek, Write};
-        fds.bind(cmd, "--ro-bind-fd", pi, "/opt/bay/bin/pi");
         let mut extension = crate::descriptors::data_file()?;
         extension.write_all(include_bytes!("../../../images/pi-session.mjs"))?;
         extension.rewind()?;

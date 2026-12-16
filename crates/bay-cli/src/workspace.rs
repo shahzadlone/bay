@@ -51,6 +51,8 @@ struct Enroll {
     #[arg(long)]
     pi_binary: Option<PathBuf>,
     #[arg(long)]
+    gents_binary: Option<PathBuf>,
+    #[arg(long)]
     yes: bool,
     #[arg(short = 'n', long)]
     dry_run: bool,
@@ -256,7 +258,11 @@ pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
             "{count} files/links · {bytes} logical bytes · includes ignored files and Git metadata"
         );
     }
-    let binaries = [("omp", opt.omp_binary), ("pi", opt.pi_binary)];
+    let binaries = [
+        ("omp", opt.omp_binary),
+        ("pi", opt.pi_binary),
+        ("gents", opt.gents_binary),
+    ];
     for (name, binary) in &binaries {
         if let Some(path) = binary {
             eprintln!("Stage executable {name}: {path:?}");
