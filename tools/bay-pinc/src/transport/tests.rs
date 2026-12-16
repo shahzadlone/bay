@@ -1,3 +1,6 @@
+#[cfg(feature = "vm-lab")]
+mod guests;
+
 use super::*;
 use pinc::ErrorKind;
 use std::process;

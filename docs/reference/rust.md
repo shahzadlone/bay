@@ -415,6 +415,25 @@ done
 
 On **both** channel entries, below `review = "each"`, add `[peers.channels.bridge]` with `pinc_sha256` and `vera_sha256` set to the respective quoted lowercase digests. Approve both revisions independently. A missing binary, digest disagreement, timeout or denial blocks delivery; there is no downgrade to the ordinary local channel. Use `bay peer ... list` to check custody before retrying. Approval, expiry and cancellation still apply.
 
+### Two-guest network drill
+
+`python3 -I scripts/rust-pair.py` runs **two disposable Linux kernels on one host**, outside the Bay launcher. Each guest starts with an empty Bay registry, a local in-memory DefraDB.rs fixture and fresh identities. Only the two virtio NICs share the emulated Ethernet cable. There is no host network adapter, internet route, shared folder or host account in either guest. The operator test driver conveys public peer pins, the approved digest and length over the serial consoles; the synthetic record itself travels over PINC.
+
+The driver disconnects the sender's NIC before dialing. The guest checks link loss, an incomplete handshake and unchanged local data. After reconnection it completes that same handshake, checks Vera permission, sends one record and waits for verified read-back. The recipient checks the peer, digest and audience before writing. Both guests check unrelated-reader denial, refused writes by the read-only principal, duplicate rejection and Vera denial without a grant. The sender revokes the transport peer and verifies that another dial is refused. Neither revocation nor a network outage deletes an already delivered record.
+
+Use the paired shell [Q35 boot directory](#full-vm--q35-on-linux), the [private DefraDB fixture](../../crates/bay-catalog/fixtures/build-private-defra.sh), `bay-vera` and a matching kernel module tree. This lab uses the Arch Linux x86-64 library layout, including `libcrypto-awslc.so.1`, and `modinfo`, `zstd`, `jq` and user systemd. It needs KVM, two 1536 MiB guests, two vCPUs each and more than 8 GiB available before boot. Run as an unprivileged operator. Use only trusted local executables.
+
+```sh
+probe=$(cargo +nightly-2026-08-20 test --locked --manifest-path tools/bay-pinc/Cargo.toml \
+  --features vm-lab --bin bay-pinc --no-run --message-format=json |
+  jq -r 'select(.executable != null) | .executable')
+python3 -I scripts/rust-pair.py --bay target/release/bay --probe "$probe" \
+  --node "$BAY_DEFRA_NODE_BIN" --vera "$BAY_VERA_BIN" \
+  --boot "$BAY_QEMU_BOOT" --modules "$kernel_release"
+```
+
+This qualifies **a test-only, Bay-mediated projection**, not automatic DefraDB replication, real user grants, persistent device pairing or independent hardware failure. The `vm-lab` probe is not compiled into the production bridge. The regular Bay command still has no remote listener. The saved private receipt contains input hashes, link transitions and guard observations, not token files or guest disks.
+
 ## Inspect the observation catalog
 
 `bay observe` and `bay catalog query --json` use the local observation journal. Do not grant administrative privileges to get a remote projection working.
