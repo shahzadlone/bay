@@ -6,7 +6,7 @@ mod budget;
 mod disk;
 mod object;
 mod original;
-pub use original::{bind_original, original_directory};
+pub use original::{bind_original, check_original, original_directory};
 mod restore;
 mod store;
 mod tree;

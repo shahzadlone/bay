@@ -15,14 +15,10 @@ struct Original {
     identity: Identity,
 }
 
-fn physical(ws: &Path, path: &Path) -> Result<File> {
+fn physical(state: &Path, path: &Path) -> Result<File> {
     let parent = path
         .parent()
         .ok_or(Error::Invalid("missing original parent"))?;
-    let state = ws
-        .parent()
-        .and_then(Path::parent)
-        .ok_or(Error::Invalid("missing registry"))?;
     check(
         path.is_absolute()
             && path.canonicalize()? == path
@@ -34,15 +30,32 @@ fn physical(ws: &Path, path: &Path) -> Result<File> {
     let meta = dir.metadata()?;
     let parent_meta = parent.metadata()?;
     check(
-        meta.dev() == ws.metadata()?.dev()
+        meta.dev() == state.metadata()?.dev()
             && meta.dev() == parent_meta.dev()
-            && disk::mount(path)? == disk::mount(ws)?
+            && disk::mount(path)? == disk::mount(state)?
             && disk::mount(path)? == disk::mount(parent)?
             && parent_meta.uid() == rustix::process::geteuid().as_raw()
             && parent_meta.mode() & 0o022 == 0,
         "Live requires a private ordinary folder with a trusted parent on the registry filesystem",
     )?;
     Ok(dir)
+}
+
+/// Preflight does not grant authority, including when used in a dry run.
+pub fn check_original(state: &Path, path: &Path) -> Result<()> {
+    physical(state, path).map(drop)
+}
+
+fn enrolled(ws: &Path, path: &Path) -> Result<File> {
+    let state = ws
+        .parent()
+        .and_then(Path::parent)
+        .ok_or(Error::Invalid("missing registry"))?;
+    check(
+        disk::mount(state)? == disk::mount(ws)?,
+        "workspace directory is on another mount",
+    )?;
+    physical(state, path)
 }
 
 fn write(ws: &Path, path: &Path, identity: Identity, replace: bool) -> Result<()> {
@@ -61,7 +74,7 @@ pub fn bind_original(ws: &Path, path: &Path) -> Result<()> {
         !ws.join("history").try_exists()? && !ws.join("project").try_exists()?,
         "only a fresh workspace can bind an original",
     )?;
-    let dir = physical(ws, path)?;
+    let dir = enrolled(ws, path)?;
     write(ws, path, Identity::of(&dir.metadata()?), false)
 }
 
@@ -83,7 +96,7 @@ fn binding(ws: &Path) -> Result<Option<Original>> {
 pub fn original_directory(ws: &Path, approved: &Path) -> Result<File> {
     let original = binding(ws)?.ok_or(Error::Invalid("missing Live root binding"))?;
     check(original.path == approved, "Live path differs from approval")?;
-    let file = physical(ws, approved)?;
+    let file = enrolled(ws, approved)?;
     check(
         original.identity == Identity::of(&file.metadata()?),
         "original directory replaced; refusing access",
@@ -107,7 +120,7 @@ pub(crate) fn recovering(ws: &Path, before: Identity, after: Identity) -> Result
     let Some(original) = binding(ws)? else {
         return Ok(ws.join("project"));
     };
-    let current = Identity::of(&physical(ws, &original.path)?.metadata()?);
+    let current = Identity::of(&enrolled(ws, &original.path)?.metadata()?);
     check(
         [before, after].contains(&current) && [before, after].contains(&original.identity),
         "unrecognized Live restore target",
