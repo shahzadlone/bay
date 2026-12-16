@@ -122,6 +122,9 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     {
         return Err(Error::Protocol);
     }
+    // Reconstruct the terminal state from disk before the next reply.
+    let expected = assignment.result.take().ok_or(Error::Protocol)?;
+    assignment.result = Some(crate::decision::interrupt(expected)?);
     let Reply::Cached(replay) = wire.ask(dispatch).await? else {
         return Err(Error::Protocol);
     };
@@ -133,7 +136,7 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     }
     let result = assignment.result.ok_or(Error::Protocol)?;
     let passed = result.passed.iter().filter(|&&value| value).count();
-    println!("\nPLACEMENT accepted {} {passed}", result.lease.epoch);
+    println!("\nPLACEMENT recovered {} {passed}", result.lease.epoch);
     Ok(())
 }
 

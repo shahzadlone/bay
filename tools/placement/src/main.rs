@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 mod coordinator;
+mod decision;
 mod link;
 mod slot;
 mod worker;
@@ -80,6 +81,7 @@ fn main() -> Result<()> {
     }
     let mut args = std::env::args_os().skip(1);
     match args.next() {
+        Some(mode) if sender && args.len() == 0 && mode == "decide" => decision::writer(),
         Some(mode) if !sender && args.len() == 0 && (mode == "slot" || mode == "resume") => {
             slot::run(mode == "resume")
         }
