@@ -4,6 +4,8 @@
 
 **The broader console below is a design proposal.** One terminal, no project directory, Session Map installation, multiplexer on the host or subscription required. Close the console without closing your work. See [today's commands](../getting-started.md), [workspace identity](workspace-contract.md) and [Live Mode — Original Workspace, Draft Mode — Copy Workspace and Apply](checkpoints.md).
 
+**Migration review:** display source and target machine, provider and mode separately. Show remap versus transfer, bytes to copy versus backup, unavailable tools, changed executable inputs, quarantined files, revoked routes, writer generation and recovery path. For a downgrade, focus Cancel; describe consequences on both hover and keyboard focus. If custody cannot be proven, disable Move and explain why a separately named [fork](portable-workspaces.md#distributed-custody) needs a new ID.
+
 ## What belongs where
 
 | Need | Entry point | Authority |

@@ -4,7 +4,7 @@ This page covers the **Go release**. For a separate Linux process Draft, see the
 
 Run a coding agent inside a **persistent, project-private microVM**, from a normal terminal or an existing Herdr pane. `bay` in a bound folder enters its guest checkout. `session-map` picks the same project without needing a host checkout. Neither command mounts the current directory or your home. The guest can delete its own code and sessions: keep an **independent encrypted backup**.
 
-This guide covers **the current CLI**. For the proposed Live and Draft modes, additional barriers and checkpoint timeline, see the [interactive product guide](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/design/product.html). The current shell default is `/bin/sh`; a recipe may select a different entry. Stop preserves the guest disk, not a new automatic checkpoint.
+This guide covers **the current CLI**. For the proposed Live and Draft modes, additional barriers and checkpoint timeline, see the [interactive product guide](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/artifacts/product.html). The current shell default is `/bin/sh`; a recipe may select a different entry. Stop preserves the guest disk, not a new automatic checkpoint.
 
 ## First project on this laptop
 
@@ -36,7 +36,7 @@ For 50 saved projects you do **not** need RAM for 50 running VMs. Keep inactive 
 
 Before opening a cohort, `bay capacity defra` prints the **current** cold-boot resource decision for that project, including available RAM, disk, cgroup headroom and host memory pressure; a refusal returns a nonzero exit code. This is the launching process's resource view, not an estimate of safe session count. A live attach is different from a cold boot, and other work can consume capacity immediately afterwards. The [guarded desktop tests](acceptance.md#measuring-25-open-project-terminals-before-adding-inference) show why spare RAM alone is not enough.
 
-![A stopped guest reopens with an untracked file intact.](media/cold-restart.gif)
+![A stopped guest reopens with an untracked file intact.](artifacts/media/cold-restart.gif)
 
 This recording shows a disposable, offline guest called `buoy`. Git reports `?? tide-mark` after a cold start: the untracked file survived without a commit or a host mount.
 

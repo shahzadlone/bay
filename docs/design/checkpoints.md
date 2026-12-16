@@ -4,6 +4,8 @@
 
 **Today:** a [folder binding](../getting-started.md) is a shortcut into a private microVM, not a writable mount. [`bay checkpoint --id app`](../reference/workflows.md#checkpoint) takes a verified Git bundle from a running guest under `$BAY_HOME/workflows/checkpoints/app/`. It captures the working tree and nonignored untracked files on top of HEAD, not the staging split, ignored files, other branch tips, private home or sessions. Keep that operation and its publication receipts distinct from the proposed filesystem timeline below. Do not relabel old bundles as complete restore points.
 
+**Migration invariant:** [portable history](portable-workspaces.md#portable-inventory) includes the current dirty tree, protected point, retained manifests, pins, receipts and sequence. The independently verified encrypted migration backup covers the reviewed history **before** optional pre-migration retention runs. A Git bundle, a rollback snapshot or a successful file copy alone is not that backup.
+
 ## Choose where edits land
 
 **Where should Bay edit files?** Use the same nouns in setup, the [console](console.md), plans and receipts. Put the consequence next to the choice, not behind a help key:

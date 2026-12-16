@@ -1,10 +1,12 @@
 # Bay design
 
-[Interactive product walkthrough](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-private-workspaces-for-coding-agents.html) · [Full product field guide](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/design/product.html) · [Compare barriers](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/design/barriers.html)
+[Interactive product walkthrough](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-private-workspaces-for-coding-agents.html) · [Full product field guide](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/artifacts/product.html) · [Compare barriers](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/artifacts/barriers.html)
+
+[Illustrated guides and interactive experiments](../artifacts/) · [Portable workspace and task execution contract](portable-workspaces.md)
 
 ## Available today
 
-The Linux CLI runs projects in private microVMs. Start with [Getting started](../getting-started.md) for commands and the [acceptance report](../acceptance.md) for measured results and limits.
+The [Go release](../getting-started.md) runs projects in private microVMs. The [Rust preview](../reference/rust.md) has separate instructions and supports additional providers. See the [acceptance report](../acceptance.md) for evidence and limitations.
 
 ## Planned workflows
 
@@ -20,4 +22,4 @@ The interactive previews show the intended experience. See the [implementation p
 
 ## Historical decisions and proposals
 
-[Saved defaults](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/design/review.html) and the [engineering review](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/design/engineering-review.html) record earlier choices. For the alternatives considered, see [folder controls](bay-controls.md), [build and recovery](bay-build-plan.md), [profiles](opus-profile-design.md) and [elastic workspaces](elastic-workspaces.md).
+[Saved defaults](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/artifacts/review.html) and the [engineering review](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/artifacts/engineering-review.html) record earlier choices. For the alternatives considered, see [folder controls](bay-controls.md), [build and recovery](bay-build-plan.md), [profiles](opus-profile-design.md) and [elastic workspaces](elastic-workspaces.md).

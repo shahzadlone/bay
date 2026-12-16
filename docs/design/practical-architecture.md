@@ -2,6 +2,8 @@
 
 **Implementation direction, not installed behavior.** The [operator guide](../getting-started.md) still describes what runs. This review selects the first candidates to implement and the evidence required to ship them. It does not qualify a new provider, benchmark codecs or authorize an account. Keep the [native Vive implementation](https://github.com/vive-code-lang/bay.vive) independent.
 
+**Approved extension:** [Portable workspaces and bounded tasks](portable-workspaces.md) defines provider import/export, the isolation downgrade gate and how a Wasmtime worker can transform selected inputs without gaining controller authority. Use the [Rust preview reference](../reference/rust.md) for runnable commands.
+
 ## The first useful result
 
 In an existing Linux project, enter `bay` from Herdr, review one named **Draft Mode — Copy Workspace**, and get a private shell. Run OMP manually or choose an approved agent entry. Detach and reattach to that same terminal. Stop from the host, reopen with the latest files and selected conversation, recover a deleted file, and review one change back to the original. No VM disk sizing, mandatory cloud account, separate picker or database service. This is the first daily-use milestone, not the first patch.

@@ -11,6 +11,8 @@
 
 Default to no input. Never infer `read` from `use`, from permission to copy ciphertext, or from a tool failing to work with a placeholder. If a file only contains an endpoint and an API key, split it: publish the local endpoint as a setting and broker the account. Do not distribute an encrypted copy of the key just to reconstruct that file.
 
+**WASM tasks:** [bounded workers](portable-workspaces.md#bounded-tasks) receive selected bytes or narrowly typed operations, not the parent environment, raw credentials, a general proxy or a mount of the project by default. A read grant still permits disclosure through results. Independently check the recipient, fields and size before release. Never carry an active grant into a replacement runtime.
+
 ## What Docker `sbx` actually does
 
 This comparison uses Docker's **local** Sandboxes documentation, not a live credential trial or a claim about its cloud product.

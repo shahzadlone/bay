@@ -1,8 +1,8 @@
 # Bay
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/project-berths.svg">
-  <img src="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/project-berths.gif" alt="Give your agent a project, not your home directory. A lighthouse guides a boat between isolated workspaces.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/artifacts/media/project-berths.svg">
+  <img src="docs/artifacts/media/project-berths.gif" alt="Give your agent a project, not your home directory. A lighthouse guides a boat between isolated workspaces.">
 </picture>
 
 **Start in a folder. Come back to a workspace.** Run `bay` in your project and open a shell or your favorite coding agent. Leave a build running, return from another terminal, then review exactly what changed before it touches your original files.
@@ -14,6 +14,10 @@ A **Bay** keeps the checkout, tools, private home and saved conversations togeth
 > **Which commands can I run?** The [Rust preview](docs/reference/rust.md) supports Linux Drafts, explicit offline Live editing, recovery, scoped routes and reviewed switches between Process, Container, gVisor and an [offline microVM](docs/reference/rust.md#move-a-draft-into-a-microvm). The [Go release](docs/getting-started.md) uses private microVM checkouts. The screens below illustrate the product design, not a compatibility guarantee.
 
 **Two projects, one workspace model.** This repository builds a [Rust host and guest](docs/design/practical-architecture.md) without Go or Vive. Keep preview data separate from the Go release. [bay.vive](https://github.com/vive-code-lang/bay.vive) is an independent implementation with its own [library roadmap](https://github.com/vive-code-lang/bay.vive/blob/main/LIBRARIES.md).
+
+### Illustrated field guides
+
+[**Change barriers**](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-dynamic-barriers.html) · [**Restrict a tool with WebAssembly**](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-wasm.html) · [**Explore the 25-case lab**](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-portability-lab.html) · [All artifacts](docs/artifacts/)
 
 ## Two choices define a workspace
 
@@ -31,6 +35,8 @@ A **Bay** keeps the checkout, tools, private home and saved conversations togeth
 
 - **Live Mode — Original Workspace:** edit the same files as your host editor. Changes and mistakes are immediate.
 - **Draft Mode — Copy Workspace:** work in a persistent copy. Review changes before they reach the original.
+
+**Task boundary — what can one tool do?** The [Rust task preview](docs/reference/rust.md#run-a-data-only-task) passes explicit bytes to a pinned WebAssembly worker. In the [broader design](docs/design/portable-workspaces.md#bounded-tasks), an analyzer could receive only two approved files and return a typed result. It does not replace the Linux environment running OMP or inherit the agent's account.
 
 ## Open your first project
 
@@ -57,8 +63,8 @@ atlas $ omp --auto-approve --continue
 <summary>What happens on the second open, from a subfolder or after a crash?</summary>
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/launch.svg">
-  <img src="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/launch.gif" alt="A folder binding selects Atlas and resumes an existing OMP terminal.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/artifacts/media/launch.svg">
+  <img src="docs/artifacts/media/launch.gif" alt="A folder binding selects Atlas and resumes an existing OMP terminal.">
 </picture>
 
 Review the inventory **before copying**. A Draft can include local edits, untracked files and even ignored files. `.gitignore` does not keep secrets out. Choose **Link existing** instead if you already have a Bay.
@@ -89,8 +95,8 @@ bay stop atlas          # End processes from the host; keep the files
 ```
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/console.svg">
-  <img src="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/console.gif" alt="Bay Console preview: select Atlas, inspect two changed files and one unpushed commit, then reattach to OMP in its private Draft.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/artifacts/media/console.svg">
+  <img src="docs/artifacts/media/console.gif" alt="Bay Console preview: select Atlas, inspect two changed files and one unpushed commit, then reattach to OMP in its private Draft.">
 </picture>
 
 Use **↑/↓** to select a workspace and **Enter** to open it. **Detach** leaves jobs running. **Stop** releases runtime resources. The Git column compares against the last known upstream, not a live GitHub fetch.
@@ -211,8 +217,8 @@ bay apply                                     # Review and confirm the outgoing 
 ```
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/review.svg">
-  <img src="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/review.gif" alt="Draft review: compare host and Draft changes, stage a merge, then confirm a transfer that keeps both edits.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/artifacts/media/review.svg">
+  <img src="docs/artifacts/media/review.gif" alt="Draft review: compare host and Draft changes, stage a merge, then confirm a transfer that keeps both edits.">
 </picture>
 
 **Resolve** stages a decision when both copies changed. **Apply** writes selected changes to the original. **Absorb** brings changes into the Draft instead: preview with `bay absorb -n`, then review with `bay absorb`. Neither commits nor pushes.
@@ -227,9 +233,12 @@ bay migrate --barrier microvm --dry-run
 
 Need a separate kernel for integration tests? Preview the tool, storage and permission changes. After approval, Bay stops the source, verifies a backup and checks the destination before switching. The workspace keeps its identity, mode and history. Only one copy becomes writable.
 
+This shorthand illustrates the design. The [Rust microVM preview](docs/reference/rust.md#move-a-draft-into-a-microvm) also needs an image, a key and a new backup path. Migration replaces the executor, not a running process. Compatible local providers can reuse storage. Returning to a shared kernel requires a review of startup code, permissions and bindings. See the [migration contract](docs/design/portable-workspaces.md).
+
+
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/migration.svg">
-  <img src="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/migration.gif" alt="Atlas prepares a verified backup, checks the microVM without grants, then switches the writer while retaining its ID.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/artifacts/media/migration.svg">
+  <img src="docs/artifacts/media/migration.gif" alt="Atlas prepares a verified backup, checks the microVM without grants, then switches the writer while retaining its ID.">
 </picture>
 
 ## Command reference
@@ -293,8 +302,8 @@ Changing entry does not install a tool. A command must exist inside the barrier.
 ### History and recovery
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/history.svg">
-  <img src="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/history.gif" alt="Beginning stays protected until a verified matching Apply. The previous protected point rolls into history.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/artifacts/media/history.svg">
+  <img src="docs/artifacts/media/history.gif" alt="Beginning stays protected until a verified matching Apply. The previous protected point rolls into history.">
 </picture>
 
 <details>
@@ -431,8 +440,8 @@ Stage without grants; verify files, remapped working directory and supported con
 ### Delegate and share
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/delivery.svg">
-  <img src="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/delivery.gif" alt="Atlas offers a reviewed patch. Review stages the patch before accepting it into a private Draft.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/artifacts/media/delivery.svg">
+  <img src="docs/artifacts/media/delivery.gif" alt="Atlas offers a reviewed patch. Review stages the patch before accepting it into a private Draft.">
 </picture>
 
 <details>
@@ -497,8 +506,8 @@ DefraDB can index approved records and receipts; PINC can connect paired nodes. 
 <summary>recipe · keygen · export · verify · import · recover an independent copy</summary>
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/backup.svg">
-  <img src="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/backup.gif" alt="Stop, export, verify and restore an independent offline fork.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/artifacts/media/backup.svg">
+  <img src="docs/artifacts/media/backup.gif" alt="Stop, export, verify and restore an independent offline fork.">
 </picture>
 
 `bay recipe atlas` describes how to recreate a project, not its unfinished work. For a recoverable copy, stop the project and use a fresh private key path and a separate archive destination.
@@ -556,8 +565,8 @@ This enrolls an empty private checkout. To seed it, add `--repo` with a reviewed
 <summary>Review and reuse a profile or dotfile</summary>
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/profile.svg">
-  <img src="https://raw.githubusercontent.com/shahzadlone/bay/main/docs/media/profile.gif" alt="A profile change stays pending until review and a cold open.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/artifacts/media/profile.svg">
+  <img src="docs/artifacts/media/profile.gif" alt="A profile change stays pending until review and a cold open.">
 </picture>
 
 ```sh

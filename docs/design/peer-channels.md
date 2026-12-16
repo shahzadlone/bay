@@ -4,6 +4,8 @@
 
 **Decision:** start with explicit, host-mediated exchanges between two named Bays on one machine. Use the same contract between paired controllers later. A process sandbox can send a test result to a VM, or a VM can offer selected changes to a container. Neither gets the other's disk, network, shell, agent session or controller API. Changing a barrier changes the adapter, not the meaning of the exchange. If either adapter cannot enforce the requested isolation, refuse that channel. Use a host-local journal first; evaluate DefraDB.rs as an optional, rebuildable **index and sync layer for approved records**, never the source of permission.
 
+**Transform before sending:** a [bounded WASM task](portable-workspaces.md#bounded-tasks) may summarize only the authorized inputs. Revalidate the output independently against schema, audience and both current direction policies before sending. A successful transform, a replicated row and Vera read permission are not consent to execute, Apply or take workspace ownership. See [distributed custody](portable-workspaces.md#distributed-custody).
+
 ## What the operator writes
 
 Each fragment lives in that Bay's own host-only `$BAY_HOME/workspaces/<uuid>/bay.toml`, **outside** either the Original or Copy tree. These are synthetic pairs. `draft` (`a1111111-1111-4111-8111-111111111111`) may offer one file to `review` (`b2222222-2222-4222-8222-222222222222`); the display names aren't selectors.
@@ -121,7 +123,7 @@ A checkpoint offer can thus become **selected files**, a **delta against an agre
 
 ### A useful optional projection
 
-[Atlas → Review walkthrough](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/design/product.html#defradb) · [Integration and independent PINC plan](../../PLAN.md#defradb-integration-and-independent-pinc-port). PINC carries messages; the DefraDB adapter maps records to queries and, if qualified, scoped replication. Neither authorizes a transfer. The following three private views complement the five shareable record types. Do not publish them into peer datasets.
+[Atlas → Review walkthrough](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/artifacts/product.html#defradb) · [Integration and independent PINC plan](../../PLAN.md#defradb-integration-and-independent-pinc-port). PINC carries messages; the DefraDB adapter maps records to queries and, if qualified, scoped replication. Neither authorizes a transfer. The following three private views complement the five shareable record types. Do not publish them into peer datasets.
 
 | Host-only record | Question answered | Limit |
 |---|---|---|

@@ -1,5 +1,21 @@
 # Verify Bay with real guests
 
+## Portable workspace qualification
+
+[Interactive experiment and measurements](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-portability-lab.html) · [Design gates](design/portable-workspaces.md). On 2026-12-16 a disposable experimental build demonstrated all six directed migrations among Process, a restricted OCI userspace and gVisor. The separate five-by-five data probe included microsandbox and a minimal QEMU Q35 guest. **25 payload round trips do not qualify 25 migrations.** Four full-VM outbound routes had no Bay adapter to call. The full VM booted a disposable initramfs, not a persistent development workstation.
+
+For a new build, record the exact source revision, host and guest architecture, runtime and image digests, storage strategy and resource guard. Exercise each of the 20 ordered provider changes and five same-provider reopens separately. For each supported pair:
+
+1. Use a private registry, synthetic project and unrelated canary. Include simultaneous staged/unstaged changes, ignored binary data, symlinks, executable bits, a deletion, post-checkpoint edits, selected home state, a protected point and pins. Hash the inventory independently and record Git index bytes.
+2. Preview without launching or writing. Change a file, policy, provider pin and destination separately; every stale confirmation must fail. Test missing runtime, missing space, incompatible metadata and downgrade quarantine. Check source authority, grants, canary and history after refusal.
+3. Complete a fresh confirmation. Independently decrypt and restore the backup, verify the old history and current data, then compare the new provider's UUID, generation, roots, permissions, launch identity and journal. Write inside the target, cold restart it and verify the original is fenced. Reverse the migration including the latest write.
+4. Interrupt at each durable transition. Require exactly one writer or an explicit blocked state. Repeat with the source disconnected and a revoked recipient. Test application continuation separately; no implicit latest-conversation selection.
+5. For WASM, exercise no imports, selected file reads, denied writes and sibling access, fuel and memory exhaustion, blocked host calls, timeout, malformed and oversized results, revoked peer scope and plugin failure. Inspect the recipient separately. Passing an input check does not prove output confidentiality.
+
+Publish native migration, rejected requests, same-provider restart, byte transport, application recovery and failure recovery as distinct outcomes. No fallback or synthetic success for a missing provider.
+
+## Existing guest scenarios
+
 [Process-level OMP comparison](design/process-pilot.md) is a separate Linux lab: no Bay provider, registry or VM. For everyday performance compare like-for-like native work; historical fleet sizes below are optional stress workloads, not a product requirement.
 
 Run these commands **from this repository’s root**. Use `bin/bay`, `.build/guest-image.tar`, Python 3.11+, Git, unprivileged KVM and sufficient free space. The small scenarios run separately so a broker failure cannot mask a working editor:
