@@ -1,6 +1,6 @@
 # Bay design
 
-[Interactive product walkthrough](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-private-workspaces-for-coding-agents.html) · [Full product field guide](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/artifacts/product.html) · [Compare barriers](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/artifacts/barriers.html)
+[Full product field guide](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/artifacts/product.html) · [Compare barriers](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/artifacts/barriers.html)
 
 [Illustrated guides and interactive experiments](../artifacts/) · [Portable workspace and task execution contract](portable-workspaces.md)
 

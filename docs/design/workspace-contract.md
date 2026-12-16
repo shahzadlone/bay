@@ -75,7 +75,7 @@ Personal target: ordinary filesystem allocation and host scheduling, no per-sess
 
 ### Proposed conversion workflow
 
-The [portable workspace contract](portable-workspaces.md) specifies the provider capability checks, common manifest, storage strategies, quarantine and one-writer recovery rules. A WASM task can run inside the policy of a workspace but is not a sixth general-purpose Linux provider. [Explore all source and destination pairs](https://raw.githack.com/shahzadlone/notes/main/artifacts/bay-dynamic-barriers.html).
+The [portable workspace contract](portable-workspaces.md) specifies the provider capability checks, common manifest, storage strategies, quarantine and one-writer recovery rules. A WASM task can run inside the policy of a workspace but is not a sixth general-purpose Linux provider. [Explore all source and destination pairs](https://raw.githack.com/shahzadlone/bay/main/docs/artifacts/bay-dynamic-barriers.html).
 
 
 Use **Preview** in the UI and `--dry-run` (`-n`) on the command line. Show intended changes and exit without executing them. A preview is not authorization. Keep the existing `bay plan` command for inspecting the next open.
