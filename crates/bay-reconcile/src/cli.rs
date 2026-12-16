@@ -246,7 +246,12 @@ fn prompt(verb: &str, count: usize) -> Result<bool> {
     Ok(line.trim() == phrase)
 }
 
-pub(crate) fn run(ws: &Path, host: &Path, args: &[String]) -> Result<Option<String>> {
+pub(crate) fn run(
+    ws: &Path,
+    host: &Path,
+    args: &[String],
+    policy: Option<&dyn crate::BeforeWrite>,
+) -> Result<Option<String>> {
     let args = Args::try_parse_from(args)?;
     let (store, mut state) = Store::load(ws)?;
     if state.host != host {
@@ -313,6 +318,14 @@ pub(crate) fn run(ws: &Path, host: &Path, args: &[String]) -> Result<Option<Stri
         || plan != Plan::build(&pair, &state, &store, plan.request.clone(), plan.issued)?
     {
         return Err(Error::Stale);
+    }
+    if let Some(policy) = policy {
+        policy.capture(plan.request.direction.command(), &id)?;
+        if !matches!(now()?.checked_sub(plan.issued), Some(0..=TTL))
+            || plan != Plan::build(&pair, &state, &store, plan.request.clone(), plan.issued)?
+        {
+            return Err(Error::Stale);
+        }
     }
     transaction::execute(&pair, &mut state, &store, &id, &plan)?;
     receipt(&id, &plan, false, json)?;

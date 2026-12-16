@@ -183,6 +183,11 @@ pub fn verify_protected(ws: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Approval fingerprint of a quiescent tree, without saving any objects.
+pub fn fingerprint(path: &Path) -> Result<String> {
+    Tree::scan(path, None)?.digest()
+}
+
 pub fn verify_seed(ws: &Path, host: &Path) -> Result<()> {
     let store = Store::read(ws)?;
     store.check_host(host)?;

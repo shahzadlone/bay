@@ -242,11 +242,27 @@ fn settings_valid(settings: &toml::Table) -> Result<()> {
                             })
                         })
                 }),
-                ("checkpoints", "frequency") => matches!(text, "minimal" | "manual"),
-                ("checkpoints", "retain") => {
-                    text == "all" || value.as_integer().is_some_and(|n| n >= 0)
+                ("checkpoints", "frequency") => {
+                    matches!(text, "minimal" | "manual" | "balanced" | "frequent")
                 }
-                ("lifecycle", "on_empty") => matches!(text, "keep" | "stop"),
+                ("checkpoints", "on_open" | "on_stop" | "on_handoff") => value.is_bool(),
+                ("lifecycle", "idle_shutdown_minutes") | ("checkpoints", "interval_minutes") => {
+                    value
+                        .as_integer()
+                        .is_some_and(|n| (0..=525600).contains(&n))
+                }
+                ("checkpoints", "before_write") => value.as_array().is_some_and(|list| {
+                    list.iter().all(|event| {
+                        matches!(
+                            event.as_str(),
+                            Some("absorb" | "apply" | "migrate" | "restore" | "peer-accept")
+                        )
+                    })
+                }),
+                ("checkpoints", "retain") => {
+                    text == "all" || value.as_integer().is_some_and(|n| n > 0)
+                }
+                ("lifecycle", "on_empty" | "on_detach") => matches!(text, "keep" | "stop"),
                 _ => false,
             };
             require(ok, "unknown or unsafe reusable setting")?;

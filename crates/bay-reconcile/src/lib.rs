@@ -133,5 +133,20 @@ pub fn changed(ws: &Path) -> Result<u64> {
 
 /// Returns a receipt only for a newly committed, nonempty outbound Apply.
 pub fn run(ws: &Path, host: &Path, args: &[String]) -> Result<Option<String>> {
-    cli::run(ws, host, args)
+    cli::run(ws, host, args, None)
+}
+
+pub trait BeforeWrite {
+    fn capture(&self, direction: &str, plan: &str) -> Result<()>;
+}
+
+/// Invoke the controller's checkpoint policy after confirmation and full
+/// revalidation, before the first write to either side.
+pub fn run_guarded(
+    ws: &Path,
+    host: &Path,
+    args: &[String],
+    policy: &dyn BeforeWrite,
+) -> Result<Option<String>> {
+    cli::run(ws, host, args, Some(policy))
 }
