@@ -121,6 +121,15 @@ pub(super) struct Locked<'a> {
 
 impl<'a> Locked<'a> {
     pub(super) fn acquire(root: &'a Path, id: Option<&str>, stopping: bool) -> Result<Self> {
+        Self::select(root, id, stopping, None)
+    }
+
+    pub(super) fn select(
+        root: &'a Path,
+        id: Option<&str>,
+        stopping: bool,
+        dest: Option<&str>,
+    ) -> Result<Self> {
         // Follow Go's catalog -> project lock ordering. An absent project never
         // initializes a registry, creates an owner or acquires a new VM name.
         let before = bay_core::resolve(root, id)?;
@@ -146,12 +155,19 @@ impl<'a> Locked<'a> {
             "interrupted network replacement; reconcile before use",
         )?;
         require(
-            project.destination.is_empty()
-                && (matches!(
-                    project.phase.as_str(),
-                    "stopped" | "starting" | "running" | "maintenance" | "stopping"
-                ) || stopping
-                    && matches!(project.phase.as_str(), "creating" | "failed" | "importing")),
+            if let Some(dest) = dest {
+                !dest.is_empty()
+                    && dest != project.owner
+                    && ((project.phase == "stopped" && project.destination.is_empty())
+                        || (project.phase == "retired" && project.destination == dest))
+            } else {
+                project.destination.is_empty()
+                    && (matches!(
+                        project.phase.as_str(),
+                        "stopped" | "starting" | "running" | "maintenance" | "stopping"
+                    ) || stopping
+                        && matches!(project.phase.as_str(), "creating" | "failed" | "importing"))
+            },
             "fenced or incomplete registration; refusing lifecycle operation",
         )?;
         require(

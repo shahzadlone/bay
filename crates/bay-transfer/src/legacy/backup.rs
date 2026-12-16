@@ -48,6 +48,9 @@ fn object(writer: &mut Sealer<'_>, tag: u8, input: &mut dyn Read, bytes: u64) ->
     })
 }
 
+/// Commit the proposed tombstone before releasing any ownership bytes.
+pub type Retire<'source> = dyn FnMut() -> std::io::Result<()> + 'source;
+
 /// Check the key and destination before asking the runtime for a cold snapshot.
 pub struct VmExport {
     key: Zeroizing<[u8; 32]>,
@@ -70,16 +73,44 @@ impl VmExport {
     pub fn seal(
         self,
         p: Registration,
+        image: File,
+        profile: Option<&[u8]>,
+        snapshot: File,
+    ) -> Result<()> {
+        if p.phase != "stopped" || !p.destination.is_empty() {
+            return Err(Error::ColdVm);
+        }
+        self.write(p, image, profile, snapshot, None)
+    }
+
+    /// `successor` is the proposed source tombstone. The caller must publish
+    /// that exact tombstone durably while holding the project lock, or fail.
+    pub fn handoff(
+        self,
+        successor: Registration,
+        image: File,
+        profile: Option<&[u8]>,
+        snapshot: File,
+        retire: &mut Retire<'_>,
+    ) -> Result<()> {
+        if successor.phase != "retired"
+            || successor.destination.is_empty()
+            || successor.generation < 2
+        {
+            return Err(Error::ColdVm);
+        }
+        self.write(successor, image, profile, snapshot, Some(retire))
+    }
+
+    fn write(
+        self,
+        p: Registration,
         mut image: File,
         profile: Option<&[u8]>,
         mut snapshot: File,
+        retire: Option<&mut Retire<'_>>,
     ) -> Result<()> {
-        if p.validate().is_err()
-            || p.phase != "stopped"
-            || p.network != "off"
-            || !p.parent.is_empty()
-            || !p.destination.is_empty()
-        {
+        if p.validate().is_err() || p.network != "off" || !p.parent.is_empty() {
             return Err(Error::ColdVm);
         }
         let image_bytes = image.metadata()?.len();
@@ -87,8 +118,9 @@ impl VmExport {
         check_size(b'I', image_bytes)?;
         check_size(b'S', snapshot_bytes)?;
         self.output.check_space(image_bytes + snapshot_bytes)?;
-        let mut file = self.output.temporary()?;
-        let mut writer = Sealer::new(&mut file, &self.key, Version::Legacy)?;
+        let file = self.output.temporary()?;
+        let mut stream = file.as_file();
+        let mut writer = Sealer::new(&mut stream, &self.key, Version::Legacy)?;
         let mut objects = vec![object(&mut writer, b'I', &mut image, image_bytes)?];
         if let Some(mut bytes) = profile {
             let size = bytes.len() as u64;
@@ -122,7 +154,7 @@ impl VmExport {
         let manifest = Manifest {
             version: 1,
             source_owner: p.owner,
-            destination_owner: String::new(),
+            destination_owner: p.destination,
             architecture: go_arch().into(),
             snapshot_format: "microsandbox/0.8.4:file-disk".into(),
             root_disk_mib: 2048,
@@ -132,6 +164,14 @@ impl VmExport {
         };
         manifest.validate()?;
         let json = manifest.encode()?;
+        check_size(b'M', json.len() as u64)?;
+        if let Some(retire) = retire {
+            writer.flush_payload()?;
+            file.as_file().sync_all()?;
+            // A recoverable move must never coexist with a writable source,
+            // even if the operator finds an interrupted temporary file.
+            retire()?;
+        }
         header(&mut writer, b'M', json.len() as u64)?;
         writer.write(&json)?;
         writer.finish()?;
@@ -160,9 +200,26 @@ pub fn stage_vm(
     id: String,
     owner: String,
 ) -> Result<(VmBackup, Registration)> {
-    if !bay_core::valid_id(&id) || Uuid::parse_str(&id).is_ok() {
-        return Err(Error::Fork);
-    }
+    stage(root, key, archive, Some(id), owner)
+}
+
+/// The destination owner must come from the locked local registry, not argv.
+pub fn stage_handoff(
+    root: &Path,
+    key: &Path,
+    archive: &Path,
+    owner: String,
+) -> Result<(VmBackup, Registration)> {
+    stage(root, key, archive, None, owner)
+}
+
+fn stage(
+    root: &Path,
+    key: &Path,
+    archive: &Path,
+    fork: Option<String>,
+    owner: String,
+) -> Result<(VmBackup, Registration)> {
     if key.canonicalize()?.starts_with(root) {
         return Err(Error::KeyDirectory);
     }
@@ -176,10 +233,25 @@ pub fn stage_vm(
         .permissions(Permissions::from_mode(0o700))
         .tempdir_in(root)?;
     let (mut manifest, json) = receive(reader, Some(stage.path()))?;
-    if manifest.projects.len() != 1 || manifest.projects[0].id == id {
+    if manifest.projects.len() != 1 {
         return Err(Error::Fork);
     }
     let source = manifest.projects.pop().unwrap();
+    let (id, generation) = match fork {
+        Some(_) if !manifest.destination_owner.is_empty() => return Err(Error::MoveImport),
+        Some(id) if id != source.id => (id, 1),
+        Some(_) => return Err(Error::Fork),
+        None if manifest.destination_owner == owner
+            && !owner.is_empty()
+            && source.generation >= 2 =>
+        {
+            (source.id.clone(), source.generation)
+        }
+        None => return Err(Error::MoveImport),
+    };
+    if !bay_core::valid_id(&id) || Uuid::parse_str(&id).is_ok() {
+        return Err(Error::Fork);
+    }
     if manifest.objects.len() != 2 + usize::from(!source.applied.is_empty()) {
         return Err(Error::Inventory);
     }
@@ -204,7 +276,7 @@ pub fn stage_vm(
         id,
         owner,
         vm: format!("bay-{}", Uuid::new_v4().simple()),
-        generation: 1,
+        generation,
         phase: "importing".into(),
         network: "off".into(),
         image: source.image,

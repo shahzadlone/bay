@@ -157,6 +157,42 @@ fn cold_fork_preserves_work_and_pins_but_not_writer_authority() -> Result<()> {
             .any(|w| w == marker)
     );
     assert_eq!(crate::verify(&key, &archive)?.projects, ["source"]);
+    let out = base.join("move.bay");
+    let mut successor = p.clone();
+    successor.generation += 1;
+    successor.phase = "retired".into();
+    successor.destination = "b".repeat(32);
+    let handoff = |fence: &mut super::backup::Retire<'_>| {
+        crate::VmExport::new(&root, &key, &out)?.handoff(
+            successor.clone(),
+            File::open(&image)?,
+            Some(profile),
+            File::open(&disk)?,
+            fence,
+        )
+    };
+    assert!(handoff(&mut || Err(std::io::Error::other("retirement unavailable"))).is_err());
+    assert!(!out.exists());
+    let mut retired = false;
+    handoff(&mut || {
+        assert!(!out.exists());
+        retired = true;
+        Ok(())
+    })?;
+    assert!(retired);
+    assert!(matches!(
+        crate::stage_vm(&root, &key, &out, "fork".into(), "b".repeat(32)),
+        Err(Error::MoveImport)
+    ));
+    assert!(matches!(
+        crate::stage_handoff(&root, &key, &out, "c".repeat(32)),
+        Err(Error::MoveImport)
+    ));
+    let (data, moved) = crate::stage_handoff(&root, &key, &out, "b".repeat(32))?;
+    assert_eq!(moved.id, p.id);
+    assert_eq!(moved.generation, 18);
+    assert_eq!(fs::read(&data.snapshot)?, marker);
+    drop(data);
     let stage = |id: &str| crate::stage_vm(&root, &key, &archive, id.into(), "b".repeat(32));
     for invalid in ["source", "../elsewhere", id] {
         assert!(matches!(stage(invalid), Err(Error::Fork)));

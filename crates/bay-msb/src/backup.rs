@@ -36,11 +36,26 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
+    Move {
+        id: String,
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        key: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
     Import {
         #[arg(long, required = true)]
         vm: bool,
-        #[arg(long = "as")]
-        id: String,
+        #[arg(
+            long = "as",
+            required_unless_present = "handoff",
+            conflicts_with = "handoff"
+        )]
+        id: Option<String>,
+        #[arg(long)]
+        handoff: bool,
         #[arg(long)]
         key: PathBuf,
         archive: PathBuf,
@@ -51,45 +66,106 @@ enum Command {
 /// project. `args` includes the subcommand. Never create an operator registry.
 pub fn backup(root: &Path, args: &[String]) -> Result<()> {
     let command = Args::try_parse_from(args).map_err(|_| Error::Refused(
-        "usage: bay export ID --key KEY --out FILE | import --vm --as NEW_ID --key KEY ARCHIVE",
+        "usage: bay export ID --key KEY --out FILE | move ID --to OWNER --key KEY --out FILE | import --vm (--as NEW_ID | --handoff) --key KEY ARCHIVE",
     ))?.command;
     let _guard = shared(root)?;
     match command {
-        Command::Export { id, key, out } => {
-            let db = Locked::acquire(root, Some(&id), false)?;
-            require(
-                db.project.phase == "stopped",
-                "stop the project before export",
-            )?;
-            let output = VmExport::new(root, &key, &out)?;
-            let mut image = image::open_retained(root, &db.project.image)?;
-            // The sealer checks the whole-archive SHA-256 while streaming it.
-            image::validate(&mut image)?;
-            let profile = if db.project.applied.is_empty() {
-                None
-            } else {
-                Some(bay_profiles::bundle(root, &db.project.applied)?.1)
-            };
-            let native = Native::setup(root, false)?;
-            let stage = tempfile::Builder::new()
-                .prefix(".cold-disk-")
-                .permissions(Permissions::from_mode(0o700))
-                .tempdir_in(root)?;
-            let disk = native.capture(&db.project, &stage.path().join("cold.msb"))?;
-            output.seal(db.project, image, profile.as_deref(), disk)?;
-            Ok(())
-        }
+        Command::Export { id, key, out } => export(root, &id, &key, &out, None),
+        Command::Move { id, to, key, out } => export(root, &id, &key, &out, Some(to)),
         Command::Import {
             vm: _,
+            handoff: _,
             id,
             key,
             archive,
         } => {
             let owner = bay_core::owner(root)?;
-            let (data, project) = bay_transfer::stage_vm(root, &key, &archive, id, owner)?;
+            let (data, project) = match id {
+                Some(id) => bay_transfer::stage_vm(root, &key, &archive, id, owner)?,
+                None => bay_transfer::stage_handoff(root, &key, &archive, owner)?,
+            };
             restore(root, data, project)
         }
     }
+}
+
+fn successor(db: &Locked<'_>, to: String) -> Result<bay_core::Project> {
+    let mut project = db.project.clone();
+    require(
+        to != project.owner
+            && to.len() == 32
+            && to
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')),
+        "expected a different destination registry owner",
+    )?;
+    let authority = db.root.join("authority");
+    if !absent(&authority)? {
+        private(&authority)?;
+        require(
+            absent(&authority.join(&project.vm))?,
+            "retire legacy broker authority before moving this VM",
+        )?;
+    }
+    if project.phase == "stopped" && project.destination.is_empty() {
+        project.generation = project
+            .generation
+            .checked_add(1)
+            .ok_or(Error::Refused("handoff generation exhausted"))?;
+        project.phase = "retired".into();
+        project.destination = to;
+    } else {
+        require(
+            project.phase == "retired" && project.destination == to,
+            "retired moves can only retry the original destination",
+        )?;
+    }
+    project.validate()?;
+    Ok(project)
+}
+
+fn export(root: &Path, id: &str, key: &Path, out: &Path, to: Option<String>) -> Result<()> {
+    let mut db = Locked::select(root, Some(id), false, to.as_deref())?;
+    let next = to.map(|dest| successor(&db, dest)).transpose()?;
+    require(
+        next.is_some() || db.project.phase == "stopped",
+        "stop the VM before export",
+    )?;
+    let output = VmExport::new(root, key, out)?;
+    let mut image = image::open_retained(root, &db.project.image)?;
+    image::validate(&mut image)?;
+    let profile = if db.project.applied.is_empty() {
+        None
+    } else {
+        Some(bay_profiles::bundle(root, &db.project.applied)?.1)
+    };
+    let native = Native::setup(root, false)?;
+    let stage = tempfile::Builder::new()
+        .prefix(".cold-disk-")
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir_in(root)?;
+    let disk = native.capture(&db.project, &stage.path().join("cold.msb"))?;
+    if let Some(mut tombstone) = next {
+        output.handoff(
+            tombstone.clone(),
+            image,
+            profile.as_deref(),
+            disk,
+            &mut || {
+                if bay_core::resolve(root, Some(id)).map_err(io::Error::other)? != db.project
+                    || native.state(&db.project).map_err(io::Error::other)? != State::Stopped
+                {
+                    return Err(io::Error::other("handoff source changed"));
+                }
+                std::mem::swap(&mut db.project, &mut tombstone);
+                // Also fsync on retry: a previous directory sync may have failed.
+                db.publish(false).map_err(io::Error::other)
+            },
+        )?;
+    } else {
+        output.seal(db.project, image, profile.as_deref(), disk)?;
+    }
+    Ok(())
 }
 
 fn directory(parent: &Path, name: &str) -> Result<PathBuf> {

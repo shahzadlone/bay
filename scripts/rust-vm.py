@@ -101,6 +101,29 @@ def exercise(lab):
     lab.note('cold-fork', bytes=archive.stat().st_size, sha256=sealed,
              source=alpha, restored=beta, network=fork['network'])
 
+    moved = lab.root / 'move.bay'
+    move = ['move', alpha, '--key', key, '--to']
+    require(lab.bay(*move, before['owner'], '--out', moved, expect=False).returncode
+            and not moved.exists() and digest(registration) == original, 'self-move changed source')
+    lab.bay(*move, fork['owner'], '--out', moved)
+    retry = lab.root / 'retry.bay'
+    require(lab.bay(*move, 'c' * 32, '--out', retry, expect=False).returncode
+            and not retry.exists(), 'handoff retargeted')
+    lab.bay(*move, fork['owner'], '--out', retry)
+    require(lab.bay('start', alpha, expect=False).returncode, 'retired source restarted')
+    transfer = ['import', '--vm', '--handoff', '--key', key, moved]
+    require(lab.bay(*transfer, expect=False).returncode, 'wrong registry accepted a handoff')
+    lab.admit()
+    lab.bay(*transfer, dest='d')
+    new = stopped(lab, 'd', alpha)
+    require(new['generation'] == before['generation'] + 1 and new['owner'] == fork['owner']
+            and not new.get('binding') and new['vm'] != before['vm'], 'wrong successor')
+    require(lab.bay(*transfer, expect=False, dest='d').returncode, 'handoff replayed')
+    lab.admit()
+    require(lab.guest(alpha, 'cat', 'extra', dest='d') == 'untracked\n', 'handoff lost work')
+    lab.stop(alpha, dest='d')
+    lab.note('handoff', project=alpha, generation=new['generation'], network=new['network'])
+
 
 def cleanup(lab):
     lab.stopping.set()
@@ -111,9 +134,13 @@ def cleanup(lab):
             continue
         for project, row in lab.projects(dest=dest).items():
             require(project.startswith(lab.prefix + '-'), 'unexpected registration in test home')
-            if row['phase'] != 'stopped':
-                lab.stop(project, dest=dest)
-            stopped(lab, dest, project)
+            if row['phase'] == 'retired':
+                status = json.loads(lab.bay('status', project, '--json', dest=dest).stdout)
+                require(status['runtime'] == 'stopped', 'retired guest still active')
+            else:
+                if row['phase'] != 'stopped':
+                    lab.stop(project, dest=dest)
+                stopped(lab, dest, project)
             lab.note('shutdown-census', registry=dest, project=project, runtime='stopped')
         token = hashlib.sha256(f'{os.geteuid()}:{root}'.encode()).hexdigest()[:16]
         alias = Path('/tmp') / ('b' + token)

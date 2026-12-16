@@ -4,6 +4,29 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 #[test]
+fn retired_source_only_allows_same_owner_reissue() -> Result<()> {
+    let temp = fixture(&project())?;
+    let root = temp.path();
+    let owner = "b".repeat(32);
+    let select = |to: &str| Locked::select(root, Some("sample"), false, Some(to));
+    assert!(select(&project().owner).is_err());
+    let mut db = select(&owner)?;
+    db.project.generation = u64::MAX;
+    assert!(successor(&db, owner.clone()).is_err());
+    db.project = project();
+    db.project = successor(&db, owner.clone())?;
+    db.publish(false)?;
+    drop(db);
+    assert!(Locked::acquire(root, Some("sample"), false).is_err());
+    assert!(Locked::acquire(root, Some("sample"), true).is_err());
+    assert!(select(&"c".repeat(32)).is_err());
+    let retry = select(&owner)?;
+    assert_eq!(retry.project.generation, project().generation + 1);
+    assert_eq!(successor(&retry, owner)?, retry.project);
+    Ok(())
+}
+
+#[test]
 fn interrupted_fork_is_bound_to_one_archive_target_and_reserved_vm() -> Result<()> {
     let mut candidate = project();
     let temp = fixture(&candidate)?;

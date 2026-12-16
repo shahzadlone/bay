@@ -1,6 +1,6 @@
 //! The v1 VM wire format. Never project registry authority onto the wire.
 mod backup;
-pub use backup::{VmBackup, VmExport, stage_vm};
+pub use backup::{VmBackup, VmExport, stage_handoff, stage_vm};
 #[cfg(test)]
 mod tests;
 
@@ -352,7 +352,10 @@ fn check_size(tag: u8, size: u64) -> Result<()> {
 }
 
 pub(super) fn extract(reader: Reader<'_>, dir: &Path) -> Result<()> {
-    let (_, json) = receive(reader, Some(dir))?;
+    let (manifest, json) = receive(reader, Some(dir))?;
+    if !manifest.destination_owner.is_empty() {
+        return Err(Error::MoveImport);
+    }
     let mut metadata = create(&dir.join("manifest.json"))?;
     metadata.write_all(&json)?;
     metadata.sync_all()?;
@@ -377,9 +380,6 @@ fn receive(mut reader: Reader<'_>, stage: Option<&Path>) -> Result<(Manifest, Ve
                 return Err(Error::Inventory);
             }
             manifest.validate()?;
-            if stage.is_some() && !manifest.destination_owner.is_empty() {
-                return Err(Error::MoveImport);
-            }
             return Ok((manifest, json));
         }
         if actual.len() == OBJECTS {

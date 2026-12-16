@@ -132,10 +132,16 @@ impl<'writer> Sealer<'writer> {
         Ok(hash.finalize().into())
     }
 
-    pub(crate) fn finish(mut self) -> Result<()> {
+    pub(crate) fn flush_payload(&mut self) -> Result<()> {
         if self.used > 0 {
             self.emit()?;
         }
+        self.output.flush()?;
+        Ok(())
+    }
+
+    pub(crate) fn finish(mut self) -> Result<()> {
+        self.flush_payload()?;
         self.emit()
     }
 }

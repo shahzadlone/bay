@@ -55,6 +55,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay ancestry [POINT --out EMPTY_PRIVATE_DIR] --id NAME
   bay export --key KEY --out ARCHIVE | import [--vm] --key KEY --out NEW_DIR ARCHIVE
   bay export VM_ID --key KEY --out ARCHIVE | import --vm --as NEW_ID --key KEY ARCHIVE
+  bay move VM_ID --to OWNER --key KEY --out ARCHIVE | import --vm --handoff --key KEY ARCHIVE
 
 Use --id NAME_OR_UUID outside a bound folder. An enrollment copies ignored files
 and Git metadata too. Do not use this preview on a live personal registry.";
@@ -88,7 +89,12 @@ fn run(mut args: Vec<String>) -> Result<()> {
             return Ok(());
         }
         "verify" => return Ok(bay_transfer::run(Path::new(""), &args)?),
-        "import" if args.iter().any(|a| a == "--as" || a.starts_with("--as=")) => {
+        "move" | "import"
+            if cmd == "move"
+                || args.iter().any(|a| {
+                    matches!(a.as_str(), "--as" | "--handoff") || a.starts_with("--as=")
+                }) =>
+        {
             let root = store::root()?;
             store::owner(&root)?;
             return Ok(bay_msb::backup(&root, &args)?);
