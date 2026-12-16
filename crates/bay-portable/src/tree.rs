@@ -99,12 +99,18 @@ impl<'tree> Root<'tree> {
     fn check(&self, path: &Path, meta: &Metadata) -> Result<()> {
         // NO_XDEV enforces the mount boundary. OverlayFS can legitimately
         // report a different st_dev for regular files than for directories.
-        if meta.uid() != self.uid
-            || meta.gid() != self.gid
-            || meta.mode() & 0o7000 != 0
-            || llistxattr_query(path)? != 0
-        {
+        if meta.uid() != self.uid || meta.gid() != self.gid || meta.mode() & 0o7000 != 0 {
             return Err(Error::Entry);
+        }
+        // OverlayFS can count internal attributes in a size probe, then
+        // filter them from the actual list. Reject any visible attribute.
+        if llistxattr_query(path)? != 0 {
+            let mut attrs = [0u8; 256];
+            match rustix::fs::llistxattr(path, &mut attrs[..]) {
+                Ok(0) => (),
+                Ok(_) | Err(rustix::io::Errno::RANGE) => return Err(Error::Entry),
+                Err(e) => return Err(e.into()),
+            }
         }
         Ok(())
     }
