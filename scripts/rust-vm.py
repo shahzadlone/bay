@@ -164,7 +164,7 @@ review="each"
     lab.note('cross-barrier-note', bridge=bool(bridge), sender=vm, receiver=peer)
 
 
-def migration(lab, key, image):
+def migration(lab, key, image, guest='microvm'):
     name = lab.prefix + '-draft'
     src = lab.root / 'seed'
     src.mkdir()
@@ -178,11 +178,11 @@ def migration(lab, key, image):
             'copy exposed the Draft or changed host permissions')
     lab.bay('checkpoint', '--id', ident, '--label', 'before migration')
     history = json.loads(lab.bay('checkpoint', 'list', '--id', ident).stdout)
-    for barrier in ['microvm', 'process']:
+    for barrier in [guest, 'process']:
         lab.admit()
         switch = ['migrate', '--id', ident, '--barrier', barrier, '--key', key,
                   '--out', lab.root / (barrier + '.bay')]
-        if barrier == 'microvm':
+        if barrier == guest:
             switch.extend(['--image', image])
         review = json.loads(lab.bay(*switch, '-n').stdout)
         startup = review['transition']['startup_review']
@@ -194,8 +194,10 @@ def migration(lab, key, image):
         plan = json.loads(lab.bay('plan', ident).stdout)
         require(plan['id'] == ident and plan['barrier'] == barrier and plan['network'] == 'off',
                 'wrong provider after reviewed migration')
-        if barrier == 'microvm':
+        if barrier == guest:
             lab.admit()
+            if guest == 'fullvm':
+                lab.guest(ident, 'sh', '-ec', 'test "$(id -u)" = 1000; test "$(ls /sys/class/net)" = lo; test -b /dev/vda')
             require(lab.guest(ident, 'sh', '-ec', 'cat hello; echo guest > hello; '
                               'echo private > ~/note; sync') == 'local\n', 'missing guest seed')
             require(lab.bay('checkpoint', 'list', '--id', ident, expect=False).returncode,
@@ -206,10 +208,16 @@ def migration(lab, key, image):
             lab.bay('emergency-stop', ident)
             lab.admit()
             require(lab.guest(ident, 'cat', 'hello') == 'guest\n', 'reopen lost guest edits')
+            if guest == 'fullvm':
+                require(lab.guest(ident, 'cat', 'from-terminal') == 'checked\n',
+                        'acknowledged terminal edit lost on power cut')
             lab.guest(ident, 'mkfifo', 'transient')
             lab.admit()
-            require(lab.bay('stop', ident, expect=False).returncode and (ws / 'machine.json').exists(),
+            refused = lab.bay('stop', ident, expect=False)
+            require(refused.returncode and (ws / 'machine.json').exists(),
                     'unsupported guest data lost its recovery disk')
+            if guest == 'fullvm':
+                require('Q35 capture refused' in refused.stderr, refused.stderr)
             lab.admit()
             lab.guest(ident, 'unlink', 'transient')
             lab.admit()
@@ -218,7 +226,8 @@ def migration(lab, key, image):
             current = json.loads(lab.bay('checkpoint', 'list', '--id', ident).stdout)
             require(current[1:] == history, 'history changed or duplicate stop receipt')
             cross_barrier_note(lab, ident, ws)
-            manual_entry(lab, ws)
+            if guest == 'microvm':
+                manual_entry(lab, ws)
     require((ws / 'project/hello').read_text() == 'guest\n'
             and stat.S_IMODE((ws / 'project').stat().st_mode) == 0o755
             and (ws / 'home/note').read_text() == 'private\n'
@@ -234,7 +243,7 @@ def migration(lab, key, image):
     lab.bay('apply', '--id', ident, '--confirm', reviewed['plan_id'])
     require((src / 'hello').read_text() == 'guest\n' and not (src / 'from-terminal').exists(),
             'Apply lost the original comparison base or exceeded approved paths')
-    lab.note('migration', workspace=ident, barriers=['process', 'microvm', 'process'])
+    lab.note('migration', workspace=ident, barriers=['process', guest, 'process'])
 
 
 def compatibility(lab, legacy, key, archive, moved, library, alpha, beta):
@@ -518,6 +527,14 @@ def exercise(lab, scenario, legacy):
     if scenario == 'historical':
         historical(lab, legacy, alpha, key, archive, image)
         return
+    if scenario == 'qemu':
+        for name in ('BAY_QEMU', 'BAY_QEMU_LIB'):
+            if os.getenv(name):
+                lab.env[name] = os.environ[name]
+        boot = Path(os.environ['BAY_QEMU_BOOT']).resolve(strict=True)
+        pinned = lab.bay('image', 'add', '--qemu', boot).stdout.strip()
+        migration(lab, key, pinned, 'fullvm')
+        return
     lab.bay('image', 'add', '--sha256', image, lab.image)
     if scenario in ('omp', 'pi'):
         native_entry(lab, alpha, image, scenario)
@@ -683,7 +700,7 @@ def cleanup(lab):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, default=ROOT / 'target/debug/bay')
-    parser.add_argument('--case', choices=['all', 'backup', 'migration', 'upgrade', 'historical', 'omp', 'pi'], default='all')
+    parser.add_argument('--case', choices=['all', 'backup', 'migration', 'upgrade', 'historical', 'omp', 'pi', 'qemu'], default='all')
     parser.add_argument('--legacy', type=Path, help='also round-trip a library through this Go CLI')
     parser.add_argument('--msb', type=Path, default=os.environ.get('BAY_MSB', BUILD / 'runtime/msb'))
     parser.add_argument('--image', type=Path, default=BUILD / 'rust-guest-image/shell.tar')

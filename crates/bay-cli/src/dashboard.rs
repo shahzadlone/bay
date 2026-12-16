@@ -28,14 +28,12 @@ pub(crate) fn describe(ws: &Path, cfg: &Config, json: bool) -> Result<()> {
     let mut value = local(ws, cfg, true);
     let pending = config::digest_source(&store::read(&ws.join("bay.toml"))?) != cfg.digest;
     value["settings_pending"] = pending.into();
-    value["entry_argv"] = if cfg.barrier.kind == "microvm"
-        && cfg.entry.kind == "shell"
-        && cfg.entry.argv.is_empty()
-    {
-        json!(["/bin/sh"])
-    } else {
-        json!(cfg.entry.command()?)
-    };
+    value["entry_argv"] =
+        if cfg.barrier.private_kernel() && cfg.entry.kind == "shell" && cfg.entry.argv.is_empty() {
+            json!(["/bin/sh"])
+        } else {
+            json!(cfg.entry.command()?)
+        };
     value["cwd"] = cfg.entry.path()?.into();
     value["decision"] = match value["phase"].as_str() {
         Some("running" | "detached") => "attach_or_start_entry",
@@ -97,6 +95,8 @@ fn name(row: &Value) -> &str {
 fn line(row: &Value) -> String {
     let mode = if row["mode"] == "original" {
         "Process · Live"
+    } else if row["barrier"] == "fullvm" {
+        "Full VM · Draft"
     } else if row["barrier"] == "microvm" {
         "microVM · Draft"
     } else if row["barrier"] == "gvisor" {

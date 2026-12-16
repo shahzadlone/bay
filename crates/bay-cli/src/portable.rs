@@ -79,7 +79,7 @@ pub(crate) fn startup(ws: &Path, from: &str, to: &str, manifest: &Value) -> Resu
     // boundary is unchanged. Absence of known hooks is not proof of safety.
     let narrower = matches!(
         (from, to),
-        ("microvm", "process" | "container" | "gvisor")
+        ("microvm" | "fullvm", "process" | "container" | "gvisor")
             | ("gvisor", "process" | "container")
             | ("container", "process")
     );

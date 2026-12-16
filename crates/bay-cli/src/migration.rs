@@ -82,12 +82,16 @@ pub(crate) fn recover(ws: &Path) -> Result<()> {
 fn target(root: &Path, opts: &Options) -> Result<Barrier> {
     if let Some(id) = &opts.image {
         require!(
-            opts.barrier == "microvm",
-            "--image requires --barrier microvm"
+            matches!(opts.barrier.as_str(), "microvm" | "fullvm"),
+            "--image requires --barrier microvm or fullvm"
         );
-        bay_msb::draft_image(root, id)?;
+        if opts.barrier == "fullvm" {
+            crate::qemu::check(root, id)?;
+        } else {
+            bay_msb::draft_image(root, id)?;
+        }
         return Ok(Barrier {
-            kind: "microvm".into(),
+            kind: opts.barrier.clone(),
             image: Some(id.clone()),
             inventory: None,
         });
@@ -160,10 +164,10 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         "workspace":cfg.id,"generation":updated.generation,"source":cfg.barrier,
         "target":updated.barrier,"network":"off","exchange":false,"mode":"copy",
         "backup":opt.out,"key_path":opt.key,"state":tree,"startup_review":startup,
-        "strategy":if updated.barrier.kind=="microvm" {"private-volume-import"} else if cfg.barrier.kind=="microvm" {"verified-cold-volume"} else {"local-remap"},
+        "strategy":if updated.barrier.private_kernel() {"private-volume-import"} else if cfg.barrier.private_kernel() {"verified-cold-volume"} else {"local-remap"},
         "preserved":["/work/repo","/home/dev","history","profiles","binding"],
-        "changes":"Process uses host tools. Container and gVisor use a pinned read-only /usr. Leaving gVisor removes its userspace kernel. Only microVM supplies a separate guest kernel: leaving it returns to a shared kernel. Host exchange is revoked; processes and account grants do not cross.",
-        "vm":if updated.barrier.kind=="microvm"{Some("Offline shell, 1 CPU, 768 MiB RAM, 2 GiB disk. Only project and private home return on Stop. Requires cold capture space; no automatic terminal transfer.")}else{None}
+        "changes":"Process uses host tools. Container and gVisor use a pinned read-only /usr. Leaving gVisor removes its userspace kernel. Only microVM and Full VM supply separate guest kernels. Host exchange is revoked; processes and account grants do not cross.",
+        "vm":if updated.barrier.private_kernel(){Some("Offline shell, 1 CPU, 768 MiB RAM, 2 GiB disk. Only project and private home return on Stop. Requires cold capture space; no automatic terminal transfer.")}else{None}
     });
     let plan = actions::review_id(cfg, "migrate", (&receipt, &old_lock, &lock))?;
     let Some(confirm) = opt.confirm else {
@@ -174,8 +178,8 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         opt.approve_startup.as_deref() == startup.as_ref().and_then(|v| v["review_id"].as_str()),
         "startup files held at source; inspect the private trees and supply --approve-startup REVIEW_ID"
     );
-    if updated.barrier.kind == "microvm" {
-        crate::machine::qualify(root, ws, cfg, updated.barrier.image.as_deref().unwrap())?;
+    if updated.barrier.private_kernel() {
+        crate::machine::qualify(root, ws, cfg, &updated.barrier)?;
     } else {
         let usr = image::runtime(ws, &updated)?;
         crate::runtime::preflight(&updated, usr.as_deref())?;
@@ -227,7 +231,7 @@ pub(crate) fn exchange(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     require!(
         cfg.workspace.mode == "copy"
             && cfg.workspace.exchange != enable
-            && cfg.barrier.kind != "microvm"
+            && !cfg.barrier.private_kernel()
             && !ws.join("updating").try_exists()?,
         "requires a stopped host Draft and a change of exchange setting"
     );

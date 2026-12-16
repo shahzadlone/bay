@@ -239,6 +239,25 @@ For Pi use `kind = "pi"` and `argv = ["pi"]`. The guest owns the conversation re
 
 For a manual terminal use `kind = "none"` and omit `argv`. To run a command and then get a shell, use `kind = "exec"` and e.g. `argv = ["echo", "hello world"]`. On a normal cold reopen the guest remembers that it started this command, not whether it finished. Changing the entry may run it again. A guest can modify its own records: do not rely on this for exactly-once external effects.
 
+### Full VM · Q35 on Linux
+
+This experimental provider runs the paired Alpine system under QEMU/KVM with a private 2 GiB ext4 data disk, SeaBIOS, one CPU and 768 MiB of RAM. There is no virtual NIC, shared host directory, disk mount on the host or switch to software emulation. Only the project and private home survive cold capture. The system image is rebuilt, not a persistent package installation.
+
+Use a trusted `qemu-system-x86_64` with Q35, seccomp and virtio support, `mkfs.ext4`, a compatible Linux kernel **with built-in** ext4, virtio PCI, block and console, and the matching `bios-256k.bin` and `linuxboot_dma.bin` together. `BAY_QEMU` overrides `/usr/bin/qemu-system-x86_64`. Set `BAY_QEMU_LIB` only for a trusted private library directory (0700). Host libraries remain part of the trusted runtime. Do not take launcher settings from project files.
+
+```sh
+python3 -I scripts/rust-guest-image.py
+python3 -I scripts/rust-qemu-image.py --image .build/rust-guest-image/shell.tar \
+  --kernel "$kernel" --bios "$firmware/bios-256k.bin" --out "$lab/boot"
+boot_id=$(bay image add --qemu "$lab/boot")
+bay migrate --id demo --barrier fullvm --image "$boot_id" \
+  --key "$lab/key" --out "$lab/before-q35.bay" -n
+```
+
+Review the inventory and any startup review as above. Repeat with the required confirmations. Registration hashes the launcher, firmware, kernel and initramfs; it does not establish their provenance. Use `bay open demo` for the single shell and F6 to detach. `bay exec demo -- /bin/sh -c 'pwd; id'` runs a bounded noninteractive command (no stdin, stdout only). Use `bay stop demo` to power down, cold-read the disk, verify both trees and retire the disk. `emergency-stop` cuts power without claiming a checkpoint. Keep the boot files and matching launcher for recovery. No arbitrary OS images, passthrough devices, second shell, automatic harness or live memory transfer.
+
+The guarded drill is `BAY_QEMU_BOOT="$lab/boot" python3 -I scripts/rust-vm.py --case qemu --bay target/release/bay`. It uses its own disposable registry and never opens `demo`.
+
 ### Independent offline VMs
 
 For a separate VM registration rather than a UUID Draft:

@@ -11,6 +11,7 @@ mod join;
 mod machine;
 mod migration;
 mod portable;
+mod qemu;
 mod recipe;
 mod runtime;
 mod scope;
@@ -50,7 +51,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay peer note|release|receive|list|cancel
   bay image add --oci LAYOUT --digest sha256:HEX
   bay migrate --barrier process|container|gvisor [--oci DIGEST] --key KEY --out BACKUP -n
-  bay migrate --barrier microvm --image HEX --key KEY --out BACKUP -n
+  bay migrate --barrier microvm|fullvm --image HEX --key KEY --out BACKUP -n
+  bay image add --qemu BOOT_DIR           pin Q35 guest and firmware
   bay image add [--sha256 HEX] TAR       register a VM shell image
   bay enroll --image HEX [--entry shell|none|exec|omp|pi] ID [-- COMMAND ...]
   bay upgrade ID --as NAME [--image HEX] --key KEY --out ARCHIVE -n
@@ -168,6 +170,9 @@ fn run(mut args: Vec<String>) -> Result<()> {
         "profile" if !matches!(args.get(1).map(String::as_str), Some("status" | "refresh")) => {
             Ok(bay_profiles::run(&root, &args)?)
         }
+        "image" if matches!(args.as_slice(),[_,add,flag,_] if add=="add" && flag=="--qemu") => {
+            qemu::add(&root, Path::new(&args[3]))
+        }
         "image" if args.get(2).is_some_and(|s| s == "--oci") => {
             let [_, add, _, path, flag, digest] = args.as_slice() else {
                 return Err(Error::Refused(
@@ -253,7 +258,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
     }
     let cmd = args[0].as_str();
     let rest = &args[1..];
-    let vm = cfg.barrier.kind == "microvm";
+    let vm = cfg.barrier.private_kernel();
     if (vm
         && matches!(
             cmd,

@@ -28,6 +28,12 @@ use std::{
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// Apply the same KVM, disk, memory and cgroup admission gate to a Q35 Draft.
+pub fn admit_draft(root: &Path, id: uuid::Uuid, image: &str) -> Result<()> {
+    let project = runtime::draft::registration(root, id, image)?;
+    admission::snapshot(root, &project).check()
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]

@@ -158,6 +158,11 @@ pub(crate) struct Config {
     #[serde(default)]
     pub peers: bay_peers::Peers,
 }
+impl Barrier {
+    pub fn private_kernel(&self) -> bool {
+        matches!(self.kind.as_str(), "fullvm" | "microvm")
+    }
+}
 impl Config {
     pub fn validate(&self) -> Result<()> {
         require!(
@@ -187,8 +192,12 @@ impl Config {
                     && self.workspace.binding == self.workspace.source))
                 && match self.barrier.kind.as_str() {
                     "process" => self.barrier.image.is_none() && self.barrier.inventory.is_none(),
-                    "microvm" =>
-                        self.network.mode == "off"
+                    "microvm" | "fullvm" =>
+                        (self.barrier.kind != "fullvm"
+                            || (self.entry.kind == "shell"
+                                && self.entry.argv.is_empty()
+                                && self.entry.cwd == "project:/"))
+                            && self.network.mode == "off"
                             && self.workspace.mode == "copy"
                             && !self.workspace.exchange
                             && self.barrier.inventory.is_none()
@@ -373,7 +382,9 @@ pub(crate) fn resolve_source(
         "image inventory is a resolved lock field"
     );
     if let Some(id) = config.barrier.image.as_deref() {
-        if config.barrier.kind == "microvm" {
+        if config.barrier.kind == "fullvm" {
+            crate::qemu::check(root, id)?;
+        } else if config.barrier.kind == "microvm" {
             if let Some(upgrade) = source {
                 upgrade.check_image(id)?;
             } else if matches!(config.entry.kind.as_str(), "omp" | "pi") {

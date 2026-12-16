@@ -72,7 +72,7 @@ pub(crate) fn current(ws: &Path, cfg: &Config) -> Result<Recipe> {
         tools: BTreeMap::new(),
     };
     let dir = ws.join("tools");
-    if cfg.barrier.kind != "microvm" && dir.try_exists()? {
+    if !cfg.barrier.private_kernel() && dir.try_exists()? {
         store::private(&dir)?;
         for name in ["omp", "pi"] {
             let path = dir.join(name);
@@ -93,7 +93,7 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     };
     let next: Recipe = toml::from_str(&store::read(&path)?)?;
     require!(
-        cfg.barrier.kind != "microvm"
+        !cfg.barrier.private_kernel()
             && next.version == 1
             && next.platform == old.platform
             && next.barrier == old.barrier

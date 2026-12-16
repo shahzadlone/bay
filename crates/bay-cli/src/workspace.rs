@@ -233,7 +233,7 @@ pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
     })?;
     let locked = config::resolve(root, &text, 1)?;
     require!(
-        locked.barrier.kind != "microvm",
+        !locked.barrier.private_kernel(),
         "create a Draft and review bay migrate --barrier microvm before activating a private disk"
     );
     eprintln!(

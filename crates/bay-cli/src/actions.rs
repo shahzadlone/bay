@@ -165,7 +165,7 @@ pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         "recipe" => return crate::recipe::run(ws, &cfg, args),
         "remap" => return crate::portable::remap(root, ws, &cfg, rest),
         "exchange" => return crate::migration::exchange(ws, &cfg, rest),
-        "entry" if cfg.barrier.kind == "microvm" => {
+        "entry" if cfg.barrier.private_kernel() => {
             require!(
                 matches!(rest, [op] if op == "status"),
                 "VM entries use guest records; edit and approve the stopped configuration instead"

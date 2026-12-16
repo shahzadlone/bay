@@ -187,7 +187,7 @@ impl Endpoint {
             || lock.workspace.mode != "copy"
             || !matches!(
                 lock.barrier.kind.as_str(),
-                "process" | "container" | "gvisor" | "microvm"
+                "process" | "container" | "gvisor" | "microvm" | "fullvm"
             )
             || lock.digest != digest(&candidate)
             || lock.peers != local.peers

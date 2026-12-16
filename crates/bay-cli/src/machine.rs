@@ -36,6 +36,8 @@ enum Phase {
 struct Record {
     workspace: Uuid,
     machine: Uuid,
+    #[serde(default)]
+    full: bool,
     image: String,
     generation: u64,
     phase: Phase,
@@ -55,13 +57,57 @@ fn read(ws: &Path, cfg: &Config) -> Result<Record> {
             && r.generation == cfg.generation
             && bay_core::valid_digest(&r.image)
             && (r.phase == Phase::Creating
-                || (cfg.barrier.kind == "microvm" && cfg.barrier.image.as_ref() == Some(&r.image))),
+                || (cfg.barrier.private_kernel()
+                    && r.full == (cfg.barrier.kind == "fullvm")
+                    && cfg.barrier.image.as_ref() == Some(&r.image))),
         "VM record differs from the approved workspace; refusing to adopt it"
     );
     Ok(r)
 }
 
-fn cleanup(ws: &Path, record: &Record, vm: &Draft<'_>) -> Result<()> {
+enum Disk<'root> {
+    Micro(Box<Draft<'root>>),
+    Full(crate::qemu::Machine<'root>),
+}
+impl<'root> Disk<'root> {
+    fn connect(root: &'root Path, r: &Record, new: bool) -> Result<Self> {
+        if r.full {
+            Ok(Self::Full(crate::qemu::Machine::new(
+                root, r.machine, &r.image,
+            )))
+        } else {
+            Ok(Self::Micro(Box::new(Draft::connect(
+                root, r.machine, &r.image, new,
+            )?)))
+        }
+    }
+    fn stop(&self) -> Result<()> {
+        match self {
+            Self::Full(vm) => vm.stop(),
+            Self::Micro(vm) => Ok(vm.stop()?),
+        }
+    }
+    fn discard(&self) -> Result<()> {
+        match self {
+            Self::Full(vm) => vm.discard(),
+            Self::Micro(vm) => Ok(vm.discard()?),
+        }
+    }
+    fn create(&self, ws: &Path) -> Result<String> {
+        match self {
+            Self::Full(vm) => vm.create(ws),
+            Self::Micro(vm) => Ok(vm.create(ws)?),
+        }
+    }
+    fn recover(&self, dir: &Path) -> Result<String> {
+        match self {
+            Self::Full(vm) => vm.recover(dir),
+            Self::Micro(vm) => Ok(vm.recover(dir)?),
+        }
+    }
+}
+
+fn cleanup(ws: &Path, record: &Record, vm: &Disk<'_>) -> Result<()> {
     require!(
         matches!(record.phase, Phase::Creating | Phase::Committed),
         "cannot discard an authoritative disk"
@@ -81,9 +127,9 @@ fn create<'root>(
     root: &'root Path,
     ws: &Path,
     cfg: &Config,
-    image: &str,
+    target: &config::Barrier,
     probe: bool,
-) -> Result<Draft<'root>> {
+) -> Result<Disk<'root>> {
     require!(
         !ws.join("machine.json").try_exists()?,
         "VM recovery required before provisioning"
@@ -91,16 +137,20 @@ fn create<'root>(
     let mut record = Record {
         workspace: cfg.id,
         machine: Uuid::new_v4(),
-        image: image.into(),
+        full: target.kind == "fullvm",
+        image: target
+            .image
+            .clone()
+            .ok_or_else(|| Error::Refused("missing boot image".into()))?,
         generation: cfg.generation,
         phase: Phase::Creating,
     };
-    let vm = Draft::connect(root, record.machine, image, true)?;
+    let vm = Disk::connect(root, &record, true)?;
     update(ws, &mut record, Phase::Creating)?;
     match vm.create(ws) {
         Err(error) => {
             cleanup(ws, &record, &vm)?;
-            return Err(error.into());
+            return Err(error);
         }
         Ok(seed) if probe => {
             let result = capture(&stage(ws, &record), &vm);
@@ -114,8 +164,13 @@ fn create<'root>(
 
 /// The target boots without an interactive session. Re-read the whole seed in
 /// the guest before discarding the test disk and switching the approved lock.
-pub(crate) fn qualify(root: &Path, ws: &Path, cfg: &Config, image: &str) -> Result<()> {
-    create(root, ws, cfg, image, true).map(drop)
+pub(crate) fn qualify(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    target: &config::Barrier,
+) -> Result<()> {
+    create(root, ws, cfg, target, true).map(drop)
 }
 
 fn install(ws: &Path, dir: &Path, name: &str, inode: u64) -> Result<()> {
@@ -133,7 +188,7 @@ fn install(ws: &Path, dir: &Path, name: &str, inode: u64) -> Result<()> {
     Ok(())
 }
 
-fn capture(dir: &Path, vm: &Draft<'_>) -> Result<(u64, u64, String)> {
+fn capture(dir: &Path, vm: &Disk<'_>) -> Result<(u64, u64, String)> {
     store::dir(dir)?;
     let project = dir.join("project");
     let home = dir.join("home");
@@ -149,11 +204,13 @@ fn capture(dir: &Path, vm: &Draft<'_>) -> Result<(u64, u64, String)> {
     Ok((project.metadata()?.ino(), home.metadata()?.ino(), digest))
 }
 
-fn finish(ws: &Path, cfg: &Config, r: &mut Record, vm: &Draft<'_>) -> Result<()> {
+fn finish(ws: &Path, cfg: &Config, r: &mut Record, vm: &Disk<'_>) -> Result<()> {
     let dir = stage(ws, r);
     if matches!(r.phase, Phase::Active | Phase::Capturing) {
-        if configured_entry(cfg) {
-            vm.quiesce_entry()?;
+        if let Disk::Micro(guest) = vm {
+            if configured_entry(cfg) {
+                guest.quiesce_entry()?;
+            }
         }
         update(ws, r, Phase::Capturing)?;
         if dir.try_exists()? {
@@ -211,6 +268,10 @@ pub(crate) fn handle(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let command = args[0].as_str();
     let rest = &args[1..];
     require!(
+        cfg.barrier.kind != "fullvm" || command != "shell",
+        "Full VM has one terminal; use bay open"
+    );
+    require!(
         match command {
             "exec" => rest.len() > 1 && rest[0] == "--",
             "shell" | "open" =>
@@ -223,15 +284,15 @@ pub(crate) fn handle(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let existing = ws.join("machine.json").try_exists()?;
     let vm = if existing {
         let mut record = read(ws, &cfg)?;
-        let vm = Draft::connect(root, record.machine, &record.image, false)?;
+        let vm = Disk::connect(root, &record, false)?;
+        if record.phase == Phase::Creating && matches!(command, "stop" | "emergency-stop") {
+            return cleanup(ws, &record, &vm);
+        }
         if command == "stop" {
             return finish(ws, &cfg, &mut record, &vm);
         }
         if command == "emergency-stop" {
-            if record.phase == Phase::Creating {
-                return cleanup(ws, &record, &vm);
-            }
-            return Ok(vm.stop()?);
+            return vm.stop();
         }
         if record.phase == Phase::Capturing {
             // No host exchange is allowed before Install. An unsupported guest
@@ -244,10 +305,7 @@ pub(crate) fn handle(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         );
         vm
     } else {
-        require!(
-            cfg.barrier.kind == "microvm",
-            "workspace changed; reopen it"
-        );
+        require!(cfg.barrier.private_kernel(), "workspace changed; reopen it");
         if matches!(command, "stop" | "emergency-stop") {
             return Ok(());
         }
@@ -261,7 +319,7 @@ pub(crate) fn handle(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         if cfg.checkpoints.open() {
             bay_history::save(ws, "open", None, cfg.checkpoints.limit())?;
         }
-        create(root, ws, &cfg, cfg.barrier.image.as_deref().unwrap(), false)?
+        create(root, ws, &cfg, &cfg.barrier, false)?
     };
     // Hold a separate lease for the shared terminal while releasing the
     // workspace lock for stop, status and independent shells.
@@ -271,6 +329,23 @@ pub(crate) fn handle(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         })?)
     } else {
         None
+    };
+    let vm = match vm {
+        Disk::Micro(vm) => vm,
+        Disk::Full(vm) => match command {
+            "start" => return vm.start(),
+            "exec" => return vm.execute(rest),
+            "open" => {
+                vm.start()?;
+                drop(guard);
+                return vm.attach();
+            }
+            _ => {
+                return Err(Error::Refused(
+                    "Full VM supports one primary terminal; use bay open".into(),
+                ));
+            }
+        },
     };
     let mut child = match command {
         "start" => return Ok(vm.start()?),
