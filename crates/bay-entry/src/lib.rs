@@ -3,6 +3,7 @@
 
 mod history;
 mod omp;
+mod pi;
 #[cfg(test)]
 mod tests;
 
@@ -21,7 +22,7 @@ pub enum Error {
     #[error("unsupported process entry kind or invalid arguments")]
     Arguments,
     #[error(
-        "invalid OMP entry options; Bay owns session selection, use a manual shell for other options"
+        "invalid native entry options; Bay owns session selection, use a manual shell for other options"
     )]
     Options,
     #[error("expected a normalized directory under /work/repo")]
@@ -30,23 +31,25 @@ pub enum Error {
         "this one-shot command was already claimed; use a manual shell or explicitly reset the entry"
     )]
     Claimed,
-    #[error("expected a full lowercase OMP session UUID")]
+    #[error("expected a full lowercase native session UUID")]
     Id,
-    #[error("invalid OMP entry record; explicitly select a session or reset the entry")]
+    #[error("invalid native entry record; explicitly select a session or reset the entry")]
     Record,
-    #[error("selected OMP session belongs to a different working directory")]
+    #[error("selected native session belongs to a different working directory")]
     DirectoryChanged,
-    #[error("missing exact OMP history; select an existing session or explicitly reset the entry")]
+    #[error(
+        "missing exact native history; select an existing session or explicitly reset the entry"
+    )]
     Missing,
-    #[error("multiple transcripts for the selected OMP session")]
+    #[error("multiple transcripts for the selected native session")]
     Ambiguous,
-    #[error("invalid OMP history header or session ID/cwd mismatch")]
+    #[error("invalid native history header or session ID/cwd mismatch")]
     Header,
-    #[error("invalid or conflicting OMP terminal pointer or transcript path")]
+    #[error("invalid or conflicting native session pointer or transcript path")]
     Pointer,
     #[error("unsafe or oversized entry metadata or transcript path")]
     UnsafeFile,
-    #[error("OMP history exceeds the bounded search limit")]
+    #[error("native history exceeds the bounded search limit")]
     HistoryLimit,
     #[error("entry I/O: {0}")]
     Io(#[from] io::Error),
@@ -87,7 +90,7 @@ pub fn validate(kind: &str, argv: &[String], cwd: &str) -> Result<()> {
         "none" if argv.is_empty() => Ok(()),
         "shell" => Ok(()),
         "exec" if !argv.is_empty() => Ok(()),
-        "omp" => omp::options("omp", "/opt/bay/bin/", argv),
+        "omp" | "pi" => omp::options(kind, "/opt/bay/bin/", argv),
         _ => Err(Error::Arguments),
     }
 }
@@ -115,16 +118,23 @@ fn claim(ws: &File, argv: &[String], cwd: &str) -> Result<()> {
     Ok(())
 }
 
-/// Claim a one-shot entry or pin the OMP session *before* spawning. An
+/// Claim a one-shot entry or pin the native session *before* spawning. An
 /// interrupted launch never grants permission to repeat the command.
 pub fn prepare(ws: &Path, kind: &str, argv: &[String], cwd: &str) -> Result<Vec<String>> {
     validate(kind, argv, cwd)?;
     let root = history::workspace(ws)?;
+    // A different entry can start a manual session and reuse the last
+    // terminal or extension pointer. Commit any observed switch first.
+    if kind != "pi" {
+        pi::retire(&root)?;
+    }
     if kind == "omp" {
         return omp::launch(&root, argv, cwd);
     }
-    // A manual shell might reuse the previous PTY and run its own OMP.
     omp::retire_terminal(&root)?;
+    if kind == "pi" {
+        return pi::launch(&root, argv, cwd);
+    }
     if kind == "exec" {
         claim(&root, argv, cwd)?;
     }
@@ -141,26 +151,35 @@ pub fn register_terminal(ws: &Path, number: u32) -> Result<()> {
 }
 
 /// Last committed selection. Reading status does not consume a live pointer.
-pub fn selected(ws: &Path) -> Result<Option<String>> {
-    omp::selected(&history::workspace(ws)?)
+pub fn selected(ws: &Path, kind: &str) -> Result<Option<String>> {
+    match kind {
+        "omp" => omp::selected(&history::workspace(ws)?),
+        "pi" => pi::selected(&history::workspace(ws)?),
+        _ => Err(Error::Arguments),
+    }
 }
 
-/// Replace the selected OMP session only after verifying its exact history.
-pub fn select(ws: &Path, id: &str, cwd: &str) -> Result<()> {
+/// Replace one native selection only after verifying its exact history.
+pub fn select(ws: &Path, kind: &str, id: &str, cwd: &str) -> Result<()> {
     check_cwd(cwd)?;
     if !valid_id(id) {
         return Err(Error::Id);
     }
-    omp::select(&history::workspace(ws)?, id, cwd)
+    match kind {
+        "omp" => omp::select(&history::workspace(ws)?, id, cwd),
+        "pi" => pi::select(&history::workspace(ws)?, id, cwd),
+        _ => Err(Error::Arguments),
+    }
 }
 
-/// Forget only the configured one-shot claim or the OMP selection. Native
+/// Forget only the configured one-shot claim or native selection. Native
 /// transcripts and other commands' claims are never deleted.
 pub fn reset(ws: &Path, kind: &str, argv: &[String], cwd: &str) -> Result<()> {
     validate(kind, argv, cwd)?;
     let name = match kind {
         "exec" => receipt(argv, cwd),
         "omp" => omp::RECORD.to_owned(),
+        "pi" => pi::RECORD.to_owned(),
         _ => return Err(Error::Arguments),
     };
     let root = history::workspace(ws)?;

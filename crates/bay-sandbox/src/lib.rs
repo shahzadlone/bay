@@ -42,7 +42,9 @@ pub enum Error {
     InvalidPath(PathBuf),
     #[error("expected a private, owner-only per-run broker socket")]
     Broker,
-    #[error("tools/omp must be a read-only, operator-owned standalone Linux x86-64 executable")]
+    #[error(
+        "staged harness must be a read-only, operator-owned standalone Linux x86-64 executable"
+    )]
     StagedTool,
     #[error("cannot reserve sandbox startup descriptors")]
     DescriptorRange,

@@ -1,0 +1,169 @@
+//! Pi 1.9.1 uses a single private session directory and a session_start
+//! extension, not OMP's terminal-scoped breadcrumb or lazy-session marker.
+
+use crate::history::Sessions::Pi;
+use crate::{Error, Result, check_cwd, history, valid_id};
+use rustix::fs::{AtFlags, unlinkat};
+use rustix::io::Errno;
+use serde::{Deserialize, Serialize};
+use std::fs::File;
+use uuid::Uuid;
+
+pub(super) const RECORD: &str = "entry-pi.json";
+const STATE: &str = "home/.bay";
+const POINTER: &str = "pi-active";
+const EXTENSION: &str = "/opt/bay/bin/pi-session.mjs";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    version: u8,
+    id: String,
+    cwd: String,
+    path: Option<String>,
+    observing: bool,
+}
+
+impl Selection {
+    fn load(ws: &File) -> Result<Option<Self>> {
+        let Some(bytes) = history::small(ws, RECORD, 32768)? else {
+            return Ok(None);
+        };
+        let record: Self = serde_json::from_slice(&bytes).map_err(|_| Error::Record)?;
+        if record.version != 1
+            || !valid_id(&record.id)
+            || check_cwd(&record.cwd).is_err()
+            || record
+                .path
+                .as_deref()
+                .is_some_and(|path| history::transcript_id(Pi, path) != Some(&record.id))
+        {
+            return Err(Error::Record);
+        }
+        Ok(Some(record))
+    }
+
+    fn resolve(&mut self, ws: &File) -> Result<()> {
+        let path = history::find(ws, Pi, &self.id, &self.cwd)?.ok_or(Error::Missing)?;
+        if self.path.as_ref().is_some_and(|expected| expected != &path) {
+            return Err(Error::Pointer);
+        }
+        self.path = Some(path);
+        Ok(())
+    }
+
+    // An extension switch or fork is a hint, not permission to create a
+    // new session. Resolve its exact native history before committing it.
+    fn observe(&mut self, bytes: &[u8]) -> Result<bool> {
+        let value = std::str::from_utf8(bytes).map_err(|_| Error::Pointer)?;
+        let id = value.strip_suffix('\n').unwrap_or(value);
+        if !valid_id(id) {
+            return Err(Error::Pointer);
+        }
+        if id == self.id {
+            return Ok(false);
+        }
+        self.id = id.to_owned();
+        self.path = None;
+        Ok(true)
+    }
+}
+
+pub(super) fn selected(ws: &File) -> Result<Option<String>> {
+    Ok(Selection::load(ws)?.map(|s| s.id))
+}
+
+pub(super) fn select(ws: &File, id: &str, cwd: &str) -> Result<()> {
+    let mut selection = Selection {
+        version: 1,
+        id: id.to_owned(),
+        cwd: cwd.to_owned(),
+        path: None,
+        observing: false,
+    };
+    selection.resolve(ws)?;
+    history::save(ws, RECORD, &selection)
+}
+
+pub(super) fn retire(ws: &File) -> Result<()> {
+    let Some(mut selection) = Selection::load(ws)?.filter(|s| s.observing) else {
+        return Ok(());
+    };
+    if let Some(bytes) = history::small(ws, "home/.bay/pi-active", 37)? {
+        // An idle Pi can exit before materializing its first turn.
+        // Only a *switch* needs verification to retire this pointer.
+        if selection.observe(&bytes)? {
+            selection.resolve(ws)?;
+        }
+    }
+    selection.observing = false;
+    history::save(ws, RECORD, &selection)
+}
+
+pub(super) fn launch(ws: &File, argv: &[String], cwd: &str) -> Result<Vec<String>> {
+    let previous = Selection::load(ws)?;
+    if previous.as_ref().is_some_and(|s| s.cwd != cwd) {
+        return Err(Error::DirectoryChanged);
+    }
+    let state = history::private_dir(ws, STATE)?;
+    let mut selection = match previous {
+        Some(mut s) => {
+            if s.observing {
+                if let Some(bytes) = history::small(&state, POINTER, 37)? {
+                    s.observe(&bytes)?;
+                }
+            }
+            s.resolve(ws)?;
+            s
+        }
+        None => {
+            history::prepare_pi(ws)?;
+            Selection {
+                version: 1,
+                id: Uuid::new_v4().to_string(),
+                cwd: cwd.to_owned(),
+                path: None,
+                observing: false,
+            }
+        }
+    };
+    // A marker left by a manual shell or prior to an explicit selection
+    // must not be accepted if this launch fails before session_start.
+    if !selection.observing {
+        match unlinkat(&state, POINTER, AtFlags::empty()) {
+            Ok(()) => state.sync_all()?,
+            Err(Errno::NOENT) => (),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    selection.observing = true;
+    history::save(ws, RECORD, &selection)?;
+    Ok(command(argv, selection))
+}
+
+fn command(argv: &[String], selection: Selection) -> Vec<String> {
+    let mut result = Vec::with_capacity(argv.len().max(1) + 6);
+    if argv.is_empty() {
+        result.push("pi".into());
+    }
+    for arg in argv {
+        // Pi parses --model=value as an extension option, not --model.
+        if let Some((name, value)) = arg.split_once('=').filter(|_| arg.starts_with("--")) {
+            result.extend([name.into(), value.into()]);
+        } else {
+            result.push(arg.clone());
+        }
+    }
+    result.extend([
+        "--session-dir".into(),
+        Pi.guest().into(),
+        "--extension".into(),
+        EXTENSION.into(),
+    ]);
+    if let Some(path) = selection.path {
+        result.extend(["--session".into(), path]);
+    } else {
+        result.extend(["--session-id".into(), selection.id]);
+    }
+    result
+}

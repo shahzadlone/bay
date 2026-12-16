@@ -1,9 +1,8 @@
+use crate::history::Sessions::Omp;
 use crate::{Error, Result, check_cwd, history, valid_id};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
-use std::os::fd::AsRawFd;
-use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 pub(super) const RECORD: &str = "entry-omp.json";
@@ -113,7 +112,7 @@ impl Selection {
             || !valid_id(&record.id)
             || check_cwd(&record.cwd).is_err()
             || record.path.as_deref().is_some_and(|path| {
-                record.fresh || history::transcript_id(path) != Some(&record.id)
+                record.fresh || history::transcript_id(Omp, path) != Some(&record.id)
             })
         {
             return Err(Error::Record);
@@ -122,13 +121,7 @@ impl Selection {
     }
 
     fn save(&self, ws: &File) -> Result<()> {
-        let dir = std::path::PathBuf::from(format!("/proc/self/fd/{}", ws.as_raw_fd()));
-        let mut file = NamedTempFile::new_in(&dir)?;
-        serde_json::to_writer(&mut file, self).map_err(std::io::Error::other)?;
-        file.as_file().sync_all()?;
-        file.persist(dir.join(RECORD)).map_err(|e| e.error)?;
-        ws.sync_all()?;
-        Ok(())
+        history::save(ws, RECORD, self)
     }
 
     fn pointer(&mut self, ws: &File) -> Result<Option<String>> {
@@ -148,7 +141,7 @@ impl Selection {
             return Err(Error::Pointer);
         }
         let path = lines.next().ok_or(Error::Pointer)?;
-        let id = history::transcript_id(path).ok_or(Error::Pointer)?;
+        let id = history::transcript_id(Omp, path).ok_or(Error::Pointer)?;
         let mut fresh = false;
         let mut stat = false;
         for line in lines {
@@ -188,7 +181,7 @@ impl Selection {
     fn resolve(&mut self, ws: &File) -> Result<()> {
         let pointer = self.pointer(ws)?;
         let expected = pointer.as_ref().or(self.path.as_ref());
-        let found = history::find(ws, &self.id, &self.cwd)?;
+        let found = history::find(ws, Omp, &self.id, &self.cwd)?;
         match &found {
             None if !self.fresh => return Err(Error::Missing),
             Some(path) if expected.is_some_and(|p| p != path) => return Err(Error::Pointer),
@@ -253,6 +246,6 @@ pub(super) fn selected(ws: &File) -> Result<Option<String>> {
 }
 
 pub(super) fn select(ws: &File, id: &str, cwd: &str) -> Result<()> {
-    let path = history::find(ws, id, cwd)?.ok_or(Error::Missing)?;
+    let path = history::find(ws, Omp, id, cwd)?.ok_or(Error::Missing)?;
     Selection::new(id.to_owned(), cwd, Some(path)).save(ws)
 }

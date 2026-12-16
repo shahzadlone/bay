@@ -61,8 +61,8 @@ pub(super) fn system_tool(path: &'static str) -> Result<File> {
     Ok(file)
 }
 
-fn staged_omp(ws: &File) -> Result<Option<File>> {
-    let file = match below(ws, Path::new("tools/omp"), READ) {
+fn staged_tool(ws: &File, path: &str) -> Result<Option<File>> {
+    let file = match below(ws, Path::new(path), READ) {
         Ok(file) => file,
         Err(Errno::NOENT) => return Ok(None),
         Err(error) => return Err(error.into()),
@@ -132,8 +132,21 @@ pub(super) fn workspace(
     }
     fds.bind(cmd, "--bind-fd", project, "/work/repo");
     fds.bind(cmd, "--bind-fd", home, "/home/dev");
-    if let Some(omp) = staged_omp(&root)? {
+    if let Some(omp) = staged_tool(&root, "tools/omp")? {
         fds.bind(cmd, "--ro-bind-fd", omp, "/opt/bay/bin/omp");
+    }
+    if let Some(pi) = staged_tool(&root, "tools/pi")? {
+        use std::io::{Seek, Write};
+        fds.bind(cmd, "--ro-bind-fd", pi, "/opt/bay/bin/pi");
+        let mut extension = crate::descriptors::data_file()?;
+        extension.write_all(include_bytes!("../../../images/pi-session.mjs"))?;
+        extension.rewind()?;
+        fds.bind(
+            cmd,
+            "--ro-bind-data",
+            extension,
+            "/opt/bay/bin/pi-session.mjs",
+        );
     }
     Ok(())
 }

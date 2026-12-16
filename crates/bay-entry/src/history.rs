@@ -1,7 +1,9 @@
 use crate::{Error, Result, valid_id};
-use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, openat2, statat};
+use rustix::fs::{
+    AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, mkdirat, openat2, statat,
+};
 use rustix::io::Errno;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::os::fd::AsRawFd;
@@ -9,9 +11,30 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-const ROOT: &str = "home/.omp/agent/sessions";
-const GUEST: &str = "/home/dev/.omp/agent/sessions";
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sessions {
+    Omp,
+    Pi,
+}
+
+impl Sessions {
+    fn root(self) -> &'static str {
+        match self {
+            Self::Omp => "home/.omp/agent/sessions",
+            Self::Pi => "home/.pi/agent/sessions",
+        }
+    }
+
+    pub(super) fn guest(self) -> &'static str {
+        match self {
+            Self::Omp => "/home/dev/.omp/agent/sessions",
+            Self::Pi => "/home/dev/.pi/agent/sessions",
+        }
+    }
+}
+
 const DIRECTORY: OFlags = OFlags::RDONLY.union(OFlags::DIRECTORY);
+const MAX_ENTRIES: usize = 100_000;
 
 pub(super) fn workspace(ws: &Path) -> Result<File> {
     Ok(openat2(
@@ -38,9 +61,35 @@ fn below(dir: &File, path: &Path, flags: OFlags) -> Result<Option<File>> {
     }
 }
 
+pub(super) fn private_dir(ws: &File, path: &str) -> Result<File> {
+    if let Some(dir) = below(ws, Path::new(path), DIRECTORY)? {
+        return Ok(dir);
+    }
+    let (parent, leaf) = path.rsplit_once('/').map_or(("", path), |pair| pair);
+    let dir;
+    let parent = if parent.is_empty() {
+        ws
+    } else {
+        dir = private_dir(ws, parent)?;
+        &dir
+    };
+    mkdirat(parent, leaf, Mode::RWXU)?;
+    below(parent, Path::new(leaf), DIRECTORY)?.ok_or(Error::UnsafeFile)
+}
+
+pub(super) fn save(ws: &File, name: &str, record: &impl Serialize) -> Result<()> {
+    let dir = PathBuf::from(format!("/proc/self/fd/{}", ws.as_raw_fd()));
+    let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+    serde_json::to_writer(&mut file, record).map_err(std::io::Error::other)?;
+    file.as_file().sync_all()?;
+    file.persist(dir.join(name)).map_err(|e| e.error)?;
+    ws.sync_all()?;
+    Ok(())
+}
+
 // Inspect an O_PATH descriptor first: even opening a special file for a
 // nonblocking read can have side effects. Reopen only the pinned regular file.
-fn regular(dir: &File, path: &Path) -> Result<Option<File>> {
+fn pin_regular(dir: &File, path: &Path) -> Result<Option<File>> {
     let Some(handle) = below(dir, path, OFlags::PATH)? else {
         return Ok(None);
     };
@@ -48,10 +97,37 @@ fn regular(dir: &File, path: &Path) -> Result<Option<File>> {
     if !meta.is_file() || meta.nlink() != 1 {
         return Err(Error::UnsafeFile);
     }
+    Ok(Some(handle))
+}
+
+fn regular(dir: &File, path: &Path) -> Result<Option<File>> {
+    let Some(handle) = pin_regular(dir, path)? else {
+        return Ok(None);
+    };
     Ok(Some(File::open(format!(
         "/proc/self/fd/{}",
         handle.as_raw_fd()
     ))?))
+}
+
+// Pi's --session-id first opens *every* .jsonl in this directory looking
+// for a matching header. Do not let discovery follow a link or block on a
+// special file, even on the first launch after reset.
+pub(super) fn prepare_pi(ws: &File) -> Result<()> {
+    let dir = private_dir(ws, Sessions::Pi.root())?;
+    for (index, entry) in Dir::read_from(&dir)?.enumerate() {
+        if index >= MAX_ENTRIES + 2 {
+            // The flat directory scan also counts '.' and '..'.
+            return Err(Error::HistoryLimit);
+        }
+        let entry = entry?;
+        let bytes = entry.file_name().to_bytes();
+        if bytes.ends_with(b".jsonl") {
+            let name = Path::new(std::ffi::OsStr::from_bytes(bytes));
+            pin_regular(&dir, name)?.ok_or(Error::UnsafeFile)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn small(ws: &File, path: &str, limit: u64) -> Result<Option<Vec<u8>>> {
@@ -66,8 +142,8 @@ pub(super) fn small(ws: &File, path: &str, limit: u64) -> Result<Option<Vec<u8>>
     Ok(Some(data))
 }
 
-pub(super) fn transcript_id(path: &str) -> Option<&str> {
-    let relative = path.strip_prefix(GUEST)?.strip_prefix('/')?;
+pub(super) fn transcript_id(sessions: Sessions, path: &str) -> Option<&str> {
+    let relative = path.strip_prefix(sessions.guest())?.strip_prefix('/')?;
     if path.len() > 4096
         || path.chars().any(char::is_control)
         || relative.split('/').any(|s| matches!(s, "" | "." | ".."))
@@ -89,7 +165,16 @@ struct Header {
     cwd: String,
 }
 
-fn check_header(file: File, id: &str, cwd: &str) -> Result<()> {
+// Pi 1.9.1 reads a v3 session header on the first line. It does not
+// understand OMP's optional title slot and can rewrite older formats.
+#[derive(Deserialize)]
+struct PiHeader {
+    version: u32,
+    #[serde(flatten)]
+    header: Header,
+}
+
+fn check_header(sessions: Sessions, file: File, id: &str, cwd: &str) -> Result<()> {
     let mut reader = BufReader::new(file);
     let mut line = Vec::new();
     for slot in 0..2 {
@@ -98,8 +183,17 @@ fn check_header(file: File, id: &str, cwd: &str) -> Result<()> {
         if line.last() != Some(&b'\n') {
             return Err(Error::Header);
         }
-        let header: Header = serde_json::from_slice(&line).map_err(|_| Error::Header)?;
-        if slot == 0 && header.kind == "title" {
+        let header = match sessions {
+            Sessions::Omp => serde_json::from_slice(&line).map_err(|_| Error::Header)?,
+            Sessions::Pi => {
+                let pi: PiHeader = serde_json::from_slice(&line).map_err(|_| Error::Header)?;
+                if pi.version != 3 {
+                    return Err(Error::Header);
+                }
+                pi.header
+            }
+        };
+        if sessions == Sessions::Omp && slot == 0 && header.kind == "title" {
             continue;
         }
         if header.kind == "session" && header.id == id && header.cwd == cwd {
@@ -111,6 +205,7 @@ fn check_header(file: File, id: &str, cwd: &str) -> Result<()> {
 }
 
 struct Search<'a> {
+    sessions: Sessions,
     id: &'a str,
     cwd: &'a str,
     suffix: String,
@@ -144,10 +239,10 @@ impl Search<'_> {
                 let file = regular(dir, name)?.ok_or(Error::Missing)?;
                 guest.push(name);
                 let path = guest.to_str().ok_or(Error::UnsafeFile)?;
-                if transcript_id(path) != Some(self.id) {
+                if transcript_id(self.sessions, path) != Some(self.id) {
                     return Err(Error::UnsafeFile);
                 }
-                check_header(file, self.id, self.cwd)?;
+                check_header(self.sessions, file, self.id, self.cwd)?;
                 self.found = Some(path.to_owned());
                 guest.pop();
             } else if kind == FileType::Directory {
@@ -163,17 +258,18 @@ impl Search<'_> {
     }
 }
 
-pub(super) fn find(ws: &File, id: &str, cwd: &str) -> Result<Option<String>> {
-    let Some(root) = below(ws, Path::new(ROOT), DIRECTORY)? else {
+pub(super) fn find(ws: &File, sessions: Sessions, id: &str, cwd: &str) -> Result<Option<String>> {
+    let Some(root) = below(ws, Path::new(sessions.root()), DIRECTORY)? else {
         return Ok(None);
     };
     let mut search = Search {
+        sessions,
         id,
         cwd,
         suffix: format!("{id}.jsonl"),
-        remaining: 100_000,
+        remaining: MAX_ENTRIES,
         found: None,
     };
-    search.visit(&root, &mut PathBuf::from(GUEST), 0)?;
+    search.visit(&root, &mut PathBuf::from(sessions.guest()), 0)?;
     Ok(search.found)
 }

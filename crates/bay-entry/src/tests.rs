@@ -4,6 +4,8 @@ use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use tempfile::tempdir;
 
+mod pi;
+
 const CWD: &str = "/work/repo/sub";
 const OTHER: &str = "01a27c2c-600b-769a-839c-e76589791e83";
 const BUCKET: &str = "home/.omp/agent/sessions/--work-repo-sub--";
@@ -54,7 +56,7 @@ fn persist_before_launch_resume_exact_history_or_refuse() -> Result<()> {
         "--thinking=high",
     ]);
     let launch = prepare(ws, "omp", &args, CWD)?;
-    let id = selected(ws)?.unwrap();
+    let id = selected(ws, "omp")?.unwrap();
     assert_eq!(launch[args.len()..], ["--session-id", &id]);
     assert!(matches!(
         prepare(ws, "omp", &args, CWD),
@@ -86,11 +88,11 @@ fn persist_before_launch_resume_exact_history_or_refuse() -> Result<()> {
         prepare(ws, "omp", &args, CWD),
         Err(Error::Missing)
     ));
-    assert_eq!(selected(ws)?.as_deref(), Some(id.as_str()));
-    select(ws, OTHER, CWD)?;
+    assert_eq!(selected(ws, "omp")?.as_deref(), Some(id.as_str()));
+    select(ws, "omp", OTHER, CWD)?;
     assert_eq!(prepare(ws, "omp", &[], CWD)?[2], guest(ws, &other));
     reset(ws, "omp", &[], CWD)?;
-    assert_eq!(selected(ws)?, None);
+    assert_eq!(selected(ws, "omp")?, None);
     assert!(other.is_file());
     assert_ne!(prepare(ws, "omp", &[], CWD)?[2], OTHER);
     Ok(())
@@ -116,7 +118,7 @@ fn follows_verified_new_on_registered_pty_and_ignores_manual_shell() -> Result<(
         prepare(ws, "omp", &[], CWD)?,
         argv(&["omp", "--resume", &next])
     );
-    assert_eq!(selected(ws)?.as_deref(), Some(OTHER));
+    assert_eq!(selected(ws, "omp")?.as_deref(), Some(OTHER));
     Ok(())
 }
 
@@ -178,8 +180,8 @@ fn refuses_malformed_or_inconsistent_breadcrumbs_and_headers() -> Result<()> {
         assert!(matches!(prepare(ws, "omp", &[], CWD), Err(Error::Header)));
     }
     fs::write(&other, [b'x'; 65537])?;
-    assert!(matches!(select(ws, OTHER, CWD), Err(Error::Header)));
-    assert_eq!(selected(ws)?.as_ref(), Some(&first[2]));
+    assert!(matches!(select(ws, "omp", OTHER, CWD), Err(Error::Header)));
+    assert_eq!(selected(ws, "omp")?.as_ref(), Some(&first[2]));
     Ok(())
 }
 
@@ -190,20 +192,23 @@ fn refuses_links_at_home_bucket_transcript_and_breadcrumb() -> Result<()> {
     let external = tempdir()?;
     let outside = transcript(external.path(), OTHER)?;
     symlink(external.path().join("home"), ws.join("home"))?;
-    assert!(select(ws, OTHER, CWD).is_err());
+    assert!(select(ws, "omp", OTHER, CWD).is_err());
     fs::remove_file(ws.join("home"))?;
     let bucket = ws.join(BUCKET);
     fs::create_dir_all(bucket.parent().unwrap())?;
     symlink(outside.parent().unwrap(), &bucket)?;
-    assert!(select(ws, OTHER, CWD).is_err());
+    assert!(select(ws, "omp", OTHER, CWD).is_err());
     fs::remove_file(&bucket)?;
     fs::create_dir(&bucket)?;
     let local = bucket.join(outside.file_name().unwrap());
     symlink(&outside, &local)?;
-    assert!(select(ws, OTHER, CWD).is_err());
+    assert!(select(ws, "omp", OTHER, CWD).is_err());
     fs::remove_file(&local)?;
     fs::hard_link(&outside, &local)?;
-    assert!(matches!(select(ws, OTHER, CWD), Err(Error::UnsafeFile)));
+    assert!(matches!(
+        select(ws, "omp", OTHER, CWD),
+        Err(Error::UnsafeFile)
+    ));
     fs::remove_file(&local)?;
     prepare(ws, "omp", &[], CWD)?;
     let crumb = ws.join(POINTER);
@@ -237,8 +242,7 @@ fn rejects_session_overrides_and_bad_options_before_persisting() -> Result<()> {
     assert!(validate("omp", &argv(&["omp", "--model=x", "--model=y"]), CWD).is_err());
     assert!(validate("omp", &argv(&["./omp"]), CWD).is_err());
     assert!(validate("omp", &[], "/work/repo/sub/..").is_err());
-    assert!(validate("pi", &[], CWD).is_err());
-    assert_eq!(selected(dir.path())?, None);
+    assert_eq!(selected(dir.path(), "omp")?, None);
     Ok(())
 }
 
