@@ -59,6 +59,11 @@ def terminal(lab, project, resume=False):
 
     try:
         wait_for(b'[bay]')
+        if not resume:
+            second = subprocess.run([lab.bin, 'open', project], cwd=lab.root, env=lab.env,
+                                    stdin=master, stdout=master, stderr=subprocess.PIPE, timeout=5)
+            require(second.returncode and b'primary VM terminal busy' in second.stderr,
+                    'second writer was not refused')
         if resume:
             os.write(master, b'echo restored=$session_value\r')
             wait_for(b'restored=77')
@@ -108,6 +113,12 @@ def migration(lab, key, image):
             lab.bay('emergency-stop', ident)
             lab.admit()
             require(lab.guest(ident, 'cat', 'hello') == 'guest\n', 'reopen lost guest edits')
+            lab.guest(ident, 'mkfifo', 'transient')
+            lab.admit()
+            require(lab.bay('stop', ident, expect=False).returncode and (ws / 'machine.json').exists(),
+                    'unsupported guest data lost its recovery disk')
+            lab.admit()
+            lab.guest(ident, 'unlink', 'transient')
             lab.admit()
             lab.stop(ident)
             require(not (ws / 'machine.json').exists(), 'VM retained writer authority')

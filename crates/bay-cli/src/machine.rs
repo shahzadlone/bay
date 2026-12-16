@@ -102,7 +102,11 @@ fn create<'root>(
             cleanup(ws, &record, &vm)?;
             return Err(error.into());
         }
-        Ok(_) if probe => cleanup(ws, &record, &vm)?,
+        Ok(seed) if probe => {
+            let result = capture(&stage(ws, &record), &vm);
+            cleanup(ws, &record, &vm)?;
+            require!(result?.2 == seed, "VM cold round trip changed the seed");
+        }
         Ok(_) => update(ws, &mut record, Phase::Active)?,
     }
     Ok(vm)
@@ -129,6 +133,22 @@ fn install(ws: &Path, dir: &Path, name: &str, inode: u64) -> Result<()> {
     Ok(())
 }
 
+fn capture(dir: &Path, vm: &Draft<'_>) -> Result<(u64, u64, String)> {
+    store::dir(dir)?;
+    let project = dir.join("project");
+    let home = dir.join("home");
+    store::dir(&project)?;
+    store::dir(&home)?;
+    let digest = vm.recover(dir)?;
+    require!(
+        bay_portable::send(&project, &home, io::sink())? == digest,
+        "cold capture mismatch; original disk retained"
+    );
+    bay_history::fingerprint(&project)?;
+    File::open(dir)?.sync_all()?;
+    Ok((project.metadata()?.ino(), home.metadata()?.ino(), digest))
+}
+
 fn finish(ws: &Path, cfg: &Config, r: &mut Record, vm: &Draft<'_>) -> Result<()> {
     let dir = stage(ws, r);
     if matches!(r.phase, Phase::Active | Phase::Capturing) {
@@ -137,17 +157,9 @@ fn finish(ws: &Path, cfg: &Config, r: &mut Record, vm: &Draft<'_>) -> Result<()>
             store::private(&dir)?;
             fs::remove_dir_all(&dir)?;
         }
-        store::dir(&dir)?;
-        let incoming = |name: &str| -> Result<u64> {
-            let path = dir.join(name);
-            store::dir(&path)?;
-            Ok(path.metadata()?.ino())
-        };
-        let project = incoming("project")?;
-        let home = incoming("home")?;
-        let digest = vm.recover(&dir)?;
-        bay_history::fingerprint(&dir.join("project"))?;
-        File::open(&dir)?.sync_all()?;
+        let (project,home,digest)=capture(&dir,vm).inspect_err(|_| {
+            eprintln!("Private disk retained. Reopen to repair unsupported files, or retry bay stop after resolving the error.");
+        })?;
         update(
             ws,
             r,
@@ -242,6 +254,15 @@ pub(crate) fn handle(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
             bay_history::save(ws, "open", None, cfg.checkpoints.limit())?;
         }
         create(root, ws, &cfg, cfg.barrier.image.as_deref().unwrap(), false)?
+    };
+    // Hold a separate lease for the shared terminal while releasing the
+    // workspace lock for stop, status and independent shells.
+    let _writer = if command == "open" {
+        Some(store::lock_directory(&ws.join("home")).map_err(|_| {
+            Error::Refused("primary VM terminal busy; detach with F6 or use bay shell".into())
+        })?)
+    } else {
+        None
     };
     let mut child = match command {
         "start" => return Ok(vm.start()?),
