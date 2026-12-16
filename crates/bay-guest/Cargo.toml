@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+bay-entry = { path = "../bay-entry" }
 bay-portable = { path = "../bay-portable" }
 thiserror.workspace = true
 http = "1"

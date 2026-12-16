@@ -69,6 +69,14 @@ fn check_cwd(cwd: &str) -> Result<()> {
     Ok(())
 }
 
+/// Both the VM enrollment and the guest reject user-supplied session selectors.
+pub fn guest_options(mode: &str, argv: &[String]) -> Result<()> {
+    match mode {
+        "omp" | "pi" => omp::options(mode, "/usr/local/bin/", argv),
+        _ => Err(Error::Arguments),
+    }
+}
+
 /// Validate operator intent without inspecting or modifying a workspace.
 pub fn validate(kind: &str, argv: &[String], cwd: &str) -> Result<()> {
     check_cwd(cwd)?;
@@ -79,7 +87,7 @@ pub fn validate(kind: &str, argv: &[String], cwd: &str) -> Result<()> {
         "none" if argv.is_empty() => Ok(()),
         "shell" => Ok(()),
         "exec" if !argv.is_empty() => Ok(()),
-        "omp" => omp::options(argv),
+        "omp" => omp::options("omp", "/opt/bay/bin/", argv),
         _ => Err(Error::Arguments),
     }
 }

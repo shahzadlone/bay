@@ -62,6 +62,8 @@ struct Labels {
     version: String,
     #[serde(rename = "io.bay.guest.protocol")]
     protocol: String,
+    #[serde(rename = "io.bay.guest.agent", default)]
+    agent: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -91,6 +93,10 @@ impl Member {
 // Docker-save only. No extraction, path aliases, extension records, alternate
 // indices, or manifest-selected URLs. Hash the uncompressed layer bytes.
 pub(super) fn validate(file: &mut File) -> Result<()> {
+    validate_entry(file, None)
+}
+
+fn validate_entry(file: &mut File, entry: Option<&str>) -> Result<()> {
     file.rewind()?;
     let len = file.metadata()?.len();
     let mut members = HashMap::new();
@@ -133,6 +139,10 @@ pub(super) fn validate(file: &mut File) -> Result<()> {
         .ok_or_else(missing)?
         .json(file)?;
     let labels = config.config.labels;
+    require(
+        entry.is_none() || labels.agent.as_deref() == entry,
+        "native entry requires the matching paired harness image",
+    )?;
     require(
         config.os == "linux"
             && config.architecture == "amd64"
@@ -221,14 +231,18 @@ fn stored(root: &Path, digest: &str, legacy: bool) -> Result<File> {
 }
 
 pub(super) fn retained(root: &Path, digest: &str) -> Result<File> {
-    verified(open_retained(root, digest)?, digest)
+    for_entry(root, digest, None)
+}
+
+pub(super) fn for_entry(root: &Path, digest: &str, entry: Option<&str>) -> Result<File> {
+    verified(open_retained(root, digest)?, digest, entry)
 }
 
 pub(super) fn legacy(root: &Path, digest: &str) -> Result<File> {
-    verified(stored(root, digest, true)?, digest)
+    verified(stored(root, digest, true)?, digest, None)
 }
 
-fn verified(mut file: File, digest: &str) -> Result<File> {
+fn verified(mut file: File, digest: &str, entry: Option<&str>) -> Result<File> {
     let len = file.metadata()?.len();
     let mut hash = Sha256::new();
     require(
@@ -236,7 +250,7 @@ fn verified(mut file: File, digest: &str) -> Result<File> {
             && format!("{:x}", hash.finalize()) == digest,
         "retained image SHA-256 mismatch",
     )?;
-    validate(&mut file)?;
+    validate_entry(&mut file, entry)?;
     Ok(file)
 }
 

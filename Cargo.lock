@@ -244,6 +244,7 @@ dependencies = [
 name = "bay-guest"
 version = "0.1.0"
 dependencies = [
+ "bay-entry",
  "bay-portable",
  "http",
  "libc",
@@ -279,6 +280,7 @@ name = "bay-msb"
 version = "0.1.0"
 dependencies = [
  "bay-core",
+ "bay-entry",
  "bay-portable",
  "bay-profiles",
  "bay-transfer",

@@ -8,11 +8,11 @@ use uuid::Uuid;
 
 pub(super) const RECORD: &str = "entry-omp.json";
 
-pub(super) fn options(argv: &[String]) -> Result<()> {
+pub(super) fn options(mode: &str, root: &str, argv: &[String]) -> Result<()> {
     let Some((program, rest)) = argv.split_first() else {
         return Ok(());
     };
-    if !matches!(program.as_str(), "omp" | "/opt/bay/bin/omp") {
+    if program != mode && program.strip_prefix(root) != Some(mode) {
         return Err(Error::Options);
     }
     let mut args = rest.iter().map(String::as_str);
@@ -23,7 +23,8 @@ pub(super) fn options(argv: &[String]) -> Result<()> {
             .map_or((option, None), |(k, v)| (k, Some(v)));
         let bit = match name {
             "--offline" if inline.is_none() => 1,
-            "--auto-approve" if inline.is_none() => 2,
+            "--auto-approve" if mode == "omp" && inline.is_none() => 2,
+            "--approve" if mode == "pi" && inline.is_none() => 2,
             "--model" | "--provider" | "--thinking" => {
                 let value = inline.or_else(|| args.next()).ok_or(Error::Options)?;
                 if value.trim().is_empty()

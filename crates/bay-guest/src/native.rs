@@ -12,39 +12,6 @@ pub(super) fn valid_id(id: &str) -> bool {
     id.len() == 36 && !id.bytes().any(|b| b.is_ascii_uppercase()) && Uuid::try_parse(id).is_ok()
 }
 
-pub(super) fn validate_argv(mode: &str, args: &[String]) -> Result<()> {
-    let Some((program, rest)) = args.split_first() else {
-        return Ok(());
-    };
-    ensure!(
-        program == mode || program.strip_prefix("/usr/local/bin/") == Some(mode),
-        "expected native harness executable"
-    );
-    let mut options = rest.iter();
-    while let Some(option) = options.next() {
-        match option.as_str() {
-            "--offline" => (),
-            "--auto-approve" if mode == "omp" => (),
-            "--approve" if mode == "pi" => (),
-            other => {
-                let (key, inline) = other
-                    .split_once('=')
-                    .map_or((other, None), |(k, v)| (k, Some(v)));
-                ensure!(
-                    matches!(key, "--model" | "--provider" | "--thinking"),
-                    "unsupported exact-resume option; use exec for unrestricted argv"
-                );
-                let value = inline.or_else(|| options.next().map(String::as_str));
-                ensure!(
-                    value.is_some_and(|v| !v.is_empty() && !v.starts_with('-')),
-                    "expected native option value"
-                );
-            }
-        }
-    }
-    Ok(())
-}
-
 fn crumb(tty: &str) -> Result<String> {
     let number = tty
         .strip_prefix("/dev/pts/")

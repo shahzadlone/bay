@@ -39,7 +39,7 @@ def stopped(lab, dest, project):
     return p
 
 
-def terminal(lab, project, resume=False):
+def terminal(lab, project, resume=False, agent=None):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 115, 0, 0))
     p = subprocess.Popen([lab.bin, 'open', project], cwd=lab.root, env=lab.env,
@@ -59,6 +59,12 @@ def terminal(lab, project, resume=False):
 
     try:
         wait_for(b'[bay]')
+        if agent:
+            wait_for(b'qwen')
+            os.write(master, b'\x02d')
+            wait_for(b'detached')
+            require(p.wait(timeout=10) == 0, 'native detach failed')
+            return
         if not resume:
             second = subprocess.run([lab.bin, 'open', project], cwd=lab.root, env=lab.env,
                                     stdin=master, stdout=master, stderr=subprocess.PIPE, timeout=5)
@@ -366,6 +372,39 @@ def historical(lab, legacy, name, key, archive, image):
     lab.note('historical-conversion', source=name, draft=ident)
 
 
+def native_entry(lab, project, image, agent):
+    from workload import configure_model
+    other = 'omp' if agent == 'pi' else 'pi'
+    for args in [['--entry', other, project],
+                 ['--entry', agent, project, '--', agent, '--continue'],
+                 ['--entry', 'exec', project]]:
+        result = lab.bay('enroll', '--image', image, *args, expect=False)
+        require(result.returncode and not lab.projects(), 'invalid native enrollment published')
+    lab.admit()
+    lab.bay('enroll', '--image', image, '--entry', agent, project, '--', agent,
+            '--model', 'bench/qwen')
+    lab.admit()
+    version = lab.guest(project, agent, '--version')
+    require(('19.4.11' if agent == 'omp' else '1.9.1') in version, 'wrong harness release')
+    lab.guest(project, 'mkdir', '-p', f'/home/dev/.{agent}/agent')
+    configure_model(lab, project, agent)
+    session = None
+    for _ in range(2):
+        lab.admit()
+        terminal(lab, project, agent=agent)
+        record = json.loads(lab.guest(project, 'cat', '/home/dev/.bay/terminal.json'))
+        active = record['ID']
+        require(active and (not session or active == session), 'idle session identity changed')
+        session = active
+        pid = lab.guest(project, 'tmux', '-S', '/home/dev/.bay/tmux.sock',
+                        'display-message', '-p', '-t', '=bay:', '#{pane_pid}').strip()
+        argv = lab.guest(project, 'cat', f'/proc/{int(pid)}/cmdline').split('\0')
+        require(session in argv and '--session-id' in argv, 'wrong native process selection')
+        lab.stop(project)
+        stopped(lab, 's', project)
+    lab.note('native-cold-open', agent=agent, project=project)
+
+
 def exercise(lab, scenario, legacy):
     src, dst = lab.stores['s'], lab.stores['d']
     alpha, beta = lab.prefix + '-source', lab.prefix + '-fork'
@@ -382,6 +421,9 @@ def exercise(lab, scenario, legacy):
         historical(lab, legacy, alpha, key, archive, image)
         return
     lab.bay('image', 'add', '--sha256', image, lab.image)
+    if scenario in ('omp', 'pi'):
+        native_entry(lab, alpha, image, scenario)
+        return
     if scenario == 'migration':
         migration(lab, key, image)
         return
@@ -542,7 +584,7 @@ def cleanup(lab):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, default=ROOT / 'target/debug/bay')
-    parser.add_argument('--case', choices=['all', 'backup', 'migration', 'upgrade', 'historical'], default='all')
+    parser.add_argument('--case', choices=['all', 'backup', 'migration', 'upgrade', 'historical', 'omp', 'pi'], default='all')
     parser.add_argument('--legacy', type=Path, help='also round-trip a library through this Go CLI')
     parser.add_argument('--msb', type=Path, default=os.environ.get('BAY_MSB', BUILD / 'runtime/msb'))
     parser.add_argument('--image', type=Path, default=BUILD / 'rust-guest-image/shell.tar')

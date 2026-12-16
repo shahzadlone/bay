@@ -205,6 +205,25 @@ bay enroll --image "$image" --network off vm-demo
 
 Use a trusted runtime path without writable ancestors. `--repo ABSOLUTE_BUNDLE --commit OID` seeds an offline checkout. Default sizing is 768 MiB, one CPU and 2 GiB disk; supported disk sizes are 2, 4 and 8 GiB. This is not elastic host memory. The shell image overlays verified packages, not a general package-managed installation.
 
+#### Start an optional native harness
+
+For a new independent VM, `--entry shell` is the default. `none` leaves startup manual; `exec` takes an explicit argument vector and claims the command once. Use `omp` or `pi` with the matching image to let Bay select the exact native session. Do not pass `--continue` or a session selector. An idle terminal without messages is not a saved conversation.
+
+```sh
+agent=omp  # or pi
+python3 -I scripts/rust-guest-image.py --agent "$agent" --fetch
+python3 -I scripts/rust-guest-image.py --agent "$agent"
+archive=".build/rust-guest-image/$agent.tar"
+image=$(bay image add --sha256 "$(sha256sum "$archive" | cut -d' ' -f1)" "$archive")
+bay enroll --image "$image" --entry "$agent" assistant
+bay open assistant
+# Ctrl-b then d detaches; stop from the host.
+bay stop assistant
+bay enroll --image "$image" --entry exec greeting -- echo 'hello world'
+```
+
+The optional builds verify [pinned downloads](../../images/rust-harness.sha256) separately from the default shell. Pi also requires `ar` at build time for its GNU runtime libraries. These guests are offline. They do not inherit host logins or authorize inference. For unrestricted manual arguments, open the shell instead.
+
 For a **stopped offline VM**, export an encrypted backup, then restore as a **different** VM on a prepared host. Unlike `--out` extraction, `--as` provisions a private disk, boots to verify the paired guest, then leaves it stopped. Allow enough space for staged objects and an expanded disk. This is a fork, not a transfer of ownership.
 
 ```sh

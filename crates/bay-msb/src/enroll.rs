@@ -35,7 +35,7 @@ struct Enroll {
     commit: Option<String>,
     #[arg(long, default_value = "off", value_parser = ["off"])]
     network: String,
-    #[arg(long, default_value = "shell", value_parser = ["shell"])]
+    #[arg(long, default_value = "shell", value_parser = ["shell", "none", "exec", "omp", "pi"])]
     entry: String,
     #[arg(long, default_value_t = 768)]
     memory: u32,
@@ -44,6 +44,8 @@ struct Enroll {
     #[arg(long, default_value_t = 2)]
     disk_gib: u32,
     id: String,
+    #[arg(last = true)]
+    argv: Vec<String>,
 }
 
 /// Register an operator-selected local Docker archive or enroll one offline VM.
@@ -59,7 +61,7 @@ pub fn create(root: &Path, args: &[String]) -> Result<()> {
         }
         [cmd, ..] if cmd == "enroll" => {
             let opt = Enroll::try_parse_from(args).map_err(|_| Error::Refused(
-                "usage: bay enroll --image HEX [--repo ABSOLUTE_BUNDLE [--commit OID]] [--bind DIR] [--entry shell] [--network off] [--memory MiB] [--cpus N] [--disk-gib 2|4|8] ID",
+                "usage: bay enroll --image HEX [--repo ABSOLUTE_BUNDLE [--commit OID]] [--bind DIR] [--entry shell|none|exec|omp|pi] [--network off] [--memory MiB] [--cpus N] [--disk-gib 2|4|8] ID [-- COMMAND ...]",
             ))?;
             enroll(root, owner, opt)?
         }
@@ -90,6 +92,14 @@ fn enroll(root: &Path, owner: String, opt: Enroll) -> Result<String> {
         Uuid::parse_str(&opt.id).is_err(),
         "VM ID must not be a workspace UUID",
     )?;
+    let entry = match opt.entry.as_str() {
+        "shell" if opt.argv.is_empty() => Some(vec!["/bin/sh".into()]),
+        "none" if opt.argv.is_empty() => None,
+        "exec" if opt.argv.first().is_some_and(|s| !s.is_empty()) => Some(opt.argv),
+        "omp" | "pi" if opt.argv.is_empty() => Some(vec![opt.entry.clone()]),
+        "omp" | "pi" if bay_entry::guest_options(&opt.entry, &opt.argv).is_ok() => Some(opt.argv),
+        _ => return Err(Error::Refused("entry and command do not match")),
+    };
     let mut project = Project {
         version: 1,
         id: opt.id,
@@ -104,7 +114,7 @@ fn enroll(root: &Path, owner: String, opt: Enroll) -> Result<String> {
         memory_mib: opt.memory,
         disk_gib: opt.disk_gib,
         entry_kind: opt.entry,
-        entry: Some(vec!["/bin/sh".into()]),
+        entry,
         cwd: "/work/repo".into(),
         ..Project::default()
     };
@@ -113,7 +123,12 @@ fn enroll(root: &Path, owner: String, opt: Enroll) -> Result<String> {
     // concurrent stop of another VM need not wait for that I/O.
     let (bundle, head) = seed(root, opt.repo.as_deref(), opt.commit.as_deref())?;
     project.revision = head;
-    let archive = image::retained(root, &project.image)?;
+    let mode = project.entry_kind.as_str();
+    let archive = image::for_entry(
+        root,
+        &project.image,
+        matches!(mode, "omp" | "pi").then_some(mode),
+    )?;
     admission::snapshot(root, &project).check()?;
     let catalog = exclusive(&root.join(".catalog.lock"))?;
     let mut db = Locked::reserve(root, project)?;

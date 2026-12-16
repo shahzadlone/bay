@@ -60,7 +60,8 @@ impl Config {
             "none" => ensure!(self.argv.is_empty(), "none cannot have argv"),
             "shell" => (),
             "exec" => ensure!(!self.argv.is_empty(), "exec needs argv"),
-            "omp" | "pi" => native::validate_argv(&self.mode, &self.argv)?,
+            "omp" | "pi" => bay_entry::guest_options(&self.mode, &self.argv)
+                .map_err(|_| Protocol("unsupported exact-resume options; use a manual shell"))?,
             _ => return Err(Protocol("unknown entry mode")),
         }
         ensure!(

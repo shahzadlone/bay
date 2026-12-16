@@ -47,7 +47,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay migrate --barrier process|container|gvisor [--oci DIGEST] --key KEY --out BACKUP -n
   bay migrate --barrier microvm --image HEX --key KEY --out BACKUP -n
   bay image add [--sha256 HEX] TAR       register a VM shell image
-  bay enroll --image HEX ID              create an offline microVM
+  bay enroll --image HEX [--entry shell|none|exec|omp|pi] ID [-- COMMAND ...]
   bay upgrade ID --as NAME [--image HEX] --key KEY --out ARCHIVE -n
   bay apply | absorb | resolve | undo    review before writing
   bay exchange enable|disable [-n | --confirm PLAN]
