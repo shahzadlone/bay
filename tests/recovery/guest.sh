@@ -26,9 +26,8 @@ export HOME=/scratch BAY_HOME=/scratch/state LC_ALL=C GIT_OPTIONAL_LOCKS=0
 bay() { LD_LIBRARY_PATH=/lab /bay "$@"; }
 report() {
     name=$1; shift
-    printf 'BAY %s ' "$name"
-    "$@" | tr -d '\n'
-    echo
+    result=$("$@" | tr -d '\n')
+    printf 'BAY %s %s\n' "$name" "$result"
 }
 
 # Compute independently of both Bay and the host Python walker. The synthetic
@@ -119,7 +118,16 @@ bay config refresh --id "$id" --confirm "$approval"
 report request bay peer request "$remote" work --id "$id"
 IFS= read -r response
 printf '%s\n' "$response" > packet
-report accepted bay peer accept "$remote" work --id "$id" <packet
+accept() {
+    # The virtual RTC has second resolution. A host observation can lie in
+    # the guest's next second; keep the controller's future-time check intact.
+    observed=$(sed -n 's/.*"observed":\([0-9]*\).*/\1/p' packet)
+    lead=$((observed - $(date +%s)))
+    test "$lead" -le 1
+    if test "$lead" = 1; then sleep 1; fi
+    report accepted bay peer accept "$remote" work --id "$id" <packet
+}
+accept
 if bay peer accept "$remote" work --id "$id" <packet >duplicate 2>error; then exit 1; fi
 test ! -s duplicate
 grep -q 'already consumed' error
@@ -128,5 +136,6 @@ report receipt bay peer receipt "$remote" work --id "$id" <packet
 for expected in clean unknown; do
     report request bay peer request "$remote" work --id "$id"
     IFS= read -r response
-    printf '%s\n' "$response" | report accepted bay peer accept "$remote" work --id "$id"
+    printf '%s\n' "$response" > packet
+    accept
 done

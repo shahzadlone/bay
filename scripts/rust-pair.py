@@ -38,8 +38,8 @@ umask 077
 ulimit -c 0
 for driver in failover net_failover virtio_net; do insmod /$driver.ko; done
 case "$(cat /proc/cmdline)" in
-    *baylab=sender*) id=1;;
-    *baylab=receiver*) id=2;;
+    *baylab=sender*) id=1; role=sender;;
+    *baylab=receiver*) id=2; role=receiver;;
     *) exit 1;;
 esac
 ip link set lo up
@@ -56,6 +56,20 @@ su -s /bin/sh proof -c 'export LD_LIBRARY_PATH=/lab HOME=/scratch BAY_HOME=/scra
 if test -x /replica; then
     su -s /bin/sh proof -c 'export LD_LIBRARY_PATH=/lab HOME=/scratch; exec /replica'
 fi
+if test -x /status; then
+    # The helpers run with a cleared environment. Prefer glibc's libraries
+    # without changing any Alpine library or symlink.
+    /ldconfig -X -i -f /dev/null /lab
+    # ramfs reports no available blocks. Give the new registry a bounded,
+    # measurable volume so the normal checkpoint recovery reserve applies.
+    mkdir /status-home
+    mount -t tmpfs -o size=384m,mode=0700,uid=1000,gid=1000 tmpfs /status-home
+    cd /status-home
+    echo STATUS clock
+    IFS= read -r now
+    date -u -s "$now" >/dev/null
+    su -s /bin/sh proof -c "exec /status $role"
+fi
 echo BAY-PAIR-OK
 '''
 
@@ -66,8 +80,16 @@ def assemble(lab, args):
     binaries = {'node': args.node, 'probe': args.probe, 'bay': args.bay, 'vera': args.vera}
     if args.replica:
         binaries['replica'] = args.replica
+    if args.pinc:
+        binaries.update(pinc=args.pinc, status=ROOT / 'tests/pair/status.sh',
+                        ldconfig=Path('/usr/bin/ldconfig'))
     lab.note('pair-input', binaries={name: digest(path) for name, path in binaries.items()},
              kernel=digest(args.boot / 'kernel'), initrd=digest(lab.image))
+    # Linux holds the archive and its expanded ramfs simultaneously during
+    # early boot, before it can kill any process to reclaim memory.
+    payload = lab.image.stat().st_size + sum(path.stat().st_size for path in binaries.values())
+    require(payload <= 560 * 1024**2,
+            'oversized guest bundle; strip debug symbols from private copies of the probe and helpers')
     for name in ('libcrypto-awslc.so.1', 'libgcc_s.so.1', 'libc.so.6', 'libm.so.6', 'libseccomp.so.2'):
         binaries['lab/' + name] = Path('/usr/lib') / name
     binaries['lib64/ld-linux-x86-64.so.2'] = Path('/usr/lib64/ld-linux-x86-64.so.2')
@@ -130,6 +152,57 @@ def link(lab, up):
     lab.note('link', up=up)
 
 
+def send(children, role, data):
+    channel = children[role].stdin
+    channel.write(data + b'\n')
+    channel.flush()
+
+
+class Status:
+    """Relay public pins and readiness, never the signed request or answer."""
+    def __init__(self, children):
+        self.children = children
+        self.clocks = set()
+        self.peers = {}
+        self.revoked = set()
+        self.received = False
+
+    def handle(self, role, line):
+        if line == b'STATUS clock':
+            require(role not in self.clocks, 'duplicate clock request')
+            self.clocks.add(role)
+            if len(self.clocks) == 2:
+                now = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime()).encode()
+                for side in self.children:
+                    send(self.children, side, now)
+        elif line.startswith(b'STATUS identity '):
+            identity = json.loads(line.removeprefix(b'STATUS identity '))
+            fields = identity['workspace'], identity['peer_key'], identity['pinc_key']
+            require(role not in self.peers and
+                    re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', fields[0]) and
+                    all(re.fullmatch('[0-9a-f]{64}', key) for key in fields[1:]), 'bad status identity')
+            self.peers[role] = fields
+            if len(self.peers) == 2:
+                require(all(a != b for a, b in zip(*self.peers.values())), 'shared status identity')
+                for side, other in [('sender', 'receiver'), ('receiver', 'sender')]:
+                    send(self.children, side, ' '.join(self.peers[other]).encode())
+        elif line == b'STATUS ready' and role == 'receiver':
+            send(self.children, 'sender', b'ready')
+        elif line == b'STATUS listening' and role == 'sender':
+            send(self.children, 'receiver', b'listening')
+        elif line.startswith(b'STATUS receipt ') and role == 'receiver':
+            receipt = json.loads(line.removeprefix(b'STATUS receipt '))
+            require(not self.received and receipt['source'] == self.peers['sender'][0]
+                    and receipt['status'] == 'unknown', 'incorrect status receipt')
+            self.received = True
+        elif line == b'STATUS revoked':
+            require(role not in self.revoked and (role == 'sender' or self.received),
+                    'missing status receipt or repeated revocation')
+            self.revoked.add(role)
+        else:
+            raise RuntimeError(f'unexpected status event from {role}')
+
+
 class Native:
     """Forward only public peer ids and barriers; compare independent document receipts."""
     def __init__(self, children):
@@ -138,11 +211,6 @@ class Native:
         self.tickets = {}
         self.checked = False
 
-    def send(self, role, data):
-        channel = self.children[role].stdin
-        channel.write(data + b'\n')
-        channel.flush()
-
     def handle(self, role, line):
         pin = re.fullmatch(rb'NATIVE ([0-9a-f]{64})', line)
         if pin:
@@ -150,33 +218,34 @@ class Native:
             self.peers[role] = pin[1]
             if len(self.peers) == 2:
                 require(len(set(self.peers.values())) == 2, 'shared identity')
-                self.send('sender', self.peers['receiver'])
-                self.send('receiver', self.peers['sender'])
+                send(self.children, 'sender', self.peers['receiver'])
+                send(self.children, 'receiver', self.peers['sender'])
         elif line == b'SUBSCRIBED' and role == 'receiver':
-            self.send('sender', b'subscribed')
+            send(self.children, 'sender', b'subscribed')
         elif line.startswith(b'CREATED ' if role == 'sender' else b'MERGED '):
             fields = line.split()
             require(role not in self.tickets and len(fields) == 3, 'bad document receipt')
             self.tickets[role] = fields[1:]
             if len(self.tickets) == 2:
                 require(self.tickets['sender'] == self.tickets['receiver'], 'document ID or CID mismatch')
-                self.send('sender', b'merged')
+                send(self.children, 'sender', b'merged')
         elif line == b'RETIRED' and role == 'sender':
-            self.send('receiver', b'retired')
+            send(self.children, 'receiver', b'retired')
         elif line == b'CHECKED' and role == 'receiver':
             require(len(self.tickets) == 2, 'missing native receipts')
-            self.send('sender', b'checked')
+            send(self.children, 'sender', b'checked')
             self.checked = True
         else:
             return False
         return True
 
 
-def exchange(lab, processes, replica):
-    native = Native(processes) if replica else None
+def exchange(lab, processes, args):
+    native = Native(processes) if args.replica else None
+    status = Status(processes) if args.pinc else None
     pins, done, verified = {}, set(), False
     output = {key: b'' for key in processes}
-    deadline = time.monotonic() + 45
+    deadline = time.monotonic() + (90 if status else 45)
     with selectors.DefaultSelector() as mux:
         for role, child in processes.items():
             mux.register(child.stdout, selectors.EVENT_READ, role)
@@ -201,22 +270,22 @@ def exchange(lab, processes, replica):
                             public, tag, count = pins['sender']
                             require(public != pins['receiver'][0] and 0 < int(count) <= 2048, 'bad pair')
                             for side, peer in [('receiver', public), ('sender', pins['receiver'][0])]:
-                                stream = processes[side].stdin
-                                stream.write(b' '.join([peer, tag, count]) + b'\n')
-                                stream.flush()
+                                send(processes, side, b' '.join([peer, tag, count]))
                     elif line == b'RECONNECT':
                         require(role == 'sender' and not verified, 'invalid reconnect request')
                         link(lab, True)
-                        processes['sender'].stdin.write(b'resume\n')
-                        processes['sender'].stdin.flush()
+                        send(processes, 'sender', b'resume')
                     elif line.startswith(b'VERIFIED '):
                         require(role == 'receiver' and not verified and line[9:] == pins['sender'][1],
                                 'unexpected projection digest')
                         verified = True
-                        processes['sender'].stdin.write(b'verified\n')
-                        processes['sender'].stdin.flush()
+                        send(processes, 'sender', b'verified')
+                    elif status and line.startswith(b'STATUS '):
+                        require(verified and (not native or native.checked), 'premature status stage')
+                        status.handle(role, line)
                     elif line == b'BAY-PAIR-OK':
-                        require(verified and role not in done and (not native or native.checked),
+                        require(verified and role not in done and (not native or native.checked)
+                                and (not status or role in status.revoked),
                                 'guest skipped verification')
                         done.add(role)
                         mux.unregister(key.fileobj)
@@ -237,10 +306,14 @@ def run(lab, args):
         with left, right:
             for role, cable in [('receiver', left), ('sender', right)]:
                 processes[role] = boot(lab, args, role, cable, image)
-        exchange(lab, processes, args.replica)
+        exchange(lab, processes, args)
         if args.replica:
             lab.note('native-merge', same_document=True, same_cid=True, stopped_delivery=True)
             print('Native DefraDB.rs replication: matching document and version CID; second write stayed local.')
+        if args.pinc:
+            lab.note('direct-status', status='unknown', automatic_sends=0,
+                     wrong_helper='denied', after_revocation='denied')
+            print('One-shot peer status: unknown; wrong helper and revoked channel refused on both guests.')
         lab.admit()
         lab.note('pair-verified', transport='PINC', policy='Vera', projection='DefraDB.rs')
     finally:
@@ -260,6 +333,8 @@ def main():
         parser.add_argument('--' + name, type=lambda p: Path(p).resolve(strict=True), required=True)
     parser.add_argument('--replica', type=lambda p: Path(p).resolve(strict=True),
                         help='also run the pinned native DefraDB P2P fixture')
+    parser.add_argument('--pinc', type=lambda p: Path(p).resolve(strict=True),
+                        help='also exercise one-shot peer status with this bay-pinc helper')
     parser.add_argument('--modules', required=True, help='kernel release matching boot/kernel')
     parser.add_argument('--in-scope', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
