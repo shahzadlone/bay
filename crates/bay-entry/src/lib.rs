@@ -1,0 +1,165 @@
+//! Process Draft cold-entry decisions. Call mutations with the exclusive
+//! workspace lock held and no workload running. Never prepare on reattachment.
+
+mod history;
+mod omp;
+#[cfg(test)]
+mod tests;
+
+use rustix::fs::{AtFlags, Mode, OFlags, openat, unlinkat};
+use rustix::io::Errno;
+use sha2::{Digest, Sha256};
+use std::fs::File;
+use std::io;
+use std::path::Path;
+use uuid::Uuid;
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("unsupported process entry kind or invalid arguments")]
+    Arguments,
+    #[error(
+        "invalid OMP entry options; Bay owns session selection, use a manual shell for other options"
+    )]
+    Options,
+    #[error("expected a normalized directory under /work/repo")]
+    Cwd,
+    #[error(
+        "this one-shot command was already claimed; use a manual shell or explicitly reset the entry"
+    )]
+    Claimed,
+    #[error("expected a full lowercase OMP session UUID")]
+    Id,
+    #[error("invalid OMP entry record; explicitly select a session or reset the entry")]
+    Record,
+    #[error("selected OMP session belongs to a different working directory")]
+    DirectoryChanged,
+    #[error("missing exact OMP history; select an existing session or explicitly reset the entry")]
+    Missing,
+    #[error("multiple transcripts for the selected OMP session")]
+    Ambiguous,
+    #[error("invalid OMP history header or session ID/cwd mismatch")]
+    Header,
+    #[error("invalid or conflicting OMP terminal pointer or transcript path")]
+    Pointer,
+    #[error("unsafe or oversized entry metadata or transcript path")]
+    UnsafeFile,
+    #[error("OMP history exceeds the bounded search limit")]
+    HistoryLimit,
+    #[error("entry I/O: {0}")]
+    Io(#[from] io::Error),
+    #[error("entry file operation: {0}")]
+    File(#[from] Errno),
+}
+
+fn valid_id(id: &str) -> bool {
+    id.len() == 36 && !id.bytes().any(|b| b.is_ascii_uppercase()) && Uuid::try_parse(id).is_ok()
+}
+
+fn check_cwd(cwd: &str) -> Result<()> {
+    if cwd.len() > 4096
+        || !Path::new(cwd).starts_with("/work/repo")
+        || cwd.chars().any(char::is_control)
+        || cwd[1..].split('/').any(|s| matches!(s, "" | "." | ".."))
+    {
+        return Err(Error::Cwd);
+    }
+    Ok(())
+}
+
+/// Validate operator intent without inspecting or modifying a workspace.
+pub fn validate(kind: &str, argv: &[String], cwd: &str) -> Result<()> {
+    check_cwd(cwd)?;
+    if argv.iter().any(|s| s.contains('\0')) || argv.first().is_some_and(String::is_empty) {
+        return Err(Error::Arguments);
+    }
+    match kind {
+        "none" if argv.is_empty() => Ok(()),
+        "shell" => Ok(()),
+        "exec" if !argv.is_empty() => Ok(()),
+        "omp" => omp::options(argv),
+        _ => Err(Error::Arguments),
+    }
+}
+
+// Length prefixes preserve argument boundaries, including empty arguments.
+// Keep neither the command nor its potentially sensitive arguments on disk.
+fn receipt(argv: &[String], cwd: &str) -> String {
+    let mut hash = Sha256::new();
+    for field in std::iter::once(cwd).chain(argv.iter().map(String::as_str)) {
+        hash.update((field.len() as u64).to_be_bytes());
+        hash.update(field.as_bytes());
+    }
+    format!("entry-exec-{:x}", hash.finalize())
+}
+
+fn claim(ws: &File, argv: &[String], cwd: &str) -> Result<()> {
+    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
+    let file = match openat(ws, receipt(argv, cwd), flags, Mode::RUSR | Mode::WUSR) {
+        Ok(fd) => File::from(fd),
+        Err(Errno::EXIST) => return Err(Error::Claimed),
+        Err(e) => return Err(e.into()),
+    };
+    file.sync_all()?;
+    ws.sync_all()?;
+    Ok(())
+}
+
+/// Claim a one-shot entry or pin the OMP session *before* spawning. An
+/// interrupted launch never grants permission to repeat the command.
+pub fn prepare(ws: &Path, kind: &str, argv: &[String], cwd: &str) -> Result<Vec<String>> {
+    validate(kind, argv, cwd)?;
+    let root = history::workspace(ws)?;
+    if kind == "omp" {
+        return omp::launch(&root, argv, cwd);
+    }
+    // A manual shell might reuse the previous PTY and run its own OMP.
+    omp::retire_terminal(&root)?;
+    if kind == "exec" {
+        claim(&root, argv, cwd)?;
+    }
+    if kind == "shell" && argv.is_empty() {
+        return Ok(vec!["/bin/bash".into(), "-i".into()]);
+    }
+    Ok(argv.to_vec())
+}
+
+/// After preparing OMP, register the newly allocated slave's pts number
+/// before the child can write its terminal breadcrumb.
+pub fn register_terminal(ws: &Path, number: u32) -> Result<()> {
+    omp::register(&history::workspace(ws)?, number)
+}
+
+/// Last committed selection. Reading status does not consume a live pointer.
+pub fn selected(ws: &Path) -> Result<Option<String>> {
+    omp::selected(&history::workspace(ws)?)
+}
+
+/// Replace the selected OMP session only after verifying its exact history.
+pub fn select(ws: &Path, id: &str, cwd: &str) -> Result<()> {
+    check_cwd(cwd)?;
+    if !valid_id(id) {
+        return Err(Error::Id);
+    }
+    omp::select(&history::workspace(ws)?, id, cwd)
+}
+
+/// Forget only the configured one-shot claim or the OMP selection. Native
+/// transcripts and other commands' claims are never deleted.
+pub fn reset(ws: &Path, kind: &str, argv: &[String], cwd: &str) -> Result<()> {
+    validate(kind, argv, cwd)?;
+    let name = match kind {
+        "exec" => receipt(argv, cwd),
+        "omp" => omp::RECORD.to_owned(),
+        _ => return Err(Error::Arguments),
+    };
+    let root = history::workspace(ws)?;
+    match unlinkat(&root, name, AtFlags::empty()) {
+        Ok(()) => root.sync_all()?,
+        Err(Errno::NOENT) => (),
+        Err(e) => return Err(e.into()),
+    }
+    Ok(())
+}

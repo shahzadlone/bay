@@ -1,0 +1,257 @@
+use crate::{Error, Result, check_cwd, history, valid_id};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs::File;
+use std::os::fd::AsRawFd;
+use tempfile::NamedTempFile;
+use uuid::Uuid;
+
+pub(super) const RECORD: &str = "entry-omp.json";
+
+pub(super) fn options(argv: &[String]) -> Result<()> {
+    let Some((program, rest)) = argv.split_first() else {
+        return Ok(());
+    };
+    if !matches!(program.as_str(), "omp" | "/opt/bay/bin/omp") {
+        return Err(Error::Options);
+    }
+    let mut args = rest.iter().map(String::as_str);
+    let mut seen = 0;
+    while let Some(option) = args.next() {
+        let (name, inline) = option
+            .split_once('=')
+            .map_or((option, None), |(k, v)| (k, Some(v)));
+        let bit = match name {
+            "--offline" if inline.is_none() => 1,
+            "--auto-approve" if inline.is_none() => 2,
+            "--model" | "--provider" | "--thinking" => {
+                let value = inline.or_else(|| args.next()).ok_or(Error::Options)?;
+                if value.trim().is_empty()
+                    || value.starts_with('-')
+                    || value.chars().any(char::is_control)
+                {
+                    return Err(Error::Options);
+                }
+                match name {
+                    "--model" => 4,
+                    "--provider" => 8,
+                    _ if matches!(
+                        value,
+                        "off"
+                            | "minimal"
+                            | "low"
+                            | "medium"
+                            | "high"
+                            | "xhigh"
+                            | "max"
+                            | "persistent"
+                            | "auto"
+                    ) =>
+                    {
+                        16
+                    }
+                    _ => return Err(Error::Options),
+                }
+            }
+            _ => return Err(Error::Options),
+        };
+        if seen & bit != 0 {
+            return Err(Error::Options);
+        }
+        seen |= bit;
+    }
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Terminal {
+    number: u32,
+    previous: Option<[u8; 32]>,
+}
+
+fn breadcrumb(ws: &File, number: u32) -> Result<Option<Vec<u8>>> {
+    history::small(
+        ws,
+        &format!("home/.omp/agent/terminal-sessions/pts-{number}"),
+        8192,
+    )
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    version: u8,
+    id: String,
+    cwd: String,
+    path: Option<String>,
+    // OMP 19.6.1 marks a never-materialized, pre-first-turn session 'fresh'.
+    // Only that observed marker permits reuse of a missing generated UUID.
+    fresh: bool,
+    terminal: Option<Terminal>,
+}
+
+impl Selection {
+    fn new(id: String, cwd: &str, path: Option<String>) -> Self {
+        Self {
+            version: 1,
+            id,
+            cwd: cwd.to_owned(),
+            path,
+            fresh: false,
+            terminal: None,
+        }
+    }
+
+    fn load(ws: &File) -> Result<Option<Self>> {
+        let Some(bytes) = history::small(ws, RECORD, 32768)? else {
+            return Ok(None);
+        };
+        let record: Self = serde_json::from_slice(&bytes).map_err(|_| Error::Record)?;
+        if record.version != 1
+            || !valid_id(&record.id)
+            || check_cwd(&record.cwd).is_err()
+            || record.path.as_deref().is_some_and(|path| {
+                record.fresh || history::transcript_id(path) != Some(&record.id)
+            })
+        {
+            return Err(Error::Record);
+        }
+        Ok(Some(record))
+    }
+
+    fn save(&self, ws: &File) -> Result<()> {
+        let dir = std::path::PathBuf::from(format!("/proc/self/fd/{}", ws.as_raw_fd()));
+        let mut file = NamedTempFile::new_in(&dir)?;
+        serde_json::to_writer(&mut file, self).map_err(std::io::Error::other)?;
+        file.as_file().sync_all()?;
+        file.persist(dir.join(RECORD)).map_err(|e| e.error)?;
+        ws.sync_all()?;
+        Ok(())
+    }
+
+    fn pointer(&mut self, ws: &File) -> Result<Option<String>> {
+        let Some(terminal) = self.terminal.take() else {
+            return Ok(None);
+        };
+        let Some(bytes) = breadcrumb(ws, terminal.number)? else {
+            return Ok(None);
+        };
+        if terminal.previous == Some(Sha256::digest(&bytes).into()) {
+            return Ok(None);
+        }
+        let mut lines = std::str::from_utf8(&bytes)
+            .map_err(|_| Error::Pointer)?
+            .split_terminator('\n');
+        if lines.next() != Some(&self.cwd) {
+            return Err(Error::Pointer);
+        }
+        let path = lines.next().ok_or(Error::Pointer)?;
+        let id = history::transcript_id(path).ok_or(Error::Pointer)?;
+        let mut fresh = false;
+        let mut stat = false;
+        for line in lines {
+            if line == "fresh" && !fresh && !stat {
+                fresh = true;
+            } else if !stat
+                && line
+                    .strip_prefix("cwdstat ")
+                    .and_then(|s| s.split_once(' '))
+                    .is_some_and(|(dev, ino)| {
+                        dev.parse::<u64>().is_ok() && ino.parse::<u64>().is_ok()
+                    })
+            {
+                stat = true;
+            } else {
+                return Err(Error::Pointer);
+            }
+        }
+        if id == self.id {
+            if self
+                .path
+                .as_deref()
+                .is_some_and(|expected| expected != path)
+            {
+                return Err(Error::Pointer);
+            }
+            self.fresh = fresh && self.path.is_none();
+        } else {
+            // /new and interactive switches must already have materialized.
+            // The untrusted pointer alone can never authorize a fresh UUID.
+            self.id = id.to_owned();
+            self.fresh = false;
+        }
+        Ok(Some(path.to_owned()))
+    }
+
+    fn resolve(&mut self, ws: &File) -> Result<()> {
+        let pointer = self.pointer(ws)?;
+        let expected = pointer.as_ref().or(self.path.as_ref());
+        let found = history::find(ws, &self.id, &self.cwd)?;
+        match &found {
+            None if !self.fresh => return Err(Error::Missing),
+            Some(path) if expected.is_some_and(|p| p != path) => return Err(Error::Pointer),
+            Some(_) => self.fresh = false,
+            None => (),
+        }
+        self.path = found;
+        Ok(())
+    }
+}
+
+pub(super) fn launch(ws: &File, argv: &[String], cwd: &str) -> Result<Vec<String>> {
+    let mut selection = match Selection::load(ws)? {
+        None => Selection::new(Uuid::new_v4().to_string(), cwd, None),
+        Some(mut previous) => {
+            if previous.cwd != cwd {
+                return Err(Error::DirectoryChanged);
+            }
+            previous.resolve(ws)?;
+            previous
+        }
+    };
+    selection.fresh = false;
+    selection.save(ws)?;
+    let mut result = Vec::with_capacity(argv.len().max(1) + 2);
+    if argv.is_empty() {
+        result.push("omp".into());
+    } else {
+        result.extend_from_slice(argv);
+    }
+    if let Some(path) = selection.path {
+        result.extend(["--resume".into(), path]);
+    } else {
+        result.extend(["--session-id".into(), selection.id]);
+    }
+    Ok(result)
+}
+
+pub(super) fn register(ws: &File, number: u32) -> Result<()> {
+    let mut selection = Selection::load(ws)?.ok_or(Error::Record)?;
+    if selection.terminal.is_some() {
+        return Err(Error::Record);
+    }
+    // A recycled PTY may still point at an unrelated manual conversation.
+    let previous = breadcrumb(ws, number)?.map(|bytes| Sha256::digest(bytes).into());
+    selection.terminal = Some(Terminal { number, previous });
+    selection.save(ws)
+}
+
+pub(super) fn retire_terminal(ws: &File) -> Result<()> {
+    if let Some(mut selection) = Selection::load(ws)? {
+        if selection.terminal.is_some() {
+            selection.resolve(ws)?;
+            selection.save(ws)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn selected(ws: &File) -> Result<Option<String>> {
+    Ok(Selection::load(ws)?.map(|s| s.id))
+}
+
+pub(super) fn select(ws: &File, id: &str, cwd: &str) -> Result<()> {
+    let path = history::find(ws, id, cwd)?.ok_or(Error::Missing)?;
+    Selection::new(id.to_owned(), cwd, Some(path)).save(ws)
+}
