@@ -1,0 +1,171 @@
+//! The only writer is this child under a directory lock. The journal survives
+//! process loss inside one boot, not guest teardown. Expiry alone never frees
+//! the slot: the authenticated coordinator must reconcile the exact epoch.
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::path::Path;
+use std::time::Instant;
+
+use rustix::fs::{FlockOperation, flock};
+use serde::{Deserialize, Serialize};
+
+use crate::{CASES, Error, Grade, Job, LEASE, Lease, MAX_FRAME, Reply, Request, Result, link};
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+enum State {
+    Free(u8),
+    Running(Lease),
+    Ready(Grade),
+    Revoked,
+}
+
+struct Slot<'a> {
+    root: &'a Path,
+    lock: File,
+    job: Job,
+    state: State,
+}
+
+impl<'a> Slot<'a> {
+    fn open(root: &'a Path, job: Job, resume: bool) -> Result<Self> {
+        let lock = File::open(root)?;
+        flock(&lock, FlockOperation::NonBlockingLockExclusive).map_err(io::Error::from)?;
+        let record = root.join("slot");
+        let state = if resume {
+            let (saved, state): (Job, State) = serde_json::from_reader(File::open(record)?)?;
+            if saved != job {
+                return Err(Error::Protocol);
+            }
+            state
+        } else {
+            if record.try_exists()? {
+                return Err(Error::Protocol);
+            }
+            State::Free(1)
+        };
+        Ok(Self {
+            root,
+            lock,
+            job,
+            state,
+        })
+    }
+
+    fn store(&mut self, state: State) -> Result<()> {
+        let file = tempfile::NamedTempFile::new_in(self.root)?;
+        serde_json::to_writer(file.as_file(), &(self.job, state))?;
+        file.as_file().sync_all()?;
+        file.persist(self.root.join("slot")).map_err(|e| e.error)?;
+        self.lock.sync_all()?;
+        self.state = state;
+        Ok(())
+    }
+
+    fn assign(&mut self, lease: Lease) -> Result<Reply> {
+        let start = Instant::now();
+        self.store(State::Running(lease))?;
+        // No peer-supplied input or subprocess. Check integer square-root
+        // predictions against a fixed data set, including one bad prediction.
+        let passed = CASES.map(|(number, estimate)| number.isqrt() == estimate);
+        if start.elapsed() >= LEASE {
+            return Ok(Reply::Interrupted(lease));
+        }
+        let grade = Grade { lease, passed };
+        self.store(State::Ready(grade))?;
+        Ok(Reply::Completed(grade))
+    }
+
+    fn handle(&mut self, request: Request) -> Result<Reply> {
+        use Request::*;
+        use State::*;
+        match (self.state, request) {
+            (_, Revoke) => {
+                self.store(Revoked)?;
+                Ok(Reply::Revoked)
+            }
+            (Free(next), Assign(lease))
+                if lease.job == self.job && lease.epoch == next && next <= 2 =>
+            {
+                self.assign(lease)
+            }
+            (Ready(grade), Inspect(id) | Assign(id)) if grade.lease == id => {
+                Ok(Reply::Cached(grade))
+            }
+            (Running(lease), Inspect(id) | Assign(id)) if lease == id => Ok(Reply::Interrupted(id)),
+            (Running(lease) | Ready(Grade { lease, .. }), Retire(id)) if lease == id => {
+                self.store(Free(lease.epoch + 1))?;
+                Ok(Reply::Retired(lease))
+            }
+            (Free(next), Retire(id)) if id.job == self.job && next > 1 && id.epoch == next - 1 => {
+                Ok(Reply::Retired(id))
+            }
+            _ => Ok(Reply::Denied),
+        }
+    }
+}
+
+pub(super) fn run(resume: bool) -> Result<()> {
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    let mut job = [0; 32];
+    input.read_exact(&mut job)?;
+    let mut slot = Slot::open(Path::new("."), job, resume)?;
+    let mut buf = [0; MAX_FRAME];
+    let mut header = [0; 2];
+    while input.read(&mut header[..1])? == 1 {
+        input.read_exact(&mut header[1..])?;
+        let data = link::body(header, &mut buf)?;
+        input.read_exact(data)?;
+        let reply = slot.handle(serde_json::from_slice(data)?)?;
+        let len = link::encode(&reply, &mut buf)?;
+        output.write_all(&buf[..len])?;
+        output.flush()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interrupted_execution_requires_explicit_retirement() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = Lease {
+            job: [7; 32],
+            epoch: 1,
+        };
+        let second = Lease { epoch: 2, ..first };
+        let mut slot = Slot::open(dir.path(), first.job, false).unwrap();
+        slot.store(State::Running(first)).unwrap();
+        assert!(Slot::open(dir.path(), first.job, true).is_err());
+        drop(slot);
+        assert!(Slot::open(dir.path(), first.job, false).is_err());
+        assert!(Slot::open(dir.path(), [8; 32], true).is_err());
+        let mut slot = Slot::open(dir.path(), first.job, true).unwrap();
+        let mut ask = |request| slot.handle(request).unwrap();
+        assert_eq!(ask(Request::Assign(first)), Reply::Interrupted(first));
+        assert_eq!(ask(Request::Assign(second)), Reply::Denied);
+        assert_eq!(ask(Request::Retire(second)), Reply::Denied);
+        assert_eq!(ask(Request::Retire(first)), Reply::Retired(first));
+        assert_eq!(ask(Request::Retire(first)), Reply::Retired(first));
+        assert_eq!(ask(Request::Assign(first)), Reply::Denied);
+        let Reply::Completed(grade) = ask(Request::Assign(second)) else {
+            panic!()
+        };
+        assert_eq!(grade.passed, [true, true, false, true]);
+        drop(slot);
+        let mut slot = Slot::open(dir.path(), first.job, true).unwrap();
+        assert_eq!(
+            slot.handle(Request::Assign(second)).unwrap(),
+            Reply::Cached(grade)
+        );
+        slot.handle(Request::Revoke).unwrap();
+        drop(slot);
+        let mut slot = Slot::open(dir.path(), first.job, true).unwrap();
+        assert_eq!(
+            slot.handle(Request::Inspect(second)).unwrap(),
+            Reply::Denied
+        );
+    }
+}

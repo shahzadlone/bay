@@ -56,6 +56,12 @@ su -s /bin/sh proof -c 'export LD_LIBRARY_PATH=/lab HOME=/scratch BAY_HOME=/scra
 if test -x /replica; then
     su -s /bin/sh proof -c 'export LD_LIBRARY_PATH=/lab HOME=/scratch; exec /replica'
 fi
+if test -x /placement; then
+    mkdir /placement-home
+    chown 1000:1000 /placement-home
+    cd /placement-home
+    su -s /bin/sh proof -c 'export LD_LIBRARY_PATH=/lab HOME=/placement-home; exec /placement'
+fi
 if test -x /status; then
     # The helpers run with a cleared environment. Prefer glibc's libraries
     # without changing any Alpine library or symlink.
@@ -80,6 +86,8 @@ def assemble(lab, args):
     binaries = {'node': args.node, 'probe': args.probe, 'bay': args.bay, 'vera': args.vera}
     if args.replica:
         binaries['replica'] = args.replica
+    if args.placement:
+        binaries['placement'] = args.placement
     if args.pinc:
         binaries.update(pinc=args.pinc, status=ROOT / 'tests/pair/status.sh',
                         ldconfig=Path('/usr/bin/ldconfig'))
@@ -117,6 +125,7 @@ def boot(lab, args, role, cable, image):
     if os.getenv('BAY_QEMU_LIB'):
         env['LD_LIBRARY_PATH'] = os.environ['BAY_QEMU_LIB']
     mac = '01' if role == 'sender' else '02'
+    placement = ' bayplacement=1' if args.placement else ''
     command = [os.getenv('BAY_QEMU', '/usr/bin/qemu-system-x86_64'),
                '-no-user-config', '-nodefaults', '-no-reboot', '-display', 'none',
                '-sandbox', 'on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny',
@@ -124,7 +133,8 @@ def boot(lab, args, role, cable, image):
                '-machine', 'q35,accel=kvm', '-cpu', 'host', '-m', '1536', '-smp', '2',
                # The native replica and HTTP fixtures coexist only in this
                # bounded, disposable VM. Don't cap the root at half of free RAM.
-               '-initrd', image, '-append', f'console=ttyS0 quiet panic=1 rootfstype=ramfs rdinit=/pair-init baylab={role}',
+               '-initrd', image, '-append',
+               f'console=ttyS0 quiet panic=1 rootfstype=ramfs rdinit=/pair-init baylab={role}{placement}',
                '-netdev', f'socket,id=wire,fd={cable.fileno()}', '-device',
                f'virtio-net-pci,id=nic,netdev=wire,mac=52:54:00:aa:bb:{mac},romfile=',
                '-serial', 'stdio', '-monitor', 'none']
@@ -240,8 +250,48 @@ class Native:
         return True
 
 
+class Placement:
+    """Pin one ephemeral pair. Never relay an assignment, lease or result."""
+    def __init__(self, lab, children):
+        self.lab = lab
+        self.children = children
+        self.pins = {}
+        self.phase = 'pin'
+        self.reports = {}
+        self.complete = set()
+
+    def handle(self, role, line):
+        pin = re.fullmatch(rb'PLACEMENT pin ([0-9a-f]{64})', line)
+        if pin:
+            require(self.phase == 'pin' and role not in self.pins, 'repeated placement pin')
+            self.pins[role] = pin[1]
+            if len(self.pins) == 2:
+                require(self.pins['sender'] != self.pins['receiver'], 'shared placement identity')
+                send(self.children, 'receiver', self.pins['sender'])
+                send(self.children, 'sender', self.pins['receiver'])
+                self.phase = 'assigned'
+        elif line == b'PLACEMENT isolate' and role == 'sender' and self.phase == 'assigned':
+            link(self.lab, False)
+            send(self.children, role, b'down')
+            self.phase = 'isolated'
+        elif line == b'PLACEMENT expired' and role == 'sender' and self.phase == 'isolated':
+            link(self.lab, True)
+            send(self.children, role, b'up')
+            self.phase = 'reconnected'
+        elif line == b'PLACEMENT complete':
+            require(role in self.reports and role not in self.complete, 'missing placement proof')
+            self.complete.add(role)
+        else:
+            expected = {'sender': b'PLACEMENT accepted 2 3', 'receiver': b'PLACEMENT worker 2 2'}
+            require(self.phase == 'reconnected' and role not in self.reports and line == expected[role],
+                    f'unexpected placement evidence from {role}')
+            self.reports[role] = line.decode()
+            self.lab.note('placement-receipt', role=role, report=self.reports[role])
+
+
 def exchange(lab, processes, args):
     native = Native(processes) if args.replica else None
+    placement = Placement(lab, processes) if args.placement else None
     status = Status(processes) if args.pinc else None
     pins, done, verified = {}, set(), False
     output = {key: b'' for key in processes}
@@ -280,11 +330,16 @@ def exchange(lab, processes, args):
                                 'unexpected projection digest')
                         verified = True
                         send(processes, 'sender', b'verified')
+                    elif placement and line.startswith(b'PLACEMENT '):
+                        require(verified and (not native or native.checked), 'premature placement stage')
+                        placement.handle(role, line)
                     elif status and line.startswith(b'STATUS '):
-                        require(verified and (not native or native.checked), 'premature status stage')
+                        require(verified and (not native or native.checked)
+                                and (not placement or role in placement.complete), 'premature status stage')
                         status.handle(role, line)
                     elif line == b'BAY-PAIR-OK':
                         require(verified and role not in done and (not native or native.checked)
+                                and (not placement or role in placement.complete)
                                 and (not status or role in status.revoked),
                                 'guest skipped verification')
                         done.add(role)
@@ -310,6 +365,10 @@ def run(lab, args):
         if args.replica:
             lab.note('native-merge', same_document=True, same_cid=True, stopped_delivery=True)
             print('Native DefraDB.rs replication: matching document and version CID; second write stayed local.')
+        if args.placement:
+            lab.note('vm-placement', transport='PINC', worker_restart='SIGKILL', expired=1,
+                     accepted_epoch=2, executions=2, cached=2, committed=1, revoked='denied')
+            print('VM-only placement: one accepted grade (3/4), epoch 2 after worker loss and lease expiry.')
         if args.pinc:
             lab.note('direct-status', status='unknown', automatic_sends=0,
                      wrong_helper='denied', after_revocation='denied')
@@ -335,6 +394,8 @@ def main():
                         help='also run the pinned native DefraDB P2P fixture')
     parser.add_argument('--pinc', type=lambda p: Path(p).resolve(strict=True),
                         help='also exercise one-shot peer status with this bay-pinc helper')
+    parser.add_argument('--placement', type=lambda p: Path(p).resolve(strict=True),
+                        help='opt into the synthetic VM-only scheduling drill with this bay-placement binary')
     parser.add_argument('--modules', required=True, help='kernel release matching boot/kernel')
     parser.add_argument('--in-scope', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
