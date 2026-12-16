@@ -46,6 +46,27 @@ pub fn bundle(root: &Path, reference: &str) -> Result<(String, Vec<u8>)> {
     Ok((id, raw))
 }
 
+/// Project a reviewed file-only revision into the immutable VM bundle store.
+/// Never publish a second channel head or strip workspace policy fields.
+pub fn pin_vm(root: &Path, reference: &str) -> Result<String> {
+    let catalog = Catalog::open(root, true)?;
+    let snapshot = catalog.snapshot(reference)?;
+    require(
+        snapshot.bundle.settings.is_empty(),
+        "VM profile must contain only files",
+    )?;
+    let bytes = snapshot.bundle.bytes()?;
+    let pin = snapshot.digest;
+    require(digest(&bytes) == pin, "incompatible VM profile encoding")?;
+    let dir = catalog.0.create("bundles")?;
+    dir.private()?;
+    match dir.read(&pin, BUNDLE)? {
+        Some(existing) => require(existing == bytes, "corrupt immutable VM bundle")?,
+        None => dir.write(&pin, &bytes, 0o400, false)?,
+    }
+    Ok(pin)
+}
+
 /// Freeze a named reference before reviewing an effective workspace configuration.
 pub fn pin(root: &Path, name: &str) -> Result<String> {
     Ok(Catalog::open(root, false)?.snapshot(name)?.reference())
