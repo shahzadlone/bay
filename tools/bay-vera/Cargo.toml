@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+
+[workspace.metadata.dylint]
+libraries = [{ path = "../../.build/defra-guides/tools/code-shape" }]
+
+[package]
+name = "bay-vera"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[dependencies]
+ed25519-dalek = "3"
+getrandom = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+thiserror = "2"
+uuid = "1"
+# Same native ACP evaluator as vera-permission in DefraDB.rs 9c9d52ae78eb.
+# No light client or consensus proofs: all facts come from the local host.
+vera-crypto = { version = "=0.2.1", default-features = false }
+vera-identity = "=0.2.1"
+vera-modules = "=0.2.1"
