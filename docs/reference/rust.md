@@ -2,6 +2,41 @@
 
 Start with a **disposable, synthetic project**. This is a separate binary from the [Go release](../getting-started.md). Don't point it at your personal registry. Keep a separate backup. A Draft protects the original, not the copy you allow an agent to edit. The host operator and other unrestricted processes under that account are trusted.
 
+## Build a private preview kit
+
+Use a trusted checkout with the prerequisites below. Run `cargo fetch --locked --target x86_64-unknown-linux-gnu`, install the `x86_64-unknown-linux-musl` Rust target and run `scripts/rust-guest-image.py --fetch` once. Then `make rust-package` builds the optimized GNU/Linux host and paired musl guest image offline. It checks the extracted package in an empty registry and exercises Process and Container terminals, including loss of the controller. No KVM or Go is needed to package. The command prints the digest and local path of a successful tarball. It never replaces an installed CLI.
+
+```sh
+# Use the absolute path and digest from the trusted build, not from the archive.
+printf '%s  %s\n' "$expected_sha256" "$kit" | sha256sum -c - || exit 1
+preview=$(mktemp -d)
+tar --no-same-owner -xf "$kit" -C "$preview"
+(cd "$preview" && sha256sum -c SHA256SUMS) || exit 1
+export BAY_HOME="$preview/state"
+"$preview/bay" init
+```
+
+A digest is not a signature. This is a local qualification artifact, not a public distribution. The host still needs compatible system libraries and confinement tools. The image does not include the host VM runtime. To qualify optional providers from the checkout, pass `--bay "$preview/bay"` to `scripts/rust-workspaces.py --runsc "$BAY_RUNSC"` or `scripts/rust-vm.py --image "$preview/shell.tar"`.
+
+### What does Process cost?
+
+For a small, repeatable comparison, run this on the extracted host. `--sysroot` explicitly selects a trusted GNU/Linux x86-64 compiler. The script copies compiler files into a disposable private home, not the developer's account settings. Without it, the Rust measurement requires a working `/usr/bin/rustc`.
+
+```sh
+scripts/rust-cost.py --bay "$preview/bay" --sysroot "$(rustc --print sysroot)" --samples 11
+```
+
+One Linux 7.3.8 x86-64 run with Git 2.56.1, Rust 1.85.1, offline Draft mode and the optimized preview. Times below are **median / p95 milliseconds**, eleven measured samples after one warmup, zero failed commands. With this few samples p95 is the slowest observation.
+
+| Operation | Native | Process Draft |
+| --- | ---: | ---: |
+| Launch `true` and exit, including Bay's stop checkpoint | 0.44 / 0.53 | 52.67 / 59.48 |
+| Git status inside the workload | 8.11 / 8.52 | 8.07 / 8.85 |
+| SHA-256 of 4 MiB | 3.95 / 4.45 | 4.00 / 4.21 |
+| Incremental `rustc` metadata after a one-line edit | 16.90 / 17.53 | 16.54 / 17.62 |
+
+The batch comparison includes launching and tearing down the barrier each time. The other rows run within one invocation per side, native first. Small differences may be noise. This is not interactive prompt latency, a large Cargo build, or a fleet test. The synthetic project used 4,411,392 allocated bytes, history 221,184 and the private home 416,976,896 **including the compiler copy**. These are filesystem blocks, not a disk reservation. The JSON includes child CPU time but not idle controller cost or aggregate cgroup usage.
+
 ## First open · Draft Mode — Copy Workspace
 
 Use unprivileged x86-64 Linux, the pinned Rust toolchain, `/usr/bin/bwrap` 0.13.1, user namespaces, seccomp and a delegated cgroup v2 user session. Use a local filesystem and a short private path for Unix sockets. A refusal is not a request to launch the agent outside Bay.
