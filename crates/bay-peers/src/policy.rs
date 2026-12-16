@@ -49,6 +49,8 @@ struct Channel {
     max_bytes: usize,
     ttl_seconds: u64,
     review: Review,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bridge: Option<crate::bridge::Bridge>,
 }
 
 /// A ceiling and explicit per-peer grants. Neither implies the other.
@@ -88,6 +90,7 @@ impl Peers {
                     .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(b))
                 || !(1..=MAX_BYTES).contains(&row.max_bytes)
                 || !(1..=MAX_TTL).contains(&row.ttl_seconds)
+                || row.bridge.as_ref().is_some_and(|b| !b.valid())
             {
                 return Err(Error::Policy);
             }
@@ -181,7 +184,10 @@ impl Endpoint {
             || lock.owner != owner
             || lock.generation == 0
             || lock.workspace.mode != "copy"
-            || !matches!(lock.barrier.kind.as_str(), "process" | "container")
+            || !matches!(
+                lock.barrier.kind.as_str(),
+                "process" | "container" | "gvisor"
+            )
             || lock.digest != digest(&candidate)
             || lock.peers != local.peers
         {
@@ -198,9 +204,20 @@ impl Endpoint {
         })
     }
 
+    pub fn bridge(&self, target: &Self, channel: &str) -> Result<Option<&crate::bridge::Bridge>> {
+        Ok(self
+            .peers
+            .grant(target.revision.id, channel, true)?
+            .bridge
+            .as_ref())
+    }
+
     pub fn authorize(&self, target: &Self, channel: &str, length: usize) -> Result<u64> {
         let send = self.peers.grant(target.revision.id, channel, true)?;
         let receive = target.peers.grant(self.revision.id, channel, false)?;
+        if send.bridge != receive.bridge {
+            return Err(Error::Denied);
+        }
         if length > send.max_bytes.min(receive.max_bytes) {
             return Err(Error::Quota);
         }

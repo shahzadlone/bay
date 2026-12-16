@@ -206,9 +206,17 @@ impl Store {
         Ok(key)
     }
 
-    pub fn open_note(&self, envelope: &Envelope, key: &Key) -> Result<Zeroizing<Vec<u8>>> {
+    pub fn root(&self) -> &Path {
+        self.dir.parent().expect("registry contains peer directory")
+    }
+
+    pub fn sealed(&self, envelope: &Envelope) -> Result<Vec<u8>> {
         let file = self.dir.join(format!("note-{}", envelope.exchange_id));
-        let bytes = read(&file, envelope.bytes + TAG)?;
+        read(&file, envelope.bytes + TAG)
+    }
+
+    pub fn open_note(&self, envelope: &Envelope, key: &Key) -> Result<Zeroizing<Vec<u8>>> {
+        let bytes = self.sealed(envelope)?;
         let data = key.open(&serde_json::to_vec(envelope)?, bytes)?;
         if data.len() != envelope.bytes || digest(&data) != envelope.payload_sha256 {
             return Err(Error::Custody);

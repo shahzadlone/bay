@@ -1,5 +1,6 @@
 //! Reviewed same-host exchanges. No guest adapter, remote transport or file
 //! import: both endpoints are host-owned, stopped Drafts.
+mod bridge;
 mod exchange;
 mod policy;
 mod store;
@@ -48,6 +49,8 @@ pub enum Error {
     Replay,
     #[error("invalid peer confirmation; preview again at the correct endpoint")]
     Review,
+    #[error("pinned PINC or Vera helper refused the exchange; no fallback")]
+    Bridge,
     #[error("peer storage failed authentication or validation")]
     Custody,
     #[error("peer storage I/O failed: {0}")]

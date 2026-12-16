@@ -166,6 +166,86 @@ fn refuses_untyped_or_ambiguous_channel_permissions() {
 }
 
 #[test]
+fn bridge_requires_matching_pins_and_never_falls_back() {
+    let pair = Pair::new();
+    let pins = format!(
+        "[peers.channels.bridge]\npinc_sha256=\"{}\"\nvera_sha256=\"{}\"\n",
+        "a".repeat(64),
+        "b".repeat(64)
+    );
+    pair.configure(
+        pair.a,
+        2,
+        &(policy(pair.b, "out", "out", 2048, 120) + &pins),
+    );
+    assert!(matches!(pair.note(NOTE), Err(Error::Denied)));
+    pair.configure(pair.b, 2, &(policy(pair.a, "in", "in", 2048, 120) + &pins));
+    let (id, plan) = pair.prepare();
+    assert!(
+        pair.act(pair.a, Action::Release(id, Some(&plan)), 101)
+            .is_err()
+    );
+    assert_eq!(
+        pair.act(pair.b, Action::List, 102).unwrap(),
+        serde_json::json!([])
+    );
+    assert_eq!(
+        pair.act(pair.a, Action::List, 102).unwrap()[0]["state"],
+        "pending-local"
+    );
+}
+
+#[test]
+#[ignore = "requires BAY_PINC_BIN and BAY_VERA_BIN from the optional Rust helper builds"]
+fn private_pair_requires_real_vera_and_pinc() -> Result<()> {
+    let pair = Pair::new();
+    let dir = pair.root.path().join("helpers");
+    fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    let mut pins = String::from("[peers.channels.bridge]\n");
+    for helper in ["pinc", "vera"] {
+        let path = std::env::var_os(format!("BAY_{}_BIN", helper.to_ascii_uppercase()))
+            .expect("set both helper paths");
+        let dest = dir.join(format!("bay-{helper}"));
+        fs::copy(path, &dest)?;
+        fs::set_permissions(&dest, fs::Permissions::from_mode(0o500))?;
+        let mut sha = Sha256::new();
+        io::copy(&mut File::open(&dest)?, &mut sha)?;
+        pins.push_str(&format!("{helper}_sha256=\"{:x}\"\n", sha.finalize()));
+    }
+    pair.configure(
+        pair.a,
+        2,
+        &(policy(pair.b, "out", "out", 2048, 120) + &pins),
+    );
+    pair.configure(pair.b, 2, &(policy(pair.a, "in", "in", 2048, 120) + &pins));
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let input = pair.act(
+        pair.a,
+        Action::Note {
+            channel: "review",
+            text: Zeroizing::new(NOTE.into()),
+        },
+        now,
+    )?;
+    let id = uuid(input["exchange_id"].as_str().unwrap())?;
+    let release = Action::Release(id, input["plan_id"].as_str());
+    let staged = pair.act(pair.a, release, now)?;
+    assert_eq!(staged["state"], "staged");
+    let review = pair.act(pair.b, Action::Receive(id, None), now)?;
+    assert_eq!(review["escaped_text"], NOTE.escape_default().to_string());
+    let received = pair.act(pair.b, Action::Receive(id, review["plan_id"].as_str()), now)?;
+    assert_eq!(received["state"], "received");
+    assert!(matches!(
+        pair.act(pair.b, Action::Receive(id, None), now),
+        Err(Error::Replay)
+    ));
+    Ok(())
+}
+
+#[test]
 fn previews_are_inert_and_only_approvals_advance_the_correct_side() {
     let p = Pair::new();
     let (id, release) = p.prepare();

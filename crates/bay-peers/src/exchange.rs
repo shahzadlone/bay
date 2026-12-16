@@ -232,6 +232,13 @@ impl Store {
         if !release && record.staged_receipt.as_ref() != Some(&receipt) {
             return Err(Error::Custody);
         }
+        let bridge = source.bridge(target, &e.channel)?;
+        if !release {
+            if let Some(adapter) = bridge {
+                adapter.authorize(self.root(), target, &e.payload_sha256)?;
+                crate::bridge::recheck(self.root(), source, target, e.expires_at)?;
+            }
+        }
         let data = self.open_note(e, record.key.as_ref().ok_or(Error::Custody)?)?;
         let note: Note<'_> = serde_json::from_slice(&data).map_err(|_| Error::Custody)?;
         if note.kind != e.kind {
@@ -243,6 +250,15 @@ impl Store {
         };
         if confirm != plan {
             return Err(Error::Review);
+        }
+        if release {
+            if let Some(adapter) = bridge {
+                let root = self.root();
+                adapter.authorize(root, target, &e.payload_sha256)?;
+                crate::bridge::recheck(root, source, target, e.expires_at)?;
+                adapter.deliver(root, &self.sealed(e)?)?;
+                crate::bridge::recheck(root, source, target, e.expires_at)?;
+            }
         }
         let record = self.journal.items.get_mut(&id).unwrap();
         if release {
