@@ -20,6 +20,7 @@ mod scope;
 mod store;
 mod task;
 mod terminal;
+mod tools;
 mod trial;
 mod upgrade;
 mod workspace;
@@ -37,7 +38,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay registry backfill -n               review missing workspace markers
   bay enroll NAME --from DIR --quiesced [--live | --allow-exchange] [--yes]
   bay enroll NAME --empty --barrier container|gvisor --oci sha256:HEX
-  bay enroll NAME --empty [--bind DIR] [--network off|balanced]
+  bay enroll NAME --empty [--bind DIR] [--barrier process] [--network off|balanced]
   bay enroll NAME --empty --pi-binary FILE --entry pi [-- pi OPTIONS]
   bay                                    open from a binding or offer creation
   bay -i | --interactive                 browse workspaces and Git observations
@@ -82,6 +83,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay remap DIR [-n | --confirm PLAN]    change only the local Draft shortcut
   bay manifest                           inspect stopped portable Draft
   bay recipe [--install FILE --artifacts DIR {-n | --confirm PLAN}]
+  bay tool list | tool prune SHA256 {-n | --confirm PLAN}
   bay task task-v1|transform-v1 MODULE --module-sha256 HEX --engine-sha256 HEX < TEXT
   bay observe | catalog query            record or display private observations
   bay keygen FILE | verify --key KEY ARCHIVE
@@ -183,6 +185,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
             runtime::serve(&root, &ws)
         }
         "trial" => trial::run(&root, &args),
+        "tool" => tools::run(&root, &owner, &args[1..]),
         "fork" => fork::run(&root, &args),
         "upgrade" => upgrade::run(&root, &args),
         "entry"

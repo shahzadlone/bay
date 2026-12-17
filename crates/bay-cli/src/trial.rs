@@ -232,6 +232,14 @@ fn tool_pins(ws: &Path) -> Result<std::collections::BTreeMap<String, String>> {
     }
     Ok(pins)
 }
+pub(crate) fn verify_tools(ws: &Path, cfg: &Config) -> Result<()> {
+    require!(
+        load(ws, cfg)?.tools == tool_pins(ws)?,
+        "Trial tool pins changed"
+    );
+    Ok(())
+}
+
 fn stage_tools(
     parent: &Path,
     stage: &Path,

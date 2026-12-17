@@ -476,6 +476,8 @@ bay recipe --id recovered --install "$lab/tools.toml" --artifacts "$lab/binaries
 
 Installation replaces the staged set atomically. It refuses implicit omissions, changed pins and provider mismatches. It does not change the selected entry. MicroVM tools come from the image, not injected host binaries. The recipe is not a snapshot of host `/usr`.
 
+**Upgrade a tool.** Save the old recipe and its exact binaries outside the registry. In a separate recipe change just the selected tool's digest. Preview and install from a private directory containing every proposed executable named by its digest. Test the new version in the stopped-and-reopened Bay before wider use. To undo the upgrade, preview the saved recipe again and confirm its new review ID. Other Bays and retained Trials keep their original versions.
+
 **Remove or roll back a shared tool.** Stop the Bay, save its recipe as a private file (0600), and edit a separate copy to omit one tool. Change the startup entry first if it uses that executable. Check scripts yourself: Bay cannot infer indirect dependencies. Use the absolute registry path below. Each preview needs its own confirmation; repeat the same command with `--confirm PLAN_ID` instead of `-n`.
 
 ```sh
@@ -486,6 +488,16 @@ bay recipe --id demo --install "$lab/tools.toml" --artifacts "$BAY_HOME/tool-sto
 The second command previews rollback after removal or an upgrade. This requires the previous objects to still exist; back up independently approved binaries, especially for old standalone installations. Removing a workspace pin does not delete shared bytes or another Bay’s pins.
 
 New OMP, Pi and Gents installations share one executable per SHA-256 in `$BAY_HOME/tool-store`. Each workspace gets a private pin, not a writable link. Process, Container and gVisor open the approved object read-only. The host account and registry are trusted: Bay compares device, inode, size and change time at launch and rehashes changed objects. Missing or corrupt objects block launch. Stop affected workspaces and restore the exact verified bytes under the original digest with mode `0500`; never edit a running object. Recipe inspection rehashes the bytes. Old standalone installations remain private until replaced. No automatic object deletion or cross-account sharing.
+
+**Free a shared executable.** Stop all workspaces and Trials in this registry first. Make sure all storage is present. `bay tool list` reports logical bytes and the workspace/Trial IDs and command names pinning each digest. Pick one object with an empty `pins` list. Keep an independently verified copy for rollback: external recipes, backups and offline registries do not count as pins.
+
+```sh
+bay tool list
+bay tool prune "$sha256" -n
+bay tool prune "$sha256" --confirm "$plan_id"
+```
+
+Confirmation rechecks the registry and locks every workspace and Trial. Even expired Trials retain pins until discarded. A busy workspace, missing registered workspace, unreadable pin, altered object or stale review blocks deletion. Pruning permanently unlinks **one** unused binary, not a recipe, project or checkpoint. Filesystem snapshots may retain its blocks. Reinstall from the independent copy if needed.
 
 Files you put in the project or private home remain ordinary mutable data. Bay never drops them from history because they look like tools. Compare a synthetic project executable with the same bytes staged outside history using `python3 -I scripts/rust-tool-cost.py --bay target/release/bay`. This measures a complete batch including its normal stop and a separate manual checkpoint, not an interactive shell command.
 
@@ -511,6 +523,8 @@ Use a stopped, ungranted shell Draft without peer channels. Repeat with `--confi
 The archive captures the reviewed history **before** a migration checkpoint can expire older points. If the backup fails, retention is unchanged. After interruption the approved lock determines which runtime resumes. Bay preserves conflicting manual edits and refuses to guess which preferences should win.
 
 **gVisor** uses the same image contract, but interposes a userspace kernel on the `ptrace` platform. It is not a VM. Use `--barrier gvisor --oci "$digest"` on enrollment or migration; `--barrier process` removes that layer and no longer takes an image. No direct host network, sockets or FIFOs. There is no retry with a different platform or provider.
+
+`bay enroll demo --empty --barrier process` explicitly selects Process for a new Draft even when global defaults specify an image. A workspace `[barrier]` with an explicit `kind` replaces the entire default provider selection, including its image. Container and gVisor enrollment require `--oci`; Process rejects it. Omitting the selection still uses defaults, and a missing default image does not trigger fallback. Use migration, not enrollment, for an existing Bay.
 
 Use the [Linux x86-64 release 20261207.4](https://storage.googleapis.com/gvisor/releases/release/20261207.4/x86_64/gvisor.tar.zstd) with `runsc` and its sibling `gvisor-bin/` directory intact. Set `BAY_RUNSC` to the absolute executable path (default `/usr/local/bin/runsc`). Bay verifies [the five file digests and permissions](../../crates/bay-sandbox/src/gvisor/release.rs) before binding file descriptors. From the checkout, `scripts/rust-workspaces.py --runsc "$BAY_RUNSC"` exercises the dashboard, a real terminal, detached checkpoint, host restore, abrupt Draft controller loss and three-way provider round trip on synthetic files.
 

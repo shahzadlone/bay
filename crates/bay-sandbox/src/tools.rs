@@ -145,6 +145,21 @@ fn valid(s: &str) -> bool {
 }
 
 pub(super) fn resolve(ws: &Path, root: &File, path: &str) -> Result<Option<File>> {
+    Ok(resolved(ws, root, path)?.map(|(file, _)| file))
+}
+
+/// Distinguish standalone installations from pins without rehashing a shared
+/// executable once per workspace. A listed but missing descriptor is an error.
+pub fn shared_digest(ws: &Path, name: &str) -> Result<Option<String>> {
+    if !NAMES.contains(&name) {
+        return Err(Error::StagedTool);
+    }
+    let (_, pin) =
+        resolved(ws, &directory(ws)?, &format!("tools/{name}"))?.ok_or(Error::StagedTool)?;
+    Ok(pin)
+}
+
+fn resolved(ws: &Path, root: &File, path: &str) -> Result<Option<(File, Option<String>)>> {
     let descriptor = match below(root, Path::new(path), READ) {
         Ok(f) => f,
         Err(Errno::NOENT) => return Ok(None),
@@ -154,7 +169,7 @@ pub(super) fn resolve(ws: &Path, root: &File, path: &str) -> Result<Option<File>
     // Existing preview workspaces contain owner-only standalone ELF files.
     if m.mode() & 0o7777 == 0o500 {
         object(&descriptor)?;
-        return Ok(Some(descriptor));
+        return Ok(Some((descriptor, None)));
     }
     if !m.is_file()
         || m.uid() != geteuid().as_raw()
@@ -181,7 +196,7 @@ pub(super) fn resolve(ws: &Path, root: &File, path: &str) -> Result<Option<File>
     if stamp != pin.stamp && (hash(&mut file)? != pin.sha256 || object(&file)? != stamp) {
         return Err(Error::StagedTool);
     }
-    Ok(Some(file))
+    Ok(Some((file, Some(pin.sha256))))
 }
 
 /// Rehash the artifact for an explicit recipe or migration review.
