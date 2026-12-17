@@ -149,14 +149,16 @@ pub(crate) fn remember(root: &Path, id: Uuid) -> Result<()> {
 
 pub(crate) fn check_inventory(root: &Path, paths: &[PathBuf]) -> Result<()> {
     let records = root.join("registrations");
-    if !records.try_exists()? {
-        return Ok(());
+    match records.symlink_metadata() {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+        Ok(_) => private(&records)?,
     }
-    private(&records)?;
     let base = root.join("workspaces");
     for entry in fs::read_dir(records)? {
-        let name = entry?.file_name();
-        let expected = base.join(&name);
+        let entry = entry?;
+        private(&entry.path())?;
+        let expected = base.join(entry.file_name());
         require!(
             paths.binary_search(&expected).is_ok(),
             "registered workspace unavailable: {expected:?}; restore the original storage before automatic selection"
@@ -174,7 +176,6 @@ pub(crate) fn backfill(root: &Path, owner: &str, args: &[String]) -> Result<()> 
     for ws in workspaces(root)? {
         let record = root.join("registrations").join(ws.file_name().unwrap());
         if record.try_exists()? {
-            private(&record)?;
             continue;
         }
         guards.push(lock(&ws)?);

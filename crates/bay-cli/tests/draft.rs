@@ -920,6 +920,26 @@ fn retained_points_extract_independently_after_restore_and_undo() {
 }
 
 #[test]
+fn malformed_registration_is_not_an_older_registry() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let records = f.root.join("registrations");
+    let marker = records.join(ws.file_name().unwrap());
+    fs::remove_dir(&marker).unwrap();
+    symlink(&ws, &marker).unwrap();
+    f.bad(&["list", "--json"]);
+    f.bad(&["registry", "backfill", "-n"]);
+    fs::remove_file(&marker).unwrap();
+    fs::remove_dir(&records).unwrap();
+    let absent = f.root.join("unmounted");
+    symlink(&absent, &records).unwrap();
+    f.bad(&["plan"]);
+    f.bad(&["registry", "backfill", "-n"]);
+    assert!(!absent.exists());
+}
+
+#[test]
 fn older_workspace_markers_need_explicit_inventory_bound_approval() {
     let f = Fixture::new();
     let ws = f.enroll();
