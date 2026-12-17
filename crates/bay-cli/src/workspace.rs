@@ -443,6 +443,28 @@ fn proposal(root: &Path, ws: &Path, cfg: &Config) -> Result<Config> {
     Ok(next)
 }
 
+fn settings_review(ws: &Path, cfg: &Config, next: &Config, explain: bool) -> Result<String> {
+    let limit = next.checkpoints.limit();
+    if limit.unwrap_or(usize::MAX) >= cfg.checkpoints.limit().unwrap_or(usize::MAX) {
+        return config::digest(next);
+    }
+    let impact = bay_history::next_save(ws, limit)?;
+    if explain {
+        println!(
+            "Lower rolling limit: adoption deletes nothing. Next ordinary save would expire by count: {}",
+            impact.expiring.len()
+        );
+        for id in &impact.expiring {
+            println!("  {id}");
+        }
+        if let Some(bytes) = impact.byte_budget {
+            println!("The {bytes}-byte budget may expire more points.");
+        }
+        println!("Cancel and pin important checkpoints before adopting.");
+    }
+    config::digest(&(next, impact.expiring, impact.byte_budget))
+}
+
 fn preview(root: &Path, ws: &Path, cfg: &Config, next: &Config, hash: &str) -> Result<()> {
     println!(
         "Active:\n{}\n{}\nProposed:\n{}\n{}\nReview ID: {hash}",
@@ -486,7 +508,7 @@ pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Confi
         bay_reconcile::ensure_ready(ws)?;
     }
     let next = proposal(root, ws, cfg)?;
-    let hash = config::digest(&next)?;
+    let hash = settings_review(ws, cfg, &next, true)?;
     preview(root, ws, cfg, &next, &hash)?;
     match prompt("Type adopt to approve these settings, cancel, or Enter for later: ")?.as_str() {
         "" => Ok(None),
@@ -500,7 +522,7 @@ pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Confi
 
 pub(crate) fn review(root: &Path, ws: &Path, cfg: &Config, confirm: Option<&str>) -> Result<()> {
     let next = proposal(root, ws, cfg)?;
-    let hash = config::digest(&next)?;
+    let hash = settings_review(ws, cfg, &next, confirm.is_none())?;
     match confirm {
         None => preview(root, ws, cfg, &next, &hash)?,
         Some(id) => {

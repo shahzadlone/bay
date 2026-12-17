@@ -248,6 +248,54 @@ fn profile_head_changes_require_review_for_each_follower() {
 }
 
 #[test]
+fn reducing_retention_requires_review_of_the_actual_rolling_order() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let first = f.ok(&["checkpoint"]);
+    let second = f.ok(&["checkpoint"]);
+    let third = f.ok(&["checkpoint"]);
+    let file = ws.join("bay.toml");
+    fs::write(&file, format!("{}\n[checkpoints]\nretain=1\n", read(&file))).unwrap();
+    let preview = || f.ok(&["config", "refresh", "-n"]);
+    let stale = preview();
+    for point in [&first, &second, &third] {
+        assert!(stale.contains(point));
+    }
+    let pin = f.json(&["checkpoint", "pin", &second, "-n"]);
+    f.ok(&[
+        "checkpoint",
+        "pin",
+        &second,
+        "--confirm",
+        pin["plan_id"].as_str().unwrap(),
+    ]);
+    f.bad(&[
+        "config",
+        "refresh",
+        "--confirm",
+        stale.split_once("Review ID: ").unwrap().1,
+    ]);
+    assert_eq!(f.json(&["plan"])["checkpoints"]["retain"], 3);
+    let fresh = preview();
+    assert!(fresh.contains(&first) && fresh.contains(&third) && !fresh.contains(&second));
+    let before = f.json(&["checkpoint", "list"]);
+    f.ok(&[
+        "config",
+        "refresh",
+        "--confirm",
+        fresh.split_once("Review ID: ").unwrap().1,
+    ]);
+    assert_eq!(before, f.json(&["checkpoint", "list"]));
+    let newest = f.ok(&["checkpoint"]);
+    for id in [&first, &third] {
+        f.bad(&["checkpoint", "verify", id]);
+    }
+    for id in [&second, &newest, "origin"] {
+        f.ok(&["checkpoint", "verify", id]);
+    }
+}
+
+#[test]
 fn changing_a_budget_invalidates_approval_even_without_expiry() {
     let f = Fixture::new();
     f.enroll();
