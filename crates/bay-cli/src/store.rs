@@ -133,6 +133,9 @@ pub(crate) fn init(path: &Path) -> Result<String> {
         )?;
     }
     let id = owner(path)?;
+    // A registry with known projects may be missing a mount. Never provision
+    // empty directories over the evidence of that loss.
+    workspaces(path)?;
     for folder in ["locks", "images", "projects", "workspaces"] {
         dir(&path.join(folder))?;
     }

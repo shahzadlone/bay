@@ -362,7 +362,37 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
     Ok(Some(id))
 }
 
+fn present(path: &Path) -> Result<bool> {
+    match path.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub(crate) fn select(root: &Path, query: Option<&str>) -> Result<Option<(PathBuf, Config)>> {
+    // UUIDs cannot be names. Recovery must not depend on readable siblings.
+    if let Some(key) = query.filter(|q| Uuid::parse_str(q).is_ok_and(|id| id.to_string() == *q)) {
+        let base = root.join("workspaces");
+        let ws = base.join(key);
+        if present(&base)? {
+            store::private(&base)?;
+            if present(&ws)? {
+                store::private(&ws)?;
+                let cfg = config::load(root, &ws)?;
+                return Ok(Some((ws, cfg)));
+            }
+        }
+        let records = root.join("registrations");
+        if present(&records)? {
+            store::private(&records)?;
+            require!(
+                !present(&records.join(key))?,
+                "registered workspace unavailable: {ws:?}; restore the original storage"
+            );
+        }
+        return Ok(None);
+    }
     let cwd = std::env::current_dir()?.canonicalize()?;
     let mut matches = Vec::new();
     let mut depth = 0;

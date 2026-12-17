@@ -1388,6 +1388,54 @@ fn project_preferences_and_hooks_are_data_not_host_authority() {
 }
 
 #[test]
+fn explicit_uuid_can_stop_and_recover_an_intact_sibling() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let other = f.ok(&["enroll", "other", "--empty", "--yes"]);
+    let sibling = f.root.join("workspaces").join(&other);
+    let before = f.json(&["checkpoint", "list", "--id", id]);
+    f.ok(&["start", id]);
+    let lock = sibling.join("bay.lock");
+    let original = fs::read(&lock).unwrap();
+    fs::write(&lock, "damaged").unwrap();
+    let stop = f.run(&["emergency-stop", "--id", id]);
+    fs::write(&lock, &original).unwrap();
+    if !stop.status.success() {
+        f.ok(&["emergency-stop", "--all"]);
+        panic!("{}", String::from_utf8_lossy(&stop.stderr));
+    }
+    assert!(!ws.join("scope").exists());
+    fs::write(&lock, "damaged").unwrap();
+    f.bad(&["plan"]);
+    f.bad(&["plan", "demo"]);
+    f.bad(&["plan", &other]);
+    assert_eq!(f.json(&["checkpoint", "list", "--id", id]), before);
+    assert_eq!(f.json(&["plan", id])["name"], "demo");
+    assert_eq!(fs::read(&lock).unwrap(), b"damaged");
+    fs::write(lock, original).unwrap();
+    assert_eq!(f.json(&["plan"])["id"], id);
+}
+
+#[test]
+fn initialization_does_not_recreate_registered_storage() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let base = f.root.join("workspaces");
+    let held = f.root.join("held");
+    fs::rename(&base, &held).unwrap();
+    f.bad(&["init"]);
+    let result = f.run(&["plan", "--id", id]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("registered workspace unavailable"));
+    assert!(!base.exists());
+    fs::rename(held, base).unwrap();
+    f.ok(&["init"]);
+    assert_eq!(f.json(&["plan", id])["name"], "demo");
+}
+
+#[test]
 fn missing_nested_workspace_never_selects_an_ancestor() {
     let f = Fixture::new();
     let parent = f.ok(&["enroll", "parent", "--empty", "--bind", ".", "--yes"]);

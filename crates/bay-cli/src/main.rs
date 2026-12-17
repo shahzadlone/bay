@@ -46,7 +46,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
   bay start | stop | emergency-stop ID   supervise or end a run
   bay stop [ID] --checkpoint             save once before stopping, even under Manual
-  bay emergency-stop --all               stop this registry's Rust terminal supervisors
+  bay emergency-stop --all               stop owned terminals, batches and Trials (not VMs)
   bay exec ID -- COMMAND ...             batch command on stopped workspace
   bay adapter                            private framed host stdio (v1)
   bay trial create | list | inspect | exec | import | promote | discard
