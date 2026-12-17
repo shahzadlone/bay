@@ -42,7 +42,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay                                    open from a binding or offer creation
   bay -i | --interactive                 browse workspaces and Git observations
   bay list [--json] [--git]              registry only unless Git is requested
-  bay status | plan [ID] [--json]        observe without launching
+  bay status | plan [ID] [--json] [--git]  inspect; --git probes a Rust workspace locally
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
   bay start | stop | emergency-stop ID   supervise or end a run
   bay stop [ID] --checkpoint             save once before stopping, even under Manual
@@ -336,10 +336,17 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         "policy" => Ok(bay_broker::run(&ws, &args)?),
         "status" | "plan" => {
             require!(
-                rest.is_empty() || rest == ["--json"],
-                "usage: bay {cmd} [ID] [--json]"
+                rest.iter()
+                    .all(|v| matches!(v.as_str(), "--json" | "--git")),
+                "usage: bay {cmd} [ID] [--json] [--git]"
             );
-            dashboard::describe(root, &ws, &cfg, cmd == "plan" || !rest.is_empty())
+            dashboard::describe(
+                root,
+                &ws,
+                &cfg,
+                cmd == "plan" || rest.iter().any(|v| v == "--json"),
+                rest.iter().any(|v| v == "--git"),
+            )
         }
         "stop" if rest == ["--checkpoint"] => runtime::client(&ws, &cfg, "checkpoint-stop"),
         "open" | "watch" | "shell" | "start" | "stop" | "emergency-stop" => {

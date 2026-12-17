@@ -724,6 +724,11 @@ def exercise(base, runsc, pi, soak):
     terminal(['-i'], b'1 ahead, 0 behind', None)
     row = next(item for item in json.loads(run('list', '--git', '--json')) if item['id'] == ident)
     assert row['git'] == 'GitHub · 1 dirty · 1 ahead, 0 behind', row
+    assert 'Git: ' + row['git'] in run('status', '--git')
+    assert json.loads(run('status', 'trial', '--json', '--git'))['git'] == row['git']
+    assert json.loads(run('plan', '--git', '--id', ident))['git'] == row['git']
+    assert 'git' not in json.loads(run('plan'))
+    assert not (ws / 'control.sock').exists()
     print('GitHub: uncommitted and unpushed work visible from the terminal dashboard')
     layout = base / 'image'
     digest = image(layout)

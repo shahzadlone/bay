@@ -59,6 +59,8 @@ bay
 
 Safe internal symbolic links can remain in the seed. Bay compares the link targets as text without following them. Apply and Absorb transfer regular files only: select the exact file with `--path`, not a link or a path through one. Selecting a link refuses the review.
 
+**Check for unpublished work.** Use `bay status --git` for this workspace or `bay list --git` for all. `bay plan --git` and `bay status --git --json` include the same `git` label as `bay -i`. These are local observations, not a fetch. Ahead/behind counts compare the locally recorded upstream, not the current GitHub server. `unknown` is not clean. Stop a guest that holds the latest files before inspecting them. Omit `--git` to skip the probe.
+
 In the new terminal, write `echo edited > hello`. Press **Ctrl-]**. The shell stays alive. From the host, use `bay` again to reattach, or `bay -i` to browse. Git observations don't fetch and can't establish that a remote tracking ref is fresh.
 
 Alternatively, with an initialized registry, run bare `bay` in an unbound folder. Supply a name, acknowledge the copy after stopping external writers, then review and type `create`. A blank name cancels. If two terminals review the same unbound folder, only one first-use approval can succeed. Reopen after a binding change. If the workspace store is missing, check the mount and registry instead of initializing over missing data. Explicit `enroll` can intentionally create additional bindings; choose among them with `--id`.

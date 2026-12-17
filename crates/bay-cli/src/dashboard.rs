@@ -29,8 +29,11 @@ fn local(ws: &Path, cfg: &Config, live: bool) -> Value {
     json!({"version":2,"id":cfg.id,"name":cfg.name,"phase":phase,"barrier":cfg.barrier.kind,"image":cfg.barrier.image,"mode":cfg.workspace.mode,"network":cfg.network.mode,"binding":cfg.workspace.binding,"entry_kind":cfg.entry.kind,"generation":cfg.generation})
 }
 
-pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool) -> Result<()> {
+pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bool) -> Result<()> {
     let mut value = local(ws, cfg, true);
+    if git {
+        value["git"] = git_label(root, &value).into();
+    }
     let review = preference_state(root, ws, cfg);
     value["settings_pending"] = (review != "current").into();
     value["settings_review"] = review.into();
@@ -64,6 +67,9 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool) -> Resu
         text(&value, "settings_review")
     );
     println!("{}", cfg.checkpoints);
+    if git {
+        println!("Git: {}", text(&value, "git"));
+    }
     Ok(())
 }
 
@@ -93,13 +99,8 @@ fn rows(root: &Path, live: bool, git: bool, interactive: bool) -> Result<Vec<Val
         if interactive {
             value["settings_review"] = preference_state(root, &ws, &cfg).into();
         }
-        if git && ws.join("machine.json").try_exists()? {
-            value["git"] = Value::String("guest holds latest files · stop to inspect".into());
-        } else if git {
-            value["git"] = Value::String(
-                crate::git::status(&ws, cfg.workspace.original())
-                    .unwrap_or_else(|_| "unknown".into()),
-            );
+        if git {
+            value["git"] = git_label(root, &value).into();
         }
         items.push(value);
     }
@@ -182,6 +183,10 @@ fn current(root: &Path, row: &Value) -> Result<Config> {
     Ok(cfg)
 }
 
+fn git_label(root: &Path, row: &Value) -> String {
+    observe(root, row).unwrap_or_else(|_| "unknown".into())
+}
+
 fn observe(root: &Path, row: &Value) -> Result<String> {
     let cfg = current(root, row)?;
     let ws = root.join("workspaces").join(text(row, "id"));
@@ -215,7 +220,7 @@ fn snapshot(
         scope.spawn(move || {
             for (index, row) in items.iter().enumerate() {
                 if row["version"] == 2 {
-                    let label = observe(root, row).unwrap_or_else(|_| "unknown".into());
+                    let label = git_label(root, row);
                     if tx.send((index, label)).is_err() {
                         break;
                     }
