@@ -27,10 +27,16 @@ fn local(ws: &Path, cfg: &Config, live: bool) -> Value {
     json!({"version":2,"id":cfg.id,"name":cfg.name,"phase":phase,"barrier":cfg.barrier.kind,"image":cfg.barrier.image,"mode":cfg.workspace.mode,"network":cfg.network.mode,"binding":cfg.workspace.binding,"entry_kind":cfg.entry.kind,"generation":cfg.generation})
 }
 
-pub(crate) fn describe(ws: &Path, cfg: &Config, json: bool) -> Result<()> {
+pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool) -> Result<()> {
     let mut value = local(ws, cfg, true);
-    let pending = config::digest_source(&store::read(&ws.join("bay.toml"))?) != cfg.digest;
-    value["settings_pending"] = pending.into();
+    let pending = config::pending(root, ws, cfg);
+    value["settings_pending"] = (!matches!(pending, Ok(false))).into();
+    value["settings_review"] = match pending {
+        Ok(false) => "current",
+        Ok(true) => "pending",
+        Err(_) => "unavailable",
+    }
+    .into();
     value["entry_argv"] =
         if cfg.barrier.private_kernel() && cfg.entry.kind == "shell" && cfg.entry.argv.is_empty() {
             json!(["/bin/sh"])
@@ -49,7 +55,7 @@ pub(crate) fn describe(ws: &Path, cfg: &Config, json: bool) -> Result<()> {
         return actions::output(&value);
     }
     println!(
-        "{} · {} · {}\n{} · {} · {}\nEntry: {} · Pending preferences: {}",
+        "{} · {} · {}\n{} · {} · {}\nEntry: {} · Preferences: {}",
         cfg.name,
         cfg.id,
         text(&value, "phase"),
@@ -57,7 +63,7 @@ pub(crate) fn describe(ws: &Path, cfg: &Config, json: bool) -> Result<()> {
         cfg.workspace.label(),
         cfg.network.mode,
         cfg.entry.kind,
-        pending
+        text(&value, "settings_review")
     );
     Ok(())
 }

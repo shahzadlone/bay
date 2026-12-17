@@ -320,7 +320,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
                 rest.is_empty() || rest == ["--json"],
                 "usage: bay {cmd} [ID] [--json]"
             );
-            dashboard::describe(&ws, &cfg, cmd == "plan" || !rest.is_empty())
+            dashboard::describe(root, &ws, &cfg, cmd == "plan" || !rest.is_empty())
         }
         "open" | "watch" | "shell" | "start" | "stop" | "emergency-stop" => {
             require!(rest.is_empty(), "unexpected arguments");

@@ -28,7 +28,7 @@ impl Workspace {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Entry {
     pub kind: String,
@@ -73,13 +73,13 @@ impl Entry {
         })
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(untagged)]
 pub(crate) enum Retain {
     Count(usize),
     All(String),
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Checkpoints {
     pub frequency: String,
@@ -117,12 +117,12 @@ impl Checkpoints {
         }
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Network {
     pub mode: String,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Lifecycle {
     pub on_empty: String,
@@ -138,7 +138,7 @@ pub(crate) struct Barrier {
     pub image: Option<String>,
     pub inventory: Option<String>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
     pub schema: u32,
@@ -336,12 +336,7 @@ pub(crate) fn resolve(root: &Path, text: &str, generation: u64) -> Result<Config
     resolve_source(root, text, generation, None)
 }
 
-pub(crate) fn resolve_source(
-    root: &Path,
-    text: &str,
-    generation: u64,
-    source: Option<&bay_msb::Upgrade<'_>>,
-) -> Result<Config> {
+fn preferences(root: &Path, text: &str, generation: u64) -> Result<Config> {
     let local: toml::Table = toml::from_str(text)?;
     let mut table: toml::Table = toml::from_str(BASE)?;
     let defaults = root.join("defaults.toml");
@@ -401,11 +396,33 @@ pub(crate) fn resolve_source(
     table.insert("generation".into(), toml::Value::try_from(generation)?);
     table.insert("owner".into(), store::owner(root)?.into());
     table.insert("digest".into(), digest_source(text).into());
-    let mut config: Config = toml::Value::Table(table).try_into()?;
+    let config: Config = toml::Value::Table(table).try_into()?;
     require!(
         config.barrier.inventory.is_none(),
         "image inventory is a resolved lock field"
     );
+    Ok(config)
+}
+
+/// Compare policy inputs without opening a runtime image or installing files.
+pub(crate) fn pending(root: &Path, ws: &Path, active: &Config) -> Result<bool> {
+    let text = store::read(&ws.join("bay.toml"))?;
+    let mut candidate = preferences(root, &text, active.generation)?;
+    candidate
+        .barrier
+        .inventory
+        .clone_from(&active.barrier.inventory);
+    candidate.validate()?;
+    Ok(candidate != *active)
+}
+
+pub(crate) fn resolve_source(
+    root: &Path,
+    text: &str,
+    generation: u64,
+    source: Option<&bay_msb::Upgrade<'_>>,
+) -> Result<Config> {
+    let mut config = preferences(root, text, generation)?;
     if let Some(id) = config.barrier.image.as_deref() {
         if config.barrier.kind == "fullvm" {
             crate::qemu::check(root, id)?;

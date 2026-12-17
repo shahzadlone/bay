@@ -67,6 +67,93 @@ impl Fixture {
 }
 
 #[test]
+fn profile_head_changes_require_review_for_each_follower() {
+    let f = Fixture::new();
+    let vim = f._dir.path().join("vimrc");
+    let publish = |text: &str| {
+        fs::write(&vim, text).unwrap();
+        let review = f.ok(&[
+            "profile",
+            "diff-file",
+            "--channel",
+            "daily",
+            "--mode",
+            "managed",
+            "--to",
+            ".vimrc",
+            vim.to_str().unwrap(),
+        ]);
+        let digest = review.split_whitespace().last().unwrap();
+        f.ok(&[
+            "profile",
+            "publish",
+            "--channel",
+            "daily",
+            "--approve-scope",
+            digest,
+        ]);
+    };
+    publish("set number\n");
+    let enroll = |name: &str| {
+        let id = f.ok(&["enroll", name, "--empty", "--profile", "daily", "--yes"]);
+        f.root.join("workspaces").join(id).join("home/.vimrc")
+    };
+    let left = enroll("left");
+    let right = enroll("right");
+    publish("set nonumber\n");
+    for name in ["left", "right"] {
+        assert_eq!(f.json(&["plan", name])["settings_review"], "pending");
+    }
+    assert_eq!(read(&left), "set number\n");
+    let review = f.ok(&["config", "refresh", "--id", "left", "-n"]);
+    let id = review
+        .split_once("Review ID: ")
+        .unwrap()
+        .1
+        .lines()
+        .next()
+        .unwrap();
+    f.bad(&["config", "refresh", "--id", "right", "--confirm", id]);
+    f.ok(&["config", "refresh", "--id", "left", "--confirm", id]);
+    assert_eq!(read(&left), "set nonumber\n");
+    assert_eq!(read(&right), "set number\n");
+    assert_eq!(f.json(&["plan", "left"])["settings_review"], "current");
+    assert_eq!(f.json(&["plan", "right"])["settings_review"], "pending");
+}
+
+#[test]
+fn inherited_changes_are_visible_but_never_self_approve() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let defaults = f.root.join("defaults.toml");
+    let lock = ws.join("bay.lock");
+    let active = fs::read(&lock).unwrap();
+    assert_eq!(f.json(&["plan"])["settings_review"], "current");
+    fs::write(&defaults, "[network]\nmode='off'\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let status = f.json(&["status", "--json"]);
+    assert_eq!(status["settings_pending"], true);
+    assert_eq!(status["network"], "balanced");
+    let review = f.ok(&["config", "refresh", "-n"]);
+    let id = review
+        .split_once("Review ID: ")
+        .unwrap()
+        .1
+        .lines()
+        .next()
+        .unwrap();
+    fs::write(&defaults, "[network]\nmode='invalid'\n").unwrap();
+    assert_eq!(f.json(&["plan"])["settings_review"], "unavailable");
+    f.bad(&["config", "refresh", "--confirm", id]);
+    assert_eq!(fs::read(&lock).unwrap(), active);
+    fs::write(&defaults, "[network]\nmode='off'\n").unwrap();
+    f.ok(&["config", "refresh", "--confirm", id]);
+    let plan = f.json(&["plan"]);
+    assert_eq!(plan["network"], "off");
+    assert_eq!(plan["settings_pending"], false);
+}
+
+#[test]
 fn remapping_a_draft_never_redirects_exchange_or_replays_a_review() {
     let f = Fixture::new();
     f.enroll();

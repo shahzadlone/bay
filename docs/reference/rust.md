@@ -96,6 +96,8 @@ For a stopped workspace, `bay checkpoint extract POINT --out NEW_DIRECTORY` writ
 
 The host-owned `$BAY_HOME/workspaces/UUID/bay.toml` is the candidate, not the approved lock. Edit existing sections rather than duplicating tables. Review with `bay config refresh -n`, then use `bay config refresh --confirm REVIEW_ID`. Changing the candidate invalidates an earlier review.
 
+`bay status` and `bay plan` compare the approved settings with the current defaults, profile revisions and workspace overrides. `settings_review` is `current`, `pending`, or `unavailable` if Bay cannot evaluate the candidate. The last two set `settings_pending` to true. Entry and network still describe the approved lock. Run `bay config refresh -n` to inspect changes or diagnose an invalid candidate; checking status never installs profile files.
+
 ```toml
 [checkpoints]
 frequency = "minimal"
