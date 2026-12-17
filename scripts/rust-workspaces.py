@@ -143,6 +143,65 @@ def supervisor(ws):
         return pid
 
 
+def timer_boundary(run, terminal, ws):
+    """Exercise the same one-minute deadline in three private supervisors."""
+    active = []
+    frozen = None
+    try:
+        for name, action in [('collision', 'echo queued > data'),
+                             ('blocked', 'mkfifo blocker'),
+                             ('changed', 'echo timed > data')]:
+            ident = run('enroll', name, '--empty', '--network', 'off', '--yes')
+            current = ws.parent / ident
+            active.append(current)
+            settings = current / 'bay.toml'
+            settings.write_text(settings.read_text() + '\n[checkpoints]\ninterval_minutes=1\n')
+            refresh = ['config', 'refresh', '--id', ident]
+            review = run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0]
+            run(*refresh, '--confirm', review)
+            terminal(['open', ident], b'Ctrl-]', (action + ' && echo proof=$((9*9))\r').encode())
+        collision, blocked, changed = active
+        pid = supervisor(collision)
+        frozen = os.pidfd_open(pid)
+        proc = Path('/proc') / str(pid)
+        assert (proc / 'cmdline').read_bytes().split(b'\0')[1:] == [b'__serve', collision.name.encode(), b'']
+        assert b'BAY_HOME=' + bytes(ws.parents[1]) in (proc / 'environ').read_bytes().split(b'\0')
+        signal.pidfd_send_signal(frozen, signal.SIGSTOP)
+        with socket.socket(socket.AF_UNIX) as queued:
+            queued.settimeout(10)
+            queued.connect(str(collision / 'control.sock'))
+            queued.sendall(b'stop\n')
+            # Use an independent real expiry, not a shorter test-only clock.
+            idle_boundary(run, terminal, ws)
+            signal.pidfd_send_signal(frozen, signal.SIGCONT)
+            assert queued.recv(512).startswith(b'stopped')
+            assert select.select([frozen], [], [], 10)[0]
+        os.close(frozen)
+        frozen = None
+        def causes(path):
+            return [p['cause'] for p in json.loads(run('checkpoint', 'list', '--id', path.name))]
+        assert causes(collision) == ['stop', 'beginning']
+        assert json.loads(run('terminals', '--id', blocked.name))['error']
+        terminal(['open', blocked.name], b'Ctrl-]', b'unlink blocker && echo proof=$((9*9))\r')
+        run('checkpoint', '--id', blocked.name)
+        assert json.loads(run('terminals', '--id', blocked.name))['error'] is None
+        run('stop', blocked.name)
+        assert causes(blocked) == ['stop', 'manual', 'beginning']
+        run('stop', changed.name)
+        assert causes(changed) == ['stop', 'timer', 'beginning']
+        print('Timers: queued Stop won, failed save recovered, detached write checkpointed')
+    finally:
+        if frozen is not None:
+            try:
+                signal.pidfd_send_signal(frozen, signal.SIGCONT)
+            except ProcessLookupError:
+                pass
+            os.close(frozen)
+        for path in active:
+            if (path / 'control.sock').exists():
+                run('emergency-stop', path.name)
+
+
 def idle_boundary(run, terminal, ws):
     """One real minute, same idle policy, only the empty supervisor may expire."""
     empty = run('enroll', 'empty-timer', '--empty', '--network', 'off', '--yes')
@@ -698,7 +757,7 @@ def exercise(base, runsc, pi, soak):
         exercise_pi()
     if soak:
         adopt(settings_text + '\n[lifecycle]\non_empty="keep"\nidle_shutdown_minutes=1\n')
-        idle_boundary(run, terminal, ws)
+        timer_boundary(run, terminal, ws)
 
 
 if __name__ == '__main__':
@@ -711,6 +770,16 @@ if __name__ == '__main__':
     BAY = options.bay.resolve(strict=True)
     if not __debug__ or os.getuid() == 0:
         raise SystemExit('use unprivileged Python without -O')
+    def interrupted(signum, frame):
+        raise SystemExit(128 + signum)
+
     os.umask(0o077)
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-proof-') as temp:
-        exercise(Path(temp), options.runsc, options.pi, options.soak)
+        signal.signal(signal.SIGTERM, interrupted)
+        try:
+            exercise(Path(temp), options.runsc, options.pi, options.soak)
+        finally:
+            state = Path(temp) / 'state'
+            if any(state.glob('workspaces/*/control.sock')):
+                subprocess.run([BAY, 'emergency-stop', '--all'], env={'BAY_HOME': str(state)},
+                               check=True, timeout=30)

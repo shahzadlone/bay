@@ -159,6 +159,23 @@ impl Run<'_> {
         }
         Ok(false)
     }
+    // A waiting Stop owns this tick. Start the next interval after capture
+    // finishes, even when the scan took longer than the interval.
+    pub(super) fn timed_save(&mut self) {
+        let minutes = self.cfg.checkpoints.interval_minutes;
+        if minutes == 0
+            || (self.job.is_none() && self.shells.is_empty())
+            || self.last_save.elapsed().as_secs() < minutes * 60
+        {
+            return;
+        }
+        self.problem = self
+            .capture("timer", None, false)
+            .err()
+            .map(|err| err.to_string());
+        self.last_save = Instant::now();
+    }
+
     pub(super) fn maintain(&mut self) -> Result<bool> {
         self.watchers
             .retain(|s| matches!(terminal::ready(s.as_raw_fd(), -1, 0), Ok((false, _))));
@@ -182,13 +199,6 @@ impl Run<'_> {
         if self.job.is_some() || !self.shells.is_empty() {
             self.empty_since = Instant::now();
             self.started = true;
-            let minutes = self.cfg.checkpoints.interval_minutes;
-            if minutes > 0 && self.last_save.elapsed().as_secs() >= minutes * 60 {
-                self.last_save = Instant::now();
-                if let Err(e) = self.capture("timer", None, false) {
-                    self.problem = Some(e.to_string());
-                }
-            }
             return Ok(false);
         }
         let idle = self.cfg.lifecycle.idle_shutdown_minutes;

@@ -16,6 +16,20 @@ fn workspace() -> Result<(TempDir, PathBuf)> {
 }
 
 #[test]
+fn unchanged_timer_does_not_consume_a_rolling_slot() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let first = save(&ws, "manual", None, Some(1))?;
+    assert_eq!(save(&ws, "timer", None, Some(1))?, first);
+    verify(&ws, &first)?;
+    fs::write(ws.join("project/file"), "changed")?;
+    let next = save(&ws, "timer", None, Some(1))?;
+    assert!(matches!(verify(&ws, &first), Err(Error::Expired(_))));
+    assert_eq!(save(&ws, "timer", None, Some(1))?, next);
+    assert_eq!(list(&ws)?[0].sequence, 3);
+    Ok(())
+}
+
+#[test]
 fn independent_stops_expire_by_admission_and_retries_are_idempotent() -> Result<()> {
     let (_tmp, ws) = workspace()?;
     let first = save(&ws, "manual", Some("name"), Some(3))?;

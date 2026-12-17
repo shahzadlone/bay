@@ -494,6 +494,7 @@ impl Run<'_> {
             _ if op.starts_with("checkpoint ") => {
                 let label = op.trim_start_matches("checkpoint ");
                 let point = self.capture("manual", (!label.is_empty()).then_some(label), false)?;
+                self.problem = None;
                 writeln!(s, "{point}")?;
             }
             _ => return self.control(s, op),
@@ -601,6 +602,7 @@ impl Run<'_> {
                 stream.set_read_timeout(Some(Duration::from_millis(250)))?;
                 stream.set_write_timeout(Some(Duration::from_millis(250)))?;
                 let Ok(op) = message(&mut stream) else {
+                    self.timed_save();
                     continue;
                 };
                 match self.handle(&mut stream, &op) {
@@ -608,6 +610,9 @@ impl Run<'_> {
                     Ok(false) => (),
                     Err(e) => {
                         let _ = writeln!(stream, "err {}", e.to_string().replace('\n', " "));
+                        if matches!(op.as_str(), "stop" | "checkpoint-stop") {
+                            self.last_save = Instant::now();
+                        }
                         if matches!(op.as_str(), "open" | "shell")
                             && self.job.is_none()
                             && self.shells.is_empty()
@@ -617,6 +622,7 @@ impl Run<'_> {
                     }
                 }
             }
+            self.timed_save();
         }
         Ok(())
     }
