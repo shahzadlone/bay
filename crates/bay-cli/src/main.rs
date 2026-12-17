@@ -300,7 +300,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         ))
         || (ws.join("machine.json").try_exists()? && matches!(cmd, "stop" | "emergency-stop"))
     {
-        return machine::handle(root, &ws, &args);
+        return machine::handle(root, &ws, &args, None);
     }
     require!(
         !vm || !matches!(cmd, "watch" | "terminals" | "attach" | "policy"),
@@ -388,7 +388,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
                 rest.is_empty() || matches!(rest,[label,_] if label=="--label"),
                 "checkpoint [--save-anyway] [--label TEXT]"
             );
-            actions::manual_save(root, &ws, &cfg, &args, approved)
+            actions::manual_save(root, &ws, &cfg, &args, approved, None)
         }
         _ => actions::stopped(root, &ws, &args),
     }

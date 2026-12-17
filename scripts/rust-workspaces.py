@@ -877,6 +877,37 @@ def exercise(base, runsc, pi, soak):
     terminal(['-i'], b'Workspaces', denied_pin)
     assert run('checkpoint', 'list', '--id', source) == before_pin
     print('History: saved Apply cancelled, rejected stale host, blocked conflict, committed without rewind')
+    def raced_save(fd, wait, screen):
+        os.write(fd, b'/renamed\r')
+        for key in (b'c', b'S', b'C'):
+            screen.clear()
+            os.write(fd, key)
+            wait(b'Confirm ')
+            run('checkpoint', '--id', source)
+            screen.clear()
+            os.write(fd, b'y')
+            wait(b'Checkpoint history or settings changed')
+            run('terminals', '--id', source)
+        screen.clear()
+        os.write(fd, b'c')
+        wait(b'Confirm checkpoint?')
+        screen.clear()
+        os.write(fd, b'y')
+        wait(b'Workspaces')
+        os.write(fd, b'S')
+        wait(b'Confirm stop?')
+        os.write(fd, b'y')
+        wait(b'stopped')
+    try:
+        run('start', source)
+        terminal(['-i'], b'Workspaces', raced_save)
+        final = json.loads(run('checkpoint', 'list', '--id', source))
+        assert final[0]['sequence'] == json.loads(before_pin)[0]['sequence'] + 5
+        assert [point['cause'] for point in final[:3]] == ['stop', 'manual', 'manual']
+    finally:
+        if (config.parent / 'control.sock').exists():
+            run('emergency-stop', source)
+    print('Dashboard: concurrent saves cancelled stale Save, Stop and Save + Stop; fresh Save passed')
     if soak:
         adopt(settings_text + '\n[lifecycle]\non_empty="keep"\nidle_shutdown_minutes=1\n')
         timer_boundary(run, terminal, ws)

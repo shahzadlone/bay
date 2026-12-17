@@ -279,12 +279,38 @@ pub(crate) fn pin_review(
     Ok((hash, pending))
 }
 
+pub(crate) fn save_review(
+    ws: &Path,
+    cfg: &Config,
+    op: &str,
+) -> Result<(String, Option<bay_history::NextSave>)> {
+    require!(
+        matches!(op, "stop" | "checkpoint-stop" | "checkpoint"),
+        "invalid save operation"
+    );
+    let effect = (op != "stop" || cfg.checkpoints.stop())
+        .then(|| bay_history::next_save(ws, cfg.checkpoints.limit()))
+        .transpose()?;
+    Ok((review_id(cfg, op, &effect)?, effect))
+}
+
+// Check under the same controller ownership as capture, not at keypress:
+// a timer or another terminal can advance the queue while the prompt is open.
+pub(crate) fn check_save(ws: &Path, cfg: &Config, op: &str, review: &str) -> Result<()> {
+    require!(
+        save_review(ws, cfg, op)?.0 == review,
+        "Checkpoint history or settings changed; review again"
+    );
+    Ok(())
+}
+
 pub(crate) fn manual_save(
     root: &Path,
     ws: &Path,
     cfg: &Config,
     args: &[String],
     approved: bool,
+    review: Option<&str>,
 ) -> Result<()> {
     use std::io::{self, IsTerminal, Write};
     let path = ws.join("history");
@@ -314,8 +340,19 @@ pub(crate) fn manual_save(
         }
     }
     if matches!(runtime::state(ws).as_str(), "running" | "detached") {
-        let label = args.get(2).map_or("", String::as_str);
-        runtime::client(ws, cfg, &format!("checkpoint {label}"))?;
+        let message = match review {
+            Some(hash) => format!("reviewed {hash} checkpoint"),
+            None => format!("checkpoint {}", args.get(2).map_or("", String::as_str)),
+        };
+        runtime::client(ws, cfg, &message)?;
+    } else if let Some(hash) = review {
+        let _guard = runtime::offline(ws)?;
+        let current = config::load(root, ws)?;
+        if current.workspace.exchange {
+            bay_reconcile::ensure_ready(ws)?;
+        }
+        check_save(ws, &current, "checkpoint", hash)?;
+        checkpoint(ws, &current, &[])?;
     } else {
         stopped(root, ws, args)?;
     }

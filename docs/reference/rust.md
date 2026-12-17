@@ -213,7 +213,7 @@ Before lowering `retain`, review `bay config refresh -n` or choose **review** on
 
 From the host, use `bay stop --checkpoint` or **C** in `bay -i` to request one stop checkpoint even under Manual. A successful explicit save appears as `cause: stop`, `reason: operator`, `explicit_stop: true`. It never adds a second manual point. A failed capture does not silently become a successful Stop. Repair unsupported files and retry. For a stopped Bay use `bay checkpoint` instead. Independent legacy VM registrations do not support this flag.
 
-In `bay -i`, **S** previews the configured Stop behavior, **C** requests one Stop checkpoint and **c** saves without stopping. The confirmation estimates which rolling checkpoint would expire by count, or shows the number and oldest ID when several would expire. Protected and pinned points do not count. A byte budget or a concurrent save can change that estimate. Cancel and pin important points in History first.
+In `bay -i`, **S** previews the configured Stop behavior, **C** requests one Stop checkpoint and **c** saves without stopping. The confirmation estimates which rolling checkpoint would expire by count, or shows the number and oldest ID when several would expire. Protected and pinned points do not count. A byte budget may expire more points. If a timer or another terminal changes the rolling history while you review it, Bay refuses the stale save or checkpointed Stop. Review again, or pin important points in History first.
 
 ## Live Mode — Original Workspace
 

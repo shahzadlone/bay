@@ -341,6 +341,17 @@ fn wait_for_shutdown(ws: &Path) -> Result<()> {
     Ok(())
 }
 
+fn reviewed(op: &str) -> Option<(&str, &str)> {
+    op.strip_prefix("reviewed ")?.split_once(' ')
+}
+
+fn stopping(op: &str) -> bool {
+    matches!(
+        reviewed(op).map_or(op, |(_, action)| action),
+        "stop" | "checkpoint-stop"
+    )
+}
+
 pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
     if op == "emergency-stop" {
         let status = emergency_one(ws, &cfg.owner, &cfg.id.to_string())?;
@@ -355,7 +366,7 @@ pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
     };
     s.set_read_timeout(None)?;
     let reply = request(&mut s, op)?;
-    if matches!(op, "stop" | "checkpoint-stop") {
+    if stopping(op) {
         wait_for_shutdown(ws)?;
     }
     if reply.starts_with("attached ") {
@@ -460,7 +471,14 @@ impl Run<'_> {
         Ok(result?)
     }
     fn handle(&mut self, s: &mut UnixStream, op: &str) -> Result<bool> {
-        let op = if let Some(target) = op.strip_prefix("emergency-stop ") {
+        let op = if let Some((hash, action)) = reviewed(op) {
+            crate::actions::check_save(self.ws, &self.cfg, action, hash)?;
+            if action == "checkpoint" {
+                "checkpoint "
+            } else {
+                action
+            }
+        } else if let Some(target) = op.strip_prefix("emergency-stop ") {
             require!(
                 target == format!("{} {}", self.cfg.owner, self.cfg.id),
                 "supervisor belongs to another registry or workspace"
@@ -646,7 +664,7 @@ impl Run<'_> {
                     Ok(false) => (),
                     Err(e) => {
                         let _ = writeln!(stream, "err {}", e.to_string().replace('\n', " "));
-                        if matches!(op.as_str(), "stop" | "checkpoint-stop") {
+                        if stopping(&op) {
                             self.last_save = Instant::now();
                         }
                         if matches!(op.as_str(), "open" | "shell")

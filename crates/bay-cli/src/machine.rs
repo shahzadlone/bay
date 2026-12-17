@@ -268,12 +268,21 @@ fn configured_entry(cfg: &Config) -> bool {
     cfg.entry.kind != "shell" || !cfg.entry.argv.is_empty() || cfg.entry.cwd != "project:/"
 }
 
-pub(crate) fn handle(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+pub(crate) fn handle(root: &Path, ws: &Path, args: &[String], review: Option<&str>) -> Result<()> {
     let guard = store::lock(ws)?;
     crate::migration::recover(ws)?;
     let cfg = config::load(root, ws)?;
     let command = args[0].as_str();
     let rest = &args[1..];
+    if let Some(hash) = review {
+        require!(command == "stop", "expected reviewed stop");
+        let op = if rest.is_empty() {
+            "stop"
+        } else {
+            "checkpoint-stop"
+        };
+        crate::actions::check_save(ws, &cfg, op, hash)?;
+    }
     require!(
         cfg.barrier.kind != "fullvm" || command != "shell",
         "Full VM has one terminal; use bay open"

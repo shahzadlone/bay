@@ -203,6 +203,7 @@ fn observe(root: &Path, row: &Value) -> Result<String> {
 struct Selection {
     index: usize,
     query: String,
+    save_review: Option<String>,
 }
 
 fn snapshot(
@@ -251,15 +252,28 @@ fn snapshot(
     Ok(action)
 }
 
-fn invoke(root: &Path, row: &Value, action: &str) -> Result<()> {
-    if row["version"] == 2 {
-        current(root, row)?;
-    }
+fn invoke(root: &Path, row: &Value, action: &str, review: Option<&str>) -> Result<()> {
     let mut args = if action == "checkpoint-stop" {
         vec!["stop".into(), "--checkpoint".into()]
     } else {
         vec![action.into()]
     };
+    if row["version"] == 2 {
+        let cfg = current(root, row)?;
+        if matches!(action, "checkpoint" | "stop" | "checkpoint-stop") {
+            let hash = review.ok_or_else(|| {
+                crate::Error::Refused("Checkpoint impact unknown; inspect History first".into())
+            })?;
+            let ws = root.join("workspaces").join(text(row, "id"));
+            if action == "checkpoint" {
+                return actions::manual_save(root, &ws, &cfg, &args, false, Some(hash));
+            }
+            if cfg.barrier.private_kernel() || ws.join("machine.json").try_exists()? {
+                return crate::machine::handle(root, &ws, &args, Some(hash));
+            }
+            return runtime::client(&ws, &cfg, &format!("reviewed {hash} {action}"));
+        }
+    }
     args.extend(["--id".into(), text(row, "id").into()]);
     crate::dispatch(root, args, false)
 }
@@ -285,7 +299,7 @@ pub(crate) fn browse(root: &Path) -> Result<()> {
         }
         if let Some(row) = items.get(selected) {
             if !reviewed && action != "refresh" {
-                if let Err(e) = invoke(root, row, action) {
+                if let Err(e) = invoke(root, row, action, selection.save_review.as_deref()) {
                     let reason = e.to_string();
                     let summary = match action {
                         "stop" | "checkpoint-stop" => "Stop failed · check status before retrying",
@@ -304,13 +318,16 @@ pub(crate) fn browse(root: &Path) -> Result<()> {
     }
 }
 
-fn save_effect(root: &Path, row: &Value, op: &str) -> Result<String> {
+fn save_effect(root: &Path, row: &Value, op: &str) -> Result<(String, String)> {
     let cfg = current(root, row)?;
-    if op == "stop" && !cfg.checkpoints.stop() {
-        return Ok("No Stop checkpoint. Current durable files remain.".into());
-    }
     let ws = root.join("workspaces").join(text(row, "id"));
-    let next = bay_history::next_save(&ws, cfg.checkpoints.limit())?;
+    let (hash, next) = actions::save_review(&ws, &cfg, op)?;
+    let Some(next) = next else {
+        return Ok((
+            hash,
+            "No Stop checkpoint. Current durable files remain.".into(),
+        ));
+    };
     let mut summary = match next.expiring.as_slice() {
         [] => "No expiry by count".into(),
         [id] => format!("Would expire by count: {id}"),
@@ -324,7 +341,7 @@ fn save_effect(root: &Path, row: &Value, op: &str) -> Result<String> {
     } else {
         "One Stop checkpoint"
     };
-    Ok(format!("{cause} · {summary} (estimate)"))
+    Ok((hash, format!("{cause} · {summary} (estimate)")))
 }
 
 fn choose(
@@ -343,6 +360,7 @@ fn choose(
     let Selection {
         index: selected,
         query,
+        save_review,
     } = selection;
     let mut searching = false;
     'draw: loop {
@@ -535,11 +553,17 @@ fn choose(
             _ => (),
         }
         effect.clear();
+        *save_review = None;
         if let Some(op @ ("stop" | "checkpoint-stop" | "checkpoint")) = pending {
             let row = filtered[pos].1;
             if row["version"] == 2 {
-                effect = save_effect(root, row, op)
-                    .unwrap_or_else(|_| "Checkpoint impact unknown; inspect History first.".into());
+                match save_effect(root, row, op) {
+                    Ok((hash, summary)) => {
+                        *save_review = Some(hash);
+                        effect = summary;
+                    }
+                    Err(_) => return Ok(op),
+                }
             }
         }
     }
