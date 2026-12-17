@@ -722,6 +722,12 @@ def exercise(base, runsc, pi, soak):
         'git -c user.name=Test -c user.email=test@example.invalid commit --allow-empty -qm second; '
         'printf dirty >untracked')
     terminal(['-i'], b'1 ahead, 0 behind', None)
+    def compact_git(fd, wait, screen):
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
+        screen.clear()
+        os.write(fd, b'/trial\r')
+        wait('Repository: GitHub · 1 dirty · 1 ahead, 0 behind'.encode())
+    terminal(['-i'], b'Workspaces', compact_git)
     row = next(item for item in json.loads(run('list', '--git', '--json')) if item['id'] == ident)
     assert row['git'] == 'GitHub · 1 dirty · 1 ahead, 0 behind', row
     assert 'Git: ' + row['git'] in run('status', '--git')

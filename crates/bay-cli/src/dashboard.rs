@@ -351,7 +351,7 @@ fn choose(
             outstanding -= 1;
         }
         let (width, height) = terminal::size()?;
-        let lines = usize::from(height.saturating_sub(12)).max(1);
+        let lines = usize::from(height.saturating_sub(13)).max(1);
         let filtered: Vec<_> = items
             .iter()
             .enumerate()
@@ -377,17 +377,25 @@ fn choose(
         } else if filtered.is_empty() {
             writeln!(out, " No matches · Esc clears the filter\r")?;
         }
+        let mut clipped_git = None;
         for (i, (index, row)) in filtered
             .iter()
             .enumerate()
             .skip((pos / lines) * lines)
             .take(lines)
         {
-            let content = line_with_git(row, git[*index].as_deref().unwrap_or("checking…"));
+            let label = row["git"]
+                .as_str()
+                .or(git[*index].as_deref())
+                .unwrap_or("checking…");
+            let content = line_with_git(row, label);
             let cut = content
                 .chars()
                 .take(width.saturating_sub(4).into())
                 .collect::<String>();
+            if i == pos && cut.len() != content.len() {
+                clipped_git = Some(label);
+            }
             writeln!(out, " {} {cut}\r", if i == pos { ">" } else { " " })?;
         }
         if let Some((_, row)) = filtered.get(pos) {
@@ -398,6 +406,9 @@ fn choose(
                 text(row, "entry_kind"),
                 text(row, "settings_review")
             )?;
+            if let Some(label) = clipped_git {
+                writeln!(out, " Repository: {label}\r")?;
+            }
             if let Some(all) = trials {
                 let mut count = 0;
                 let mut expired = 0;
