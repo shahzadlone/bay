@@ -61,6 +61,8 @@ Safe internal symbolic links can remain in the seed. Bay compares the link targe
 
 In the new terminal, write `echo edited > hello`. Press **Ctrl-]**. The shell stays alive. From the host, use `bay` again to reattach, or `bay -i` to browse. Git observations don't fetch and can't establish that a remote tracking ref is fresh.
 
+Alternatively, with an initialized registry, run bare `bay` in an unbound folder. Supply a name, acknowledge the copy after stopping external writers, then review and type `create`. A blank name cancels. If two terminals review the same unbound folder, only one first-use approval can succeed. Reopen after a binding change. If the workspace store is missing, check the mount and registry instead of initializing over missing data. Explicit `enroll` can intentionally create additional bindings; choose among them with `--id`.
+
 `bay -i` shows the workspace list while Git checks run one at a time. Search with `/`, select a row and press Enter to review opening it. The selected workspace shows retained and expired Trial counts when present. Press **R** to refresh after outside edits or Trial cleanup. Bay drops the previous screen’s observations on refresh and refuses a stale confirmation if the workspace configuration generation changed. No dashboard database or background service is needed.
 
 | Second terminal | Result |

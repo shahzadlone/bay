@@ -88,6 +88,10 @@ pub(crate) fn prompt(label: &str) -> Result<String> {
 }
 
 pub(crate) fn wizard(root: &Path) -> Result<()> {
+    require!(
+        root.join("workspaces").try_exists()?,
+        "workspace storage unavailable; check the registry before creating a Draft"
+    );
     let name = prompt("Unbound folder · create a process Draft (blank cancels)\nName: ")?;
     if name.is_empty() {
         return Ok(());
@@ -98,15 +102,16 @@ pub(crate) fn wizard(root: &Path) -> Result<()> {
     {
         return Ok(());
     }
-    let Some(id) = enroll(
+    let Some(id) = create(
         root,
-        &[
+        Enroll::try_parse_from([
             "enroll".into(),
             name,
             "--from".into(),
             ".".into(),
             "--quiesced".into(),
-        ],
+        ])?,
+        true,
     )?
     else {
         return Ok(());
@@ -189,7 +194,10 @@ fn check_overlap(root: &Path, workspace: &Workspace) -> Result<()> {
 }
 
 pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
-    let opt = Enroll::try_parse_from(args)?;
+    create(root, Enroll::try_parse_from(args)?, false)
+}
+
+fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
     let source = opt.from.as_ref().map(|p| path(root, p)).transpose()?;
     let binding = opt
         .bind
@@ -271,9 +279,24 @@ pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
     if opt.dry_run || (!opt.yes && prompt("Type create to approve: ")? != "create") {
         return Ok(None);
     }
-    let _guard = store::lock(root)?;
-    unique(root, &locked.name, None)?;
+    let registry = store::lock(root)?;
     let base = root.join("workspaces");
+    if first_open {
+        // Another prompt can win while this operator is reviewing the seed.
+        // Explicit enrollment, unlike first use, permits multiple bindings.
+        store::private(&base)?;
+        let cwd = std::env::current_dir()?.canonicalize()?;
+        let legacy = bay_core::list_locked(&registry)?;
+        require!(
+            workspace.binding.as_ref() == Some(&cwd)
+                && select(root, None)?.is_none()
+                && !legacy.iter().any(|p| {
+                    !p.binding.is_empty() && p.phase != "retired" && cwd.starts_with(&p.binding)
+                }),
+            "binding changed during setup; reopen Bay to select the workspace"
+        );
+    }
+    unique(root, &locked.name, None)?;
     store::dir(&base)?;
     let staging = tempfile::Builder::new()
         .prefix(".enroll-")
