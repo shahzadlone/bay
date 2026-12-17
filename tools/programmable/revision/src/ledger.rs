@@ -147,16 +147,33 @@ impl Ledger {
         Ok(source)
     }
 
-    pub fn submit(&self, bytes: &[u8]) -> Result<String> {
-        let source = Source::parse(bytes)?;
-        if self.owner.workspace != source.workspace {
-            return Err(Error::Stale);
-        }
+    // A resolution is a new complete proposal, not a waiver of the base check.
+    // Reopen both parents at release so an earlier review cannot hide data loss.
+    fn parents(&self, source: &Source) -> Result<Option<Source>> {
         let base = source
             .base
             .as_deref()
             .map(|id| self.source(id))
             .transpose()?;
+        if let Some(id) = &source.resolves {
+            let left = base.as_ref().ok_or(Error::Stale)?;
+            let right = self.source(id)?;
+            if left.base != right.base || left.kind != right.kind || left.kind != source.kind {
+                return Err(Error::Stale);
+            }
+            if let Some(common) = &left.base {
+                self.source(common)?;
+            }
+        }
+        Ok(base)
+    }
+
+    pub fn submit(&self, bytes: &[u8]) -> Result<String> {
+        let source = Source::parse(bytes)?;
+        if self.owner.workspace != source.workspace {
+            return Err(Error::Stale);
+        }
+        let base = self.parents(&source)?;
         source.changes(base.as_ref())?;
         let id = digest(bytes);
         let name = format!("proposal-{}", source.proposal);
@@ -215,11 +232,7 @@ impl Ledger {
         {
             return Err(Error::Stale);
         }
-        let base = source
-            .base
-            .as_deref()
-            .map(|id| self.source(id))
-            .transpose()?;
+        let base = self.parents(&source)?;
         let changes = source.changes(base.as_ref())?;
         let decision = Decision {
             workspace: self.owner.workspace,
@@ -242,7 +255,7 @@ impl Ledger {
         }
         match confirm {
             None => Ok(
-                serde_json::json!({"plan_id":plan,"release":decision,"changes":changes,"verification":verification,"kind":source.kind,"dependencies":source.dependencies}),
+                serde_json::json!({"plan_id":plan,"release":decision,"changes":changes,"verification":verification,"kind":source.kind,"dependencies":source.dependencies,"resolves":source.resolves}),
             ),
             Some(id) if id == plan => {
                 store(

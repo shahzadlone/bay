@@ -34,14 +34,20 @@ def run(root, binary):
     name = b'bin/\xff'
     envelope = root / 'source'
 
-    def submit(value, base=None):
+    def submit(value, base=None, resolves=None, reject=False):
         entry = dict(path=name.hex(), mode=493, data=value.hex(), sha256=sha(value))
         doc = dict(profile='bay.source.1-preview', workspace=workspace, proposal=str(uuid.uuid4()),
                    base=base, author='local', issuer='synthetic', revision=sha(value), kind='files',
                    dependencies={}, files=[entry], deleted=[])
+        if resolves is not None:
+            doc['resolves'] = resolves
         data = json.dumps(doc, separators=(',', ':')).encode()
         envelope.write_bytes(data)
         call('submit', envelope, '0' * 64, reject=True)
+        if reject:
+            call('submit', envelope, sha(data), reject=True)
+            call('inspect', sha(data), reject=True)
+            return
         candidate = call('submit', envelope, sha(data))['candidate']
         assert candidate == sha(data) and call('inspect', candidate) == doc
         for change in [dict(author='changed'), dict(permissions=['install']),
@@ -75,6 +81,35 @@ def run(root, binary):
         results = list(pool.map(lambda argv: subprocess.run([*cmd, *argv], capture_output=True, timeout=10), plans))
     assert sorted(p.returncode for p in results) == [0, 1]
     assert all(call('inspect', candidate)['base'] == first for candidate in proposals)
+    winner = next(i for i, p in enumerate(results) if not p.returncode)
+    left, right = proposals[winner], proposals[1 - winner]
+    submit(b'combined', left, first, reject=True)
+    submit(b'combined', left, left, reject=True)
+    submit(b'combined', None, right, reject=True)
+    combined = submit(b'combined', left, right)
+    action = review(combined)
+    preview = call(*action[:4])
+    assert preview['release']['previous'] == left and preview['resolves'] == right
+    # A disconnected recipient receives the resolution first, then its parents.
+    peer = root / 'peer'
+    cmd[-1] = peer
+    call('init', workspace)
+    call('submit', store / combined, combined, reject=True)
+    for candidate in (first, left, right, right, combined):
+        assert call('submit', store / candidate, candidate)['candidate'] == candidate
+    call(*action, reject=True)
+    assert call('inspect', combined)['resolves'] == right
+    call('receipt', action[2], reject=True)
+    cmd[-1] = store
+    missing = root / 'withheld'
+    (store / right).rename(missing)
+    call(*action, reject=True)
+    call('receipt', action[2], reject=True)
+    missing.rename(store / right)
+    assert call(*action)['receipt']['candidate'] == combined
+    assert call(*action)['replay']
+    assert all(call('inspect', candidate)['base'] == first for candidate in proposals)
+    print('Disconnected import, sibling resolution, missing parent and independent release passed')
     dest = root / 'git'
     export = ['export', first, dest]
     approval = call(*export)['plan_id']

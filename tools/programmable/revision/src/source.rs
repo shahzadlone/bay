@@ -42,6 +42,8 @@ pub struct Source {
     pub dependencies: BTreeMap<String, String>,
     pub files: Vec<Entry>,
     pub deleted: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolves: Option<String>,
 }
 
 fn label(value: &str) -> bool {
@@ -83,6 +85,10 @@ impl Source {
             || !label(&value.issuer)
             || !pin(&value.revision)
             || value.base.as_deref().is_some_and(|v| !pin(v))
+            || value
+                .resolves
+                .as_deref()
+                .is_some_and(|id| !pin(id) || value.base.as_deref().is_none_or(|base| base == id))
             || value.dependencies.len() > 128
             || value.dependencies.iter().any(|(k, v)| !label(k) || !pin(v))
             || value.files.len() + value.deleted.len() > 4096
