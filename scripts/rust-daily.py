@@ -569,6 +569,26 @@ def review(bay, original, project):
     require(note.read_text() == 'host change' and (original / 'other').read_text() == 'reviewed edit', 'keep both')
     confirm('undo', preview('undo', receipt))
     require(not (original / 'other').exists(), 'keep-both reversal')
+    with tempfile.TemporaryDirectory(dir=original.parent) as private:
+        stage = Path(private)
+        (stage / 'base').write_text('before')
+        result = stage / 'result'
+        for direction, destination, prior in [('apply', note, 'host change'),
+                                               ('absorb', project / 'note', 'reviewed edit')]:
+            merge = ['resolve', '--direction', direction, '--choice', 'merge',
+                     '--path', 'note', '--merge-dir', str(stage)]
+            result.write_text('unreviewed')
+            stale = preview(*merge)
+            result.write_text('reviewed edit and host change')
+            bay(direction, '--confirm', stale, refuse=True)
+            require(destination.read_text() == prior, 'stale merge changed destination')
+            receipt = confirm(direction, preview(*merge))
+            require(destination.read_bytes() == result.read_bytes(), 'wrong merged bytes')
+            result.unlink()
+            confirm('undo', preview('undo', receipt))
+            require(note.read_text() == 'host change' and (project / 'note').read_text() == 'reviewed edit',
+                    'merge Undo did not preserve both original inputs')
+    print('Apply and Absorb: manual merge, stale result refusal and Undo without staging passed')
     note.write_text('before')
     receipt = confirm('apply', preview('apply', '--path', 'note'))
     require(note.read_text() == 'reviewed edit' and not (original / 'worker.out').exists(), 'wrong Apply scope')

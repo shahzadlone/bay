@@ -71,6 +71,58 @@ fn interrupted_paired_reset_never_mixes_generations() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn interrupted_promotion_keeps_exactly_one_verified_pair_on_retry() -> Result<()> {
+    if let Some(path) = env::var_os("BAY_TEST_PROMOTION_WORKSPACE") {
+        let ws = Path::new(&path);
+        let host = ws.parent().unwrap().join("host");
+        crate::promote_matched(ws, &host, "approved", Some(1))?;
+        panic!("promotion publication stage not reached");
+    }
+    for stage in ["staged", "renamed", "published"] {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().canonicalize()?;
+        let ws = root.join(Uuid::new_v4().to_string());
+        let host = root.join("host");
+        let project = ws.join("project");
+        for path in [&ws, &host, &project] {
+            crate::disk::mkdir(path)?;
+        }
+        fs::write(project.join("note"), "first")?;
+        save(&ws, "origin", None, Some(1))?;
+        for path in [&project, &host] {
+            fs::write(path.join("note"), "agreed")?;
+        }
+        let status = Command::new(env::current_exe()?)
+            .args([
+                "--exact",
+                "publication::interrupted_promotion_keeps_exactly_one_verified_pair_on_retry",
+            ])
+            .env("BAY_TEST_INDEX_STAGE", stage)
+            .env("BAY_TEST_PROMOTION_WORKSPACE", &ws)
+            .status()?;
+        assert_eq!(status.signal(), Some(libc::SIGKILL));
+        crate::reconcile(&ws)?;
+        let points = list(&ws)?;
+        assert_eq!(points.len(), if stage == "staged" { 1 } else { 2 });
+        assert!(points[0].protected);
+        assert_eq!(points[0].id == "origin", stage == "staged");
+        verify(&ws, &points[0].id)?;
+        let id = crate::promote_matched(&ws, &host, "approved", Some(1))?;
+        assert_eq!(id, crate::promote_matched(&ws, &host, "approved", Some(1))?);
+        let points = list(&ws)?;
+        assert_eq!(points.len(), 2);
+        assert!(points[0].protected && !points[1].protected);
+        assert_eq!(points[0].id, id);
+        assert_eq!(points[0].operation.as_deref(), Some("approved"));
+        assert_eq!(points[0].host_sha256, Some(crate::fingerprint(&host)?));
+        assert_eq!(points[0].tree_sha256, crate::fingerprint(&project)?);
+        verify(&ws, "origin")?;
+        verify(&ws, &id)?;
+    }
+    Ok(())
+}
+
 fn stop(ws: &Path) -> Result<String> {
     save_once(ws, "on_stop", None, Some(1), "stop-2")
 }
