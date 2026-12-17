@@ -268,13 +268,16 @@ fn budget_counts_shared_objects_once_and_never_evicts_to_fit_a_failed_stop() -> 
         .join("history/manifests")
         .join(&list(&ws)?[0].manifest_sha256);
     assert_eq!(both.charged_bytes - exact, fs::metadata(manifest)?.len());
-    let plan = bay_history::set_budget(&ws, Some(both.charged_bytes - 1), true)?;
-    assert_eq!(plan.expiring, [manual.as_str()]);
+    let plan = bay_history::review_budget(&ws, Some(both.charged_bytes - 1))?;
+    assert_eq!(plan.usage().expiring, [manual.as_str()]);
     verify(&ws, &manual)?;
-    bay_history::set_budget(&ws, Some(both.charged_bytes), false)?;
+    let exact = bay_history::review_budget(&ws, Some(both.charged_bytes))?;
+    bay_history::set_budget(&ws, &exact)?;
+    assert!(bay_history::set_budget(&ws, &plan).is_err());
+    verify(&ws, &manual)?;
     pin(&ws, &manual, true, false, None)?;
     assert!(matches!(
-        bay_history::set_budget(&ws, Some(1), false),
+        bay_history::review_budget(&ws, Some(1)),
         Err(Error::Budget { .. })
     ));
     fs::write(
@@ -291,7 +294,7 @@ fn budget_counts_shared_objects_once_and_never_evicts_to_fit_a_failed_stop() -> 
     verify(&ws, &next)?;
     verify(&ws, "origin")?;
     assert_eq!(bay_history::usage(&ws)?.charged_bytes, both.charged_bytes);
-    bay_history::set_budget(&ws, None, false)?;
+    bay_history::set_budget(&ws, &bay_history::review_budget(&ws, None)?)?;
     save(&ws, "on_stop", None, Some(1))?;
     assert!(matches!(verify(&ws, &next), Err(Error::Expired(_))));
     verify(&ws, &manual)?;

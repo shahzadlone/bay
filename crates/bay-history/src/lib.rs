@@ -13,7 +13,9 @@ mod restore;
 mod store;
 mod tree;
 
-pub use budget::{ResetImpact, Storage, Usage, reset_impact, set_budget, usage};
+pub use budget::{
+    BudgetReview, ResetImpact, Storage, Usage, reset_impact, review_budget, set_budget, usage,
+};
 pub use disk::{Capacity, capacity};
 pub use restore::{
     Preview, Receipt, import_file, preview, preview_undo, receipts, reconcile, restore,

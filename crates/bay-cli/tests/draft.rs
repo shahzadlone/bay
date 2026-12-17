@@ -248,6 +248,57 @@ fn profile_head_changes_require_review_for_each_follower() {
 }
 
 #[test]
+fn changing_a_budget_invalidates_approval_even_without_expiry() {
+    let f = Fixture::new();
+    f.enroll();
+    let preview = |n: &str| f.json(&["checkpoint", "budget", n, "-n"]);
+    for invalid in ["0", "0GiB", "1GB", "-1", "+2MiB", "3.5GiB", "16777216TiB"] {
+        f.bad(&["checkpoint", "budget", invalid, "-n"]);
+    }
+    for (amount, bytes) in [("1MiB", 1u64 << 20), ("2GiB", 2 << 30), ("3TiB", 3 << 40)] {
+        let plan = preview(amount);
+        assert_eq!(plan["usage"]["max_storage"], bytes);
+        assert_eq!(plan["plan_id"], preview(&bytes.to_string())["plan_id"]);
+    }
+    let pending = preview("1MiB");
+    assert!(pending["previous_limit"].is_null());
+    let other = preview("2GiB");
+    f.ok(&[
+        "checkpoint",
+        "budget",
+        "2GiB",
+        "--confirm",
+        other["plan_id"].as_str().unwrap(),
+    ]);
+    f.bad(&[
+        "checkpoint",
+        "budget",
+        "1MiB",
+        "--confirm",
+        pending["plan_id"].as_str().unwrap(),
+    ]);
+    let fresh = preview("1MiB");
+    assert_eq!(fresh["previous_limit"], 2u64 << 30);
+    f.ok(&[
+        "checkpoint",
+        "budget",
+        "1MiB",
+        "--confirm",
+        fresh["plan_id"].as_str().unwrap(),
+    ]);
+    let remove = preview("unlimited");
+    assert_eq!(remove["previous_limit"], 1u64 << 20);
+    f.ok(&[
+        "checkpoint",
+        "budget",
+        "unlimited",
+        "--confirm",
+        remove["plan_id"].as_str().unwrap(),
+    ]);
+    assert!(f.json(&["checkpoint", "usage"])["max_storage"].is_null());
+}
+
+#[test]
 fn checkpoint_review_resolves_presets_and_replaces_write_triggers() {
     let f = Fixture::new();
     let ws = f.enroll();

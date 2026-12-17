@@ -238,23 +238,59 @@ pub fn usage(ws: &Path) -> Result<Usage> {
     Store::read(ws)?.measure(None, true)
 }
 
-/// A budget reduction requires independent approval. Dry-run returns the exact
-/// proposed charges and expiring IDs; no cleanup occurs until durable commit.
-pub fn set_budget(ws: &Path, max_storage: Option<u64>, dry_run: bool) -> Result<Usage> {
+pub struct BudgetReview {
+    revision: String,
+    pub previous_limit: Option<u64>,
+    usage: Usage,
+}
+
+impl BudgetReview {
+    pub fn usage(&self) -> &Usage {
+        &self.usage
+    }
+
+    pub fn approval(&self) -> impl Serialize + '_ {
+        (
+            &self.revision,
+            self.usage.max_storage,
+            self.usage.charged_bytes,
+            &self.usage.expiring,
+        )
+    }
+}
+
+/// Free space is observational, not part of the approval. Bind the previous
+/// policy and exact rolling order even when no points would expire.
+pub fn review_budget(ws: &Path, max_storage: Option<u64>) -> Result<BudgetReview> {
     check(
         max_storage != Some(0),
         "checkpoint budget must be positive or unlimited",
     )?;
-    let mut store = if dry_run {
-        Store::read(ws)?
-    } else {
-        Store::write(ws)?
-    };
+    let mut store = Store::read(ws)?;
+    let revision = disk::digest(&store.state)?;
+    let previous_limit = store.state.max_storage;
     store.state.max_storage = max_storage;
+    Ok(BudgetReview {
+        revision,
+        previous_limit,
+        usage: store.budget(None)?,
+    })
+}
+
+pub fn set_budget(ws: &Path, review: &BudgetReview) -> Result<Usage> {
+    let mut store = Store::write(ws)?;
+    check(
+        disk::digest(&store.state)? == review.revision,
+        "history changed since budget review",
+    )?;
+    store.state.max_storage = review.usage.max_storage;
     let usage = store.budget(None)?;
-    if !dry_run {
-        store.state.rolling.drain(..usage.expiring.len());
-        store.publish(!usage.expiring.is_empty())?;
-    }
+    check(
+        usage.expiring == review.usage.expiring
+            && usage.charged_bytes == review.usage.charged_bytes,
+        "checkpoint charges changed since budget review",
+    )?;
+    store.state.rolling.drain(..usage.expiring.len());
+    store.publish(!usage.expiring.is_empty())?;
     Ok(usage)
 }

@@ -403,6 +403,25 @@ fn reset_summary(
     );
 }
 
+fn budget_limit(amount: &str) -> Result<Option<u64>> {
+    if amount == "unlimited" {
+        return Ok(None);
+    }
+    let (digits, factor) = [("MiB", 1 << 20), ("GiB", 1 << 30), ("TiB", 1u64 << 40)]
+        .into_iter()
+        .find_map(|(suffix, factor)| amount.strip_suffix(suffix).map(|n| (n, factor)))
+        .unwrap_or((amount, 1));
+    let bytes = digits
+        .parse::<u64>()
+        .ok()
+        .filter(|&n| n > 0 && !digits.starts_with('+'))
+        .and_then(|n| n.checked_mul(factor))
+        .ok_or_else(|| {
+            Error::Refused("expected positive bytes, whole MiB, GiB, TiB or unlimited".into())
+        })?;
+    Ok(Some(bytes))
+}
+
 fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let retain = cfg.checkpoints.limit();
     match args {
@@ -419,11 +438,12 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         [cmd] if cmd=="receipts"=>return output(&bay_history::receipts(ws)?),
         [cmd] if cmd=="usage"=>return output(&bay_history::usage(ws)?),
         [cmd,amount,options @ ..] if cmd=="budget"=>{
-            let limit=if amount=="unlimited"{None}else{Some(amount.parse::<u64>().map_err(|_|Error::Refused("use bytes or unlimited".into()))?)};
-            let usage=bay_history::set_budget(ws,limit,true)?;
-            let hash=review_id(cfg,cmd,(limit,&usage.expiring,bay_history::list(ws)?))?;
-            if preview(options,&hash)?{return output(&serde_json::json!({"plan_id":hash,"usage":usage}))}
-            return output(&bay_history::set_budget(ws,limit,false)?)
+            let review=bay_history::review_budget(ws,budget_limit(amount)?)?;
+            let hash=review_id(cfg,cmd,review.approval())?;
+            if preview(options,&hash)?{return output(&serde_json::json!({
+                "plan_id":hash,"previous_limit":review.previous_limit,"usage":review.usage()
+            }))}
+            return output(&bay_history::set_budget(ws,&review)?)
         }
         [cmd,id] if cmd=="diff"=>return output(&bay_history::preview(ws,id)?),
         [cmd,id,flag] if cmd=="diff" && flag=="--paired"=>return output(&bay_history::saved_diff(ws,id,None,false)?),

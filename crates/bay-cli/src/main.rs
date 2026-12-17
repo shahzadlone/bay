@@ -55,7 +55,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint extract ID --out NEW_DIRECTORY [--host | --receipt]   recover files separately
   bay checkpoint list [--cause CAUSE]    filter saved points by event
   bay checkpoint diff ID [--paired | TO [--host]]   compare current or saved files
-  bay checkpoint receipts|usage|budget BYTES|verify ID|pin ID|unpin ID|reset
+  bay checkpoint receipts|usage|verify ID|pin ID|unpin ID|reset
+  bay checkpoint budget BYTES|10GiB|unlimited [-n | --confirm PLAN]
   bay restore POINT [--path RELATIVE] [-n | --confirm PLAN]
   bay restore --undo RECEIPT [-n | --confirm PLAN]
   bay entry status|reset|select UUID      manage native conversation or exec receipt
