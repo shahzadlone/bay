@@ -118,6 +118,29 @@ fn bounded_search_reports_byte_ranges_not_symbol_identity() {
 }
 
 #[test]
+fn javascript_structure_excludes_comments_strings_and_member_calls() {
+    use search::Method::{JsCall, JsFunction, Token};
+    let user = Session::new(1);
+    let mut grants = Grants::default();
+    grants.issue(&user, user.grant(10)).unwrap();
+    let text = "// π run()\nfunction run(){obj.run(); run('run');} run`tag`;";
+    let scan = |method| grants.search(&user, id(10), document(&user, text), method, "run")
+        .unwrap().scan(text).unwrap().release(&grants, &user).unwrap();
+    let lexical = scan(Token);
+    assert_eq!(lexical.ranges.len(), 6);
+    assert_eq!(scan(JsFunction).ranges, lexical.ranges[1..2]);
+    assert_eq!(scan(JsCall).ranges, lexical.ranges[3..4]);
+    let broken = "function run( {";
+    let invalid = grants.search(&user, id(10), document(&user, broken), JsFunction, "run").unwrap();
+    assert!(matches!(invalid.scan(broken), Err(Error::Invalid)));
+    let many = "run();".repeat(129);
+    let pending = grants.search(&user, id(10), document(&user, &many), JsCall, "run")
+        .unwrap().scan(&many).unwrap();
+    grants.withdraw(&user, id(10)).unwrap();
+    assert!(matches!(pending.release(&grants, &user), Err(Error::Revoked)));
+}
+
+#[test]
 fn stale_or_withdrawn_search_does_not_release_even_empty_results() {
     use search::Method::Exact;
     let owner = Session::new(1);

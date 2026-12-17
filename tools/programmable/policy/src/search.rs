@@ -9,6 +9,10 @@ use std::ops::Range;
 pub enum Method {
     Exact,
     Token,
+    /// Named function and generator declarations, not variable bindings.
+    JsFunction,
+    /// Direct calls by spelling; not member calls or resolved symbols.
+    JsCall,
 }
 
 /// The trusted adapter supplies the size and digest from the target revision,
@@ -79,6 +83,18 @@ impl Grants {
                 input: document.digest,
             },
         )?;
+        if matches!(method, Method::JsFunction | Method::JsCall) {
+            let path = review.request.path.as_str();
+            if ![".js", ".mjs", ".cjs"]
+                .iter()
+                .any(|suffix| path.ends_with(suffix))
+            {
+                return Err(Error::Invalid);
+            }
+            if document.size > 64 << 10 {
+                return Err(Error::TooLarge);
+            }
+        }
         if document.size > 4 << 20 {
             return Err(Error::TooLarge);
         }
@@ -98,8 +114,16 @@ impl Query<'_> {
         if text.len() as u64 != request.bytes || Pin::digest(text.as_bytes()) != request.input {
             return Err(Error::Stale);
         }
-        let mut ranges = Vec::new();
-        let mut truncated = false;
+        let mut result = Pending {
+            review: self.review,
+            method: self.method,
+            ranges: Vec::new(),
+            truncated: false,
+        };
+        if matches!(self.method, Method::JsFunction | Method::JsCall) {
+            result.javascript(text, self.needle)?;
+            return Ok(result);
+        }
         for (start, matched) in text.match_indices(self.needle) {
             let end = start + matched.len();
             if self.method == Method::Token
@@ -108,22 +132,76 @@ impl Query<'_> {
             {
                 continue;
             }
-            if ranges.len() == 128 {
-                truncated = true;
+            if !result.record(start..end) {
                 break;
             }
-            ranges.push(start..end);
         }
-        Ok(Pending {
-            review: self.review,
-            method: self.method,
-            ranges,
-            truncated,
-        })
+        Ok(result)
     }
 }
 
 impl Pending {
+    fn record(&mut self, range: Range<usize>) -> bool {
+        if self.ranges.len() == 128 {
+            self.truncated = true;
+            return false;
+        }
+        self.ranges.push(range);
+        true
+    }
+
+    fn javascript(&mut self, text: &str, needle: &str) -> Result<()> {
+        use tree_sitter::{ParseOptions, Parser};
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_javascript::LANGUAGE.into())
+            .map_err(|_| Error::Unavailable)?;
+        let start = std::time::Instant::now();
+        let mut over_limit = |_: &tree_sitter::ParseState| start.elapsed().as_millis() >= 250;
+        let options = ParseOptions::new().progress_callback(&mut over_limit);
+        let tree = parser
+            .parse_with_options(
+                &mut |offset, _| &text.as_bytes()[offset..],
+                None,
+                Some(options),
+            )
+            .ok_or(Error::Unavailable)?;
+        if tree.root_node().has_error() {
+            return Err(Error::Invalid);
+        }
+        let mut cursor = tree.walk();
+        loop {
+            let node = cursor.node();
+            let name = match (self.method, node.kind()) {
+                (Method::JsFunction, "function_declaration" | "generator_function_declaration") => {
+                    node.child_by_field_name("name")
+                }
+                (Method::JsCall, "call_expression")
+                    if node
+                        .child_by_field_name("arguments")
+                        .is_some_and(|args| args.kind() == "arguments") =>
+                {
+                    node.child_by_field_name("function")
+                }
+                _ => None,
+            };
+            if let Some(id) = name
+                .filter(|id| id.kind() == "identifier" && text.get(id.byte_range()) == Some(needle))
+            {
+                if !self.record(id.byte_range()) {
+                    return Ok(());
+                }
+            }
+            if !cursor.goto_first_child() {
+                while !cursor.goto_next_sibling() {
+                    if !cursor.goto_parent() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+
     pub fn release(self, grants: &Grants, caller: &impl VerifiedCaller) -> Result<Matches> {
         grants.with_recheck(caller, self.review, |request| Matches {
             target: request.target.clone(),
