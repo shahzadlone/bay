@@ -59,7 +59,10 @@ def run(root, binary):
         return candidate
 
     def review(candidate):
-        attest = ['attest', candidate, sha(b'artifact'), sha(b'inputs'), str(uuid.uuid4())]
+        return review_with(candidate, sha(b'artifact'), sha(b'inputs'))
+
+    def review_with(candidate, artifact, inputs):
+        attest = ['attest', candidate, artifact, inputs, str(uuid.uuid4())]
         bad = call(*attest)['evidence']
         operation = str(uuid.uuid4())
         expires = str(int(time.time()) + 300)
@@ -86,8 +89,20 @@ def run(root, binary):
     submit(b'combined', left, first, reject=True)
     submit(b'combined', left, left, reject=True)
     submit(b'combined', None, right, reject=True)
-    combined = submit(b'combined', left, right)
-    action = review(combined)
+    def payload(candidate):
+        return bytes.fromhex(call('inspect', candidate)['files'][0]['data'])
+
+    # Test the actual result, not a claimed pass from either branch. This
+    # fixture requires preserving both edits in current-head-first order.
+    expected = payload(left) + payload(right)
+    inputs = sha(b'concatenate-v1:' + left.encode() + right.encode())
+    broken = submit(expected[::-1], left, right)
+    assert payload(broken) != expected
+    failed = call('attest', broken, sha(payload(broken)), inputs, str(uuid.uuid4()))['evidence']
+    call('release', failed, str(uuid.uuid4()), str(int(time.time()) + 300), reject=True)
+    combined = submit(expected, left, right)
+    assert payload(combined) == expected
+    action = review_with(combined, sha(expected), inputs)
     preview = call(*action[:4])
     assert preview['release']['previous'] == left and preview['resolves'] == right
     # A disconnected recipient receives the resolution first, then its parents.
@@ -100,7 +115,22 @@ def run(root, binary):
     call(*action, reject=True)
     assert call('inspect', combined)['resolves'] == right
     call('receipt', action[2], reject=True)
+    for revision in (first, left):
+        assert call(*review(revision))['receipt']['candidate'] == revision
+    assert payload(combined) == payload(left) + payload(right)
+    # Hold source, verifier, operation, expiry and generation constant: only
+    # the recipient journal's authority differs.
+    evidence = call('attest', combined, sha(payload(combined)), inputs,
+                    preview['verification']['verifier'], '--passed')['evidence']
+    assert evidence == action[1]
+    local = [*action[:-1], call(*action[:4])['plan_id']]
+    assert local[-1] != action[-1]
+    call(*action, reject=True)
+    call('receipt', action[2], reject=True)
+    recipient = call(*local)['receipt']
+    assert recipient['candidate'] == combined and recipient['policy'] != preview['release']['policy']
     cmd[-1] = store
+    call('receipt', local[2], reject=True)
     missing = root / 'withheld'
     (store / right).rename(missing)
     call(*action, reject=True)
