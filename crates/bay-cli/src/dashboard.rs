@@ -236,7 +236,13 @@ pub(crate) fn browse(root: &Path) -> Result<()> {
         if let Some(row) = items.get(selected) {
             if action != "refresh" {
                 if let Err(e) = invoke(root, row, action) {
-                    notice = format!("{e:?}");
+                    let reason = e.to_string();
+                    let summary = match action {
+                        "stop" => "Stop failed · check status before retrying",
+                        "checkpoint" => "Save failed · check history before retrying",
+                        _ => "Action failed",
+                    };
+                    notice = format!("{summary}: {}", reason.escape_debug());
                 }
             }
         }

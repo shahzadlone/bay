@@ -104,7 +104,7 @@ def exercise(base, runsc, pi):
             raise RuntimeError((args, p.returncode, p.stdout, p.stderr))
         return p.stdout.strip()
 
-    def terminal(args, marker, action, pointer=None):
+    def terminal(args, marker, action, pointer=None, proof=b'proof=81'):
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 35, 132, 0, 0))
         process = subprocess.Popen([BAY, *args], cwd=cwd, env=env, stdin=slave, stdout=slave, stderr=slave)
@@ -133,7 +133,7 @@ def exercise(base, runsc, pi):
                 os.write(master, action)
             elif action:
                 os.write(master, action)
-                expect(b'proof=81')
+                expect(proof)
                 os.write(master, b'\x1d')
             else:
                 os.write(master, b'q')
@@ -232,7 +232,22 @@ def exercise(base, runsc, pi):
         terminal([], b'Ctrl-]', b'echo latest > marker; echo durable > ~/saved; sync; echo proof=$((9*9))\r')
         interrupt(ws)
         assert json.loads(run('checkpoint', 'list')) == before
-        terminal([], b'Ctrl-]', b'[[ $(<marker) = latest && $(<~/saved) = durable ]] && echo proof=$((9*9))\r')
+        terminal([], b'Ctrl-]', b'[[ $(<marker) = latest && $(<~/saved) = durable ]] && mkfifo pending && echo proof=$((9*9))\r')
+
+        def rejected_save(master, expect, screen):
+            for key, operation, failure in [(b'c', b'checkpoint', b'Save failed'), (b'S', b'stop', b'Stop failed')]:
+                screen.clear()
+                os.write(master, b'/trial\r' + key)
+                expect(b'Confirm ' + operation + b'?')
+                os.write(master, b'y')
+                expect(failure)
+                expect(b'special file')
+                assert json.loads(run('terminals'))['primary']
+                assert (ws / 'project/marker').read_text() == 'latest\n'
+
+        terminal(['-i'], b'Workspaces', rejected_save)
+        terminal([], b'Ctrl-]', b'[[ -p pending ]] && unlink pending && echo recovered=$((9*8))\r',
+                 proof=b'recovered=72')
         run('stop')
         assert len(json.loads(run('checkpoint', 'list'))) == len(before) + 1
         print('Draft: abrupt controller loss, exact history, latest durable files and graceful reopen passed')
