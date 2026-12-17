@@ -29,14 +29,9 @@ fn local(ws: &Path, cfg: &Config, live: bool) -> Value {
 
 pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool) -> Result<()> {
     let mut value = local(ws, cfg, true);
-    let pending = config::pending(root, ws, cfg);
-    value["settings_pending"] = (!matches!(pending, Ok(false))).into();
-    value["settings_review"] = match pending {
-        Ok(false) => "current",
-        Ok(true) => "pending",
-        Err(_) => "unavailable",
-    }
-    .into();
+    let review = preference_state(root, ws, cfg);
+    value["settings_pending"] = (review != "current").into();
+    value["settings_review"] = review.into();
     value["entry_argv"] =
         if cfg.barrier.private_kernel() && cfg.entry.kind == "shell" && cfg.entry.argv.is_empty() {
             json!(["/bin/sh"])
@@ -68,6 +63,14 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool) -> Resu
     Ok(())
 }
 
+fn preference_state(root: &Path, ws: &Path, cfg: &Config) -> &'static str {
+    match config::pending(root, ws, cfg) {
+        Ok(false) => "current",
+        Ok(true) => "pending",
+        Err(_) => "unavailable",
+    }
+}
+
 fn rows(root: &Path, live: bool, git: bool, interactive: bool) -> Result<Vec<Value>> {
     let mut items = Vec::new();
     for record in bay_core::list(root)? {
@@ -83,6 +86,9 @@ fn rows(root: &Path, live: bool, git: bool, interactive: bool) -> Result<Vec<Val
     for ws in store::workspaces(root)? {
         let cfg = config::load(root, &ws)?;
         let mut value = local(&ws, &cfg, live);
+        if interactive {
+            value["settings_review"] = preference_state(root, &ws, &cfg).into();
+        }
         if git && ws.join("machine.json").try_exists()? {
             value["git"] = Value::String("guest holds latest files · stop to inspect".into());
         } else if git {
@@ -316,9 +322,10 @@ fn choose(
         if let Some((_, row)) = filtered.get(pos) {
             writeln!(
                 out,
-                "\r\n {} · {}\r",
+                "\r\n {} · {} · Preferences: {}\r",
                 text(row, "id"),
-                text(row, "entry_kind")
+                text(row, "entry_kind"),
+                text(row, "settings_review")
             )?;
             if let Some(all) = trials {
                 let mut count = 0;

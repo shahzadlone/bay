@@ -395,7 +395,7 @@ pub(crate) fn select(root: &Path, query: Option<&str>) -> Result<Option<(PathBuf
     Ok(matches.pop())
 }
 
-pub(crate) fn review(root: &Path, ws: &Path, cfg: &Config, confirm: Option<&str>) -> Result<()> {
+fn proposal(root: &Path, ws: &Path, cfg: &Config) -> Result<Config> {
     let next = config::resolve(
         root,
         &store::read(&ws.join("bay.toml"))?,
@@ -408,16 +408,67 @@ pub(crate) fn review(root: &Path, ws: &Path, cfg: &Config, confirm: Option<&str>
             && cfg.barrier == next.barrier,
         "identity or workspace changes require rename or migration"
     );
+    Ok(next)
+}
+
+fn preview(root: &Path, ws: &Path, cfg: &Config, next: &Config, hash: &str) -> Result<()> {
+    println!(
+        "Active:\n{}\nProposed:\n{}\nReview ID: {hash}",
+        toml::to_string_pretty(cfg)?,
+        toml::to_string_pretty(next)?
+    );
+    bay_profiles::install(root, ws, &next.pins, true)?;
+    io::stdout().flush()?;
+    Ok(())
+}
+
+pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Config>> {
+    if !io::stderr().is_terminal() || crate::runtime::state(ws) != "stopped" {
+        return Ok(None);
+    }
+    match config::pending(root, ws, cfg) {
+        Ok(false) => return Ok(None),
+        Err(_) => {
+            eprintln!(
+                "Preferences unavailable · using approved settings. Inspect with bay config refresh -n."
+            );
+            return Ok(None);
+        }
+        Ok(true) => {}
+    }
+    match prompt(&format!(
+        "{} · Preferences changed. Type review, cancel, or Enter for later: ",
+        cfg.name
+    ))?
+    .as_str()
+    {
+        "" => return Ok(None),
+        "review" => {}
+        _ => return Err(crate::Error::Refused("open cancelled".into())),
+    }
+    let _guard = crate::runtime::offline(ws)?;
+    require!(config::load(root, ws)? == *cfg, "workspace changed; reopen");
+    if cfg.workspace.exchange {
+        bay_reconcile::ensure_ready(ws)?;
+    }
+    let next = proposal(root, ws, cfg)?;
+    let hash = config::digest(&next)?;
+    preview(root, ws, cfg, &next, &hash)?;
+    match prompt("Type adopt to approve these settings, cancel, or Enter for later: ")?.as_str() {
+        "" => Ok(None),
+        "adopt" => {
+            review(root, ws, cfg, Some(&hash))?;
+            Ok(Some(next))
+        }
+        _ => Err(crate::Error::Refused("open cancelled".into())),
+    }
+}
+
+pub(crate) fn review(root: &Path, ws: &Path, cfg: &Config, confirm: Option<&str>) -> Result<()> {
+    let next = proposal(root, ws, cfg)?;
     let hash = config::digest(&next)?;
     match confirm {
-        None => {
-            println!(
-                "Active:\n{}\nProposed:\n{}\nReview ID: {hash}",
-                toml::to_string_pretty(cfg)?,
-                toml::to_string_pretty(&next)?
-            );
-            bay_profiles::install(root, ws, &next.pins, true)?;
-        }
+        None => preview(root, ws, cfg, &next, &hash)?,
         Some(id) => {
             require!(hash == id, "review expired; preview again");
             store::put(&ws.join("updating"), id.as_bytes())?;

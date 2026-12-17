@@ -335,6 +335,11 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
                     "use a terminal or bay exec"
                 );
             }
+            if cmd == "open" {
+                if let Some(approved) = workspace::offer(root, &ws, &cfg)? {
+                    return runtime::client(&ws, &approved, cmd);
+                }
+            }
             runtime::client(&ws, &cfg, cmd)
         }
         "exec" => {

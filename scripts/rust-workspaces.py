@@ -128,7 +128,7 @@ def exercise(base, runsc, pi):
             expect(marker)
             if callable(action):
                 action(master, expect, screen)
-                os.write(master, b'q')
+                os.write(master, b'q' if args == ['-i'] else b'\x1d')
             elif action == b'\x1d':
                 os.write(master, action)
             elif action:
@@ -225,6 +225,38 @@ def exercise(base, runsc, pi):
     cwd = base / 'draft'
     cwd.mkdir(mode=0o700)
     ident = run('enroll', 'trial', '--empty', '--bind', '.', '--yes')
+    preferences = state / 'workspaces' / ident / 'bay.toml'
+    preferences.write_text(preferences.read_text() + '\n[network]\nmode = "off"\n')
+
+    def settings(master, expect, screen):
+        os.write(master, b'/trial\r')
+        expect(b'Preferences: pending')
+
+    def later(master, expect, screen):
+        os.write(master, b'\r')
+        expect(b'Ctrl-]')
+
+    def approve(master, expect, screen):
+        os.write(master, b'review\r')
+        expect(b'Proposed:')
+        expect(b'Type adopt')
+        assert b'mode = "off"' in screen
+        os.write(master, b'adopt\r')
+        expect(b'Ctrl-]')
+
+    terminal(['-i'], b'Workspaces', settings)
+    try:
+        terminal([], b'Preferences changed', later)
+        assert json.loads(run('plan'))['network'] == 'balanced'
+        terminal([], b'Ctrl-]', b'\x1d')
+        run('stop')
+        terminal([], b'Preferences changed', approve)
+        assert json.loads(run('plan'))['network'] == 'off'
+        run('stop')
+    finally:
+        if (preferences.parent / 'control.sock').exists():
+            run('emergency-stop')
+    print('Settings: console, Later, uninterrupted warm reattach, cold review and adoption passed')
     run('exec', 'trial', '--', '/bin/bash', '-c', 'echo original > marker')
     before = json.loads(run('checkpoint', 'list'))
     ws = state / 'workspaces' / ident
@@ -249,7 +281,9 @@ def exercise(base, runsc, pi):
         terminal([], b'Ctrl-]', b'[[ -p pending ]] && unlink pending && echo recovered=$((9*8))\r',
                  proof=b'recovered=72')
         run('stop')
-        assert len(json.loads(run('checkpoint', 'list'))) == len(before) + 1
+        after = json.loads(run('checkpoint', 'list'))
+        assert after[0]['cause'] == 'stop' and after[0]['sequence'] == before[0]['sequence'] + 1
+        assert after[1:] == before[:2] + [before[-1]]
         print('Draft: abrupt controller loss, exact history, latest durable files and graceful reopen passed')
     finally:
         if (ws / 'control.sock').exists():
