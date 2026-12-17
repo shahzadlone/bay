@@ -275,6 +275,8 @@ The pilot needs writable `/dev/shm` (tmpfs) for temporary synthetic header value
 
 `--qwen` adds arithmetic and a coding task. A private lab adapter translates the pinned model's fenced JSON into an OMP function call only for `write` targeting `triple.py`. It does not supply the implementation. The runner compares the model source with the resulting file, checks for unrelated changes and revokes both routes before testing the function **inside Bay**. This adapter is not a general-purpose way to run model output. See [evidence and exclusions](../acceptance.md#private-process-draft-pilot).
 
+The pilot also runs a private smart-HTTP Git server. It needs Git's `http-backend` and a disposable bare repository, which the runner creates. No remote account or real token is used. On a Balanced Draft, fetch and push are different permissions. Granting one does not authorize the other. A push grant authorizes the repository operation, **not** just a branch or a reviewed diff; keep push disabled unless all processes in that run should have it.
+
 **Native tool calls.** Replace `--qwen` in the command above with one of:
 
 - `--native-tools`: the 0.5B fixture with required tool choice and a tool-call prefix. The model supplies the arguments; the server response goes to OMP unchanged.

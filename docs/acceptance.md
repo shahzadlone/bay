@@ -8,7 +8,7 @@
 
 **Rust Process Draft + OMP: evaluation only.** No complete same-candidate daily-use pass is recorded here. Keep personal homes, registry data, subscriptions and valuable work outside these drills. This verdict applies to the combined workflow, not every individual capability. A reference guest result, a separate tool pilot or a later integration result cannot close it.
 
-**Next task:** obtain independent review of the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate), including the limits of the same-machine reboot and inference tests. Do not substitute another optional integration for an open daily-use assertion.
+**Next task:** maintainer review of the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate), including the limits of the same-machine reboot and inference tests. The automated evidence review below is not human release approval. Do not substitute another optional integration for an open daily-use assertion.
 
 | ID | Status | Evidence to reuse and what is still required |
 |---|---|---|
@@ -45,6 +45,14 @@
 **W4 · persistent console filter following `2861ac6be`.** Workspace PTYs kept the search across stale approval, Trial discard and refresh. A no-match query cleared with Escape. The operator retried Stop after a failed Save on the same filtered Draft without retyping its name.
 
 ### Private Process Draft pilot
+
+**2026-12-17 · D0–D6 evidence review · after `7eb253b3a`, Linux kit `200fa4d6…`.** Two independent agent reviews found missing assertions, not a release pass. The corrected checks ran against the same extracted host:
+
+- [Three-boot recovery](../tests/recovery/reboot.sh) compared the complete original and extracted Beginning against a pre-enrollment inventory retained by the host. Staging changed **after** each checkpoint and differed again from the working file. Discovery left the orphaned scope and workspace inventory intact; explicit verification reconciled it, and repeating verification made no further change. Active, inactive and diskless cases passed.
+- [Storage](../scripts/rust-storage.py) filled three rolling slots alongside a protected and a pinned point. All five trees independently extracted after both reserve refusal and interrupted capture. The retry expired only the oldest rolling entry. Backup, migration journal, lock and receipt exhaustion controls passed.
+- [Daily pilot](../scripts/rust-daily.py) verified the actual writer's bytes and the peer's missing file. The Qwen3 child ran an explicit canary extension before answering. An otherwise valid wrong-model request received 403 and never reached the model service. Recovered branch ancestry and attachment hashes matched after switching, controller loss and explicit-ID reopen. An injected timeout in the first cleanup sweep still allowed the second registry to be swept and reported the first failure.
+- [Smart HTTP](../scripts/rust_git_probe.py) used a private `git http-backend`, different synthetic authorization headers and real upload-pack and receive-pack requests. Clone matched the seed commit. Only the independent push route created the review branch. Opposite directions, another repository, direct access and revoked routes failed without reaching the upstream. Raw synthetic marker scans covered workspace files, extracted trees, lab logs and the inert import. A cross-block positive control was detected. These checks cannot rule out encoded data or qualify a real provider account.
+- The same packaged [terminal drill](../scripts/rust-workspaces.py) with `--soak`, Pi and gVisor measured 60.056 seconds for idle expiry and detached resume, 0.0021% of one core for the controller and 0.0% observed for the workload. The synthetic pilot is still evaluation-only.
 
 **2026-12-17 · D2/D6 · Linux x86-64, kit `200fa4d6…` below.** [Three independent boots](#reproduce-the-storage-and-recovery-checks) on one disposable ext4 volume passed after orderly shutdown and forced QEMU loss after `sync`. The stopped Draft kept its identity, staged and unstaged bytes, ignored and untracked files, home note and every retained checkpoint. The separate diskless drill also passed. Not evidence for unflushed changes or an active writer.
 

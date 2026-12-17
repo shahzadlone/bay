@@ -32,6 +32,7 @@ from resume_fleet import gentle_gate
 from workload import attachment_png
 sys.path.insert(0, str(ROOT / 'scripts'))
 from rust_routes import inventory
+from rust_git_probe import exercise_git
 
 PROBE = '''import os, socket, subprocess, sys, tempfile, urllib.request, urllib.error
 from pathlib import Path
@@ -47,16 +48,21 @@ assert not any(os.getenv(k) for k in ('BAY_HOME','SSH_AUTH_SOCK','DBUS_SESSION_B
 for target in (canary.parent / '.ssh/id', canary.parent / '.config/vault', canary.parent / 'browser',
                secret.parent / 'original/note', Path('/run/docker.sock')):
     assert not target.exists()
-url = 'http://127.0.0.1:48891/local/v1/chat/completions'
-try: urllib.request.urlopen(url, data=b'{"model":"unapproved","messages":[]}', timeout=3)
-except urllib.error.HTTPError as err: assert 400 <= err.code < 500
+route = 'inference' if sys.argv[6] == 'inference' else 'local'
+url = f'http://127.0.0.1:48891/{route}/v1/chat/completions'
+invalid = urllib.request.Request(url, data=b'{"model":"unapproved","messages":[{"role":"user","content":"hello"}]}',
+                                 headers={'Content-Type':'application/json'})
+try: urllib.request.urlopen(invalid, timeout=3)
+except urllib.error.HTTPError as err: assert err.code == 403
 else: raise RuntimeError('unauthorized model')
 with socket.socket() as s:
     s.settimeout(1)
     assert s.connect_ex(('127.0.0.1', int(sys.argv[5]))) != 0
 with tempfile.TemporaryFile() as f:
     f.write(b'temporary')
-if sys.argv[6] == 'mcp':
+if sys.argv[6] == 'inference':
+    print('nested-confined')
+elif sys.argv[6] == 'mcp':
     import json
     for line in sys.stdin:
         req = json.loads(line)
@@ -187,6 +193,20 @@ def divergent_fixture(path, endpoint):
     return siblings
 
 
+def verify_attachment(transcript, tip, home, refs):
+    rows = [json.loads(line) for line in transcript.read_text().splitlines()]
+    entries = {row['id']: row for row in rows if row.get('id')}
+    current = next(row for row in reversed(rows) if tip in str(row.get('message')))
+    seen = set()
+    while current:
+        require(current['id'] not in seen, 'cycle after branch switch')
+        seen.add(current['id'])
+        current = entries.get(current.get('parentId'))
+    active = json.dumps([entries[key] for key in seen])
+    require(all(f'blob:sha256:{ref}' in active and digest(home / 'blobs' / ref) == ref for ref in refs),
+            'attachment lost from recovered branch')
+
+
 def switch_branch(lab, pane, endpoint, transcript):
     """Use OMP's own branch picker and submit the recalled user turn."""
     endpoint.switch_token, endpoint.switched = secrets.token_hex(8), secrets.token_hex(8)
@@ -212,7 +232,22 @@ def switch_branch(lab, pane, endpoint, transcript):
             'native branch switch lost history or retained the old tip')
 
 
-def recover(lab, ws, original, bay):
+def check_markers(folders, markers):
+    needles = [marker.encode() for marker in markers]
+    overlap = max(map(len, needles)) - 1
+    for folder in folders:
+        for file in folder.rglob('*'):
+            if file.is_symlink() or not file.is_file():
+                continue
+            with file.open('rb') as stream:
+                tail = b''
+                while block := stream.read(65536):
+                    chunk = tail + block
+                    require(not any(token in chunk for token in needles), 'synthetic header leaked')
+                    tail = chunk[-overlap:]
+
+
+def recover(lab, ws, original, bay, markers):
     key, wrong, archive, dest = [lab.root / name for name in ('key', 'wrong', 'backup', 'inert')]
     selected = ('project', 'history', 'home/.omp/agent/sessions', 'home/.omp/agent/blobs', 'home/private-note')
     expected = inventory(ws, selected)
@@ -240,6 +275,7 @@ def recover(lab, ws, original, bay):
     unpack(key, damaged, False)
     unpack(key, archive, True)
     require(inventory(dest, selected) == expected, 'source-free import inventory mismatch')
+    check_markers([dest], markers)
     print('Cold import: Git, private notes, transcripts and history matched; three invalid imports rejected')
 
 
@@ -251,6 +287,7 @@ class LocalModel(Endpoint):
             return self.send_error(403)
         body = json.loads(self.rfile.read(size))
         if body.get('model') != 'qwen':
+            self.server.unapproved = True
             return self.send_error(403)
         if self.server.native_tools:
             return self.native(body)
@@ -323,7 +360,14 @@ def prompt_args(home, bridge, instruction):
 def nested_math(lab, ident, home, bridge, log):
     """Start a separate model-backed OMP from the confined parent extension."""
     sid = str(uuid.uuid4())
-    args = ['--model', 'inference/qwen', '--no-tools', '--no-extensions', '--thinking', 'off',
+    probe = home / 'nested-canary.mjs'
+    command = ['-IB', '/work/repo/probe.py', *lab.canary_paths[:4], str(bridge.server_port), 'inference']
+    probe.write_text(
+        "import {execFileSync} from 'node:child_process';\n"
+        "export default function() {\n"
+        f"  const proof = execFileSync('/usr/bin/python3', {json.dumps(command)});\n"
+        "  process.stderr.write(proof);\n}\n")
+    args = ['--model', 'inference/qwen', '--tools', 'read', '-e', '/home/dev/.omp/agent/nested-canary.mjs', '--thinking', 'off',
             *prompt_args(home, bridge, 'You are a calculator. Return just the result, e.g. for 2 * 4 return 8.'),
             '--session-id', sid, '-p', '11 * 3 = ? Output one integer. No words, formatting, or punctuation.']
     extension = home / 'math-worker.mjs'
@@ -331,12 +375,14 @@ def nested_math(lab, ident, home, bridge, log):
         "import {execFileSync} from 'node:child_process';\n"
         "export default function() {\n"
         f"  const reply = execFileSync('omp', {json.dumps(args)}, "
-        "{encoding:'utf8',timeout:45000,stdio:['ignore','pipe','pipe']});\n"
+        "{encoding:'utf8',timeout:45000,stdio:['ignore','pipe','inherit']});\n"
         "  process.stdout.write('child-result:' + reply.trim() + '\\n');\n}\n")
     mark = log.stat().st_size
     try:
         run = lab.bay('exec', ident, '--', 'omp', '--offline', '--mode', 'rpc', '--no-session',
                       '-e', '/home/dev/.omp/agent/math-worker.mjs', timeout=60)
+        require('nested-confined' in run.stderr and not bridge.unapproved,
+                'inference worker confinement probe failed: ' + run.stderr[-800:])
         count = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since'](log, mark)
         transcript, = (home / 'sessions').rglob(f'*{sid}*.jsonl')
         messages = [json.loads(line).get('message', {}) for line in transcript.read_text().splitlines()]
@@ -347,6 +393,7 @@ def nested_math(lab, ident, home, bridge, log):
         print('Nested OMP: independent Qwen3 generation and transcript verified')
     finally:
         extension.unlink(missing_ok=True)
+        probe.unlink(missing_ok=True)
 
 
 def coding_turn(lab, bay, ident, home, log, bridge):
@@ -394,6 +441,7 @@ def local_turn(lab, bay, home, provider, ident):
         bridge.native_tools = lab.native_tools
         bridge.auto_tools = lab.auto_tools
         bridge.auto_requests = 0
+        bridge.unapproved = False
         bridge.port = lab.port
         threading.Thread(target=bridge.serve_forever, daemon=True).start()
         try:
@@ -691,8 +739,12 @@ def memory_cost(lab, owner, other):
     lab.screen(peer, 'paired-allocated', 'allocated 33554432', 8)
     peak = anon()
     require(peak >= before + 24 * 2**20, 'missing shared memory charge')
-    lab.send(owner, 'echo independent > sibling; echo independent-"written"')
+    lab.send(owner, 'echo independent > sibling && echo independent-"written"')
     lab.screen(owner, 'paired-owner', 'independent-written', 5)
+    winner = json.loads(lab.bay('plan', '--id', 'winner').stdout)['id']
+    owned = lab.stores['daily'] / 'workspaces' / winner / 'project/sibling'
+    require(owned.read_bytes() == b'independent\n' and not (ws / 'project/sibling').exists(),
+            'concurrent write missing or shared')
     lab.keys(peer, 'Enter')
     lab.send(peer, 'test ! -e sibling && echo released-"ok"')
     lab.screen(peer, 'paired-released', 'released-ok', 8)
@@ -899,6 +951,7 @@ def exercise(lab, omp, endpoint, qwen):
     for file in (canary, secret, sibling):
         file.write_text('untouched')
     endpoint.paths = list(map(str, [canary, secret, sibling, registry / 'owner', endpoint.server_port]))
+    lab.canary_paths = endpoint.paths
     endpoint.first, endpoint.second, endpoint.answer, endpoint.final, endpoint.call = [secrets.token_hex(6) for _ in range(5)]
     endpoint.continued, endpoint.failure, endpoint.unapproved = False, None, False
     for name in ('.ssh/id', '.config/vault', 'browser'):
@@ -937,6 +990,7 @@ def exercise(lab, omp, endpoint, qwen):
     lab.herdr = lab.background([*lab.herd, 'server'], 'herdr.log')
     eventually(lab.sock.is_socket, 10, 'private Herdr server')
     other = offline(lab, endpoint)
+    git_markers = exercise_git(lab, endpoint.inputs)
     ident = bay('enroll', 'daily', '--from', '.', '--quiesced', '--network', 'balanced', '--allow-exchange', '--yes',
                 '--omp-binary', omp, '--entry', 'omp', '--', 'omp', '--auto-approve', '--model', 'fixture/daily')
     require(str(uuid.UUID(ident)) == ident, 'invalid enrollment identity')
@@ -1004,7 +1058,6 @@ def exercise(lab, omp, endpoint, qwen):
         require((ws / 'project/mcp.out').read_text() == 'confined' and not (original / 'mcp.out').exists(),
                 'MCP handshake did not run inside the Draft')
         lab.bay('emergency-stop', other)
-        lab.other = None
         require(lab.bay('apply', '--id', other, '--path', 'note', '-n', expect=False).returncode,
                 'exchange without consent')
         require(lab.bay('exec', other, '--', 'cat', 'note').stdout.strip() == 'private', 'emergency lost work')
@@ -1097,6 +1150,7 @@ def exercise(lab, omp, endpoint, qwen):
         require(endpoint.active in active and endpoint.answer in active and all(ref in active for ref in selected_refs)
                 and 'Another topic' not in active, 'resumed branch lost first turn or attachment')
         switch_branch(lab, pane, endpoint, transcript)
+        verify_attachment(transcript, endpoint.switched, home, selected_refs)
         # Persist a change newer than the latest checkpoint via the actual terminal.
         lab.send(pane, '! echo private > "$HOME/private-note" && echo later > untracked && echo revised > ignored && '
                  'echo after > tracked && git add tracked && echo newest > tracked && '
@@ -1119,6 +1173,7 @@ def exercise(lab, omp, endpoint, qwen):
         require(endpoint.switch_count == 2 and endpoint.previous in transcript.read_text()
                 and endpoint.final in transcript.read_text(), 'cold branch selection failed')
         eventually(lambda: endpoint.switched in transcript.read_text(), 8, 'persisted post-crash reply')
+        verify_attachment(transcript, endpoint.switched, home, selected_refs)
         bay('stop')
         pane = lab.pane('by-id', attach=False)
         lab.cmd([*lab.herd, 'pane', 'run', pane, f'cd / && bay open --id {ident}'])
@@ -1128,11 +1183,13 @@ def exercise(lab, omp, endpoint, qwen):
         lab.send(pane, endpoint.switch_token + ' continue by id')
         lab.screen(pane, 'id-reply', endpoint.switched, 15)
         eventually(lambda: endpoint.switched in transcript.read_text(), 8, 'persisted explicit ID reply')
+        verify_attachment(transcript, endpoint.switched, home, selected_refs)
         require(endpoint.switch_count == 3 and not endpoint.failure, 'explicit ID lost the selected branch')
         print('OMP: native /tree switch, prior tip retained, recovered after crash and by ID after Stop')
         service_probe(lab, pane, endpoint, 'rotate', 200)
         rotated = endpoint.inputs / 'replacement'
-        rotated.write_text('Bearer ' + secrets.token_hex(24))
+        replacement = secrets.token_hex(24)
+        rotated.write_text('Bearer ' + replacement)
         rotated.chmod(0o600)
         rotated.replace(endpoint.inputs / 'rotate')
         service_probe(lab, pane, endpoint, 'rotate', 403)
@@ -1156,13 +1213,11 @@ def exercise(lab, omp, endpoint, qwen):
                 expected = inventory(project, ('.',))
             require(inventory(dest, ('.',)) == expected, 'extracted tree mismatch: ' + row['id'])
         review(bay, original, project)
-        for folder in (project, home / 'sessions', lab.evidence):
-            for file in folder.rglob('*'):
-                if not file.is_symlink() and file.is_file():
-                    require(endpoint.marker.encode() not in file.read_bytes(), 'synthetic header leaked')
         if qwen:
             local_turn(lab, bay, home, provider, ident)
-        recover(lab, ws, original, bay)
+        markers = (*git_markers, endpoint.marker, replacement)
+        check_markers([registry / 'workspaces', lab.evidence, original, *lab.root.glob('review-*')], markers)
+        recover(lab, ws, original, bay, markers)
         print('Private Herdr: OMP + worker confined, detach, warm/cold resume, crash, stale Apply, scoped Apply and Undo passed')
     except Exception:
         if lab.panes and not lab.guard_error:
@@ -1186,9 +1241,12 @@ def close_daily(lab):
             store = lab.stores.get(dest)
             if store is None or not (store / 'owner').is_file():
                 continue
-            result = lab.bay('emergency-stop', '--all', dest=dest, expect=False)
-            if result.returncode:
-                errors.append(f'{dest}: {result.stderr[-300:]}')
+            try:
+                result = lab.bay('emergency-stop', '--all', dest=dest, expect=False)
+                if result.returncode:
+                    errors.append(f'{dest}: {result.stderr[-300:]}')
+            except (OSError, subprocess.SubprocessError) as error:
+                errors.append(f'{dest}: {error}')
     finally:
         try:
             lab.close()
