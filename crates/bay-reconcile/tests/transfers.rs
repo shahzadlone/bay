@@ -66,6 +66,72 @@ impl Project {
 }
 
 #[test]
+fn manual_merge_checks_inputs_and_undo_without_false_agreement() -> Result<()> {
+    for direction in ["apply", "absorb"] {
+        let p = Project::new()?;
+        let (src, dst) = if direction == "apply" {
+            (&p.draft, &p.host)
+        } else {
+            (&p.host, &p.draft)
+        };
+        let src = src.join("src/a");
+        let dst = dst.join("src/a");
+        fs::write(&src, "incoming")?;
+        fs::write(&dst, "local")?;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().canonicalize()?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+        let args = [
+            "resolve",
+            "--direction",
+            direction,
+            "--path",
+            "src/a",
+            "--choice",
+            "merge",
+            "--merge-dir",
+            path.to_str().unwrap(),
+            "-n",
+        ];
+        let base = path.join("base");
+        let result = path.join("result");
+        fs::write(&base, "wrong")?;
+        fs::write(&result, "combined")?;
+        assert!(p.command(&args).is_err());
+        fs::write(&base, "initial")?;
+        fs::write(&result, vec![b'a'; 256 * 1024 + 1])?;
+        assert!(p.command(&args).is_err());
+        fs::remove_file(&result)?;
+        symlink(&src, &result)?;
+        assert!(p.command(&args).is_err());
+        fs::remove_file(&result)?;
+        for bad in ["<<<<<<< unresolved", "both\0", "incoming", "local"] {
+            fs::write(&result, bad)?;
+            assert!(p.command(&args).is_err());
+        }
+        fs::write(&result, "combined")?;
+        let id = p.preview(&args)?;
+        assert_eq!(fs::read(&dst)?, b"local");
+        fs::write(&result, "revised")?;
+        assert!(p.command(&[direction, "--confirm", &id]).is_err());
+        let id = p.preview(&args)?;
+        fs::write(&src, "another")?;
+        assert!(p.command(&[direction, "--confirm", &id]).is_err());
+        assert_eq!(fs::read(&dst)?, b"local");
+        let id = p.preview(&args)?;
+        p.command(&[direction, "--confirm", &id])?;
+        assert_eq!(fs::read(&dst)?, b"revised");
+        assert_eq!(fs::read(&src)?, b"another");
+        assert_eq!(changed(&p.ws)?, 1);
+        dir.close()?;
+        let undo = p.preview(&["undo", &id, "-n"])?;
+        p.command(&["undo", "--confirm", &undo])?;
+        assert_eq!(fs::read(&dst)?, b"local");
+    }
+    Ok(())
+}
+
+#[test]
 fn apply_preserves_host_only_edits_and_refuses_stale_undo() -> Result<()> {
     let p = Project::new()?;
     fs::write(p.host.join("src/b"), b"host only")?;

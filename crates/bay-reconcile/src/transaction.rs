@@ -27,7 +27,9 @@ fn prepare(store: &Store, plan: &Plan, pair: &Pair, stage: &File) -> Result<()> 
             _ => return Err(Error::Stale),
         }
         let Some(after) = &entry.source else { continue };
-        let mut input = if plan.request.undo.is_some() {
+        let mut input = if entry.action == Action::Merge {
+            crate::merge::result(plan)?
+        } else if plan.request.undo.is_some() {
             store.preimage(after)?
         } else {
             let path = if entry.action == Action::KeepBoth {
@@ -66,7 +68,9 @@ fn install(stage: &File, slot: &str, dest: &File, entry: &Entry) -> Result<()> {
         Action::Add | Action::KeepBoth => {
             renameat_with(stage, slot, &parent, name, RenameFlags::NOREPLACE)?
         }
-        Action::Replace => renameat_with(stage, slot, &parent, name, RenameFlags::EXCHANGE)?,
+        Action::Replace | Action::Merge => {
+            renameat_with(stage, slot, &parent, name, RenameFlags::EXCHANGE)?
+        }
         Action::Delete => renameat_with(&parent, name, stage, slot, RenameFlags::NOREPLACE)?,
         _ => unreachable!(),
     }
@@ -99,7 +103,7 @@ fn verify(pair: &Pair, plan: &Plan) -> Result<()> {
             } else {
                 &entry.path
             };
-            if image(src, path)? != entry.source {
+            if image(src, path)?.as_ref() != plan.incoming.as_ref().or(entry.source.as_ref()) {
                 return Err(Error::Stale);
             }
         }

@@ -2,6 +2,7 @@
 //! owns the workspace lock and authorizes the operator, roots and direction.
 
 mod cli;
+mod merge;
 mod review;
 mod store;
 mod transaction;

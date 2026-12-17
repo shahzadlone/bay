@@ -28,6 +28,8 @@
 
 **W2/W4 · interactive preference review following `3c70da69e`.** Linux debug host, [workspace PTYs](../scripts/rust-workspaces.py) with Pi and runsc. A pending network change appeared in `bay -i`; Later kept Balanced, reattachment did not interrupt the shell and a subsequent cold review activated Off only after `adopt`. The run also verified full rolling retention through failed Save/Stop and the subsequent successful Stop. No hot refresh or private-kernel review is implied.
 
+**W5 · manual merge following `7bd9e922a`.** [Transfer tests](../crates/bay-reconcile/tests/transfers.rs) exercised both Apply and Absorb with a supplied common base and hand-edited result. Wrong bases, links, oversized results, NULs, unresolved markers, unchanged choices and stale source/result were rejected. Only the destination changed, divergence remained visible and Undo worked after removing the staging directory. Ten reconciliation and 24 Draft/adapter tests passed. No automatic hunk selection or built-in editor was tested.
+
 ### Private Process Draft pilot
 
 **Combined kit · Rust through `faf639ab6`**, Linux x86-64 7.3.8-1-cachyos, archive SHA-256 `da545141f68a8e90a2075f8df905ccd946a5dd00100a32b13a042fff61662d45`, host `820c7d1f3a79bd2633fd038d2379b9f9e3165e0cba2a0b1770076e1e2b68a232`. `make rust-package`, extracted checksums, the [guarded daily pilot](reference/rust.md#reproduce-the-private-omp-pilot) with `--qwen`, `rust-workspaces.py` with both Pi and runsc, `rust-storage.py` and `rust-trials.py` passed. The host now includes the history staging and console fixes. Private synthetic inputs only. This supersedes earlier kit results only for repeated cases.

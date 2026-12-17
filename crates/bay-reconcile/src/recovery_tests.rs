@@ -27,6 +27,7 @@ fn interruption_rolls_back_only_known_postimages_and_blocks_on_a_third_value() -
         paths: Vec::new(),
         choice: None,
         save_as: None,
+        merge_dir: None,
         undo: None,
     };
     let apply = Plan::build(&pair, &state, &store, request.clone(), 1)?;

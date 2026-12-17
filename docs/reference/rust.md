@@ -78,6 +78,15 @@ New registrations keep a UUID marker in `$BAY_HOME/registrations` separate from 
 
 **Emergency stop from a trusted host terminal:** `bay emergency-stop --all` asks every reachable Rust terminal supervisor in the selected registry to end its run without saving a new checkpoint. Check `BAY_HOME` first. The report lists each UUID; nonzero means shutdown was not fully verified. An absent workspace does not prevent other reachable supervisors from stopping. Stop new launches before using this command: it is a sweep, not a persistent lockout. It does not stop external agents, other registries, legacy guests or independent batch jobs. For a VM in custody, use its individual stop command.
 
+**Manual text merge.** For a stopped Draft, review `bay apply -n` or `bay absorb -n`. In a separate private directory (0700, outside the workspace and host project), put the last agreed file in `base` and your manually edited combination in `result`. Use a trusted copy or extract a matching checkpoint. Compare both sides yourself; Bay checks the base digest, not whether your edit is correct.
+
+```sh
+bay resolve --direction apply --path src/parser.rs --choice merge --merge-dir "$HOME/private-merge" -n
+bay apply --confirm PLAN_ID
+```
+
+Use `absorb` in both commands to change only the Draft. Review the source, destination and result hashes before confirming. Keep staging unchanged until confirmation. Each file must be regular UTF-8 text without NUL, at most 256 KiB. Missing bases, mode conflicts and standard unresolved conflict markers are refused. The destination retains its permissions. Merge never marks unlike copies as agreed. `bay undo RECEIPT -n` works without the staging directory.
+
 From the host:
 
 ```sh

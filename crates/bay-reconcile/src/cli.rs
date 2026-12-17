@@ -41,10 +41,17 @@ struct Args {
     choice: Option<Choice>,
     #[arg(long)]
     save_as: Option<String>,
+    #[arg(long, conflicts_with = "confirm")]
+    merge_dir: Option<std::path::PathBuf>,
 }
 
 impl Args {
     fn request(mut self, store: &Store) -> Result<Request> {
+        if self.merge_dir.is_some() != (self.choice == Some(Choice::Merge)) {
+            return Err(Error::Unsafe(
+                "only --choice merge requires --merge-dir DIR",
+            ));
+        }
         if self.command != Command::Resolve
             && (self.direction.is_some() || self.choice.is_some() || self.save_as.is_some())
             || self.command != Command::Undo && self.receipt.is_some()
@@ -86,6 +93,7 @@ impl Args {
             paths: self.path,
             choice: self.choice,
             save_as: self.save_as,
+            merge_dir: self.merge_dir,
             undo: self.undo,
         })
     }
@@ -158,6 +166,14 @@ impl Preview<'_> {
                 ""
             };
             writeln!(out, "  {:?} {:?}{warning}", row.action, row.path)?;
+            if let Some(incoming) = &plan.incoming {
+                writeln!(
+                    out,
+                    "    original source: {}; incoming is staged result in {:?}",
+                    describe(Some(incoming)),
+                    plan.request.merge_dir.as_ref().unwrap()
+                )?;
+            }
             writeln!(
                 out,
                 "    base: {}; destination: {}; incoming: {}",
@@ -187,7 +203,7 @@ impl Preview<'_> {
         {
             writeln!(
                 out,
-                "Blocked by conflicts. Review with bay resolve --direction {} --path FILE --choice source|destination|both (both also needs --save-as PATH).",
+                "Blocked by conflicts. Review with bay resolve --direction {} --path FILE --choice source|destination|both|merge (both needs --save-as PATH; merge needs --merge-dir DIR).",
                 direction.command()
             )?;
         } else if plan

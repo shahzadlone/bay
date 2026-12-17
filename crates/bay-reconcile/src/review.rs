@@ -35,6 +35,7 @@ impl Direction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Choice {
+    Merge,
     Source,
     Destination,
     Both,
@@ -46,6 +47,8 @@ pub(crate) struct Request {
     pub paths: Vec<String>,
     pub choice: Option<Choice>,
     pub save_as: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_dir: Option<PathBuf>,
     pub undo: Option<String>,
 }
 
@@ -60,6 +63,7 @@ pub(crate) enum Action {
     Conflict,
     KeepDestination,
     KeepBoth,
+    Merge,
     RequiresExactPath,
 }
 
@@ -78,7 +82,7 @@ impl Entry {
     pub fn writes(&self) -> bool {
         matches!(
             self.action,
-            Action::Add | Action::Replace | Action::Delete | Action::KeepBoth
+            Action::Add | Action::Replace | Action::Delete | Action::KeepBoth | Action::Merge
         )
     }
 }
@@ -86,6 +90,10 @@ impl Entry {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Plan {
     pub request: Request,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incoming: Option<Image>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_identity: Option<Identity>,
     pub workspace: Identity,
     pub draft: PathBuf,
     pub host: PathBuf,
@@ -140,6 +148,8 @@ impl Plan {
             }
         }
         let mut plan = Self {
+            incoming: None,
+            merge_identity: None,
             request,
             workspace: state.workspace,
             draft: pair.project.clone(),
@@ -164,6 +174,9 @@ impl Plan {
             plan.reverse(state, dest, store.plan(id)?)?;
         } else {
             plan.compare(state, source, dest)?;
+            if plan.request.choice == Some(Choice::Merge) {
+                crate::merge::prepare(&mut plan, source, dest)?;
+            }
         }
         Ok(plan)
     }
@@ -246,7 +259,7 @@ impl Plan {
                         });
                         action = Action::KeepDestination;
                     }
-                    None => {}
+                    Some(Choice::Merge) | None => {}
                 }
             } else if self.request.choice.is_some() {
                 return Err(Error::Unsafe("selected path is not a conflict"));
