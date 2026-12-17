@@ -282,7 +282,7 @@ class Placement:
             require(role in self.reports and role not in self.complete, 'missing placement proof')
             self.complete.add(role)
         else:
-            expected = {'sender': b'PLACEMENT recovered 2 3', 'receiver': b'PLACEMENT worker 2 2'}
+            expected = {'sender': b'PLACEMENT recovered 2 3', 'receiver': b'PLACEMENT worker 2 2 2'}
             require(self.phase == 'reconnected' and role not in self.reports and line == expected[role],
                     f'unexpected placement evidence from {role}')
             self.reports[role] = line.decode()
@@ -368,7 +368,8 @@ def run(lab, args):
         if args.placement:
             lab.note('vm-placement', transport='PINC', worker_restart='SIGKILL', expired=1,
                      decision_writer='SIGKILL', verified_from_disk=True,
-                     accepted_epoch=2, executions=2, cached=2, committed=1, revoked='denied')
+                     reservations=2, unreserved='denied', accepted_epoch=2,
+                     executions=2, cached=2, committed=1, revoked='denied')
             print('VM-only placement: recovered one grade (3/4) after worker loss, expiry and decision-writer loss.')
         if args.pinc:
             lab.note('direct-status', status='unknown', automatic_sends=0,

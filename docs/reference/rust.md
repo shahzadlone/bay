@@ -738,6 +738,8 @@ Build `cargo +nightly-2026-08-20 build --locked --manifest-path tools/placement/
 
 One guest offers a fixed arithmetic grade to the other over mutually pinned PINC. The test kills the worker after it journals its first result, cuts the NIC until the two-second lease expires, and rejects that late result. A new epoch requires explicit retirement. Repeated requests return cached results. The coordinator kills its decision writer after publication, reads back the exact committed grade before checking a duplicate, and verifies refusal after revocation. This is **not exactly-once execution**: the fixture runs twice, once per epoch. Neither side can supply a command, arbitrary payload or model.
 
+The one worker slot requires a reservation for the exact pinned job and epoch. Reserving and starting both check guest `MemAvailable` (minimum 32 MiB for this fixed task). A duplicate reservation cannot extend the two-second start window. An expired reservation cannot start work, and a lost reply does not free a running slot. This checks guest headroom, not a physical RAM allocation guarantee; host admission remains separate.
+
 Both journals are on disposable guest filesystems. The supervisors, PINC sessions and running kernels survive. Before enabling placement on real machines, use two independently administered devices with separate disks and verified identities. Test simultaneous disconnection, cold restart on both sides, late and conflicting receipts, lost acknowledgements, withdrawal and retirement of the original writer. Require recovery of one authorized decision without making two writable copies. A copy of a VM on the same host cannot demonstrate independent power loss or device custody.
 
 #### Native DefraDB replication trial

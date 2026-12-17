@@ -92,7 +92,10 @@ where
 pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     let mut assignment = Assignment::start(job, Instant::now());
     let first = assignment.lease;
-    if wire.ask(Request::Assign(first)).await? != Reply::Interrupted(first) {
+    if wire.ask(Request::Assign(first)).await? != Reply::Denied
+        || wire.ask(Request::Reserve(first)).await? != Reply::Reserved(first)
+        || wire.ask(Request::Assign(first)).await? != Reply::Interrupted(first)
+    {
         return Err(Error::Protocol);
     }
     interrupt(assignment.until).await?;
@@ -102,6 +105,7 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     let next = Lease { job, epoch: 2 };
     if late.lease != first
         || assignment.accept(late, Instant::now()) != Decision::Fenced
+        || wire.ask(Request::Reserve(next)).await? != Reply::Denied
         || wire.ask(Request::Assign(next)).await? != Reply::Denied
     {
         return Err(Error::Protocol);
@@ -110,6 +114,7 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     assignment.reissue(retirement, Instant::now())?;
     if assignment.accept(late, Instant::now()) != Decision::Fenced
         || wire.ask(Request::Assign(first)).await? != Reply::Denied
+        || wire.ask(Request::Reserve(next)).await? != Reply::Reserved(next)
     {
         return Err(Error::Protocol);
     }
@@ -130,6 +135,7 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     };
     if assignment.accept(replay, Instant::now()) != Decision::Duplicate
         || wire.ask(Request::Revoke).await? != Reply::Revoked
+        || wire.ask(Request::Reserve(next)).await? != Reply::Denied
         || wire.ask(dispatch).await? != Reply::Denied
     {
         return Err(Error::Protocol);

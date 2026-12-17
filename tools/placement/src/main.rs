@@ -52,6 +52,7 @@ struct Grade {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 enum Request {
+    Reserve(Lease),
     Assign(Lease),
     Inspect(Lease),
     Retire(Lease),
@@ -60,6 +61,7 @@ enum Request {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 enum Reply {
+    Reserved(Lease),
     Completed(Grade),
     Cached(Grade),
     Interrupted(Lease),

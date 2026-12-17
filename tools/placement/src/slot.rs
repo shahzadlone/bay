@@ -24,6 +24,7 @@ struct Slot<'a> {
     lock: File,
     job: Job,
     state: State,
+    reserved_until: Option<Instant>,
 }
 
 impl<'a> Slot<'a> {
@@ -48,6 +49,7 @@ impl<'a> Slot<'a> {
             lock,
             job,
             state,
+            reserved_until: None,
         })
     }
 
@@ -59,6 +61,36 @@ impl<'a> Slot<'a> {
         self.lock.sync_all()?;
         self.state = state;
         Ok(())
+    }
+
+    fn admit(
+        &mut self,
+        lease: Lease,
+        reserve: bool,
+        now: Instant,
+        available_kib: u64,
+    ) -> Result<Reply> {
+        // The exclusive slot is the entire worker capacity. A lost process
+        // loses permission to start, never an already-running epoch.
+        if available_kib < 32 * 1024 {
+            if self.reserved_until.is_some() {
+                self.reserved_until = Some(now);
+            }
+            return Ok(Reply::Denied);
+        }
+        if reserve {
+            self.reserved_until.get_or_insert(now + LEASE);
+            return Ok(if self.reserved_until.is_some_and(|end| now < end) {
+                Reply::Reserved(lease)
+            } else {
+                Reply::Denied
+            });
+        }
+        if self.reserved_until.is_none_or(|end| now >= end) {
+            return Ok(Reply::Denied);
+        }
+        self.reserved_until = None;
+        self.assign(lease)
     }
 
     fn assign(&mut self, lease: Lease) -> Result<Reply> {
@@ -83,10 +115,31 @@ impl<'a> Slot<'a> {
                 self.store(Revoked)?;
                 Ok(Reply::Revoked)
             }
-            (Free(next), Assign(lease))
+            (Free(next), Reserve(lease) | Assign(lease))
                 if lease.job == self.job && lease.epoch == next && next <= 2 =>
             {
-                self.assign(lease)
+                let info = std::fs::read_to_string("/proc/meminfo")?;
+                let available = info
+                    .lines()
+                    .find_map(|line| {
+                        line.strip_prefix("MemAvailable:")?
+                            .trim()
+                            .strip_suffix(" kB")?
+                            .parse()
+                            .ok()
+                    })
+                    .ok_or(Error::Protocol)?;
+                self.admit(
+                    lease,
+                    matches!(request, Reserve(_)),
+                    Instant::now(),
+                    available,
+                )
+            }
+            (Free(next), Retire(id)) if id.job == self.job && next == id.epoch && next <= 2 => {
+                self.reserved_until = None;
+                self.store(Free(next + 1))?;
+                Ok(Reply::Retired(id))
             }
             (Ready(grade), Inspect(id) | Assign(id)) if grade.lease == id => {
                 Ok(Reply::Cached(grade))
@@ -129,6 +182,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pressure_and_expired_reservations_never_start_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let lease = Lease {
+            job: [4; 32],
+            epoch: 1,
+        };
+        let mut slot = Slot::open(dir.path(), lease.job, false).unwrap();
+        let now = Instant::now();
+        let plenty = 64 * 1024;
+        assert_eq!(slot.admit(lease, true, now, 0).unwrap(), Reply::Denied);
+        assert_eq!(
+            slot.admit(lease, true, now, plenty).unwrap(),
+            Reply::Reserved(lease)
+        );
+        assert_eq!(
+            slot.admit(lease, true, now + LEASE, plenty).unwrap(),
+            Reply::Denied
+        );
+        assert_eq!(
+            slot.admit(lease, false, now + LEASE, plenty).unwrap(),
+            Reply::Denied
+        );
+        assert!(!dir.path().join("slot").exists());
+        assert_eq!(
+            slot.handle(Request::Retire(lease)).unwrap(),
+            Reply::Retired(lease)
+        );
+        let next = Lease { epoch: 2, ..lease };
+        assert_eq!(
+            slot.admit(next, true, now, plenty).unwrap(),
+            Reply::Reserved(next)
+        );
+        assert_eq!(slot.admit(next, false, now, 1).unwrap(), Reply::Denied);
+        assert_eq!(slot.admit(next, true, now, plenty).unwrap(), Reply::Denied);
+        assert_eq!(slot.admit(next, false, now, plenty).unwrap(), Reply::Denied);
+    }
+
+    #[test]
     fn interrupted_execution_requires_explicit_retirement() {
         let dir = tempfile::tempdir().unwrap();
         let first = Lease {
@@ -150,6 +241,8 @@ mod tests {
         assert_eq!(ask(Request::Retire(first)), Reply::Retired(first));
         assert_eq!(ask(Request::Retire(first)), Reply::Retired(first));
         assert_eq!(ask(Request::Assign(first)), Reply::Denied);
+        assert_eq!(ask(Request::Assign(second)), Reply::Denied);
+        assert_eq!(ask(Request::Reserve(second)), Reply::Reserved(second));
         let Reply::Completed(grade) = ask(Request::Assign(second)) else {
             panic!()
         };
