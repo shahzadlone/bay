@@ -1,0 +1,28 @@
+# `bay-git-profile` — Linux Git transfer lab
+
+Standalone, experimental `bay.bwf.git.lab.1`, **not** a stable BWF version or a general backup. Use small disposable, quiescent fixtures with private, trusted parent directories and case-sensitive Linux filesystems. Requires Git plumbing as provided by `/usr/bin/git` 2.56.1, `openat2` and no-replace rename. No network, live accounts, installation, execution of project code, ref publication or Apply.
+
+```sh
+pin=$(bay-git-profile capture repository SOURCE history.json \
+  --ref refs/heads/side --ref refs/tags/v1) || exit 1
+bay-git-profile inspect history.json "$pin" NEW_CLEAN
+bay-git-profile restore history.json "$pin" NEW_CLEAN
+
+pin=$(bay-git-profile capture workspace SOURCE dirty.json \
+  --ref refs/heads/side --ref refs/tags/v1 \
+  --untracked sub/u --ignored ignored) || exit 1
+bay-git-profile inspect dirty.json "$pin" NEW_DIRTY
+bay-git-profile restore dirty.json "$pin" NEW_DIRTY
+```
+
+- **Capture** always includes the symbolic HEAD branch. Repeat `--ref` for additional full UTF-8 local branch or tag names, never globs. Repository includes exactly the Git objects reachable from those tips. Restore builds a clean index and writes HEAD's blobs and links directly, with Git executable modes, without checkout filters. Workspace adds the stage-zero index, index-only blobs and separate working bytes, regular permission bits, links and deletions. Extra paths require explicit `--untracked PATH` or `--ignored PATH` for each existing file or link; arguments are literal raw paths relative to SOURCE. Matching `.gitignore` rules must be recoverable. Nothing selects all extras. The output is a new file outside SOURCE.
+- **Review** the entire inventory before transfer: old blobs, authors and tag metadata travel too. The JSON contains plaintext in hex, **not encryption**. Keep the 64-character lowercase SHA-256 of all file bytes separately; use an independently trusted channel. The pin checks bytes, not origin, authorization or the destination. Inspect and restore take the same pin and an explicit **absent** destination. Both read the inventory once, check the pin before parsing, reconstruct only from those bytes, validate Git identity, closure, paths, modes and index, and run strict Git integrity checks. Inspect uses temporary Git storage and ignore files in the destination parent, not a full checkout. It prints JSON with destination bytes in hex, profile, revision, refs, inventory size, object IDs/types/sizes/digests and index-only flags, selected working states, exclusions and missing Git objects. Missing required objects fail the command. No application dependency assessment.
+- **Restore** stages a private new repository in the destination parent and publishes by no-replace rename. Even an existing empty directory is refused. No source repository is needed. Git runs in fresh repositories with empty templates and isolated config, no hooks, remote protocols or lazy fetch. No source Git configuration, hooks, reflogs, unselected refs, unreachable objects, host credentials or grants are copied as administrative state. Explicit file and history selection is **not redaction**. No concurrent-writer, crash recovery or durability guarantee.
+
+## Experimental inventory
+
+Compact UTF-8 JSON in the field order below, as emitted by the pinned Rust serializer. Reject unknown, missing, duplicate, reordered or noncanonical fields and trailing bytes. All byte strings use lowercase hex. Maximum 32 MiB inventory and Git command output, 128 refs and 8,192 records in each of objects/index/work.
+
+`version`, `profile` (`repository` or `workspace`), `format` (`sha1` or `sha256`), `head` (full branch name), `refs` (sorted name → Git ID), `objects` (sorted by ID: `oid`, `kind`, `data` raw Git object body), `index` (raw path order: `path`, `mode` Git mode string, `oid`), `work` (raw path order: `path`, `scope` tracked/untracked/ignored, `state`). State has `kind` deleted, file (`mode` decimal permission bits, `data`) or symlink (`target`). Repository leaves index and work empty. Workspace requires exactly one tracked state per index entry. Inspect historical bodies by decoding object `data`, including raw commit and tag headers; inspection summaries intentionally omit bodies.
+
+Use ordinary complete local repositories with files-based refs, default Git mode and ignore semantics and a regular `.git` directory. No detached/unborn HEAD, shallow/alternate/promisor object storage, submodules, Git LFS pointers or payload transport, split/sparse/flagged or conflicted index, directory replacements, local ignore overrides, special files, hard-linked working files, absolute links or link targets containing `..` or `.git`. No ACLs, xattrs, ownership, timestamps, empty directories, filters, machine-local settings or other platform metadata. Do not select this profile if those are required. The source object store and Git metadata must be trusted, not adversarial inputs. The synthetic fixture tests compare parent order, tags, committed tree, index, status, staged and unstaged binary diffs, and independently enumerated path bytes, modes and bodies. No independent reader or stable-wire claim.

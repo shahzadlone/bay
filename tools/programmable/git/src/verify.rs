@@ -1,0 +1,175 @@
+use std::collections::BTreeSet;
+use std::fs::{self, File};
+use std::io::Write;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+
+use flate2::{Compression, write::ZlibEncoder};
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
+
+use crate::{Error, Result};
+use crate::git::{Git, take};
+use crate::inventory::*;
+
+impl Inventory {
+    fn blob(&self, id: &str) -> Result<&[u8]> {
+        let i = self.objects.binary_search_by_key(&id, |o| o.oid.as_str())
+            .map_err(|_| Error::Invalid("missing blob"))?;
+        let obj = &self.objects[i];
+        ensure!(obj.kind == Kind::Blob, "expected blob");
+        Ok(&obj.data)
+    }
+
+    fn tree(&self, mut bytes: &[u8]) -> Result<()> {
+        while !bytes.is_empty() {
+            let mode = take(&mut bytes, b' ')?;
+            check_component(take(&mut bytes, 0)?)?;
+            let (oid, rest) = bytes.split_at_checked(self.format.width()/2).ok_or(Error::Invalid("truncated tree"))?;
+            match mode {
+                b"40000" | b"100644" | b"100755" => (),
+                b"120000" => check_link(self.blob(&hex::encode(oid))?)?,
+                b"160000" => return Err(Error::Invalid("submodule gitlinks are unsupported")),
+                _ => return Err(Error::Invalid("unsupported tree mode")),
+            }
+            bytes = rest;
+        }
+        Ok(())
+    }
+
+    fn write_objects(&self, root: &Path) -> Result<()> {
+        let mut last = "";
+        for obj in &self.objects {
+            self.format.check(&obj.oid)?;
+            ensure!(obj.oid.as_str() > last, "duplicate or unordered object");
+            match obj.kind {
+                Kind::Blob => check_blob(&obj.data)?,
+                Kind::Tree => self.tree(&obj.data)?,
+                _ => (),
+            }
+            let header = format!("{} {}\0", obj.kind.name(), obj.data.len());
+            let id = match self.format {
+                Format::Sha1 => hex::encode(Sha1::new().chain_update(&header).chain_update(&obj.data).finalize()),
+                Format::Sha256 => hex::encode(Sha256::new().chain_update(&header).chain_update(&obj.data).finalize()),
+            };
+            ensure!(id == obj.oid, "object identity mismatch");
+            let dir = root.join(".git/objects").join(&id[..2]);
+            if !last.starts_with(&id[..2]) {
+                fs::create_dir(&dir)?;
+            }
+            let mut out = ZlibEncoder::new(File::create_new(dir.join(&id[2..]))?, Compression::fast());
+            out.write_all(header.as_bytes())?;
+            out.write_all(&obj.data)?;
+            out.finish()?;
+            last = &obj.oid;
+        }
+        Ok(())
+    }
+
+    fn restore_index(&self, git: &Git<'_>) -> Result<Vec<Entry>> {
+        if self.profile == Profile::Repository {
+            ensure!(self.index.is_empty() && self.work.is_empty(), "repository cannot carry working state");
+            git.run(&["read-tree", "HEAD"], &[])?;
+        } else {
+            let mut buf = Vec::new();
+            for item in &self.index {
+                check_path(&item.path)?;
+                self.format.check(&item.oid)?;
+                let blob = self.blob(&item.oid)?;
+                match item.mode.as_str() {
+                    "100644" | "100755" => (),
+                    "120000" => check_link(blob)?,
+                    _ => return Err(Error::Invalid("unsupported index mode")),
+                }
+                write!(buf, "{} {} 0\t", item.mode, item.oid)?;
+                buf.extend(&item.path);
+                buf.push(0);
+            }
+            git.run(&["read-tree", "--empty"], &[])?;
+            git.run(&["update-index", "-z", "--index-info"], &buf)?;
+        }
+        let index = git.index()?;
+        ensure!(self.profile == Profile::Repository || self.index == index, "index does not round trip");
+        Ok(index)
+    }
+
+    fn workspace(&self, root: &Path, restore: bool) -> Result<()> {
+        let mut tracked = self.index.iter();
+        let mut seen = BTreeSet::new();
+        let mut last: &[u8] = &[];
+        for item in &self.work {
+            check_path(&item.path)?;
+            ensure!(item.path.as_slice() > last, "duplicate or unordered working path");
+            last = &item.path;
+            if item.scope == Scope::Tracked {
+                ensure!(tracked.next().is_some_and(|e| e.path == item.path), "tracked path not in index");
+            }
+            let name = path(&item.path);
+            ensure!(name.ancestors().skip(1).all(|parent| !seen.contains(parent)), "working path collision");
+            seen.insert(name);
+            // Preview only needs the ignore rules, never a full checkout.
+            let write = restore || name.file_name().is_some_and(|n| n == ".gitignore");
+            match &item.state {
+                State::Deleted => ensure!(item.scope == Scope::Tracked, "deleted extra"),
+                State::File { mode, data } => {
+                    ensure!(*mode <= 0o777 && *mode & 0o400 != 0, "unsupported working file permissions");
+                    check_blob(data)?;
+                    if write { materialize(root, name, data, Some(*mode))?; }
+                }
+                State::Symlink { target } => {
+                    check_link(target)?;
+                    if restore { materialize(root, name, target, None)?; }
+                }
+            }
+        }
+        ensure!(tracked.next().is_none(), "missing working state");
+        Ok(())
+    }
+
+    pub fn verify(&self, root: &Path, restore: bool) -> Result<BTreeSet<String>> {
+        ensure!(self.version == VERSION && self.refs.len() <= MAX_REFS && self.objects.len() <= MAX_RECORDS && self.work.len() <= MAX_RECORDS && self.index.len() <= MAX_RECORDS, "unsupported or oversized inventory");
+        ensure!(self.head.starts_with("refs/heads/") && self.refs.contains_key(&self.head), "missing branch HEAD");
+        let mut refs = Vec::new();
+        for (name, oid) in &self.refs {
+            check_ref(name)?;
+            self.format.check(oid)?;
+            write!(refs, "create {name}\0{oid}\0")?;
+        }
+        let git = Git::init(root, self.format)?;
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;
+        self.write_objects(root)?;
+        git.run(&["update-ref", "--stdin", "-z"], &refs)?;
+        git.run(&["symbolic-ref", "HEAD", &self.head], &[])?;
+        let history = git.reachable(&self.refs)?;
+        let extra: BTreeSet<_> = self.index.iter().map(|e| &e.oid).filter(|id| !history.contains(*id)).collect();
+        ensure!(history.len() + extra.len() == self.objects.len() && self.objects.iter().all(|o| history.contains(&o.oid) || extra.contains(&o.oid)), "missing or unselected objects");
+        let index = self.restore_index(&git)?;
+        git.run(&["fsck", "--full", "--strict", "--no-reflogs"], &[])?;
+        if self.profile == Profile::Workspace {
+            self.workspace(root, restore)?;
+            git.check_ignored(root, &self.work)?;
+        } else if restore {
+            for entry in index {
+                let mode = match entry.mode.as_str() {
+                    "100644" => Some(0o644), "100755" => Some(0o755), "120000" => None,
+                    _ => return Err(Error::Invalid("unsupported mode")),
+                };
+                materialize(root, path(&entry.path), self.blob(&entry.oid)?, mode)?;
+            }
+        }
+        Ok(history)
+    }
+}
+
+fn materialize(root: &Path, name: &Path, data: &[u8], mode: Option<u32>) -> Result<()> {
+    let file = root.join(name);
+    fs::create_dir_all(file.parent().unwrap())?;
+    if let Some(mode) = mode {
+        let mut out = File::create_new(file)?;
+        out.write_all(data)?;
+        out.set_permissions(fs::Permissions::from_mode(mode))?;
+    } else {
+        symlink(path(data), file)?;
+    }
+    Ok(())
+}

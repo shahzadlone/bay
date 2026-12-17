@@ -1,0 +1,154 @@
+use std::ffi::OsStr;
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+use std::process::{Command, Output};
+
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+fn ok(output: Output) -> Vec<u8> {
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    output.stdout
+}
+
+fn git(dir: &Path, args: &[&str]) -> Vec<u8> {
+    ok(Command::new("/usr/bin/git").current_dir(dir).env_clear().env("PATH", "/usr/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "Lab").env("GIT_COMMITTER_NAME", "Lab")
+        .env("GIT_AUTHOR_EMAIL", "lab@example.invalid").env("GIT_COMMITTER_EMAIL", "lab@example.invalid")
+        .env("GIT_AUTHOR_DATE", "1700000000 +0000").env("GIT_COMMITTER_DATE", "1700000000 +0000")
+        .args(args).output().unwrap())
+}
+
+fn tool(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_bay-git-profile")).current_dir(dir).args(args).output().unwrap()
+}
+
+fn fixture(root: &Path, format: &str) {
+    fs::create_dir(root).unwrap();
+    git(root, &["init", "--template=", "-q", "-b", "main", format]);
+    for (name, data) in [(".gitignore", "ignored\n"), ("note", "base\n"), ("run", "run"), ("missing", "y"), ("empty", ""), ("remove", "x"), ("old", "move")] {
+        fs::write(root.join(name), data).unwrap();
+    }
+    fs::write(root.join(OsStr::from_bytes(b"raw-\xff\n\t")), b"raw").unwrap();
+    fs::write(root.join("data"), b"\0\xff").unwrap();
+    fs::set_permissions(root.join("run"), fs::Permissions::from_mode(0o755)).unwrap();
+    symlink("note", root.join("link")).unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "root"]);
+    git(root, &["tag", "-a", "v1", "-m", "one"]);
+    git(root, &["switch", "-qc", "side"]);
+    fs::write(root.join("side"), "side").unwrap();
+    git(root, &["add", "side"]);
+    git(root, &["commit", "-qm", "side"]);
+    git(root, &["switch", "-q", "main"]);
+    fs::write(root.join("note"), "head\n").unwrap();
+    git(root, &["commit", "-qam", "main"]);
+    git(root, &["merge", "--no-ff", "side", "-m", "merge"]);
+    git(root, &["tag", "latest"]);
+    git(root, &["pack-refs", "--all"]);
+    fs::write(root.join("note"), "index\n").unwrap();
+    fs::write(root.join("data"), b"\x00\xffstage").unwrap();
+    fs::remove_file(root.join("remove")).unwrap();
+    fs::rename(root.join("old"), root.join("new")).unwrap();
+    git(root, &["add", "-A"]);
+    fs::write(root.join("note"), "work\n").unwrap();
+    fs::write(root.join("data"), b"\x00\xffwork").unwrap();
+    fs::remove_file(root.join("missing")).unwrap();
+    fs::set_permissions(root.join("run"), fs::Permissions::from_mode(0o644)).unwrap();
+    fs::remove_file(root.join("link")).unwrap();
+    symlink("data", root.join("link")).unwrap();
+    fs::write(root.join("ignored"), b"hidden").unwrap();
+    fs::create_dir(root.join("sub")).unwrap();
+    fs::write(root.join("sub/u"), b"outside").unwrap();
+}
+
+fn files(root: &Path, dir: &Path) -> Vec<(Vec<u8>, u32, Vec<u8>)> {
+    let mut out = Vec::new();
+    for node in fs::read_dir(dir).unwrap() {
+        let p = node.unwrap().path();
+        if p == root.join(".git") { continue; }
+        let meta = p.symlink_metadata().unwrap();
+        if meta.is_dir() {
+            out.extend(files(root, &p));
+        } else {
+            let data = if meta.is_symlink() { fs::read_link(&p).unwrap().as_os_str().as_bytes().to_vec() } else { fs::read(&p).unwrap() };
+            out.push((p.strip_prefix(root).unwrap().as_os_str().as_bytes().to_vec(), meta.permissions().mode(), data));
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn selected_history_and_dirty_state() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    let src = d.join("src");
+    fixture(&src, "--object-format=sha1");
+    let commands: &[&[&str]] = &[
+        &["symbolic-ref", "HEAD"], &["show-ref", "--dereference"], &["rev-list", "--all", "--parents"], &["ls-tree", "-rz", "HEAD"],
+        &["ls-files", "-sz"], &["status", "--porcelain=v1", "-zuall"], &["diff", "--cached", "--binary"], &["diff", "--binary"],
+    ];
+    let before: Vec<_> = commands.iter().map(|args| git(&src, args)).collect();
+    let paths = files(&src, &src);
+    git(&src, &["config", "core.fsmonitor", "touch ../executed"]);
+    let mut args = vec!["capture", "repository", "src", "repo", "--ref", "refs/heads/side", "--ref", "refs/tags/v1", "--ref", "refs/tags/latest"];
+    let repo = String::from_utf8(ok(tool(d, &args))).unwrap();
+    args[1] = "workspace";
+    args[3] = "work";
+    args.extend(["--untracked", "sub/u", "--ignored", "ignored"]);
+    let work = String::from_utf8(ok(tool(d, &args))).unwrap();
+    assert!(!d.join("executed").exists());
+    fs::remove_dir_all(&src).unwrap();
+    for (file, pin, target, count) in [("repo", repo.trim(), "clean", 4), ("work", work.trim(), "dirty", 8)] {
+        let detail: Value = serde_json::from_slice(&ok(tool(d, &["inspect", file, pin, target]))).unwrap();
+        assert_eq!(detail["objects"].as_array().unwrap().iter().filter(|o| o["index_only"] == true).count(), if count == 4 {0} else {2});
+        let dest = d.join(target);
+        assert!(!dest.exists());
+        ok(tool(d, &["restore", file, pin, target]));
+        git(&dest, &["fsck", "--full", "--strict"]);
+        for (n, cmd) in commands[..count].iter().enumerate() {
+            assert_eq!(git(&dest, cmd), before[n], "{cmd:?}");
+        }
+        if count == 8 { assert_eq!(files(&dest, &dest), paths); } else { assert!(git(&dest, &["status", "--porcelain"]).is_empty()); }
+        assert!(!tool(d, &["restore", file, pin, target]).status.success());
+    }
+}
+
+#[test]
+fn fail_closed_before_publication() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    let src = d.join("src");
+    fixture(&src, "--object-format=sha256");
+    let capture = ["capture", "workspace", "src", "out"];
+    assert!(!tool(d, &["capture", "workspace", "src", "out", "--untracked", "ignored"]).status.success());
+    let pin = String::from_utf8(ok(tool(d, &capture))).unwrap();
+    ok(tool(d, &["restore", "out", pin.trim(), "selection"]));
+    assert!(!d.join("selection/ignored").exists() && !d.join("selection/sub/u").exists());
+    let bytes = fs::read(d.join("out")).unwrap();
+    assert!(!tool(d, &["restore", "out", &"0".repeat(64), "bad"]).status.success());
+    // Change a blob without changing its OID, retaining the exact wire order.
+    let text = String::from_utf8(bytes).unwrap();
+    let changed = text.replacen("686561640a", "686561640b", 1);
+    assert_ne!(text, changed);
+    fs::write(d.join("out"), &changed).unwrap();
+    let changed_pin = hex::encode(Sha256::digest(&changed));
+    assert!(!tool(d, &["restore", "out", &changed_pin, "bad"]).status.success());
+    assert!(!d.join("bad").exists());
+    fs::remove_file(d.join("out")).unwrap();
+    fs::remove_file(src.join("link")).unwrap();
+    symlink("../outside", src.join("link")).unwrap();
+    assert!(!tool(d, &capture).status.success());
+    fs::remove_file(src.join("link")).unwrap();
+    fs::write(src.join(".git/shallow"), b"x").unwrap();
+    assert!(!tool(d, &capture).status.success());
+    fs::remove_file(src.join(".git/shallow")).unwrap();
+    let oid = String::from_utf8(git(&src, &["rev-parse", "HEAD:note"])).unwrap();
+    fs::remove_file(src.join(format!(".git/objects/{}/{}", &oid[..2], &oid.trim()[2..]))).unwrap();
+    assert!(!tool(d, &capture).status.success());
+    assert!(!d.join("out").exists());
+}
