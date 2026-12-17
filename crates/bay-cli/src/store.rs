@@ -139,7 +139,39 @@ pub(crate) fn init(path: &Path) -> Result<String> {
     Ok(id)
 }
 
+// A second, immutable record outside the workspace survives loss of its
+// directory. No paths, aliases or permissions can be recovered from it.
+pub(crate) fn remember(root: &Path, id: Uuid) -> Result<()> {
+    let records = root.join("registrations");
+    dir(&records)?;
+    dir(&records.join(id.to_string()))
+}
+
+pub(crate) fn check_inventory(root: &Path, paths: &[PathBuf]) -> Result<()> {
+    let records = root.join("registrations");
+    if !records.try_exists()? {
+        return Ok(());
+    }
+    private(&records)?;
+    let base = root.join("workspaces");
+    for entry in fs::read_dir(records)? {
+        let name = entry?.file_name();
+        let expected = base.join(&name);
+        require!(
+            paths.binary_search(&expected).is_ok(),
+            "registered workspace unavailable: {expected:?}; restore the original storage before automatic selection"
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn workspaces(root: &Path) -> Result<Vec<PathBuf>> {
+    let paths = available(root)?;
+    check_inventory(root, &paths)?;
+    Ok(paths)
+}
+
+pub(crate) fn available(root: &Path) -> Result<Vec<PathBuf>> {
     let base = root.join("workspaces");
     if !base.try_exists()? {
         return Ok(vec![]);

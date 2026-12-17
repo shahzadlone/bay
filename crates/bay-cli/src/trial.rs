@@ -427,6 +427,7 @@ fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approva
             proof == config::digest(&(trial, &name, &request.confirm))?,
             "promotion already recorded; use original confirmation"
         );
+        store::remember(root, id)?;
         store::put(&ws.join("promoted"), id.to_string().as_bytes())?;
         println!("{id}");
         return Ok(());
@@ -464,6 +465,7 @@ fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approva
     )?;
     require!(now()? < trial.expires, "expired Trial");
     publish(&stage, &dest, id)?;
+    store::remember(root, id)?;
     store::put(&ws.join("promoted"), id.to_string().as_bytes())?;
     println!("{id}");
     Ok(())

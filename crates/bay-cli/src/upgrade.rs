@@ -81,6 +81,7 @@ fn publish(root: &Path, stage: &Path, intent: &Intent) -> Result<()> {
     renameat_with(CWD, &ws, CWD, &target, RenameFlags::NOREPLACE)?;
     File::open(base)?.sync_all()?;
     File::open(stage)?.sync_all()?;
+    store::remember(root, intent.id)?;
     println!("{}", intent.id);
     Ok(())
 }

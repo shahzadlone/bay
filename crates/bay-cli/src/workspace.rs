@@ -355,6 +355,7 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
     File::open(&ws)?.sync_all()?;
     fs::rename(&ws, base.join(id.to_string()))?;
     File::open(base)?.sync_all()?;
+    store::remember(root, id)?;
     println!("{id}");
     Ok(Some(id))
 }
@@ -363,7 +364,12 @@ pub(crate) fn select(root: &Path, query: Option<&str>) -> Result<Option<(PathBuf
     let cwd = std::env::current_dir()?.canonicalize()?;
     let mut matches = Vec::new();
     let mut depth = 0;
-    for ws in store::workspaces(root)? {
+    let paths = if query.is_some() {
+        store::available(root)?
+    } else {
+        store::workspaces(root)?
+    };
+    for ws in paths {
         let state = config::load(root, &ws)?;
         if let Some(q) = query {
             if q == state.name || q == state.id.to_string() {

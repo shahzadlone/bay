@@ -132,6 +132,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         rustix::fs::RenameFlags::NOREPLACE,
     )?;
     File::open(base)?.sync_all()?;
+    store::remember(root, new)?;
     println!("{new}");
     Ok(())
 }
