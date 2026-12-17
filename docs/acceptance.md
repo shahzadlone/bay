@@ -30,6 +30,8 @@
 
 **W5 · manual merge following `7bd9e922a`.** [Transfer tests](../crates/bay-reconcile/tests/transfers.rs) exercised both Apply and Absorb with a supplied common base and hand-edited result. Wrong bases, links, oversized results, NULs, unresolved markers, unchanged choices and stale source/result were rejected. Only the destination changed, divergence remained visible and Undo worked after removing the staging directory. Ten reconciliation and 24 Draft/adapter tests passed. No automatic hunk selection or built-in editor was tested.
 
+**W2 · tool removal after `53c280ea3`.** Two Drafts shared an ELF object. The [recipe test](../crates/bay-cli/tests/draft.rs) refused implicit removal and a mismatched tool name, removed one pin, restored it from the existing store and rejected the old approval after rollback. The other recipe stayed intact. Twenty Draft and five adapter tests passed. No deletion of shared objects or automatic pruning.
+
 ### Private Process Draft pilot
 
 **Extracted Linux preview · `a21e53b2f`.** Archive SHA-256 `6024a7afea0fc25086b1a9457f765e73360af0db6f23b3e5fcd196ff305079f5`, binary `953c34a11909195d947774f54f9db43a25ac4b8e1bc54c514d83e7da81ae50b7`. Both internal checksums passed. Workspace PTYs with Pi and runsc and the private Herdr daily test with local Qwen passed on that binary. The model wrote only `triple.py` in two generations and passed three held-out inputs; cold import matched Git, notes, transcripts and history, and rejected three invalid imports. First Draft command 49.49 ms, median warm 16.95 ms versus 1.68 ms native. With two live Drafts, whole-lab anonymous memory went 52,460 → 88,344 → 52,220 KiB. This is not per-agent overhead.

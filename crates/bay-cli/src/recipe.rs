@@ -32,6 +32,8 @@ struct Options {
     install: Option<PathBuf>,
     #[arg(long, requires = "install")]
     artifacts: Option<PathBuf>,
+    #[arg(long, requires = "install")]
+    remove: Option<String>,
     #[arg(short = 'n', long, requires = "install", conflicts_with = "confirm")]
     dry_run: bool,
     #[arg(long, requires = "install")]
@@ -83,6 +85,38 @@ pub(crate) fn current(ws: &Path, cfg: &Config) -> Result<Recipe> {
     Ok(recipe)
 }
 
+fn removals(cfg: &Config, old: &Recipe, next: &Recipe, remove: Option<&str>) -> Result<()> {
+    let mut omitted = old
+        .tools
+        .keys()
+        .filter(|name| !next.tools.contains_key(*name));
+    require!(
+        omitted.next().map(String::as_str) == remove && omitted.next().is_none(),
+        "omit at most one tool and explicitly approve its name with --remove TOOL"
+    );
+    if let Some(name) = remove {
+        require!(
+            !cfg.entry
+                .command()?
+                .first()
+                .is_some_and(|argv| Path::new(argv).ends_with(name)),
+            "change the configured entry before removing its executable"
+        );
+    }
+    Ok(())
+}
+
+// An upgrade followed by a rollback can recreate the same recipe. Bind
+// consent to this particular installation, not just the pair of versions.
+fn installation(ws: &Path) -> Result<Option<(u64, u64, i64, i64)>> {
+    let path = ws.join("tools");
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let m = path.symlink_metadata()?;
+    Ok(Some((m.dev(), m.ino(), m.ctime(), m.ctime_nsec())))
+}
+
 pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let opt = Options::try_parse_from(args)?;
     let old = current(ws, cfg)?;
@@ -102,10 +136,10 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     require!(
         next.tools
             .keys()
-            .all(|s| bay_sandbox::tools::NAMES.contains(&s.as_str()))
-            && old.tools.keys().all(|s| next.tools.contains_key(s)),
-        "unsupported tool or omitted existing executable"
+            .all(|s| bay_sandbox::tools::NAMES.contains(&s.as_str())),
+        "unsupported tool"
     );
+    removals(cfg, &old, &next, opt.remove.as_deref())?;
     store::private(&dir)?;
     let mut inputs = Vec::new();
     for (name, pin) in &next.tools {
@@ -117,10 +151,10 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         require!(&hash == pin, "artifact pin mismatch");
         inputs.push((name, input));
     }
-    let plan = actions::review_id(cfg, "recipe", (&old, &next))?;
+    let plan = actions::review_id(cfg, "recipe", (&old, &next, installation(ws)?))?;
     let Some(approval) = opt.confirm else {
         return actions::output(
-            &serde_json::json!({"plan_id":plan,"installed":old,"proposed":next,"effect":"Replace staged binaries. No change to startup, network or credentials."}),
+            &serde_json::json!({"plan_id":plan,"installed":old,"proposed":next,"remove":opt.remove,"effect":"Replace staged binaries. Check custom commands for dependencies. No change to startup, network or credentials."}),
         );
     };
     require!(approval == plan, "recipe review expired");

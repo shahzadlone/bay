@@ -398,6 +398,61 @@ fn tool_rebuild_refuses_changed_artifacts_without_replacing_installed_tools() {
 }
 
 #[test]
+fn reviewed_removal_preserves_shared_pins_and_rollback_requires_fresh_consent() {
+    let f = Fixture::new();
+    for name in ["one", "two"] {
+        f.ok(&[
+            "enroll",
+            name,
+            "--empty",
+            "--omp-binary",
+            "/usr/bin/true",
+            "--yes",
+        ]);
+    }
+    let old = f.ok(&["recipe", "--id", "one"]);
+    let mut spec: toml::Table = toml::from_str(&old).unwrap();
+    spec["tools"].as_table_mut().unwrap().remove("omp");
+    let file = f._dir.path().join("tools.toml");
+    fs::write(&file, toml::to_string(&spec).unwrap()).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    let store = f.root.join("tool-store");
+    let install = [
+        "recipe",
+        "--id",
+        "one",
+        "--install",
+        file.to_str().unwrap(),
+        "--artifacts",
+        store.to_str().unwrap(),
+    ];
+    f.bad(&install);
+    let mut remove = install.to_vec();
+    remove.extend(["--remove", "pi"]);
+    f.bad(&remove);
+    remove.pop();
+    remove.push("omp");
+    let plan = f.json(&remove);
+    assert_eq!(plan["remove"], "omp");
+    remove.extend(["--confirm", plan["plan_id"].as_str().unwrap()]);
+    f.ok(&remove);
+    assert_eq!(
+        toml::from_str::<toml::Table>(&f.ok(&["recipe", "--id", "one"])).unwrap(),
+        spec
+    );
+    assert_eq!(f.ok(&["recipe", "--id", "two"]), old);
+    fs::write(&file, &old).unwrap();
+    let rollback = f.json(&install);
+    let mut approve = install.to_vec();
+    approve.extend(["--confirm", rollback["plan_id"].as_str().unwrap()]);
+    f.ok(&approve);
+    assert_eq!(f.ok(&["recipe", "--id", "one"]), old);
+    fs::write(&file, toml::to_string(&spec).unwrap()).unwrap();
+    f.bad(&remove);
+    assert_eq!(f.ok(&["recipe", "--id", "one"]), old);
+}
+
+#[test]
 fn shared_tools_are_private_and_replacement_invalidates_every_reference() {
     use sha2::{Digest, Sha256};
     let f = Fixture::new();
