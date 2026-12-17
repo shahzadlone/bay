@@ -64,20 +64,53 @@ impl bay_reconcile::BeforeWrite for BeforeWrite<'_> {
     }
 }
 
-pub(crate) fn restore_review(
-    ws: &Path,
-    cfg: &Config,
-    id: &str,
-    path: Option<&str>,
-) -> Result<(bay_history::Preview, String)> {
-    if let Some(scope) = path {
-        let plan = bay_history::selected_restore(ws, id, scope, None)?;
-        let hash = review_id(cfg, "restore-path", (id, scope, &plan))?;
-        Ok((plan, hash))
-    } else {
-        let plan = bay_history::preview(ws, id)?;
-        let hash = review_id(cfg, "restore", (id, &plan))?;
-        Ok((plan, hash))
+pub(crate) struct RestoreReview {
+    pub changes: bay_history::Preview,
+    pub before_save: Option<bay_history::NextSave>,
+    pub plan_id: String,
+}
+
+impl RestoreReview {
+    fn new(
+        ws: &Path,
+        cfg: &Config,
+        kind: &str,
+        source: impl Serialize,
+        changes: bay_history::Preview,
+    ) -> Result<Self> {
+        let before_save = (cfg.checkpoints.before("restore")
+            && changes.before_sha256 != changes.after_sha256)
+            .then(|| bay_history::next_save(ws, cfg.checkpoints.limit()))
+            .transpose()?;
+        let plan_id = review_id(cfg, kind, (source, &changes, &before_save))?;
+        Ok(Self {
+            changes,
+            before_save,
+            plan_id,
+        })
+    }
+
+    pub(crate) fn undo(ws: &Path, cfg: &Config, receipt: &bay_history::Receipt) -> Result<Self> {
+        Self::new(
+            ws,
+            cfg,
+            "undo-restore",
+            receipt,
+            bay_history::preview_undo(ws, &receipt.id)?,
+        )
+    }
+
+    pub(crate) fn restore(ws: &Path, cfg: &Config, id: &str, path: Option<&str>) -> Result<Self> {
+        match path {
+            Some(scope) => Self::new(
+                ws,
+                cfg,
+                "restore-path",
+                (id, scope),
+                bay_history::selected_restore(ws, id, scope, None)?,
+            ),
+            None => Self::new(ws, cfg, "restore", id, bay_history::preview(ws, id)?),
+        }
     }
 }
 
@@ -102,11 +135,10 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             .iter()
             .find(|r| r.id == *receipt)
             .ok_or_else(|| Error::Refused("missing receipt".into()))?;
-        let hash = review_id(cfg, "undo-restore", original)?;
-        if preview(options, &hash)? {
-            let changes = bay_history::preview_undo(ws, receipt)?;
+        let review = RestoreReview::undo(ws, cfg, original)?;
+        if preview(options, &review.plan_id)? {
             return output(
-                &serde_json::json!({"plan_id":hash,"undo":receipt,"source":original.source,"target":target,"before":original.after_sha256,"after":original.before_sha256,"changes":changes}),
+                &serde_json::json!({"plan_id":review.plan_id,"undo":receipt,"source":original.source,"target":target,"before":original.after_sha256,"after":original.before_sha256,"changes":review.changes,"before_save":review.before_save}),
             );
         }
         bay_history::undo_restore(ws, receipt, policy)?;
@@ -116,9 +148,15 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         [flag, path, tail @ ..] if flag == "--path" => (Some(path.as_str()), tail),
         _ => (None, options),
     };
-    let (plan, hash) = restore_review(ws, cfg, id, path)?;
-    if preview(options, &hash)? {
-        output(&serde_json::json!({"plan_id":hash,"changes":plan,"target":target,"path":path}))
+    let RestoreReview {
+        changes: plan,
+        plan_id,
+        before_save,
+    } = RestoreReview::restore(ws, cfg, id, path)?;
+    if preview(options, &plan_id)? {
+        output(
+            &serde_json::json!({"plan_id":plan_id,"changes":plan,"target":target,"path":path,"before_save":before_save}),
+        )
     } else {
         match path {
             Some(scope) => {

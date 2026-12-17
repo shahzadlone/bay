@@ -152,6 +152,8 @@ To reverse a restore, find its ID with `bay checkpoint receipts`. Run `bay resto
 
 When the approved policy saves before Restore, Bay stages the current tree before changing files. The new `restore` checkpoint and its Undo receipt appear together after the exchange is verified. With `retain = 1`, this keeps the work just replaced, not an older rolling point you restored from. Pin the older point first if you need both. This also applies to path restore and Undo. If the new save cannot fit, the restore stops without expiring the selected point. No temporary user pin is needed.
 
+Check `before_save` in the `-n` output. `null` means no automatic save, including when the trees already match. Otherwise `expiring` lists checkpoint IDs that would leave the rolling history by count. A `byte_budget` can expire additional points once the actual size is known. History shows these IDs before the file changes. A change to the rolling order, pins, protected point or budget invalidates an outstanding save review. Preview again before confirming.
+
 **Compare before recovering.** In History press **d** on a paired point to compare its saved host with its saved Draft. This is read-only, including when you press **Y**. A changed `.` denotes root metadata. Paths include Git administrative files, unlike an Apply review.
 
 ```sh

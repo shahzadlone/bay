@@ -178,13 +178,18 @@ pub fn promote_matched(
 
 /// Count-based impact of one ordinary save at the current index revision.
 /// A byte budget can expire more points once the new objects are known.
+#[derive(serde::Serialize)]
 pub struct NextSave {
     pub expiring: Vec<String>,
     pub byte_budget: Option<u64>,
+    retention_sha256: String,
 }
 
 pub fn next_save(ws: &Path, retain: Option<usize>) -> Result<NextSave> {
     let mut state = Store::read(ws)?.state;
+    // A budget can reach beyond the oldest point. Bind the entire eligible
+    // queue and its exemptions, not just the count-based expiry estimate.
+    let retention_sha256 = disk::digest(&(&state.protected, &state.pins, &state.rolling))?;
     let keep = retain.unwrap_or(usize::MAX).saturating_sub(1);
     state
         .rolling
@@ -192,6 +197,7 @@ pub fn next_save(ws: &Path, retain: Option<usize>) -> Result<NextSave> {
     Ok(NextSave {
         expiring: state.rolling,
         byte_budget: state.max_storage,
+        retention_sha256,
     })
 }
 

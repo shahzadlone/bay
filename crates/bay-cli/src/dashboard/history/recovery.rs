@@ -15,7 +15,7 @@ fn display(
     target: &str,
     source: &str,
     plan: &Preview,
-    approval: Option<(&str, bool)>,
+    approval: Option<&actions::RestoreReview>,
 ) -> Result<bool> {
     let (width, height) = terminal::size()?;
     let cols = usize::from(width.saturating_sub(1));
@@ -25,29 +25,43 @@ fn display(
     );
     let page = usize::from(height - 10);
     let mut out = io::stdout().lock();
-    let mut paths = [
-        ("ADD", &plan.added),
-        ("REMOVE", &plan.removed),
-        ("CHANGE", &plan.modified),
-    ]
-    .into_iter()
-    .flat_map(|(kind, paths)| paths.iter().map(move |p| (kind, p)))
-    .peekable();
+    let save = approval.and_then(|review| review.before_save.as_ref());
+    let expiring = save
+        .into_iter()
+        .flat_map(|save| save.expiring.iter().map(|id| ("EXPIRE by count", id)));
+    let mut paths = expiring
+        .chain(
+            [
+                ("ADD", &plan.added),
+                ("REMOVE", &plan.removed),
+                ("CHANGE", &plan.modified),
+            ]
+            .into_iter()
+            .flat_map(|(kind, paths)| paths.iter().map(move |p| (kind, p))),
+        )
+        .peekable();
     loop {
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
-        if let Some((hash, automatic)) = approval {
+        if let Some(review) = approval {
             writeln!(out, " BAY / Restore / {source}\r\n{target}\r")?;
             writeln!(
                 out,
                 " Replace project files only. No private home, session or Git push.\r"
             )?;
-            if automatic {
-                writeln!(
-                    out,
-                    " Pre-restore save enabled. Rolling checkpoints may expire.\r"
-                )?;
+            if let Some(save) = save {
+                match save.byte_budget {
+                    Some(bytes) => writeln!(
+                        out,
+                        " Pre-restore save. Budget of {bytes} bytes may expire more.\r"
+                    )?,
+                    None => writeln!(
+                        out,
+                        " Pre-restore save. Expiring by count: {}\r",
+                        save.expiring.len()
+                    )?,
+                }
             }
-            writeln!(out, " Review: {hash}\r")?;
+            writeln!(out, " Review: {}\r", review.plan_id)?;
         } else {
             writeln!(out, " BAY / Compare / {source}\r\n{target}\r")?;
             writeln!(
@@ -168,7 +182,7 @@ pub(super) fn review(
     } else {
         None
     };
-    let (cfg, id, plan, hash) = {
+    let (cfg, id, review) = {
         let _guard = runtime::offline(ws)?;
         let cfg = current(root, row)?;
         if undo {
@@ -176,18 +190,18 @@ pub(super) fn review(
                 .into_iter()
                 .next()
                 .ok_or_else(|| crate::Error::Refused("No restore receipt".into()))?;
-            let plan = bay_history::preview_undo(ws, &receipt.id)?;
-            let hash = actions::review_id(&cfg, "undo-restore", &receipt)?;
-            (cfg, receipt.id, plan, hash)
+            let review = actions::RestoreReview::undo(ws, &cfg, &receipt)?;
+            (cfg, receipt.id, review)
         } else {
-            let (plan, hash) = actions::restore_review(ws, &cfg, &point.id, path.as_deref())?;
+            let review = actions::RestoreReview::restore(ws, &cfg, &point.id, path.as_deref())?;
             require!(
-                plan.manifest_sha256 == point.manifest_sha256,
+                review.changes.manifest_sha256 == point.manifest_sha256,
                 "Checkpoint changed; reload before restore"
             );
-            (cfg, point.id.clone(), plan, hash)
+            (cfg, point.id.clone(), review)
         }
     };
+    let plan = &review.changes;
     if plan.before_sha256 == plan.after_sha256 {
         return Ok(" Already matches checkpoint".into());
     }
@@ -202,12 +216,7 @@ pub(super) fn review(
     } else {
         format!("Checkpoint {id}")
     };
-    if !display(
-        &target,
-        &source,
-        &plan,
-        Some((&hash, cfg.checkpoints.before("restore"))),
-    )? {
+    if !display(&target, &source, plan, Some(&review))? {
         return Ok(" Cancelled".into());
     }
     let mut args = vec!["restore".into()];
@@ -223,7 +232,7 @@ pub(super) fn review(
     } else {
         " Restored project"
     };
-    args.extend(["--confirm".into(), hash]);
+    args.extend(["--confirm".into(), review.plan_id]);
     actions::stopped(root, ws, &args)?;
     Ok(status.into())
 }

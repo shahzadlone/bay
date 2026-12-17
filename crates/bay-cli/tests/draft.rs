@@ -1057,6 +1057,92 @@ fn selective_restore_is_exact_inside_scope_and_keeps_unrelated_work() {
 }
 
 #[test]
+fn restore_reviews_follow_rolling_history_and_storage_policy() {
+    let f = Fixture::new();
+    let defaults = f.root.join("defaults.toml");
+    fs::write(
+        &defaults,
+        "[checkpoints]\nretain=2\nbefore_write=['restore']\n",
+    )
+    .unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let ws = f.enroll();
+    let first = f.ok(&["checkpoint"]);
+    assert!(f.json(&["restore", &first, "-n"])["before_save"].is_null());
+    let file = ws.join("project/hello");
+    fs::write(&file, "keep this").unwrap();
+    let restore = || f.json(&["restore", "origin", "-n"]);
+    let stale = restore();
+    assert_eq!(stale["before_save"]["expiring"], serde_json::json!([]));
+    let second = f.ok(&["checkpoint"]);
+    f.bad(&[
+        "restore",
+        "origin",
+        "--confirm",
+        stale["plan_id"].as_str().unwrap(),
+    ]);
+    let path = f.json(&["restore", "origin", "--path", "hello", "-n"]);
+    assert_eq!(path["before_save"]["expiring"][0], first);
+    let budget = f.json(&["checkpoint", "budget", "1MiB", "-n"]);
+    f.ok(&[
+        "checkpoint",
+        "budget",
+        "1MiB",
+        "--confirm",
+        budget["plan_id"].as_str().unwrap(),
+    ]);
+    f.bad(&[
+        "restore",
+        "origin",
+        "--path",
+        "hello",
+        "--confirm",
+        path["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(read(&file), "keep this");
+    let plan = restore();
+    assert_eq!(plan["before_save"]["byte_budget"], 1048576);
+    f.ok(&[
+        "restore",
+        "origin",
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    let receipts = f.json(&["checkpoint", "receipts"]);
+    let receipt = receipts[0]["id"].as_str().unwrap();
+    let undo = || f.json(&["restore", "--undo", receipt, "-n"]);
+    let old = undo();
+    assert_eq!(old["before_save"]["expiring"][0], second);
+    let pin = f.json(&["checkpoint", "pin", &second, "-n"]);
+    f.ok(&[
+        "checkpoint",
+        "pin",
+        &second,
+        "--confirm",
+        pin["plan_id"].as_str().unwrap(),
+    ]);
+    f.bad(&[
+        "restore",
+        "--undo",
+        receipt,
+        "--confirm",
+        old["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(read(&file), "original");
+    let fresh = undo();
+    assert_eq!(fresh["before_save"]["expiring"], serde_json::json!([]));
+    f.ok(&[
+        "restore",
+        "--undo",
+        receipt,
+        "--confirm",
+        fresh["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(read(&file), "keep this");
+    f.ok(&["checkpoint", "verify", &second]);
+}
+
+#[test]
 fn single_slot_restore_keeps_the_preimage_without_pinning_the_source() {
     for partial in [false, true] {
         let f = Fixture::new();
