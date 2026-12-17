@@ -817,6 +817,30 @@ def exercise(base, runsc, pi, soak):
         args = ['migrate', '--barrier', target, '--key', key, '--out', base / (target + '.bay')]
         if target != 'process':
             args.extend(['--oci', digest])
+        if target == 'container':
+            stale = json.loads(run(*args, '-n'))
+            budget = json.loads(run('checkpoint', 'budget', '64MiB', '-n'))
+            run('checkpoint', 'budget', '64MiB', '--confirm', budget['plan_id'])
+            def reject_stale(review):
+                flags = ['--confirm', review['plan_id']]
+                startup = review['transition']['startup_review']
+                if startup:
+                    flags.extend(['--approve-startup', startup['review_id']])
+                result = subprocess.run([BAY, *args, *flags], cwd=cwd, env=env,
+                                        capture_output=True, text=True, timeout=30)
+                assert result.returncode and 'migration review expired' in result.stderr, result.stderr
+                assert not (base / (target + '.bay')).exists()
+            reject_stale(stale)
+            assert json.loads(run('manifest'))['history']['retention']['max_storage'] == 64 << 20
+            # Restore identical visible membership, but move the oldest to the back.
+            prior = json.loads(run(*args, '-n'))
+            timeline = json.loads(run('checkpoint', 'list'))
+            oldest = [p['id'] for p in timeline if not p['protected'] and not p['pinned']][-1]
+            for verb in ('pin', 'unpin'):
+                change = ['checkpoint', verb, oldest]
+                run(*change, '--confirm', json.loads(run(*change, '-n'))['plan_id'])
+            assert json.loads(run('checkpoint', 'list')) == timeline
+            reject_stale(prior)
         plan = json.loads(run(*args, '-n'))
         transition = plan['transition']
         assert transition['state'] == json.loads(run('manifest'))
