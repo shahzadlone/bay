@@ -8,7 +8,7 @@
 
 **Rust Process Draft + OMP: evaluation only.** No complete same-candidate daily-use pass is recorded here. Keep personal homes, registry data, subscriptions and valuable work outside these drills. This verdict applies to the combined workflow, not every individual capability. A reference guest result, a separate tool pilot or a later integration result cannot close it.
 
-**Next task:** qualify recovery after power loss with an active writer, not just a stopped Draft, and obtain independent review of the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
+**Next task:** obtain independent review of the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate), including the limits of the same-machine reboot and inference tests. Do not substitute another optional integration for an open daily-use assertion.
 
 | ID | Status | Evidence to reuse and what is still required |
 |---|---|---|
@@ -183,6 +183,8 @@ Standalone controls passed: [Draft tests](../crates/bay-cli/tests/draft.rs) extr
 The route tests ran on the optimized kit from `1de1695` with the expanded checks in `1cda976`. The native trial in `63d1000` used separate Linux kernels, identities and stores on **one physical host**. The QEMU driver enforces a dedicated resource scope; stops triggered by memory pressure are not passes. Raw receipts stay local. Only the synthetic experiments and their outcomes are public.
 
 ### Reproduce the storage and recovery checks
+
+**2026-12-17 · D2 · active writer, Linux x86-64 kit `200fa4d6…`.** Add `--active-writer` to the `--reboot` command below. The second boot ran a real offline `bay exec` under Bubblewrap 0.13.1 with a delegated guest cgroup. The process wrote new project and private-home files, then stayed alive. The runner checked changed hashes, a populated workload scope and a successful guest flush before killing QEMU. On the third boot Bay reported `unknown` rather than claiming a clean stop. Verification reconciled the orphaned scope record. The working tree, home, Git index, history and all three extractions matched before the next writer started. A new confined process read both recent files. No successful Stop checkpoint was invented. The no-writer and diskless controls also passed; `--active-writer` alone refused. This is a virtual power cut after `sync`, not a guarantee for unflushed buffers, hardware failure or a power loss during checkpoint publication.
 
 **Persistent disk option.** Run `python3 -I scripts/rust-recovery.py --bay "$preview/bay" --boot "$BAY_QEMU_BOOT" --reboot` with `mkfs.ext4`, GNU `cp`, `ldconfig`, libacl and libattr available. This creates a new 512 MiB sparse file inside the private lab; it never opens a host block device. The [guest](../tests/recovery/reboot.sh) creates an offline Draft, saves a checkpoint, writes newer data and unmounts. Boot two compares independent inventories, saves another point, edits again and acknowledges `sync`. The runner kills only that QEMU process without unmounting. Boot three checks the latest working tree and Git index, private home, history, checkpoint list and every extraction. Boot IDs must differ. The original checkout must remain unchanged. The ordinary invocation remains diskless.
 

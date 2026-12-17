@@ -6,6 +6,14 @@ ulimit -c 0
 if [ "$(id -u)" = 0 ]; then
     trap 'echo recovery-init-exit=$?; poweroff -f' EXIT
     export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+    # Bubblewrap needs a pivotable root, not the kernel's initial rootfs.
+    if test -x /usr/bin/bwrap && test "${1:-}" != switched; then
+        mount -t tmpfs -o size=512m tmpfs /mnt
+        for path in /*; do
+            test "$path" = /mnt || cp -a "$path" /mnt/
+        done
+        exec switch_root /mnt /recovery-init switched
+    fi
     mount -t devtmpfs devtmpfs /dev
     mount -t proc proc /proc
     mount -t sysfs sysfs /sys
@@ -16,6 +24,17 @@ if [ "$(id -u)" = 0 ]; then
     if test -f /reboot.sh; then
         mount -t ext4 /dev/vda /scratch
         chmod 0700 /scratch
+        if grep -qw baywriter=1 /proc/cmdline; then
+            # Keep the Alpine guest's musl library in /lib. The sandbox
+            # mounts /usr/lib, where Bash needs the glibc build instead.
+            mv /usr/lib/libncursesw.so.6* /lib/
+            mv /usr/lib64/libncursesw.so.6 /usr/lib/
+            mount -t cgroup2 none /sys/fs/cgroup
+            group=/sys/fs/cgroup/operator
+            mkdir "$group"
+            chown dev:dev "$group" "$group/cgroup.procs" "$group/cgroup.threads"
+            echo $$ > "$group/cgroup.procs"
+        fi
         /ldconfig -X -i -f /dev/null /lab
     else
         for disk in /sys/block/*; do test ! -e "$disk/device"; done

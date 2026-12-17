@@ -128,11 +128,21 @@ def assemble(lab, args, archive):
         binaries['ldconfig'] = Path('/usr/bin/ldconfig')
         for name in ('libacl.so.1', 'libattr.so.1'):
             binaries['lab/' + name] = Path('/usr/lib') / name
+    if args.active_writer:
+        for name in ('bwrap', 'bash', 'true', 'sleep', 'sync'):
+            binaries['usr/bin/' + name] = Path('/usr/bin') / name
+        binaries['usr/lib64/libncursesw.so.6'] = Path('/usr/lib/libncursesw.so.6')
+        for name in ('libcap.so.2', 'libgcc_s.so.1', 'libreadline.so.8', 'libc.so.6'):
+            binaries['usr/lib/' + name] = Path('/usr/lib') / name
+        binaries['usr/lib64/ld-linux-x86-64.so.2'] = binaries['lib64/ld-linux-x86-64.so.2']
     with target.open('xb') as out, lab.image.open('rb') as base:
         shutil.copyfileobj(base, out)
         cpio = builder['Newc'](out)
         for name in ('lab', 'lib64'):
             cpio.add(name, stat.S_IFDIR | 0o755)
+        if args.active_writer:
+            for name in ('usr/lib64', 'usr/include'):
+                cpio.add(name, stat.S_IFDIR | 0o755)
         for name, path in binaries.items():
             with path.open('rb') as src:
                 cpio.add(name, stat.S_IFREG | 0o555, source=src, size=os.fstat(src.fileno()).st_size)
@@ -293,7 +303,7 @@ def recover(lab, child, key, owner, ident, trees, points, history, hosts):
              network=plan['network'], grants=len(grants), trees=restored, points=observed, git='MM tracked')
 
 
-def reboot(lab, cmd, env):
+def reboot(lab, args, cmd, env):
     disk = lab.root / 'durable.raw'
     with disk.open('xb') as stream:
         stream.truncate(512 << 20)
@@ -306,6 +316,8 @@ def reboot(lab, cmd, env):
         require(lab.admit()['available_mib'] > 6656, 'reserve 5 GiB before boot')
         argv = cmd.copy()
         argv[argv.index('-append') + 1] += ' baycycle=' + phase
+        if args.active_writer:
+            argv[argv.index('-append') + 1] += ' baywriter=1'
         with subprocess.Popen(argv, env=env, cwd=lab.root, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
             messages = reports(child)
@@ -332,6 +344,8 @@ def reboot(lab, cmd, env):
                 boot, kernel = read('boot').split()
                 require(str(uuid.UUID(boot)) not in boots, 'reused kernel boot')
                 boots.add(boot)
+                if args.active_writer and phase == 'resume':
+                    require(json.loads(read('stale'))['phase'] == 'unknown', 'stale owner looked stopped')
                 if previous is not None:
                     require(snapshot() == previous, 'reboot changed identity, files or retained history')
                 if phase != 'resume':
@@ -342,6 +356,11 @@ def reboot(lab, cmd, env):
                                 'new checkpoint rewrote earlier history')
                     previous = current
                 if phase == 'cut':
+                    if args.active_writer:
+                        for tree in ('project', 'home'):
+                            changed = read('active-' + tree)
+                            require(changed != previous[2][tree], f'no writer change in {tree}')
+                            previous[2][tree] = changed
                     read('durable')
                     child.kill()
                     require(child.wait(timeout=6) == -signal.SIGKILL, 'guest did not lose power')
@@ -373,7 +392,7 @@ def run(lab, args):
                '-machine', 'q35,accel=kvm', '-cpu', 'host', '-m', '1536', '-smp', '2', '-initrd', image,
                '-append', 'console=ttyS0 quiet panic=1 rdinit=/recovery-init']
         if args.reboot:
-            reboot(lab, cmd, env)
+            reboot(lab, args, cmd, env)
             lab.admit()
             return
         with subprocess.Popen(cmd, env=env, cwd=lab.root, stdin=subprocess.PIPE,
@@ -390,10 +409,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, required=True)
     parser.add_argument('--reboot', action='store_true', help='test a persistent ext4 volume across three guest boots instead')
+    parser.add_argument('--active-writer', action='store_true', help='interrupt an active offline Process job during --reboot')
     parser.add_argument('--boot', type=Path, default=os.getenv('BAY_QEMU_BOOT'),
                         required=not os.getenv('BAY_QEMU_BOOT'))
     parser.add_argument('--in-scope', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.active_writer and not args.reboot:
+        parser.error('--active-writer requires --reboot')
     require(os.getuid() != 0, 'run without root')
     if not args.in_scope:
         os.execv('/usr/bin/systemd-run', ['systemd-run', '--user', '--scope', '--quiet',

@@ -43,7 +43,20 @@ state() {
 }
 case "$phase" in
     cut) state seed;;
-    resume) state cut; exit 0;;
+    resume)
+        if grep -qw baywriter=1 /proc/cmdline; then
+            test -f "$ws/scope"
+            report stale bay plan --id "$id"
+            checkpoint verify origin >/dev/null
+            test ! -e "$ws/scope"
+            test "$(cat "$project/active")" = newer-than-checkpoint
+            test "$(cat "$ws/home/active")" = private-writer
+        fi
+        state cut
+        if grep -qw baywriter=1 /proc/cmdline; then
+            bay exec "$id" -- /usr/bin/bash -ec 'test "$(<active)" = newer-than-checkpoint && test "$(<"$HOME"/active)" = private-writer'
+        fi
+        exit 0;;
 esac
 echo "stage-$phase" > "$project/tracked"
 git -C "$project" add tracked
@@ -57,6 +70,29 @@ echo "note-$phase" > "$ws/home/note"
 state "$phase"
 sync
 if test "$phase" = cut; then
+    if grep -qw baywriter=1 /proc/cmdline; then
+        bay exec "$id" -- /usr/bin/bash -ec '
+            test "$PWD" = /work/repo && test "$HOME" = /home/dev
+            test ! -e /scratch/state
+            echo newer-than-checkpoint > active
+            echo private-writer > "$HOME/active"
+            sync
+            exec sleep 60
+        ' &
+        writer=$!
+        for i in $(seq 1 100); do
+            kill -0 "$writer"
+            if test -s "$ws/home/active"; then break; fi
+            sleep 0.05
+        done
+        test -s "$ws/home/active" && test -s "$project/active"
+        sync
+        report active-project inventory "$project"
+        report active-home inventory "$ws/home"
+        test -s "$ws/scope"
+        grep -qx 'populated 1' "$(cat "$ws/scope")/cgroup.events"
+        kill -0 "$writer"
+    fi
     echo BAY durable
     # No unmount. The host must terminate this QEMU instance, not the guest shell.
     sleep 60
