@@ -1,6 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """Private Process Draft acceptance. Real OMP and Herdr, deterministic model responses."""
 import argparse
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -127,11 +128,14 @@ class Endpoint(BaseHTTPRequestHandler):
                 if lab.answer in full and lab.first in full:
                     lab.continued = True
                     reply = {'content': lab.final}
+        self.stream('daily', reply, stop)
+
+    def stream(self, model, reply, stop):
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
         self.end_headers()
         for delta, reason in [({'role':'assistant'}, None), (reply, None), ({}, stop)]:
-            chunk = dict(id='daily', object='chat.completion.chunk', created=int(time.time()), model='daily',
+            chunk = dict(id='daily', object='chat.completion.chunk', created=int(time.time()), model=model,
                          choices=[dict(index=0, delta=delta, finish_reason=reason)])
             self.wfile.write(b'data: ' + json.dumps(chunk).encode() + b'\n\n')
         self.wfile.write(b'data: [DONE]\n\n')
@@ -168,8 +172,89 @@ def recover(lab, ws, original, bay):
     print('Cold import: Git, private notes, transcripts and history matched; three invalid imports rejected')
 
 
+class LocalModel(Endpoint):
+    """Lab-only bridge for Qwen2.5 Coder's fenced JSON tool syntax."""
+    def do_POST(self):
+        size = int(self.headers.get('Content-Length', 0))
+        if self.path != '/v1/chat/completions' or not 0 < size <= 2 << 20:
+            return self.send_error(403)
+        body = json.loads(self.rfile.read(size))
+        if body.get('model') != 'qwen':
+            return self.send_error(403)
+        body['stream'] = False
+        body.pop('stream_options', None)
+        conn = HTTPConnection('127.0.0.1', self.server.port, timeout=45)
+        try:
+            conn.request('POST', self.path, json.dumps(body), {'Content-Type': 'application/json'})
+            response = conn.getresponse()
+            if response.status != 200:
+                return self.send_error(502)
+            msg = json.load(response)['choices'][0]['message']
+        finally:
+            conn.close()
+        text = (msg.get('content') or '').strip()
+        if not body.get('tools') or body['messages'][-1]['role'] != 'user':
+            return self.stream('qwen', {'content': text}, 'stop')
+        if not (text.startswith('```json\n') and text.endswith('\n```')):
+            return self.send_error(422)
+        call = json.loads(text[8:-4])
+        args = call.get('arguments')
+        if (call.get('name') != 'write' or not isinstance(args, dict)
+                or args.get('path') not in ('triple.py', '/work/repo/triple.py')
+                or set(args) != {'path', 'content'} or not isinstance(args['content'], str)):
+            return self.send_error(422)
+        self.server.source = args['content']
+        fn = dict(name=call['name'], arguments=json.dumps(args))
+        self.stream('qwen', {'tool_calls': [dict(index=0, id='localwrite', type='function', function=fn)]},
+                    'tool_calls')
+
+
+def coding_turn(lab, bay, ident, home, log, bridge):
+    project = home.parents[2] / 'project'
+    before = inventory(project, ('.',))
+    sid = str(uuid.uuid4())
+    mark = log.stat().st_size
+    prompt = ('Use the write tool to create triple.py with a Python function triple(n) '
+              'returning three times its integer argument. After the tool succeeds, reply done.')
+    result = lab.bay('exec', ident, '--', 'omp', '--model', 'inference/qwen', '--no-extensions',
+                     '--auto-approve', '--tools', 'write', '--max-time', '60s', '--thinking', 'off',
+                     '--system-prompt', 'You are a programmer. Call write to create the requested source file.',
+                     '--session-id', sid, '-p', prompt, timeout=80, expect=False)
+    count = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since'](log, mark)
+    transcript, = (home / 'sessions').rglob(f'*{sid}*.jsonl')
+    messages = [json.loads(row).get('message', {}) for row in transcript.read_text().splitlines()]
+    calls = [part for m in messages if m.get('role') == 'assistant'
+             for part in m['content'] if part.get('type') == 'toolCall' and part.get('name') == 'write']
+    require(result.returncode == 0 and calls and count >= 2,
+            f'no completed local write turn: {count} generations, {len(calls)} calls: '
+            + (result.stderr + result.stdout)[-400:])
+    after = inventory(project, ('.',))
+    generated = after.pop('triple.py', None)
+    require(generated and after == before and (project / 'triple.py').is_file()
+            and not (project / 'triple.py').is_symlink(), 'unexpected project changes')
+    require((project / 'triple.py').read_text().strip() == bridge.source.strip(), 'model source mismatch')
+    # Never import generated code in the host interpreter. Revoke the model
+    # first and check its code from a separate, confined invocation.
+    bay('policy', 'revoke', 'inference')
+    bay('policy', 'revoke', 'local')
+    answer = bay('exec', ident, '--', 'python3', '-IB', '-c',
+                 "import runpy; f=runpy.run_path('triple.py')['triple']; print([f(x) for x in (-7,0,13)])")
+    require(answer == '[-21, 0, 39]', 'incorrect generated function')
+    print(f'Local OMP write: generations={count}, only triple.py changed; three held-out inputs passed')
+
+
 def local_turn(lab, bay, home, provider, ident):
     lab.start_model(greedy=True)
+    with ThreadingHTTPServer(('127.0.0.1', 0), LocalModel) as bridge:
+        bridge.port = lab.port
+        threading.Thread(target=bridge.serve_forever, daemon=True).start()
+        try:
+            evaluate(lab, bay, home, provider, ident, bridge)
+        finally:
+            bridge.shutdown()
+
+
+def evaluate(lab, bay, home, provider, ident, bridge):
     require(lab.port != 48891, 'fixture port collision')
     config = home / 'models.yml'
     previous = config.read_bytes()
@@ -177,7 +262,7 @@ def local_turn(lab, bay, home, provider, ident):
                    models=[dict(provider['models'][0], id='qwen', name='Qwen', contextWindow=32768)])
     config.write_text(json.dumps(dict(providers=dict(fixture=provider, inference=backend))))
     bay('policy', 'grant-model', 'inference', '--model', 'qwen', '--ttl', '5m', '--url',
-        f'http://127.0.0.1:{lab.port}/v1/chat/completions')
+        f'http://127.0.0.1:{bridge.server_port}/v1/chat/completions')
     log = lab.evidence / 'model.log'
     mark = log.stat().st_size
     start = time.monotonic()
@@ -189,8 +274,8 @@ def local_turn(lab, bay, home, provider, ident):
         generations = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since'](log, mark)
         require(result.stdout.strip() == '42', 'wrong local model answer: ' + result.stdout[-200:])
         print(f'OMP + local Qwen: 42, generations={generations}, {time.monotonic() - start:.2f}s')
+        coding_turn(lab, bay, ident, home, log, bridge)
     finally:
-        bay('policy', 'revoke', 'inference')
         config.write_bytes(previous)
 
 

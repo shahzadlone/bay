@@ -193,7 +193,9 @@ systemd-run --user --quiet --scope -p MemoryMax=5G -p MemorySwapMax=0 -p TasksMa
   python3 -IB scripts/rust-daily.py --bay "$preview/bay" --omp /absolute/path/to/omp --qwen
 ```
 
-[The runner](../../scripts/rust-daily.py) creates disposable data, denies selected prerequisites in child processes, kills its own verified controller and removes its synthetic source and registry before testing recovery. It never needs a personal repository or credentials. Without `--qwen` it exercises real terminals, tools and history with a scripted model endpoint only. With it, a separate local inference checks generation. See the [evidence and exclusions](../acceptance.md#private-process-draft-pilot).
+[The runner](../../scripts/rust-daily.py) creates disposable data, denies selected prerequisites in child processes, kills its own verified controller and removes its synthetic source and registry before testing recovery. It never needs a personal repository or credentials. Without `--qwen` it exercises real terminals, tools and history with a scripted model endpoint only.
+
+`--qwen` adds arithmetic and a coding task. A private lab adapter translates the pinned model's fenced JSON into an OMP function call only for `write` targeting `triple.py`. It does not supply the implementation. The runner compares the model source with the resulting file, checks for unrelated changes and revokes both routes before testing the function **inside Bay**. This adapter is not a general-purpose way to run model output. See [evidence and exclusions](../acceptance.md#private-process-draft-pilot).
 
 ### Gents as a private node
 
