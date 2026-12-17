@@ -215,6 +215,8 @@ class LocalModel(Endpoint):
         body = json.loads(self.rfile.read(size))
         if body.get('model') != 'qwen':
             return self.send_error(403)
+        if self.server.native_tools:
+            return self.native(body)
         body['stream'] = False
         body.pop('stream_options', None)
         conn = HTTPConnection('127.0.0.1', self.server.port, timeout=45)
@@ -243,6 +245,30 @@ class LocalModel(Endpoint):
                     'tool_calls')
 
 
+    def native(self, body):
+        # Demand a native tool call on the first turn. No generated text is
+        # parsed or translated; the server's entire SSE stream goes to OMP.
+        if body.get('tools'):
+            first = body['messages'][-1]['role'] == 'user'
+            body['tool_choice'] = 'required' if first else 'none'
+            if first:
+                body['messages'].append(dict(role='assistant', content='<tool_call>\n'))
+                body['stop'] = ['<tool_call>', 'done']
+            body['parallel_tool_calls'] = False
+            body.pop('max_completion_tokens', None)
+            body['max_tokens'] = 128
+        conn = HTTPConnection('127.0.0.1', self.server.port, timeout=45)
+        try:
+            conn.request('POST', self.path, json.dumps(body), {'Content-Type': 'application/json'})
+            response = conn.getresponse()
+            self.send_response(response.status)
+            self.send_header('Content-Type', response.getheader('Content-Type'))
+            self.end_headers()
+            shutil.copyfileobj(response, self.wfile)
+        finally:
+            conn.close()
+
+
 def coding_turn(lab, bay, ident, home, log, bridge):
     project = home.parents[2] / 'project'
     before = inventory(project, ('.',))
@@ -250,9 +276,10 @@ def coding_turn(lab, bay, ident, home, log, bridge):
     mark = log.stat().st_size
     prompt = ('Use the write tool to create triple.py with a Python function triple(n) '
               'returning three times its integer argument. After the tool succeeds, reply done.')
+    instruction = 'You are a programmer. Call write to create the requested source file.'
     result = lab.bay('exec', ident, '--', 'omp', '--model', 'inference/qwen', '--no-extensions',
                      '--auto-approve', '--tools', 'write', '--max-time', '60s', '--thinking', 'off',
-                     '--system-prompt', 'You are a programmer. Call write to create the requested source file.',
+                     '--system-prompt', instruction,
                      '--session-id', sid, '-p', prompt, timeout=80, expect=False)
     count = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since'](log, mark)
     transcript, = (home / 'sessions').rglob(f'*{sid}*.jsonl')
@@ -265,20 +292,24 @@ def coding_turn(lab, bay, ident, home, log, bridge):
     after = inventory(project, ('.',))
     generated = after.pop('triple.py', None)
     require(generated and after == before and (project / 'triple.py').is_file()
-            and not (project / 'triple.py').is_symlink(), 'unexpected project changes')
-    require((project / 'triple.py').read_text().strip() == bridge.source.strip(), 'model source mismatch')
+            and not (project / 'triple.py').is_symlink(),
+            f'unexpected project changes: {set(after) ^ set(before)}, calls={len(calls)}, generated={bool(generated)}')
+    source = calls[0]['arguments']['content'] if bridge.native_tools else bridge.source
+    require((project / 'triple.py').read_text().strip() == source.strip(), 'model source mismatch')
     # Never import generated code in the host interpreter. Revoke the model
     # first and check its code from a separate, confined invocation.
     bay('policy', 'revoke', 'inference')
     answer = bay('exec', ident, '--', 'python3', '-IB', '-c',
                  "import runpy; f=runpy.run_path('triple.py')['triple']; print([f(x) for x in (-7,0,13)])")
     require(answer == '[-21, 0, 39]', 'incorrect generated function')
-    print(f'Local OMP write: generations={count}, only triple.py changed; three held-out inputs passed')
+    mode = 'native required' if bridge.native_tools else 'adapter'
+    print(f'Local OMP write ({mode}): generations={count}, only triple.py changed; three held-out inputs passed')
 
 
 def local_turn(lab, bay, home, provider, ident):
     lab.start_model(greedy=True)
     with ThreadingHTTPServer(('127.0.0.1', 0), LocalModel) as bridge:
+        bridge.native_tools = lab.native_tools
         bridge.port = lab.port
         threading.Thread(target=bridge.serve_forever, daemon=True).start()
         try:
@@ -973,12 +1004,15 @@ def main():
     for name in ('bay', 'omp'):
         parser.add_argument('--' + name, required=True, type=lambda p: Path(p).resolve(strict=True))
     parser.add_argument('--qwen', action='store_true', help='also request a real local inference with the pinned GGUF')
+    parser.add_argument('--native-tools', action='store_true', help='set tool_choice=required without response translation')
     args = parser.parse_args()
     require(__debug__ and os.getuid() != 0, 'run unprivileged without -O')
     args.scenario, args.work_pilot, args.image = 'daily', False, args.omp
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bd-') as root, ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as endpoint:
         os.environ['BAY_E2E_RUN_ROOT'] = root
         lab = Lab(args)
+        lab.native_tools = args.native_tools
+        args.qwen |= args.native_tools
         lab.fleet = True
         def interrupt(*_):
             raise RuntimeError(lab.guard_error or 'interrupted')
