@@ -222,7 +222,7 @@ fn snapshot(
                 }
             }
         });
-        choose(items, selection, notice, rx, trials.as_deref().ok())
+        choose(root, items, selection, notice, rx, trials.as_deref().ok())
     })?;
     // Join the Git observer before opening any writer lock. A concurrently
     // spawned helper can inherit a flock until exec, even with CLOEXEC.
@@ -299,7 +299,31 @@ pub(crate) fn browse(root: &Path) -> Result<()> {
     }
 }
 
+fn save_effect(root: &Path, row: &Value, op: &str) -> Result<String> {
+    let cfg = current(root, row)?;
+    if op == "stop" && !cfg.checkpoints.stop() {
+        return Ok("No Stop checkpoint. Current durable files remain.".into());
+    }
+    let ws = root.join("workspaces").join(text(row, "id"));
+    let next = bay_history::next_save(&ws, cfg.checkpoints.limit())?;
+    let mut summary = match next.expiring.as_slice() {
+        [] => "No expiry by count".into(),
+        [id] => format!("Would expire by count: {id}"),
+        ids => format!("Would expire {} by count, oldest: {}", ids.len(), ids[0]),
+    };
+    if let Some(bytes) = next.byte_budget {
+        summary.push_str(&format!("; {bytes}-byte budget may expire more"));
+    }
+    let cause = if op == "checkpoint" {
+        "Manual save"
+    } else {
+        "One Stop checkpoint"
+    };
+    Ok(format!("{cause} · {summary} (estimate)"))
+}
+
 fn choose(
+    root: &Path,
     items: &[Value],
     selection: &mut Selection,
     notice: &str,
@@ -310,6 +334,7 @@ fn choose(
     let mut outstanding = items.iter().filter(|row| row["version"] == 2).count();
     let mut out = io::stdout();
     let mut pending = None;
+    let mut effect = String::new();
     let Selection {
         index: selected,
         query,
@@ -321,7 +346,7 @@ fn choose(
             outstanding -= 1;
         }
         let (width, height) = terminal::size()?;
-        let lines = usize::from(height.saturating_sub(10)).max(1);
+        let lines = usize::from(height.saturating_sub(12)).max(1);
         let filtered: Vec<_> = items
             .iter()
             .enumerate()
@@ -418,6 +443,9 @@ fn choose(
                 _ => unreachable!(),
             };
             writeln!(out, " {detail}\r")?;
+            if !effect.is_empty() {
+                writeln!(out, " {effect}\r")?;
+            }
             writeln!(out, " Confirm {op}? y to continue, Esc to cancel\r")?;
         } else {
             writeln!(
@@ -489,6 +517,14 @@ fn choose(
             KeyCode::Char('a') if filtered[pos].1["version"] == 2 => return Ok("apply"),
             KeyCode::Char('b') if filtered[pos].1["version"] == 2 => return Ok("absorb"),
             _ => (),
+        }
+        effect.clear();
+        if let Some(op @ ("stop" | "checkpoint-stop" | "checkpoint")) = pending {
+            let row = filtered[pos].1;
+            if row["version"] == 2 {
+                effect = save_effect(root, row, op)
+                    .unwrap_or_else(|_| "Checkpoint impact unknown; inspect History first.".into());
+            }
         }
     }
 }

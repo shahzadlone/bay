@@ -642,7 +642,13 @@ def exercise(base, runsc, pi, soak):
         assert json.loads(run('terminals'))['primary']
         terminal([], b'Ctrl-]', b'unlink blocker && echo proof=$((9*9))\r')
         def save_stop(fd, wait, screen):
-            os.write(fd, b'/trial\rC')
+            os.write(fd, b'/trial\rS')
+            wait(b'No Stop checkpoint. Current durable files remain.')
+            wait(b'Confirm stop?')
+            os.write(fd, b'n')
+            screen.clear()
+            os.write(fd, b'C')
+            wait(b'One Stop checkpoint')
             wait(b'Confirm checkpoint-stop?')
             os.write(fd, b'n')
             assert json.loads(run('terminals'))['primary']
@@ -795,6 +801,21 @@ def exercise(base, runsc, pi, soak):
         os.write(fd, b'q')
         wait(b'Workspaces')
     terminal(['-i'], b'Workspaces', saved_apply)
+    rolling = [run('checkpoint', '--id', source) for _ in range(3)]
+    def expiry(fd, wait, screen):
+        os.write(fd, b'/publish\rc')
+        wait(b'Would expire by count: ' + rolling[0].encode())
+        wait(b'Confirm checkpoint?')
+        os.write(fd, b'n')
+        screen.clear()
+        os.write(fd, b'S')
+        wait(b'One Stop checkpoint')
+        wait(b'Would expire by count: ' + rolling[0].encode())
+        wait(b'Confirm stop?')
+        os.write(fd, b'n')
+    terminal(['-i'], b'Workspaces', expiry)
+    assert [p['id'] for p in json.loads(run('checkpoint', 'list', '--id', source))
+            if not p['protected'] and not p['pinned']] == rolling[::-1]
     def exchange(fd, wait, screen):
         os.write(fd, b'/publish\r')
         def preview(key, prompt):

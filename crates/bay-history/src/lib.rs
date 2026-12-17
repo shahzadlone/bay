@@ -174,6 +174,25 @@ pub fn promote_matched(
     )
 }
 
+/// Count-based impact of one ordinary save at the current index revision.
+/// A byte budget can expire more points once the new objects are known.
+pub struct NextSave {
+    pub expiring: Vec<String>,
+    pub byte_budget: Option<u64>,
+}
+
+pub fn next_save(ws: &Path, retain: Option<usize>) -> Result<NextSave> {
+    let mut state = Store::read(ws)?.state;
+    let keep = retain.unwrap_or(usize::MAX).saturating_sub(1);
+    state
+        .rolling
+        .truncate(state.rolling.len().saturating_sub(keep));
+    Ok(NextSave {
+        expiring: state.rolling,
+        byte_budget: state.max_storage,
+    })
+}
+
 /// Newest first. Reads the committed index and sealed manifests, not file data.
 pub fn list(ws: &Path) -> Result<Vec<Point>> {
     Store::read(ws)?.points(&mut |_, _| Ok(()))
