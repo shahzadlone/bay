@@ -95,7 +95,13 @@ pub(crate) fn write_file(path: &Path, parts: &[&[u8]], replace: bool) -> Result<
             && (stat.f_files == 0 || stat.f_favail >= 4),
         "insufficient checkpoint space or inodes; preserve the recovery reserve",
     )?;
-    let mut temp = NamedTempFile::new_in(parent)?;
+    let mut temp = if replace {
+        tempfile::Builder::new()
+            .prefix(".index-")
+            .tempfile_in(parent)?
+    } else {
+        NamedTempFile::new_in(parent)?
+    };
     for part in parts {
         temp.write_all(part)?;
     }
@@ -103,6 +109,8 @@ pub(crate) fn write_file(path: &Path, parts: &[&[u8]], replace: bool) -> Result<
         .set_permissions(fs::Permissions::from_mode(0o400))?;
     temp.as_file().sync_all()?;
     if replace {
+        #[cfg(test)]
+        crate::publication::interrupt("staged");
         temp.persist(path)
     } else {
         temp.persist_noclobber(path)
@@ -153,7 +161,11 @@ where
         &[hash(&bytes).as_bytes(), b"\n", &bytes],
         true,
     )?;
+    #[cfg(test)]
+    crate::publication::interrupt("renamed");
     private_dir(dir)?.sync_all()?;
+    #[cfg(test)]
+    crate::publication::interrupt("published");
     Ok(())
 }
 

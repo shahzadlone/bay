@@ -585,6 +585,16 @@ impl Store {
             }
             disk::private_dir(dir)?.sync_all()?;
         }
+        // A killed publisher can leave a synced but unpublished index.
+        // Only the exclusive writer may remove these private staging files.
+        for entry in fs::read_dir(&self.dir)? {
+            let entry = entry?;
+            if entry.file_name().as_encoded_bytes().starts_with(b".index-")
+                && entry.file_type()?.is_file()
+            {
+                fs::remove_file(entry.path())?;
+            }
+        }
         self.state.collect = false;
         disk::commit(&self.dir, &self.state)
     }
