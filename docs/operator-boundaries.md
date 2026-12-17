@@ -1,5 +1,7 @@
 # Running Bay when other agents still run on the laptop
 
+**This applies to every barrier.** A confined agent cannot protect the operator from a different, unrestricted program running as the operator. Check [daily agent readiness](acceptance.md#daily-agent-readiness) and the [staged adoption checklist](planning/daily-agent.md#d6-daily-use-decision-and-staged-adoption) before using valuable files. The examples below cover the Go microVM workflow; the Rust preview requires its own isolated registry.
+
 A microVM is the boundary against the **guest**. If an old unsandboxed model runs as your desktop UID, it can still open any file that *you* can open, tamper with `bay` in a writable `PATH`, call your Bay CLI, attach to a live Herdr socket, or delete local backups. A new Unix group, `chmod 700` on your own directory, a different `HOME`, or a second `BAY_HOME` under the same account does not fix this. Session Map labels local entries unconfined rather than hiding that distinction.
 
 ## Three practical operating modes

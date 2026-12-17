@@ -1,4 +1,26 @@
-# Verify Bay with real guests
+# Bay qualification and acceptance evidence
+
+<a id="verify-bay-with-real-guests"></a>
+
+[Delivery queue](planning/README.md) · [Daily test protocol](planning/daily-agent.md) · [Documentation map](README.md)
+
+## Daily agent readiness
+
+**Rust Process Draft + OMP: evaluation only.** No complete same-candidate daily-use pass is recorded here. Keep personal homes, registry data, subscriptions and valuable work outside these drills. This verdict applies to the combined workflow, not every individual capability. A reference guest result, a separate tool pilot or a later integration result cannot close it.
+
+**Next task:** establish the D0–D6 evidence chain on one identified kit. Reuse the existing proof where applicable; first check admission and the whole descendant boundary, then close the integrated OMP, private Herdr, abrupt recovery and host-review gaps. Use the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Start with an independent inventory and repeat the controls in the actual agent session. Do not start another optional integration to avoid an open daily-use assertion.
+
+| ID | Status | Evidence to reuse and what is still required |
+|---|---|---|
+| D0 | Partial | [Extracted kit](#rust-preview-qualification-decision) and [explicit enrollment](reference/rust.md#first-open--draft-mode--copy-workspace). Record trust checks, guided creation/cancel, absent known state, stable binding, initial capture and collision refusals on the candidate. |
+| D1 | Partial | [Process comparison](design/process-pilot.md) and [launcher tests](../crates/bay-sandbox/tests/confinement.rs) cover parts. Prove host and sibling canaries, no authority leaks, missing-dependency refusal and emergency cleanup for the actual agent, subagent, hooks and MCP path. |
+| D2 | Partial | [Storage and source loss](#reproduce-the-storage-and-recovery-checks) are narrower than [the crash matrix](#draft-lifecycle-and-crash-recovery). Verify every retained point plus newer durable files and conversation data against the external oracle. |
+| D3 | Partial | [Model and network reference](reference/rust.md#omp-and-network-access) and [broker controls](../crates/bay-broker/tests/broker.rs). Prove actual pinned OMP tool use with scoped service, refusal, revocation and no credential transfer. |
+| D4 | Open | The [guest pilot](#daily-workflow-open-one-guest-two-ways) is a protocol reference. Require a real Rust Process OMP task in an isolated Herdr pane, a nested agent, decoy transcript, reattach and a new turn on exact cold resume. |
+| D5 | Partial | [Draft operations](reference/rust.md#save-and-bring-back-work) and [reconciliation tests](../crates/bay-reconcile/tests/transfers.rs). Demonstrate status, divergence, Apply, Absorb, Resolve, restore and undo on the same workflow with no accidental host publication. |
+| D6 | Open | Record the paired cost and headroom comparison, independent recovery and combined go/no-go review for this exact candidate. No broader feature or real-account approval follows. |
+
+**Maintainer rule:** update this table and the next task when evidence changes. Add a dated, sanitized record with ID, source revision and candidate digest, platform and tools, command or linked protocol, observations and failure controls, recovery and cleanup, remaining exclusions and next owner. Link it from the corresponding row. A test file link is a starting point, not a run result. Reopen affected rows on regression or changed assumptions. [Status and continuation rules](planning/README.md#how-to-continue-without-losing-work).
 
 ## Rust preview qualification decision
 

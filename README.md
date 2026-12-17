@@ -9,7 +9,9 @@
 
 A **Bay** keeps the checkout, tools, private home and saved conversations together. The project keeps its identity even when you change how it runs. No cloud account or separate session picker required.
 
-[First open](#open-your-first-project) · [Configuration](#configure-a-bay) · [Commands](#command-reference) · [Install on Linux](docs/getting-started.md#first-project-on-this-laptop)
+[First open](#open-your-first-project) · [Configuration](#configure-a-bay) · [Commands](#command-reference) · [Install on Linux](docs/getting-started.md#first-project-on-this-laptop) · [Documentation](docs/README.md)
+
+**Before using a real project:** check [daily agent readiness](docs/acceptance.md#daily-agent-readiness) and [operator boundaries](docs/operator-boundaries.md). A private Draft cannot protect your home from other unrestricted agents running as you. Keep an independent backup.
 
 > **Which commands can I run?** The [Rust preview](docs/reference/rust.md) supports Linux Drafts, explicit offline Live editing, recovery, scoped routes and reviewed switches between Process, Container, gVisor and an [offline microVM](docs/reference/rust.md#move-a-draft-into-a-microvm). The [Go release](docs/getting-started.md) uses private microVM checkouts. The screens below illustrate the product design, not a compatibility guarantee.
 

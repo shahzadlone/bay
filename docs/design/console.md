@@ -1,6 +1,6 @@
 # Bay Console · `bay -i`
 
-**Available today:** `bay --interactive` or `bay -i` opens the [workspace Git dashboard](../getting-started.md#which-workspaces-need-a-commit-or-push). It reports the actual guest checkout or a labeled last observation; it does not fetch from GitHub or start stopped guests to collect metrics. Every future barrier must supply the same per-workspace observation or explicitly report unknown. Never substitute a host binding for a Draft's checkout.
+**Go release:** `bay --interactive` or `bay -i` opens the [workspace Git dashboard](../getting-started.md#which-workspaces-need-a-commit-or-push). It reports the actual guest checkout or a labeled last observation; it does not fetch from GitHub or start stopped guests to collect metrics. See the [Rust preview](../reference/rust.md#first-open--draft-mode--copy-workspace) for its terminal and dashboard controls. Every barrier must supply the observation or explicitly report unknown. Never substitute a host binding for a Draft's checkout.
 
 **The broader console below is a design proposal.** One terminal, no project directory, Session Map installation, multiplexer on the host or subscription required. Close the console without closing your work. See [today's commands](../getting-started.md), [workspace identity](workspace-contract.md) and [Live Mode — Original Workspace, Draft Mode — Copy Workspace and Apply](checkpoints.md).
 

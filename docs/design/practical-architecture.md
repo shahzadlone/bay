@@ -6,6 +6,8 @@
 
 ## The first useful result
 
+Use the [daily agent test card](../planning/daily-agent.md) and [current evidence ledger](../acceptance.md#daily-agent-readiness). Port steps below explain the design history, not a second active queue.
+
 In an existing Linux project, enter `bay` from Herdr, review one named **Draft Mode — Copy Workspace**, and get a private shell. Run OMP manually or choose an approved agent entry. Detach and reattach to that same terminal. Stop from the host, reopen with the latest files and selected conversation, recover a deleted file, and review one change back to the original. No VM disk sizing, mandatory cloud account, separate picker or database service. This is the first daily-use milestone, not the first patch.
 
 The test for success is not simply that OMP opens. An agent and its child must be unable to read the synthetic host secret or alter the host canary, sibling workspace, controller or recovery history. Ordinary Git and Rust work should stay close to native costs. No unconfined retry. A real subscription, paid model and access to personal dotfiles are not prerequisites for qualification.

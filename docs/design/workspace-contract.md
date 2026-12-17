@@ -1,6 +1,6 @@
 # Bay is a workspace, not a runtime
 
-**Product decision · proposed interface.** This is the current direction for new development. It supersedes earlier rankings, fixed fleet counts and suggestions of a universal engine default. It does **not** change existing installations. [Today's guide](../getting-started.md) and [acceptance evidence](../acceptance.md) describe the shipped microVM CLI. The examples here are design sketches, not commands to run against real work.
+**Approved product direction · illustrative interface.** This supersedes earlier rankings, fixed fleet counts and suggestions of a universal engine default. It does **not** change existing installations. Use the [Go release guide](../getting-started.md), [Rust preview reference](../reference/rust.md) and [daily readiness decision](../acceptance.md#daily-agent-readiness) for actual use. Implement in [delivery order](../planning/README.md). The examples below are design sketches.
 
 [Interactive field guide](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/artifacts/product.html) · [Implementation plan](../../PLAN.md#modular-delivery-contract) · [Approved engineering decisions](../../PLAN.md#engineering-decisions-and-verification-gates)
 

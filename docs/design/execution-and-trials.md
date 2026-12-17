@@ -1,6 +1,6 @@
 # Workspace execution and Trials
 
-**Approved direction for Rust Bay.** These are implementation decisions and acceptance criteria, not a new command reference. Check [operator support](../reference/rust.md) and [measurements](../acceptance.md) before using a feature. The [roadmap](../../PLAN.md#approved-workspace-first-roadmap) orders the work. Keep this contract in Bay; upstream adapters own their framework-specific behavior.
+**Approved direction for Rust Bay.** These are implementation decisions and acceptance criteria, not a new command reference. Check [operator support](../reference/rust.md) and [measurements](../acceptance.md) before using a feature. The [delivery queue](../planning/README.md) orders the work. Keep this contract in Bay; upstream adapters own their framework-specific behavior.
 
 ## One workspace, independent choices
 

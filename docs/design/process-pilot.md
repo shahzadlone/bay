@@ -1,6 +1,6 @@
 # Can an ordinary OMP installation run under a process barrier?
 
-**Yes for the measured operations; not a production launcher.** On this Linux desktop all three launchers ran OMP and a nested OMP worker, confined the synthetic file operations and allowed the child commands to allocate and release memory. Two also mediated the requested Internet traffic. The process boundary shares the host kernel. The [accepted plan](../../PLAN.md#engineering-decisions-and-verification-gates) is to build an independent Bay provider, using all three trials as references. None is the selected production launcher or a universal default. No barrier switch landed in `bay`.
+**Historical pilot, not production qualification.** On this Linux desktop all three launchers ran OMP and a nested OMP worker, confined the synthetic file operations and allowed the child commands to allocate and release memory. Two also mediated the requested Internet traffic. The process boundary shares the host kernel. These [engineering controls](../../PLAN.md#engineering-decisions-and-verification-gates) informed the [Rust preview](../reference/rust.md). They are not a universal default or a [daily agent pass](../acceptance.md#daily-agent-readiness).
 
 ## Measured comparison
 

@@ -1,5 +1,7 @@
 # Bay design
 
+[All documentation](../README.md) · [Implementation queue](../planning/README.md) · [First daily-use proof](../planning/daily-agent.md) · [Readiness](../acceptance.md#daily-agent-readiness)
+
 [Full product field guide](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/artifacts/product.html) · [Compare barriers](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/artifacts/barriers.html)
 
 [Illustrated guides and interactive experiments](../artifacts/) · [Portable workspace and task execution contract](portable-workspaces.md)

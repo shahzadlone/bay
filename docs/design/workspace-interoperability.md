@@ -113,7 +113,9 @@ Show local work, disconnection, replay progress, convergence, unresolved proposa
 
 ## Implementation order and handoff
 
-These are integration milestones within the [practical delivery order](../../PLAN.md#delivery-order-for-the-practical-track), not a replacement for daily workspace and recovery work. Keep each stage independently usable and removable. Use synthetic data and private registries; publish release evidence separately from design.
+These are milestones **within** the optional track: P0 → I2, P1 → I3, P2 → I4, P3 → X3 in the [delivery queue](../planning/README.md). They do not displace D0–D6. An integration used earlier must already meet the safety requirements of that use.
+
+Keep each stage independently usable and removable. Use synthetic data and private registries; publish release evidence separately from design.
 
 | Stage | Deliverable | Gate to advance |
 |---|---|---|

@@ -1,6 +1,8 @@
 # Bay implementation & acceptance plan
 
-Bay manages durable project workspaces. The current Linux implementation uses project-private microVMs; the [approved roadmap](#approved-workspace-first-roadmap) separates workspace identity from the runtime. This repository builds `bay` and `bay-guest`; [Session Map](https://github.com/shahzadlone/session-map) is a separate, optional navigator. Build artifacts, fresh test VMs, the compiler and evidence belong under `.build/` or an explicitly private test directory. No paid sandbox or cloud service is required.
+**First objective: one developer can run OMP in a project without giving it their home, then return to the same work and recover from a mistake.** [Start at the first incomplete delivery gate](docs/planning/README.md) · [Daily workflow and refusal tests](docs/planning/daily-agent.md) · [Current readiness](docs/acceptance.md#daily-agent-readiness) · [Documentation map](docs/README.md).
+
+Bay manages durable project workspaces. The Go release uses project-private microVMs; the [Rust preview](docs/reference/rust.md) supports additional barriers. The [approved roadmap](#approved-workspace-first-roadmap) separates workspace identity from the runtime. This repository builds `bay` and `bay-guest`; [Session Map](https://github.com/shahzadlone/session-map) is a separate, optional navigator. Build artifacts, fresh test VMs, the compiler and evidence belong under `.build/` or an explicitly private test directory. No paid sandbox or cloud service is required.
 
 **Product deliverable:** [Bay · field guide and interactive product specification](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/artifacts/product.html) ([HTML source](docs/artifacts/product.html)). The guide describes the intended experience. The [operator guide](docs/getting-started.md) and [acceptance report](docs/acceptance.md) remain authoritative about released commands and measured results. Technical contracts below govern implementation; where an older proposal differs, use the approved decisions and detailed contracts linked here.
 
@@ -14,23 +16,23 @@ Bay manages durable project workspaces. The current Linux implementation uses pr
 
 ## Delivery order for the practical track
 
-**Build the daily workspace first.** Bay owns project identity, policy, recovery and execution lifecycle, not another agent harness, polyglot runtime, database or benchmark framework. The [execution and Trials contract](docs/design/execution-and-trials.md) is the approved route when older proposals describe alternatives. The ordering below governs remaining engineering work, not the availability of an individual preview feature. Preserve completed provider work; do not hold everyday Linux development hostage to distributed scheduling.
+**One ordered backlog:** [Worker queue, owners and exit criteria](docs/planning/README.md). This plan preserves approved requirements and rationale. The queue controls sequencing across all sections, including earlier priority labels. [Evidence](docs/acceptance.md) controls readiness. Implementation of a later feature never waives an earlier gate.
 
-| Priority | Sequence | Evidence to advance |
-| --- | --- | --- |
-| P0 · everyday work | 1. Linux Process Draft and explicit Live. 2. Recovery and incremental history. 3. Immutable shared tool store. | Bare `bay` returns to the right shell or configured harness after detach and cold restart. Recover the latest durable edit and protected history independently. Compare empty, tool-heavy and dirty trees without skipping saves. |
-| P0 · common interface | 4. Reusable profiles, scoped model and credential broker. 5. Typed Rust operations and private versioned client interface. 6. `bay -i` using the same operations. | No host account import, no unapproved profile change, identical CLI/console review IDs for identical plans, reliable cancellation and output recovery. Complete the [daily and execution gates](docs/acceptance.md#workspace-and-trial-release-gates). |
-| P1 · independent work | 7. Disposable Trials and durable forks. 8. Maintain the five-barrier matrix; focus on Process, rootless Container, gVisor and microVM. 9. Confined Gents first, optional external Afterburner second. 10. Harbor provider. | Independent writes, scoped results and reliable cleanup. Gate each migration on its own evidence. Compare Harbor reference and no-op outcomes before evaluating any model. |
-| P2 · deeper integration | 11. Native Gents evaluation node adapter. 12. Authorized DefraDB catalog and peer exchange. 13. Two-device ownership transfer. Extend full VM beyond the qualified paired images only with new evidence. | Preserve Gents grading and node restart semantics. Demonstrate real separate-device recovery, rejection of stale authority and local operation during disconnection. |
-| P3 · distributed trials | 14. Opt-in placement across trusted machines. | Reconcile interrupted assignments, expired leases and duplicate results without duplicating writers or exposing private state. |
+| Order | Scope | Decision to advance |
+|---|---|---|
+| **D0–D6 · first** | [One confined daily session](docs/planning/daily-agent.md) | Prove private Draft enrollment, descendant confinement, emergency stop, independent recovery, restricted connectivity, real OMP and Herdr continuation, host review and undo on one named Rust candidate. No personal rollout on partial results. |
+| **W1–W7** | [Personal workspace experience](docs/planning/README.md#w--finish-the-personal-workspace-experience) | Extend tools, profiles, console, storage, Live and API behavior without weakening D. |
+| **R1–R4** | [Recovery, Trials and provider choice](docs/planning/README.md#r--recovery-independent-work-and-runtime-choice) | Qualify each supported migration and release path independently. Do not block an eligible local release on distributed work. |
+| **I1–I4** | [Optional integrations](docs/planning/README.md#i--optional-integrations-and-programmable-applications) | Reuse verified execution, application and evaluation adapters. Require independent evidence for each new promise. |
+| **X1–X4** | [Collaboration and distribution](docs/planning/README.md#x--collaboration-and-distributed-custody) | Separate permissions, replay, review, custody and scheduling. Never equate same-host guests with two physical devices. |
 
-The first release test is a developer opening a bound project, working normally, saving, reviewing Apply, undoing a mistake, switching via `bay -i`, restarting the machine and continuing. Compare against the same workload in an ordinary folder. Admission follows host headroom, not a fixed session count. No paid service or framework integration is required.
+Keep daily development independent of a database, paid service, VM runtime, picker or evaluation framework. Measure costs against the same work in an ordinary folder. Admission follows host headroom, not a fixed session count. Keep the [execution and Trials contract](docs/design/execution-and-trials.md) intact. Prioritize a safety regression or lost work over any new feature.
 
 **Local storage decision:** keep the file journal authoritative and build a generation-checked in-memory view for `bay -i`. No mandatory Regolith dependency, toolchain increase or database service. Revisit a single-owner transactional adapter only for measured sustained Trial/evaluation traffic or a demonstrated atomicity requirement. The [Regolith experiments and adoption gates](docs/design/regolith.md) distinguish fast resident writes from independent CLI access and process recovery from power-loss safety.
 
 ### Programmable workspaces alongside native Bay
 
-[Eight approved interoperability decisions and delivery gates](docs/design/workspace-interoperability.md) · [Twelve Source Network experiments](docs/design/workspace-stack-lab.md). Implement both filesystem and checkout-free document authoring. The decisions below govern the integration track, not current CLI availability. No mandatory service.
+[Eight approved interoperability decisions and delivery gates](docs/design/workspace-interoperability.md) · [Twelve Source Network experiments](docs/design/workspace-stack-lab.md). Implement both filesystem and checkout-free document authoring. **P0–P3 here are integration-local stages (I2–I4, X3), not priorities above the daily agent path.** No mandatory service.
 
 [Approved integration plan](docs/design/programmable-workspaces.md) · [Ten experiments and measurements](docs/design/programmable-workspace-lab.md). Keep everyday `bay` independent. Support both Gents running its embedded Afterburner inside a Bay and an optional delegated Bay package inside managed code. Reuse Gents source, verification, installation and wiring. Bay owns portable state, snapshots, reconciliation and reviewed dispatch, not a second language or installer.
 
@@ -84,6 +86,8 @@ Make [DefraDB](https://github.com/sourcenetwork/defradb.rs) the first integratio
 - **Release:** install from clean artifacts, exercise real terminals, document supported commands and exclusions, supply a recovery guide and a synthetic, repeatable team demo. Mark each advertised capability verified, experimental or unavailable. No replacement of a working release based on a visual mockup or a passing happy path alone.
 
 ## Design and evidence
+
+The priority labels here and in the workspace-first register below identify design priorities, not separate work queues. Use the [single ordered delivery queue](docs/planning/README.md) for the implementation sequence. In particular, the minimum broker, tool and console controls needed for the first safe agent path belong in D.
 
 **Current product direction: [the workspace contract](docs/design/workspace-contract.md).** A Bay is a named, recoverable workspace, not a particular barrier. Start the personal Linux pilot with the lightest confinement that meets policy; never make one technology the universal default. Make changing barriers explicit, reversible and independent of renaming or moving data. The shipping backend remains microsandbox. The earlier [elastic workspace study](docs/design/elastic-workspaces.md) remains a comparison, not the selection order.
 
@@ -151,6 +155,8 @@ The seven engineering directions below are accepted. The [original review](https
 **Dependency boundary:** review licenses, platform support, update paths and recovery behavior before adding a dependency. Keep the Linux launcher separately testable. The [native track](https://github.com/vive-code-lang/bay.vive/blob/main/PLAN.md) manages Vive-specific toolchain qualification and upstream reports.
 
 ## Decisions after comparing plans
+
+> **Historical Go reference from here to the end of this file.** Preserve these acceptance cases for compatibility. Do not restart this build sequence or treat it as the Rust backlog.
 
 The following sections describe the **existing microVM track**. Both original plans call for guest-owned disks, no host checkout/home, a named guest tmux pane, individually versioned configuration and a tested cold move. Use one trusted host controller/CLI and an unprivileged guest login by default. Session Map is not the authority for VM state or fencing. Keep the controller registry separate from the portable tree. Each backend VM and conversation has its own ID. A lock and fsynced JSON record per project suffice on one Linux host. Cross-machine handoff requires real source retirement, not copying a lockfile. Fifty saved and 25 active remain historical comparison workloads, not product gates. A spare machine, third-party audit and grants for real upstream services are not implied by local tests.
 
