@@ -391,10 +391,30 @@ def exercise(base, runsc, pi, soak):
         expect(b'Protected')
         assert json.loads(run('checkpoint', 'list', '--id', ident, '--cause', 'manual'))[0] == latest
         assert not json.loads(run('checkpoint', 'list', '--id', ident, '--cause', 'timer'))
+        def review_pin(verb, decision):
+            plan = json.loads(run('checkpoint', verb, latest['id'], '--id', ident, '-n'))
+            screen.clear()
+            os.write(master, b'p')
+            expect(b'Review: ' + plan['plan_id'].encode())
+            expect(b'y confirm')
+            screen.clear()
+            os.write(master, decision)
+        review_pin('pin', b'n')
+        expect(b'Cancelled')
+        review_pin('pin', b'y')
+        expect(b'Saved: pin')
+        assert json.loads(run('checkpoint', 'list', '--id', ident))[0]['pinned']
+        review_pin('unpin', b'')
+        run('checkpoint', '--id', ident, '--label', 'during-review')
+        os.write(master, b'y')
+        expect(b'Pin review failed')
+        assert json.loads(run('checkpoint', 'list', '--id', ident))[1]['pinned']
+        review_pin('unpin', b'y')
+        expect(b'Saved: unpin')
         screen.clear()
         os.write(master, b'q')
         expect(b'1/2  /review')
-        assert json.loads(run('checkpoint', 'list', '--id', ident))[0] == latest
+        assert json.loads(run('checkpoint', 'list', '--id', ident))[1] == latest
     terminal(['-i'], b'Workspaces', timeline)
     print('History: protected point, concurrent save, retained selection, verification and search return passed')
     cwd = base / 'draft'

@@ -196,6 +196,18 @@ fn paired(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn pin_review(
+    ws: &Path,
+    cfg: &Config,
+    id: &str,
+    pin: bool,
+) -> Result<(String, Vec<String>)> {
+    let pending = bay_history::pin(ws, id, pin, true, cfg.checkpoints.limit())?;
+    let verb = if pin { "pin" } else { "unpin" };
+    let hash = review_id(cfg, verb, (id, &pending, bay_history::list(ws)?))?;
+    Ok((hash, pending))
+}
+
 fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let retain = cfg.checkpoints.limit();
     match args {
@@ -225,8 +237,7 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         }
         [cmd,id] if cmd=="verify"=>{bay_history::verify(ws,id)?;println!("verified {id}");}
         [cmd,id,options @ ..] if cmd=="pin"||cmd=="unpin"=>{
-            let pending=bay_history::pin(ws,id,cmd=="pin",true,retain)?;
-            let hash=review_id(cfg,cmd,(id,&pending,bay_history::list(ws)?))?;
+            let (hash,pending)=pin_review(ws,cfg,id,cmd=="pin")?;
             if preview(options,&hash)?{return output(&serde_json::json!({"plan_id":hash,"expire":pending}));}
             bay_history::pin(ws,id,cmd=="pin",false,retain)?;
         }

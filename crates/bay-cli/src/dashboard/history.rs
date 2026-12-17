@@ -13,6 +13,74 @@ use std::{
     path::Path,
 };
 
+fn change_pin(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<String> {
+    let (hash, expired) = {
+        let _guard = crate::runtime::offline(ws)?;
+        let cfg = current(root, row)?;
+        require!(
+            bay_history::list(ws)?
+                .iter()
+                .any(|p| p.manifest_sha256 == point.manifest_sha256 && p.pinned == point.pinned),
+            "History changed; reload before pinning"
+        );
+        crate::actions::pin_review(ws, &cfg, &point.id, !point.pinned)?
+    };
+    let (verb, effect) = if point.pinned {
+        (
+            "unpin",
+            "Remove this pin. Only protected points remain exempt without a pin.",
+        )
+    } else {
+        (
+            "pin",
+            "Keep this checkpoint outside rolling retention. It still uses disk space.",
+        )
+    };
+    let (width, height) = terminal::size()?;
+    require!(
+        width >= 78 && usize::from(height) >= 7 + expired.len(),
+        "Enlarge the terminal to review the complete retention change"
+    );
+    let mut out = io::stdout().lock();
+    execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
+    writeln!(out, " BAY / History / {verb} {}\r", point.id)?;
+    writeln!(out, " {effect}\r")?;
+    writeln!(out, " Checkpoints expiring now: {}\r", expired.len())?;
+    for id in expired {
+        writeln!(out, "   {id}\r")?;
+    }
+    writeln!(
+        out,
+        " Review: {hash}\r\n y confirm / any other key cancels\r"
+    )?;
+    out.flush()?;
+    drop(out);
+    loop {
+        match event::read()? {
+            Event::Key(key) if key.kind == KeyEventKind::Press => {
+                if key.code != KeyCode::Char('y') {
+                    return Ok(" Cancelled".into());
+                }
+                break;
+            }
+            Event::Resize(..) => return Ok(" Resized; review again".into()),
+            _ => (),
+        }
+    }
+    crate::actions::stopped(
+        root,
+        ws,
+        &[
+            "checkpoint".into(),
+            verb.into(),
+            point.id.clone(),
+            "--confirm".into(),
+            hash,
+        ],
+    )?;
+    Ok(format!(" Saved: {verb} {}", point.id))
+}
+
 fn verify(root: &Path, row: &Value, point: &Point) -> Result<()> {
     let cfg = current(root, row)?;
     let ws = root.join("workspaces").join(cfg.id.to_string());
@@ -79,7 +147,7 @@ fn draw(row: &Value, points: &[Point], at: usize, filtered: bool, message: &str)
         let explicit = if p.explicit_stop { " (explicit)" } else { "" };
         line(&format!(" Reason: {reason}{explicit}"))?;
     }
-    line(" j/k select   PgUp/PgDn page   f filter cause   v verify   R reload   Esc back")?;
+    line(" j/k select  PgUp/PgDn page  f filter  p pin/unpin  v verify  R reload  Esc back")?;
     line(message)?;
     out.flush()?;
     Ok(page)
@@ -114,7 +182,13 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             KeyCode::Up | KeyCode::Char('k') => at = at.saturating_sub(1),
             KeyCode::PageDown => at = (at + page).min(points.len() - 1),
             KeyCode::PageUp => at = at.saturating_sub(page),
-            KeyCode::Char('R' | 'f') => {
+            KeyCode::Char('R' | 'f' | 'p') => {
+                if key.code == KeyCode::Char('p') {
+                    message = match change_pin(root, row, &ws, &points[at]) {
+                        Ok(status) => status,
+                        Err(e) => format!(" Pin review failed: {e}"),
+                    };
+                }
                 let mut next = load()?;
                 if key.code == KeyCode::Char('f') {
                     filtered = !filtered;
