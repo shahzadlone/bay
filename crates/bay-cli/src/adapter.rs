@@ -436,10 +436,15 @@ impl Job<'_> {
         )?;
         scope.join(&mut command)?;
         let cancel = journal(self.ws, self.operation).join("cancel");
+        let stop = runtime::batch::Stop::bind(self.ws, self.cfg)?;
+        let emergency = std::cell::Cell::new(false);
         let control = api::Control {
             deadline: exec.deadline,
             limit: exec.limit,
-            cancelled: &|| cancel.try_exists().unwrap_or(true),
+            cancelled: &|| {
+                emergency.set(stop.requested().unwrap_or(true));
+                emergency.get() || cancel.try_exists().unwrap_or(true)
+            },
             clear: &|| scope.clear().map_err(io::Error::other),
         };
         if Instant::now() >= exec.deadline {
@@ -462,7 +467,7 @@ impl Job<'_> {
         record.stderr_truncated = output.stderr_truncated;
         response.out = output.stdout;
         response.err = output.stderr;
-        if policy.stop() {
+        if policy.stop() && !emergency.get() {
             record.checkpoint = Some(bay_history::save(self.ws, "on_stop", None, policy.limit())?);
         }
         record.state = if output.cancelled {

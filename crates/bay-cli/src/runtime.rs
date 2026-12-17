@@ -1,3 +1,4 @@
+pub(crate) mod batch;
 mod control;
 pub(crate) const MAX_VIEWERS: usize = 16;
 pub(crate) const MAX_SHELLS: usize = 4;
@@ -197,17 +198,9 @@ pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     scope.join(&mut cmd)?;
-    let mut child = cmd.spawn()?;
-    let mut stderr = child.stderr.take().unwrap();
-    let errors = std::thread::spawn(move || io::copy(&mut stderr, &mut io::stderr()));
-    let result = io::copy(&mut child.stdout.take().unwrap(), &mut io::stdout());
-    let status = child.wait()?;
-    scope.clear()?;
+    let stop = batch::Stop::bind(ws, cfg)?;
+    let status = stop.stream(cmd.spawn()?, &scope)?;
     drop(broker);
-    errors
-        .join()
-        .map_err(|_| Error::Refused("stderr reader failed".into()))??;
-    result?;
     if cfg.checkpoints.stop() {
         bay_history::save(ws, "on_stop", None, cfg.checkpoints.limit())?;
     }
@@ -263,12 +256,35 @@ fn launch(ws: &Path, cfg: &Config) -> Result<UnixStream> {
 /// Never launch or signal a PID discovered in a file. The live supervisor
 /// checks the registry and workspace identity on the same request as Stop.
 pub(crate) fn emergency_all(root: &Path, owner: &str) -> Result<()> {
-    store::private(&root.join("workspaces"))?;
-    let paths = store::available(root)?;
-    let inventory = store::check_inventory(root, &paths);
     let mut incomplete = false;
-    for ws in paths {
+    for kind in ["workspaces", "trials"] {
+        if let Err(error) = sweep(root, owner, kind) {
+            eprintln!("{kind}: {error}");
+            incomplete = true;
+        }
+    }
+    require!(!incomplete, "some workspaces require operator attention");
+    Ok(())
+}
+
+fn sweep(root: &Path, owner: &str, kind: &str) -> Result<()> {
+    let base = root.join(kind);
+    if kind == "trials" && !base.try_exists()? {
+        return Ok(());
+    }
+    store::private(&base)?;
+    let mut paths = Vec::new();
+    let mut incomplete = false;
+    for entry in fs::read_dir(base)? {
+        let ws = entry?.path();
         let id = ws.file_name().unwrap().to_string_lossy();
+        if !Uuid::parse_str(&id).is_ok_and(|uuid| uuid.to_string() == id)
+            || store::private(&ws).is_err()
+        {
+            eprintln!("unverified {kind} entry: {ws:?}");
+            incomplete = true;
+            continue;
+        }
         match emergency_one(&ws, owner, &id) {
             Ok(status) => println!("{id}: {status}"),
             Err(error) => {
@@ -276,8 +292,12 @@ pub(crate) fn emergency_all(root: &Path, owner: &str) -> Result<()> {
                 eprintln!("{id}: shutdown unverified: {error}");
             }
         }
+        paths.push(ws);
     }
-    inventory?;
+    if kind == "workspaces" {
+        paths.sort();
+        store::check_inventory(root, &paths)?;
+    }
     require!(!incomplete, "some workspaces require operator attention");
     Ok(())
 }
@@ -291,9 +311,19 @@ fn emergency_one(ws: &Path, owner: &str, id: &str) -> Result<&'static str> {
         require!(!ws.join("scope").try_exists()?, "unreconciled scope");
         return Ok("inactive");
     }
-    let mut socket = connect(ws)?;
-    let reply = request(&mut socket, &format!("emergency-stop {owner} {id}"))?;
-    require!(reply.starts_with("stopped"), "unexpected stop response");
+    let msg = format!("emergency-stop {owner} {id}");
+    if let Ok(mut socket) = batch::connect(ws) {
+        require!(
+            request(&mut socket, &msg)? == "stopping batch",
+            "unexpected batch response"
+        );
+    } else {
+        let mut socket = connect(ws)?;
+        require!(
+            request(&mut socket, &msg)?.starts_with("stopped"),
+            "unexpected stop response"
+        );
+    }
     wait_for_shutdown(ws)?;
     require!(!ws.join("scope").try_exists()?, "scope remains");
     Ok("stopped without checkpoint")
@@ -312,6 +342,12 @@ fn wait_for_shutdown(ws: &Path) -> Result<()> {
 }
 
 pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
+    if op == "emergency-stop" {
+        let status = emergency_one(ws, &cfg.owner, &cfg.id.to_string())?;
+        require!(status != "inactive", "workspace is not running");
+        println!("{status}");
+        return Ok(());
+    }
     let mut s = if matches!(op, "open" | "shell" | "start") {
         launch(ws, cfg)?
     } else {
@@ -319,7 +355,7 @@ pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
     };
     s.set_read_timeout(None)?;
     let reply = request(&mut s, op)?;
-    if matches!(op, "stop" | "checkpoint-stop" | "emergency-stop") {
+    if matches!(op, "stop" | "checkpoint-stop") {
         wait_for_shutdown(ws)?;
     }
     if reply.starts_with("attached ") {

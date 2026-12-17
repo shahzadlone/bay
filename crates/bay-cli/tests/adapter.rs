@@ -273,6 +273,115 @@ fn abandoned_intent_never_repeats_or_saves_raw_streams() {
     assert!(receipt.checkpoint.is_some());
 }
 
+fn active_scope(workspace: &std::path::Path) -> std::path::PathBuf {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !workspace.join("project/running").exists() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    fs::read_to_string(workspace.join("scope")).unwrap().into()
+}
+
+const WAIT: &str = "sleep 20 & touch running; wait";
+
+#[test]
+fn emergency_batch_requires_owner_and_never_saves_on_stop() {
+    let host = Host::new();
+    let mut pipe = host.connect();
+    let target = pipe.inspect(host.id);
+    let op = Uuid::new_v4();
+    let action = exec(&target, op, WAIT, 15000);
+    let reader = std::thread::spawn(move || pipe.call(action, &[]).0);
+    let scope = active_scope(&host.workspace());
+    let owner = host.dir.path().join("state/owner");
+    let original = fs::read(&owner).unwrap();
+    fs::write(&owner, Uuid::new_v4().simple().to_string()).unwrap();
+    let refused = host
+        .command()
+        .args(["emergency-stop", "--all"])
+        .output()
+        .unwrap();
+    assert!(!refused.status.success() && scope.exists());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("wrong batch identity"));
+    fs::write(owner, original).unwrap();
+    host.cli(&["emergency-stop", "trial"]);
+    let result = reader.join().unwrap();
+    assert_eq!(result.state, State::Cancelled);
+    assert!(result.receipt.unwrap().checkpoint.is_none());
+    assert!(!scope.exists());
+    let receipt = host
+        .connect()
+        .call(
+            Action::Receipt {
+                workspace: host.id,
+                operation: op,
+            },
+            &[],
+        )
+        .0;
+    assert_eq!(receipt.state, State::Cancelled);
+}
+
+#[test]
+fn sweep_stops_trial_and_exec_despite_invalid_sibling_but_not_other_registry() {
+    let host = Host::new();
+    let foreign = Host::new();
+    fs::write(host.workspace().join("project/input"), "fixture").unwrap();
+    host.cli(&["checkpoint", "--id", "trial"]);
+    let mut create = vec!["trial", "create", "--id", "trial", "--path", "input"];
+    create.push("-n");
+    let plan: serde_json::Value = serde_json::from_str(&host.cli(&create)).unwrap();
+    create.pop();
+    create.extend(["--confirm", plan["plan_id"].as_str().unwrap()]);
+    let id = host.cli(&create);
+    let trial = host.dir.path().join("state/trials").join(&id);
+    let mut attempt = host
+        .command()
+        .args(["trial", "exec", &id, "--", "bash", "-ec", WAIT])
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let attempt_scope = active_scope(&trial);
+    let history = || host.cli(&["checkpoint", "list", "--id", "trial"]);
+    let before = history();
+    let launch = |h: &Host| {
+        h.command()
+            .args(["exec", "trial", "--", "bash", "-ec", WAIT])
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let mut child = launch(&host);
+    let mut unrelated = launch(&foreign);
+    let scope = active_scope(&host.workspace());
+    let other = active_scope(&foreign.workspace());
+    let invalid = host.dir.path().join("state/workspaces/bad");
+    fs::create_dir(&invalid).unwrap();
+    let report = host
+        .command()
+        .args(["emergency-stop", "--all"])
+        .output()
+        .unwrap();
+    assert!(!report.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&report.stdout)
+            .matches("stopped without checkpoint")
+            .count(),
+        2
+    );
+    assert!(!child.wait().unwrap().success() && !attempt.wait().unwrap().success());
+    assert!(!scope.exists() && !attempt_scope.exists());
+    assert!(other.exists() && unrelated.try_wait().unwrap().is_none());
+    foreign.cli(&["emergency-stop", "--all"]);
+    assert!(!unrelated.wait().unwrap().success() && !other.exists());
+    fs::remove_dir(invalid).unwrap();
+    assert_eq!(before, history());
+    assert_eq!(
+        host.cli(&["exec", "trial", "--", "cat", "input"]),
+        "fixture"
+    );
+}
+
 #[test]
 fn unknown_features_or_excessive_frame_lengths_refuse_before_mutation() {
     let host = Host::new();
