@@ -187,6 +187,45 @@ fn policy_changes_invalidate_consent_and_replayed_receipts_do_not_overwrite() ->
 }
 
 #[test]
+fn seed_records_link_targets_without_authorizing_link_exchange() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let base = tmp.path().canonicalize()?;
+    let ws = base.join("ws");
+    let draft = ws.join("project");
+    let host = base.join("host");
+    for root in [&host, &draft] {
+        fs::create_dir_all(root)?;
+        fs::write(root.join("work"), b"original")?;
+        fs::write(root.join("same"), b"original")?;
+    }
+    symlink("work", host.join("link"))?;
+    symlink("same", draft.join("link"))?;
+    assert!(seed(&ws, &host).is_err());
+    fs::remove_file(draft.join("link"))?;
+    symlink("work", draft.join("link"))?;
+    seed(&ws, &host)?;
+    let p = Project {
+        _private: tmp,
+        ws,
+        draft,
+        host,
+    };
+    assert_eq!(changed(&p.ws)?, 0);
+    fs::write(p.draft.join("work"), b"edit")?;
+    let plan = p.preview(&["apply", "--path", "work", "-n"])?;
+    p.command(&["apply", "--confirm", &plan])?;
+    assert_eq!(fs::read(p.host.join("work"))?, b"edit");
+    fs::remove_file(p.draft.join("link"))?;
+    symlink("same", p.draft.join("link"))?;
+    assert_eq!(changed(&p.ws)?, 1);
+    for direction in ["apply", "absorb"] {
+        assert!(p.command(&[direction, "--path", "link", "-n"]).is_err());
+    }
+    assert_eq!(fs::read_link(p.host.join("link"))?, PathBuf::from("work"));
+    Ok(())
+}
+
+#[test]
 fn hard_links_and_substituted_special_entries_are_never_transferred() -> Result<()> {
     let p = Project::new()?;
     fs::hard_link(p.draft.join("src/a"), p.draft.join("src/link"))?;

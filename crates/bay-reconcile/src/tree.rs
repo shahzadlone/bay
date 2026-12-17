@@ -284,14 +284,40 @@ pub(crate) fn image(dir: &File, name: &str) -> Result<Option<Image>> {
     regular(dir, name)?.as_ref().map(digest).transpose()
 }
 
+// Inventory links without ever opening their targets. Only regular files can
+// be reviewed for transfer; the file-type bit also prevents installation.
+fn inventory_image(root: &File, path: &str) -> Result<Image> {
+    match image(root, path) {
+        Err(Error::Linux(Errno::LOOP)) => (),
+        other => return other?.ok_or(Error::Stale),
+    }
+    let link = File::from(sys::openat2(
+        root,
+        path,
+        OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+        BELOW,
+    )?);
+    let meta = link.metadata()?;
+    if !meta.is_symlink() {
+        return Err(Error::Stale);
+    }
+    let target = sys::readlinkat(&link, "", Vec::new())?;
+    Ok(Image {
+        sha256: format!("{:x}", Sha256::digest(target.as_bytes())),
+        bytes: target.as_bytes().len() as u64,
+        mode: meta.mode(),
+        modified: meta.modified()?,
+    })
+}
+
 pub(crate) fn inventory(root: &File) -> Result<BTreeMap<String, Image>> {
     let mut names = BTreeSet::new();
     list(root, "", true, &mut names, &mut BTreeSet::new())?;
     let mut files = BTreeMap::new();
     for path in names {
-        let image = image(root, &path)
-            .map_err(|e| Error::Path(path.clone(), Box::new(e)))?
-            .ok_or(Error::Stale)?;
+        let image =
+            inventory_image(root, &path).map_err(|e| Error::Path(path.clone(), Box::new(e)))?;
         files.insert(path, image);
     }
     Ok(files)
