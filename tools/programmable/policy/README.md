@@ -1,0 +1,11 @@
+# bay-scope
+
+Optional Rust 1.85+ host library, not a CLI, identity provider or sandbox. Add `bay-scope = { path = "…/tools/programmable/policy" }` to a trusted host crate. No account, credentials, database or network client required. [Integration tests](tests/boundary.rs) exercise the public API with disposable local decisions; they do not authenticate anyone.
+
+- Implement `VerifiedCaller` on an **already authenticated**, audience-bound session. Resolve issuer-scoped IDs and the acting role independently of request data. Supply trusted Unix seconds and fresh `Authority` for the exact target, including whether the revision is still current. Map unavailable decisions to `None`. `Route::Provider` requires an additional current provider limit; never relabel it as local. Only a separately authorized grant administrator implements `RootIssuer`.
+- Keep one `Grants` instance private to the supervisor. `issue` and `delegate` require `Operation::Delegate` and reject widening; omit it from every leaf. Targets pin workspace UUID, revision SHA-256, age, route and audience. Use exact logical paths, never host paths. Supply lowercase 64-hex SHA-256 policy and input pins; the input digest must cover the actual bytes, action and destination. Limits are per operation, not cumulative quotas.
+- `prepare` returns an opaque review. Call `with_recheck` on the same instance **inside** the host transaction before releasing data or committing an effect. The callback gets the unchanged request. Verify actual sizes, input digest, destination and expected revision there. Enforce deadlines during execution. The library neither runs the operation nor implements conditional storage. `withdraw` by the original issuer invalidates that chain locally, including pending reviews, without disabling another grant to the same principal.
+
+State is process-local. Dropping the instance loses all grants. Do not restore permissions from request data. No durable receipts, replay protection, provider revocation, search or production authorization integration is provided.
+
+From this directory, with dependencies cached: `cargo test --offline --locked --test boundary` and `cargo clippy --offline --locked --all-targets -- -D warnings`. Set `CARGO_TARGET_DIR` to a private build directory.
