@@ -46,6 +46,8 @@
 
 ### Private Process Draft pilot
 
+**2026-12-17 · W4/W5 follow-up · `1b20d8258`, Linux x86-64 debug host.** The [workspace PTY drill](../scripts/rust-workspaces.py) with Pi and runsc passed after host pressure subsided. Earlier guarded attempts did not launch. The selected GitHub repository still showed one dirty file and one commit ahead at 80×24. Explicit Git observations agreed across `status`, `plan`, `list` and the dashboard. Manual Stop showed no automatic save, forced Stop showed one, and cancelling a rolling save left all three points in place. Separate offline PTYs covered unlimited retention and reducing the limit to one. The 42 CLI, adapter and Draft tests, Clippy and DefraDB code-shape checks passed. This is a console follow-up, not a new five-provider package result.
+
 **2026-12-17 · combined Linux x86-64 candidate `481302cde` · evaluation only.** Archive SHA-256 `a94433d495bacaf8280d1be4d430192abfdb1cceb1fee5831a256942106353dd`, extracted `bay` SHA-256 `8175813ad1da3c53017e8df530d3fce7cea0f985c7e467893c03d02836e126f6`, kernel `7.3.8-1-cachyos`. Both packaged checksums passed. Use the [ordered test card](planning/daily-agent.md) and the linked runners below. No real account, external collaborator or user project participated.
 
 - **D0–D5.** [Isolated Herdr and OMP](../scripts/rust-daily.py) with `--qwen3`, OMP `1089af27…`: foreground interrupt, terminal loss and reattach, native branch switching, cold resume by ID, a separately generated child transcript, scoped Git access, stale refusal, manual merges, Undo and a verified cold import passed. The automatic file tool changed only `triple.py` and passed three held-out inputs. Three invalid imports were rejected. This is a constrained tool task, not arbitrary model evaluation.
