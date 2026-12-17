@@ -276,6 +276,49 @@ def first_use(lab):
         lab.bay('emergency-stop', 'stale', expect=False)
 
 
+def emergency(lab):
+    # Two independent registries with the same label. Deliberately lose
+    # one inactive registration while stopping both reachable supervisors.
+    root = lab.stores['daily']
+    lab.stores['outside'] = lab.root / 'independent'
+    lab.bay('init', dest='outside')
+    foreign = lab.bay('enroll', 'winner', '--empty', '--yes', dest='outside').stdout.strip()
+    other = lab.bay('enroll', 'second', '--empty', '--yes').stdout.strip()
+    absent = lab.bay('enroll', 'absent', '--empty', '--yes').stdout.strip()
+    path = root / 'workspaces' / absent
+    held = lab.root / 'absent'
+    before = lab.bay('checkpoint', 'list', '--id', other).stdout
+    try:
+        lab.bay('start', foreign, dest='outside')
+        lab.bay('start', other)
+        pane = lab.pane('running', attach=False)
+        lab.cmd([*lab.herd, 'pane', 'run', pane, 'bay open winner'])
+        lab.screen(pane, 'before-emergency', 'Ctrl-]', 10)
+        lab.send(pane, 'echo private > saved; echo emergency-\"ready\"; sleep 60')
+        lab.screen(pane, 'writing', 'emergency-ready', 5)
+        path.rename(held)
+        result = lab.bay('emergency-stop', '--all', expect=False)
+        require(result.returncode and absent in result.stderr and result.stdout.count('stopped without checkpoint') == 2,
+                'missing workspace prevented or obscured shutdown: ' + result.stderr + result.stdout)
+        require(not path.exists() and lab.bay('plan', cwd=lab.root / 'guided', expect=False).returncode,
+                'missing workspace was implicitly recreated or ignored')
+        held.rename(path)
+        require(lab.bay('checkpoint', 'list', '--id', other).stdout == before, 'emergency fabricated a save')
+        require(lab.bay('exec', 'winner', '--', 'cat', 'saved').stdout.strip() == 'private', 'lost prior writes')
+        lab.bay('start', other)
+        report = lab.bay('emergency-stop', '--all').stdout
+        require(report.count('stopped without checkpoint') == 1 and report.count('inactive') == 2,
+                'wrong registry shutdown accounting')
+        lab.bay('terminals', '--id', foreign, dest='outside')
+        require('stopped without checkpoint' not in lab.bay('emergency-stop', '--all').stdout,
+                'repeated shutdown started work')
+    finally:
+        if held.exists():
+            held.rename(path)
+        for dest in ('outside', 'daily'):
+            lab.bay('emergency-stop', '--all', dest=dest, expect=False)
+
+
 def offline(lab, endpoint):
     source = lab.root / 'plain'
     source.mkdir()
@@ -291,6 +334,7 @@ def offline(lab, endpoint):
     lab.screen(pane, 'cancel', 'cancelled-ok', 5)
     require(not json.loads(lab.bay('list', '--json').stdout), 'cancel created a workspace')
     first_use(lab)
+    emergency(lab)
     ident = lab.bay('enroll', 'daily-off', '--from', source, '--network', 'off', '--quiesced', '--yes').stdout.strip()
     lab.bay('checkpoint', 'verify', 'origin', '--id', ident)
     lab.bay('exec', ident, '--', 'python3', '-IB', '-c', '''
@@ -400,6 +444,9 @@ def exercise(lab, omp, endpoint, qwen):
     ws = registry / 'workspaces' / ident
     require(inventory(original, ('.',)) == inventory(ws / 'project', ('.',)), 'dirty Git seed changed')
     bay('checkpoint', 'verify', 'origin')
+    beginning = lab.root / 'beginning'
+    bay('checkpoint', 'extract', 'origin', '--out', beginning, '--host')
+    require(inventory(beginning, ('.',)) == inventory(original, ('.',)), 'host Beginning differs from source')
     require(json.loads(lab.bay('plan', cwd=original / 'nested').stdout)['id'] == ident, 'nested binding')
     require(json.loads(lab.bay('plan', '--id', ident).stdout)['id'] == ident, 'explicit ID')
     bay('rename', 'daily-review')
@@ -468,6 +515,7 @@ def exercise(lab, omp, endpoint, qwen):
                 and endpoint.answer in chosen.read_text() and 'Another topic' in newer.read_text(),
                 'missing newer competing history or wrong selection')
         require(selected, 'unselected conversation')
+        reviewed = inventory(ws / 'project', ('.',))
         point = bay('checkpoint', '--label', 'reviewed')
         bay('checkpoint', 'verify', point)
         history = bay('checkpoint', 'list')
@@ -513,6 +561,12 @@ def exercise(lab, omp, endpoint, qwen):
         bay('exec', ident, '--', 'python3', '-B', 'check.py')
         for row in json.loads(bay('checkpoint', 'list')):
             bay('checkpoint', 'verify', row['id'])
+            dest = lab.root / ('review-' + row['id'])
+            bay('checkpoint', 'extract', row['id'], '--out', dest)
+            expected = inventory(beginning, ('.',)) if row['protected'] else reviewed
+            if row['id'] != point and not row['protected']:
+                expected = inventory(project, ('.',))
+            require(inventory(dest, ('.',)) == expected, 'extracted tree mismatch: ' + row['id'])
         review(bay, original, project)
         if qwen:
             local_turn(lab, bay, home, provider, ident)

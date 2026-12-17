@@ -63,6 +63,8 @@ In the new terminal, write `echo edited > hello`. Press **Ctrl-]**. The shell st
 
 Alternatively, with an initialized registry, run bare `bay` in an unbound folder. Supply a name, acknowledge the copy after stopping external writers, then review and type `create`. A blank name cancels. If two terminals review the same unbound folder, only one first-use approval can succeed. Reopen after a binding change. If the workspace store is missing, check the mount and registry instead of initializing over missing data. Explicit `enroll` can intentionally create additional bindings; choose among them with `--id`.
 
+New registrations keep a UUID marker in `$BAY_HOME/registrations` separate from the workspace. If a marked directory disappears, Bay refuses automatic selection and listing rather than silently selecting an ancestor or starting fresh. Check the storage mount and restore the missing directory. An explicit `--id` can still reach an intact workspace. Keep the whole registry together: these markers are not backups and cannot detect loss of both copies or directories that predate registration tracking.
+
 `bay -i` shows the workspace list while Git checks run one at a time. Search with `/`, select a row and press Enter to review opening it. The selected workspace shows retained and expired Trial counts when present. Press **R** to refresh after outside edits or Trial cleanup. Bay drops the previous screen’s observations on refresh and refuses a stale confirmation if the workspace configuration generation changed. No dashboard database or background service is needed.
 
 | Second terminal | Result |
@@ -74,6 +76,8 @@ Alternatively, with an initialized registry, run bare `bay` in an unbound folder
 
 ## Save and bring back work
 
+**Emergency stop from a trusted host terminal:** `bay emergency-stop --all` asks every reachable Rust terminal supervisor in the selected registry to end its run without saving a new checkpoint. Check `BAY_HOME` first. The report lists each UUID; nonzero means shutdown was not fully verified. An absent workspace does not prevent other reachable supervisors from stopping. Stop new launches before using this command: it is a sweep, not a persistent lockout. It does not stop external agents, other registries, legacy guests or independent batch jobs. For a VM in custody, use its individual stop command.
+
 From the host:
 
 ```sh
@@ -81,10 +85,14 @@ bay checkpoint --label 'before review'
 bay stop
 bay checkpoint list
 bay checkpoint usage
+review=$(mktemp -d)
+bay checkpoint extract origin --out "$review/beginning"
 bay apply --path hello --dry-run --json
 ```
 
 Review the direction, paths and content. `bay apply --confirm PLAN_ID` commits the reviewed Draft → original change. **Absorb** goes the other way. Resolve divergent edits before overwriting either side. `bay restore POINT -n` previews recovery, `bay restore POINT --confirm PLAN_ID` executes it. Keep the receipt for `bay restore --undo RECEIPT -n`. Re-review if inputs change. A running shell is not a checkpoint; after a crash, saved files can survive but process memory and unflushed edits cannot. `bay emergency-stop` skips the stop checkpoint.
+
+For a stopped workspace, `bay checkpoint extract POINT --out NEW_DIRECTORY` writes a separate verified project tree without changing your current work. Append `--host` for a point that captured a host component. Use an absolute new path under a private directory outside the registry and original workspace. Never execute extracted code without review. This is not an export of the private home or conversation history.
 
 The host-owned `$BAY_HOME/workspaces/UUID/bay.toml` is the candidate, not the approved lock. Edit existing sections rather than duplicating tables. Review with `bay config refresh -n`, then use `bay config refresh --confirm REVIEW_ID`. Changing the candidate invalidates an earlier review.
 

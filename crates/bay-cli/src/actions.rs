@@ -108,6 +108,37 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     }
 }
 
+fn extract(ws: &Path, cfg: &Config, id: &str, dest: &Path, host: bool) -> Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    let parent = dest
+        .parent()
+        .ok_or_else(|| Error::Refused("expected an absolute output path".into()))?;
+    store::private(parent)?;
+    let registry = ws.parent().unwrap().parent().unwrap();
+    require!(
+        !dest.starts_with(registry)
+            && !cfg
+                .workspace
+                .source
+                .as_ref()
+                .is_some_and(|src| dest.starts_with(src))
+            && !dest.try_exists()?,
+        "use a new directory outside the registry and original workspace"
+    );
+    let staging = tempfile::Builder::new()
+        .prefix(".bay-extract-")
+        .tempdir_in(parent)?;
+    if host {
+        bay_history::materialize_host(ws, id, staging.path())?;
+    } else {
+        bay_history::materialize(ws, id, staging.path())?;
+    }
+    renameat_with(CWD, staging.path(), CWD, dest, RenameFlags::NOREPLACE)?;
+    let _ = staging.keep();
+    std::fs::File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
 fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let retain = cfg.checkpoints.limit();
     match args {
@@ -124,6 +155,10 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             return output(&bay_history::set_budget(ws,limit,false)?)
         }
         [cmd,id] if cmd=="diff"=>return output(&bay_history::preview(ws,id)?),
+        [cmd,id,flag,path,options @ ..] if cmd=="extract" && flag=="--out"=>{
+            require!(options.is_empty() || options==["--host"], "checkpoint extract ID --out NEW_DIRECTORY [--host]");
+            return extract(ws,cfg,id,Path::new(path),!options.is_empty())
+        }
         [cmd,id] if cmd=="verify"=>{bay_history::verify(ws,id)?;println!("verified {id}");}
         [cmd,id,options @ ..] if cmd=="pin"||cmd=="unpin"=>{
             let pending=bay_history::pin(ws,id,cmd=="pin",true,retain)?;
@@ -142,7 +177,7 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             bay_history::reset(ws,source,dry)?;
             if dry{println!("Replaces the entire history with Beginning. Stop host writers before confirming.\nReview ID: {hash}");}
         }
-        _=>return Err(Error::Refused("checkpoint [--label LABEL | list | receipts | diff ID | verify ID | pin ID | unpin ID | reset]".into())),
+        _=>return Err(Error::Refused("checkpoint [--label LABEL | list | receipts | diff ID | verify ID | extract ID --out NEW_DIRECTORY [--host] | pin ID | unpin ID | reset]".into())),
     }
     Ok(())
 }

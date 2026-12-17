@@ -475,6 +475,124 @@ fn read(path: &Path) -> String {
 }
 
 #[test]
+fn extraction_publishes_only_new_review_trees_outside_the_source() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    fs::write(ws.join("project/hello"), "private").unwrap();
+    let saved = f.ok(&["checkpoint", "--label", "work"]);
+    let review = f._dir.path().join("review");
+    fs::create_dir(&review).unwrap();
+    fs::set_permissions(&review, fs::Permissions::from_mode(0o700)).unwrap();
+    let out = review.join("files");
+    let target = out.to_str().unwrap();
+    f.bad(&["checkpoint", "extract", &saved, "--out", target, "--host"]);
+    assert!(!out.exists());
+    f.ok(&["checkpoint", "extract", &saved, "--out", target]);
+    f.bad(&["checkpoint", "extract", "origin", "--out", target]);
+    assert_eq!(read(&out.join("hello")), "private");
+    let original = review.join("original");
+    f.ok(&[
+        "checkpoint",
+        "extract",
+        "origin",
+        "--out",
+        original.to_str().unwrap(),
+        "--host",
+    ]);
+    assert_eq!(read(&original.join("hello")), "original");
+    for dir in [&f.src, &f.root] {
+        let dest = dir.join("unsafe");
+        f.bad(&[
+            "checkpoint",
+            "extract",
+            "origin",
+            "--out",
+            dest.to_str().unwrap(),
+        ]);
+        assert!(!dest.exists());
+    }
+    assert_eq!(read(&ws.join("project/hello")), "private");
+    assert_eq!(read(&f.src.join("hello")), "original");
+}
+
+#[test]
+fn retained_points_extract_independently_after_restore_and_undo() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let file = ws.join("project/hello");
+    let mut saved = vec![("origin".to_owned(), "original".to_owned())];
+    for version in 1..=6 {
+        let text = format!("version {version}");
+        fs::write(&file, &text).unwrap();
+        let id = f.ok(&["checkpoint"]);
+        if version == 1 {
+            let review = f.json(&["checkpoint", "pin", &id, "-n"]);
+            f.ok(&[
+                "checkpoint",
+                "pin",
+                &id,
+                "--confirm",
+                review["plan_id"].as_str().unwrap(),
+            ]);
+        }
+        saved.push((id, text));
+    }
+    let latest = f.json(&["checkpoint", "list"]);
+    assert_eq!(latest.as_array().unwrap().len(), 5);
+    assert_eq!(latest[3]["id"], saved[1].0);
+    assert_eq!(latest[4]["id"], "origin");
+    let restore = f.json(&["restore", &saved[1].0, "-n"]);
+    f.ok(&[
+        "restore",
+        &saved[1].0,
+        "--confirm",
+        restore["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(read(&file), "version 1");
+    let receipts = f.json(&["checkpoint", "receipts"]);
+    let receipt = receipts[0]["id"].as_str().unwrap();
+    let undo = f.json(&["restore", "--undo", receipt, "-n"]);
+    f.ok(&[
+        "restore",
+        "--undo",
+        receipt,
+        "--confirm",
+        undo["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(read(&file), "version 6");
+    let review = f._dir.path().join("review");
+    fs::create_dir(&review).unwrap();
+    fs::set_permissions(&review, fs::Permissions::from_mode(0o700)).unwrap();
+    for index in [0, 1, 4, 5, 6] {
+        let (id, expected) = &saved[index];
+        let dest = review.join(id);
+        f.ok(&["checkpoint", "extract", id, "--out", dest.to_str().unwrap()]);
+        assert_eq!(read(&dest.join("hello")), *expected);
+    }
+    assert_eq!(read(&f.src.join("hello")), "original");
+}
+
+#[test]
+fn missing_nested_workspace_never_selects_an_ancestor() {
+    let f = Fixture::new();
+    let parent = f.ok(&["enroll", "parent", "--empty", "--bind", ".", "--yes"]);
+    fs::create_dir(f.src.join("nested")).unwrap();
+    let mut f = f;
+    f.src.push("nested");
+    let inner = f.enroll();
+    let held = f.root.join("held");
+    fs::rename(&inner, &held).unwrap();
+    let result = f.run(&["plan"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("registered workspace unavailable"));
+    f.bad(&["list", "--json"]);
+    assert_eq!(f.json(&["plan", "--id", &parent])["name"], "parent");
+    assert!(!inner.exists());
+    fs::rename(&held, &inner).unwrap();
+    assert_eq!(f.json(&["plan"])["name"], "demo");
+}
+
+#[test]
 fn name_change_does_not_move_history_or_grant_access() {
     let f = Fixture::new();
     let ws = f.enroll();
