@@ -302,6 +302,12 @@ fn process(
         .and_then(Value::as_u64)
         .is_some_and(|ttl| ttl <= published)
     {
+        // A grant can expire during the durable commit. Remember that clock
+        // before refusing, so a rollback cannot release the cached response.
+        if published > end {
+            state.journal.advance(published)?;
+            state.commit()?;
+        }
         return Err(Error::Replay);
     }
     Ok(packet)

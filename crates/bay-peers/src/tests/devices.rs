@@ -143,6 +143,34 @@ fn lost_answer_is_identical_and_can_be_consumed_only_once() {
 }
 
 #[test]
+fn expiry_during_publication_survives_clock_rollback() {
+    let link = Link::new();
+    let request = link.ask();
+    let times = std::cell::RefCell::new([11, 12, 40].into_iter());
+    let result = transact(
+        link.sender.root.path(),
+        &link.sender.ws(link.sender.a),
+        &[
+            "answer".into(),
+            link.receiver.a.to_string(),
+            "review".into(),
+        ],
+        &serde_json::to_vec(&request).unwrap(),
+        || Ok(times.borrow_mut().next().unwrap()),
+        || Status::Dirty,
+    );
+    assert!(matches!(result, Err(Error::Replay)));
+    assert!(matches!(
+        link.call("answer", &request, 39, || unreachable!()),
+        Err(Error::Rollback)
+    ));
+    assert!(
+        link.call("answer", &request, 40, || unreachable!())
+            .is_err()
+    );
+}
+
+#[test]
 fn conflicting_signed_answer_cannot_replace_a_receipt() {
     let link = Link::new();
     let q = link.ask();
