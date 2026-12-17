@@ -1,8 +1,16 @@
 # Bay · Illustrated field guides
 
-[Product specification](https://raw.githack.com/shahzadlone/bay/main/docs/artifacts/product.html) · [Rust operator guide](../reference/rust.md)
+**[Start the illustrated walkthrough →](https://sourcenetwork.github.io/bay/artifacts/index.html)**
 
-The same project can outlive its runtime. Explore the design, then see exactly which combinations were tested. Each title opens the rendered guide; the source links stay in this repository.
+Follow Atlas from a private shell to a reviewed change. These interactive guides describe the intended product. For real projects, check [daily-use qualification](../acceptance.md#daily-agent-readiness) and the [Rust operator guide](../reference/rust.md).
+
+| Read in order | What to try | Source |
+| --- | --- | --- |
+| [A day in Bay](https://sourcenetwork.github.io/bay/artifacts/index.html) | Reopen Atlas, try a Live or Draft edit, then change the original during review. | [HTML](index.html) |
+| [Workspace specification](https://sourcenetwork.github.io/bay/artifacts/specification.html) | Search commands, try a retention policy and configure two independent peer directions. | [HTML](specification.html) |
+| [Programmable Bay](https://sourcenetwork.github.io/bay/artifacts/stack.html) | Follow one proposal through Gents, Afterburner and DefraDB. Find out when approval stops being valid. | [HTML](stack.html) |
+
+## Companion studies
 
 | | Field guide |
 | --- | --- |
@@ -17,4 +25,4 @@ The same project can outlive its runtime. Explore the design, then see exactly w
 - [Preference review](review.html) and [engineering review](engineering-review.html) — historical decision forms. The [plan](../../PLAN.md) and [portable workspace contract](../design/portable-workspaces.md) record the adopted decisions.
 - [README illustrations](media/) — original animations and stills.
 
-For offline reading, keep the three companion HTML files, same-named GIFs and PNGs together. Open the HTML in a browser. The interactive examples run locally; nothing starts a Bay or contacts a model. GitHub’s file viewer shows HTML source rather than a rendered page.
+For offline reading, keep this directory intact, including `harbor.svg`, the companion GIFs and PNGs and `media/`. Open `index.html` in a browser. The interactive examples run locally; nothing starts a Bay or contacts a model. GitHub’s file viewer shows HTML source rather than a rendered page.

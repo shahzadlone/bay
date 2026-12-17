@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 760" role="img" aria-labelledby="title desc">
+<title id="title">Atlas returns to the lighthouse</title><desc id="desc">A sailing boat heads home through layered mountains. A lighthouse casts a beam across the bay and a path of reflected sunlight.</desc>
+<defs>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#0a192c"/><stop offset=".28" stop-color="#244763"/><stop offset=".51" stop-color="#dd8783"/><stop offset=".64" stop-color="#ffd78d"/></linearGradient>
+<linearGradient id="sea" x2="0" y2="1"><stop stop-color="#538a98"/><stop offset=".27" stop-color="#246679"/><stop offset=".8" stop-color="#0a293e"/><stop offset="1" stop-color="#081524"/></linearGradient>
+<radialGradient id="halo"><stop stop-color="#fff4ab" stop-opacity=".92"/><stop offset=".43" stop-color="#ffb773" stop-opacity=".45"/><stop offset="1" stop-color="#ff8960" stop-opacity="0"/></radialGradient>
+<linearGradient id="light"><stop stop-color="#fffada" stop-opacity="0"/><stop offset="1" stop-color="#fff0a9" stop-opacity=".78"/></linearGradient>
+<pattern id="water" width="188" height="39" patternUnits="userSpaceOnUse"><path d="M8 6h37m41 20h55m-19-16h45M3 30h16m47-12h8m95 12h17" stroke="#94e8df" stroke-width="1.7" stroke-linecap="round" fill="none"/></pattern>
+<pattern id="glint" width="93" height="24" patternUnits="userSpaceOnUse"><path d="M0 1h64M34 8h52M9 18h25m14-1h42" stroke="#ffdf9a" stroke-width="3"/></pattern>
+<path id="pine" d="M0 0l-14 33h6l-13 24h8l-15 24h23v14H5V81h23L13 57h8L8 33h6Z"/>
+<path id="star" d="M0-7 1-1 6 0 1 1 0 7-1 1-6 0-1-1Z" fill="#fff4ce"/>
+<filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="3" stitchTiles="stitch"/></filter>
+</defs>
+<style>@keyframes float{to{transform:translate(8px,-5px) rotate(1.1deg)}}@keyframes blink{to{opacity:.4}}@keyframes sweep{to{transform:rotate(-10deg);opacity:.42}}@keyframes flow{to{transform:translateX(26px)}}@media(prefers-reduced-motion:no-preference){.boat{animation:float 3s ease-in-out infinite alternate;transform-origin:351px 582px}.light{transform-origin:711px 226px;animation:sweep 7s ease-in-out infinite alternate}.water{animation:flow 6s ease-in-out infinite alternate}.sparkle{animation:blink 2.8s infinite alternate}}</style>
+<path fill="url(#sky)" d="M0 0h960v760H0z"/><g fill="none" stroke="#fcecd0" opacity=".23"><circle cx="346" cy="362" r="239"/><circle cx="346" cy="362" r="280" stroke-dasharray="1 10" stroke-width="3"/><path d="M66 362h560M346 69v27M71 252l560-51"/></g>
+<circle fill="url(#halo)" cx="346" cy="362" r="254"/><circle fill="#fff4bc" cx="346" cy="362" r="101"/>
+<g class="sparkle"><use href="#star" x="160" y="161"/><use href="#star" x="485" y="72"/><use href="#star" x="560" y="174"/><use href="#star" x="805" y="83"/><use href="#star" x="363" y="209"/><use href="#star" x="83" y="64"/></g>
+<path fill="none" stroke="#d6f3ec" stroke-linecap="round" stroke-width="3" stroke-dasharray=".1 37 .1 78 .1 63" d="M0 92l960 85M18 210 880 35M30 22l890 249M35 245l790-62M100 116l850-70"/>
+<path fill="#ffb898" d="M20 319h258l-14 6H20zm221 24h201l48 6H218zm176-60h115l63 5H401zm-113 78h301l-130 5H288z"/>
+<path fill="#6c6380" d="M0 312l94 19 85 40 51-16 55 25 49 14 57 8 104-43 39 9 125-83 139 102 162-51v148H0Z"/>
+<path fill="#354965" d="M0 329l92 43 75 1 122 56 146-16 151-55 32 7 174-103 168 32v188H0Z"/>
+<path fill="#16374e" d="M0 342l82 36 27 26 71 10 60 30 109 13 105-18 148-47 102-10 256-73v179H0Z"/>
+<path fill="url(#sea)" d="M0 461h960v299H0z"/><path class="water" d="M-40 463h1040v259H-40z" fill="url(#water)" opacity=".32"/><path class="sparkle" d="M309 463h77l-22 17 29 7-31 11 26 8-13 7 23 10-23 7 54 18-37 14 53 23-157 94-39-33 37-11-21-20 44-29-26-40 28-28-20-15 35-16Z" fill="url(#glint)"/>
+<g fill="#112d3e"><path d="M0 407l89 29 57 9 48 32H0zM960 364 748 382l-123 33-34 46-82 30 451-5Z"/><use href="#pine" transform="translate(73 384)scale(.68)"/><use href="#pine" transform="translate(48 354)scale(.91)"/><use href="#pine" transform="translate(120 416)scale(.4)"/></g>
+<path class="light" fill="url(#light)" d="M711 222 76 104v146l635-20Z"/>
+<path fill="#122436" d="M677 235h68l-7 17 17 144h-90l19-144Zm0-21 34-25 34 25Z"/>
+<path fill="#ffeed1" d="M687 251h46l16 145h-78Z"/><path fill="#fc895c" d="M684 277l52-10 4 30-60 12zm-7 63 66-15 4 34-74 13Z"/><path fill="#4b4256" opacity=".52" d="M721 251h12l16 145h-21Z"/><path fill="#132539" d="M704 396v-31a7 7 0 0 1 14 0v31Zm1-131h7v13h-7zm-2 53h8v14h-8zM687 212h48v24h-48z"/>
+<circle fill="url(#halo)" cx="711" cy="226" r="89"/><path fill="#fffecb" d="M691 215h40v19h-40z"/><path stroke="#122436" stroke-width="3" d="M711 194v-26m-9 47v20m18-20v20"/>
+<path fill="#081e31" d="M960 360 840 346l-45 41-151 5-47 35-12 36-50 22-87 19 512 27Z"/><path fill="#296473" d="M813 384 647 402l-38 37 70-14 65 18 73-30 141-12-104-2Z"/>
+<g fill="#081524"><use href="#pine" x="822" y="301"/><use href="#pine" transform="translate(891 203)scale(2.2)"/><use href="#pine" transform="translate(940 142)scale(3.1)"/><use href="#pine" transform="translate(780 338)scale(.6)"/><path d="M0 514l52 17 10 49 109 41 49 75 145 64H0Zm960 17L823 575l-64 69-213 116h414Z"/><use href="#pine" transform="translate(66 339)scale(3.3)"/><use href="#pine" transform="translate(8 278)scale(4)"/><use href="#pine" transform="translate(159 487)scale(1.65)"/><use href="#pine" transform="translate(906 395)scale(3)"/><use href="#pine" transform="translate(805 472)scale(2.1)"/></g>
+<g class="boat"><path d="M305 584h117l-24 20h-75Z" fill="#091827"/><path d="M310 587h106l-5 4h-97Z" fill="#fc8256"/><path d="M361 585V473" stroke="#182538" stroke-width="4"/><path d="M356 489v88h-55Z" fill="#fff5cb"/><path d="M368 502v75h44Z" fill="#74edce"/><path d="M362 476l-32 6 32 5Z" fill="#ff8960"/></g><path fill="none" stroke="#97e7df" stroke-width="2" d="M236 601h84m78 0h62m-174 8h212m-200 8h29m24 2h69"/>
+<path fill="none" stroke="#19273d" stroke-width="3" stroke-linecap="round" d="M468 313q11-4 20 5 4-11 19-13m-48 32q6-2 12 3 4-7 11-7m22-48q6-2 12 3 4-7 11-7"/>
+<path filter="url(#grain)" d="M0 0h960v760H0z" opacity=".075"/>
+</svg>

@@ -2,7 +2,7 @@
 
 **Approved product direction · illustrative interface.** This supersedes earlier rankings, fixed fleet counts and suggestions of a universal engine default. It does **not** change existing installations. Use the [Go release guide](../getting-started.md), [Rust preview reference](../reference/rust.md) and [daily readiness decision](../acceptance.md#daily-agent-readiness) for actual use. Implement in [delivery order](../planning/README.md). The examples below are design sketches.
 
-[Interactive field guide](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/artifacts/product.html) · [Implementation plan](../../PLAN.md#modular-delivery-contract) · [Approved engineering decisions](../../PLAN.md#engineering-decisions-and-verification-gates)
+[Interactive field guide](https://sourcenetwork.github.io/bay/artifacts/index.html) · [Searchable specification](https://sourcenetwork.github.io/bay/artifacts/specification.html) · [Implementation plan](../../PLAN.md#modular-delivery-contract) · [Approved engineering decisions](../../PLAN.md#engineering-decisions-and-verification-gates)
 
 Start from a developer's ordinary folder and terminal. Keep the working set, edits, private home and chosen conversation, even when the protection mechanism, name, host or tool changes. The product should ask **what can this project do, where do edits land, and how can I undo them?** It should not require expertise in virtual disks. No hosted service, paid model, registry login or new hosted identity is required for local use.
 
