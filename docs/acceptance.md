@@ -46,6 +46,15 @@
 
 ### Private Process Draft pilot
 
+**2026-12-17 · R4 · controller rollback.** [Stopped Process Draft drill](../scripts/rust-rollback.py) on Linux x86-64: host `f7859778…` rejected checkpoint manifests from `8e0bc17d…` containing `explicit_stop: false`. Host `a0747670…` omits the default on new saves. Old → new → old → new passed with networking off, a cold stop and empty scope between writers, the same UUID, verified retained contents, one pin, Beginning, three rolling stops and a separate unchanged original. A wrong package digest failed before enrollment. This is **not** general downgrade support: explicit Save + Stop and records already containing the field require a compatible reader. Preserve the previous package and an independent verified pre-upgrade backup; never edit sealed manifests or start a second controller against live work.
+
+```sh
+old=6414485fe649d870d2eb1b97a0d3b632056895077e8961f44acaf05284357052
+new=ff1859201f5464fb35054f8522c380b4a93a142cdbdb0aeafa69b979b0d83d9e
+scripts/rust-rollback.py ".build/bay-preview-linux-x86_64-$old.tar" "$old" \
+  ".build/bay-preview-linux-x86_64-$new.tar" "$new"
+```
+
 **2026-12-17 · D2/D5/D6 · Linux x86-64 after `550359a1f`.** Preview archive `f57b8ad8b9d9b776580dbd2f2ea52ffc3610e2cc08db78cdab2321d391c7b257`, host `8e0bc17d1f283cecb85fe2c0ec0115d667cd02555dde9fd336871024e6992c77`. A packaging run first hit a busy workspace during console Undo. History now runs after the Git observer exits. Package checks and extracted [workspace PTYs](../scripts/rust-workspaces.py) with `--soak`, Pi and runsc passed: cancellation and stale pin/restore reviews, Live target warning, multi-page Draft restore, Undo, and storage totals. Detached controller thread 0.00185% of one core over 60.057 s. [Private Herdr with constrained native tools](../scripts/rust-daily.py) passed on the same binary, including three held-out inputs and source-free import. Cold Draft command 45.53 ms, three warm median 1.88 ms versus 1.46 ms native. Two-Draft lab anonymous KiB 49,408 → 85,516 → 49,748. Separate [CLI tests](../crates/bay-cli/tests/draft.rs) recovered both divergent manual paired components into new directories after a cold encrypted fork without reactivating host exchange. Not an independent-machine result.
 
 **2026-12-17 · D4 · Linux x86-64 after `8cf361be6`.** Extracted host `24e6b359…`, OMP 19.7.1, pinned Qwen2.5 Coder 0.5B. Two guarded [daily pilots](../scripts/rust-daily.py) passed, one each with `--native-tools` and `--qwen`. The former forwards llama-server responses unchanged. The lab changes the request: required tool, assistant XML opening tag, single-call stop strings, no parallel calls, 128-token limit, then no tools. It supplies no file content. Without those constraints the model produced Markdown, repeated itself or attempted multiple calls. The latter pilot translates fenced JSON. Both completed two coding generations, changed only `triple.py` in the project and passed three held-out inputs after revocation. Neither qualifies automatic tool selection, arbitrary tasks or a paid account.

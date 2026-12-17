@@ -50,7 +50,8 @@ pub(crate) struct Manifest {
     parent: Option<String>,
     cause: String,
     reason: Option<String>,
-    #[serde(default)]
+    // Older v1 readers reject unknown fields even when the value is false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     explicit_stop: bool,
     label: Option<String>,
     created_at: u64,
