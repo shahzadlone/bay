@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 pub use uuid::Uuid;
@@ -225,7 +226,7 @@ struct Entry {
 
 /// Single-host, single-session grants. No import path or bearer credentials.
 #[derive(Default)]
-pub struct Grants(BTreeMap<Uuid, Entry>);
+pub struct Grants(BTreeMap<Uuid, Entry>, Arc<()>);
 
 /// Immutable through the review window. The digest must cover all effect inputs.
 #[derive(Debug)]
@@ -239,6 +240,8 @@ pub struct Request {
 }
 
 pub struct Review {
+    // Keep the original session identity alive through withdrawal and teardown.
+    session: Arc<()>,
     request: Request,
     principal: Principal,
     policy: Pin,
@@ -379,6 +382,7 @@ impl Grants {
         let started = caller.now();
         let policy = self.check(caller, &request, started)?.clone();
         Ok(Review {
+            session: Arc::clone(&self.1),
             request,
             principal: caller.principal(),
             policy,
@@ -393,7 +397,8 @@ impl Grants {
         review: Review,
         apply: impl ApplyRequest<T>,
     ) -> Result<T> {
-        if caller.principal() != review.principal
+        if !Arc::ptr_eq(&self.1, &review.session)
+            || caller.principal() != review.principal
             || self.check(caller, &review.request, review.started)? != &review.policy
         {
             return Err(Error::Denied);

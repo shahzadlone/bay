@@ -108,6 +108,25 @@ fn revoked_parent_blocks_in_flight_child_not_independent_grant() {
 }
 
 #[test]
+fn a_review_does_not_follow_a_reissued_grant_into_another_session() {
+    let user = Session::new(1);
+    let mut original = Grants::default();
+    original.issue(&user, user.grant(10)).unwrap();
+    let review = original.prepare(&user, user.edit(10)).unwrap();
+    original.withdraw(&user, id(10)).unwrap();
+    drop(original);
+
+    let mut replacement = Grants::default();
+    replacement.issue(&user, user.grant(10)).unwrap();
+    assert!(matches!(
+        replacement.with_recheck(&user, review, |_| panic!("foreign review executed")),
+        Err(Error::Denied)
+    ));
+    let fresh = replacement.prepare(&user, user.edit(10)).unwrap();
+    assert_eq!(replacement.with_recheck(&user, fresh, |r| r.bytes).unwrap(), 4);
+}
+
+#[test]
 fn current_limits_and_provider_rechecked_at_use() {
     let mut user = Session::new(1);
     let mut grants = Grants::default();
