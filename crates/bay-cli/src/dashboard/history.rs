@@ -192,7 +192,7 @@ fn draw(row: &Value, points: &[Point], at: usize, filtered: bool, message: &str)
         line(&format!(" Reason: {reason}{explicit}"))?;
     }
     line(
-        " j/k move  f filter  p pin  v verify  d pair diff  s storage  r restore  u undo  R reload  Esc back",
+        " j/k move  r restore  t path  u undo  d pair  s storage  f filter  p pin  v verify  R reload  Esc back",
     )?;
     line(message)?;
     out.flush()?;
@@ -228,15 +228,9 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             KeyCode::Up | KeyCode::Char('k') => at = at.saturating_sub(1),
             KeyCode::PageDown => at = (at + page).min(points.len() - 1),
             KeyCode::PageUp => at = at.saturating_sub(page),
-            KeyCode::Char('R' | 'f' | 'p' | 'r' | 'u') => {
-                if matches!(key.code, KeyCode::Char('r' | 'u')) {
-                    message = match recovery::review(
-                        root,
-                        row,
-                        &ws,
-                        &points[at],
-                        key.code == KeyCode::Char('u'),
-                    ) {
+            KeyCode::Char('R' | 'f' | 'p' | 'r' | 't' | 'u') => {
+                if let KeyCode::Char(op @ ('r' | 't' | 'u')) = key.code {
+                    message = match recovery::review(root, row, &ws, &points[at], op) {
                         Ok(status) => status,
                         Err(e) => format!(" Restore failed: {e}"),
                     };

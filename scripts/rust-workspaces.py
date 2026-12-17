@@ -483,6 +483,22 @@ def exercise(base, runsc, pi, soak):
         assert (project / 'example').read_text() == 'later'
         assert (project / 'addition-29').read_text() == 'newer'
         assert (cwd / 'example').read_text() == 'seed'
+        for text, response in [(b'', b'Cancelled'), (b'../example', b'Restore failed')]:
+            screen.clear()
+            os.write(fd, b't' + text + b'\r')
+            wait(response)
+            assert (project / 'example').read_text() == 'later'
+        screen.clear()
+        plan = json.loads(run('restore', 'origin', '--path', 'example', '--id', ident, '-n'))
+        os.write(fd, b'texample\r')
+        wait(plan['plan_id'].encode())
+        wait(b'CHANGE  example')
+        wait(b'Y confirm restore')
+        os.write(fd, b'Y')
+        wait(b'Restored path')
+        assert (project / 'example').read_text() == 'seed'
+        assert (project / 'addition-29').read_text() == 'newer'
+        assert (cwd / 'example').read_text() == 'seed'
         os.write(fd, b'q')
         wait(b'1/2  /review')
     latest_id = json.loads(run('checkpoint', 'list', '--id', ident))[0]['id']

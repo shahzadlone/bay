@@ -52,6 +52,23 @@ impl bay_reconcile::BeforeWrite for BeforeWrite<'_> {
     }
 }
 
+pub(crate) fn restore_review(
+    ws: &Path,
+    cfg: &Config,
+    id: &str,
+    path: Option<&str>,
+) -> Result<(bay_history::Preview, String)> {
+    if let Some(scope) = path {
+        let plan = bay_history::selected_restore(ws, id, scope, None)?;
+        let hash = review_id(cfg, "restore-path", (id, scope, &plan))?;
+        Ok((plan, hash))
+    } else {
+        let plan = bay_history::preview(ws, id)?;
+        let hash = review_id(cfg, "restore", (id, &plan))?;
+        Ok((plan, hash))
+    }
+}
+
 fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let target=cfg.workspace.original().map_or_else(||"private Draft".to_owned(), |p|format!("Live Mode — Original Workspace · replace host directory {p:?}; stop external writers and reopen the folder afterwards"));
     let (id, options) = args
@@ -84,15 +101,7 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         [flag, path, tail @ ..] if flag == "--path" => (Some(path.as_str()), tail),
         _ => (None, options),
     };
-    let (plan, hash) = if let Some(scope) = path {
-        let plan = bay_history::selected_restore(ws, id, scope, None)?;
-        let hash = review_id(cfg, "restore-path", (id, scope, &plan))?;
-        (plan, hash)
-    } else {
-        let plan = bay_history::preview(ws, id)?;
-        let hash = review_id(cfg, "restore", (id, &plan))?;
-        (plan, hash)
-    };
+    let (plan, hash) = restore_review(ws, cfg, id, path)?;
     if preview(options, &hash)? {
         output(&serde_json::json!({"plan_id":hash,"changes":plan,"target":target,"path":path}))
     } else {

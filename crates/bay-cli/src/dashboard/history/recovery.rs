@@ -20,7 +20,7 @@ fn display(
     let (width, height) = terminal::size()?;
     let cols = usize::from(width.saturating_sub(1));
     require!(
-        cols >= 78 && height >= 12 && target.len() <= cols,
+        cols >= 78 && height >= 12 && target.len() <= cols && source.len() + 18 <= cols,
         "Enlarge terminal to see the full comparison"
     );
     let page = usize::from(height - 10);
@@ -105,13 +105,68 @@ pub(super) fn compare(ws: &Path, point: &Point) -> Result<()> {
     Ok(())
 }
 
+fn choose_path() -> Result<Option<String>> {
+    use crossterm::event::KeyModifiers;
+    let (width, height) = terminal::size()?;
+    require!(
+        width >= 79 && height >= 6,
+        "Enlarge terminal for path entry"
+    );
+    let mut path = String::new();
+    let mut out = io::stdout().lock();
+    loop {
+        execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
+        writeln!(out, " BAY / Restore one file or directory\r")?;
+        writeln!(
+            out,
+            " Exact replacement. Later additions inside the selection disappear.\r"
+        )?;
+        writeln!(
+            out,
+            " Project-relative path. Enter previews / Esc cancels\r"
+        )?;
+        write!(out, " > {}", path.escape_default())?;
+        out.flush()?;
+        match event::read()? {
+            Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {
+                KeyCode::Enter if !path.is_empty() => return Ok(Some(path)),
+                KeyCode::Esc | KeyCode::Enter => return Ok(None),
+                KeyCode::Backspace => {
+                    path.pop();
+                }
+                KeyCode::Char(c)
+                    if !c.is_control() && (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
+                {
+                    path.push(c);
+                    require!(
+                        path.escape_default().count() + 4 < usize::from(width),
+                        "Path too long for terminal; use the CLI"
+                    );
+                }
+                _ => return Ok(None),
+            },
+            Event::Resize(..) | Event::Paste(_) => return Ok(None),
+            _ => (),
+        }
+    }
+}
+
 pub(super) fn review(
     root: &Path,
     row: &Value,
     ws: &Path,
     point: &Point,
-    undo: bool,
+    operation: char,
 ) -> Result<String> {
+    let undo = operation == 'u';
+    let path = if operation == 't' {
+        let Some(path) = choose_path()? else {
+            return Ok(" Cancelled".into());
+        };
+        Some(path)
+    } else {
+        None
+    };
     let (cfg, id, plan, hash) = {
         let _guard = runtime::offline(ws)?;
         let cfg = current(root, row)?;
@@ -124,12 +179,11 @@ pub(super) fn review(
             let hash = actions::review_id(&cfg, "undo-restore", &receipt)?;
             (cfg, receipt.id, plan, hash)
         } else {
-            let plan = bay_history::preview(ws, &point.id)?;
+            let (plan, hash) = actions::restore_review(ws, &cfg, &point.id, path.as_deref())?;
             require!(
                 plan.manifest_sha256 == point.manifest_sha256,
                 "Checkpoint changed; reload before restore"
             );
-            let hash = actions::review_id(&cfg, "restore", (&point.id, &plan))?;
             (cfg, point.id.clone(), plan, hash)
         }
     };
@@ -142,6 +196,8 @@ pub(super) fn review(
     };
     let source = if undo {
         format!("Undo receipt {id}")
+    } else if let Some(scope) = &path {
+        format!("Checkpoint {id} / {}", scope.escape_default())
     } else {
         format!("Checkpoint {id}")
     };
@@ -157,12 +213,16 @@ pub(super) fn review(
     if undo {
         args.push("--undo".into());
     }
-    args.extend([id, "--confirm".into(), hash]);
-    actions::stopped(root, ws, &args)?;
-    Ok(if undo {
+    args.push(id);
+    let status = if let Some(scope) = path {
+        args.extend(["--path".into(), scope]);
+        " Restored path"
+    } else if undo {
         " Undid restore"
     } else {
         " Restored project"
-    }
-    .into())
+    };
+    args.extend(["--confirm".into(), hash]);
+    actions::stopped(root, ws, &args)?;
+    Ok(status.into())
 }
