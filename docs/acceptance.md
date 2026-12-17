@@ -160,6 +160,8 @@ The route tests ran on the optimized kit from `1de1695` with the expanded checks
 
 ### Reproduce the storage and recovery checks
 
+**R1 · paired recovery on host `54d528eb…`.** The [offline drill](../scripts/rust-recovery.py) starts with an exchange-enabled Draft, saves a pinned pair with different host and Draft contents, makes newer edits and removes both disposable source directories after encrypted export. The [guest](../tests/recovery/guest.sh) independently inventories every saved workspace tree, both saved host components and the latest private tree. It verified the host-only file stayed out of the current Draft, Apply refused, and no original host binding or active grant returned. Older packages without `checkpoint create --scope paired` and `ancestry --host` cannot run this expanded drill.
+
 Use an unprivileged Linux account with user systemd scopes and rootless bubblewrap. For recovery, also set up [the paired Q35 kernel and shell](reference/rust.md#full-vm--q35-on-linux) and set `BAY_QEMU_BOOT`. The helpers create their own disposable source; do not pass a personal checkout. Storage exhaustion is confined to a private tmpfs, not a free-space target on the actual disk.
 
 ```sh

@@ -53,7 +53,7 @@ def capture(lab, archive, key):
     owner = lab.bay('init').stdout.strip()
     # Create an actual route, then withhold it without ever opening the Draft.
     # An off-only enrollment would make the no-inherited-grant test vacuous.
-    ident = lab.bay('enroll', 'source', '--from', checkout, '--quiesced', '--yes',
+    ident = lab.bay('enroll', 'source', '--from', checkout, '--quiesced', '--allow-exchange', '--yes',
                     '--network', 'balanced', '--entry', 'exec', '--', '/bin/false',
                     record=False).stdout.strip()
     ws = lab.stores['s'] / 'workspaces' / ident
@@ -71,11 +71,18 @@ def capture(lab, archive, key):
     grant, = json.loads(lab.bay('policy', 'list', '--id', ident).stdout)
     require(grant['status'] == 'withheld', 'missing source policy control')
 
-    for version in ('first', 'second'):
-        (project / 'tracked').write_text(version)
-        expected = fingerprint(project)
-        point = lab.bay('checkpoint', '--id', ident, '--label', 'save').stdout.strip()
-        points[point] = expected
+    (project / 'tracked').write_text('first')
+    first = lab.bay('checkpoint', '--id', ident, '--label', 'save').stdout.strip()
+    points[first] = fingerprint(project)
+    (project / 'tracked').write_text('second')
+    (checkout / 'tracked').write_text('only in the host checkpoint')
+    (checkout / 'host-only').write_bytes(os.urandom(1024))
+    pair = ['checkpoint', 'create', '--id', ident, '--scope', 'paired', '--name', 'save', '--quiesced']
+    preview = json.loads(lab.bay(*pair, '-n').stdout)
+    point = lab.bay(*pair, '--confirm', preview['plan_id']).stdout.strip()
+    points[point] = fingerprint(project)
+    hosts = {'origin': points['origin'], point: fingerprint(checkout)}
+    require(hosts[point] != points[point], 'paired fixture did not diverge')
     pin = ['checkpoint', 'pin', point, '--id', ident]
     lab.bay(*pin, '--confirm', json.loads(lab.bay(*pin, '-n').stdout)['plan_id'])
     (project / 'tracked').write_text('latest')
@@ -101,7 +108,7 @@ def capture(lab, archive, key):
     shutil.rmtree(lab.stores['s'])
     require(not checkout.exists() and not lab.stores['s'].exists(), 'source survived')
     lab.note('source-deleted')
-    return owner, ident, trees, points, history
+    return owner, ident, trees, points, history, hosts
 
 
 def assemble(lab, args, archive):
@@ -218,7 +225,7 @@ ttl_seconds=60
              status='dirty', replay='denied', after_revocation='denied')
 
 
-def recover(lab, child, key, owner, ident, trees, points, history):
+def recover(lab, child, key, owner, ident, trees, points, history, hosts):
     messages = reports(child)
 
     def receive(name):
@@ -265,6 +272,12 @@ def recover(lab, child, key, owner, ident, trees, points, history):
     send(' '.join(points).encode())
     observed = {point: receive(point) for point in points}
     require(observed == points, f'ancestry inventory mismatch: {observed} != {points}')
+    send(' '.join(hosts).encode())
+    originals = {point: receive('host-' + point) for point in hosts}
+    require(originals == hosts, 'saved host components differ from independent source inventory')
+    require(receive('private-after-extraction') == trees['project'], 'host extraction changed the private tree')
+    lab.note('paired-ancestry', host_inventory=originals, exchange=False)
+    print('Verified Beginning and divergent paired host inventories; no exchange restored.')
     pair_recovered(lab, receive, send, plan['id'])
     receive('done')
     require(child.wait(timeout=6) == 0, 'unclean guest shutdown')

@@ -94,6 +94,16 @@ for point in $points; do
     bay ancestry --id "$id" "$point" --out "$PWD/$point"
     report "$point" inventory "$point"
 done
+IFS= read -r hosts
+for point in $hosts; do
+    mkdir "host-$point"
+    bay ancestry --id "$id" "$point" --out "$PWD/host-$point" --host
+    report "host-$point" inventory "host-$point"
+done
+test ! -e "$ws/project/host-only"
+if bay apply --id "$id" -n >unexpected 2>error; then exit 1; fi
+test ! -s unexpected
+report private-after-extraction inventory "$ws/project"
 
 # The restored workspace starts unpaired. Exchange public identities after
 # checking recovery, and exercise each step in a new CLI process.
