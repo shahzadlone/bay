@@ -182,7 +182,9 @@ def timer_boundary(run, terminal, ws):
             return [p['cause'] for p in json.loads(run('checkpoint', 'list', '--id', path.name))]
         assert causes(collision) == ['stop', 'beginning']
         assert json.loads(run('terminals', '--id', blocked.name))['error']
-        terminal(['open', blocked.name], b'Ctrl-]', b'unlink blocker && echo proof=$((9*9))\r')
+        terminal(['open', blocked.name], b'Ctrl-]', b'unlink blocker && echo removed=$((9*8))\r',
+                 proof=b'removed=72')
+        assert not (blocked / 'project/blocker').exists()
         run('checkpoint', '--id', blocked.name)
         assert json.loads(run('terminals', '--id', blocked.name))['error'] is None
         run('stop', blocked.name)
