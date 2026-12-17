@@ -6,6 +6,8 @@ A developer can enter a folder with `bay`, start a shell or OMP and recover work
 
 **Try the [resident JS prototype](../../tools/programmable/README.md).** It connects the [Rust BWF source profile](../../tools/programmable/bwf/PROFILE.md) to real Gents builds on two local identities. One recipient conversation drives four embedded Afterburner calls with host-checked Bay operations between them. This implements a fixed application, not the full SDK below.
 
+[Can a workspace move from Git to Gents and back?](workspace-stack-lab.md) Twelve follow-up experiments distinguish verified source, installed behavior, recoverable Git state and replicated proposals. The findings are research, not additions to the supported CLI.
+
 ## Two integration directions
 
 ```mermaid

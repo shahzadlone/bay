@@ -30,6 +30,8 @@ The first release test is a developer opening a bound project, working normally,
 
 ### Programmable workspaces alongside native Bay
 
+[Follow-up evidence: twelve Source Network workspace experiments](docs/design/workspace-stack-lab.md). Research for review, not authorization to change the CLI or introduce a mandatory service.
+
 [Approved integration plan](docs/design/programmable-workspaces.md) · [Ten experiments and measurements](docs/design/programmable-workspace-lab.md). Keep everyday `bay` independent. Support both Gents running its embedded Afterburner inside a Bay and an optional delegated Bay package inside managed code. Reuse Gents source, verification, installation and wiring. Bay owns portable state, snapshots, reconciliation and reviewed dispatch, not a second language or installer.
 
 - **P0:** specify declarative BWF and reusable Rust operations. Separate source revision, built bytes, issuer receipts, deployment, data and session scope. Map Gents kinds without forcing a native repository into documents.

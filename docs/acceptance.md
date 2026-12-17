@@ -70,6 +70,8 @@ Report model and suite revisions, workload digest, runtime and tool versions, ef
 
 ## Programmable workspace qualification
 
+[Twelve follow-up experiments](design/workspace-stack-lab.md) include a continuous two-identity application handoff through Bay and DefraDB.rs. An installed pack could fail on invocation, and converged replicas could disagree with the intended test. Require a destination execution check on the exact reviewed revision. These controlled studies do not qualify arbitrary Git conversion, automatic deployment or cross-device migration.
+
 [Ten experiments: protocol, results and limitations](design/programmable-workspace-lab.md) · [Approved scope and release gates](design/programmable-workspaces.md#implementation-order-and-release-gates)
 
 The Linux pilot exercised Gents rc8 source builds, a managed Burn broker, a fixture-specific BWF inventory, private Draft reconciliation, independent source and install state, protected DefraDB retrieval, Trial selection, native and managed JS, two local node identities and comparative timings. These separate experiments do **not** ship a package or qualify automatic cross-node moves.
