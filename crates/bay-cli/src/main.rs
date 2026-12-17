@@ -50,7 +50,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay exec ID -- COMMAND ...             batch command on stopped workspace
   bay adapter                            private framed host stdio (v1)
   bay trial create | list | inspect | exec | import | promote | discard
-  bay checkpoint [--label TEXT]          save a recovery point
+  bay checkpoint [--save-anyway] [--label TEXT]   save a recovery point
   bay checkpoint create --scope paired --quiesced [--name TEXT] [-n | --confirm PLAN]
   bay checkpoint extract ID --out NEW_DIRECTORY [--host]   recover files without restoring in place
   bay checkpoint list [--cause CAUSE]    filter saved points by event
@@ -362,14 +362,22 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             runtime::execute(&ws, &cfg, &rest[1..])
         }
         "checkpoint"
-            if (rest.is_empty() || matches!(rest,[label,_] if label=="--label"))
-                && matches!(runtime::state(&ws).as_str(), "running" | "detached") =>
+            if rest.is_empty()
+                || matches!(
+                    rest.first().map(String::as_str),
+                    Some("--label" | "--save-anyway")
+                ) =>
         {
-            runtime::client(
-                &ws,
-                &cfg,
-                &format!("checkpoint {}", rest.get(1).map_or("", String::as_str)),
-            )
+            let approved = rest.first().is_some_and(|s| s == "--save-anyway");
+            if approved {
+                args.remove(1);
+            }
+            let rest = &args[1..];
+            require!(
+                rest.is_empty() || matches!(rest,[label,_] if label=="--label"),
+                "checkpoint [--save-anyway] [--label TEXT]"
+            );
+            actions::manual_save(root, &ws, &cfg, &args, approved)
         }
         _ => actions::stopped(root, &ws, &args),
     }

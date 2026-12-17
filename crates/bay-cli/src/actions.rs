@@ -208,6 +208,54 @@ pub(crate) fn pin_review(
     Ok((hash, pending))
 }
 
+pub(crate) fn manual_save(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    args: &[String],
+    approved: bool,
+) -> Result<()> {
+    use std::io::{self, IsTerminal, Write};
+    let path = ws.join("history");
+    let warn = |space: bay_history::Capacity| {
+        let inodes = space
+            .available_inodes
+            .map_or_else(|| "unknown".into(), |n| n.to_string());
+        eprintln!(
+            "Low checkpoint space at {path:?}: {} bytes, {inodes} inodes available.",
+            space.available_bytes
+        );
+    };
+    let space = bay_history::capacity(&path)?;
+    space.check_write(1)?;
+    if space.low() {
+        warn(space);
+        if !approved {
+            require!(
+                io::stdin().is_terminal() && io::stderr().is_terminal(),
+                "checkpoint not saved; free space or pass --save-anyway before the label"
+            );
+            eprint!("Save anyway? [y/N] ");
+            io::stderr().flush()?;
+            let mut reply = String::new();
+            io::stdin().read_line(&mut reply)?;
+            require!(matches!(reply.trim(), "y" | "Y"), "checkpoint cancelled");
+        }
+    }
+    if matches!(runtime::state(ws).as_str(), "running" | "detached") {
+        let label = args.get(2).map_or("", String::as_str);
+        runtime::client(ws, cfg, &format!("checkpoint {label}"))?;
+    } else {
+        stopped(root, ws, args)?;
+    }
+    match bay_history::capacity(&path) {
+        Ok(after) if after.low() => warn(after),
+        Err(e) => eprintln!("Checkpoint saved; available storage unknown: {e}"),
+        _ => (),
+    }
+    Ok(())
+}
+
 fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let retain = cfg.checkpoints.limit();
     match args {

@@ -58,12 +58,12 @@ impl Store {
     }
 
     fn measure(&self, newest: Option<&str>, inventory: bool) -> Result<Usage> {
-        let stat = rustix::fs::statvfs(&self.dir)?;
+        let space = disk::capacity(&self.dir)?;
         let mut usage = Usage {
             max_storage: self.state.max_storage,
             charged_bytes: 0,
             logical_bytes: 0,
-            available_bytes: stat.f_bavail.saturating_mul(stat.f_frsize),
+            available_bytes: space.available_bytes,
             expiring: Vec::new(),
             storage: None,
         };
@@ -132,8 +132,7 @@ impl Store {
             }
         }
         if inventory {
-            usage.storage =
-                Some(self.storage(&refs, (stat.f_files != 0).then_some(stat.f_favail))?);
+            usage.storage = Some(self.storage(&refs, space.available_inodes)?);
         }
         Ok(usage)
     }

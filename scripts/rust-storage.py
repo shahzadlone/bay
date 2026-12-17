@@ -10,6 +10,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
+import pty
 from pathlib import Path
 import shutil
 import subprocess
@@ -63,6 +64,43 @@ def inventory(ws):
     return result
 
 
+def save_pressure(ws):
+    initial = bay('checkpoint', 'list')
+    cmd = ['/bay', 'checkpoint', '--label', 'pressure']
+    refused = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+    require(refused.returncode > 0 and b'--save-anyway' in refused.stderr and not refused.stdout, refused)
+    for answer in (b'n\n', b'y\n'):
+        master, slave = pty.openpty()
+        try:
+            with subprocess.Popen(cmd, stdin=slave, stderr=slave, stdout=subprocess.PIPE) as child:
+                os.write(master, answer)
+                output, _ = child.communicate(timeout=10)
+                message = os.read(master, 4096)
+                require(b'Save anyway?' in message, message)
+                if answer == b'n\n':
+                    require(child.returncode > 0 and not output and bay('checkpoint', 'list') == initial, message)
+                else:
+                    require(child.returncode == 0 and message.count(b'Low checkpoint space') == 2, message)
+                    bay('checkpoint', 'verify', output.decode().strip())
+        finally:
+            os.close(master)
+            os.close(slave)
+    points = bay('checkpoint', 'list')
+    (ws / 'project/pressure').write_bytes(os.urandom(65536))
+    for blocks in (256, 260):
+        with exhaust(blocks):
+            proc = subprocess.run(['/bay', 'checkpoint', '--save-anyway'], capture_output=True, timeout=10)
+            require(proc.returncode > 0 and b'1 MiB reserve' in proc.stderr and not proc.stdout, proc)
+            # Opening an offline command reconciles abandoned captures.
+            require((ws / 'history/capture').exists() == (blocks == 260),
+                    'expected only the second save to cross the capture boundary')
+            require(bay('checkpoint', 'list') == points, 'published a failed save')
+            require(not json.loads(bay('checkpoint', 'usage'))['cleanup_pending'],
+                    'abandoned capture survived offline recovery')
+    (ws / 'project/pressure').unlink()
+    print('Checkpoint: low-space refusal, PTY cancel/save, reserve and interrupted capture passed', flush=True)
+
+
 def exercise(stage, blocks):
     root = VOLUME / stage
     source = root / 'source'
@@ -79,7 +117,9 @@ def exercise(stage, blocks):
     ws = registry / ident
     (ws / 'project/marker').write_bytes(original[::-1])
     (ws / 'home/private').write_text('saved')
-    saved = bay('checkpoint', '--label', 'before')
+    if stage == 'backup':
+        save_pressure(ws)
+    saved = bay('checkpoint', '--save-anyway', '--label', 'before')
     pin = ['checkpoint', 'pin', saved]
     bay(*pin, '--confirm', json.loads(bay(*pin, '-n'))['plan_id'])
     points = json.loads(bay('checkpoint', 'list'))

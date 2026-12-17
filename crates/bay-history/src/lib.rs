@@ -14,6 +14,7 @@ mod store;
 mod tree;
 
 pub use budget::{Storage, Usage, set_budget, usage};
+pub use disk::{Capacity, capacity};
 pub use restore::{
     Preview, Receipt, import_file, preview, preview_undo, receipts, reconcile, restore,
     restore_reviewed, undo_restore,

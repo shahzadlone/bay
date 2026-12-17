@@ -82,6 +82,65 @@ pub(crate) fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+#[derive(Clone, Copy)]
+pub struct Capacity {
+    pub available_bytes: u64,
+    pub available_inodes: Option<u64>,
+    block: u64,
+}
+
+impl Capacity {
+    pub fn low(self) -> bool {
+        self.available_bytes < 256 << 20 || self.available_inodes.is_some_and(|n| n < 256)
+    }
+
+    pub fn check_write(self, bytes: u64) -> Result<()> {
+        check(
+            self.available_inodes.is_none_or(|n| n >= 4),
+            "insufficient checkpoint inodes; free files locally and retry",
+        )?;
+        let blocks = bytes.div_ceil(self.block);
+        check(
+            self.available_bytes >= blocks.saturating_mul(self.block).saturating_add(1 << 20),
+            "insufficient checkpoint space; preserve the 1 MiB reserve, free space locally and retry",
+        )
+    }
+}
+
+#[test]
+fn storage_checks_inodes_and_whole_blocks_separately() {
+    let mut space = Capacity {
+        available_bytes: (1 << 20) + 4096,
+        available_inodes: Some(0),
+        block: 4096,
+    };
+    assert!(
+        space
+            .check_write(1)
+            .unwrap_err()
+            .to_string()
+            .contains("inodes")
+    );
+    space.available_inodes = Some(4);
+    assert!(space.low());
+    assert!(space.check_write(4096).is_ok());
+    assert!(space.check_write(4097).is_err());
+    space.available_bytes = 256 << 20;
+    assert!(space.low());
+    space.available_inodes = None;
+    assert!(!space.low());
+}
+
+pub fn capacity(path: &Path) -> Result<Capacity> {
+    let stat = rustix::fs::statvfs(path)?;
+    check(stat.f_frsize > 0, "invalid filesystem block size")?;
+    Ok(Capacity {
+        available_bytes: stat.f_bavail.saturating_mul(stat.f_frsize),
+        available_inodes: (stat.f_files != 0).then_some(stat.f_favail),
+        block: stat.f_frsize,
+    })
+}
+
 // Data files are installed without replacement. Only the checksummed decision
 // record is replaced; callers sync each parent before publishing references.
 pub(crate) fn write_file(path: &Path, parts: &[&[u8]], replace: bool) -> Result<()> {
@@ -89,12 +148,7 @@ pub(crate) fn write_file(path: &Path, parts: &[&[u8]], replace: bool) -> Result<
         .parent()
         .ok_or(Error::Invalid("missing store parent"))?;
     let bytes = parts.iter().map(|p| p.len() as u64).sum::<u64>();
-    let stat = rustix::fs::statvfs(parent)?;
-    check(
-        stat.f_bavail.saturating_mul(stat.f_frsize) >= bytes.saturating_add(1 << 20)
-            && (stat.f_files == 0 || stat.f_favail >= 4),
-        "insufficient checkpoint space or inodes; preserve the recovery reserve",
-    )?;
+    capacity(parent)?.check_write(bytes)?;
     let mut temp = if replace {
         tempfile::Builder::new()
             .prefix(".index-")
