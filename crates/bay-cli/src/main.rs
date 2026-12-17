@@ -34,6 +34,7 @@ use uuid::Uuid;
 
 const HELP: &str = "Bay · Rust Linux preview
   bay init | owner                       create or inspect a private registry
+  bay registry backfill -n               review missing workspace markers
   bay enroll NAME --from DIR --quiesced [--live | --allow-exchange] [--yes]
   bay enroll NAME --empty --barrier container|gvisor --oci sha256:HEX
   bay enroll NAME --empty [--bind DIR] [--network off|balanced]
@@ -158,6 +159,9 @@ fn run(mut args: Vec<String>) -> Result<()> {
         "emergency-stop" if args.get(1).is_some_and(|arg| arg == "--all") => {
             require!(args.len() == 2, "usage: bay emergency-stop --all");
             runtime::emergency_all(&root, &owner)
+        }
+        "registry" if args.get(1).is_some_and(|verb| verb == "backfill") => {
+            store::backfill(&root, &owner, &args[2..])
         }
         "adapter" if args.len() == 1 => adapter::serve(&root, owner),
         "owner" if args.len() == 1 => {

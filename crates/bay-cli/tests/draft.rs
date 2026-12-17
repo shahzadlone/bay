@@ -869,6 +869,81 @@ fn retained_points_extract_independently_after_restore_and_undo() {
 }
 
 #[test]
+fn older_workspace_markers_need_explicit_inventory_bound_approval() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let records = f.root.join("registrations");
+    let marker = records.join(ws.file_name().unwrap());
+    fs::remove_dir(&marker).unwrap();
+    fs::remove_dir(&records).unwrap();
+    f.ok(&["list", "--json"]);
+    f.ok(&["plan"]);
+    let preview = || f.json(&["registry", "backfill", "-n"]);
+    let plan = preview();
+    assert_eq!(plan["missing"][0][1], "demo");
+    assert!(!records.exists());
+    f.ok(&["rename", "changed"]);
+    f.bad(&[
+        "registry",
+        "backfill",
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    assert!(!records.exists());
+    let plan = preview();
+    let confirm = [
+        "registry",
+        "backfill",
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ];
+    f.ok(&confirm);
+    assert!(marker.is_dir());
+    f.bad(&confirm);
+    fs::rename(ws, f.root.join("held")).unwrap();
+    f.bad(&["plan"]);
+    f.bad(&["registry", "backfill", "-n"]);
+}
+
+#[test]
+fn project_preferences_and_hooks_are_data_not_host_authority() {
+    let f = Fixture::new();
+    let trap = f._dir.path().join("must-not-run");
+    let startup = format!("touch {}", trap.display());
+    fs::write(
+        f.src.join("bay.toml"),
+        format!("[network]\nmode='off'\n[entry]\nkind='exec'\nargv=['sh','-c','{startup}']\n"),
+    )
+    .unwrap();
+    fs::write(f.src.join(".mcp.json"), "{}").unwrap();
+    fs::write(f.src.join(".envrc"), &startup).unwrap();
+    let hooks = f.src.join(".git/hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("post-checkout");
+    fs::write(&hook, format!("#!/bin/sh\n{startup}\n")).unwrap();
+    fs::set_permissions(hook, fs::Permissions::from_mode(0o700)).unwrap();
+    let review = f.run(&["enroll", "demo", "--from", ".", "--quiesced", "-n"]);
+    assert!(review.status.success());
+    for name in ["bay.toml", ".envrc", ".git/hooks", ".mcp.json"] {
+        assert!(
+            String::from_utf8_lossy(&review.stderr)
+                .contains(&format!("Inspect project input: {name}"))
+        );
+    }
+    let ws = f.enroll();
+    let plan = f.json(&["plan"]);
+    assert_eq!(plan["entry_kind"], "shell");
+    assert_eq!(plan["network"], "balanced");
+    assert_eq!(plan["settings_review"], "current");
+    assert_eq!(
+        read(&ws.join("project/bay.toml")),
+        read(&f.src.join("bay.toml"))
+    );
+    f.ok(&["list", "--git"]);
+    assert!(!trap.exists());
+}
+
+#[test]
 fn missing_nested_workspace_never_selects_an_ancestor() {
     let f = Fixture::new();
     let parent = f.ok(&["enroll", "parent", "--empty", "--bind", ".", "--yes"]);

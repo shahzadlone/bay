@@ -165,6 +165,47 @@ pub(crate) fn check_inventory(root: &Path, paths: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
+/// Upgrade only known, intact registrations. Discovery never writes a marker.
+pub(crate) fn backfill(root: &Path, owner: &str, args: &[String]) -> Result<()> {
+    let _registry = lock(root)?;
+    private(&root.join("workspaces"))?;
+    let mut missing = Vec::new();
+    let mut guards = Vec::new();
+    for ws in workspaces(root)? {
+        let record = root.join("registrations").join(ws.file_name().unwrap());
+        if record.try_exists()? {
+            private(&record)?;
+            continue;
+        }
+        guards.push(lock(&ws)?);
+        let cfg = crate::config::load(root, &ws)?;
+        bay_history::verify_protected(&ws)?;
+        missing.push((cfg.id, cfg.name, cfg.generation));
+    }
+    let plan = crate::config::digest(&("registry-backfill", owner, &missing))?;
+    match args {
+        [flag] if flag == "-n" || flag == "--dry-run" => crate::actions::output(
+            &serde_json::json!({"plan_id":plan, "missing":missing, "effect":"Record existing UUIDs only. Cannot recover already missing workspaces."}),
+        ),
+        [flag, approval] if flag == "--confirm" => {
+            require!(
+                !missing.is_empty() && approval == &plan,
+                "inventory changed or already marked; review again"
+            );
+            for (id, _, _) in &missing {
+                remember(root, *id)?;
+            }
+            File::open(root.join("registrations"))?.sync_all()?;
+            File::open(root)?.sync_all()?;
+            println!("Recorded {} workspace identities", missing.len());
+            Ok(())
+        }
+        _ => Err(Error::Refused(
+            "registry backfill -n | --confirm PLAN_ID".into(),
+        )),
+    }
+}
+
 pub(crate) fn workspaces(root: &Path) -> Result<Vec<PathBuf>> {
     let paths = available(root)?;
     check_inventory(root, &paths)?;

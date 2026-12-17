@@ -72,6 +72,34 @@ fn present(root: &Path, rel: &str) -> Result<bool> {
     Ok(true)
 }
 
+const PROJECT_INPUTS: &[&str] = &[
+    ".git/config",
+    ".git/hooks",
+    ".gitmodules",
+    ".envrc",
+    ".cargo/config",
+    ".cargo/config.toml",
+    ".omp",
+    ".pi",
+    ".agents",
+    ".vscode",
+    "AGENTS.md",
+    "build.rs",
+    "package.json",
+    ".mcp.json",
+    "bay.toml",
+    ".bay",
+];
+
+pub(crate) fn warn_project_inputs(root: &Path) -> Result<()> {
+    for name in PROJECT_INPUTS {
+        if present(root, name)? {
+            eprintln!("Inspect project input: {name} (not trusted Bay policy; tools may load it)");
+        }
+    }
+    Ok(())
+}
+
 /// Flag known execution surfaces, including hooks that are not executable yet.
 /// The approval includes *both entire trees*, not just the hinted names.
 pub(crate) fn startup(ws: &Path, from: &str, to: &str, manifest: &Value) -> Result<Option<Value>> {
@@ -104,24 +132,7 @@ pub(crate) fn startup(ws: &Path, from: &str, to: &str, manifest: &Value) -> Resu
                 ".cargo/config.toml",
             ][..],
         ),
-        (
-            "project",
-            &[
-                ".git/config",
-                ".git/hooks",
-                ".gitmodules",
-                ".envrc",
-                ".cargo/config",
-                ".cargo/config.toml",
-                ".omp",
-                ".pi",
-                ".agents",
-                ".vscode",
-                "AGENTS.md",
-                "build.rs",
-                "package.json",
-            ][..],
-        ),
+        ("project", PROJECT_INPUTS),
     ] {
         for name in names {
             if present(&ws.join(root), name)? {

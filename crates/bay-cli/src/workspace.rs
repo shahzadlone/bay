@@ -261,6 +261,7 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
     }
     check_overlap(root, &workspace)?;
     if let Some(src) = &workspace.source {
+        crate::portable::warn_project_inputs(src)?;
         let (count, bytes) = inventory(src, src.metadata()?.dev())?;
         eprintln!(
             "{count} files/links · {bytes} logical bytes · includes ignored files and Git metadata"

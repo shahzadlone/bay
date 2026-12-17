@@ -8,11 +8,11 @@
 
 **Rust Process Draft + OMP: evaluation only.** No complete same-candidate daily-use pass is recorded here. Keep personal homes, registry data, subscriptions and valuable work outside these drills. This verdict applies to the combined workflow, not every individual capability. A reference guest result, a separate tool pilot or a later integration result cannot close it.
 
-**Next task:** qualify untrusted project settings and older registrations, then measure sustained idle CPU. Use the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
+**Next task:** measure sustained idle CPU and check idle supervision. Use the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
 
 | ID | Status | Evidence to reuse and what is still required |
 |---|---|---|
-| D0 | Partial | [Pilot](#private-process-draft-pilot): guided cancellation and competing approvals, missing store and marked child, dirty Git seed, Beginning, nested binding, ID and rename passed. Older unmarked registrations and untrusted settings still need controls. |
+| D0 | Partial | [Pilot](#private-process-draft-pilot): guided cancellation and competing approvals, missing store and marked child, dirty Git seed, Beginning, nested binding, ID and rename passed. [Draft tests](../crates/bay-cli/tests/draft.rs) cover explicit backfill and untrusted repository preferences. No discovery of previously lost unmarked folders. |
 | D1 | Partial | [Pilot](#private-process-draft-pilot): actual OMP read and Bash tools, nested OMP extension, MCP startup, outside denials and prerequisite refusals. Registry sweep verified on Rust terminal supervisors only, not independent batch or VM lifecycles. |
 | D2 | Partial | [Pilot](#private-process-draft-pilot): durable edits and selected session survived controller loss; all retained trees at review and source-free encrypted import matched. Library publication cuts, supervisor death during frozen capture and lost Stop reply passed. Further [crash matrix](#draft-lifecycle-and-crash-recovery) cases include reboot and machine loss. |
 | D3 | Partial | [Pilot](#private-process-draft-pilot): offline shell, scoped OMP requests, direct and wrong-model refusals, live rotation and revocation, synthetic marker scan and genuine local inference. [Broker tests](../crates/bay-broker/tests/broker.rs) cover additional service controls. Not account or subscription qualification. |
@@ -45,6 +45,8 @@
 **W4 · persistent console filter following `2861ac6be`.** Workspace PTYs kept the search across stale approval, Trial discard and refresh. A no-match query cleared with Escape. The operator retried Stop after a failed Save on the same filtered Draft without retyping its name.
 
 ### Private Process Draft pilot
+
+**2026-12-17 · D0 · Linux x86-64 after `48f31cc3c`.** 23 Draft and five adapter tests passed. Discovery left an older unmarked registry untouched. Rename invalidated the backfill review, confirmation required the new inventory, replay failed, and removing the marked workspace blocked automatic selection. Enrollment warned about Git hooks, `.envrc`, `.mcp.json` and repository `bay.toml`; the project file was copied without selecting its requested command or network setting. The synthetic host marker remained absent through Git status inspection. This does not prevent tools inside a workspace from loading project content.
 
 **2026-12-17 · D5 · same extracted host `f7859778…` as D2 below.** The guarded [daily script](../scripts/rust-daily.py) with Qwen rejected a changed merge result in each direction, installed only the approved bytes, removed the staged result, and restored both originals via Undo. The final matched Apply preserved distinct Git indexes. Separately the history tests killed the process at staging, rename and directory sync while promoting. Reconciliation preserved either the previous Beginning or the complete pair. Repeating the library promotion with unchanged inputs and the same receipt yielded one paired point; this does not authorize reapplying a committed transfer.
 
