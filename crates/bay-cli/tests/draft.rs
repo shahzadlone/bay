@@ -901,6 +901,58 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
 }
 
 #[test]
+fn explicit_process_and_recovery_do_not_borrow_a_default_image() {
+    let f = Fixture::new();
+    fs::set_permissions(f._dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    f.enroll();
+    f.ok(&["keygen", "../key"]);
+    f.ok(&["export", "--key", "../key", "--out", "../backup"]);
+    let defaults = f.root.join("defaults.toml");
+    let image = format!("sha256:{}", "f".repeat(64));
+    fs::write(
+        &defaults,
+        format!("[barrier]\nkind='container'\nimage='{image}'\n[network]\nmode='off'\n"),
+    )
+    .unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    f.bad(&["enroll", "missing", "--empty", "--yes"]);
+    for kind in ["container", "gvisor"] {
+        f.bad(&["enroll", "missing", "--empty", "--barrier", kind, "--yes"]);
+    }
+    f.bad(&[
+        "enroll",
+        "missing",
+        "--empty",
+        "--barrier",
+        "process",
+        "--oci",
+        &image,
+        "--yes",
+    ]);
+    f.ok(&[
+        "enroll",
+        "explicit",
+        "--empty",
+        "--barrier",
+        "process",
+        "--yes",
+    ]);
+    let fork = ["fork", "recovered", "--key", "../key", "../backup"];
+    let preview = f.json(&[&fork[..], &["-n"]].concat());
+    f.ok(&[
+        &fork[..],
+        &["--confirm", preview["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    for name in ["explicit", "recovered"] {
+        let plan = f.json(&["plan", name]);
+        assert_eq!(plan["barrier"], "process");
+        assert_eq!(plan["network"], "off");
+        assert_eq!(plan["settings_pending"], false);
+    }
+}
+
+#[test]
 fn fork_retains_preset_triggers_and_binds_budget_and_storage_to_approval() {
     let f = Fixture::new();
     let parent = f._dir.path();

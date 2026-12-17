@@ -33,7 +33,7 @@ struct Enroll {
     allow_exchange: bool,
     #[arg(long,requires="from",conflicts_with_all=["allow_exchange","bind","oci","barrier"])]
     live: bool,
-    #[arg(long,requires="oci",value_parser=["container","gvisor"])]
+    #[arg(long,value_parser=["process","container","gvisor"])]
     barrier: Option<String>,
     #[arg(long)]
     profile: Vec<String>,
@@ -224,6 +224,13 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
         binding,
         exchange: opt.allow_exchange,
     };
+    let barrier = opt
+        .barrier
+        .or_else(|| opt.oci.as_ref().map(|_| "container".into()));
+    require!(
+        barrier.as_deref().is_some_and(|kind| kind != "process") == opt.oci.is_some(),
+        "container and gvisor require --oci; process takes no image"
+    );
     let id = Uuid::new_v4();
     let text = toml::to_string_pretty(&Request {
         schema: 1,
@@ -234,9 +241,9 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
             .network
             .or_else(|| (opt.live || opt.oci.is_some()).then(|| "off".into()))
             .map(|mode| config::Network { mode }),
-        barrier: opt.oci.map(|id| config::Barrier {
-            kind: opt.barrier.unwrap_or_else(|| "container".into()),
-            image: Some(id),
+        barrier: barrier.map(|kind| config::Barrier {
+            kind,
+            image: opt.oci,
             inventory: None,
         }),
         entry: opt.entry.map(|kind| config::Entry {

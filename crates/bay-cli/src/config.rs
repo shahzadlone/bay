@@ -345,7 +345,9 @@ impl Config {
 
 fn merge(base: &mut toml::Table, overlay: toml::Table) {
     for (key, value) in overlay {
-        if key != "entry" {
+        // Provider and image form one selection. Never carry an unrelated
+        // image into a Process override or a recovered workspace.
+        if !(key == "entry" || key == "barrier" && value.get("kind").is_some()) {
             if let (Some(toml::Value::Table(existing)), toml::Value::Table(new)) =
                 (base.get_mut(&key), &value)
             {
