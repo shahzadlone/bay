@@ -237,7 +237,7 @@ class Lab:
             return self.sock.is_socket()
         eventually(server_ready,10,'private Herdr socket')
 
-    def start_model(self):
+    def start_model(self, *, greedy=False):
         model = FIX/'cache/qwen-verified.gguf'
         if self.model_lock is None:
             self.model_lock = model.open('rb')
@@ -258,7 +258,8 @@ class Lab:
         self.note('model-config', context=32768, slots=1, threads=4, prefill_threads=threads, ubatch=ubatch)
         self.model = self.background([llama/'llama-server','--host','127.0.0.1','--port',self.port,
                                       '-m',model,'-a','qwen','-c','32768','-np','1','-t','4',
-                                      '-tb',threads,'-ub',ubatch,'-ngl','0'],
+                                      '-tb',threads,'-ub',ubatch,'-ngl','0',
+                                      *(['--temp','0','--seed','1'] if greedy else [])],
                                       'model.log',LD_LIBRARY_PATH=str(llama))
         def healthy():
             require(self.model.poll() is None,'owned llama-server exited; see model.log')

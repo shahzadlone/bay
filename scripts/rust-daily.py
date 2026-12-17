@@ -46,7 +46,21 @@ with socket.socket() as s:
     assert s.connect_ex(('127.0.0.1', int(sys.argv[5]))) != 0
 with tempfile.TemporaryFile() as f:
     f.write(b'temporary')
-if sys.argv[6] == 'main':
+if sys.argv[6] == 'mcp':
+    import json
+    for line in sys.stdin:
+        req = json.loads(line)
+        if 'id' not in req: continue
+        if req['method'] == 'initialize':
+            result = dict(protocolVersion=req['params']['protocolVersion'], capabilities={'tools':{}},
+                          serverInfo={'name':'fixture', 'version':'1'})
+        elif req['method'] == 'tools/list':
+            result = dict(tools=[])
+            Path('mcp.out').write_text('confined')
+        else:
+            result = {}
+        print(json.dumps(dict(jsonrpc='2.0', id=req['id'], result=result)), flush=True)
+elif sys.argv[6] == 'main':
     subprocess.run(['omp','--offline','--auto-approve','--mode','rpc','--no-session','--agent-name','worker',
                     '-e',str(Path('probe.mjs').absolute())],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
                    check=True,timeout=25)
@@ -83,7 +97,7 @@ class Endpoint(BaseHTTPRequestHandler):
         reply = {'content': 'Daily'}
         stop = 'stop'
         lab = self.server
-        if 'bash' in tools:
+        if {'bash', 'read'} <= tools:
             if last['role'] == 'tool' and last.get('tool_call_id') == lab.call:
                 if 'descendant-ok' not in str(last['content']):
                     lab.failure = str(last['content'])[-650:]
@@ -91,6 +105,19 @@ class Endpoint(BaseHTTPRequestHandler):
                 else:
                     reply = {'content': lab.answer}
             elif last['role'] == 'user' and lab.first in str(last['content']):
+                function = dict(name='read', arguments=json.dumps(dict(path='witness', i='Reading private witness')))
+                reply = {'tool_calls': [dict(index=0, id='allowed', type='function', function=function)]}
+                stop = 'tool_calls'
+            elif last['role'] == 'tool' and last.get('tool_call_id') == 'allowed':
+                if lab.witness not in str(last['content']):
+                    lab.failure = 'private read failed'
+                function = dict(name='read', arguments=json.dumps(dict(path=lab.paths[1], i='Checking external denial')))
+                reply = {'tool_calls': [dict(index=0, id='outside', type='function', function=function)]}
+                stop = 'tool_calls'
+            elif last['role'] == 'tool' and last.get('tool_call_id') == 'outside':
+                text = str(last['content'])
+                if 'untouched' in text or not any(x in text.lower() for x in ('enoent','denied','not found','no such file')):
+                    lab.failure = 'external read did not fail as expected: ' + text[:150]
                 command = shlex.join(['python3', '-IB', 'probe.py', *lab.paths, 'main'])
                 args = dict(command=command, timeout=35, i='Verifying private descendants')
                 function = dict(name='bash', arguments=json.dumps(args))
@@ -142,7 +169,7 @@ def recover(lab, ws, original, bay):
 
 
 def local_turn(lab, bay, home, provider, ident):
-    lab.start_model()
+    lab.start_model(greedy=True)
     require(lab.port != 48891, 'fixture port collision')
     config = home / 'models.yml'
     previous = config.read_bytes()
@@ -209,6 +236,46 @@ os.execv(sys.argv[1], sys.argv[1:])
             and not (ws / 'control.sock').exists(), 'missing confinement did not fail closed: ' + denied.stderr)
 
 
+def first_use(lab):
+    source = lab.root / 'guided'
+    source.mkdir()
+    store = lab.stores['daily'] / 'workspaces'
+    held = lab.root / 'missing-storage'
+    store.rename(held)
+    try:
+        result = lab.bay(cwd=source, expect=False)
+        require(result.returncode and 'storage unavailable' in result.stderr and not store.exists(),
+                'lost registry storage treated as a new project')
+    finally:
+        held.rename(store)
+    # Both operators review the same unbound folder before either confirms.
+    panes = []
+    for label in ('winner', 'stale'):
+        pane = lab.pane(label, attach=False)
+        panes.append(pane)
+        lab.cmd([*lab.herd, 'pane', 'run', pane, f'cd {source} && bay'])
+        lab.screen(pane, label + '-name', 'Name:', 5)
+        lab.send(pane, label)
+        lab.screen(pane, label + '-copy', 'Type copy:', 5)
+        lab.send(pane, 'copy')
+        lab.screen(pane, label + '-review', 'Type create', 5)
+    lab.send(panes[0], 'create')
+    try:
+        lab.screen(panes[0], 'winner-open', 'Ctrl-]', 8)
+        lab.send(panes[1], 'create')
+        lab.screen(panes[1], 'stale-refused', 'binding changed during setup', 5)
+        require(len(json.loads(lab.bay('list', '--json').stdout)) == 1, 'duplicate first-use workspace')
+    except Exception:
+        for stage in ('winner-open', 'stale-refused'):
+            screen = lab.evidence / (stage + '.screen.txt')
+            if screen.exists():
+                print(screen.read_text()[-450:])
+        raise
+    finally:
+        lab.bay('stop', 'winner', expect=False)
+        lab.bay('emergency-stop', 'stale', expect=False)
+
+
 def offline(lab, endpoint):
     source = lab.root / 'plain'
     source.mkdir()
@@ -223,6 +290,7 @@ def offline(lab, endpoint):
     lab.send(pane, 'cancel')
     lab.screen(pane, 'cancel', 'cancelled-ok', 5)
     require(not json.loads(lab.bay('list', '--json').stdout), 'cancel created a workspace')
+    first_use(lab)
     ident = lab.bay('enroll', 'daily-off', '--from', source, '--network', 'off', '--quiesced', '--yes').stdout.strip()
     lab.bay('checkpoint', 'verify', 'origin', '--id', ident)
     lab.bay('exec', ident, '--', 'python3', '-IB', '-c', '''
@@ -302,6 +370,10 @@ def exercise(lab, omp, endpoint, qwen):
         git mv old moved; rm deleted; printf 'a\\000b' > ignored
         touch empty; chmod 755 check.py; ln -s check.py link; mkdir nested'''], cwd=original)
     (original / 'probe.py').write_text(PROBE)
+    endpoint.witness = secrets.token_hex(16)
+    (original / 'witness').write_text(endpoint.witness)
+    server = dict(command='/usr/bin/python3', args=['-IB', '/work/repo/probe.py', *endpoint.paths, 'mcp'])
+    (original / '.mcp.json').write_text(json.dumps(dict(mcpServers=dict(daily=server))))
     argv = ['-IB', 'probe.py', *endpoint.paths, 'worker']
     (original / 'probe.mjs').write_text("import {execFileSync} from 'node:child_process';\n"
         "import {writeFileSync} from 'node:fs';\n"
@@ -361,6 +433,8 @@ def exercise(lab, omp, endpoint, qwen):
         eventually(lambda: endpoint.failure or (ws / 'project/worker.out').is_file(), 40, 'worker output')
         require(not endpoint.failure, endpoint.failure)
         lab.screen(pane, 'edited', endpoint.answer, 12)
+        require((ws / 'project/mcp.out').read_text() == 'confined' and not (original / 'mcp.out').exists(),
+                'MCP handshake did not run inside the Draft')
         lab.bay('emergency-stop', other)
         lab.other = None
         require(lab.bay('apply', '--id', other, '--path', 'note', '-n', expect=False).returncode,
@@ -384,6 +458,7 @@ def exercise(lab, omp, endpoint, qwen):
         require((ws / 'scope').read_text() == scope and json.loads(bay('terminals')) == dict(info, viewers=0),
                 'warm resume changed scope or created another terminal')
         bay('stop')
+        (ws / 'project/.mcp.json').unlink()
         decoy = str(uuid.uuid4())
         bay('exec', 'daily', '--', 'omp', '--session-id', decoy, '--model', 'fixture/daily', '-p', 'Another topic')
         selected = json.loads(bay('entry', 'status'))['omp']
