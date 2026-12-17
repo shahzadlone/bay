@@ -156,6 +156,8 @@ if __name__ == '__main__':
     mode.add_argument('--model', action='store_true', help='launch the guarded local Qwen fixture')
     mode.add_argument('--model-port', type=int, help='port of an already guarded, exclusive local Qwen fixture')
     parser.add_argument('--model-log', type=Path, help='owned llama.cpp log (required with --model-port)')
+    parser.add_argument('--runner', type=lambda p: Path(p).resolve(strict=True),
+                        help='exercise utils eval run with a locally built patched Gents CLI and --model')
     args = parser.parse_args()
     if not __debug__ or os.geteuid() == 0:
         raise SystemExit('use an ordinary account without -O')
@@ -165,7 +167,10 @@ if __name__ == '__main__':
             raise SystemExit('expected pinned x86-64 Gents rc8 executable')
     if bool(args.model_port) != bool(args.model_log):
         parser.error('supply both --model-port and --model-log')
-    binary = build(args.checkout)
+    if args.runner and not args.model:
+        parser.error('--runner requires --model')
+    if not args.runner:
+        binary = build(args.checkout)
     if args.model or args.model_port:
         inference = runpy.run_path(str(HERE.parents[1] / 'scripts/rust-inference.py'))
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='gb-') as tmp:
@@ -183,10 +188,14 @@ if __name__ == '__main__':
 
             signal.signal(signal.SIGTERM, interrupt)
             try:
+                inference['gentle_gate'](lab)
                 lab.begin_guard()
                 lab.start_model()
                 lab.admit()
-                exercise(Path(tmp), binary, args.bay, args.gents, lab.port, lab.evidence / 'model.log')
+                if args.runner:
+                    runpy.run_path(str(HERE / 'evaluate.py'))['evaluate'](args, lab, inference)
+                else:
+                    exercise(Path(tmp), binary, args.bay, args.gents, lab.port, lab.evidence / 'model.log')
             finally:
                 lab.close()
                 lab.log.close()

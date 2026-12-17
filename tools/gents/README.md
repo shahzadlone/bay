@@ -47,6 +47,21 @@ bounded env PATH="$lab/cmake-local/cmake/data/bin:$PWD/.build/rust/cargo/bin:/us
   cargo check -j1 --locked --manifest-path "$checkout/Cargo.toml" -p gents-cli
 ```
 
+## Exercise Gents' own grader
+
+After the dependency check above, link the patched host runner. Leave `--gents` pointing to the stock approved binary that runs **inside** the Trial. The following command uses a new evaluator home and the checked-out rc8 read-only canary subject, not a personal account.
+
+```sh
+bounded env PATH="$lab/cmake-local/cmake/data/bin:$PWD/.build/rust/cargo/bin:/usr/bin:/bin" \
+  RUSTUP_TOOLCHAIN=1.100.0 RUSTUP_AUTO_INSTALL=0 GIT_CONFIG_NOSYSTEM=1 \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 CARGO_PROFILE_DEV_DEBUG=0 \
+  CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="$lab/full-check" \
+  cargo build --offline -j1 --locked --manifest-path "$checkout/Cargo.toml" -p gents-cli --bin gents
+qualify --model --runner "$lab/full-check/debug/gents"
+```
+
+The [single-case driver](evaluate.py) installs a synthetic definition on the evaluator, requires pooled execution to be refused, and calls `utils eval run --executor bay --scope dedicated` with one trial and no infrastructure retries. It reads the native `final_message_matches` verdict, checks actual token generation, and verifies a matching retired Bay Trial and no live attempt. A missing grade is not a model failure. The local run scored **10,000 basis points** for one correct answer, with zero unknown or non-evidence slots. This is a native evaluator integration check, not a benchmark of coding quality.
+
 ## Use the patched runner
 
 Build the patched `gents-cli` in that private checkout following Gents' own build prerequisites. Keep the operator's synthetic Gents evaluation home and a short private `BAY_HOME` on the same filesystem. Initialize a Process Draft containing only an empty directory named `empty`, with `--gents-binary /absolute/path/to/gents`. For no inference, enroll offline and omit the model flags. For local inference enroll with `--network balanced`, then:

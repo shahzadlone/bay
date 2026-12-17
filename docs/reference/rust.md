@@ -285,6 +285,8 @@ systemd-run --user --quiet --scope -p MemoryMax=5G -p MemorySwapMax=0 \
 
 Without `--model`, the lifecycle drill stays offline. The [qualification driver](../../tools/gents/qualify.py) compiles the actual rc8 `NodeControl` interface with Bay's implementation. It uses a new synthetic node store, signed GraphQL requests, abrupt termination, same-identity restart, graceful stop and controller loss. The optional turn uses the same local Qwen fixture as above. This checks the controller with a real node, **not** Gents's full suite runner, scoring or optimizer.
 
+For the [linked host runner](../../tools/gents/README.md#exercise-gents-own-grader), add `--runner /path/to/patched/gents` with `--model`. This separate check uses Gents' own suite execution and scoring. The read-only rc8 canary passed one synthetic arithmetic case. No change to an installed Gents CLI is required.
+
 Restrict use to a trusted single-user lab. The helper exposes an ephemeral host loopback listener for the evaluator, not a remote service. It must be able to rename the two dedicated private directories into the Trial on the **same filesystem**. Keep the signing client separate. A missing cleanup receipt or unsafe output can leave data inside the private Trial. Stop work, inspect the reported Trial and both directory locations, and recover the store and project before confirming discard. Never point this at a personal home or an existing Gents account.
 
 ## Rebuild a toolchain
