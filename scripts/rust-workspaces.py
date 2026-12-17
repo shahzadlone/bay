@@ -470,6 +470,16 @@ def exercise(base, runsc, pi, soak):
         screen.clear()
         os.write(fd, b' ')
         wait(b'BAY / History')
+        os.write(fd, b'd')
+        wait(b'Comparison unavailable')
+        screen.clear()
+        os.write(fd, b'\x1b[6~d')
+        wait(b'Saved host -> saved Draft')
+        wait(b'+0 added  -0 removed  ~0 changed')
+        wait(b'Any key returns')
+        screen.clear()
+        os.write(fd, b'Y')
+        wait(b'BAY / History')
         assert (project / 'example').read_text() == 'later'
         assert (project / 'addition-29').read_text() == 'newer'
         assert (cwd / 'example').read_text() == 'seed'

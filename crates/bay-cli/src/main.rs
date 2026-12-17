@@ -54,7 +54,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint create --scope paired --quiesced [--name TEXT] [-n | --confirm PLAN]
   bay checkpoint extract ID --out NEW_DIRECTORY [--host]   recover files without restoring in place
   bay checkpoint list [--cause CAUSE]    filter saved points by event
-  bay checkpoint receipts|usage|budget BYTES|diff ID|verify ID|pin ID|unpin ID|reset
+  bay checkpoint diff ID [--paired | TO [--host]]   compare current or saved files
+  bay checkpoint receipts|usage|budget BYTES|verify ID|pin ID|unpin ID|reset
   bay restore POINT | restore --undo RECEIPT [-n | --confirm PLAN]
   bay entry status|reset|select UUID      manage native conversation or exec receipt
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]

@@ -126,6 +126,17 @@ For `bay checkpoint` and `bay checkpoint --label TEXT`, below 256 MiB free or 25
 
 Press **r** to preview restoring the selected point, or **u** to review reversing the latest restore receipt, independent of the selected row. Both require a stopped workspace. Read the target: Live replaces the original host folder; Draft replaces only its private project. Stop external writers before a Live restore and reopen the folder afterward. For a paired point, Restore uses the workspace component. Space advances through changed paths. Only uppercase **Y** on the final page confirms. Resize or another key cancels. Use the CLI for long paths or older receipts. Changes after review can invalidate the operation.
 
+**Compare before recovering.** In History press **d** on a paired point to compare its saved host with its saved Draft. This is read-only, including when you press **Y**. A changed `.` denotes root metadata. Paths include Git administrative files, unlike an Apply review.
+
+```sh
+bay checkpoint diff POINT           # current workspace -> saved workspace
+bay checkpoint diff POINT --paired  # saved host -> saved Draft
+bay checkpoint diff A B             # saved workspace A -> saved workspace B
+bay checkpoint diff A B --host      # saved host A -> saved host B
+```
+
+Only the first form compares current content. A missing host component is an error, never a request to read the current host instead.
+
 **Save both sides without merging.** Stop the exchange-enabled Draft and all external writers. `--quiesced` confirms they are stopped; Bay cannot pause unrelated host editors. Review the host path before confirming. Both complete project trees include Git data, ignored files and any secrets in them. Neither includes the private home.
 
 ```sh

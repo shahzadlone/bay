@@ -908,6 +908,8 @@ fn paired_capture_keeps_divergent_trees_without_moving_protection() {
         "--confirm",
         pin["plan_id"].as_str().unwrap(),
     ]);
+    fs::write(f.src.join("host-only"), "host").unwrap();
+    fs::write(ws.join("project/draft-only"), "draft").unwrap();
     let final_review = preview();
     let result = confirm(&final_review);
     assert!(
@@ -928,6 +930,20 @@ fn paired_capture_keeps_divergent_trees_without_moving_protection() {
     assert_eq!(points[2]["id"], "origin");
     assert_eq!(read(&host), "host only");
     assert_eq!(read(&draft), "draft only");
+    let pair = f.json(&["checkpoint", "diff", id, "--paired"]);
+    assert_eq!(pair["before_sha256"], points[0]["host_sha256"]);
+    assert_eq!(pair["after_sha256"], points[0]["tree_sha256"]);
+    assert_eq!(pair["added"], serde_json::json!(["draft-only"]));
+    assert_eq!(pair["removed"], serde_json::json!(["host-only"]));
+    fs::write(&draft, "not saved").unwrap();
+    fs::write(&host, "also newer").unwrap();
+    assert_eq!(f.json(&["checkpoint", "diff", id, "--paired"]), pair);
+    let host_diff = f.json(&["checkpoint", "diff", "origin", id, "--host"]);
+    assert_eq!(host_diff["added"], serde_json::json!(["host-only"]));
+    let draft_diff = f.json(&["checkpoint", "diff", id, &keep]);
+    assert_eq!(draft_diff["removed"], serde_json::json!(["draft-only"]));
+    f.bad(&["checkpoint", "diff", &keep, "--paired"]);
+    f.bad(&["checkpoint", "diff", id, &keep, "--host"]);
     let review_dir = f._dir.path().join("review");
     fs::create_dir(&review_dir).unwrap();
     fs::set_permissions(&review_dir, fs::Permissions::from_mode(0o700)).unwrap();

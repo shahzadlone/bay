@@ -11,18 +11,17 @@ use std::{
     path::Path,
 };
 
-fn confirm(
+fn display(
     target: &str,
     source: &str,
     plan: &Preview,
-    hash: &str,
-    automatic: bool,
+    approval: Option<(&str, bool)>,
 ) -> Result<bool> {
     let (width, height) = terminal::size()?;
     let cols = usize::from(width.saturating_sub(1));
     require!(
         cols >= 78 && height >= 12 && target.len() <= cols,
-        "Enlarge terminal or use bay restore -n to review the full target"
+        "Enlarge terminal to see the full comparison"
     );
     let page = usize::from(height - 10);
     let mut out = io::stdout().lock();
@@ -36,18 +35,26 @@ fn confirm(
     .peekable();
     loop {
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
-        writeln!(out, " BAY / Restore / {source}\r\n{target}\r")?;
-        writeln!(
-            out,
-            " Replace project files only. No private home, session or Git push.\r"
-        )?;
-        if automatic {
+        if let Some((hash, automatic)) = approval {
+            writeln!(out, " BAY / Restore / {source}\r\n{target}\r")?;
             writeln!(
                 out,
-                " Pre-restore save enabled. Rolling checkpoints may expire.\r"
+                " Replace project files only. No private home, session or Git push.\r"
+            )?;
+            if automatic {
+                writeln!(
+                    out,
+                    " Pre-restore save enabled. Rolling checkpoints may expire.\r"
+                )?;
+            }
+            writeln!(out, " Review: {hash}\r")?;
+        } else {
+            writeln!(out, " BAY / Compare / {source}\r\n{target}\r")?;
+            writeln!(
+                out,
+                " Read only. Includes Git files and metadata. No Apply or Restore.\r"
             )?;
         }
-        writeln!(out, " Review: {hash}\r")?;
         writeln!(
             out,
             " +{} added  -{} removed  ~{} changed\r",
@@ -59,17 +66,19 @@ fn confirm(
             let line = format!(" {kind}  {}", path.escape_default());
             require!(
                 line.len() <= cols,
-                "Path too long for terminal; review with bay restore -n"
+                "Path too long for terminal; use the CLI for full paths"
             );
             writeln!(out, "{line}\r")?;
         }
         let more = paths.peek().is_some();
         let prompt = if more {
-            "Space next page"
+            "Space next page / other keys return"
+        } else if approval.is_some() {
+            "Y confirm restore / any other key cancels"
         } else {
-            "Y confirm restore"
+            "Any key returns"
         };
-        writeln!(out, " {prompt} / any other key cancels\r")?;
+        writeln!(out, " {prompt}\r")?;
         out.flush()?;
         loop {
             match event::read()? {
@@ -77,13 +86,23 @@ fn confirm(
                     if more && key.code == KeyCode::Char(' ') {
                         break;
                     }
-                    return Ok(!more && key.code == KeyCode::Char('Y'));
+                    return Ok(approval.is_some() && !more && key.code == KeyCode::Char('Y'));
                 }
                 Event::Resize(..) => return Ok(false),
                 _ => (),
             }
         }
     }
+}
+
+pub(super) fn compare(ws: &Path, point: &Point) -> Result<()> {
+    let plan = bay_history::saved_diff(ws, &point.id, None, false)?;
+    require!(
+        plan.manifest_sha256 == point.manifest_sha256,
+        "Checkpoint changed; reload first"
+    );
+    display(" Saved host -> saved Draft", &point.id, &plan, None)?;
+    Ok(())
 }
 
 pub(super) fn review(
@@ -126,12 +145,11 @@ pub(super) fn review(
     } else {
         format!("Checkpoint {id}")
     };
-    if !confirm(
+    if !display(
         &target,
         &source,
         &plan,
-        &hash,
-        cfg.checkpoints.before("restore"),
+        Some((&hash, cfg.checkpoints.before("restore"))),
     )? {
         return Ok(" Cancelled".into());
     }

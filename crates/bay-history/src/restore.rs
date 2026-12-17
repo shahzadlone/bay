@@ -67,6 +67,31 @@ pub fn preview(ws: &Path, id: &str) -> Result<Preview> {
     Ok(changes)
 }
 
+/// Compare saved trees only. None selects the host and Draft in one point.
+pub fn saved_diff(ws: &Path, from: &str, to: Option<&str>, host: bool) -> Result<Preview> {
+    let store = Store::read(ws)?;
+    let left = store.verified(from)?;
+    let right = to.map(|id| store.verified(id)).transpose()?;
+    let missing = || Error::Invalid("checkpoint has no saved host component");
+    let before = if host || to.is_none() {
+        left.host.as_ref().ok_or_else(missing)?
+    } else {
+        &left.tree
+    };
+    let after = match &right {
+        Some(point) if host => point.host.as_ref().ok_or_else(missing)?,
+        Some(point) => &point.tree,
+        None => &left.tree,
+    };
+    let mut changes = before.changes(after);
+    changes.before_sha256 = before.digest()?;
+    changes.after_sha256 = after.digest()?;
+    changes.manifest_sha256 = store.manifest_digest(to.unwrap_or(from))?.to_owned();
+    changes.history_id = store.state.history_id;
+    changes.logical_bytes = after.bytes()?;
+    Ok(changes)
+}
+
 /// Undo images are recovery records, not rolling saves. They never force out a
 /// named checkpoint, regardless of the caller's configured rolling limit.
 pub fn restore(ws: &Path, id: &str, dry_run: bool, retain: Option<usize>) -> Result<()> {

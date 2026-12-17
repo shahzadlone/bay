@@ -191,7 +191,9 @@ fn draw(row: &Value, points: &[Point], at: usize, filtered: bool, message: &str)
         let explicit = if p.explicit_stop { " (explicit)" } else { "" };
         line(&format!(" Reason: {reason}{explicit}"))?;
     }
-    line(" j/k move  f filter  p pin  v verify  s storage  r restore  u undo  R reload  Esc back")?;
+    line(
+        " j/k move  f filter  p pin  v verify  d pair diff  s storage  r restore  u undo  R reload  Esc back",
+    )?;
     line(message)?;
     out.flush()?;
     Ok(page)
@@ -263,6 +265,11 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     .position(|p| p.manifest_sha256 == points[at].manifest_sha256)
                     .unwrap_or(0);
                 points = next;
+            }
+            KeyCode::Char('d') => {
+                if let Err(e) = recovery::compare(&ws, &points[at]) {
+                    message = format!(" Comparison unavailable: {e}");
+                }
             }
             KeyCode::Char('s') => {
                 if let Err(e) = storage(&ws) {

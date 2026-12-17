@@ -279,6 +279,10 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             return output(&bay_history::set_budget(ws,limit,false)?)
         }
         [cmd,id] if cmd=="diff"=>return output(&bay_history::preview(ws,id)?),
+        [cmd,id,flag] if cmd=="diff" && flag=="--paired"=>return output(&bay_history::saved_diff(ws,id,None,false)?),
+        [cmd,from,to,opts @ ..] if cmd=="diff" && !to.starts_with('-') && (opts.is_empty() || opts==["--host"])=>{
+            return output(&bay_history::saved_diff(ws,from,Some(to),!opts.is_empty())?)
+        }
         [cmd,id,flag,path,options @ ..] if cmd=="extract" && flag=="--out"=>{
             require!(options.is_empty() || options==["--host"], "checkpoint extract ID --out NEW_DIRECTORY [--host]");
             return extract(ws,cfg,id,Path::new(path),!options.is_empty())
