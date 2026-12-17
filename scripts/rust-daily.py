@@ -90,6 +90,10 @@ class Endpoint(BaseHTTPRequestHandler):
         if self.path != '/v1/chat/completions' or not 0 < size <= 2 << 20:
             return self.send_error(403)
         body = json.loads(self.rfile.read(size))
+        self.server.requests += 1
+        if self.headers.get_all('Authorization') != ['Bearer ' + self.server.marker]:
+            self.server.failure = 'operator header missing or duplicated'
+            return self.send_error(403)
         if body['model'] != 'daily':
             self.server.unapproved = True
             return self.send_error(403)
@@ -238,7 +242,6 @@ def coding_turn(lab, bay, ident, home, log, bridge):
     # Never import generated code in the host interpreter. Revoke the model
     # first and check its code from a separate, confined invocation.
     bay('policy', 'revoke', 'inference')
-    bay('policy', 'revoke', 'local')
     answer = bay('exec', ident, '--', 'python3', '-IB', '-c',
                  "import runpy; f=runpy.run_path('triple.py')['triple']; print([f(x) for x in (-7,0,13)])")
     require(answer == '[-21, 0, 39]', 'incorrect generated function')
@@ -447,7 +450,7 @@ def offline(lab, endpoint):
     pane = lab.pane('guided', attach=False)
     lab.cmd([*lab.herd, 'pane', 'run', pane, f'cd {source} && bay && echo cancelled-\"ok\"'])
     lab.screen(pane, 'name', 'Name:', 5)
-    lab.send(pane, 'daily-off')
+    lab.send(pane, 'plain-off')
     lab.screen(pane, 'copy', 'Type copy:', 5)
     lab.send(pane, 'copy')
     lab.screen(pane, 'consent', 'Type create', 5)
@@ -456,7 +459,7 @@ def offline(lab, endpoint):
     require(not json.loads(lab.bay('list', '--json').stdout), 'cancel created a workspace')
     first_use(lab)
     emergency(lab)
-    ident = lab.bay('enroll', 'daily-off', '--from', source, '--network', 'off', '--quiesced', '--yes').stdout.strip()
+    ident = lab.bay('enroll', 'plain-off', '--from', source, '--network', 'off', '--quiesced', '--yes').stdout.strip()
     lab.bay('checkpoint', 'verify', 'origin', '--id', ident)
     lab.bay('exec', ident, '--', 'python3', '-IB', '-c', '''
 import os, shutil, socket, sys
@@ -502,6 +505,19 @@ def review(bay, original, project):
     (original / 'incoming').write_text('host only')
     confirm('absorb', preview('absorb', '--path', 'incoming'))
     require((project / 'incoming').read_text() == 'host only', 'Absorb failed')
+
+
+def service_probe(lab, pane, endpoint, route, status):
+    # Same approved body on both sides of the host's decision, inside the live OMP shell.
+    body = json.dumps(dict(model='daily', messages=[dict(role='user', content='hello')]))
+    url = f'http://127.0.0.1:48891/{route}/v1/chat/completions'
+    nonce = secrets.token_hex(5)
+    before = endpoint.requests
+    command = ['curl', '-sS', '--max-time', '5', '-o', '/dev/null', '-w', f'{nonce}:%{{http_code}}',
+               '-H', 'Content-Type: application/json', '-d', body, url]
+    lab.send(pane, '! ' + shlex.join(command))
+    lab.screen(pane, f'{route}-{status}', f'{nonce}:{status}', 12)
+    require(endpoint.requests == before + int(status == 200), 'unexpected upstream count')
 
 
 def exercise(lab, omp, endpoint, qwen):
@@ -584,8 +600,15 @@ def exercise(lab, omp, endpoint, qwen):
     provider = dict(api='openai-completions', baseUrl='http://127.0.0.1:48891/local/v1',
                     apiKey='synthetic-only', models=[model])
     (home / 'models.yml').write_text(json.dumps(dict(providers=dict(fixture=provider))))
-    bay('policy', 'grant-model', 'local', '--model', 'daily', '--ttl', '10m', '--url',
-        f'http://127.0.0.1:{endpoint.server_port}/v1/chat/completions')
+    endpoint.requests = 0
+    endpoint.marker = secrets.token_hex(24)
+    for route in ('local', 'rotate'):
+        path = endpoint.inputs / route
+        path.write_text('Bearer ' + endpoint.marker)
+        path.chmod(0o600)
+        bay('policy', 'grant-model', route, '--model', 'daily', '--ttl', '10m', '--url',
+            f'http://127.0.0.1:{endpoint.server_port}/v1/chat/completions',
+            '--header', 'Authorization', '--credential-ref', path)
     def open_pane(stage):
         pane = lab.pane(original, attach=False)
         cwd = original / 'nested' if stage == 'cold' else original
@@ -719,6 +742,18 @@ def exercise(lab, omp, endpoint, qwen):
         require(inventory(ws, ('project', 'home/private-note')) == latest, 'lost post-checkpoint bytes')
         pane = open_pane('recovered')
         lab.screen(pane, 'history', endpoint.final, 15)
+        service_probe(lab, pane, endpoint, 'rotate', 200)
+        rotated = endpoint.inputs / 'replacement'
+        rotated.write_text('Bearer ' + secrets.token_hex(24))
+        rotated.chmod(0o600)
+        rotated.replace(endpoint.inputs / 'rotate')
+        service_probe(lab, pane, endpoint, 'rotate', 403)
+        # Rotation invalidates only its own input. A policy edit fences the
+        # whole pinned revision, so exercise the second route before editing.
+        service_probe(lab, pane, endpoint, 'local', 200)
+        bay('policy', 'revoke', 'local')
+        service_probe(lab, pane, endpoint, 'local', 403)
+        bay('policy', 'revoke', 'rotate')
         bay('stop')
         require(json.loads(bay('entry', 'status'))['omp'] == selected, 'wrong session after crash')
         bay('checkpoint', 'verify', point)
@@ -733,6 +768,10 @@ def exercise(lab, omp, endpoint, qwen):
                 expected = inventory(project, ('.',))
             require(inventory(dest, ('.',)) == expected, 'extracted tree mismatch: ' + row['id'])
         review(bay, original, project)
+        for folder in (project, home / 'sessions', lab.evidence):
+            for file in folder.rglob('*'):
+                if not file.is_symlink() and file.is_file():
+                    require(endpoint.marker.encode() not in file.read_bytes(), 'synthetic header leaked')
         if qwen:
             local_turn(lab, bay, home, provider, ident)
         recover(lab, ws, original, bay)
@@ -770,7 +809,9 @@ def main():
                 gentle_gate(lab)
             lab.begin_guard()
             print('OMP SHA256:', digest(args.omp))
-            exercise(lab, args.omp, endpoint, args.qwen)
+            with tempfile.TemporaryDirectory(dir='/dev/shm', prefix='bay-proof-') as inputs:
+                endpoint.inputs = Path(inputs)
+                exercise(lab, args.omp, endpoint, args.qwen)
         finally:
             lab.stopping.set()
             if getattr(lab, 'other', None):

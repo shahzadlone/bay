@@ -195,6 +195,8 @@ systemd-run --user --quiet --scope -p MemoryMax=5G -p MemorySwapMax=0 -p TasksMa
 
 [The runner](../../scripts/rust-daily.py) creates disposable data, denies selected prerequisites in child processes, kills its own verified controller and removes its synthetic source and registry before testing recovery. It never needs a personal repository or credentials. Without `--qwen` it exercises real terminals, tools and history with a scripted model endpoint only.
 
+The pilot needs writable `/dev/shm` (tmpfs) for temporary synthetic header values and `curl` in the Process toolchain. It rotates one input and revokes another while OMP is attached, checking both the visible response and the private upstream request count. Editing broker policy invalidates the running broker's pinned revision. Start a new run to use the new policy.
+
 `--qwen` adds arithmetic and a coding task. A private lab adapter translates the pinned model's fenced JSON into an OMP function call only for `write` targeting `triple.py`. It does not supply the implementation. The runner compares the model source with the resulting file, checks for unrelated changes and revokes both routes before testing the function **inside Bay**. This adapter is not a general-purpose way to run model output. See [evidence and exclusions](../acceptance.md#private-process-draft-pilot).
 
 ### Gents as a private node
