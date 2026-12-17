@@ -133,7 +133,7 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     }
 }
 
-fn extract(ws: &Path, cfg: &Config, id: &str, dest: &Path, host: bool) -> Result<()> {
+fn extract(ws: &Path, cfg: &Config, id: &str, dest: &Path, options: &[String]) -> Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     let parent = dest
         .parent()
@@ -153,10 +153,15 @@ fn extract(ws: &Path, cfg: &Config, id: &str, dest: &Path, host: bool) -> Result
     let staging = tempfile::Builder::new()
         .prefix(".bay-extract-")
         .tempdir_in(parent)?;
-    if host {
-        bay_history::materialize_host(ws, id, staging.path())?;
-    } else {
-        bay_history::materialize(ws, id, staging.path())?;
+    match options {
+        [] => bay_history::materialize(ws, id, staging.path())?,
+        [flag] if flag == "--host" => bay_history::materialize_host(ws, id, staging.path())?,
+        [flag] if flag == "--receipt" => bay_history::materialize_receipt(ws, id, staging.path())?,
+        _ => {
+            return Err(Error::Refused(
+                "checkpoint extract ID --out NEW_DIRECTORY [--host | --receipt]".into(),
+            ));
+        }
     }
     renameat_with(CWD, staging.path(), CWD, dest, RenameFlags::NOREPLACE)?;
     let _ = staging.keep();
@@ -281,6 +286,109 @@ pub(crate) fn manual_save(
     Ok(())
 }
 
+fn reset_history(ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
+    use std::io::{self, IsTerminal, Write};
+    let source = cfg
+        .workspace
+        .source
+        .as_deref()
+        .filter(|_| cfg.workspace.original().is_none());
+    require!(
+        source.is_none() || cfg.workspace.exchange,
+        "reset requires explicit paired host read approval"
+    );
+    if let Some(host) = source {
+        bay_reconcile::check_pair(ws, host)?;
+    }
+    let _host = source.map(store::lock_directory).transpose()?;
+    let hash = |review: &bay_history::CaptureReview| review_id(cfg, "reset", (review, source));
+    let review = if options.first().is_some_and(|s| s == "--confirm") {
+        let review = bay_history::review_reset(ws, source)?;
+        preview(options, &hash(&review)?)?;
+        review
+    } else {
+        let impact = bay_history::reset_impact(ws, source)?;
+        let id = hash(&impact.review)?;
+        preview(options, &id)?;
+        reset_summary(ws, cfg, source, &impact);
+        println!("Review ID: {id}");
+        if !options.is_empty() || !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+            return Ok(());
+        }
+        print!("Type reset to replace this history [Cancel]: ");
+        io::stdout().flush()?;
+        let mut reply = String::new();
+        io::stdin().read_line(&mut reply)?;
+        require!(reply.trim() == "reset", "history reset cancelled");
+        impact.review
+    };
+    bay_history::reset(ws, source, &review)?;
+    println!("Created a new protected Beginning. Workspace files unchanged.");
+    Ok(())
+}
+
+fn reset_summary(
+    ws: &Path,
+    cfg: &Config,
+    source: Option<&Path>,
+    impact: &bay_history::ResetImpact,
+) {
+    let root = cfg
+        .workspace
+        .original()
+        .map_or_else(|| ws.join("project"), Path::to_path_buf);
+    println!(
+        "{} · {:?} ({}) · {root:?}",
+        cfg.workspace.label(),
+        cfg.name,
+        cfg.id
+    );
+    println!(
+        "Replace all {} retained checkpoints with a new Beginning from current files. Stop host writers before confirming.",
+        impact.points.len()
+    );
+    if let Some(host) = source {
+        let state = if impact.host_matches == Some(true) {
+            "match"
+        } else {
+            "differ"
+        };
+        println!(
+            "Includes a separate host capture of {host:?}. Project files {state} (excluding Git metadata). No Apply or Absorb."
+        );
+    }
+    println!("Retiring history {}:", impact.points[0].history_id);
+    for p in &impact.points {
+        let protection = if p.protected { " protected" } else { "" };
+        println!(
+            "  #{} {} {} {}{protection} {:?} ({} logical bytes)",
+            p.sequence,
+            p.id,
+            p.cause,
+            p.coverage,
+            p.label.as_deref().unwrap_or(""),
+            p.logical_bytes
+        );
+    }
+    println!("Workspace changes since newest retained point (included in new Beginning):");
+    for (kind, paths) in [
+        ("add", &impact.changes.added),
+        ("remove", &impact.changes.removed),
+        ("change", &impact.changes.modified),
+    ] {
+        for path in paths {
+            println!("  {kind} {path:?}");
+        }
+    }
+    println!(
+        "Retiring {} encoded bytes before new data; actual space freed may differ. Keeping {} restore receipts for extraction only, not in-place Undo.",
+        impact.retiring_bytes, impact.receipts
+    );
+    println!(
+        "Independent backup not verified. Cancel and use bay export first to keep this history."
+    );
+}
+
 fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let retain = cfg.checkpoints.limit();
     match args {
@@ -309,8 +417,7 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             return output(&bay_history::saved_diff(ws,from,Some(to),!opts.is_empty())?)
         }
         [cmd,id,flag,path,options @ ..] if cmd=="extract" && flag=="--out"=>{
-            require!(options.is_empty() || options==["--host"], "checkpoint extract ID --out NEW_DIRECTORY [--host]");
-            return extract(ws,cfg,id,Path::new(path),!options.is_empty())
+            return extract(ws,cfg,id,Path::new(path),options)
         }
         [cmd,id] if cmd=="verify"=>{bay_history::verify(ws,id)?;println!("verified {id}");}
         [cmd,id,options @ ..] if cmd=="pin"||cmd=="unpin"=>{
@@ -318,22 +425,7 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             if preview(options,&hash)?{return output(&serde_json::json!({"plan_id":hash,"expire":pending}));}
             bay_history::pin(ws,id,cmd=="pin",false,retain)?;
         }
-        [cmd,options @ ..] if cmd=="reset"=>{
-            let source=cfg.workspace.source.as_deref().filter(|_|cfg.workspace.original().is_none());
-            require!(source.is_none()||cfg.workspace.exchange,"reset requires explicit paired host read approval");
-            if let Some(host)=source { bay_reconcile::check_pair(ws,host)?; }
-            let _host=source.map(store::lock_directory).transpose()?;
-            let review=bay_history::review_reset(ws,source)?;
-            let hash=review_id(cfg,cmd,(&review,source))?;
-            if preview(options,&hash)? {
-                let count=bay_history::list(ws)?.len();
-                println!("Replace all {count} retained checkpoints with a new Beginning from current files. Stop host writers before confirming.");
-                if let Some(host)=source {println!("Includes a separate host capture of {host:?}. No Apply or Absorb.");}
-                println!("Review ID: {hash}");
-            } else {
-                bay_history::reset(ws,source,&review)?;
-            }
-        }
+        [cmd,options @ ..] if cmd=="reset"=>return reset_history(ws,cfg,options),
         _=>return Err(Error::Refused("checkpoint [--label LABEL | list | receipts | diff ID | verify ID | extract ID --out NEW_DIRECTORY [--host] | pin ID | unpin ID | reset]".into())),
     }
     Ok(())

@@ -288,6 +288,9 @@ fn resetting_paired_history_requires_the_reviewed_host_and_draft() {
     let preview = || {
         let plan = f.ok(&["checkpoint", "reset", "-n"]);
         assert!(plan.contains("separate host capture"));
+        assert!(plan.contains("origin beginning paired protected"));
+        assert!(plan.contains("Independent backup not verified"));
+        assert!(plan.contains("Keeping 0 restore receipts"));
         plan.split_once("Review ID: ").unwrap().1.to_owned()
     };
     let hash = preview();
@@ -296,6 +299,9 @@ fn resetting_paired_history_requires_the_reviewed_host_and_draft() {
     let hash = preview();
     fs::write(ws.join("project/hello"), "private change").unwrap();
     f.bad(&["checkpoint", "reset", "--confirm", &hash]);
+    let report = f.ok(&["checkpoint", "reset"]);
+    assert!(report.contains("Project files differ"));
+    assert!(report.contains("change \"hello\""));
     assert_eq!(f.ok(&["checkpoint", "list"]), history);
     let hash = preview();
     f.ok(&["checkpoint", "reset", "--confirm", &hash]);

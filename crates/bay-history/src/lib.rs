@@ -13,7 +13,7 @@ mod restore;
 mod store;
 mod tree;
 
-pub use budget::{Storage, Usage, set_budget, usage};
+pub use budget::{ResetImpact, Storage, Usage, reset_impact, set_budget, usage};
 pub use disk::{Capacity, capacity};
 pub use restore::{
     Preview, Receipt, import_file, preview, preview_undo, receipts, reconcile, restore,
@@ -176,7 +176,7 @@ pub fn promote_matched(
 
 /// Newest first. Reads the committed index and sealed manifests, not file data.
 pub fn list(ws: &Path) -> Result<Vec<Point>> {
-    Store::read(ws)?.points()
+    Store::read(ws)?.points(&mut |_, _| Ok(()))
 }
 
 pub fn verify(ws: &Path, id: &str) -> Result<()> {
@@ -208,14 +208,36 @@ pub fn verify_seed(ws: &Path, host: &Path) -> Result<()> {
 /// Extract the Draft component without touching the live project. The caller's
 /// extraction directory stays private even if the project root was mode 0755.
 pub fn materialize(ws: &Path, id: &str, dest: &Path) -> Result<()> {
-    extract(ws, id, dest, false)
+    extract(ws, dest, &|store| Ok(store.verified(id)?.tree))
 }
 
 pub fn materialize_host(ws: &Path, id: &str, dest: &Path) -> Result<()> {
-    extract(ws, id, dest, true)
+    extract(ws, dest, &|store| {
+        store
+            .verified(id)?
+            .host
+            .ok_or(Error::Invalid("checkpoint has no host component"))
+    })
 }
 
-fn extract(ws: &Path, id: &str, dest: &Path, host: bool) -> Result<()> {
+/// A retired receipt can supply files for review, never an in-place Undo.
+pub fn materialize_receipt(ws: &Path, id: &str, dest: &Path) -> Result<()> {
+    extract(ws, dest, &|store| {
+        let receipt = store
+            .state
+            .receipts
+            .iter()
+            .find(|r| r.id == id)
+            .ok_or(Error::Invalid("unknown restore receipt"))?;
+        let tree = store.undo_tree(receipt)?;
+        tree.verify(&store.objects)?;
+        Ok(tree)
+    })
+}
+
+type SelectTree<'request> = dyn Fn(&Store) -> Result<Tree> + 'request;
+
+fn extract(ws: &Path, dest: &Path, select: &SelectTree<'_>) -> Result<()> {
     let store = Store::read(ws)?;
     disk::private_dir(dest)?;
     check(
@@ -226,16 +248,7 @@ fn extract(ws: &Path, id: &str, dest: &Path, host: bool) -> Result<()> {
         !dest.starts_with(ws) && !ws.starts_with(dest),
         "review destination overlaps workspace",
     )?;
-    let manifest = store.verified(id)?;
-    let tree = if host {
-        manifest
-            .host
-            .as_ref()
-            .ok_or(Error::Invalid("checkpoint has no host component"))?
-    } else {
-        &manifest.tree
-    };
-    tree.extract(&store.objects, dest, true)?;
+    select(&store)?.extract(&store.objects, dest, true)?;
     Ok(())
 }
 

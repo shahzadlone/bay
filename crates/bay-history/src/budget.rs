@@ -180,6 +180,60 @@ impl Store {
     }
 }
 
+/// Only encoded records with no remaining reference. New data and filesystem
+/// block sharing are unknown before publication, so this is not a free-space delta.
+pub struct ResetImpact {
+    pub review: crate::CaptureReview,
+    pub points: Vec<crate::Point>,
+    pub changes: crate::Preview,
+    pub host_matches: Option<bool>,
+    pub retiring_bytes: u64,
+    pub receipts: usize,
+}
+
+pub fn reset_impact(ws: &Path, host: Option<&Path>) -> Result<ResetImpact> {
+    use crate::tree::Tree;
+    let store = Store::read(ws)?;
+    crate::reset_allowed(&store, host)?;
+    let project = Tree::scan(&crate::original::project(ws)?, None)?;
+    let original = host.map(|root| Tree::scan(root, None)).transpose()?;
+    let review = crate::CaptureReview {
+        history: disk::digest(&store.state)?,
+        project: project.digest()?,
+        host: original.as_ref().map(Tree::digest).transpose()?,
+    };
+    let mut keep = HashSet::new();
+    for tree in std::iter::once(&project).chain(original.iter()) {
+        keep.extend(tree.objects().map(str::to_owned));
+    }
+    for receipt in &store.state.receipts {
+        keep.extend(store.undo_tree(receipt)?.objects().map(str::to_owned));
+    }
+    let mut retiring_bytes = 0;
+    let mut changes = None;
+    let points = store.points(&mut |manifest, digest| {
+        changes.get_or_insert_with(|| manifest.tree.changes(&project));
+        retiring_bytes = plus(retiring_bytes, stored_bytes(&store.manifests, digest)?)?;
+        for tree in std::iter::once(&manifest.tree).chain(manifest.host.iter()) {
+            for key in tree.objects() {
+                if !keep.contains(key) {
+                    retiring_bytes = plus(retiring_bytes, stored_bytes(&store.objects, key)?)?;
+                    keep.insert(key.to_owned());
+                }
+            }
+        }
+        Ok(())
+    })?;
+    Ok(ResetImpact {
+        review,
+        points,
+        changes: changes.ok_or(Error::Invalid("no retained checkpoints"))?,
+        host_matches: original.as_ref().map(|tree| tree.matches_project(&project)),
+        retiring_bytes,
+        receipts: store.state.receipts.len(),
+    })
+}
+
 pub fn usage(ws: &Path) -> Result<Usage> {
     Store::read(ws)?.measure(None, true)
 }

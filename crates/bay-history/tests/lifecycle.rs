@@ -177,6 +177,37 @@ fn exact_restore_and_undo_reject_stale_inputs_and_keep_later_undo_after_expiry()
 }
 
 #[test]
+fn reset_counts_retiring_records_once_and_preserves_undo() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let file = ws.join("project/file");
+    fs::write(&file, "shared with undo")?;
+    save(&ws, "manual", None, Some(3))?;
+    bay_history::restore(&ws, "origin", false, Some(3))?;
+    let receipt = bay_history::receipts(&ws)?.remove(0);
+    let impact = bay_history::reset_impact(&ws, None)?;
+    let mut manifests = 0;
+    for point in &impact.points {
+        manifests += ws
+            .join("history/manifests")
+            .join(&point.manifest_sha256)
+            .metadata()?
+            .len();
+    }
+    assert_eq!(impact.retiring_bytes, manifests);
+    assert_eq!(impact.receipts, 1);
+    assert_eq!(impact.changes.modified, ["file"]);
+    bay_history::reset(&ws, None, &impact.review)?;
+    assert!(bay_history::undo_restore(&ws, &receipt.id, false).is_err());
+    let dest = _tmp.path().join("recovered");
+    fs::create_dir(&dest)?;
+    fs::set_permissions(&dest, Permissions::from_mode(0o700))?;
+    bay_history::materialize_receipt(&ws, &receipt.id, &dest)?;
+    assert_eq!(fs::read(dest.join("file"))?, b"shared with undo");
+    assert_eq!(fs::read(file)?, b"start");
+    Ok(())
+}
+
+#[test]
 fn usage_separates_undo_objects_from_retained_charges() -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     let (_tmp, ws) = workspace()?;

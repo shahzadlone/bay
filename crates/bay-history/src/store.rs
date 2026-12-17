@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
+type InspectPoint<'callback> = dyn FnMut(&Manifest, &str) -> Result<()> + 'callback;
+
 #[derive(Debug, Serialize)]
 pub struct Point {
     pub id: String,
@@ -348,10 +350,11 @@ impl Store {
         Ok(m)
     }
 
-    pub fn points(&self) -> Result<Vec<Point>> {
+    pub fn points(&self, inspect: &mut InspectPoint<'_>) -> Result<Vec<Point>> {
         let mut result = Vec::new();
         for (index, digest) in self.retained().rev() {
             let m = self.load(index)?;
+            inspect(&m, digest)?;
             let logical_bytes = m
                 .tree
                 .bytes()?
