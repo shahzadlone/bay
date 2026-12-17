@@ -85,6 +85,85 @@ impl VerifiedCaller for Session {
 
 impl RootIssuer for Session {}
 
+fn document(user: &Session, text: &str) -> search::Document {
+    search::Document {
+        target: user.target.clone(),
+        path: path("src/main.js"),
+        size: text.len() as u64,
+        digest: Pin::digest(text.as_bytes()),
+    }
+}
+
+#[test]
+fn bounded_search_reports_byte_ranges_not_symbol_identity() {
+    use search::Method::{Exact, Token};
+    let user = Session::new(1);
+    let mut grants = Grants::default();
+    grants.issue(&user, user.grant(10)).unwrap();
+    let text = "αfoo foo foo_bar food";
+    let scan = |method| grants.search(&user, id(10), document(&user, text), method, "foo")
+        .unwrap().scan(text).unwrap().release(&grants, &user).unwrap();
+    assert_eq!(scan(Exact).ranges, [2..5, 6..9, 10..13, 18..21]);
+    let result = scan(Token);
+    assert_eq!(result.ranges, vec![6..9]);
+    assert_eq!(result.path, path("src/main.js"));
+    assert_eq!(result.target, user.target);
+    assert_eq!(result.digest, Pin::digest(text.as_bytes()));
+    assert!(!result.truncated);
+    let many = "foo ".repeat(129);
+    let partial = grants.search(&user, id(10), document(&user, &many), Token, "foo")
+        .unwrap().scan(&many).unwrap().release(&grants, &user).unwrap();
+    assert!(partial.truncated);
+    assert_eq!(partial.ranges.last(), Some(&(508..511)));
+}
+
+#[test]
+fn stale_or_withdrawn_search_does_not_release_even_empty_results() {
+    use search::Method::Exact;
+    let owner = Session::new(1);
+    let mut user = Session::new(2);
+    let mut grants = Grants::default();
+    grants.issue(&owner, owner.grant(10)).unwrap();
+    grants.delegate(&owner, id(10), user.grant(11)).unwrap();
+    let query = |u: &Session| grants.search(u, id(11), document(u, "text"), Exact, "absent").unwrap();
+    assert!(matches!(query(&user).scan("edit"), Err(Error::Stale)));
+    let pending = query(&user).scan("text").unwrap();
+    user.connected = false;
+    assert!(matches!(pending.release(&grants, &user), Err(Error::Unavailable)));
+    user.connected = true;
+    let pending = query(&user).scan("text").unwrap();
+    let saved = user.target.revision.clone();
+    user.target.revision = Pin::digest(b"new");
+    assert!(matches!(pending.release(&grants, &user), Err(Error::Stale)));
+    user.target.revision = saved;
+    let pending = query(&user).scan("text").unwrap();
+    grants.withdraw(&owner, id(10)).unwrap();
+    assert!(matches!(pending.release(&grants, &user), Err(Error::Revoked)));
+}
+
+#[test]
+fn historical_search_needs_its_own_revision_and_read_grant() {
+    use search::Method::Token;
+    let mut user = Session::new(1);
+    let mut grants = Grants::default();
+    grants.issue(&user, user.grant(10)).unwrap();
+    user.target.age = Age::Historical;
+    grants.issue(&user, user.grant(11)).unwrap();
+    for grant in [10, 11] {
+        assert!(matches!(grants.search(&user, id(grant), document(&user, "old"), Token, "old"), Err(Error::Denied)));
+    }
+    user.task.operations.insert(Operation::ReadHistory);
+    user.limits.operations.insert(Operation::ReadHistory);
+    grants.issue(&user, user.grant(12)).unwrap();
+    let mut denied = document(&user, "old");
+    denied.path = path("private");
+    assert!(matches!(grants.search(&user, id(12), denied, Token, "old"), Err(Error::Denied)));
+    let selected = grants.search(&user, id(12), document(&user, "old"), Token, "old")
+        .unwrap().scan("old").unwrap().release(&grants, &user).unwrap();
+    assert_eq!(selected.target.age, Age::Historical);
+    assert_eq!(selected.ranges.first(), Some(&(0..3)));
+}
+
 #[test]
 fn revoked_parent_blocks_in_flight_child_not_independent_grant() {
     let (owner, parent, child) = (Session::new(1), Session::new(2), Session::new(3));
