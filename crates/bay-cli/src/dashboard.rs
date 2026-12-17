@@ -192,10 +192,16 @@ fn observe(root: &Path, row: &Value) -> Result<String> {
     Ok(label)
 }
 
+#[derive(Default)]
+struct Selection {
+    index: usize,
+    query: String,
+}
+
 fn snapshot(
     root: &Path,
     items: &[Value],
-    selected: &mut usize,
+    selection: &mut Selection,
     notice: &str,
 ) -> Result<&'static str> {
     let trials = crate::trial::rows(root);
@@ -211,7 +217,7 @@ fn snapshot(
                 }
             }
         });
-        choose(root, items, selected, notice, rx, trials.as_deref().ok())
+        choose(root, items, selection, notice, rx, trials.as_deref().ok())
     })
 }
 
@@ -231,11 +237,12 @@ pub(crate) fn browse(root: &Path) -> Result<()> {
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "bay -i needs a terminal; use bay list"
     );
-    let mut selected = 0usize;
+    let mut selection = Selection::default();
     let mut notice = String::new();
     let mut items = rows(root, true, false, true)?;
     loop {
-        let action = snapshot(root, &items, &mut selected, &notice)?;
+        let action = snapshot(root, &items, &mut selection, &notice)?;
+        let selected = selection.index;
         if action == "quit" {
             return Ok(());
         }
@@ -255,7 +262,7 @@ pub(crate) fn browse(root: &Path) -> Result<()> {
             }
         }
         items = rows(root, true, false, true)?;
-        selected = items
+        selection.index = items
             .iter()
             .position(|r| Some(text(r, "id")) == id.as_deref())
             .unwrap_or(0);
@@ -265,7 +272,7 @@ pub(crate) fn browse(root: &Path) -> Result<()> {
 fn choose(
     root: &Path,
     items: &[Value],
-    selected: &mut usize,
+    selection: &mut Selection,
     notice: &str,
     updates: mpsc::Receiver<(usize, String)>,
     trials: Option<&[Value]>,
@@ -278,7 +285,10 @@ fn choose(
     execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
     let mut pending = None;
     let mut feedback = None;
-    let mut query = String::new();
+    let Selection {
+        index: selected,
+        query,
+    } = selection;
     let mut searching = false;
     'draw: loop {
         for (index, label) in updates.try_iter() {
@@ -290,7 +300,7 @@ fn choose(
         let filtered: Vec<_> = items
             .iter()
             .enumerate()
-            .filter(|(_, v)| name(v).to_lowercase().contains(&query))
+            .filter(|(_, v)| query.is_empty() || name(v).to_lowercase().contains(query.as_str()))
             .collect();
         let pos = filtered
             .iter()
@@ -307,8 +317,10 @@ fn choose(
             items.len(),
             query
         )?;
-        if filtered.is_empty() {
+        if items.is_empty() {
             writeln!(out, " No workspaces · bay enroll --help\r")?;
+        } else if filtered.is_empty() {
+            writeln!(out, " No matches · Esc clears the filter\r")?;
         }
         for (i, (index, row)) in filtered
             .iter()
@@ -428,7 +440,10 @@ fn choose(
         match key.code {
             KeyCode::Char('q') => return Ok("quit"),
             KeyCode::Char('R') => return Ok("refresh"),
-            KeyCode::Char('/') => searching = true,
+            KeyCode::Char('/') => {
+                query.clear();
+                searching = true;
+            }
             KeyCode::Esc => query.clear(),
             _ if filtered.is_empty() => (),
             KeyCode::Up | KeyCode::Char('k') => *selected = filtered[pos.saturating_sub(1)].0,

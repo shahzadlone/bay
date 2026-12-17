@@ -258,12 +258,17 @@ def exercise(base, runsc, pi):
         discard = ['trial', 'discard', attempt]
         run(*discard, '--confirm', json.loads(run(*discard, '-n'))['plan_id'])
         screen.clear()
-        os.write(master, b'R/review\r')
+        os.write(master, b'R')
         expect(b'1/2  /review')
         os.write(master, b'c')
         expect(b'Confirm checkpoint?')
         assert b'Trials: 1 retained' not in screen.split(b'1/2  /review')[-1]
-        os.write(master, b'n')
+        screen.clear()
+        os.write(master, b'n/absent\r')
+        expect(b'No matches')
+        screen.clear()
+        os.write(master, b'\x1b')
+        expect(b'2/2  /')
     terminal(['-i'], b'Workspaces', review)
     print('Dashboard: stale confirmation refused, Trial count refreshed after discard')
     def timeline(master, expect, screen):
@@ -332,11 +337,12 @@ def exercise(base, runsc, pi):
         def rejected_save(master, expect, screen):
             for key, operation, failure in [(b'c', b'checkpoint', b'Save failed'), (b'S', b'stop', b'Stop failed')]:
                 screen.clear()
-                os.write(master, b'/trial\r' + key)
+                os.write(master, (b'/trial\r' if key == b'c' else b'') + key)
                 expect(b'Confirm ' + operation + b'?')
                 os.write(master, b'y')
                 expect(failure)
                 expect(b'special file')
+                assert b'1/3  /trial' in screen
                 assert json.loads(run('terminals'))['primary']
                 assert (ws / 'project/marker').read_text() == 'latest\n'
 
