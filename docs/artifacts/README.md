@@ -25,4 +25,12 @@ Follow Atlas from a private shell to a reviewed change. These interactive guides
 - [Preference review](review.html) and [engineering review](engineering-review.html) — historical decision forms. The [plan](../../PLAN.md) and [portable workspace contract](../design/portable-workspaces.md) record the adopted decisions.
 - [README illustrations](media/) — original animations and stills.
 
-For offline reading, keep this directory intact, including `harbor.svg`, the companion GIFs and PNGs and `media/`. Open `index.html` in a browser. The interactive examples run locally; nothing starts a Bay or contacts a model. GitHub’s file viewer shows HTML source rather than a rendered page.
+## Publishing standalone artifacts
+
+**New guides and all Notes copies must work as one HTML file per guide.** Keep reusable artwork in Bay for development and the repository README. Existing multi-file Bay sources here still use `harbor.svg`, the companion GIFs and PNGs and `media/`; keep this directory together when previewing those sources. Do not copy their asset dependencies into the Notes distribution.
+
+1. Publish each Notes page under `artifacts/bay/`. Keep existing shared HTML URLs working. Inline CSS, JavaScript and SVG; embed other artwork, fonts and data with `data:` URLs or inline data. Include every `srcset`, print and reduced-motion fallback.
+2. Use the embedded assets for play/pause and other interactive states. Never construct a sidecar filename at runtime. Optional navigation and citations are fine; rendering and interaction must not need a network, CDN, local server or sibling file.
+3. Open each exported HTML file by itself with networking disabled. Verify illustrations, controls, pause/resume and reduced motion. Check for browser errors and unexpected resource loads before publishing.
+
+The examples are local simulations; nothing starts a Bay or contacts a model. GitHub’s file viewer shows HTML source rather than a rendered page.
