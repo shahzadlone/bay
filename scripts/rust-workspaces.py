@@ -251,6 +251,65 @@ def idle_boundary(run, terminal, ws):
                 run('emergency-stop', path.name)
 
 
+def enrollment_review(base, cwd, env):
+    """Change one input after the terminal review and before approval."""
+    state = Path(env['BAY_HOME'])
+    tool = base / 'editor'
+    tool.write_bytes(Path('/usr/bin/true').read_bytes())
+    tool.chmod(0o700)
+    for case, message in [('draft', b'source changed during enrollment'),
+                          ('live', b'source changed during enrollment'),
+                          ('tool', b'executable replaced during enrollment'),
+                          ('settings', b'settings changed during enrollment'),
+                          ('storage', b'workspace storage changed during enrollment')]:
+        args = [BAY, 'enroll', 'race', '--from', '.', '--quiesced']
+        if case == 'live':
+            args.append('--live')
+        if case == 'tool':
+            args.extend(['--omp-binary', tool])
+        master, slave = pty.openpty()
+        process = subprocess.Popen(args, cwd=cwd, env=env, stdin=slave, stderr=slave, stdout=slave)
+        os.close(slave)
+        screen = bytearray()
+        def wait(token):
+            while token not in screen:
+                assert select.select([master], [], [], 8)[0], screen[-500:]
+                screen.extend(os.read(master, 4096))
+        try:
+            wait(b'Type create to approve:')
+            assert b'Source SHA-256:' in screen
+            if case in ('draft', 'live'):
+                (cwd / 'work').write_text('after!' if case == 'draft' else 'before')
+            elif case == 'tool':
+                assert hashlib.sha256(tool.read_bytes()).hexdigest().encode() in screen
+                tool.rename(base / 'prior-editor')
+                tool.write_bytes(Path('/usr/bin/false').read_bytes())
+            elif case == 'settings':
+                settings = state / 'defaults.toml'
+                settings.write_text('[checkpoints]\nretain=8\n')
+                settings.chmod(0o600)
+            else:
+                (state / 'workspaces').rename(state / 'prior-store')
+                (state / 'workspaces').mkdir(mode=0o700)
+            os.write(master, b'create\r')
+            wait(message)
+            assert process.wait(8) != 0
+            assert not list((state / 'workspaces').iterdir())
+            assert not list(state.glob('.enroll-*'))
+            assert not (state / 'registrations').exists()
+            if case == 'settings':
+                settings.unlink()
+            if case == 'storage':
+                (state / 'workspaces').rmdir()
+                (state / 'prior-store').rename(state / 'workspaces')
+        finally:
+            os.close(master)
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+    print('Enrollment: stale Draft, Live, executable, preferences and storage rejected before publication')
+
+
 def exercise(base, runsc, pi, soak):
     state = base / 'state'
     cwd = base / 'original'
@@ -340,6 +399,7 @@ def exercise(base, runsc, pi, soak):
         print('Pi: selected exact history across two offline Process PTYs')
 
     run('init')
+    enrollment_review(base, cwd, env)
     run('enroll', 'direct', '--from', '.', '--live', '--quiesced', '--yes')
     terminal(['-i'], b'Live Mode', None)
     try:

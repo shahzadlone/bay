@@ -1799,6 +1799,21 @@ fn detection_is_not_consent_and_unsafe_overrides_do_not_activate() {
 }
 
 #[test]
+fn enrollment_does_not_provision_missing_storage_or_approve_an_invalid_tool() {
+    let f = Fixture::new();
+    let base = f.root.join("workspaces");
+    fs::rename(&base, f.root.join("offline")).unwrap();
+    f.bad(&["enroll", "empty", "--empty", "--yes"]);
+    f.bad(&["enroll", "draft", "--from", ".", "--quiesced", "--yes"]);
+    assert!(!base.exists());
+    fs::rename(f.root.join("offline"), &base).unwrap();
+    f.bad(&["enroll", "test", "--empty", "--omp-binary", "hello", "-n"]);
+    assert_eq!(f.ok(&["list", "--json"]), "[]");
+    assert!(!f.root.join("tool-store").exists());
+    f.enroll();
+}
+
+#[test]
 fn refuses_unmarked_or_unsafe_registry_and_unapproved_source() {
     let f = Fixture::new();
     f.bad(&["enroll", "test", "--from", ".", "--yes"]);

@@ -217,6 +217,41 @@ pub fn verify_protected(ws: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The content digest deliberately excludes directory identity for portable
+/// copies. Enrollment also needs the identity of the reviewed host root.
+pub struct SeedReview {
+    root: tree::Identity,
+    pub digest: String,
+    pub files: usize,
+    pub bytes: u64,
+}
+
+pub fn review_seed(path: &Path) -> Result<SeedReview> {
+    let seed = Tree::scan(path, None)?;
+    Ok(SeedReview {
+        root: seed.root,
+        digest: seed.digest()?,
+        files: seed.file_count(),
+        bytes: seed.bytes()?,
+    })
+}
+
+impl SeedReview {
+    /// Check the sealed host component of a Draft, or the original in Live
+    /// mode. Capture already requires both components of a copy to agree.
+    pub fn verify_beginning(&self, ws: &Path) -> Result<()> {
+        let store = Store::read(ws)?;
+        let origin = store.verified("origin")?;
+        let source = origin.host.as_ref().unwrap_or(&origin.tree);
+        check(
+            store.state.protected == "origin"
+                && self.root == source.root
+                && self.digest == source.digest()?,
+            "source changed during enrollment; review again",
+        )
+    }
+}
+
 /// Approval fingerprint of a quiescent tree, without saving any objects.
 pub fn fingerprint(path: &Path) -> Result<String> {
     Tree::scan(path, None)?.digest()

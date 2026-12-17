@@ -123,27 +123,29 @@ pub(crate) fn wizard(root: &Path) -> Result<()> {
     )
 }
 
-fn inventory(dir: &Path, dev: u64) -> Result<(u64, u64)> {
-    let mut count = 0;
-    let mut bytes = 0;
-    for item in fs::read_dir(dir)? {
-        let item = item?;
-        let meta = item.metadata()?;
+struct ReviewedTool {
+    name: &'static str,
+    path: PathBuf,
+    input: File,
+    digest: String,
+}
+
+impl ReviewedTool {
+    fn stage(self, root: &Path, ws: &Path) -> Result<()> {
+        let held = self.input.metadata()?;
+        let current = self.path.symlink_metadata()?;
         require!(
-            meta.dev() == dev && (meta.is_file() || meta.is_dir() || meta.is_symlink()),
-            "mounts and special files are unsupported: {:?}",
-            item.path()
+            held.dev() == current.dev() && held.ino() == current.ino(),
+            "executable replaced during enrollment; review again"
         );
-        if meta.is_dir() {
-            let (n, b) = inventory(&item.path(), dev)?;
-            count += n;
-            bytes += b;
-        } else {
-            count += 1;
-            bytes += meta.len();
-        }
+        let tools = ws.join("tools");
+        store::dir(&tools)?;
+        let objects = root.join("tool-store");
+        store::dir(&objects)?;
+        bay_sandbox::tools::stage(&objects, &tools, self.name, self.input, &self.digest)?;
+        File::open(tools)?.sync_all()?;
+        Ok(())
     }
-    Ok((count, bytes))
 }
 
 pub(crate) fn unique(root: &Path, name: &str, except: Option<Uuid>) -> Result<()> {
@@ -198,6 +200,9 @@ pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
 }
 
 fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
+    let base = root.join("workspaces");
+    store::private(&base)?;
+    let storage = File::open(&base)?;
     let source = opt.from.as_ref().map(|p| path(root, p)).transpose()?;
     let binding = opt
         .bind
@@ -258,35 +263,57 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
             "Edits and deletions immediately change {original:?}. Keep all external writers stopped while Bay owns it."
         );
         bay_history::check_original(root, original)?;
-        bay_history::fingerprint(original)?;
     }
     check_overlap(root, &workspace)?;
-    if let Some(src) = &workspace.source {
+    let seed = if let Some(src) = &workspace.source {
         crate::portable::warn_project_inputs(src)?;
-        let (count, bytes) = inventory(src, src.metadata()?.dev())?;
+        let seed = bay_history::review_seed(src)?;
         eprintln!(
-            "{count} files/links · {bytes} logical bytes · includes ignored files and Git metadata"
+            "{} files/links · {} logical file bytes · includes ignored files and Git metadata\nSource SHA-256: {}",
+            seed.files, seed.bytes, seed.digest
         );
-    }
+        Some(seed)
+    } else {
+        None
+    };
     let binaries = [
         ("omp", opt.omp_binary),
         ("pi", opt.pi_binary),
         ("gents", opt.gents_binary),
     ];
-    for (name, binary) in &binaries {
+    let mut tools = Vec::new();
+    for (name, binary) in binaries {
         if let Some(path) = binary {
-            eprintln!("Stage executable {name}: {path:?}");
+            let (input, digest) = crate::recipe::inspect(&path)?;
+            eprintln!("Stage executable {name}: {path:?}\nSHA-256: {digest}");
+            tools.push(ReviewedTool {
+                name,
+                path,
+                input,
+                digest,
+            });
         }
     }
     if opt.dry_run || (!opt.yes && prompt("Type create to approve: ")? != "create") {
         return Ok(None);
     }
     let registry = store::lock(root)?;
-    let base = root.join("workspaces");
+    store::private(&base)?;
+    let prior = storage.metadata()?;
+    let current = base.metadata()?;
+    require!(
+        prior.dev() == current.dev() && prior.ino() == current.ino(),
+        "workspace storage changed during enrollment; review again"
+    );
+    if !opt.yes {
+        require!(
+            config::resolve(root, &text, 1)? == locked,
+            "settings changed during enrollment; review again"
+        );
+    }
     if first_open {
         // Another prompt can win while this operator is reviewing the seed.
         // Explicit enrollment, unlike first use, permits multiple bindings.
-        store::private(&base)?;
         let cwd = std::env::current_dir()?.canonicalize()?;
         let legacy = bay_core::list_locked(&registry)?;
         require!(
@@ -299,7 +326,6 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
         );
     }
     unique(root, &locked.name, None)?;
-    store::dir(&base)?;
     let staging = tempfile::Builder::new()
         .prefix(".enroll-")
         .tempdir_in(root)?;
@@ -334,29 +360,32 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
             .status()?;
         require!(status.success(), "could not make an independent copy");
         bay_history::save_origin_copy(&ws, src, locked.checkpoints.limit())?;
-        if workspace.exchange {
-            bay_reconcile::seed(&ws, src)?;
-        }
     } else {
         bay_history::save(&ws, "origin", None, locked.checkpoints.limit())?;
     }
-    for (name, binary) in binaries {
-        let Some(path) = binary else { continue };
-        let tools = ws.join("tools");
-        store::dir(&tools)?;
-        let objects = root.join("tool-store");
-        store::dir(&objects)?;
-        let (input, digest) = crate::recipe::inspect(&path)?;
-        bay_sandbox::tools::stage(&objects, &tools, name, input, &digest)?;
-        File::open(tools)?.sync_all()?;
+    if let Some(seed) = seed {
+        seed.verify_beginning(&ws)?;
+    } else {
+        bay_history::verify_protected(&ws)?;
+    }
+    if let Some(src) = workspace.source.as_deref().filter(|_| workspace.exchange) {
+        bay_reconcile::seed(&ws, src)?;
+    }
+    for tool in tools {
+        tool.stage(root, &ws)?;
     }
     if !locked.pins.is_empty() {
         bay_profiles::install(root, &ws, &locked.pins, false)?;
     }
-    bay_history::verify_protected(&ws)?;
     File::open(&ws)?.sync_all()?;
-    fs::rename(&ws, base.join(id.to_string()))?;
-    File::open(base)?.sync_all()?;
+    rustix::fs::renameat_with(
+        rustix::fs::CWD,
+        &ws,
+        &storage,
+        id.to_string(),
+        rustix::fs::RenameFlags::NOREPLACE,
+    )?;
+    storage.sync_all()?;
     store::remember(root, id)?;
     println!("{id}");
     Ok(Some(id))

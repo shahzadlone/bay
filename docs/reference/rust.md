@@ -57,6 +57,8 @@ bay
 
 `--quiesced` means **you stopped other writers**. Enrollment copies the source, including ignored files and Git metadata. Remove sensitive inputs first. `--allow-exchange` opts into reviewed host changes; omit it for a private experiment. `--empty` starts without a copy. Keep the registry outside the source. The name can change; the UUID identifies the workspace. Use `--id demo` outside the binding or when ambiguous.
 
+Before typing `create`, check the source path, tree fingerprint, effective settings and any executable paths and SHA-256 digests. The tree fingerprint covers contents, paths, links, permissions and modification times. Bay compares the saved Beginning with that review and refuses a changed source, replaced executable, changed effective settings or replaced workspace store. Review again rather than bypassing a refusal. `-n` previews only; a later `--yes` approves the inputs at that later invocation. Neither a digest nor a checkpoint filters secrets.
+
 Safe internal symbolic links can remain in the seed. Bay compares the link targets as text without following them. Apply and Absorb transfer regular files only: select the exact file with `--path`, not a link or a path through one. Selecting a link refuses the review.
 
 **Check for unpublished work.** Use `bay status --git` for this workspace or `bay list --git` for all. `bay plan --git` and `bay status --git --json` include the same `git` label as `bay -i`. These are local observations, not a fetch. Ahead/behind counts compare the locally recorded upstream, not the current GitHub server. `unknown` is not clean. Stop a guest that holds the latest files before inspecting them. Omit `--git` to skip the probe.

@@ -295,6 +295,13 @@ impl Tree {
         })
     }
 
+    pub fn file_count(&self) -> usize {
+        self.entries
+            .values()
+            .filter(|entry| !matches!(entry.kind, Kind::Directory))
+            .count()
+    }
+
     pub fn digest(&self) -> Result<String> {
         disk::digest(&self.entries)
     }
