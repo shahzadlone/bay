@@ -40,6 +40,8 @@
 
 **W5 · paired reset after `fbf400d43`.** The host, Draft and retention state each changed independently after preview. Every stale reset failed without losing the old point. Fresh confirmation created one protected paired Beginning from divergent current files without copying either side over the other. Replaying that confirmation failed. Twelve history and 26 CLI Draft/adapter tests passed, including recovery during publication.
 
+**W5 · interrupted reset, `558b38f11`.** [Publication tests](../crates/bay-history/src/publication.rs) killed the history process at index staging, rename and directory sync during both Stop and paired Reset. Reset recovery ran twice. Before rename the old history survived; after rename the new protected Beginning verified both distinct components. Neither working tree changed and a later save succeeded. Process death is not a power-loss test.
+
 ### Private Process Draft pilot
 
 **Extracted Linux preview · `a21e53b2f`.** Archive SHA-256 `6024a7afea0fc25086b1a9457f765e73360af0db6f23b3e5fcd196ff305079f5`, binary `953c34a11909195d947774f54f9db43a25ac4b8e1bc54c514d83e7da81ae50b7`. Both internal checksums passed. Workspace PTYs with Pi and runsc and the private Herdr daily test with local Qwen passed on that binary. The model wrote only `triple.py` in two generations and passed three held-out inputs; cold import matched Git, notes, transcripts and history, and rejected three invalid imports. First Draft command 49.49 ms, median warm 16.95 ms versus 1.68 ms native. With two live Drafts, whole-lab anonymous memory went 52,460 → 88,344 → 52,220 KiB. This is not per-agent overhead.

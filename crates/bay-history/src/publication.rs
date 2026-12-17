@@ -10,6 +10,67 @@ pub(super) fn interrupt(stage: &str) {
     }
 }
 
+#[test]
+fn interrupted_paired_reset_never_mixes_generations() -> Result<()> {
+    if let Some(path) = env::var_os("BAY_TEST_RESET_WORKSPACE") {
+        let ws = Path::new(&path);
+        let host = ws.parent().unwrap().join("host");
+        let review = crate::review_reset(ws, Some(&host))?;
+        crate::reset(ws, Some(&host), &review)?;
+        panic!("reset publication stage not reached");
+    }
+    for stage in ["staged", "renamed", "published"] {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().canonicalize()?;
+        let ws = root.join(Uuid::new_v4().to_string());
+        let host = root.join("host");
+        let project = ws.join("project");
+        for path in [&ws, &host, &project] {
+            crate::disk::mkdir(path)?;
+        }
+        fs::write(project.join("note"), "initial")?;
+        save(&ws, "origin", None, Some(3))?;
+        let previous = save(&ws, "manual", None, Some(3))?;
+        let original = list(&ws)?[0].history_id.clone();
+        fs::write(project.join("note"), "private")?;
+        fs::write(host.join("note"), "public")?;
+        let status = Command::new(env::current_exe()?)
+            .args([
+                "--exact",
+                "publication::interrupted_paired_reset_never_mixes_generations",
+            ])
+            .env("BAY_TEST_INDEX_STAGE", stage)
+            .env("BAY_TEST_RESET_WORKSPACE", &ws)
+            .status()?;
+        assert_eq!(status.signal(), Some(libc::SIGKILL));
+        crate::reconcile(&ws)?;
+        crate::reconcile(&ws)?;
+        let points = list(&ws)?;
+        let beginning = points.last().unwrap();
+        assert!(beginning.protected);
+        assert_eq!(beginning.id, "origin");
+        verify(&ws, "origin")?;
+        if stage == "staged" {
+            assert_eq!(points.len(), 2);
+            assert_eq!(beginning.history_id, original);
+            verify(&ws, &previous)?;
+            assert!(beginning.host_sha256.is_none());
+        } else {
+            assert_eq!(points.len(), 1);
+            assert_ne!(beginning.history_id, original);
+            assert_eq!(beginning.reason.as_deref(), Some("reset"));
+            assert_eq!(beginning.host_sha256, Some(crate::fingerprint(&host)?));
+            assert_eq!(beginning.tree_sha256, crate::fingerprint(&project)?);
+        }
+        assert_eq!(fs::read(project.join("note"))?, b"private");
+        assert_eq!(fs::read(host.join("note"))?, b"public");
+        let saved = save(&ws, "manual", None, Some(3))?;
+        verify(&ws, &saved)?;
+        verify(&ws, "origin")?;
+    }
+    Ok(())
+}
+
 fn stop(ws: &Path) -> Result<String> {
     save_once(ws, "on_stop", None, Some(1), "stop-2")
 }
