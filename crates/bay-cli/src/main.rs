@@ -87,7 +87,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay keygen FILE | verify --key KEY ARCHIVE
   bay export --key KEY --base ARCHIVE --out DELTA
   bay combine --key KEY --base ARCHIVE --delta DELTA --out NEW_ARCHIVE
-  bay fork NAME --key KEY ARCHIVE [-n | --confirm PLAN]
+  bay fork NAME --key KEY ARCHIVE [--budget SIZE|unlimited] [-n | --confirm PLAN]
   bay ancestry [--receipts | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]] --id NAME
   bay export --key KEY --out ARCHIVE | import [--vm] --key KEY --out NEW_DIR ARCHIVE
   bay export VM_ID [--preserve-guest] --key KEY --out ARCHIVE

@@ -901,6 +901,93 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
 }
 
 #[test]
+fn fork_retains_preset_triggers_and_binds_budget_and_storage_to_approval() {
+    let f = Fixture::new();
+    let parent = f._dir.path();
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o700)).unwrap();
+    f.enroll();
+    let settings = f.json(&["plan"])["checkpoints"].clone();
+    let budget = f.json(&["checkpoint", "budget", "1MiB", "-n"]);
+    f.ok(&[
+        "checkpoint",
+        "budget",
+        "1MiB",
+        "--confirm",
+        budget["plan_id"].as_str().unwrap(),
+    ]);
+    f.ok(&["keygen", "../key"]);
+    f.ok(&["export", "--key", "../key", "--out", "../archive"]);
+    fs::rename(&f.root, parent.join("original")).unwrap();
+    f.ok(&["init"]);
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "[checkpoints]\non_stop=false\non_open=true\non_handoff=true\nallow_pinning=false\nbefore_write=['restore']\ninterval_minutes=5\n[lifecycle]\non_detach='stop'\nidle_shutdown_minutes=5\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let fork = ["fork", "copy", "--key", "../key", "../archive"];
+    let preview = || f.json(&[&fork[..], &["-n"]].concat());
+    let initial = preview();
+    assert_eq!(initial["fork"]["checkpoint_policy"], settings);
+    assert_eq!(initial["fork"]["max_storage"], 1 << 20);
+    assert_eq!(initial["fork"]["lifecycle"]["on_detach"], "keep");
+    let first = initial["plan_id"].as_str().unwrap();
+    f.bad(&[&fork[..], &["--budget", "unlimited", "--confirm", first]].concat());
+    f.bad(&[&fork[..], &["--budget", "0", "-n"]].concat());
+    let base = f.root.join("workspaces");
+    fs::rename(&base, parent.join("held")).unwrap();
+    f.bad(&[&fork[..], &["-n"]].concat());
+    fs::create_dir(&base).unwrap();
+    fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
+    f.bad(&[&fork[..], &["--confirm", first]].concat());
+    let small = f.json(&[&fork[..], &["--budget", "1", "-n"]].concat());
+    let failed = f.run(
+        &[
+            &fork[..],
+            &[
+                "--budget",
+                "1",
+                "--confirm",
+                small["plan_id"].as_str().unwrap(),
+            ],
+        ]
+        .concat(),
+    );
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("insufficient"));
+    assert_eq!(f.ok(&["list", "--json"]), "[]");
+    assert!(!f.root.join("registrations").exists());
+    let fresh = preview();
+    f.ok(&[
+        &fork[..],
+        &["--confirm", fresh["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let restored = f.json(&["plan", "copy"]);
+    assert_eq!(restored["checkpoints"], settings);
+    assert_eq!(restored["settings_pending"], false);
+    assert_eq!(
+        f.json(&["checkpoint", "usage", "--id", "copy"])["max_storage"],
+        1 << 20
+    );
+    let override_args = [
+        "fork",
+        "other",
+        "--key",
+        "../key",
+        "../archive",
+        "--budget",
+        "unlimited",
+    ];
+    let other = f.json(&[&override_args[..], &["-n"]].concat());
+    assert_eq!(other["fork"]["source_max_storage"], 1 << 20);
+    assert!(other["fork"]["max_storage"].is_null());
+    f.ok(&[
+        &override_args[..],
+        &["--confirm", other["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    assert!(f.json(&["checkpoint", "usage", "--id", "other"])["max_storage"].is_null());
+}
+
+#[test]
 fn live_backup_forks_privately_with_independent_history() {
     let f = Fixture::new();
     let base = f._dir.path();

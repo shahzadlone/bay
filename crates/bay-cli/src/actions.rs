@@ -467,7 +467,7 @@ fn reset_summary(
     );
 }
 
-fn budget_limit(amount: &str) -> Result<Option<u64>> {
+pub(crate) fn budget_limit(amount: &str) -> Result<Option<u64>> {
     if amount == "unlimited" {
         return Ok(None);
     }

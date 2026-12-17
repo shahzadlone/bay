@@ -4,7 +4,7 @@ use clap::Parser;
 use serde_json::json;
 use std::{
     fs::{self, File},
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -16,6 +16,8 @@ struct Args {
     #[arg(long)]
     key: PathBuf,
     archive: PathBuf,
+    #[arg(long)]
+    budget: Option<String>,
     #[arg(short = 'n', long, conflicts_with = "confirm")]
     dry_run: bool,
     #[arg(long)]
@@ -24,6 +26,15 @@ struct Args {
 
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let opts = Args::try_parse_from(args)?;
+    let base = root.join("workspaces");
+    store::private(&base)?;
+    let storage = File::open(&base)?;
+    let destination = storage.metadata()?;
+    let override_limit = opts
+        .budget
+        .as_deref()
+        .map(actions::budget_limit)
+        .transpose()?;
     let inventory = bay_transfer::verify(&opts.key, &opts.archive)?;
     let [source] = inventory.projects.as_slice() else {
         return Err(Error::Refused(
@@ -43,20 +54,22 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         .tempdir_in(root.parent().unwrap())?;
     let old = scratch.path().join(source);
     bay_transfer::import(root, &opts.key, &opts.archive, &old)?;
-    let mut prefs: toml::Table = toml::from_str(&store::read(&old.join("bay.lock"))?)?;
-    require!(
-        prefs.get("id").and_then(|v| v.as_str()) == Some(source),
-        "source identity changed"
-    );
+    // A portable lock intentionally excludes the owner and host authority.
+    #[derive(serde::Deserialize)]
+    struct Portable {
+        id: Uuid,
+        barrier: config::Barrier,
+        lifecycle: config::Lifecycle,
+        checkpoints: config::Checkpoints,
+    }
+    let prefs: Portable = toml::from_str(&store::read(&old.join("bay.lock"))?)?;
+    require!(prefs.id == id, "source identity changed");
     let points = bay_history::list(&old)?;
     bay_history::verify_protected(&old)?;
     for point in &points {
         bay_history::verify(&old, &point.id)?;
     }
-    let mut barrier: config::Barrier = prefs
-        .remove("barrier")
-        .ok_or_else(|| Error::Refused("missing source barrier".into()))?
-        .try_into()?;
+    let mut barrier = prefs.barrier;
     let expected = barrier.inventory.take();
     let request = toml::toml! {
         schema=1
@@ -73,11 +86,18 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     request.insert("id".into(), source.clone().into());
     request.insert("name".into(), opts.name.clone().into());
     request.insert("barrier".into(), toml::Value::try_from(barrier)?);
-    for field in ["checkpoints", "lifecycle"] {
-        if let Some(value) = prefs.remove(field) {
-            request.insert(field.into(), value);
-        }
+    // Old locks omit preset-derived triggers and true allow_pinning. Seal
+    // their effective values, not unrelated defaults from the new host.
+    let mut triggers = prefs.checkpoints.effective();
+    // Preserve an explicit event list for normal validation, including any
+    // unsupported event from a newer version of Bay.
+    if let Some(events) = prefs.checkpoints.before_write {
+        triggers["before_write"] = json!(events);
     }
+    request.insert("checkpoints".into(), toml::Value::try_from(triggers)?);
+    request.insert("lifecycle".into(), toml::Value::try_from(prefs.lifecycle)?);
+    let source_limit = bay_history::retention(&old)?.max_storage;
+    let limit = override_limit.unwrap_or(source_limit);
     let mut cfg = config::resolve(root, &toml::to_string(&request)?, 1)?;
     require!(
         cfg.barrier.inventory == expected,
@@ -85,7 +105,9 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     );
     let receipt = json!({
         "source":source,"source_points":points.len(),"name":cfg.name,"owner":cfg.owner,
-        "barrier":cfg.barrier,"checkpoint_policy":cfg.checkpoints,"lifecycle":cfg.lifecycle,
+        "barrier":cfg.barrier,"checkpoint_policy":cfg.checkpoints.effective(),"lifecycle":cfg.lifecycle,
+        "source_max_storage":source_limit,"max_storage":limit,
+        "destination":[destination.dev(),destination.ino()],
         "project":bay_history::fingerprint(&old.join("project"))?,
         "home":bay_history::fingerprint(&old.join("home"))?,
         "history":bay_history::fingerprint(&old.join("history"))?,
@@ -122,16 +144,24 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     store::put(&stage.join("fork.json"), &serde_json::to_vec(&receipt)?)?;
     bay_history::save(&stage, "origin", None, cfg.checkpoints.limit())?;
     bay_history::verify_protected(&stage)?;
-    let base = root.join("workspaces");
+    if let Some(bytes) = limit {
+        let budget = bay_history::review_budget(&stage, Some(bytes))?;
+        bay_history::set_budget(&stage, &budget)?;
+    }
     store::private(&base)?;
+    let current = base.metadata()?;
+    require!(
+        current.dev() == destination.dev() && current.ino() == destination.ino(),
+        "workspace storage changed during recovery; review again"
+    );
     rustix::fs::renameat_with(
         rustix::fs::CWD,
         &stage,
-        rustix::fs::CWD,
-        base.join(new.to_string()),
+        &storage,
+        new.to_string(),
         rustix::fs::RenameFlags::NOREPLACE,
     )?;
-    File::open(base)?.sync_all()?;
+    storage.sync_all()?;
     store::remember(root, new)?;
     println!("{new}");
     Ok(())

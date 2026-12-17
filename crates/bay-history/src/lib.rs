@@ -176,6 +176,22 @@ pub fn promote_matched(
     )
 }
 
+/// The displayed timeline is chronological. The actual eviction order also
+/// depends on unpins and promotions, and can change without a new event.
+#[derive(serde::Serialize)]
+pub struct Retention {
+    pub max_storage: Option<u64>,
+    rolling_sha256: String,
+}
+
+pub fn retention(ws: &Path) -> Result<Retention> {
+    let state = Store::read(ws)?.state;
+    Ok(Retention {
+        max_storage: state.max_storage,
+        rolling_sha256: disk::digest(&state.rolling)?,
+    })
+}
+
 /// Count-based impact of one ordinary save at the current index revision.
 /// A byte budget can expire more points once the new objects are known.
 #[derive(serde::Serialize)]
