@@ -258,6 +258,57 @@ fn launch(ws: &Path, cfg: &Config) -> Result<UnixStream> {
     connect(ws)
 }
 
+/// Never launch or signal a PID discovered in a file. The live supervisor
+/// checks the registry and workspace identity on the same request as Stop.
+pub(crate) fn emergency_all(root: &Path, owner: &str) -> Result<()> {
+    store::private(&root.join("workspaces"))?;
+    let paths = store::available(root)?;
+    let inventory = store::check_inventory(root, &paths);
+    let mut incomplete = false;
+    for ws in paths {
+        let id = ws.file_name().unwrap().to_string_lossy();
+        match emergency_one(&ws, owner, &id) {
+            Ok(status) => println!("{id}: {status}"),
+            Err(error) => {
+                incomplete = true;
+                eprintln!("{id}: shutdown unverified: {error}");
+            }
+        }
+    }
+    inventory?;
+    require!(!incomplete, "some workspaces require operator attention");
+    Ok(())
+}
+
+fn emergency_one(ws: &Path, owner: &str, id: &str) -> Result<&'static str> {
+    require!(
+        !ws.join("machine.json").try_exists()?,
+        "VM custody; stop separately"
+    );
+    if let Ok(_lock) = store::lock(ws) {
+        require!(!ws.join("scope").try_exists()?, "unreconciled scope");
+        return Ok("inactive");
+    }
+    let mut socket = connect(ws)?;
+    let reply = request(&mut socket, &format!("emergency-stop {owner} {id}"))?;
+    require!(reply.starts_with("stopped"), "unexpected stop response");
+    wait_for_shutdown(ws)?;
+    require!(!ws.join("scope").try_exists()?, "scope remains");
+    Ok("stopped without checkpoint")
+}
+
+fn wait_for_shutdown(ws: &Path) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while store::lock(ws).is_err() {
+        require!(
+            Instant::now() < deadline,
+            "shutdown acknowledged; workspace still busy"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Ok(())
+}
+
 pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
     let mut s = if matches!(op, "open" | "shell" | "start") {
         launch(ws, cfg)?
@@ -267,14 +318,7 @@ pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
     s.set_read_timeout(None)?;
     let reply = request(&mut s, op)?;
     if matches!(op, "stop" | "emergency-stop") {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while store::lock(ws).is_err() {
-            require!(
-                std::time::Instant::now() < deadline,
-                "shutdown acknowledged; workspace still busy"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_for_shutdown(ws)?;
     }
     if reply.starts_with("attached ") {
         return clients::notify(&mut s, op == "watch", ws, cfg, &reply);
@@ -378,6 +422,15 @@ impl Run<'_> {
         Ok(result?)
     }
     fn handle(&mut self, s: &mut UnixStream, op: &str) -> Result<bool> {
+        let op = if let Some(target) = op.strip_prefix("emergency-stop ") {
+            require!(
+                target == format!("{} {}", self.cfg.owner, self.cfg.id),
+                "supervisor belongs to another registry or workspace"
+            );
+            "emergency-stop"
+        } else {
+            op
+        };
         match op {
             "status" => writeln!(s, "{}", self.phase())?,
             "terminals" => writeln!(

@@ -43,10 +43,12 @@ const HELP: &str = "Bay · Rust Linux preview
   bay status | plan [ID] [--json]        observe without launching
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
   bay start | stop | emergency-stop ID   supervise or end a run
+  bay emergency-stop --all               stop this registry's Rust terminal supervisors
   bay exec ID -- COMMAND ...             batch command on stopped workspace
   bay adapter                            private framed host stdio (v1)
   bay trial create | list | inspect | exec | import | promote | discard
   bay checkpoint [--label TEXT]          save a recovery point
+  bay checkpoint extract ID --out NEW_DIRECTORY [--host]   recover files without restoring in place
   bay checkpoint list|receipts|usage|budget BYTES|diff ID|verify ID|pin ID|unpin ID|reset
   bay restore POINT | restore --undo RECEIPT [-n | --confirm PLAN]
   bay entry status|reset|select UUID      manage native conversation or exec receipt
@@ -151,6 +153,10 @@ fn run(mut args: Vec<String>) -> Result<()> {
     }
     let owner = store::owner(&root)?;
     match cmd {
+        "emergency-stop" if args.get(1).is_some_and(|arg| arg == "--all") => {
+            require!(args.len() == 2, "usage: bay emergency-stop --all");
+            runtime::emergency_all(&root, &owner)
+        }
         "adapter" if args.len() == 1 => adapter::serve(&root, owner),
         "owner" if args.len() == 1 => {
             println!("{owner}");
