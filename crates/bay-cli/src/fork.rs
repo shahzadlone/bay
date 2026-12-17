@@ -149,8 +149,10 @@ pub(crate) fn ancestry(ws: &Path, args: &[String]) -> Result<()> {
     let old = ws.join("ancestry").join(source);
     match args {
         [] => actions::output(&json!({"source":source,"points":bay_history::list(&old)?})),
+        [flag] if flag == "--receipts" => actions::output(&bay_history::receipts(&old)?),
         [point, flag, path, options @ ..]
-            if flag == "--out" && (options.is_empty() || options == ["--host"]) =>
+            if flag == "--out"
+                && (options.is_empty() || options == ["--host"] || options == ["--receipt"]) =>
         {
             let dest = Path::new(path);
             let registry = ws.parent().unwrap().parent().unwrap();
@@ -158,15 +160,17 @@ pub(crate) fn ancestry(ws: &Path, args: &[String]) -> Result<()> {
                 !dest.canonicalize()?.starts_with(registry),
                 "extract outside BAY_HOME"
             );
-            if options.is_empty() {
-                bay_history::materialize(&old, point, dest)?;
-            } else {
+            if options == ["--receipt"] {
+                bay_history::materialize_receipt(&old, point, dest)?;
+            } else if options == ["--host"] {
                 bay_history::materialize_host(&old, point, dest)?;
+            } else {
+                bay_history::materialize(&old, point, dest)?;
             }
             Ok(())
         }
         _ => Err(Error::Refused(
-            "ancestry [POINT --out EMPTY_PRIVATE_DIR [--host]]".into(),
+            "ancestry [--receipts | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]]".into(),
         )),
     }
 }

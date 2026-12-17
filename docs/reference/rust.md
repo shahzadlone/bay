@@ -240,6 +240,10 @@ bay ancestry --id recovered origin --out "$lab/earlier"
 # For a paired point, use a separate empty private directory for the host half.
 mkdir -m 700 "$lab/earlier-host"
 bay ancestry --id recovered POINT --out "$lab/earlier-host" --host
+# Recover the files that existed just before a restore on the source.
+bay ancestry --id recovered --receipts
+mkdir -m 700 "$lab/before-restore"
+bay ancestry --id recovered RECEIPT_ID --out "$lab/before-restore" --receipt
 ```
 
 A fork has its own UUID, Beginning and offline shell. Even a Live backup opens as a private Draft. It restores project and private home, not permission to use a host directory, account, channel or startup command. Review private files for embedded secrets and executable startup hooks. Reinstall an exact pinned OCI image first if needed. Source checkpoints are separately browsable, not part of the fork's rolling retention. Keep the original archive: exporting a fork does not recursively archive its ancestors.

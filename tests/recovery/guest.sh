@@ -134,6 +134,14 @@ for point in $hosts; do
     bay ancestry --id "$id" "$point" --out "$PWD/host-$point" --host
     report "host-$point" inventory "host-$point"
 done
+report receipts bay ancestry --id "$id" --receipts
+IFS= read -r receipt
+mkdir preimage
+bay ancestry --id "$id" "$receipt" --out "$PWD/preimage" --receipt
+report preimage inventory preimage
+if bay restore --id "$id" --undo "$receipt" -n >unexpected 2>error; then exit 1; fi
+test ! -s unexpected
+test ! -e "$ws/project/before-restore"
 test ! -e "$ws/project/host-only"
 if bay apply --id "$id" -n >unexpected 2>error; then exit 1; fi
 test ! -s unexpected

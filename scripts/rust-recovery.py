@@ -71,6 +71,12 @@ def capture(lab, archive, key):
     grant, = json.loads(lab.bay('policy', 'list', '--id', ident).stdout)
     require(grant['status'] == 'withheld', 'missing source policy control')
 
+    (project / 'before-restore').write_bytes(os.urandom(4096))
+    preimage = fingerprint(project)
+    restore = ['restore', 'origin', '--id', ident]
+    lab.bay(*restore, '--confirm', json.loads(lab.bay(*restore, '-n').stdout)['plan_id'])
+    receipt, = json.loads(lab.bay('checkpoint', 'receipts', '--id', ident).stdout)
+    require(fingerprint(project) == points['origin'], 'restore left unexpected project data')
     (project / 'tracked').write_text('first')
     first = lab.bay('checkpoint', '--id', ident, '--label', 'save').stdout.strip()
     points[first] = fingerprint(project)
@@ -108,7 +114,7 @@ def capture(lab, archive, key):
     shutil.rmtree(lab.stores['s'])
     require(not checkout.exists() and not lab.stores['s'].exists(), 'source survived')
     lab.note('source-deleted')
-    return owner, ident, trees, points, history, hosts
+    return owner, ident, trees, points, history, hosts, receipt, preimage
 
 
 def assemble(lab, args, archive):
@@ -243,7 +249,7 @@ ttl_seconds=60
              status='dirty', replay='denied', after_revocation='denied')
 
 
-def recover(lab, child, key, owner, ident, trees, points, history, hosts):
+def recover(lab, child, key, owner, ident, trees, points, history, hosts, receipt, preimage):
     messages = reports(child)
 
     def receive(name):
@@ -293,6 +299,10 @@ def recover(lab, child, key, owner, ident, trees, points, history, hosts):
     send(' '.join(hosts).encode())
     originals = {point: receive('host-' + point) for point in hosts}
     require(originals == hosts, 'saved host components differ from independent source inventory')
+    require(json.loads(receive('receipts')) == [receipt], 'source restore receipt changed')
+    send(receipt['id'].encode())
+    require(receive('preimage') == preimage, 'source restore preimage changed')
+    print('Verified complete pre-restore tree; no inherited Undo authority.')
     require(receive('private-after-extraction') == trees['project'], 'host extraction changed the private tree')
     lab.note('paired-ancestry', host_inventory=originals, exchange=False)
     print('Verified Beginning and divergent paired host inventories; no exchange restored.')
