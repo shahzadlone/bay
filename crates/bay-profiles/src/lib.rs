@@ -14,7 +14,7 @@ mod tests;
 
 use std::io;
 
-pub use catalog::{bundle, pin, pin_vm, resolve, settings};
+pub use catalog::{bundle, follower_files, pin, pin_vm, resolve, settings};
 pub use cli::run;
 pub use home::{install, verify, verify_pins};
 

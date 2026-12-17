@@ -5,6 +5,7 @@ mod adapter;
 mod clients;
 mod config;
 mod dashboard;
+mod followers;
 mod fork;
 mod git;
 mod image;
@@ -68,6 +69,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay exchange enable|disable [-n | --confirm PLAN]
   bay config explain | refresh           inspect settings or review changes
   bay profile list|diff|publish|resolve|status|refresh
+  bay profile refresh --followers NAME -n | --confirm REVIEW_ID
   bay rename NEW_NAME                    keep workspace UUID and history
   bay remap DIR [-n | --confirm PLAN]    change only the local Draft shortcut
   bay manifest                           inspect stopped portable Draft
@@ -181,6 +183,9 @@ fn run(mut args: Vec<String>) -> Result<()> {
             Ok(bay_msb::run(&root, &args)?)
         }
         "catalog" => Ok(bay_catalog::run(&root, &args)?),
+        "profile" if matches!(&args[1..], [verb, flag, ..] if verb == "refresh" && flag == "--followers") => {
+            followers::run(&root, &args[3..])
+        }
         "profile" if !matches!(args.get(1).map(String::as_str), Some("status" | "refresh")) => {
             Ok(bay_profiles::run(&root, &args)?)
         }

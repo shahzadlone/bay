@@ -140,6 +140,19 @@ pub(crate) struct Barrier {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct Updates {
+    pub approval: Approval,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Approval {
+    Individual,
+    Followers,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Config {
     pub schema: u32,
     pub id: Uuid,
@@ -148,6 +161,8 @@ pub(crate) struct Config {
     pub generation: u64,
     pub digest: String,
     pub profiles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updates: Option<Updates>,
     pub pins: Vec<String>,
     pub workspace: Workspace,
     pub entry: Entry,
@@ -377,7 +392,7 @@ fn preferences(root: &Path, text: &str, generation: u64) -> Result<Config> {
         require!(
             settings.keys().all(|k| matches!(
                 k.as_str(),
-                "entry" | "checkpoints" | "network" | "lifecycle"
+                "entry" | "checkpoints" | "network" | "lifecycle" | "updates"
             )),
             "profile cannot set workspace identity or access"
         );

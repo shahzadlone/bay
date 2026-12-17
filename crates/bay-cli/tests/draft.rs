@@ -67,6 +67,132 @@ impl Fixture {
 }
 
 #[test]
+fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
+    let f = Fixture::new();
+    let data = f._dir.path().join("notes");
+    let publish = |text: &str, target: &str| {
+        fs::write(&data, text).unwrap();
+        let diff = f.ok(&[
+            "profile",
+            "diff-file",
+            "--channel",
+            "team",
+            "--mode",
+            "managed",
+            "--to",
+            target,
+            data.to_str().unwrap(),
+        ]);
+        let digest = diff.split_whitespace().last().unwrap();
+        f.ok(&[
+            "profile",
+            "publish",
+            "--channel",
+            "team",
+            "--approve-scope",
+            digest,
+        ]);
+        digest.to_owned()
+    };
+    let pin = publish("old", "notes.txt");
+    let enroll = |name: &str, profile: &str| {
+        let id = f.ok(&["enroll", name, "--empty", "--yes", "--profile", profile]);
+        f.root.join("workspaces").join(id)
+    };
+    let left = enroll("left", "team");
+    let right = enroll("right", "@team");
+    let individual = enroll("local", "team");
+    let pinned = enroll("pinned", &pin);
+    let late = enroll("late", "team");
+    let opt_in = |ws: &Path| {
+        let path = ws.join("bay.toml");
+        fs::write(
+            &path,
+            format!("{}\n[updates]\napproval='followers'\n", read(&path)),
+        )
+        .unwrap();
+        let id = ws.file_name().unwrap().to_str().unwrap();
+        let plan = f.ok(&["config", "refresh", "--id", id, "-n"]);
+        let hash = plan
+            .split_once("Review ID: ")
+            .unwrap()
+            .1
+            .lines()
+            .next()
+            .unwrap();
+        f.ok(&["config", "refresh", "--id", id, "--confirm", hash]);
+    };
+    for ws in [&left, &right, &pinned] {
+        opt_in(ws);
+    }
+    let preview = || f.ok(&["profile", "refresh", "--followers", "team", "-n"]);
+    let review = || preview().split_once("Review ID: ").unwrap().1.to_owned();
+    publish("new", "notes.txt");
+    let stale = review();
+    assert!(preview().contains("2 eligible"));
+    assert_eq!(read(&left.join("home/notes.txt")), "old");
+    publish("newer", "notes.txt");
+    f.bad(&[
+        "profile",
+        "refresh",
+        "--followers",
+        "team",
+        "--confirm",
+        &stale,
+    ]);
+    let stale = review();
+    opt_in(&late);
+    publish("latest", "notes.txt");
+    f.bad(&[
+        "profile",
+        "refresh",
+        "--followers",
+        "team",
+        "--confirm",
+        &stale,
+    ]);
+    let stale = review();
+    let changed = right.join("home/notes.txt");
+    fs::set_permissions(&changed, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&changed, "diverged").unwrap();
+    f.bad(&[
+        "profile",
+        "refresh",
+        "--followers",
+        "team",
+        "--confirm",
+        &stale,
+    ]);
+    assert_eq!(read(&left.join("home/notes.txt")), "old");
+    let approved = review();
+    f.ok(&[
+        "profile",
+        "refresh",
+        "--followers",
+        "team",
+        "--confirm",
+        &approved,
+    ]);
+    f.bad(&[
+        "profile",
+        "refresh",
+        "--followers",
+        "team",
+        "--confirm",
+        &approved,
+    ]);
+    for ws in [left, late] {
+        assert_eq!(read(&ws.join("home/notes.txt")), "latest");
+    }
+    for ws in [individual, pinned] {
+        assert_eq!(read(&ws.join("home/notes.txt")), "old");
+    }
+    assert_eq!(read(&changed), "diverged");
+    publish("set number", ".vimrc");
+    assert!(preview().contains("0 eligible"));
+}
+
+#[test]
 fn profile_head_changes_require_review_for_each_follower() {
     let f = Fixture::new();
     let vim = f._dir.path().join("vimrc");

@@ -72,6 +72,40 @@ pub fn pin(root: &Path, name: &str) -> Result<String> {
     Ok(Catalog::open(root, false)?.snapshot(name)?.reference())
 }
 
+/// Group review is limited to text in existing managed data mappings.
+/// Startup scripts, settings, seed files and changes of scope need local review.
+pub fn follower_files(root: &Path, previous: &str, next: &str) -> Result<Vec<String>> {
+    let catalog = Catalog::open(root, false)?;
+    let old = catalog.snapshot(previous)?;
+    let new = catalog.snapshot(next)?;
+    require(
+        old.name == new.name
+            && old.reference() == previous
+            && new.reference() == next
+            && old.bundle.settings == new.bundle.settings
+            && old.bundle.files.len() == new.bundle.files.len(),
+        "profile scope changed",
+    )?;
+    let mut paths = Vec::new();
+    for (a, b) in old.bundle.files.iter().zip(&new.bundle.files) {
+        if a == b {
+            continue;
+        }
+        require(
+            a.from == b.from
+                && a.to == b.to
+                && a.mode == b.mode
+                && b.mode == crate::model::Mode::Managed
+                && b.to.ends_with(".txt")
+                && !b.text.starts_with("#!"),
+            "group review requires unchanged managed text data mappings",
+        )?;
+        paths.push(b.to.clone());
+    }
+    require(!paths.is_empty(), "no managed data changes")?;
+    Ok(paths)
+}
+
 /// Read validated, non-authoritative preferences. Pass the exact pin reviewed
 /// at enrollment rather than following a mutable head twice during approval.
 pub fn settings(root: &Path, name: &str) -> Result<toml::Table> {

@@ -100,6 +100,15 @@ The host-owned `$BAY_HOME/workspaces/UUID/bay.toml` is the candidate, not the ap
 
 `bay status` and `bay plan` compare the approved settings with the current defaults, profile revisions and workspace overrides. `settings_review` is `current`, `pending`, or `unavailable` if Bay cannot evaluate the candidate. The last two set `settings_pending` to true. Entry and network still describe the approved lock. Run `bay config refresh -n` to inspect changes or diagnose an invalid candidate; checking status never installs profile files.
 
+**One approval for selected followers.** Individual review is the default. To participate, add `[updates]` with `approval = "followers"` to each host-managed `bay.toml` or its reviewed profile settings and approve that change individually. Override with `approval = "individual"`. Participation never installs future updates automatically.
+
+```sh
+bay profile refresh --followers team --dry-run
+bay profile refresh --followers team --confirm REVIEW_ID
+```
+
+Use the channel name, not a digest. Review the printed UUIDs, destinations, text and exclusions. This operation only updates existing managed `.txt` data mappings in stopped non-VM Drafts. Never use those files as programs. Startup files, changed settings, new destinations, seed files, diverged copies, pinned revisions and unrelated changes need separate review. A changed eligible set or revision invalidates confirmation. Each installation rechecks its own lock and managed files; a late failure is reported separately and does not roll back other completed recipients. Preview again before retrying.
+
 ```toml
 [checkpoints]
 frequency = "minimal"

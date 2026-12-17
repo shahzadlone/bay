@@ -230,6 +230,7 @@ fn settings_valid(settings: &toml::Table) -> Result<()> {
             let text = value.as_str().unwrap_or_default();
             let ok = match (section.as_str(), key.as_str()) {
                 ("network", "mode") => matches!(text, "off" | "balanced"),
+                ("updates", "approval") => matches!(text, "individual" | "followers"),
                 ("entry", "kind") => matches!(text, "shell" | "omp" | "pi" | "exec" | "none"),
                 ("entry", "cwd") => text
                     .strip_prefix("project:/")
