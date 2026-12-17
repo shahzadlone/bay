@@ -329,6 +329,17 @@ def exercise(base, runsc, pi, soak):
     assert canary.read_text() == 'untouched' and (cwd / 'work').read_text() == 'durable'
     preview = json.loads(run('restore', 'origin', '-n'))
     assert str(cwd) in preview['target']
+    def live_warning(fd, wait, screen):
+        os.write(fd, b'h\x1b[6~r')
+        wait(b'LIVE: replace host folder')
+        wait(str(cwd).encode())
+        wait(preview['plan_id'].encode())
+        os.write(fd, b'n')
+        wait(b'Cancelled')
+        assert (cwd / 'work').read_text() == 'durable'
+        os.write(fd, b'q')
+        wait(b'Workspaces')
+    terminal(['-i'], b'Workspaces', live_warning)
     run('restore', 'origin', '--confirm', preview['plan_id'])
     assert (cwd / 'work').read_text() == 'before'
     print('Live: dashboard, PTY, detach, checkpoint, stop, host restore, sibling canary passed')
@@ -417,6 +428,47 @@ def exercise(base, runsc, pi, soak):
         assert json.loads(run('checkpoint', 'list', '--id', ident))[1] == latest
     terminal(['-i'], b'Workspaces', timeline)
     print('History: protected point, concurrent save, retained selection, verification and search return passed')
+    project = state / 'workspaces' / ident / 'project'
+    (project / 'example').write_text('private')
+    for number in range(30):
+        (project / f'addition-{number:02}').write_text('newer')
+    def recovery(fd, wait, screen):
+        os.write(fd, b'/review\rhr')
+        wait(b'DRAFT: replace private project')
+        wait(b'Space next page')
+        os.write(fd, b'Y')
+        wait(b'Cancelled')
+        assert (project / 'example').read_text() == 'private'
+        for stale in (True, False):
+            screen.clear()
+            plan = json.loads(run('restore', latest_id, '--id', ident, '-n'))
+            os.write(fd, b'r')
+            wait(plan['plan_id'].encode())
+            wait(b'Space next page')
+            os.write(fd, b' ')
+            wait(b'Y confirm restore')
+            if stale:
+                (project / 'example').write_text('later')
+            os.write(fd, b'Y')
+            wait(b'Restore failed' if stale else b'Restored project')
+            assert (project / 'example').read_text() == ('later' if stale else 'seed')
+        assert not (project / 'addition-29').exists()
+        screen.clear()
+        os.write(fd, b'u')
+        wait(b'Undo receipt')
+        wait(b'Space next page')
+        os.write(fd, b' ')
+        wait(b'Y confirm restore')
+        os.write(fd, b'Y')
+        wait(b'Undid restore')
+        assert (project / 'example').read_text() == 'later'
+        assert (project / 'addition-29').read_text() == 'newer'
+        assert (cwd / 'example').read_text() == 'seed'
+        os.write(fd, b'q')
+        wait(b'1/2  /review')
+    latest_id = json.loads(run('checkpoint', 'list', '--id', ident))[0]['id']
+    terminal(['-i'], b'Workspaces', recovery)
+    print('History: Live warning, paginated Draft restore, stale review and Undo passed')
     cwd = base / 'draft'
     cwd.mkdir(mode=0o700)
     ident = run('enroll', 'trial', '--empty', '--bind', '.', '--yes')

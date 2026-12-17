@@ -120,6 +120,8 @@ In `bay -i`, select a Bay and press **h** for History. Press **f** to see only t
 
 In History, press **p** on a stopped Bay to review Pin or Unpin. Check the expiring IDs before pressing **y**. Other keys cancel. The review ID matches `bay checkpoint pin POINT -n` or `bay checkpoint unpin POINT -n`. Pinning keeps the point outside rolling retention; it still counts toward storage.
 
+Press **r** to preview restoring the selected point, or **u** to review reversing the latest restore receipt, independent of the selected row. Both require a stopped workspace. Read the target: Live replaces the original host folder; Draft replaces only its private project. Stop external writers before a Live restore and reopen the folder afterward. For a paired point, Restore uses the workspace component. Space advances through changed paths. Only uppercase **Y** on the final page confirms. Resize or another key cancels. Use the CLI for long paths or older receipts. Changes after review can invalidate the operation.
+
 **Save both sides without merging.** Stop the exchange-enabled Draft and all external writers. `--quiesced` confirms they are stopped; Bay cannot pause unrelated host editors. Review the host path before confirming. Both complete project trees include Git data, ignored files and any secrets in them. Neither includes the private home.
 
 ```sh

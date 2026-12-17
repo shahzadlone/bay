@@ -108,6 +108,35 @@ pub fn import_file(
     store.replace_captured(source, &tree, Some(before))
 }
 
+/// Show the complete reversal without publishing a new restore receipt.
+pub fn preview_undo(ws: &Path, receipt: &str) -> Result<Preview> {
+    let store = Store::read(ws)?;
+    let prior = store
+        .state
+        .receipts
+        .iter()
+        .find(|r| r.id == receipt)
+        .ok_or(Error::Invalid("unknown restore receipt"))?;
+    check(
+        prior.history_id == store.state.history_id,
+        "receipt belongs to a retired history",
+    )?;
+    let target = store.undo_tree(prior)?;
+    target.verify(&store.objects)?;
+    let current = Tree::scan(&original::project(ws)?, None)?;
+    check(
+        current.digest()? == prior.after_sha256,
+        "workspace changed since restore; refusing undo",
+    )?;
+    let mut changes = current.changes(&target);
+    changes.history_id = prior.history_id.clone();
+    changes.before_sha256 = prior.after_sha256.clone();
+    changes.after_sha256 = prior.before_sha256.clone();
+    changes.manifest_sha256 = prior.undo.clone();
+    changes.logical_bytes = target.bytes()?;
+    Ok(changes)
+}
+
 pub fn undo_restore(ws: &Path, receipt: &str, dry_run: bool) -> Result<()> {
     let mut store = if dry_run {
         Store::read(ws)?
