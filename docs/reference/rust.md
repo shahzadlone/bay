@@ -109,6 +109,8 @@ In a Git project, select each file explicitly. Apply does **not** copy `.git`, s
 
 For a stopped workspace, `bay checkpoint extract POINT --out NEW_DIRECTORY` writes a separate verified project tree without changing your current work. Append `--host` for a point that captured a host component. Use an absolute new path under a private directory outside the registry and original workspace. Never execute extracted code without review. This is not an export of the private home or conversation history.
 
+**Start a new history** only if you want to discard all retained checkpoints, including the protected one. Stop the Bay and external writers first. `bay checkpoint reset -n` reports the count and any separate host capture. Pinned saves block reset. `bay checkpoint reset --confirm REVIEW_ID` protects a new Beginning from current files, not the last checkpoint. Host and Draft may differ: neither overwrites the other. Changed history or changed contents on either side invalidate approval. Reset is not a backup.
+
 The host-owned `$BAY_HOME/workspaces/UUID/bay.toml` is the candidate, not the approved lock. Edit existing sections rather than duplicating tables. Review with `bay config refresh -n`, then use `bay config refresh --confirm REVIEW_ID`. Changing the candidate invalidates an earlier review.
 
 `bay status` and `bay plan` compare the approved settings with the current defaults, profile revisions and workspace overrides. `settings_review` is `current`, `pending`, or `unavailable` if Bay cannot evaluate the candidate. The last two set `settings_pending` to true. Entry and network still describe the approved lock. Run `bay config refresh -n` to inspect changes or diagnose an invalid candidate; checking status never installs profile files.

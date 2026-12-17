@@ -280,6 +280,34 @@ fn inherited_changes_are_visible_but_never_self_approve() {
 }
 
 #[test]
+fn resetting_paired_history_requires_the_reviewed_host_and_draft() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    f.ok(&["checkpoint"]);
+    let history = f.ok(&["checkpoint", "list"]);
+    let preview = || {
+        let plan = f.ok(&["checkpoint", "reset", "-n"]);
+        assert!(plan.contains("separate host capture"));
+        plan.split_once("Review ID: ").unwrap().1.to_owned()
+    };
+    let hash = preview();
+    fs::write(f.src.join("hello"), "host changed").unwrap();
+    f.bad(&["checkpoint", "reset", "--confirm", &hash]);
+    let hash = preview();
+    fs::write(ws.join("project/hello"), "private change").unwrap();
+    f.bad(&["checkpoint", "reset", "--confirm", &hash]);
+    assert_eq!(f.ok(&["checkpoint", "list"]), history);
+    let hash = preview();
+    f.ok(&["checkpoint", "reset", "--confirm", &hash]);
+    f.bad(&["checkpoint", "reset", "--confirm", &hash]);
+    let saved = f.json(&["checkpoint", "list"]);
+    assert_eq!(saved.as_array().unwrap().len(), 1);
+    assert_eq!(saved[0]["coverage"], "paired");
+    assert_eq!(read(&f.src.join("hello")), "host changed");
+    assert_eq!(read(&ws.join("project/hello")), "private change");
+}
+
+#[test]
 fn remapping_a_draft_never_redirects_exchange_or_replays_a_review() {
     let f = Fixture::new();
     f.enroll();

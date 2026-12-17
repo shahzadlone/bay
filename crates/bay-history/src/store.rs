@@ -382,6 +382,15 @@ impl Store {
     }
 
     pub fn append(&mut self, capture: Capture<'_>, retain: Option<usize>) -> Result<String> {
+        self.append_checked(capture, retain, None)
+    }
+
+    pub fn append_checked(
+        &mut self,
+        capture: Capture<'_>,
+        retain: Option<usize>,
+        review: Option<&crate::ResetReview>,
+    ) -> Result<String> {
         let Capture {
             cause,
             label,
@@ -458,6 +467,12 @@ impl Store {
             .map(|root| Tree::scan(root, Some(&self.objects)))
             .transpose()?;
         let host_sha256 = paired.as_ref().map(Tree::digest).transpose()?;
+        if let Some(review) = review {
+            check(
+                tree_sha256 == review.project && host_sha256 == review.host,
+                "workspace or host changed since reset review",
+            )?;
+        }
         if let Some(other) = &paired {
             check(tree.root != other.root, "paired roots alias one another")?;
             if cause == "apply-matched" {

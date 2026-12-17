@@ -271,14 +271,14 @@ pub fn pin(
     Ok(expired)
 }
 
-/// Start a distinct history after separate stopped-state destructive approval.
-/// A paired protected point cannot silently become workspace-only.
-pub fn reset(ws: &Path, host: Option<&Path>, dry_run: bool) -> Result<()> {
-    let mut store = if dry_run {
-        Store::read(ws)?
-    } else {
-        Store::write(ws)?
-    };
+#[derive(serde::Serialize)]
+pub struct ResetReview {
+    history: String,
+    project: String,
+    host: Option<String>,
+}
+
+fn reset_allowed(store: &Store, host: Option<&Path>) -> Result<()> {
     check(
         store.state.pins.is_empty(),
         "unpin all pinned checkpoints before reset",
@@ -291,15 +291,29 @@ pub fn reset(ws: &Path, host: Option<&Path>, dry_run: bool) -> Result<()> {
     if let Some(host) = host {
         store.check_host(host)?;
     }
-    if dry_run {
-        Tree::scan(&original::project(ws)?, None)?;
-        if let Some(host) = host {
-            Tree::scan(host, None)?;
-        }
-        return Ok(());
-    }
+    Ok(())
+}
+
+/// Bind replacement of history to both current trees and the entire retention decision.
+pub fn review_reset(ws: &Path, host: Option<&Path>) -> Result<ResetReview> {
+    let store = Store::read(ws)?;
+    reset_allowed(&store, host)?;
+    Ok(ResetReview {
+        history: disk::digest(&store.state)?,
+        project: fingerprint(&original::project(ws)?)?,
+        host: host.map(fingerprint).transpose()?,
+    })
+}
+
+pub fn reset(ws: &Path, host: Option<&Path>, review: &ResetReview) -> Result<()> {
+    let mut store = Store::write(ws)?;
+    reset_allowed(&store, host)?;
+    check(
+        disk::digest(&store.state)? == review.history,
+        "history changed since reset review",
+    )?;
     store.new_history();
-    store.append(
+    store.append_checked(
         Capture {
             cause: "reset",
             label: None,
@@ -307,6 +321,7 @@ pub fn reset(ws: &Path, host: Option<&Path>, dry_run: bool) -> Result<()> {
             operation: None,
         },
         None,
+        Some(review),
     )?;
     Ok(())
 }

@@ -169,13 +169,18 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         [cmd,options @ ..] if cmd=="reset"=>{
             let source=cfg.workspace.source.as_deref().filter(|_|cfg.workspace.original().is_none());
             require!(source.is_none()||cfg.workspace.exchange,"reset requires explicit paired host read approval");
-            let list=bay_history::list(ws)?;
-            let protected=list.iter().find(|p|p.protected).ok_or_else(||Error::Refused("missing protected checkpoint".into()))?;
-            let current=bay_history::preview(ws,&protected.id)?;
-            let hash=review_id(cfg,cmd,(&list,current))?;
-            let dry=preview(options,&hash)?;
-            bay_history::reset(ws,source,dry)?;
-            if dry{println!("Replaces the entire history with Beginning. Stop host writers before confirming.\nReview ID: {hash}");}
+            if let Some(host)=source { bay_reconcile::check_pair(ws,host)?; }
+            let _host=source.map(store::lock_directory).transpose()?;
+            let review=bay_history::review_reset(ws,source)?;
+            let hash=review_id(cfg,cmd,(&review,source))?;
+            if preview(options,&hash)? {
+                let count=bay_history::list(ws)?.len();
+                println!("Replace all {count} retained checkpoints with a new Beginning from current files. Stop host writers before confirming.");
+                if let Some(host)=source {println!("Includes a separate host capture of {host:?}. No Apply or Absorb.");}
+                println!("Review ID: {hash}");
+            } else {
+                bay_history::reset(ws,source,&review)?;
+            }
         }
         _=>return Err(Error::Refused("checkpoint [--label LABEL | list | receipts | diff ID | verify ID | extract ID --out NEW_DIRECTORY [--host] | pin ID | unpin ID | reset]".into())),
     }

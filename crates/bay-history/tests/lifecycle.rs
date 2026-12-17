@@ -78,7 +78,42 @@ fn protection_moves_only_on_full_match_and_releases_beginning_as_newest() -> Res
     bay_history::materialize_host(&ws, &pair, &dest)?;
     assert_eq!(fs::read(dest.join(".git/HEAD"))?, b"host");
     assert_eq!(fs::read(dest.join("file"))?, b"start");
-    assert!(bay_history::reset(&ws, None, false).is_err());
+    assert!(bay_history::review_reset(&ws, None).is_err());
+    Ok(())
+}
+
+#[test]
+fn reset_rechecks_captured_bytes_and_retention_before_publication() -> Result<()> {
+    let (tmp, ws) = workspace()?;
+    let host = tmp.path().join("host");
+    fs::create_dir(&host)?;
+    fs::write(host.join("file"), "host")?;
+    let old = save(&ws, "manual", None, Some(3))?;
+    let review = bay_history::review_reset(&ws, Some(&host))?;
+    fs::write(host.join("file"), "new host")?;
+    assert!(bay_history::reset(&ws, Some(&host), &review).is_err());
+    verify(&ws, &old)?;
+    let review = bay_history::review_reset(&ws, Some(&host))?;
+    fs::write(ws.join("project/file"), "later Draft")?;
+    assert!(bay_history::reset(&ws, Some(&host), &review).is_err());
+    verify(&ws, &old)?;
+    let review = bay_history::review_reset(&ws, Some(&host))?;
+    let latest = save(&ws, "manual", None, Some(3))?;
+    assert!(bay_history::reset(&ws, Some(&host), &review).is_err());
+    verify(&ws, &latest)?;
+    let review = bay_history::review_reset(&ws, Some(&host))?;
+    bay_history::reset(&ws, Some(&host), &review)?;
+    let points = list(&ws)?;
+    assert_eq!(points.len(), 1);
+    assert_eq!(
+        points[0].host_sha256,
+        Some(bay_history::fingerprint(&host)?)
+    );
+    assert_eq!(
+        points[0].tree_sha256,
+        bay_history::fingerprint(&ws.join("project"))?
+    );
+    assert!(points[0].protected);
     Ok(())
 }
 
@@ -88,16 +123,16 @@ fn pins_survive_saves_and_reset_requires_separate_release() -> Result<()> {
     let old = save(&ws, "manual", None, Some(1))?;
     pin(&ws, &old, true, false, Some(1))?;
     let later = save(&ws, "on_stop", None, Some(1))?;
-    assert!(bay_history::reset(&ws, None, false).is_err());
+    assert!(bay_history::review_reset(&ws, None).is_err());
     assert_eq!(pin(&ws, &old, false, true, Some(1))?, [later.as_str()]);
     verify(&ws, &later)?;
     pin(&ws, &old, false, false, Some(1))?;
     assert!(matches!(verify(&ws, &later), Err(Error::Expired(_))));
     let previous = list(&ws)?;
     fs::write(ws.join("project/file"), "unsaved")?;
-    bay_history::reset(&ws, None, true)?;
+    let review = bay_history::review_reset(&ws, None)?;
     verify(&ws, &old)?;
-    bay_history::reset(&ws, None, false)?;
+    bay_history::reset(&ws, None, &review)?;
     let new = list(&ws)?;
     assert_ne!(new[0].history_id, previous[0].history_id);
     assert_ne!(new[0].tree_sha256, previous[0].tree_sha256);
