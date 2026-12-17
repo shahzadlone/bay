@@ -279,12 +279,16 @@ def exercise(base, runsc, pi, soak):
                 screen.clear()
                 os.write(master, keys)
                 expect(token)
+                # Drain the selected help through its footer. Otherwise a
+                # split PTY read can satisfy the next frame with a stale hint.
+                if token != b'Resize to select':
+                    expect(b'Enter select')
             expect(b'Return to the calling terminal')
+            expect(b'Enter select')
             step(b'\x1b[<35;6;4M', b'See this terminal')
             step(b'\r', b'Return to the calling terminal')
             step(b'\x1b[<35;6;5M', b'Ask the writer')
             step(b'\x1b[<0;6;6M', b'Start a new prompt')
-            expect(b'Enter select')
             assert str(cwd).encode() in screen.replace(b'\r', b'').replace(b'\n', b'')
             step(b'\x1b[<35;6;7M', b'Return to the calling terminal')
             step(b'\r', b'Start a new prompt')
