@@ -8,7 +8,7 @@
 
 **Rust Process Draft + OMP: evaluation only.** No complete same-candidate daily-use pass is recorded here. Keep personal homes, registry data, subscriptions and valuable work outside these drills. This verdict applies to the combined workflow, not every individual capability. A reference guest result, a separate tool pilot or a later integration result cannot close it.
 
-**Next task:** maintainer review of the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate), including the limits of the same-machine reboot and inference tests. The automated evidence review below is not human release approval. Do not substitute another optional integration for an open daily-use assertion.
+**Next task:** maintainer review of the [9512e8a6f kit results](#enrollment-review-candidate) against the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate), including the limits of the same-machine reboot and inference tests. The automated evidence review below is not human release approval. Do not substitute another optional integration for an open daily-use assertion.
 
 | ID | Status | Evidence to reuse and what is still required |
 |---|---|---|
@@ -45,6 +45,16 @@
 **W4 · persistent console filter following `2861ac6be`.** Workspace PTYs kept the search across stale approval, Trial discard and refresh. A no-match query cleared with Escape. The operator retried Stop after a failed Save on the same filtered Draft without retyping its name.
 
 ### Private Process Draft pilot
+
+#### Enrollment review candidate
+
+**2026-12-17 · D0–D6 · Partial · `9512e8a6f` · Linux x86-64 `7.3.8-1-cachyos`.** [Private kit](reference/rust.md#build-a-private-preview-kit) built with `make rust-package`. Archive SHA-256 `99293df76a49bffed802634db21f597ff12ad4c9324a102417e85f4128f3f0a4`; extracted host SHA-256 `1a2d15f982af2a610daa89d44c70bdd696c70684a2074e85c3acd68343502c37`. Both manifest checks passed. The following runs used that extracted host, isolated registries, synthetic inputs and no personal accounts.
+
+- **D0–D5:** [Herdr and OMP](../scripts/rust-daily.py) `--qwen3`, OMP `1089af27…`. A real child generation produced a separate transcript; the parent chose a native write and changed only `triple.py`, passing three held-out cases. Branch selection used controlled replies. Foreground interrupt, reattachment, crash recovery, Git permission separation, stale refusal, Apply, Absorb, manual merge, Undo and cold import passed. Three invalid imports were refused.
+- **D0/D2:** [Workspace soak](../scripts/rust-workspaces.py) `--soak` with Pi and runsc refused all five stale enrollment prompts, passed the competing save and Stop controls and preserved the detached writer when the empty supervisor expired after 60.056 seconds. [Storage](../scripts/rust-storage.py) recovered after exhaustion during backup, journal, lock and receipt publication. [Guest recovery](../scripts/rust-recovery.py) passed with the source absent, then `--reboot --active-writer` verified three retained trees and current synchronized private state across abrupt loss. Guests stopped. Not a physical power cut or a guarantee for unsynced edits.
+- **D6:** Cold command native/Draft 1.69/46.21 ms; three Draft reattachments 1.50–3.06 ms. Across two active Drafts the lab's anonymous memory went from 51,776 to 87,656 to 51,804 KiB. [Three-sample paired medians](../scripts/rust-cost.py) in ms with Rust 1.85.1 and Git 2.56.1: Git 9.631/7.888, incremental metadata 17.698/16.701, watcher replacement 0.058/0.067 and an empty batch including Stop 0.502/57.705. The private compiler home occupied 416,976,896 bytes, project 4,415,488 and history 225,280. [Shared tool comparison](../scripts/rust-tool-cost.py) `--mib 4 --samples 3`: one shared object, manual saves 2.620 and 2.833 ms versus 15.888 ms for a mutable copy. These samples distinguish startup from ongoing work, not a general speed guarantee.
+
+The checks below on other binaries are separate. Independent review of the ordered card, operator-controlled adoption and a tested rollback decision remain open. This kit is not a signed distribution.
 
 **2026-12-17 · D0–D5 · Partial · Linux x86-64 release host `5e2cdb723f438dd37ae3c7312432de2550da6caa25b2ac687ae7580c40f0515c`.** The [private Herdr drill](../scripts/rust-daily.py) with OMP `1089af27…` passed both with the fixture endpoint and with `--qwen3` after quiet admission. The first inference attempt stopped during weight verification (host full avg10 1.86). On retry the nested agent generated its own transcript, native automatic tool choice changed only `triple.py` and three held-out inputs passed. Branch recovery, scoped Git, manual merge and source-free encrypted import passed. No subscriptions or personal registry were involved.
 
