@@ -67,6 +67,8 @@ New registrations keep a UUID marker in `$BAY_HOME/registrations` separate from 
 
 `bay -i` shows the workspace list while Git checks run one at a time. Search with `/`, select a row and press Enter to review opening it. The selected workspace shows retained and expired Trial counts when present. Press **R** to refresh after outside edits or Trial cleanup. Bay drops the previous screen’s observations on refresh and refuses a stale confirmation if the workspace configuration generation changed. No dashboard database or background service is needed.
 
+Press **h** on a Rust workspace to browse its saved checkpoints. **j/k** or the arrows select a point. Page Up/Down move through longer histories. **Protected** and **Pinned** are independent. **R** reloads the timeline and keeps the selected point if it still exists. With the workspace stopped, **v** verifies the selected manifest and stored contents, including the host side of a paired point. This does not compare or restore current files. **Esc** or **q** returns to the same filtered workspace list.
+
 | Second terminal | Result |
 | --- | --- |
 | Watch | Output only. Ctrl-] leaves the viewer. |

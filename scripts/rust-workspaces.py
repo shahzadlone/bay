@@ -222,6 +222,25 @@ def exercise(base, runsc, pi):
         os.write(master, b'n')
     terminal(['-i'], b'Workspaces', review)
     print('Dashboard: stale confirmation refused, Trial count refreshed after discard')
+    def timeline(master, expect, screen):
+        os.write(master, b'/review\rh')
+        expect(b'BAY / History')
+        expect(b'Protected')
+        run('checkpoint', '--id', ident, '--label', 'fresh-label')
+        os.write(master, b'R')
+        expect(b'fresh-label')
+        os.write(master, b'v')
+        expect(b'Verified checkpoint ' + json.loads(before)[0]['id'].encode())
+        screen.clear()
+        os.write(master, b'kv')
+        latest = json.loads(run('checkpoint', 'list', '--id', ident))[0]
+        expect(b'Verified checkpoint ' + latest['id'].encode())
+        screen.clear()
+        os.write(master, b'q')
+        expect(b'1/2  /review')
+        assert json.loads(run('checkpoint', 'list', '--id', ident))[0] == latest
+    terminal(['-i'], b'Workspaces', timeline)
+    print('History: protected point, concurrent save, retained selection, verification and search return passed')
     cwd = base / 'draft'
     cwd.mkdir(mode=0o700)
     ident = run('enroll', 'trial', '--empty', '--bind', '.', '--yes')

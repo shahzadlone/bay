@@ -18,6 +18,8 @@ use std::{
     time::Duration,
 };
 
+mod history;
+
 fn local(ws: &Path, cfg: &Config, live: bool) -> Value {
     let phase = if live {
         runtime::state(ws)
@@ -209,7 +211,7 @@ fn snapshot(
                 }
             }
         });
-        choose(items, selected, notice, rx, trials.as_deref().ok())
+        choose(root, items, selected, notice, rx, trials.as_deref().ok())
     })
 }
 
@@ -261,6 +263,7 @@ pub(crate) fn browse(root: &Path) -> Result<()> {
 }
 
 fn choose(
+    root: &Path,
     items: &[Value],
     selected: &mut usize,
     notice: &str,
@@ -274,6 +277,7 @@ fn choose(
     let _screen = Screen;
     execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
     let mut pending = None;
+    let mut feedback = None;
     let mut query = String::new();
     let mut searching = false;
     'draw: loop {
@@ -378,10 +382,10 @@ fn choose(
         } else {
             writeln!(
                 out,
-                " Enter open   s start   S stop   w watch   c save   / find   R refresh   q quit\r"
+                " Enter open  s start  S stop  w watch  c save  h history  / find  R refresh  q quit\r"
             )?;
         }
-        write!(out, " {notice}")?;
+        write!(out, " {}", feedback.as_deref().unwrap_or(notice))?;
         out.flush()?;
         while outstanding > 0 && !event::poll(Duration::from_millis(60))? {
             if let Ok((index, label)) = updates.try_recv() {
@@ -399,6 +403,7 @@ fn choose(
         if key.modifiers.contains(event::KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             return Ok("quit");
         }
+        feedback = None;
         if let Some(op) = pending.take() {
             if key.code == KeyCode::Char('y') {
                 return Ok(op);
@@ -435,6 +440,14 @@ fn choose(
             KeyCode::Char('S') => pending = Some("stop"),
             KeyCode::Char('c') => pending = Some("checkpoint"),
             KeyCode::Char('w') => pending = Some("watch"),
+            KeyCode::Char('h') => {
+                if let Err(e) = history::show(root, filtered[pos].1) {
+                    feedback = Some(format!(
+                        "History unavailable: {}",
+                        e.to_string().escape_debug()
+                    ));
+                }
+            }
             _ => (),
         }
     }

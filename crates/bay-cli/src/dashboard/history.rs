@@ -1,0 +1,126 @@
+use super::{current, name, text};
+use crate::Result;
+use bay_history::Point;
+use crossterm::{
+    cursor,
+    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
+    execute,
+    terminal::{self, Clear, ClearType},
+};
+use serde_json::Value;
+use std::{
+    io::{self, Write},
+    path::Path,
+};
+
+fn verify(root: &Path, row: &Value, point: &Point) -> Result<()> {
+    let cfg = current(root, row)?;
+    let ws = root.join("workspaces").join(cfg.id.to_string());
+    let _lock = crate::store::lock(&ws)?;
+    require!(
+        !ws.join("machine.json").try_exists()?,
+        "Stop the guest before verification"
+    );
+    current(root, row)?;
+    require!(
+        bay_history::list(&ws)?
+            .iter()
+            .any(|p| p.id == point.id && p.manifest_sha256 == point.manifest_sha256),
+        "History changed; refresh before verification"
+    );
+    bay_history::verify(&ws, &point.id)?;
+    Ok(())
+}
+
+fn draw(row: &Value, points: &[Point], at: usize, message: &str) -> Result<usize> {
+    let (width, height) = terminal::size()?;
+    let page = usize::from(height.saturating_sub(8)).max(1);
+    let mut out = io::stdout().lock();
+    execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
+    let mut line = |s: &str| {
+        writeln!(
+            out,
+            "{}\r",
+            s.escape_default()
+                .take(usize::from(width.saturating_sub(1)))
+                .collect::<String>()
+        )
+    };
+    line(&format!(
+        " BAY / History   {}   {}/{}",
+        name(row),
+        at + 1,
+        points.len()
+    ))?;
+    line(" Saved checkpoints only. No changes to working files.")?;
+    for (index, p) in points.iter().enumerate().skip(at / page * page).take(page) {
+        let marker = if index == at { '>' } else { ' ' };
+        let protected = if p.protected { " Protected" } else { "" };
+        let pinned = if p.pinned { " Pinned" } else { "" };
+        line(&format!(
+            " {marker} #{}  {}{protected}{pinned}  {}  {}",
+            p.sequence,
+            p.cause,
+            p.coverage,
+            p.label.as_deref().unwrap_or_default()
+        ))?;
+    }
+    let p = &points[at];
+    line(&format!(" ID: {}", p.id))?;
+    line(&format!(
+        " {} logical bytes | {} | Unix time {}",
+        p.logical_bytes, p.consistency, p.created_at
+    ))?;
+    line(" j/k select   PgUp/PgDn page   v verify (stopped)   R reload   Esc back")?;
+    line(message)?;
+    out.flush()?;
+    Ok(page)
+}
+
+pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
+    require!(row["version"] == 2, "History requires a Rust workspace");
+    let ws = root.join("workspaces").join(text(row, "id"));
+    let load = || -> Result<Vec<Point>> {
+        current(root, row)?;
+        let points = bay_history::list(&ws)?;
+        require!(!points.is_empty(), "No retained checkpoints");
+        Ok(points)
+    };
+    let mut points = load()?;
+    let mut at = 0;
+    let mut message = String::new();
+    loop {
+        let page = draw(row, &points, at, &message)?;
+        let Event::Key(key) = event::read()? else {
+            continue;
+        };
+        if key.kind != KeyEventKind::Press {
+            continue;
+        }
+        message.clear();
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => return Ok(()),
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => return Ok(()),
+            KeyCode::Down | KeyCode::Char('j') => at = (at + 1).min(points.len() - 1),
+            KeyCode::Up | KeyCode::Char('k') => at = at.saturating_sub(1),
+            KeyCode::PageDown => at = (at + page).min(points.len() - 1),
+            KeyCode::PageUp => at = at.saturating_sub(page),
+            KeyCode::Char('R') => {
+                let next = load()?;
+                at = next
+                    .iter()
+                    .position(|p| p.manifest_sha256 == points[at].manifest_sha256)
+                    .unwrap_or(0);
+                points = next;
+            }
+            KeyCode::Char('v') => {
+                draw(row, &points, at, " Verifying saved contents...")?;
+                message = match verify(root, row, &points[at]) {
+                    Ok(()) => format!(" Verified checkpoint {}", points[at].id),
+                    Err(e) => format!(" Verification failed: {e}"),
+                };
+            }
+            _ => (),
+        }
+    }
+}
