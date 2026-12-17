@@ -276,6 +276,39 @@ def first_use(lab):
         lab.bay('emergency-stop', 'stale', expect=False)
 
 
+def handoff(lab, owner):
+    def request(label):
+        pane = lab.pane(label, attach=False)
+        lab.cmd([*lab.herd, 'pane', 'run', pane, 'bay open winner'])
+        lab.screen(pane, label + '-menu', 'What would you like to do?', 6)
+        lab.keys(pane, 'k')
+        lab.screen(pane, label + '-shell', 'Start a new prompt', 5)
+        lab.keys(pane, 'k')
+        lab.screen(pane, label + '-request', 'Ask the writer', 5)
+        return pane
+
+    lab.send(owner, 'export DAILY_PROOF=original; echo owner-\"ready\"')
+    lab.screen(owner, 'writer-ready', 'owner-ready', 5)
+    stale = request('stale-lease')
+    for decision, key in [('decline', 'Escape'), ('accept', 'y')]:
+        target = request(decision)
+        lab.keys(target, 'Enter')
+        lab.screen(target, decision + '-waiting', 'Waiting up to 30 seconds', 5)
+        lab.cmd([*lab.herd, 'pane', 'send-text', owner, '\x1d'])
+        lab.screen(owner, decision + '-review', 'Hand control to', 5)
+        lab.keys(owner, key)
+        if key == 'Escape':
+            lab.screen(target, 'declined', 'request declined', 5)
+            lab.send(owner, 'echo continuing-"here"')
+            lab.screen(owner, 'still-writing', 'continuing-here', 5)
+    lab.screen(target, 'transferred', 'continuing-here', 5)
+    lab.keys(stale, 'Enter')
+    lab.screen(stale, 'old-lease', 'writer changed', 5)
+    lab.send(target, 'echo proof-"$DAILY_PROOF"')
+    lab.screen(target, 'retained-shell', 'proof-original', 5)
+    return target
+
+
 def emergency(lab):
     # Two independent registries with the same label. Deliberately lose
     # one inactive registration while stopping both reachable supervisors.
@@ -294,6 +327,7 @@ def emergency(lab):
         pane = lab.pane('running', attach=False)
         lab.cmd([*lab.herd, 'pane', 'run', pane, 'bay open winner'])
         lab.screen(pane, 'before-emergency', 'Ctrl-]', 10)
+        pane = handoff(lab, pane)
         lab.send(pane, 'echo private > saved; echo emergency-\"ready\"; sleep 60')
         lab.screen(pane, 'writing', 'emergency-ready', 5)
         path.rename(held)
@@ -507,7 +541,12 @@ def exercise(lab, omp, endpoint, qwen):
         bay('stop')
         (ws / 'project/.mcp.json').unlink()
         decoy = str(uuid.uuid4())
-        bay('exec', 'daily', '--', 'omp', '--session-id', decoy, '--model', 'fixture/daily', '-p', 'Another topic')
+        manual = lab.pane('manual', attach=False)
+        lab.cmd([*lab.herd, 'pane', 'run', manual, 'bay shell daily'])
+        lab.screen(manual, 'manual-shell', 'Ctrl-]', 10)
+        lab.send(manual, f"omp --session-id {decoy} --model fixture/daily -p 'Another topic' && echo manual-'returned'")
+        lab.screen(manual, 'manual-return', 'manual-returned', 20)
+        bay('stop')
         selected = json.loads(bay('entry', 'status'))['omp']
         newer, = (home / 'sessions').rglob(f'*{decoy}*.jsonl')
         chosen, = (home / 'sessions').rglob(f'*{selected}*.jsonl')
