@@ -757,6 +757,57 @@ fn manual_restore_binds_approval_to_reviewed_tree() {
     assert_eq!(read(&f.src.join("hello")), "original");
 }
 #[test]
+fn lost_apply_receipt_never_replays_or_promotes_unreviewed_edits() {
+    for changed in [false, true] {
+        lost_receipt(changed);
+    }
+}
+
+fn lost_receipt(changed: bool) {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let host = f.src.join("hello");
+    let draft = ws.join("project/hello");
+    fs::write(&draft, "approved").unwrap();
+    let history = f.json(&["checkpoint", "list"]);
+    let plan = f.json(&["apply", "--path", "hello", "-n", "--json"]);
+    let id = plan["plan_id"].as_str().unwrap();
+    let apply = ["apply", "--confirm", id, "--json"];
+    // Fail delivery of the receipt after the transfer has durably committed.
+    let failed = Command::new(env!("CARGO_BIN_EXE_bay"))
+        .env_clear()
+        .env("BAY_HOME", &f.root)
+        .current_dir(&f.src)
+        .args(apply)
+        .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    assert_eq!(read(&host), "approved");
+    assert_eq!(f.json(&["checkpoint", "list"]), history);
+    // Both sides now agree, but on bytes the original plan never reviewed.
+    if changed {
+        for path in [&host, &draft] {
+            fs::write(path, "newer").unwrap();
+        }
+    }
+    let replay = f.json(&apply);
+    assert_eq!(replay["receipt"], id);
+    assert_eq!(replay["already_committed"], true);
+    assert_eq!(f.json(&["checkpoint", "list"]), history);
+    if changed {
+        assert_eq!(read(&host), "newer");
+        f.bad(&["undo", id, "-n"]);
+        return;
+    }
+    let undo = f.json(&["undo", id, "-n", "--json"]);
+    f.ok(&["undo", "--confirm", undo["plan_id"].as_str().unwrap()]);
+    assert_eq!(read(&host), "original");
+    assert_eq!(read(&draft), "approved");
+    f.ok(&["checkpoint", "verify", "origin"]);
+}
+
+#[test]
 fn apply_releases_host_lock_for_full_comparison() {
     let f = Fixture::new();
     let ws = f.enroll();

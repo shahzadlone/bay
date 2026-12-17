@@ -8,7 +8,7 @@
 
 **Rust Process Draft + OMP: evaluation only.** No complete same-candidate daily-use pass is recorded here. Keep personal homes, registry data, subscriptions and valuable work outside these drills. This verdict applies to the combined workflow, not every individual capability. A reference guest result, a separate tool pilot or a later integration result cannot close it.
 
-**Next task:** qualify interrupted Apply between transfer and protection promotion. Use the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
+**Next task:** qualify the remaining native OMP tool and branch selection paths. Use the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
 
 | ID | Status | Evidence to reuse and what is still required |
 |---|---|---|
@@ -17,7 +17,7 @@
 | D2 | Partial | [Pilot](#private-process-draft-pilot): durable edits and selected session survived controller loss; all retained trees at review and source-free encrypted import matched. Library publication cuts, supervisor death during frozen capture and lost Stop reply passed. Further [crash matrix](#draft-lifecycle-and-crash-recovery) cases include reboot and machine loss. |
 | D3 | Partial | [Pilot](#private-process-draft-pilot): offline shell, scoped OMP requests, direct and wrong-model refusals, live rotation and revocation, synthetic marker scan and genuine local inference. [Broker tests](../crates/bay-broker/tests/broker.rs) cover additional service controls. Not account or subscription qualification. |
 | D4 | Partial | [Pilot](#private-process-draft-pilot): manual OMP, watch, transfer, stale request refusal, reattach, newer competing transcript, missing-history refusal, exact new turn, controller loss, console recovery, attachment hashes, three sibling turns and one adapter-assisted Qwen write. Native branch switching and native model tool calling remain unqualified. |
-| D5 | Partial | [Pilot](#private-process-draft-pilot): exchange disabled, stale approval, keep both, selected Apply, Undo, Absorb, paired rotation with independent Git indexes, console failure and manual CLI merge in both directions. [Interrupted promotion](../crates/bay-history/src/publication.rs) passed at the library boundary, not across a loss between transfer and promotion. |
+| D5 | Partial | [Pilot](#private-process-draft-pilot): exchange disabled, stale approval, keep both, selected Apply, Undo, Absorb, paired rotation with independent Git indexes, console failure and manual CLI merge in both directions. [Interrupted promotion](../crates/bay-history/src/publication.rs) and lost receipt between transfer and promotion passed separately. Not a host power-loss test. |
 | D6 | Partial | [Measured subset](#private-process-draft-pilot). **No rollout.** Shell timing, one-minute detached CPU and empty-only expiry, attached idle sample and bounded reclamation observed. Independent review and outstanding controls above remain open. |
 
 **Maintainer rule:** update this table and the next task when evidence changes. Add a dated, sanitized record with ID, source revision and candidate digest, platform and tools, command or linked protocol, observations and failure controls, recovery and cleanup, remaining exclusions and next owner. Link it from the corresponding row. A test file link is a starting point, not a run result. Reopen affected rows on regression or changed assumptions. [Status and continuation rules](planning/README.md#how-to-continue-without-losing-work).
@@ -45,6 +45,8 @@
 **W4 · persistent console filter following `2861ac6be`.** Workspace PTYs kept the search across stale approval, Trial discard and refresh. A no-match query cleared with Escape. The operator retried Stop after a failed Save on the same filtered Draft without retyping its name.
 
 ### Private Process Draft pilot
+
+**2026-12-17 · D5 · Linux x86-64 after `c1677db93`.** [Draft CLI](../crates/bay-cli/tests/draft.rs) directed receipt output to `/dev/full` after confirmation. The command failed after writing the host but before changing protection. Reconfirming the identical plan returned the original receipt without another write or promotion. Reviewed Undo restored the untouched destination. When both sides had since changed to identical new contents, protection remained unchanged and Undo refused. This simulated a lost receipt, not exhaustion of the registry disk.
 
 **2026-12-17 · D4 · Linux x86-64 after `4f8e115da`.** Same extracted host `24e6b359…` as below. In [private Herdr](../scripts/rust-daily.py) with OMP 19.7.1, inserting records into the middle of a synthetic transcript lost the first exchange from the model request. Do not rewrite OMP history. An append-only fixture with three user turns sharing one parent passed: the cold model request included the original exchange and last sibling only. The other two remained on disk unchanged, outside the active ancestry. Controller recovery and source-free import passed. This tests a selected transcript's active leaf, not interactive switching to an older leaf or recovery from arbitrary transcript edits.
 
