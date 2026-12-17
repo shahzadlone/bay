@@ -13,6 +13,7 @@ case "$phase" in
             git add .
             git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm seed
         )
+        report source inventory original
         bay enroll durable --from "$PWD/original" --network off --quiesced --yes > id
         ;;
     cut|resume) test -s id;;
@@ -23,6 +24,7 @@ ws="$BAY_HOME/workspaces/$id"
 project="$ws/project"
 checkpoint() { bay checkpoint --id "$id" "$@"; }
 state() {
+    report original inventory original
     report plan bay plan --id "$id"
     report points checkpoint list
     report project inventory "$project"
@@ -46,9 +48,14 @@ case "$phase" in
     resume)
         if grep -qw baywriter=1 /proc/cmdline; then
             test -f "$ws/scope"
+            prior=$(inventory "$ws")
             report stale bay plan --id "$id"
+            test "$(inventory "$ws")" = "$prior"
             checkpoint verify origin >/dev/null
             test ! -e "$ws/scope"
+            reconciled=$(inventory "$ws")
+            checkpoint verify origin >/dev/null
+            test "$(inventory "$ws")" = "$reconciled"
             test "$(cat "$project/active")" = newer-than-checkpoint
             test "$(cat "$ws/home/active")" = private-writer
         fi
@@ -58,11 +65,11 @@ case "$phase" in
         fi
         exit 0;;
 esac
-echo "stage-$phase" > "$project/tracked"
-git -C "$project" add tracked
 echo "saved-$phase" > "$project/tracked"
 report saved inventory "$project"
 checkpoint --label "$phase" >> saves
+echo "stage-$phase" > "$project/tracked"
+git -C "$project" add tracked
 echo "latest-$phase" > "$project/tracked"
 echo "ignored-$phase" > "$project/ignored"
 echo "untracked-$phase" > "$project/untracked"

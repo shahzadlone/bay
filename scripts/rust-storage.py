@@ -85,7 +85,22 @@ def save_pressure(ws):
         finally:
             os.close(master)
             os.close(slave)
+    # Pin the first manual point, then fill all three rolling slots.
+    pinned = json.loads(bay('checkpoint', 'list'))[0]['id']
+    pin = ['checkpoint', 'pin', pinned]
+    bay(*pin, '--confirm', json.loads(bay(*pin, '-n'))['plan_id'])
+    marker = ws / 'project/marker'
+    current = marker.read_bytes()
+    expected = {'origin': current[::-1], pinned: current}
+    rolling = []
+    for i in range(3):
+        marker.write_bytes(bytes([i]))
+        point = bay('checkpoint', '--save-anyway', '--label', f'rolling-{i}')
+        rolling.append(point)
+        expected[point] = marker.read_bytes()
+    marker.write_bytes(current)
     points = bay('checkpoint', 'list')
+    require({p['id'] for p in json.loads(points)} == set(expected), 'retention not full')
     (ws / 'project/pressure').write_bytes(os.urandom(65536))
     for blocks in (256, 260):
         with exhaust(blocks):
@@ -97,6 +112,18 @@ def save_pressure(ws):
             require(bay('checkpoint', 'list') == points, 'published a failed save')
             require(not json.loads(bay('checkpoint', 'usage'))['cleanup_pending'],
                     'abandoned capture survived offline recovery')
+        for point, data in expected.items():
+            dest = ws.parents[2] / f'extract-{blocks}-{point}'
+            bay('checkpoint', 'extract', point, '--out', dest)
+            require([p.name for p in dest.iterdir()] == ['marker'] and (dest / 'marker').read_bytes() == data,
+                    'failed save lost checkpoint contents')
+            shutil.rmtree(dest)
+    retry = bay('checkpoint', '--save-anyway', '--label', 'retried')
+    retained = json.loads(bay('checkpoint', 'list'))
+    require({p['id'] for p in retained} == (set(expected) - {rolling[0]}) | {retry}
+            and any(p['id'] == pinned and p['pinned'] for p in retained)
+            and any(p['id'] == 'origin' and p['protected'] for p in retained), 'wrong expiry on retry')
+    bay('checkpoint', 'verify', retry)
     (ws / 'project/pressure').unlink()
     print('Checkpoint: low-space refusal, PTY cancel/save, reserve and interrupted capture passed', flush=True)
 

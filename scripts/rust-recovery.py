@@ -328,6 +328,7 @@ def reboot(lab, args, cmd, env):
                 return value
 
             def snapshot():
+                require(read('original') == original, 'original checkout changed')
                 plan = json.loads(read('plan'))
                 require(plan['phase'] == 'stopped' and plan['network'] == 'off'
                         and plan['binding'] == '/scratch/original', 'unexpected recovery plan')
@@ -336,6 +337,7 @@ def reboot(lab, args, cmd, env):
                         and len(rows) == 1 + len(saved), 'unexpected checkpoint after boot')
                 trees = {key: read(key) for key in ('project', 'home', 'history')}
                 points = {p['id']: read('tree-' + p['id']) for p in reversed(rows)}
+                require(points['origin'] == original, 'Beginning differs from pre-enrollment checkout')
                 for row in rows[:-1]:
                     require(points[row['id']] == saved[row['label']], 'wrong extracted checkpoint')
                 return plan['id'], rows, trees, points
@@ -344,6 +346,8 @@ def reboot(lab, args, cmd, env):
                 boot, kernel = read('boot').split()
                 require(str(uuid.UUID(boot)) not in boots, 'reused kernel boot')
                 boots.add(boot)
+                if phase == 'seed':
+                    original = read('source')
                 if args.active_writer and phase == 'resume':
                     require(json.loads(read('stale'))['phase'] == 'unknown', 'stale owner looked stopped')
                 if previous is not None:
