@@ -167,20 +167,28 @@ def timer_boundary(run, terminal, ws):
         assert (proc / 'cmdline').read_bytes().split(b'\0')[1:] == [b'__serve', collision.name.encode(), b'']
         assert b'BAY_HOME=' + bytes(ws.parents[1]) in (proc / 'environ').read_bytes().split(b'\0')
         signal.pidfd_send_signal(frozen, signal.SIGSTOP)
-        with socket.socket(socket.AF_UNIX) as queued:
+        endpoint = str(collision / 'control.sock')
+        with socket.socket(socket.AF_UNIX) as abandoned:
+            abandoned.connect(endpoint)
+        with socket.socket(socket.AF_UNIX) as probe, socket.socket(socket.AF_UNIX) as queued:
+            probe.settimeout(10)
+            probe.connect(endpoint)
+            probe.sendall(b'status\n')
             queued.settimeout(10)
-            queued.connect(str(collision / 'control.sock'))
+            queued.connect(endpoint)
             queued.sendall(b'stop\n')
             # Use an independent real expiry, not a shorter test-only clock.
             idle_boundary(run, terminal, ws)
             signal.pidfd_send_signal(frozen, signal.SIGCONT)
+            assert probe.makefile('rb').readline() == b'detached\n'
             assert queued.recv(512).startswith(b'stopped')
             assert select.select([frozen], [], [], 10)[0]
         os.close(frozen)
         frozen = None
         def causes(path):
             return [p['cause'] for p in json.loads(run('checkpoint', 'list', '--id', path.name))]
-        assert causes(collision) == ['stop', 'beginning']
+        observed = causes(collision)
+        assert observed == ['stop', 'beginning'], observed
         assert json.loads(run('terminals', '--id', blocked.name))['error']
         terminal(['open', blocked.name], b'Ctrl-]', b'unlink blocker && echo removed=$((9*8))\r',
                  proof=b'removed=72')

@@ -656,7 +656,7 @@ impl Run<'_> {
                 stream.set_read_timeout(Some(Duration::from_millis(250)))?;
                 stream.set_write_timeout(Some(Duration::from_millis(250)))?;
                 let Ok(op) = message(&mut stream) else {
-                    self.timed_save();
+                    self.timed_save(&listener)?;
                     continue;
                 };
                 match self.handle(&mut stream, &op) {
@@ -676,7 +676,7 @@ impl Run<'_> {
                     }
                 }
             }
-            self.timed_save();
+            self.timed_save(&listener)?;
         }
         Ok(())
     }

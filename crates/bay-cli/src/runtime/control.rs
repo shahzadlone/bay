@@ -161,19 +161,23 @@ impl Run<'_> {
     }
     // A waiting Stop owns this tick. Start the next interval after capture
     // finishes, even when the scan took longer than the interval.
-    pub(super) fn timed_save(&mut self) {
+    pub(super) fn timed_save(&mut self, listener: &std::os::unix::net::UnixListener) -> Result<()> {
         let minutes = self.cfg.checkpoints.interval_minutes;
         if minutes == 0
             || (self.job.is_none() && self.shells.is_empty())
             || self.last_save.elapsed().as_secs() < minutes * 60
+            // A probe can precede Stop in the accept queue. Leave the deadline
+            // due while servicing waiting clients, including disconnected ones.
+            || terminal::ready(listener.as_raw_fd(), -1, 0)?.0
         {
-            return;
+            return Ok(());
         }
         self.problem = self
             .capture("timer", None, false)
             .err()
             .map(|err| err.to_string());
         self.last_save = Instant::now();
+        Ok(())
     }
 
     pub(super) fn maintain(&mut self) -> Result<bool> {
