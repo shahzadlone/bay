@@ -6,12 +6,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import pty
 import re
 import runpy
+import select
 import secrets
 import shutil
 import shlex
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -399,6 +402,72 @@ def handoff(lab, owner):
     return target
 
 
+def prompt_cost(lab):
+    # Time to execute a first command, not just print a banner. Warm means
+    # reconnecting to the same detached Bay; native starts another shell.
+    root = lab.root / 'guided'
+    env = dict(lab.env, TERM='xterm-256color')
+    def measure(argv, leave):
+        master, slave = pty.openpty()
+        token = secrets.token_hex(6)
+        start = time.monotonic()
+        child = subprocess.Popen(argv, stdin=slave, stdout=slave, stderr=slave, cwd=root, env=env)
+        os.close(slave)
+        try:
+            os.write(master, f'echo ran-"{token}"\r'.encode())
+            data = bytearray()
+            marker = ('ran-' + token).encode()
+            while marker not in data:
+                remain = start + 6 - time.monotonic()
+                require(remain > 0 and select.select([master], [], [], remain)[0], 'no interactive response')
+                data.extend(os.read(master, 4096))
+            elapsed = (time.monotonic() - start) * 1000
+            os.write(master, leave)
+            require(child.wait(6) == 0, 'shell failed to detach or exit')
+            return round(elapsed, 2)
+        finally:
+            os.close(master)
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+    rows = []
+    try:
+        for _ in range(4):
+            native = measure(['/bin/bash', '--noprofile', '--norc', '-i'], b'exit\r')
+            draft = measure([lab.bin], b'\x1d')
+            rows.append((native, draft))
+        print('First command ms (native, Draft), cold then reattachments:', rows)
+    finally:
+        lab.bay('stop', 'winner', expect=False)
+
+
+def memory_cost(lab, owner, other):
+    def anon():
+        return int(dict(line.split() for line in (lab.cg / 'memory.stat').read_text().splitlines())['anon'])
+    ws = lab.stores['daily'] / 'workspaces' / other
+    peer = lab.pane('concurrent', attach=False)
+    lab.cmd([*lab.herd, 'pane', 'run', peer, 'bay open second'])
+    lab.screen(peer, 'paired-shell', 'Ctrl-]', 8)
+    scope = Path((ws / 'scope').read_text())
+    for name in ('memory.max', 'cpu.max'):
+        limit = scope / name
+        require(not limit.exists() or limit.read_text().split()[0] == 'max', 'per-workspace resource cap')
+    before = anon()
+    lab.send(peer, """python3 -IB -c 'data=bytearray(32*1024*1024); print("allocated",len(data)); input()'""")
+    lab.screen(peer, 'paired-allocated', 'allocated 33554432', 8)
+    peak = anon()
+    require(peak >= before + 24 * 2**20, 'missing shared memory charge')
+    lab.send(owner, 'echo independent > sibling; echo independent-"written"')
+    lab.screen(owner, 'paired-owner', 'independent-written', 5)
+    lab.keys(peer, 'Enter')
+    lab.send(peer, 'test ! -e sibling && echo released-"ok"')
+    lab.screen(peer, 'paired-released', 'released-ok', 8)
+    eventually(lambda: anon() < peak - 24 * 2**20, 5, 'anonymous memory reclamation')
+    print('Two live Drafts, lab anonymous KiB (before, allocated, released):',
+          before // 1024, peak // 1024, anon() // 1024)
+    return scope
+
+
 def emergency(lab):
     # Two independent registries with the same label. Deliberately lose
     # one inactive registration while stopping both reachable supervisors.
@@ -418,6 +487,7 @@ def emergency(lab):
         lab.cmd([*lab.herd, 'pane', 'run', pane, 'bay open winner'])
         lab.screen(pane, 'before-emergency', 'Ctrl-]', 10)
         pane = handoff(lab, pane)
+        second_scope = memory_cost(lab, pane, other)
         lab.send(pane, 'echo private > saved; echo emergency-\"ready\"; sleep 60')
         lab.screen(pane, 'writing', 'emergency-ready', 5)
         path.rename(held)
@@ -427,6 +497,7 @@ def emergency(lab):
         require(not path.exists() and lab.bay('plan', cwd=lab.root / 'guided', expect=False).returncode,
                 'missing workspace was implicitly recreated or ignored')
         held.rename(path)
+        require(not second_scope.exists(), 'secondary scope survived emergency stop')
         require(lab.bay('checkpoint', 'list', '--id', other).stdout == before, 'emergency fabricated a save')
         require(lab.bay('exec', 'winner', '--', 'cat', 'saved').stdout.strip() == 'private', 'lost prior writes')
         lab.bay('start', other)
@@ -458,6 +529,7 @@ def offline(lab, endpoint):
     lab.screen(pane, 'cancel', 'cancelled-ok', 5)
     require(not json.loads(lab.bay('list', '--json').stdout), 'cancel created a workspace')
     first_use(lab)
+    prompt_cost(lab)
     emergency(lab)
     ident = lab.bay('enroll', 'plain-off', '--from', source, '--network', 'off', '--quiesced', '--yes').stdout.strip()
     lab.bay('checkpoint', 'verify', 'origin', '--id', ident)

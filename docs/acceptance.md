@@ -8,7 +8,7 @@
 
 **Rust Process Draft + OMP: evaluation only.** No complete same-candidate daily-use pass is recorded here. Keep personal homes, registry data, subscriptions and valuable work outside these drills. This verdict applies to the combined workflow, not every individual capability. A reference guest result, a separate tool pilot or a later integration result cannot close it.
 
-**Next task:** measure interactive startup and reclamation with two independent active scopes. Repeat the publication cuts through the supervisor. Use the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
+**Next task:** repeat the publication cuts through the supervisor and exercise manual conflict recovery. Use the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
 
 | ID | Status | Evidence to reuse and what is still required |
 |---|---|---|
@@ -18,7 +18,7 @@
 | D3 | Partial | [Pilot](#private-process-draft-pilot): offline shell, scoped OMP requests, direct and wrong-model refusals, live rotation and revocation, synthetic marker scan and genuine local inference. [Broker tests](../crates/bay-broker/tests/broker.rs) cover additional service controls. Not account or subscription qualification. |
 | D4 | Partial | [Pilot](#private-process-draft-pilot): manual OMP, watch, transfer, stale request refusal, reattach, newer competing transcript, missing-history refusal, exact new turn, controller loss, console recovery, attachment hashes, selected branch ancestry and one adapter-assisted Qwen write. Multiple divergent branches and native model tool calling remain unqualified. |
 | D5 | Partial | [Pilot](#private-process-draft-pilot): exchange disabled, stale approval, keep both, selected Apply, Undo, Absorb, paired rotation with independent Git indexes and console failure. Need manual merge and interruption at promotion. |
-| D6 | Partial | [Measured subset](#private-process-draft-pilot). **No rollout.** Missing interactive cost, reclamation and independent review, as well as outstanding controls above. |
+| D6 | Partial | [Measured subset](#private-process-draft-pilot). **No rollout.** Shell timing and bounded reclamation observed. Missing sustained idle CPU, independent review and outstanding controls above. |
 
 **Maintainer rule:** update this table and the next task when evidence changes. Add a dated, sanitized record with ID, source revision and candidate digest, platform and tools, command or linked protocol, observations and failure controls, recovery and cleanup, remaining exclusions and next owner. Link it from the corresponding row. A test file link is a starting point, not a run result. Reopen affected rows on regression or changed assumptions. [Status and continuation rules](planning/README.md#how-to-continue-without-losing-work).
 
@@ -29,6 +29,7 @@
 **Combined kit · Rust through `faf639ab6`**, Linux x86-64 7.3.8-1-cachyos, archive SHA-256 `da545141f68a8e90a2075f8df905ccd946a5dd00100a32b13a042fff61662d45`, host `820c7d1f3a79bd2633fd038d2379b9f9e3165e0cba2a0b1770076e1e2b68a232`. `make rust-package`, extracted checksums, the [guarded daily pilot](reference/rust.md#reproduce-the-private-omp-pilot) with `--qwen`, `rust-workspaces.py` with both Pi and runsc, `rust-storage.py` and `rust-trials.py` passed. The host now includes the history staging and console fixes. Private synthetic inputs only. This supersedes earlier kit results only for repeated cases.
 
 - **D5:** Git-wide Apply and targeting `.git/index` refused. After Undo, ordinary Apply preserved the host-only note and Beginning. Explicit Resolve to source made project contents agree and promoted the paired checkpoint tied to that receipt. Both extracted trees matched their respective independent inventories, including distinct Git indexes. Reversing both writes retained protection and host staging.
+- **D6, separate same-kit [daily pilot](../scripts/rust-daily.py) without `--qwen`:** from process creation to a unique command response, fresh Bash took 1.69 ms versus 51.39 ms for opening a stopped Draft. Three more pairs (fresh Bash versus reattaching that Draft) had medians 1.78 / 17.02 ms, maxima 1.85 / 17.03 ms. No model loading included. In two concurrent Draft shells a Python child allocated and touched 32 MiB while the other shell wrote an independent file. Whole-lab anonymous memory was 49,504 → 85,384 → 49,524 KiB before, during and after. The second shell did not see the first shell's file. Both shells stayed open through reclamation; the second cgroup disappeared after emergency stop. This is neither a per-agent footprint nor a fleet capacity result.
 - **D6:** `rust-cost.py --samples 7 --sysroot "$(rustc --print sysroot)"` with the extracted host, Git 2.56.1 and rustc 1.85.1. Milliseconds, median / nearest-rank p95 after warm-up:
 
 | Operation | Native | Process Draft |
