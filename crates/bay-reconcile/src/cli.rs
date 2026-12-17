@@ -117,14 +117,14 @@ struct Preview<'a> {
     plan: &'a Plan,
 }
 
-fn now() -> Result<u64> {
+pub(crate) fn now() -> Result<u64> {
     Ok(SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| Error::Unsafe("invalid operator clock"))?
         .as_secs())
 }
 
-fn describe(file: Option<&Image>) -> String {
+pub(crate) fn describe(file: Option<&Image>) -> String {
     match file {
         Some(file) => format!(
             "{} bytes {:04o} sha256:{}",

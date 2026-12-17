@@ -188,6 +188,62 @@ pub fn changed(ws: &Path) -> Result<u64> {
     Ok(tree::differences(&files, &state.base))
 }
 
+/// One exact saved file, reviewed by the host console. Confirmation uses
+/// the ordinary Apply plan, including the lock, policy and destination checks.
+pub struct FileReview {
+    pub plan_id: Option<String>,
+    pub action: String,
+    pub sensitive: bool,
+    pub base: String,
+    pub incoming: String,
+    pub destination: String,
+}
+
+pub fn review_file(
+    ws: &Path,
+    host: &Path,
+    point: &str,
+    manifest: &str,
+    path: String,
+    policy: &dyn BeforeWrite,
+) -> Result<FileReview> {
+    tree::validate(&path)?;
+    let (store, state) = Store::load(ws)?;
+    if state.host != host {
+        return Err(Error::Unsafe("unapproved host path"));
+    }
+    let mut pair = Pair::open(ws, host)?;
+    pair.revalidate(&state)?;
+    let request = review::Request {
+        direction: review::Direction::Apply,
+        from: Some(point.to_owned()),
+        paths: vec![path],
+        choice: None,
+        save_as: None,
+        merge_dir: None,
+        undo: None,
+    };
+    pair.select(&request, Some(policy))?;
+    let plan = review::Plan::build(&pair, &state, &store, request, cli::now()?)?;
+    if plan.checkpoint_sha256.as_deref() != Some(manifest) {
+        return Err(Error::Stale);
+    }
+    let [entry] = plan.entries.as_slice() else {
+        return Err(Error::Unsafe("No changes to apply"));
+    };
+    Ok(FileReview {
+        plan_id: plan
+            .executable()
+            .then(|| store.remember(&plan))
+            .transpose()?,
+        action: format!("{:?}", entry.action),
+        sensitive: entry.automation_or_executable,
+        base: cli::describe(entry.base.as_ref()),
+        incoming: cli::describe(entry.source.as_ref()),
+        destination: cli::describe(entry.before.as_ref()),
+    })
+}
+
 /// Returns a receipt only for a newly committed, nonempty outbound Apply.
 pub fn run(ws: &Path, host: &Path, args: &[String]) -> Result<Option<String>> {
     cli::run(ws, host, args, None)

@@ -105,7 +105,7 @@ pub(super) fn compare(ws: &Path, point: &Point) -> Result<()> {
     Ok(())
 }
 
-fn choose_path() -> Result<Option<String>> {
+pub(super) fn choose_path(title: &str, effect: &str) -> Result<Option<String>> {
     use crossterm::event::KeyModifiers;
     let (width, height) = terminal::size()?;
     require!(
@@ -116,11 +116,8 @@ fn choose_path() -> Result<Option<String>> {
     let mut out = io::stdout().lock();
     loop {
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
-        writeln!(out, " BAY / Restore one file or directory\r")?;
-        writeln!(
-            out,
-            " Exact replacement. Later additions inside the selection disappear.\r"
-        )?;
+        writeln!(out, " BAY / {title}\r")?;
+        writeln!(out, " {effect}\r")?;
         writeln!(
             out,
             " Project-relative path. Enter previews / Esc cancels\r"
@@ -160,7 +157,11 @@ pub(super) fn review(
 ) -> Result<String> {
     let undo = operation == 'u';
     let path = if operation == 't' {
-        let Some(path) = choose_path()? else {
+        let Some(path) = choose_path(
+            "Restore one file or directory",
+            "Exact replacement. Later additions inside the selection disappear.",
+        )?
+        else {
             return Ok(" Cancelled".into());
         };
         Some(path)

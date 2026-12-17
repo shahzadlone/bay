@@ -755,6 +755,47 @@ def exercise(base, runsc, pi, soak):
         print(target + ': same identity, private file, PTY and cold stop passed')
     if pi:
         exercise_pi()
+    host = base / 'publish'
+    host.mkdir(mode=0o700)
+    target = host / 'example'
+    target.write_text('original')
+    source = run('enroll', 'publish', '--from', host, '--quiesced', '--allow-exchange', '--yes')
+    private = state / 'workspaces' / source / 'project/example'
+    private.write_text('approved')
+    point = run('checkpoint', '--id', source)
+    private.write_text('newer')
+    def saved_apply(fd, wait, screen):
+        os.write(fd, b'/publish\rh')
+        wait(point.encode())
+        for step in ('cancel', 'stale', 'conflict', 'commit'):
+            screen.clear()
+            os.write(fd, b'aexample\r')
+            wait(b'Apply / Checkpoint ' + point.encode())
+            wait(b'HOST: ' + bytes(host))
+            wait(hashlib.sha256(b'approved').hexdigest().encode())
+            if step == 'conflict':
+                wait(b'No write.')
+                os.write(fd, b'A')
+                wait(b'No changes applied')
+                assert target.read_text() == 'concurrent edit'
+                target.write_text('original')
+                continue
+            wait(b'A confirm Apply to HOST')
+            if step == 'stale':
+                target.write_text('concurrent edit')
+            os.write(fd, b'n' if step == 'cancel' else b'A')
+            if step == 'commit':
+                wait(b'Applied to host. Receipt: ')
+                wait(b'Receipt: ' + re.search(rb'Review: ([0-9a-f]{64})', screen)[1])
+                assert target.read_text() == 'approved'
+            else:
+                wait(b'Cancelled' if step == 'cancel' else b'Apply failed')
+                assert target.read_text() == ('original' if step == 'cancel' else 'concurrent edit')
+            assert private.read_text() == 'newer'
+        os.write(fd, b'q')
+        wait(b'Workspaces')
+    terminal(['-i'], b'Workspaces', saved_apply)
+    print('History: saved Apply cancelled, rejected stale host, blocked conflict, committed without rewind')
     if soak:
         adopt(settings_text + '\n[lifecycle]\non_empty="keep"\nidle_shutdown_minutes=1\n')
         timer_boundary(run, terminal, ws)

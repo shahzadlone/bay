@@ -32,9 +32,9 @@ fn preview(args: &[String], hash: &str) -> Result<bool> {
     }
 }
 
-struct BeforeWrite<'a> {
-    ws: &'a Path,
-    cfg: &'a Config,
+pub(crate) struct BeforeWrite<'a> {
+    pub(crate) ws: &'a Path,
+    pub(crate) cfg: &'a Config,
 }
 impl bay_reconcile::BeforeWrite for BeforeWrite<'_> {
     fn checkpoint(&self, id: &str) -> bay_reconcile::Result<(tempfile::TempDir, String)> {
