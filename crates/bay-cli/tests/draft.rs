@@ -248,6 +248,61 @@ fn profile_head_changes_require_review_for_each_follower() {
 }
 
 #[test]
+fn checkpoint_review_resolves_presets_and_replaces_write_triggers() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let candidate = ws.join("bay.toml");
+    let base = fs::read_to_string(&candidate).unwrap();
+    for preset in ["manual", "minimal", "balanced", "frequent"] {
+        for retain in ["3", "\"all\""] {
+            let settings =
+                format!("{base}\n[checkpoints]\nfrequency='{preset}'\nretain={retain}\n");
+            fs::write(&candidate, settings).unwrap();
+            let preview = f.ok(&["config", "refresh", "-n"]);
+            let hash = preview.split_once("Review ID: ").unwrap().1;
+            f.ok(&["config", "refresh", "--confirm", hash]);
+            let plan = f.json(&["plan"]);
+            let effective = &plan["checkpoints"];
+            assert_eq!(effective["on_stop"], preset != "manual");
+            assert_eq!(effective["on_open"], preset == "frequent");
+            assert_eq!(effective["on_handoff"], preset == "frequent");
+            assert_eq!(
+                effective["retain"],
+                serde_json::from_str::<Value>(retain).unwrap()
+            );
+            let writes = matches!(preset, "balanced" | "frequent");
+            assert_eq!(
+                effective["before_write"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&"restore".into()),
+                writes
+            );
+        }
+    }
+    fs::write(&candidate, format!("{base}\n[checkpoints]\nfrequency='frequent'\non_stop=false\non_open=false\nbefore_write=['restore']\ninterval_minutes=2\n")).unwrap();
+    let preview = f.ok(&["config", "refresh", "-n"]);
+    assert!(
+        preview
+            .contains("stop=false open/reattach=false handoff=true · before=restore · every 2 min")
+    );
+    assert_eq!(f.json(&["plan"])["checkpoints"]["on_stop"], true);
+    f.ok(&[
+        "config",
+        "refresh",
+        "--confirm",
+        preview.split_once("Review ID: ").unwrap().1,
+    ]);
+    let status = f.json(&["status", "--json"]);
+    assert_eq!(
+        status["checkpoints"]["before_write"],
+        serde_json::json!(["restore"])
+    );
+    assert_eq!(status["checkpoints"]["on_stop"], false);
+    assert!(f.ok(&["status"]).contains("before=restore · every 2 min"));
+}
+
+#[test]
 fn inherited_changes_are_visible_but_never_self_approve() {
     let f = Fixture::new();
     let ws = f.enroll();

@@ -252,6 +252,7 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
         locked.barrier.kind,
         toml::to_string_pretty(&locked)?
     );
+    eprintln!("{}", locked.checkpoints);
     if let Some(original) = workspace.original() {
         eprintln!(
             "Edits and deletions immediately change {original:?}. Keep all external writers stopped while Bay owns it."
@@ -414,9 +415,11 @@ fn proposal(root: &Path, ws: &Path, cfg: &Config) -> Result<Config> {
 
 fn preview(root: &Path, ws: &Path, cfg: &Config, next: &Config, hash: &str) -> Result<()> {
     println!(
-        "Active:\n{}\nProposed:\n{}\nReview ID: {hash}",
+        "Active:\n{}\n{}\nProposed:\n{}\n{}\nReview ID: {hash}",
         toml::to_string_pretty(cfg)?,
-        toml::to_string_pretty(next)?
+        cfg.checkpoints,
+        toml::to_string_pretty(next)?,
+        next.checkpoints
     );
     bay_profiles::install(root, ws, &next.pins, true)?;
     io::stdout().flush()?;

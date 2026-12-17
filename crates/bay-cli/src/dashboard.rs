@@ -34,6 +34,7 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool) -> Resu
     let review = preference_state(root, ws, cfg);
     value["settings_pending"] = (review != "current").into();
     value["settings_review"] = review.into();
+    value["checkpoints"] = cfg.checkpoints.effective();
     value["entry_argv"] =
         if cfg.barrier.private_kernel() && cfg.entry.kind == "shell" && cfg.entry.argv.is_empty() {
             json!(["/bin/sh"])
@@ -62,6 +63,7 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool) -> Resu
         cfg.entry.kind,
         text(&value, "settings_review")
     );
+    println!("{}", cfg.checkpoints);
     Ok(())
 }
 

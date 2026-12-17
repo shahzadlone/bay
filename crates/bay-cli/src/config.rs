@@ -95,6 +95,21 @@ fn keep() -> String {
     "keep".into()
 }
 impl Checkpoints {
+    const WRITES: [&'static str; 5] = ["apply", "absorb", "restore", "migrate", "peer-accept"];
+
+    fn writes(&self) -> impl Iterator<Item = &'static str> + '_ {
+        Self::WRITES.into_iter().filter(|event| self.before(event))
+    }
+
+    pub fn effective(&self) -> serde_json::Value {
+        serde_json::json!({
+            "frequency": self.frequency, "retain": self.retain,
+            "on_open": self.open(), "on_stop": self.stop(), "on_handoff": self.handoff(),
+            "before_write": self.writes().collect::<Vec<_>>(),
+            "interval_minutes": self.interval_minutes
+        })
+    }
+
     pub fn stop(&self) -> bool {
         self.on_stop.unwrap_or(self.frequency != "manual")
     }
@@ -117,6 +132,32 @@ impl Checkpoints {
         }
     }
 }
+impl std::fmt::Display for Checkpoints {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Checkpoints: {} · retain ", self.frequency)?;
+        match self.limit() {
+            Some(count) => write!(f, "{count}")?,
+            None => f.write_str("all")?,
+        }
+        write!(
+            f,
+            " · stop={} open/reattach={} handoff={} · before=",
+            self.stop(),
+            self.open(),
+            self.handoff()
+        )?;
+        let mut writes = self.writes();
+        f.write_str(writes.next().unwrap_or("none"))?;
+        for event in writes {
+            write!(f, ",{event}")?;
+        }
+        match self.interval_minutes {
+            0 => f.write_str(" · timer off"),
+            n => write!(f, " · every {n} min"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Network {
@@ -255,10 +296,9 @@ impl Config {
                     .checkpoints
                     .before_write
                     .as_ref()
-                    .is_none_or(|list| list.iter().all(|e| matches!(
-                        e.as_str(),
-                        "apply" | "absorb" | "restore" | "migrate" | "peer-accept"
-                    )))
+                    .is_none_or(|list| list
+                        .iter()
+                        .all(|e| Checkpoints::WRITES.contains(&e.as_str())))
                 && !matches!(&self.checkpoints.retain,Retain::All(s) if s!="all"),
             "unsupported checkpoint policy"
         );
