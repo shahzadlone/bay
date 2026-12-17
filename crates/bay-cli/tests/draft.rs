@@ -1057,6 +1057,60 @@ fn selective_restore_is_exact_inside_scope_and_keeps_unrelated_work() {
 }
 
 #[test]
+fn single_slot_restore_keeps_the_preimage_without_pinning_the_source() {
+    for partial in [false, true] {
+        let f = Fixture::new();
+        let defaults = f.root.join("defaults.toml");
+        fs::write(
+            &defaults,
+            "[checkpoints]\nallow_pinning=false\nretain=1\nbefore_write=['restore']\n",
+        )
+        .unwrap();
+        fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+        let ws = f.enroll();
+        let file = ws.join("project/hello");
+        fs::write(&file, "selected").unwrap();
+        let selected = f.ok(&["checkpoint"]);
+        fs::write(&file, "newest").unwrap();
+        fs::write(ws.join("project/sibling"), "later").unwrap();
+        let mut restore = vec!["restore", &selected];
+        if partial {
+            restore.extend(["--path", "hello"]);
+        }
+        let plan = f.json(&[&restore[..], &["-n"]].concat());
+        f.ok(&[
+            &restore[..],
+            &["--confirm", plan["plan_id"].as_str().unwrap()],
+        ]
+        .concat());
+        assert_eq!(read(&file), "selected");
+        assert_eq!(ws.join("project/sibling").exists(), partial);
+        let history = f.json(&["checkpoint", "list"]);
+        assert_eq!(history.as_array().unwrap().len(), 2);
+        assert_eq!(history[0]["cause"], "restore");
+        assert_eq!(history[0]["tree_sha256"], plan["changes"]["before_sha256"]);
+        assert_eq!(history[0]["pinned"], false);
+        f.bad(&["checkpoint", "verify", &selected]);
+        let receipts = f.json(&["checkpoint", "receipts"]);
+        let id = receipts[0]["id"].as_str().unwrap();
+        let undo = f.json(&["restore", "--undo", id, "-n"]);
+        f.ok(&[
+            "restore",
+            "--undo",
+            id,
+            "--confirm",
+            undo["plan_id"].as_str().unwrap(),
+        ]);
+        assert_eq!(read(&file), "newest");
+        assert_eq!(read(&ws.join("project/sibling")), "later");
+        assert_eq!(
+            f.json(&["checkpoint", "list"])[0]["tree_sha256"],
+            plan["changes"]["after_sha256"]
+        );
+    }
+}
+
+#[test]
 fn manual_restore_binds_approval_to_reviewed_tree() {
     let f = Fixture::new();
     let ws = f.enroll();

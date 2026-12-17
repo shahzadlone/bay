@@ -18,8 +18,8 @@ pub use budget::{
 };
 pub use disk::{Capacity, capacity};
 pub use restore::{
-    Preview, Receipt, import_file, preview, preview_undo, receipts, reconcile, restore,
-    restore_reviewed, saved_diff, selected_restore, undo_restore,
+    BeforeRestore, Preview, Receipt, import_file, preview, preview_undo, receipts, reconcile,
+    restore, restore_reviewed, saved_diff, selected_restore, undo_restore,
 };
 pub use store::Point;
 

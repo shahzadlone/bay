@@ -86,6 +86,13 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let (id, options) = args
         .split_first()
         .ok_or_else(|| Error::Refused("restore CHECKPOINT [-n | --confirm PLAN]".into()))?;
+    let policy = if cfg.checkpoints.before("restore") {
+        bay_history::BeforeRestore::Save {
+            retain: cfg.checkpoints.limit(),
+        }
+    } else {
+        bay_history::BeforeRestore::Skip
+    };
     if id == "--undo" {
         let (receipt, options) = options
             .split_first()
@@ -102,11 +109,7 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
                 &serde_json::json!({"plan_id":hash,"undo":receipt,"source":original.source,"target":target,"before":original.after_sha256,"after":original.before_sha256,"changes":changes}),
             );
         }
-        bay_history::undo_restore(ws, receipt, true)?;
-        if cfg.checkpoints.before("restore") {
-            bay_history::save(ws, "restore", None, cfg.checkpoints.limit())?;
-        }
-        bay_history::undo_restore(ws, receipt, false)?;
+        bay_history::undo_restore(ws, receipt, policy)?;
         return Ok(());
     }
     let (path, options) = match options {
@@ -117,30 +120,12 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     if preview(options, &hash)? {
         output(&serde_json::json!({"plan_id":hash,"changes":plan,"target":target,"path":path}))
     } else {
-        let execute = || match path {
-            Some(scope) => bay_history::selected_restore(ws, id, scope, Some(&plan)).map(|_| ()),
-            None => bay_history::restore_reviewed(ws, id, &plan.before_sha256),
-        };
-        if cfg.checkpoints.before("restore") && plan.before_sha256 != plan.after_sha256 {
-            let points = bay_history::list(ws)?;
-            let point = points
-                .iter()
-                .find(|p| p.id == *id)
-                .ok_or_else(|| Error::Refused("checkpoint expired".into()))?;
-            let pin = !point.protected && !point.pinned;
-            if pin {
-                bay_history::pin(ws, id, true, false, None)?;
+        match path {
+            Some(scope) => {
+                bay_history::selected_restore(ws, id, scope, Some((&plan, policy))).map(|_| ())?
             }
-            let result = bay_history::save(ws, "restore", None, cfg.checkpoints.limit())
-                .map(|_| ())
-                .and_then(|_| execute());
-            if pin {
-                bay_history::pin(ws, id, false, false, cfg.checkpoints.limit())?;
-            }
-            result?;
-            return Ok(());
+            None => bay_history::restore_reviewed(ws, id, &plan, policy)?,
         }
-        execute()?;
         Ok(())
     }
 }

@@ -1,4 +1,4 @@
-use bay_history::{Error, Result, list, pin, promote_matched, save, verify};
+use bay_history::{BeforeRestore, Error, Result, list, pin, promote_matched, save, verify};
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -165,12 +165,12 @@ fn exact_restore_and_undo_reject_stale_inputs_and_keep_later_undo_after_expiry()
     assert_eq!(preview.added, ["file"]);
     assert_eq!(preview.removed, ["added"]);
     fs::write(p.join("added"), "after review")?;
-    assert!(bay_history::restore_reviewed(&ws, "origin", &preview.before_sha256).is_err());
+    assert!(bay_history::restore_reviewed(&ws, "origin", &preview, BeforeRestore::Skip).is_err());
     bay_history::restore(&ws, "origin", true, None)?;
     assert!(bay_history::receipts(&ws)?.is_empty());
     assert_eq!(fs::read(p.join("added"))?, b"after review");
     let preview = bay_history::preview(&ws, "origin")?;
-    bay_history::restore_reviewed(&ws, "origin", &preview.before_sha256)?;
+    bay_history::restore_reviewed(&ws, "origin", &preview, BeforeRestore::Skip)?;
     assert!(!p.join("added").exists());
     assert_eq!(fs::read(p.join("file"))?, b"start");
     let receipt = bay_history::receipts(&ws)?.remove(0);
@@ -178,14 +178,14 @@ fn exact_restore_and_undo_reject_stale_inputs_and_keep_later_undo_after_expiry()
     assert_eq!(receipt.after_sha256, preview.after_sha256);
     save(&ws, "manual", None, Some(1))?;
     save(&ws, "manual", None, Some(1))?;
-    bay_history::undo_restore(&ws, &receipt.id, true)?;
+    bay_history::preview_undo(&ws, &receipt.id)?;
     assert_eq!(fs::read(p.join("file"))?, b"start");
-    bay_history::undo_restore(&ws, &receipt.id, false)?;
+    bay_history::undo_restore(&ws, &receipt.id, BeforeRestore::Skip)?;
     assert!(!p.join("file").exists());
     assert_eq!(fs::read(p.join("added"))?, b"after review");
     let undo = bay_history::receipts(&ws)?.remove(0);
     fs::write(p.join("added"), "third version")?;
-    assert!(bay_history::undo_restore(&ws, &undo.id, false).is_err());
+    assert!(bay_history::undo_restore(&ws, &undo.id, BeforeRestore::Skip).is_err());
     assert_eq!(fs::read(p.join("added"))?, b"third version");
     Ok(())
 }
@@ -211,7 +211,7 @@ fn reset_counts_retiring_records_once_and_preserves_undo() -> Result<()> {
     assert_eq!(impact.receipts, 1);
     assert_eq!(impact.changes.modified, ["file"]);
     bay_history::reset(&ws, None, &impact.review)?;
-    assert!(bay_history::undo_restore(&ws, &receipt.id, false).is_err());
+    assert!(bay_history::undo_restore(&ws, &receipt.id, BeforeRestore::Skip).is_err());
     let dest = _tmp.path().join("recovered");
     fs::create_dir(&dest)?;
     fs::set_permissions(&dest, Permissions::from_mode(0o700))?;
@@ -252,6 +252,33 @@ fn usage_separates_undo_objects_from_retained_charges() -> Result<()> {
     assert_eq!(details.undo_only_bytes, stored - initial.charged_bytes);
     assert_eq!(details.allocated_bytes, blocks * 512);
     assert!(!details.cleanup_pending);
+    Ok(())
+}
+
+#[test]
+fn insufficient_restore_budget_keeps_the_selected_point_and_current_files() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let source = save(&ws, "manual", None, Some(1))?;
+    let bytes = bay_history::usage(&ws)?.charged_bytes;
+    bay_history::set_budget(&ws, &bay_history::review_budget(&ws, Some(bytes))?)?;
+    let file = ws.join("project/file");
+    let data: Vec<u8> = (0..16_000u32).flat_map(u32::to_le_bytes).collect();
+    fs::write(&file, &data)?;
+    let plan = bay_history::preview(&ws, &source)?;
+    let policy = BeforeRestore::Save { retain: Some(1) };
+    assert!(matches!(
+        bay_history::restore_reviewed(&ws, &source, &plan, policy),
+        Err(Error::Budget { .. })
+    ));
+    bay_history::reconcile(&ws)?;
+    assert!(bay_history::receipts(&ws)?.is_empty());
+    assert_eq!(fs::read(&file)?, data);
+    verify(&ws, &source)?;
+    assert!(!list(&ws)?[0].pinned);
+    bay_history::set_budget(&ws, &bay_history::review_budget(&ws, None)?)?;
+    bay_history::restore_reviewed(&ws, &source, &plan, policy)?;
+    assert_eq!(fs::read(&file)?, b"start");
+    assert_eq!(list(&ws)?[0].tree_sha256, plan.before_sha256);
     Ok(())
 }
 

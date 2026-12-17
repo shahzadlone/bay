@@ -1,5 +1,5 @@
 use crate::original;
-use crate::store::{Store, timestamp};
+use crate::store::{RestorePoint, Store, timestamp};
 use crate::tree::{Identity, Tree};
 use crate::{Error, Result, check, disk, validate_retain};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
@@ -39,6 +39,14 @@ pub(crate) struct Pending {
     receipt: Receipt,
     before: Identity,
     after: Identity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checkpoint: Option<RestorePoint>,
+}
+
+#[derive(Clone, Copy)]
+pub enum BeforeRestore {
+    Skip,
+    Save { retain: Option<usize> },
 }
 
 pub fn receipts(ws: &Path) -> Result<Vec<Receipt>> {
@@ -102,15 +110,21 @@ pub fn restore(ws: &Path, id: &str, dry_run: bool, retain: Option<usize>) -> Res
     }
     let mut store = Store::write(ws)?;
     let source = store.verified(id)?;
-    store.replace(id, &source.tree, None)
+    store.replace(id, &source.tree, None, BeforeRestore::Skip)
 }
 
 /// The caller must also bind its approval to the reviewed checkpoint and
 /// history ID. The live Draft is compared again while exclusively fenced.
-pub fn restore_reviewed(ws: &Path, id: &str, before_sha256: &str) -> Result<()> {
+pub fn restore_reviewed(ws: &Path, id: &str, plan: &Preview, policy: BeforeRestore) -> Result<()> {
     let mut store = Store::write(ws)?;
     let source = store.verified(id)?;
-    store.replace(id, &source.tree, Some(before_sha256))
+    check(
+        store.manifest_digest(id)? == plan.manifest_sha256
+            && store.state.history_id == plan.history_id
+            && source.tree.digest()? == plan.after_sha256,
+        "restore source changed since review",
+    )?;
+    store.replace(id, &source.tree, Some(&plan.before_sha256), policy)
 }
 
 /// A partial restore still stages an atomic whole-tree exchange. Bind both
@@ -119,7 +133,7 @@ pub fn selected_restore(
     ws: &Path,
     id: &str,
     scope: &str,
-    approved: Option<&Preview>,
+    approved: Option<(&Preview, BeforeRestore)>,
 ) -> Result<Preview> {
     let mut store = if approved.is_some() {
         Store::write(ws)?
@@ -135,7 +149,7 @@ pub fn selected_restore(
     plan.manifest_sha256 = store.manifest_digest(id)?.to_owned();
     plan.history_id = store.state.history_id.clone();
     plan.logical_bytes = current.bytes()?;
-    if let Some(expected) = approved {
+    if let Some((expected, policy)) = approved {
         check(
             plan.before_sha256 == expected.before_sha256
                 && plan.after_sha256 == expected.after_sha256
@@ -147,6 +161,7 @@ pub fn selected_restore(
             &format!("selected:{id}:{scope}"),
             &current,
             Some(&plan.before_sha256),
+            policy,
         )?;
     }
     Ok(plan)
@@ -169,7 +184,7 @@ pub fn import_file(
         "parent changed since Trial review",
     )?;
     tree.accept_file(Tree::scan(selected, Some(&store.objects))?, path)?;
-    store.replace_captured(source, &tree, Some(before))
+    store.replace_captured(source, &tree, Some(before), BeforeRestore::Skip)
 }
 
 fn undo_source<'a>(store: &'a Store, receipt: &str) -> Result<(&'a Receipt, Tree)> {
@@ -206,21 +221,11 @@ pub fn preview_undo(ws: &Path, receipt: &str) -> Result<Preview> {
     Ok(changes)
 }
 
-pub fn undo_restore(ws: &Path, receipt: &str, dry_run: bool) -> Result<()> {
-    let mut store = if dry_run {
-        Store::read(ws)?
-    } else {
-        Store::write(ws)?
-    };
+pub fn undo_restore(ws: &Path, receipt: &str, policy: BeforeRestore) -> Result<()> {
+    let mut store = Store::write(ws)?;
     let (prior, target) = undo_source(&store, receipt)?;
-    if dry_run {
-        return check(
-            Tree::scan(&original::project(ws)?, None)?.digest()? == prior.after_sha256,
-            "workspace changed since restore; refusing undo",
-        );
-    }
     let expected = prior.after_sha256.clone();
-    store.replace(&format!("undo:{receipt}"), &target, Some(&expected))
+    store.replace(&format!("undo:{receipt}"), &target, Some(&expected), policy)
 }
 
 impl Store {
@@ -233,7 +238,13 @@ impl Store {
         Ok(tree)
     }
 
-    fn prepare(&mut self, source: &str, target: &Tree, expected: Option<&str>) -> Result<bool> {
+    fn prepare(
+        &mut self,
+        source: &str,
+        target: &Tree,
+        expected: Option<&str>,
+        policy: BeforeRestore,
+    ) -> Result<bool> {
         let project = original::project(&self.ws)?;
         check(
             disk::mount(&project)? == disk::mount(&self.dir)?,
@@ -263,10 +274,18 @@ impl Store {
         let stage = self.dir.join("restore-stage");
         disk::mkdir(&stage)?;
         let after = target.extract(&self.objects, &stage, false)?;
+        let before = current.root;
+        let checkpoint = match policy {
+            BeforeRestore::Skip => None,
+            BeforeRestore::Save { retain } => {
+                Some(self.stage_restore(current, &receipt.before_sha256, retain)?)
+            }
+        };
         self.state.pending = Some(Pending {
             receipt,
-            before: current.root,
+            before,
             after,
+            checkpoint,
         });
         disk::commit(&self.dir, &self.state)?;
         Ok(true)
@@ -297,9 +316,15 @@ impl Store {
         Ok(())
     }
 
-    fn replace(&mut self, source: &str, target: &Tree, expected: Option<&str>) -> Result<()> {
+    fn replace(
+        &mut self,
+        source: &str,
+        target: &Tree,
+        expected: Option<&str>,
+        policy: BeforeRestore,
+    ) -> Result<()> {
         self.begin_capture()?;
-        self.replace_captured(source, target, expected)
+        self.replace_captured(source, target, expected, policy)
     }
 
     fn replace_captured(
@@ -307,10 +332,14 @@ impl Store {
         source: &str,
         target: &Tree,
         expected: Option<&str>,
+        policy: BeforeRestore,
     ) -> Result<()> {
-        if self.prepare(source, target, expected)? {
+        if self.prepare(source, target, expected, policy)? {
             self.exchange()?;
             self.recover_pending()?;
+            if self.state.collect {
+                self.collect().map_err(|e| Error::Cleanup(Box::new(e)))?;
+            }
             self.finish_capture()?;
         }
         Ok(())
@@ -341,6 +370,9 @@ impl Store {
             original::sync_parent(&project)?;
             disk::private_dir(&self.dir)?.sync_all()?;
             if applied {
+                if let Some(point) = pending.checkpoint {
+                    self.commit_restore(point, before)?;
+                }
                 original::commit(&self.ws, &project, live.root)?;
                 self.state.receipts.push(pending.receipt);
             }
@@ -383,10 +415,17 @@ mod tests {
         let path = ws.join("project/item");
         fs::write(&path, "beginning")?;
         crate::save(&ws, "origin", None, None)?;
+        let selected = crate::save(&ws, "manual", Some("selected"), Some(1))?;
         fs::write(&path, "later")?;
         let mut store = Store::write(&ws)?;
-        let source = store.verified("origin")?;
-        assert!(store.prepare("origin", &source.tree, None)?);
+        let source = store.verified(&selected)?;
+        store.begin_capture()?;
+        assert!(store.prepare(
+            &selected,
+            &source.tree,
+            None,
+            BeforeRestore::Save { retain: Some(1) }
+        )?);
         if exchange {
             store.exchange()?;
         }
@@ -400,6 +439,11 @@ mod tests {
         reconcile(&ws)?;
         assert_eq!(fs::read(ws.join("project/item"))?, b"later");
         assert!(receipts(&ws)?.is_empty());
+        let points = crate::list(&ws)?;
+        assert_eq!(points.len(), 2);
+        assert_eq!(points[0].label.as_deref(), Some("selected"));
+        assert!(!points[0].pinned);
+        crate::verify(&ws, &points[0].id)?;
         Ok(())
     }
 
@@ -411,7 +455,13 @@ mod tests {
         assert_eq!(fs::read(ws.join("project/item"))?, b"beginning");
         let receipts = receipts(&ws)?;
         assert_eq!(receipts.len(), 1);
-        undo_restore(&ws, &receipts[0].id, false)?;
+        let points = crate::list(&ws)?;
+        assert_eq!(points.len(), 2);
+        assert_eq!(points[0].cause, "restore");
+        assert_eq!(points[0].tree_sha256, receipts[0].before_sha256);
+        assert!(!points[0].pinned);
+        crate::verify(&ws, &points[0].id)?;
+        undo_restore(&ws, &receipts[0].id, BeforeRestore::Skip)?;
         assert_eq!(fs::read(ws.join("project/item"))?, b"later");
         Ok(())
     }
@@ -436,7 +486,12 @@ mod tests {
             {
                 let mut store = Store::write(&ws)?;
                 let source = store.verified("origin")?;
-                assert!(store.prepare("origin", &source.tree, None)?);
+                assert!(store.prepare(
+                    "origin",
+                    &source.tree,
+                    None,
+                    BeforeRestore::Save { retain: Some(1) }
+                )?);
                 if exchanged {
                     store.exchange()?;
                 }
@@ -448,7 +503,7 @@ mod tests {
             if exchanged {
                 assert_eq!(fs::read(&path)?, b"first");
                 assert_eq!(history.len(), 1);
-                undo_restore(&ws, &history[0].id, false)?;
+                undo_restore(&ws, &history[0].id, BeforeRestore::Skip)?;
             } else {
                 assert!(history.is_empty());
             }

@@ -72,6 +72,15 @@ struct Event {
     operation: Option<String>,
 }
 
+/// Committed with the pending exchange, not visible in the timeline until
+/// the destination is verified. No temporary pin or second writer lock.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RestorePoint {
+    event: Event,
+    expire: usize,
+}
+
 // The one mutable decision record. Event positions stay stable after expiry;
 // membership in the protected/pinned/rolling sets determines reachability.
 #[derive(Serialize, Deserialize)]
@@ -554,6 +563,79 @@ impl Store {
         Ok(id)
     }
 
+    pub fn stage_restore(
+        &mut self,
+        tree: Tree,
+        digest: &str,
+        retain: Option<usize>,
+    ) -> Result<RestorePoint> {
+        crate::validate_retain(retain)?;
+        self.verified(&self.state.protected)?;
+        let id = Uuid::new_v4().to_string();
+        let manifest = Manifest {
+            version: 1,
+            workspace: self.state.workspace.clone(),
+            history_id: self.state.history_id.clone(),
+            sequence: self.state.events.len() as u64 + 1,
+            id: id.clone(),
+            parent: self.state.events.last().map(|e| e.id.clone()),
+            created_at: timestamp()?,
+            cause: "restore".into(),
+            reason: None,
+            explicit_stop: false,
+            label: None,
+            operation: None,
+            tree_sha256: digest.to_owned(),
+            host_sha256: None,
+            tree,
+            host: None,
+        };
+        let digest = disk::seal(&self.manifests, &manifest)?;
+        drop(manifest);
+        self.state.events.push(Event {
+            id: id.clone(),
+            digest,
+            operation: None,
+        });
+        self.state.rolling.push(id.clone());
+        self.verified(&id)?;
+        // Both policies remove a prefix of the same queue.
+        let count = self
+            .state
+            .rolling
+            .len()
+            .saturating_sub(retain.unwrap_or(usize::MAX));
+        let bytes = if self.state.max_storage.is_some() {
+            self.budget(Some(&id))?.expiring.len()
+        } else {
+            0
+        };
+        self.state.rolling.pop();
+        Ok(RestorePoint {
+            event: self.state.events.pop().unwrap(),
+            expire: count.max(bytes),
+        })
+    }
+
+    pub fn commit_restore(&mut self, point: RestorePoint, expected: &str) -> Result<()> {
+        check(
+            point.expire <= self.state.rolling.len(),
+            "invalid restore retention",
+        )?;
+        let id = point.event.id.clone();
+        self.state.events.push(point.event);
+        self.state.rolling.push(id.clone());
+        self.state.validate(&self.state.workspace)?;
+        let saved = self.verified(&id)?;
+        check(
+            saved.cause == "restore" && saved.tree_sha256 == expected,
+            "invalid pre-restore save",
+        )?;
+        self.state.rolling.drain(..point.expire);
+        self.state.collect |= point.expire != 0;
+        Ok(())
+    }
+
     pub fn expire(&mut self, retain: Option<usize>) -> Vec<String> {
         let excess = self
             .state
@@ -572,7 +654,7 @@ impl Store {
         Ok(())
     }
 
-    fn collect(&mut self) -> Result<()> {
+    pub(crate) fn collect(&mut self) -> Result<()> {
         check(
             self.state.pending.is_none(),
             "cannot collect during restore",
