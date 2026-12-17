@@ -237,8 +237,9 @@ class Lab:
             return self.sock.is_socket()
         eventually(server_ready,10,'private Herdr socket')
 
-    def start_model(self, *, greedy=False):
-        model = FIX/'cache/qwen-verified.gguf'
+    def start_model(self, *, greedy=False, qwen3=None):
+        model = qwen3 or FIX/'cache/qwen-verified.gguf'
+        expected = '061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a' if qwen3 else QWEN
         if self.model_lock is None:
             self.model_lock = model.open('rb')
             try:
@@ -247,18 +248,20 @@ class Lab:
                 self.model_lock.close()
                 self.model_lock = None
                 raise RuntimeError('another lab owns the local model fixture') from error
-        require(digest(model)==QWEN,'unexpected GGUF digest')
-        self.note('verified-model',sha256=QWEN)
+        require(digest(model)==expected,'unexpected GGUF digest')
+        self.note('verified-model',sha256=expected)
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0)); self.port = sock.getsockname()[1]
         llama = FIX/'llama'
         # Keep historical fleet settings unchanged. The single-project daily pilot
         # uses a smaller compute batch for the full, tool-bearing OMP prompt.
         threads, ubatch = (min(8, len(os.sched_getaffinity(0))), 128) if self.scenario == 'daypilot' or self.work_pilot else (4, 512)
-        self.note('model-config', context=32768, slots=1, threads=4, prefill_threads=threads, ubatch=ubatch)
+        context = 8192 if qwen3 else 32768
+        self.note('model-config', context=context, slots=1, threads=4, prefill_threads=threads, ubatch=ubatch)
         self.model = self.background([llama/'llama-server','--host','127.0.0.1','--port',self.port,
-                                      '-m',model,'-a','qwen','-c','32768','-np','1','-t','4',
+                                      '-m',model,'-a','qwen','-c',context,'-np','1','-t','4',
                                       '-tb',threads,'-ub',ubatch,'-ngl','0',
+                                      *(['--reasoning','off'] if qwen3 else []),
                                       *(['--temp','0','--seed','1'] if greedy else [])],
                                       'model.log',LD_LIBRARY_PATH=str(llama))
         def healthy():

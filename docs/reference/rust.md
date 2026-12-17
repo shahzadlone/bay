@@ -275,6 +275,14 @@ The pilot needs writable `/dev/shm` (tmpfs) for temporary synthetic header value
 
 `--qwen` adds arithmetic and a coding task. A private lab adapter translates the pinned model's fenced JSON into an OMP function call only for `write` targeting `triple.py`. It does not supply the implementation. The runner compares the model source with the resulting file, checks for unrelated changes and revokes both routes before testing the function **inside Bay**. This adapter is not a general-purpose way to run model output. See [evidence and exclusions](../acceptance.md#private-process-draft-pilot).
 
+**Native tool calls.** Replace `--qwen` in the command above with one of:
+
+- `--native-tools`: the 0.5B fixture with required tool choice and a tool-call prefix. The model supplies the arguments; the server response goes to OMP unchanged.
+- `--auto-tools`: the same small fixture with automatic choice. Text that merely describes a call fails the drill.
+- `--qwen3 /absolute/path/to/Qwen3-1.7B-Q8_0.gguf`: use the [official pinned weights](https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/tree/90862c4b9d2787eaed51d12237eafdfe7c5f6077) instead, with automatic choice, an 8,192-token context and reasoning off. The lab verifies SHA-256 before serving the model.
+
+Both automatic modes use a short OMP prompt template and disable project context, skills and rules discovery. The task explicitly requests a file and exposes only `write`; the proxy neither forces a call nor translates the response. This checks whether a native call actually runs, not selection among several tools. The separate conversation test uses scripted replies, synthetic sibling turns and OMP 19.7.1's interactive `/tree` picker. It verifies which turns OMP sends after controller loss and after Stop followed by `bay open --id` outside the binding.
+
 ### Gents as a private node
 
 Use a separately approved standalone Linux executable. `bay enroll assistant --empty --network off --gents-binary /absolute/path/to/gents --yes` stages it without starting a node, installing services or copying an existing identity. In `bay open --id assistant`, run `gents init` once, then `gents server --p2p-transport none --store-memory desktop`. Keep clients in the same network namespace. Restart the server with that same private home, not another project's node keys. The offline node cannot contact a model outside the sandbox. Gents owns its managed JavaScript engine; no standalone Burn runtime is installed or granted extra authority.

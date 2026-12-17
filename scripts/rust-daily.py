@@ -135,6 +135,16 @@ class Endpoint(BaseHTTPRequestHandler):
                 function = dict(name='bash', arguments=json.dumps(args))
                 reply = {'tool_calls': [dict(index=0, id=lab.call, type='function', function=function)]}
                 stop = 'tool_calls'
+            elif last['role'] == 'user' and getattr(lab, 'switch_token', None) and lab.switch_token in str(last['content']):
+                forbidden = (lab.siblings[0], lab.active, lab.second, lab.final, 'Another topic')
+                if any(token in full for token in forbidden) or not all(
+                        token in full for token in (lab.first, lab.answer, lab.siblings[1])) or (
+                        lab.switch_count and lab.previous not in full):
+                    lab.failure = 'native switch sent the wrong branch'
+                    reply = {'content': 'Switch mismatch'}
+                else:
+                    lab.switch_count += 1
+                    reply = {'content': lab.switched}
             elif last['role'] == 'user' and lab.second in str(last['content']):
                 leaked = [m['role'] for m in messages if any(marker in str(m) for marker in lab.siblings)]
                 if leaked or lab.answer not in full or lab.first not in full or lab.active not in full:
@@ -173,6 +183,31 @@ def divergent_fixture(path, endpoint):
             if marker != endpoint.active:
                 siblings[marker] = sibling
     return siblings
+
+
+def switch_branch(lab, pane, endpoint, transcript):
+    """Use OMP's own branch picker and submit the recalled user turn."""
+    endpoint.switch_token, endpoint.switched = secrets.token_hex(8), secrets.token_hex(8)
+    endpoint.switch_count = 0
+    lab.send(pane, '/tree')
+    lab.screen(pane, 'tree', 'Session Tree', 8)
+    lab.keys(pane, 'Up', 'Enter')
+    lab.screen(pane, 'recalled', '╰─ ' + endpoint.siblings[1], 8)
+    lab.send(pane, ' ' + endpoint.switch_token)
+    lab.screen(pane, 'switched', endpoint.switched, 15)
+    eventually(lambda: endpoint.switched in transcript.read_text(), 8, 'durable switched branch')
+    rows = [json.loads(line) for line in transcript.read_text().splitlines()]
+    by_id = {row['id']: row for row in rows if row.get('id')}
+    tip = next(row for row in reversed(rows) if endpoint.switched in str(row.get('message')))
+    branch = []
+    while tip:
+        require(len(branch) < len(rows), 'cyclic switched transcript')
+        branch.append(tip.get('message'))
+        tip = by_id.get(tip.get('parentId'))
+    text = json.dumps(branch)
+    require(endpoint.switch_count == 1 and endpoint.siblings[1] in text and endpoint.answer in text
+            and endpoint.final not in text and endpoint.final in transcript.read_text(),
+            'native branch switch lost history or retained the old tip')
 
 
 def recover(lab, ws, original, bay):
@@ -246,9 +281,14 @@ class LocalModel(Endpoint):
 
 
     def native(self, body):
-        # Demand a native tool call on the first turn. No generated text is
-        # parsed or translated; the server's entire SSE stream goes to OMP.
-        if body.get('tools'):
+        # Forward the complete SSE response in both modes. Only the required
+        # mode constrains generation; auto rejects a forced choice upstream.
+        if self.server.auto_tools:
+            if body.get('tools'):
+                if body.get('tool_choice', 'auto') != 'auto':
+                    return self.send_error(400)
+                self.server.auto_requests += 1
+        elif body.get('tools'):
             first = body['messages'][-1]['role'] == 'user'
             body['tool_choice'] = 'required' if first else 'none'
             if first:
@@ -269,6 +309,15 @@ class LocalModel(Endpoint):
             conn.close()
 
 
+def prompt_args(home, bridge, instruction):
+    if not bridge.auto_tools:
+        return ['--system-prompt', instruction]
+    template = home / 'daily-prompt.md'
+    template.write_text(instruction)
+    return ['--no-context-files', '--no-skills', '--no-rules',
+            '--system-prompt-template', '/home/dev/.omp/agent/' + template.name]
+
+
 def coding_turn(lab, bay, ident, home, log, bridge):
     project = home.parents[2] / 'project'
     before = inventory(project, ('.',))
@@ -279,7 +328,7 @@ def coding_turn(lab, bay, ident, home, log, bridge):
     instruction = 'You are a programmer. Call write to create the requested source file.'
     result = lab.bay('exec', ident, '--', 'omp', '--model', 'inference/qwen', '--no-extensions',
                      '--auto-approve', '--tools', 'write', '--max-time', '60s', '--thinking', 'off',
-                     '--system-prompt', instruction,
+                     *prompt_args(home, bridge, instruction),
                      '--session-id', sid, '-p', prompt, timeout=80, expect=False)
     count = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since'](log, mark)
     transcript, = (home / 'sessions').rglob(f'*{sid}*.jsonl')
@@ -302,14 +351,18 @@ def coding_turn(lab, bay, ident, home, log, bridge):
     answer = bay('exec', ident, '--', 'python3', '-IB', '-c',
                  "import runpy; f=runpy.run_path('triple.py')['triple']; print([f(x) for x in (-7,0,13)])")
     require(answer == '[-21, 0, 39]', 'incorrect generated function')
-    mode = 'native required' if bridge.native_tools else 'adapter'
+    if bridge.auto_tools:
+        require(bridge.auto_requests >= 1, 'no automatic tool selection request')
+    mode = 'native auto' if bridge.auto_tools else 'native required' if bridge.native_tools else 'adapter'
     print(f'Local OMP write ({mode}): generations={count}, only triple.py changed; three held-out inputs passed')
 
 
 def local_turn(lab, bay, home, provider, ident):
-    lab.start_model(greedy=True)
+    lab.start_model(greedy=True, qwen3=lab.qwen3)
     with ThreadingHTTPServer(('127.0.0.1', 0), LocalModel) as bridge:
         bridge.native_tools = lab.native_tools
+        bridge.auto_tools = lab.auto_tools
+        bridge.auto_requests = 0
         bridge.port = lab.port
         threading.Thread(target=bridge.serve_forever, daemon=True).start()
         try:
@@ -323,7 +376,8 @@ def evaluate(lab, bay, home, provider, ident, bridge):
     config = home / 'models.yml'
     previous = config.read_bytes()
     backend = dict(provider, baseUrl='http://127.0.0.1:48891/inference/v1',
-                   models=[dict(provider['models'][0], id='qwen', name='Qwen', contextWindow=32768)])
+                   models=[dict(provider['models'][0], id='qwen', name='Qwen',
+                                contextWindow=8192 if lab.qwen3 else 32768)])
     config.write_text(json.dumps(dict(providers=dict(fixture=provider, inference=backend))))
     bay('policy', 'grant-model', 'inference', '--model', 'qwen', '--ttl', '5m', '--url',
         f'http://127.0.0.1:{bridge.server_port}/v1/chat/completions')
@@ -331,9 +385,11 @@ def evaluate(lab, bay, home, provider, ident, bridge):
     mark = log.stat().st_size
     start = time.monotonic()
     try:
+        question = ('21 * 2 = ? Output one integer. No words, formatting, or punctuation.'
+                    if bridge.auto_tools else 'What is 21 times 2? Answer with digits only.')
         result = lab.bay('exec', ident, '--', 'omp', '--model', 'inference/qwen', '--no-tools',
-                         '--system-prompt', 'Respond only with the requested number.', '--thinking', 'off',
-                         '--session-id', str(uuid.uuid4()), '-p', 'What is 21 times 2? Answer with digits only.',
+                         *prompt_args(home, bridge, 'Respond only with the requested number.'), '--thinking', 'off',
+                         '--session-id', str(uuid.uuid4()), '-p', question,
                          timeout=120)
         generations = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since'](log, mark)
         require(result.stdout.strip() == '42', 'wrong local model answer: ' + result.stdout[-200:])
@@ -341,6 +397,8 @@ def evaluate(lab, bay, home, provider, ident, bridge):
         coding_turn(lab, bay, ident, home, log, bridge)
     finally:
         config.write_bytes(previous)
+        if bridge.auto_tools:
+            (home / 'daily-prompt.md').unlink(missing_ok=True)
 
 
 def refused_launches(lab, ws, ident):
@@ -938,6 +996,7 @@ def exercise(lab, omp, endpoint, qwen):
         print('OMP: both synthetic sibling turns retained outside the resumed model context')
         require(endpoint.active in active and endpoint.answer in active and all(ref in active for ref in selected_refs)
                 and 'Another topic' not in active, 'resumed branch lost first turn or attachment')
+        switch_branch(lab, pane, endpoint, transcript)
         # Persist a change newer than the latest checkpoint via the actual terminal.
         lab.send(pane, '! echo private > "$HOME/private-note" && echo later > untracked && echo revised > ignored && '
                  'echo after > tracked && git add tracked && echo newest > tracked && '
@@ -952,7 +1011,25 @@ def exercise(lab, omp, endpoint, qwen):
         require(bay('checkpoint', 'list') == history, 'unexpected checkpoint after crash')
         require(inventory(ws, ('project', 'home/private-note')) == latest, 'lost post-checkpoint bytes')
         pane = open_pane('recovered')
-        lab.screen(pane, 'history', endpoint.final, 15)
+        lab.screen(pane, 'history', endpoint.switched, 15)
+        endpoint.previous = endpoint.switched
+        endpoint.switched = secrets.token_hex(8)
+        lab.send(pane, endpoint.switch_token + ' continue')
+        lab.screen(pane, 'switched-cold', endpoint.switched, 15)
+        require(endpoint.switch_count == 2 and endpoint.previous in transcript.read_text()
+                and endpoint.final in transcript.read_text(), 'cold branch selection failed')
+        eventually(lambda: endpoint.switched in transcript.read_text(), 8, 'persisted post-crash reply')
+        bay('stop')
+        pane = lab.pane('by-id', attach=False)
+        lab.cmd([*lab.herd, 'pane', 'run', pane, f'cd / && bay open --id {ident}'])
+        lab.screen(pane, 'by-id', endpoint.switched, 15)
+        endpoint.previous = endpoint.switched
+        endpoint.switched = secrets.token_hex(8)
+        lab.send(pane, endpoint.switch_token + ' continue by id')
+        lab.screen(pane, 'id-reply', endpoint.switched, 15)
+        eventually(lambda: endpoint.switched in transcript.read_text(), 8, 'persisted explicit ID reply')
+        require(endpoint.switch_count == 3 and not endpoint.failure, 'explicit ID lost the selected branch')
+        print('OMP: native /tree switch, prior tip retained, recovered after crash and by ID after Stop')
         service_probe(lab, pane, endpoint, 'rotate', 200)
         rotated = endpoint.inputs / 'replacement'
         rotated.write_text('Bearer ' + secrets.token_hex(24))
@@ -1004,15 +1081,21 @@ def main():
     for name in ('bay', 'omp'):
         parser.add_argument('--' + name, required=True, type=lambda p: Path(p).resolve(strict=True))
     parser.add_argument('--qwen', action='store_true', help='also request a real local inference with the pinned GGUF')
-    parser.add_argument('--native-tools', action='store_true', help='set tool_choice=required without response translation')
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument('--native-tools', action='store_true', help='set tool_choice=required without response translation')
+    choice.add_argument('--auto-tools', action='store_true', help='leave native tool choice and responses unchanged')
+    choice.add_argument('--qwen3', type=lambda p: Path(p).resolve(strict=True),
+                        help='use pinned Qwen3-1.7B Q8_0 with automatic tool choice')
     args = parser.parse_args()
     require(__debug__ and os.getuid() != 0, 'run unprivileged without -O')
     args.scenario, args.work_pilot, args.image = 'daily', False, args.omp
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bd-') as root, ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as endpoint:
         os.environ['BAY_E2E_RUN_ROOT'] = root
         lab = Lab(args)
-        lab.native_tools = args.native_tools
-        args.qwen |= args.native_tools
+        lab.qwen3 = args.qwen3
+        lab.auto_tools = args.auto_tools or args.qwen3 is not None
+        lab.native_tools = args.native_tools or lab.auto_tools
+        args.qwen |= lab.native_tools
         lab.fleet = True
         def interrupt(*_):
             raise RuntimeError(lab.guard_error or 'interrupted')
