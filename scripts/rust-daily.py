@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import secrets
 import shutil
@@ -21,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests/e2e'))
 from lab import Lab, digest, eventually, require
 from resume_fleet import gentle_gate
+from workload import attachment_png
 sys.path.insert(0, str(ROOT / 'scripts'))
 from rust_routes import inventory
 
@@ -143,7 +145,7 @@ class Endpoint(BaseHTTPRequestHandler):
 
 def recover(lab, ws, original, bay):
     key, wrong, archive, dest = [lab.root / name for name in ('key', 'wrong', 'backup', 'inert')]
-    selected = ('project', 'history', 'home/.omp/agent/sessions', 'home/private-note')
+    selected = ('project', 'history', 'home/.omp/agent/sessions', 'home/.omp/agent/blobs', 'home/private-note')
     expected = inventory(ws, selected)
     for path in (key, wrong):
         bay('keygen', path)
@@ -587,8 +589,22 @@ def exercise(lab, omp, endpoint, qwen):
     def open_pane(stage):
         pane = lab.pane(original, attach=False)
         cwd = original / 'nested' if stage == 'cold' else original
-        command = f'bay open --id {ident}' if stage == 'recovered' else 'bay'
-        lab.cmd([*lab.herd, 'pane', 'run', pane, f'cd {shlex.quote(str(cwd))} && {command} && echo detached-\"ok\"'])
+        if stage == 'recovered':
+            lab.cmd([*lab.herd, 'pane', 'run', pane, 'bay -i'])
+            lab.screen(pane, 'console', 'Workspaces', 10)
+            lab.send(pane, '/daily')
+            lab.screen(pane, 'console-selection', ident, 5)
+            lab.screen(pane, 'console-git', ' dirty', 10)
+            lab.keys(pane, 'Enter')
+            lab.screen(pane, 'console-review', 'Confirm open?', 5)
+            lab.keys(pane, 'Escape')
+            lab.screen(pane, 'console-cancel', 'Enter open', 5)
+            require(lab.bay('terminals', '--id', ident, expect=False).returncode, 'cancel opened a terminal')
+            lab.keys(pane, 'Enter')
+            lab.screen(pane, 'console-approve', 'Confirm open?', 5)
+            lab.keys(pane, 'y')
+        else:
+            lab.cmd([*lab.herd, 'pane', 'run', pane, f'cd {shlex.quote(str(cwd))} && bay && echo detached-\"ok\"'])
         lab.screen(pane, stage, 'BayDaily', 20)
         return pane
 
@@ -626,15 +642,27 @@ def exercise(lab, omp, endpoint, qwen):
         bay('stop')
         (ws / 'project/.mcp.json').unlink()
         decoy = str(uuid.uuid4())
+        image = ws / 'home/pixel.png'
+        image.write_bytes(attachment_png())
+        selected = json.loads(bay('entry', 'status'))['omp']
+        bay('exec', ident, '--', 'omp', '--session-id', selected, '--model', 'fixture/daily',
+            '-p', '@/home/dev/pixel.png', 'Keep the attached fixture with this conversation.')
         manual = lab.pane('manual', attach=False)
         lab.cmd([*lab.herd, 'pane', 'run', manual, 'bay shell daily'])
         lab.screen(manual, 'manual-shell', 'Ctrl-]', 10)
-        lab.send(manual, f"omp --session-id {decoy} --model fixture/daily -p 'Another topic' && echo manual-'returned'")
+        lab.send(manual, f"omp --session-id {decoy} --model fixture/daily -p @\"$HOME/pixel.png\" 'Another topic' && echo manual-'returned'")
         lab.screen(manual, 'manual-return', 'manual-returned', 20)
         bay('stop')
-        selected = json.loads(bay('entry', 'status'))['omp']
+        require(json.loads(bay('entry', 'status'))['omp'] == selected, 'manual entry changed selection')
         newer, = (home / 'sessions').rglob(f'*{decoy}*.jsonl')
         chosen, = (home / 'sessions').rglob(f'*{selected}*.jsonl')
+        blobs = set(re.findall(r'blob:sha256:([a-f0-9]{64})', newer.read_text()))
+        require(blobs and all(digest(home / 'blobs' / ref) == ref for ref in blobs),
+                'native OMP attachment missing or corrupt')
+        image.unlink()
+        selected_refs = set(re.findall(r'blob:sha256:([a-f0-9]{64})', chosen.read_text()))
+        require(selected_refs and all(digest(home / 'blobs' / ref) == ref for ref in selected_refs),
+                'selected transcript has no verified image')
         require(newer.parent == chosen.parent and newer.stat().st_mtime_ns > chosen.stat().st_mtime_ns
                 and endpoint.answer in chosen.read_text() and 'Another topic' in newer.read_text(),
                 'missing newer competing history or wrong selection')
@@ -663,6 +691,19 @@ def exercise(lab, omp, endpoint, qwen):
         require(not endpoint.unapproved, 'unapproved request reached model')
         transcript, = (home / 'sessions').rglob(f'*{selected}*.jsonl')
         eventually(lambda: endpoint.final in transcript.read_text(), 10, 'durable second turn')
+        rows = [json.loads(line) for line in transcript.read_text().splitlines()]
+        header, = (row for row in rows if row['type'] == 'session')
+        require(header['cwd'] == '/work/repo' and header['id'] == selected, 'wrong session or folder')
+        by_id = {row['id']: row for row in rows if row.get('id')}
+        branch = next(row for row in reversed(rows) if endpoint.final in str(row.get('message')))
+        seen = set()
+        while branch:
+            require(branch['id'] not in seen, 'session branch cycle')
+            seen.add(branch['id'])
+            branch = by_id.get(branch.get('parentId'))
+        active = json.dumps([by_id[k] for k in seen])
+        require(endpoint.answer in active and all(ref in active for ref in selected_refs)
+                and 'Another topic' not in active, 'resumed branch lost first turn or attachment')
         # Persist a change newer than the latest checkpoint via the actual terminal.
         lab.send(pane, '! echo private > "$HOME/private-note" && echo later > untracked && echo revised > ignored && '
                  'echo after > tracked && git add tracked && echo newest > tracked && '

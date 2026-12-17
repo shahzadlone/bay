@@ -16,6 +16,15 @@ DEFRA='9ec3af48c07d655bb974ca1f13e332ce1df5bcb3'
 DEFRA_BUNDLE='e07e935300000b962cae43730ca2d5abd005bf67fad0a132c0d5ecdd3293cf0f'
 
 
+def attachment_png():
+    # An incompressible, valid PNG above omp's externalization threshold. Not a user's attachment.
+    def chunk(tag,data):
+        return struct.pack('!I',len(data))+tag+data+struct.pack('!I',zlib.crc32(tag+data))
+    pixels=hashlib.shake_256(b'Bay public attachment fixture v1').digest(32*32*3)
+    raster=b''.join(b'\0'+pixels[i:i+96] for i in range(0,len(pixels),96))
+    return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('!IIBBBBB',32,32,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(raster))+chunk(b'IEND',b'')
+
+
 def prepare(l):
     repo=l.root/'seed'; repo.mkdir()
     def git(*a):
@@ -33,13 +42,7 @@ def prepare(l):
         l.note('verified-baseline',repo='sourcenetwork/defradb.rs',head=DEFRA,public_bundle_sha256=DEFRA_BUNDLE)
     (repo/'subdir').mkdir()
     (repo/'subdir/fixture.txt').write_text('BAY-VIM-FILE\n')
-    # An incompressible, valid PNG above omp's externalization threshold. Not a user's attachment.
-    def chunk(tag,data):
-        return struct.pack('!I',len(data))+tag+data+struct.pack('!I',zlib.crc32(tag+data))
-    pixels=hashlib.shake_256(b'Bay public attachment fixture v1').digest(32*32*3)
-    raster=b''.join(b'\0'+pixels[i:i+96] for i in range(0,len(pixels),96))
-    png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('!IIBBBBB',32,32,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(raster))+chunk(b'IEND',b'')
-    (repo/'subdir/pixel.png').write_bytes(png)
+    (repo/'subdir/pixel.png').write_bytes(attachment_png())
     git('add','--','subdir'); git('-c','user.name=Bay Fixture','-c','user.email=fixture@invalid','commit','-m','synthetic acceptance fixture')
     l.revision=git('rev-parse','HEAD'); l.bundle=l.root/'fixture.bundle'; git('bundle','create',l.bundle,'HEAD','refs/heads/main')
     l.canary=l.root/'host-only'; l.canary.write_text(secrets.token_hex(16))
