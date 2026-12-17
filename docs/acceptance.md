@@ -8,7 +8,7 @@
 
 **Rust Process Draft + OMP: evaluation only.** No complete same-candidate daily-use pass is recorded here. Keep personal homes, registry data, subscriptions and valuable work outside these drills. This verdict applies to the combined workflow, not every individual capability. A reference guest result, a separate tool pilot or a later integration result cannot close it.
 
-**Next task:** qualify same-candidate reboot recovery on a disposable machine and a wider performance comparison, then obtain independent review. Use the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
+**Next task:** qualify recovery after power loss with an active writer, not just a stopped Draft, and obtain independent review of the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
 
 | ID | Status | Evidence to reuse and what is still required |
 |---|---|---|
@@ -45,6 +45,20 @@
 **W4 · persistent console filter following `2861ac6be`.** Workspace PTYs kept the search across stale approval, Trial discard and refresh. A no-match query cleared with Escape. The operator retried Stop after a failed Save on the same filtered Draft without retyping its name.
 
 ### Private Process Draft pilot
+
+**2026-12-17 · D2/D6 · Linux x86-64, kit `200fa4d6…` below.** [Three independent boots](#reproduce-the-storage-and-recovery-checks) on one disposable ext4 volume passed after orderly shutdown and forced QEMU loss after `sync`. The stopped Draft kept its identity, staged and unstaged bytes, ignored and untracked files, home note and every retained checkpoint. The separate diskless drill also passed. Not evidence for unflushed changes or an active writer.
+
+[Paired cost drill](../scripts/rust-cost.py), seven measured runs after warmup on a synthetic 4 MiB project, Git 2.56.1, private Rust 1.85.1 compiler, kernel 7.3.8-1-cachyos. Outputs matched. Times are medians, not a performance guarantee.
+
+| Operation | Native ms | Process Draft ms |
+|---|---:|---:|
+| Git status | 10.202 | 8.874 |
+| SHA-256 | 4.547 | 4.605 |
+| Incremental Rust metadata | 18.509 | 18.417 |
+| Editor rename to watcher notification | 0.053 | 0.072 |
+| Launch `true` through exit, including Bay Stop | 0.497 | 61.166 |
+
+The launch cost matters for repeated short jobs. In a separate daily pilot a cold Draft shell ran its first command in 43.36 ms; the median of three reattachments was 1.92 ms. Working files occupied 4,415,488 bytes, home including the staged compiler 416,976,896 and history 225,280. The [tool comparison](../scripts/rust-tool-cost.py) found one immutable object for two Drafts. Three-run median manual capture took 3.074 ms with the shared tool versus 16.768 ms with the same padded 4 MiB executable in the project. Neither synthetic case represents a large production repository.
 
 **2026-12-17 · D1/D4 · same host `1c22e50b…` below, runner after `bef3490e2`.** A foreground process generated a random identifier and reported 97×31, then 104×38. Closing the actual client PTY released its writer lease. A fresh attachment saw the same process report 109×41; Ctrl-C interrupted that job and returned to the original interactive shell. The [Qwen3 pilot](reference/rust.md#reproduce-the-private-omp-pilot) also ran an offline OMP parent extension which launched a separate OMP process using the approved route. The child's unique transcript, one server generation and the parent's received answer agreed on `33`. This tests nested inference, not autonomous task delegation. The same run completed the automatic write, three independent checks and cold import.
 
@@ -169,6 +183,8 @@ Standalone controls passed: [Draft tests](../crates/bay-cli/tests/draft.rs) extr
 The route tests ran on the optimized kit from `1de1695` with the expanded checks in `1cda976`. The native trial in `63d1000` used separate Linux kernels, identities and stores on **one physical host**. The QEMU driver enforces a dedicated resource scope; stops triggered by memory pressure are not passes. Raw receipts stay local. Only the synthetic experiments and their outcomes are public.
 
 ### Reproduce the storage and recovery checks
+
+**Persistent disk option.** Run `python3 -I scripts/rust-recovery.py --bay "$preview/bay" --boot "$BAY_QEMU_BOOT" --reboot` with `mkfs.ext4`, GNU `cp`, `ldconfig`, libacl and libattr available. This creates a new 512 MiB sparse file inside the private lab; it never opens a host block device. The [guest](../tests/recovery/reboot.sh) creates an offline Draft, saves a checkpoint, writes newer data and unmounts. Boot two compares independent inventories, saves another point, edits again and acknowledges `sync`. The runner kills only that QEMU process without unmounting. Boot three checks the latest working tree and Git index, private home, history, checkpoint list and every extraction. Boot IDs must differ. The original checkout must remain unchanged. The ordinary invocation remains diskless.
 
 **R1 · paired recovery on host `54d528eb…`.** The [offline drill](../scripts/rust-recovery.py) starts with an exchange-enabled Draft, saves a pinned pair with different host and Draft contents, makes newer edits and removes both disposable source directories after encrypted export. The [guest](../tests/recovery/guest.sh) independently inventories every saved workspace tree, both saved host components and the latest private tree. It verified the host-only file stayed out of the current Draft, Apply refused, and no original host binding or active grant returned. Older packages without `checkpoint create --scope paired` and `ancestry --host` cannot run this expanded drill.
 

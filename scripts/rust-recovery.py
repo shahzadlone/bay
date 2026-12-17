@@ -121,6 +121,13 @@ def assemble(lab, args, archive):
                 'lib64/ld-linux-x86-64.so.2': Path('/usr/lib64/ld-linux-x86-64.so.2')}
     for name in ('libcrypto-awslc.so.1', 'libgcc_s.so.1', 'libc.so.6', 'libm.so.6', 'libseccomp.so.2'):
         binaries['lab/' + name] = Path('/usr/lib') / name
+    if args.reboot:
+        binaries['reboot.sh'] = ROOT / 'tests/recovery/reboot.sh'
+        # Draft enrollment clears the environment before invoking GNU cp.
+        binaries['usr/bin/cp'] = Path('/usr/bin/cp')
+        binaries['ldconfig'] = Path('/usr/bin/ldconfig')
+        for name in ('libacl.so.1', 'libattr.so.1'):
+            binaries['lab/' + name] = Path('/usr/lib') / name
     with target.open('xb') as out, lab.image.open('rb') as base:
         shutil.copyfileobj(base, out)
         cpio = builder['Newc'](out)
@@ -129,8 +136,9 @@ def assemble(lab, args, archive):
         for name, path in binaries.items():
             with path.open('rb') as src:
                 cpio.add(name, stat.S_IFREG | 0o555, source=src, size=os.fstat(src.fileno()).st_size)
-        with archive.open('rb') as src:
-            cpio.add('backup.bay', stat.S_IFREG | 0o400, 1000, 1000, source=src, size=archive.stat().st_size)
+        if archive is not None:
+            with archive.open('rb') as src:
+                cpio.add('backup.bay', stat.S_IFREG | 0o400, 1000, 1000, source=src, size=archive.stat().st_size)
         cpio.add('TRAILER!!!', 0)
         out.write(b'\0' * (-out.tell() % 512))
     return target
@@ -285,13 +293,77 @@ def recover(lab, child, key, owner, ident, trees, points, history, hosts):
              network=plan['network'], grants=len(grants), trees=restored, points=observed, git='MM tracked')
 
 
+def reboot(lab, cmd, env):
+    disk = lab.root / 'durable.raw'
+    with disk.open('xb') as stream:
+        stream.truncate(512 << 20)
+    lab.cmd(['mkfs.ext4', '-q', '-F', disk])
+    cmd.extend(['-drive', 'if=virtio,format=raw,file=durable.raw,cache=writeback'])
+    boots = {Path('/proc/sys/kernel/random/boot_id').read_text().strip()}
+    saved = {}
+    previous = None
+    for phase in ('seed', 'cut', 'resume'):
+        require(lab.admit()['available_mib'] > 6656, 'reserve 5 GiB before boot')
+        argv = cmd.copy()
+        argv[argv.index('-append') + 1] += ' baycycle=' + phase
+        with subprocess.Popen(argv, env=env, cwd=lab.root, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
+            messages = reports(child)
+
+            def read(name):
+                key, value = next(messages)
+                require(key == name, f'expected {name}, received {key}')
+                return value
+
+            def snapshot():
+                plan = json.loads(read('plan'))
+                require(plan['phase'] == 'stopped' and plan['network'] == 'off'
+                        and plan['binding'] == '/scratch/original', 'unexpected recovery plan')
+                rows = json.loads(read('points'))
+                require(rows[-1]['protected'] and rows[-1]['id'] == 'origin'
+                        and len(rows) == 1 + len(saved), 'unexpected checkpoint after boot')
+                trees = {key: read(key) for key in ('project', 'home', 'history')}
+                points = {p['id']: read('tree-' + p['id']) for p in reversed(rows)}
+                for row in rows[:-1]:
+                    require(points[row['id']] == saved[row['label']], 'wrong extracted checkpoint')
+                return plan['id'], rows, trees, points
+
+            try:
+                boot, kernel = read('boot').split()
+                require(str(uuid.UUID(boot)) not in boots, 'reused kernel boot')
+                boots.add(boot)
+                if previous is not None:
+                    require(snapshot() == previous, 'reboot changed identity, files or retained history')
+                if phase != 'resume':
+                    saved[phase] = read('saved')
+                    current = snapshot()
+                    if previous is not None:
+                        require(current[0] == previous[0] and current[1][1:] == previous[1],
+                                'new checkpoint rewrote earlier history')
+                    previous = current
+                if phase == 'cut':
+                    read('durable')
+                    child.kill()
+                    require(child.wait(timeout=6) == -signal.SIGKILL, 'guest did not lose power')
+                else:
+                    read('done')
+                    require(child.wait(timeout=6) == 0, 'guest shutdown failed')
+                lab.note('reboot', phase=phase, boot=boot, kernel=kernel, id=previous[0],
+                         trees=previous[2], checkpoints=previous[3])
+                print(f'{phase}: verified {len(previous[3])} retained trees and latest private state')
+            finally:
+                if child.poll() is None:
+                    child.kill()
+
+
 def run(lab, args):
     lab.begin_guard()
     archive = lab.root / 'backup.bay'
     with tempfile.TemporaryDirectory(prefix='bay-key-', dir='/tmp') as private:
         key = Path(private) / 'key'
-        expected = capture(lab, archive, key)
-        image = assemble(lab, args, archive)
+        if not args.reboot:
+            expected = capture(lab, archive, key)
+        image = assemble(lab, args, None if args.reboot else archive)
         require(lab.admit()['available_mib'] > 6656, 'reserve 5 GiB after guest boot')
         env = {'LD_LIBRARY_PATH': os.environ['BAY_QEMU_LIB']} if os.getenv('BAY_QEMU_LIB') else {}
         cmd = [os.getenv('BAY_QEMU', '/usr/bin/qemu-system-x86_64'), '-no-user-config', '-nodefaults',
@@ -300,6 +372,10 @@ def run(lab, args):
                '-L', args.boot, '-bios', args.boot / 'bios.bin', '-kernel', args.boot / 'kernel',
                '-machine', 'q35,accel=kvm', '-cpu', 'host', '-m', '1536', '-smp', '2', '-initrd', image,
                '-append', 'console=ttyS0 quiet panic=1 rdinit=/recovery-init']
+        if args.reboot:
+            reboot(lab, cmd, env)
+            lab.admit()
+            return
         with subprocess.Popen(cmd, env=env, cwd=lab.root, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
             try:
@@ -313,6 +389,7 @@ def run(lab, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, required=True)
+    parser.add_argument('--reboot', action='store_true', help='test a persistent ext4 volume across three guest boots instead')
     parser.add_argument('--boot', type=Path, default=os.getenv('BAY_QEMU_BOOT'),
                         required=not os.getenv('BAY_QEMU_BOOT'))
     parser.add_argument('--in-scope', action='store_true', help=argparse.SUPPRESS)
@@ -342,7 +419,10 @@ def main():
             lab.log.close()
         receipt = Path(tempfile.mkdtemp(prefix='recovery-proof-', dir=ROOT / '.build'))
         shutil.copyfile(lab.evidence / 'events.jsonl', receipt / 'events.jsonl')
-        print('Verified offline recovery, all checkpoints and reviewed status exchange; guest stopped.')
+        if args.reboot:
+            print('Verified orderly shutdown and abrupt QEMU loss after sync; guest stopped.')
+        else:
+            print('Verified offline recovery, all checkpoints and reviewed status exchange; guest stopped.')
         print('Saved evidence:', receipt)
 
 

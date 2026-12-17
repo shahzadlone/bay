@@ -1,5 +1,5 @@
 #!/bin/sh
-# PID 1 and the unprivileged recovery operator share only the guest ramfs.
+# Diskless archive recovery unless the separate reboot fixture is present.
 set -eu -o pipefail
 umask 077
 ulimit -c 0
@@ -12,12 +12,22 @@ if [ "$(id -u)" = 0 ]; then
     exec </dev/ttyS0 >/dev/ttyS0 2>&1
     stty -echo
     test "$(ls /sys/class/net)" = lo
-    for disk in /sys/block/*; do test ! -e "$disk/device"; done
     mkdir /scratch
+    if test -f /reboot.sh; then
+        mount -t ext4 /dev/vda /scratch
+        chmod 0700 /scratch
+        /ldconfig -X -i -f /dev/null /lab
+    else
+        for disk in /sys/block/*; do test ! -e "$disk/device"; done
+    fi
     chown dev:dev /scratch
     cd /scratch
     echo "BAY boot $(cat /proc/sys/kernel/random/boot_id) $(uname -r)"
     su -s /bin/sh dev -c 'exec /recovery-init'
+    if test -f /reboot.sh; then
+        cd /
+        umount /scratch
+    fi
     echo BAY done
     exit 0
 fi
@@ -46,6 +56,11 @@ inventory() (
         printf '%s\t%s\t%s\n' "$(stat -c %f "$path")" "$path" "$value"
     done | sha256sum | cut -d ' ' -f1
 )
+
+if test -f /reboot.sh; then
+    . /reboot.sh
+    exit 0
+fi
 
 # The right key isn't present even in the boot image. Request it only after
 # seeing an authentication failure (not a syntax or permissions error).
