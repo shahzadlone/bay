@@ -79,11 +79,26 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         bay_history::undo_restore(ws, receipt, false)?;
         return Ok(());
     }
-    let plan = bay_history::preview(ws, id)?;
-    let hash = review_id(cfg, "restore", (id, &plan))?;
-    if preview(options, &hash)? {
-        output(&serde_json::json!({"plan_id":hash,"changes":plan,"target":target}))
+    let (path, options) = match options {
+        [flag, path, tail @ ..] if flag == "--path" => (Some(path.as_str()), tail),
+        _ => (None, options),
+    };
+    let (plan, hash) = if let Some(scope) = path {
+        let plan = bay_history::selected_restore(ws, id, scope, None)?;
+        let hash = review_id(cfg, "restore-path", (id, scope, &plan))?;
+        (plan, hash)
     } else {
+        let plan = bay_history::preview(ws, id)?;
+        let hash = review_id(cfg, "restore", (id, &plan))?;
+        (plan, hash)
+    };
+    if preview(options, &hash)? {
+        output(&serde_json::json!({"plan_id":hash,"changes":plan,"target":target,"path":path}))
+    } else {
+        let execute = || match path {
+            Some(scope) => bay_history::selected_restore(ws, id, scope, Some(&plan)).map(|_| ()),
+            None => bay_history::restore_reviewed(ws, id, &plan.before_sha256),
+        };
         if cfg.checkpoints.before("restore") && plan.before_sha256 != plan.after_sha256 {
             let points = bay_history::list(ws)?;
             let point = points
@@ -96,14 +111,14 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             }
             let result = bay_history::save(ws, "restore", None, cfg.checkpoints.limit())
                 .map(|_| ())
-                .and_then(|_| bay_history::restore_reviewed(ws, id, &plan.before_sha256));
+                .and_then(|_| execute());
             if pin {
                 bay_history::pin(ws, id, false, false, cfg.checkpoints.limit())?;
             }
             result?;
             return Ok(());
         }
-        bay_history::restore_reviewed(ws, id, &plan.before_sha256)?;
+        execute()?;
         Ok(())
     }
 }

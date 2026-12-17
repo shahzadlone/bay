@@ -766,6 +766,61 @@ fn changing_policy_invalidates_an_earlier_review() {
 }
 
 #[test]
+fn selective_restore_is_exact_inside_scope_and_keeps_unrelated_work() {
+    let f = Fixture::new();
+    fs::create_dir(f.src.join("src")).unwrap();
+    fs::write(f.src.join("src/file"), "original").unwrap();
+    let p = f.enroll().join("project");
+    fs::create_dir(p.join(".git")).unwrap();
+    fs::write(p.join(".git/index"), "private index").unwrap();
+    fs::write(p.join("src/file"), "changed").unwrap();
+    fs::write(p.join("src/new"), "later").unwrap();
+    fs::write(p.join("src-sibling"), "untouched").unwrap();
+    let review = |scope| f.json(&["restore", "origin", "--path", scope, "-n"]);
+    let confirm = |scope, plan: &Value| {
+        f.run(&[
+            "restore",
+            "origin",
+            "--path",
+            scope,
+            "--confirm",
+            plan["plan_id"].as_str().unwrap(),
+        ])
+    };
+    for path in ["", ".", "../src", "/src", ".git", ".git/index", "absent"] {
+        f.bad(&["restore", "origin", "--path", path, "-n"]);
+    }
+    let file = review("src/file");
+    assert_eq!(file["changes"]["modified"], serde_json::json!(["src/file"]));
+    assert!(!confirm("src", &file).status.success());
+    fs::write(p.join("hello"), "new outside edit").unwrap();
+    assert!(!confirm("src/file", &file).status.success());
+    assert!(confirm("src/file", &review("src/file")).status.success());
+    assert_eq!(read(&p.join("src/file")), "original");
+    assert_eq!(read(&p.join("src/new")), "later");
+    let dir = review("src");
+    assert_eq!(dir["changes"]["removed"], serde_json::json!(["src/new"]));
+    assert!(confirm("src", &dir).status.success());
+    assert!(!p.join("src/new").exists());
+    assert_eq!(read(&p.join("hello")), "new outside edit");
+    assert_eq!(read(&p.join("src-sibling")), "untouched");
+    assert_eq!(read(&p.join(".git/index")), "private index");
+    let receipts = f.json(&["checkpoint", "receipts"]);
+    let receipt = receipts[0]["id"].as_str().unwrap();
+    let undo = f.json(&["restore", "--undo", receipt, "-n"]);
+    f.ok(&[
+        "restore",
+        "--undo",
+        receipt,
+        "--confirm",
+        undo["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(read(&p.join("src/new")), "later");
+    fs::hard_link(p.join("src/file"), p.join("alias")).unwrap();
+    f.bad(&["restore", "origin", "--path", "src", "-n"]);
+}
+
+#[test]
 fn manual_restore_binds_approval_to_reviewed_tree() {
     let f = Fixture::new();
     let ws = f.enroll();

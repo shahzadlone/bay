@@ -51,6 +51,10 @@ enum Kind {
     Hardlink(String),
 }
 
+fn selected(scope: &str, name: &str) -> bool {
+    name == scope || name.strip_prefix(scope).is_some_and(|s| s.starts_with('/'))
+}
+
 fn parent(name: &str) -> &str {
     name.rsplit_once('/').map_or("", |(p, _)| p)
 }
@@ -328,6 +332,35 @@ impl Tree {
         validate(&self.entries)
     }
 
+    /// Compose a complete replacement while retaining all unselected entries.
+    /// Scope is an inventory key, not a pathname resolved through symlinks.
+    pub fn select(&mut self, saved: Self, scope: &str) -> Result<crate::Preview> {
+        let inside = |name: &str| selected(scope, name);
+        check(
+            !scope.is_empty()
+                && (saved.entries.contains_key(scope) || self.entries.contains_key(scope)),
+            "select an existing project entry in either tree",
+        )?;
+        for (name, entry) in self.entries.iter().chain(&saved.entries) {
+            check(
+                !inside(name) || !git_admin(name),
+                "Git administration requires whole-project restore",
+            )?;
+            if let Kind::Hardlink(target) = &entry.kind {
+                check(
+                    inside(name) == inside(target),
+                    "hardlink crosses restore selection",
+                )?;
+            }
+        }
+        let changes = self.changes_matching(&saved, Some(scope));
+        self.entries.retain(|name, _| !inside(name));
+        self.entries
+            .extend(saved.entries.into_iter().filter(|(name, _)| inside(name)));
+        validate(&self.entries)?;
+        Ok(changes)
+    }
+
     pub fn matches_project(&self, other: &Self) -> bool {
         fn project(tree: &Tree) -> impl Iterator<Item = (&String, u32, &Kind)> {
             tree.entries
@@ -339,8 +372,16 @@ impl Tree {
     }
 
     pub fn changes(&self, target: &Self) -> crate::Preview {
+        self.changes_matching(target, None)
+    }
+
+    fn changes_matching(&self, target: &Self, scope: Option<&str>) -> crate::Preview {
+        let include = |name: &str| scope.is_none_or(|key| selected(key, name));
         let mut preview = crate::Preview::default();
         for (name, next) in &target.entries {
+            if !include(name) {
+                continue;
+            }
             match self.entries.get(name) {
                 None => preview.added.push(name.clone()),
                 Some(old) if old != next => preview.modified.push(if name.is_empty() {
@@ -352,7 +393,7 @@ impl Tree {
             }
         }
         for name in self.entries.keys() {
-            if !target.entries.contains_key(name) {
+            if include(name) && !target.entries.contains_key(name) {
                 preview.removed.push(name.clone());
             }
         }

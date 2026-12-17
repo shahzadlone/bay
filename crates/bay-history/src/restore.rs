@@ -113,6 +113,45 @@ pub fn restore_reviewed(ws: &Path, id: &str, before_sha256: &str) -> Result<()> 
     store.replace(id, &source.tree, Some(before_sha256))
 }
 
+/// A partial restore still stages an atomic whole-tree exchange. Bind both
+/// complete digests so unrelated edits after preview also invalidate approval.
+pub fn selected_restore(
+    ws: &Path,
+    id: &str,
+    scope: &str,
+    approved: Option<&Preview>,
+) -> Result<Preview> {
+    let mut store = if approved.is_some() {
+        Store::write(ws)?
+    } else {
+        Store::read(ws)?
+    };
+    let saved = store.verified(id)?;
+    let mut current = Tree::scan(&original::project(ws)?, None)?;
+    let before = current.digest()?;
+    let mut plan = current.select(saved.tree, scope)?;
+    plan.before_sha256 = before;
+    plan.after_sha256 = current.digest()?;
+    plan.manifest_sha256 = store.manifest_digest(id)?.to_owned();
+    plan.history_id = store.state.history_id.clone();
+    plan.logical_bytes = current.bytes()?;
+    if let Some(expected) = approved {
+        check(
+            plan.before_sha256 == expected.before_sha256
+                && plan.after_sha256 == expected.after_sha256
+                && plan.manifest_sha256 == expected.manifest_sha256
+                && plan.history_id == expected.history_id,
+            "selection changed since review",
+        )?;
+        store.replace(
+            &format!("selected:{id}:{scope}"),
+            &current,
+            Some(&plan.before_sha256),
+        )?;
+    }
+    Ok(plan)
+}
+
 /// Accept one host-reviewed result through the normal restore/undo journal.
 /// `selected` is a private staging directory holding just the approved file.
 pub fn import_file(

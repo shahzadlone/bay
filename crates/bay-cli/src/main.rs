@@ -56,7 +56,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint list [--cause CAUSE]    filter saved points by event
   bay checkpoint diff ID [--paired | TO [--host]]   compare current or saved files
   bay checkpoint receipts|usage|budget BYTES|verify ID|pin ID|unpin ID|reset
-  bay restore POINT | restore --undo RECEIPT [-n | --confirm PLAN]
+  bay restore POINT [--path RELATIVE] [-n | --confirm PLAN]
+  bay restore --undo RECEIPT [-n | --confirm PLAN]
   bay entry status|reset|select UUID      manage native conversation or exec receipt
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
   bay policy list|grant-model|grant-git|revoke
