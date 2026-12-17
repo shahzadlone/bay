@@ -13,7 +13,7 @@
 | Continue this folder | `bay` | Open the bound Bay; no extra screen on the ordinary path. |
 | Go straight to a known Bay | `bay open --id ID` | Same checks and attachment rules, no library navigation. |
 | See and operate all my Bays | `bay -i` | Built into Bay. No second registry, launch policy, project tree to maintain or duplicate runtime. |
-| Organize routes across Bays, standalone harnesses, containers and pinned Herdr/Rex panes | [Session Map](https://github.com/shahzadlone/session-map) | Optional, independently installed. Owns groups, aliases, bindings and focus, not Bay lifecycle or terminal ownership. |
+| Organize routes across Bays, standalone harnesses, containers and pinned Herdr/Rex panes | Session Map | Optional, independently installed. Owns groups, aliases, bindings and focus, not Bay lifecycle or terminal ownership. |
 
 Keep Session Map in its own repository. A Bay-only user should never have to import a map. Conversely a picker user should not have to enter another picker: Enter on a Bay route still hands its current pane to `bay open --id ID`. A future **Manage** action may invoke `bay -i --id ID` after feature detection, never parse screen output. That selects one row without opening it. No shared Go package, mirroring of folders or automatic editing of the user's map. A map alias doesn't rename a Bay; a missing route offers repair, never fresh enrollment. A local unconfined entry is never a fallback. Do not scan, steal, resize or close other Herdr panes. Focus is an explicit Session Map action for an already approved presenter binding.
 

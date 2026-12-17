@@ -4,4 +4,4 @@ This checkout owns the `bay` host CLI, `bay-guest`, guest images and the runtime
 
 - From the repository root: `make build check test`. Use a disposable `BAY_HOME` for integration work. Do not borrow a user's registry, Herdr session, credentials or live VMs.
 - Keep public examples synthetic. `.build/`, guest disks, backups, keys and raw test receipts are local data, not source. Use the documented resource guard for fleet experiments; 50 saved projects is not proof of 25 concurrent agents.
-- The picker lives in [Session Map](https://github.com/shahzadlone/session-map); its integration is the Bay CLI, not a shared Go package. Backend comparisons, the reusable bench protocol and historical results live in the [experiment notebook](https://github.com/shahzadlone/notes/tree/main/experiments/bay). Normal builds do not need either checkout.
+- Session Map is a separate optional picker; its integration is the Bay CLI, not a shared Go package. Use [the acceptance report](docs/acceptance.md) for qualification protocols. Keep HTML field guides in Notes only, never in Bay. Use repository-relative documentation links and avoid personal repository URLs.

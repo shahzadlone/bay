@@ -2,9 +2,9 @@
 
 [All documentation](../README.md) · [Implementation queue](../planning/README.md) · [First daily-use proof](../planning/daily-agent.md) · [Readiness](../acceptance.md#daily-agent-readiness)
 
-[A day in Bay](https://sourcenetwork.github.io/bay/artifacts/index.html) · [Product specification](https://sourcenetwork.github.io/bay/artifacts/specification.html) · [Programmable Bay](https://sourcenetwork.github.io/bay/artifacts/stack.html) · [Compare barriers](https://sourcenetwork.github.io/bay/artifacts/bay-dynamic-barriers.html)
+[Workspace decisions](workspace-contract.md) · [Programmable workspaces](workspace-interoperability.md) · [Barrier comparison](portable-workspaces.md#provider-contract)
 
-[Illustrated guides and interactive experiments](../artifacts/) · [Portable workspace and task execution contract](portable-workspaces.md)
+[Portable workspace and task execution contract](portable-workspaces.md) · [Measured portability results](../acceptance.md#portable-workspace-qualification)
 
 ## Available today
 
@@ -28,4 +28,4 @@ The interactive previews show the intended experience. See the [implementation p
 
 ## Historical decisions and proposals
 
-[Saved defaults](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/artifacts/review.html) and the [engineering review](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/artifacts/engineering-review.html) record earlier choices. For the alternatives considered, see [folder controls](bay-controls.md), [build and recovery](bay-build-plan.md), [profiles](opus-profile-design.md) and [elastic workspaces](elastic-workspaces.md).
+See the [decision register](workspace-contract.md#decision-register) and [engineering decisions](../../PLAN.md#engineering-decisions-and-verification-gates) for the adopted choices. For the alternatives considered, see [folder controls](bay-controls.md), [build and recovery](bay-build-plan.md), [profiles](opus-profile-design.md) and [elastic workspaces](elastic-workspaces.md).

@@ -307,7 +307,7 @@ CLI timings used eleven subsequent invocations inside an open environment. Resid
 
 ## Portable workspace qualification
 
-[Interactive experiment and measurements](https://raw.githack.com/shahzadlone/bay/main/docs/artifacts/bay-portability-lab.html) · [Design gates](design/portable-workspaces.md). On 2026-12-16 a disposable experimental build demonstrated all six directed migrations among Process, a restricted OCI userspace and gVisor. The separate five-by-five data probe included microsandbox and a minimal QEMU Q35 guest. **25 payload round trips do not qualify 25 migrations.** Four full-VM outbound routes had no Bay adapter to call. The full VM booted a disposable initramfs, not a persistent development workstation.
+[Design gates](design/portable-workspaces.md). On 2026-12-16 a disposable experimental build demonstrated all six directed migrations among Process, a restricted OCI userspace and gVisor. The separate five-by-five data probe included microsandbox and a minimal QEMU Q35 guest. **25 payload round trips do not qualify 25 migrations.** Four full-VM outbound routes had no Bay adapter to call. The full VM booted a disposable initramfs, not a persistent development workstation.
 
 **Rust route drill (controller `8562153`).** A separate run on Linux x86-64 completed all 20 ordered cold changes and five same-provider reopens among Process, restricted OCI Container, gVisor, microsandbox and QEMU Q35. One disposable offline Draft carried staged and unstaged Git edits, a deletion, ignored binary, executable, relative symlink, private home, pinned and protected history. Every migration refused missing startup approval and changed inputs. The drill extracted each encrypted backup, compared paths, modes and bytes independently, checked the generation and UUID, then wrote from inside the destination. No host canary changed. Separate KVM drills exercised F6, second-writer refusal, emergency power loss, rejected FIFO capture, repair, scoped peer delivery and selected Apply. These are local shell results, not arbitrary image compatibility, application resume on every route, or two-device qualification.
 
@@ -368,7 +368,7 @@ If the checkout is on a removable drive with writable ancestors, keep the **writ
 
 ### Daily workflow: open one guest two ways
 
-With the same reviewed model, Herdr and MSB fixtures, the pinned public Defra bundle (see **Fixture root** below) and a separately built [Session Map](https://github.com/shahzadlone/session-map), run the following. Replace the example sibling path with your actual executable:
+With the same reviewed model, Herdr and MSB fixtures, the pinned public Defra bundle (see **Fixture root** below) and a separately built Session Map, run the following. Replace the example sibling path with your actual executable:
 
 ```sh
 python3 -B tests/e2e/run.py daypilot --session-map ../session-map/bin/session-map
@@ -422,7 +422,7 @@ These are **not** a 25-live result, a second-physical-laptop test or a fresh mod
 
 ### Comparing rootless container runtimes (experimental, not a Bay provider)
 
-[Results and comparison with the VM trials](https://github.com/shahzadlone/notes/blob/main/experiments/bay/elastic-pilot.md). This single-project protocol uses the **same** OMP image, public Defra bundle and native conversation for both runtimes. It never opens a personal registry, forwards an SSH agent, or runs the agent on the bare host. It is not a 25-project launcher.
+This single-project protocol uses the **same** OMP image, public Defra bundle and native conversation for both runtimes. It never opens a personal registry, forwards an SSH agent, or runs the agent on the bare host. It is not a 25-project launcher.
 
 1. On an operator-provisioned test host with cgroup v2, install distro Podman/crun and verified [runsc](https://gvisor.dev/docs/user_guide/install/). Use an ordinary test user with working subordinate UID/GID mappings. Do not use `sudo podman` or disable inherited confinement. Provide a private, adequately sized test pool; this script samples free space but cannot reserve space for other programs.
 2. In a new private `$inputs` stage the verified public `seed.bundle`, the offline OMP `omp.tar` locked by `elastic.py`, and the static probe (`CGO_ENABLED=0 go build -o "$inputs/elastic-probe" tests/e2e/elastic_probe.go`). Supply a **synthetic** completed OMP session pack named `UUID.tar`, its independently recorded `$pack_sha256`, and a fresh absolute `0700` `$runroot`. Never export a personal session as a benchmark fixture.

@@ -13,7 +13,7 @@
 
 ## Which backend moves up?
 
-The [measured original ranking](https://github.com/shahzadlone/notes/blob/main/experiments/bay/DECISION.md) compared recovery and isolation across nine backends. It did **not** compare automatic memory return or host blocks freed on unlink. This is a **pilot order for the revised daily workflow**, not a replacement benchmark. No hosted service is required.
+The original ranking compared recovery and isolation across nine backends. It did **not** compare automatic memory return or host blocks freed on unlink. This is a **pilot order for the revised daily workflow**, not a replacement benchmark. No hosted service is required.
 
 | Order | Candidate and reason | What can disqualify it |
 |---|---|---|
@@ -27,7 +27,7 @@ The [measured original ranking](https://github.com/shahzadlone/notes/blob/main/e
 
 One utility VM hosting many containers is another compromise: fewer guest kernels and a host/guest boundary, but all projects now trust one utility kernel. It also leaves the **outer** VM's RAM and disk reclaim to solve. Don't introduce a second scheduler and shared failure domain before testing the first two candidates.
 
-**Measured desktop constraint:** both rootless engine trials stopped at `newuidmap` before a container existed. In this caller context `NoNewPrivs` is inherited; subordinate UIDs being configured is not sufficient. Do not change the kernel restriction, flatten image ownership, or silently try a weaker runtime to get a green result. See the [two-runtime experiment and native Defra control](https://github.com/shahzadlone/notes/blob/main/experiments/bay/elastic-pilot.md). A future provider must preflight the *actual launch context* in an empty private store and report the failed prerequisite before enrolling or modifying a project. An independently configured Linux host is a different deployment.
+**Measured desktop constraint:** both rootless engine trials stopped at `newuidmap` before a container existed. In this caller context `NoNewPrivs` is inherited; subordinate UIDs being configured is not sufficient. Do not change the kernel restriction, flatten image ownership, or silently try a weaker runtime to get a green result. See the [two-runtime protocol](../acceptance.md#comparing-rootless-container-runtimes-experimental-not-a-bay-provider). A future provider must preflight the *actual launch context* in an empty private store and report the failed prerequisite before enrolling or modifying a project. An independently configured Linux host is a different deployment.
 
 ## What “elastic” promises
 

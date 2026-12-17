@@ -1,6 +1,6 @@
 # Bay + Session Map: Design Proposal
 
-> **Independent Opus 5.5 proposal, preserved for comparison.** This is not a runbook. The [Bay build plan](bay-build-plan.md) adopted one-way reviewed profiles and private project state, but chose delivery **into** the guest rather than mounting host profile directories. Proxy-only access is not `off`; a cold disk restore at an unchanged guest cwd does not itself require unpacking a session. The [standalone Session Map](https://github.com/shahzadlone/session-map) is not a view over `bay ls` alone. See [Bay’s operator guide](../getting-started.md) and [acceptance report](../acceptance.md) for supported and tested behavior.
+> **Independent Opus 5.5 proposal, preserved for comparison.** This is not a runbook. The [Bay build plan](bay-build-plan.md) adopted one-way reviewed profiles and private project state, but chose delivery **into** the guest rather than mounting host profile directories. Proxy-only access is not `off`; a cold disk restore at an unchanged guest cwd does not itself require unpacking a session. The standalone Session Map is not a view over `bay ls` alone. See [Bay’s operator guide](../getting-started.md) and [acceptance report](../acceptance.md) for supported and tested behavior.
 
 ## Core decision: three layers, with one direction of trust
 

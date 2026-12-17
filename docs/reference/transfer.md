@@ -39,7 +39,7 @@ bay import --key /secure/bay-transfer.key --fork-prefix recovered- /backups/libr
 
 `--all` selects enrolled non-worker projects, excluding retired tombstones. It holds their lifecycle locks in sorted order and includes each shared base image and applied profile once. It does not export unrelated caches, unpublished profiles, Session Maps, workers, or administrative configuration. The prefix is concatenated literally; every result must be a new valid Bay ID. All target collisions and native dependencies are checked before the first registration. Each disk is committed separately. If a later member fails, rerun the same import: already committed members are not changed.
 
-If you use Session Map, copy its portable map separately. A move keeps the original Bay ID. For a library fork, [generate a separate picker tree for the recovered IDs](https://github.com/shahzadlone/session-map/blob/main/docs/reference.md#open-a-restored-library-without-retargeting-every-entry) using the `bay verify` inventory and the same `--fork-prefix`. You do not need to re-create the folder hierarchy or edit 50 routes. Host command approvals are not restored.
+If you use Session Map, copy its portable map separately. A move keeps the original Bay ID. For a library fork, generate a separate picker tree for the recovered IDs using the `bay verify` inventory and the same `--fork-prefix`. You do not need to re-create the folder hierarchy or edit 50 routes. Host command approvals are not restored.
 
 ## Rehearse losing the source laptop
 

@@ -1,6 +1,6 @@
 # Portable workspaces and bounded tasks
 
-**Approved design, not a release claim.** [Rust operator guide](../reference/rust.md) · [Qualification checklist](../acceptance.md#portable-workspace-qualification) · [Illustrated field guides](../artifacts/). This contract complements [workspace identity](workspace-contract.md), [checkpoint semantics](checkpoints.md), [peer channels](peer-channels.md) and [protected inputs](protected-inputs.md).
+**Approved design, not a release claim.** [Rust operator guide](../reference/rust.md) · [Qualification checklist](../acceptance.md#portable-workspace-qualification). This contract complements [workspace identity](workspace-contract.md), [checkpoint semantics](checkpoints.md), [peer channels](peer-channels.md) and [protected inputs](protected-inputs.md).
 
 **Keep the work, replace the executor.** A Bay is a durable workspace, not a process, container, virtual disk or database row. Its barrier determines what the workload can reach. Mode determines which files it changes. Location determines which operator controls the writer. A task may run with *less* authority than its enclosing workspace. None of these choices silently changes another.
 

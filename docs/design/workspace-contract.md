@@ -2,7 +2,7 @@
 
 **Approved product direction · illustrative interface.** This supersedes earlier rankings, fixed fleet counts and suggestions of a universal engine default. It does **not** change existing installations. Use the [Go release guide](../getting-started.md), [Rust preview reference](../reference/rust.md) and [daily readiness decision](../acceptance.md#daily-agent-readiness) for actual use. Implement in [delivery order](../planning/README.md). The examples below are design sketches.
 
-[Interactive field guide](https://sourcenetwork.github.io/bay/artifacts/index.html) · [Searchable specification](https://sourcenetwork.github.io/bay/artifacts/specification.html) · [Implementation plan](../../PLAN.md#modular-delivery-contract) · [Approved engineering decisions](../../PLAN.md#engineering-decisions-and-verification-gates)
+[Implementation plan](../../PLAN.md#modular-delivery-contract) · [Approved engineering decisions](../../PLAN.md#engineering-decisions-and-verification-gates)
 
 Start from a developer's ordinary folder and terminal. Keep the working set, edits, private home and chosen conversation, even when the protection mechanism, name, host or tool changes. The product should ask **what can this project do, where do edits land, and how can I undo them?** It should not require expertise in virtual disks. No hosted service, paid model, registry login or new hosted identity is required for local use.
 
@@ -11,7 +11,7 @@ Start from a developer's ordinary folder and terminal. Keep the working set, edi
 | Decision | Reason and boundary |
 |---|---|
 | No preferred barrier for everyone | Try the lightest **confined** option satisfying this operator's requirements first. A kernel boundary, particular engine or exact toolchain can be mandatory. Never optimize away an explicit requirement. |
-| A barrier is replaceable | Keep one identity, timeline and workflow. Plan → review → verify → switch, with one active writer. No background conversion. [Visual comparison](https://raw.githack.com/shahzadlone/bay/refs/heads/main/docs/artifacts/barriers.html). |
+| A barrier is replaceable | Keep one identity, timeline and workflow. Plan → review → verify → switch, with one active writer. No background conversion. [Compare providers](portable-workspaces.md#provider-contract). |
 | Location, file ownership and permissions are independent | A remote machine is a location, not a barrier. A host shortcut is not a writable link. [Live Mode — Original Workspace, Draft Mode — Copy Workspace, Apply and recovery](checkpoints.md). |
 | Balanced networking for new personal development profiles | Useful approved services without unrestricted access to host, LAN or arbitrary destinations. No implied account, provider, payment or general Internet access. Existing `off` projects and restores stay off. |
 | Never trade recovery for speed | Never rewrite a point. Protect `origin` initially, then the [last matched Apply](checkpoints.md#last-matched-apply). Protect history outside the writable workspace. Show the cost. Git publication is a separate decision. |
@@ -75,7 +75,7 @@ Personal target: ordinary filesystem allocation and host scheduling, no per-sess
 
 ### Proposed conversion workflow
 
-The [portable workspace contract](portable-workspaces.md) specifies the provider capability checks, common manifest, storage strategies, quarantine and one-writer recovery rules. A WASM task can run inside the policy of a workspace but is not a sixth general-purpose Linux provider. [Explore all source and destination pairs](https://raw.githack.com/shahzadlone/bay/main/docs/artifacts/bay-dynamic-barriers.html).
+The [portable workspace contract](portable-workspaces.md) specifies the provider capability checks, common manifest, storage strategies, quarantine and one-writer recovery rules. A WASM task can run inside the policy of a workspace but is not a sixth general-purpose Linux provider. [Compare migration routes](portable-workspaces.md#route-specific-decisions).
 
 
 Use **Preview** in the UI and `--dry-run` (`-n`) on the command line. Show intended changes and exit without executing them. A preview is not authorization. Keep the existing `bay plan` command for inspecting the next open.
