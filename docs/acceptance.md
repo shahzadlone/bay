@@ -8,7 +8,7 @@
 
 **Rust Process Draft + OMP: evaluation only.** No complete same-candidate daily-use pass is recorded here. Keep personal homes, registry data, subscriptions and valuable work outside these drills. This verdict applies to the combined workflow, not every individual capability. A reference guest result, a separate tool pilot or a later integration result cannot close it.
 
-**Next task:** verify multiple divergent OMP branches and explicit selection across cold recovery. Use the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
+**Next task:** qualify interrupted Apply between transfer and protection promotion. Use the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
 
 | ID | Status | Evidence to reuse and what is still required |
 |---|---|---|
@@ -16,7 +16,7 @@
 | D1 | Partial | [Pilot](#private-process-draft-pilot): actual OMP read and Bash tools, nested OMP extension, MCP startup, outside denials and prerequisite refusals. Registry sweep verified on Rust terminal supervisors only, not independent batch or VM lifecycles. |
 | D2 | Partial | [Pilot](#private-process-draft-pilot): durable edits and selected session survived controller loss; all retained trees at review and source-free encrypted import matched. Library publication cuts, supervisor death during frozen capture and lost Stop reply passed. Further [crash matrix](#draft-lifecycle-and-crash-recovery) cases include reboot and machine loss. |
 | D3 | Partial | [Pilot](#private-process-draft-pilot): offline shell, scoped OMP requests, direct and wrong-model refusals, live rotation and revocation, synthetic marker scan and genuine local inference. [Broker tests](../crates/bay-broker/tests/broker.rs) cover additional service controls. Not account or subscription qualification. |
-| D4 | Partial | [Pilot](#private-process-draft-pilot): manual OMP, watch, transfer, stale request refusal, reattach, newer competing transcript, missing-history refusal, exact new turn, controller loss, console recovery, attachment hashes, selected branch ancestry and one adapter-assisted Qwen write. Multiple divergent branches and native model tool calling remain unqualified. |
+| D4 | Partial | [Pilot](#private-process-draft-pilot): manual OMP, watch, transfer, stale request refusal, reattach, newer competing transcript, missing-history refusal, exact new turn, controller loss, console recovery, attachment hashes, three sibling turns and one adapter-assisted Qwen write. Native branch switching and native model tool calling remain unqualified. |
 | D5 | Partial | [Pilot](#private-process-draft-pilot): exchange disabled, stale approval, keep both, selected Apply, Undo, Absorb, paired rotation with independent Git indexes, console failure and manual CLI merge in both directions. [Interrupted promotion](../crates/bay-history/src/publication.rs) passed at the library boundary, not across a loss between transfer and promotion. |
 | D6 | Partial | [Measured subset](#private-process-draft-pilot). **No rollout.** Shell timing, one-minute detached CPU and empty-only expiry, attached idle sample and bounded reclamation observed. Independent review and outstanding controls above remain open. |
 
@@ -45,6 +45,8 @@
 **W4 · persistent console filter following `2861ac6be`.** Workspace PTYs kept the search across stale approval, Trial discard and refresh. A no-match query cleared with Escape. The operator retried Stop after a failed Save on the same filtered Draft without retyping its name.
 
 ### Private Process Draft pilot
+
+**2026-12-17 · D4 · Linux x86-64 after `4f8e115da`.** Same extracted host `24e6b359…` as below. In [private Herdr](../scripts/rust-daily.py) with OMP 19.7.1, inserting records into the middle of a synthetic transcript lost the first exchange from the model request. Do not rewrite OMP history. An append-only fixture with three user turns sharing one parent passed: the cold model request included the original exchange and last sibling only. The other two remained on disk unchanged, outside the active ancestry. Controller recovery and source-free import passed. This tests a selected transcript's active leaf, not interactive switching to an older leaf or recovery from arbitrary transcript edits.
 
 **2026-12-17 · D2/D6 · Linux x86-64 `2d345c2cb`.** Extracted archive `1bc9eaa839a4aebecf8646d4b61313d04ed56b0b14a8cb36439ee7ff5b33d933`, host `24e6b359d0da89927d571c8438e53e03fe94d597eb1fda52a66e2d98905efdae`. [PTY checks](../scripts/rust-workspaces.py) with `--soak`, runsc and Pi passed. Two Process Drafts used `on_empty="keep"` and `idle_shutdown_minutes=1`. The empty supervisor exited with an idle checkpoint. The detached primary resumed under the same supervisor and read its file. Over 60.058 s its main thread consumed 0.00219% of one core, the workload 0% at displayed precision. Not total host cost. [Private Herdr](../scripts/rust-daily.py) with Qwen on that same host binary passed scoped edits, recovery and invalid-import controls. Cold command 42.56 ms, three warm median 2.29 ms vs native 2.54 ms, whole-lab anonymous KiB 50,524 → 86,400 → 50,596. Synthetic workspaces only; no account access or operator rollout.
 

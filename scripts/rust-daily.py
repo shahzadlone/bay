@@ -136,7 +136,12 @@ class Endpoint(BaseHTTPRequestHandler):
                 reply = {'tool_calls': [dict(index=0, id=lab.call, type='function', function=function)]}
                 stop = 'tool_calls'
             elif last['role'] == 'user' and lab.second in str(last['content']):
-                if lab.answer in full and lab.first in full:
+                leaked = [m['role'] for m in messages if any(marker in str(m) for marker in lab.siblings)]
+                if leaked or lab.answer not in full or lab.first not in full or lab.active not in full:
+                    lab.failure = (f'inactive roles={leaked}, first={lab.first in full}, '
+                                   f'answer={lab.answer in full}, selected={lab.active in full}')
+                    reply = {'content': 'Branch context mismatch'}
+                else:
                     lab.continued = True
                     reply = {'content': lab.final}
         self.stream('daily', reply, stop)
@@ -150,6 +155,24 @@ class Endpoint(BaseHTTPRequestHandler):
                          choices=[dict(index=0, delta=delta, finish_reason=reason)])
             self.wfile.write(b'data: ' + json.dumps(chunk).encode() + b'\n\n')
         self.wfile.write(b'data: [DONE]\n\n')
+
+
+def divergent_fixture(path, endpoint):
+    """Append siblings, preserving native offsets and every existing record."""
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    turn = next(row for row in reversed(rows) if row.get('message', {}).get('role') == 'user')
+    parent = next(row['id'] for row in reversed(rows) if row.get('message', {}).get('role') == 'assistant')
+    siblings = {}
+    endpoint.active = 'selected-' + secrets.token_hex(10)
+    endpoint.siblings = tuple('inactive-' + secrets.token_hex(10) for _ in range(2))
+    with path.open('a') as out:
+        for marker in (*endpoint.siblings, endpoint.active):
+            sibling = dict(turn, id=secrets.token_hex(4), parentId=parent,
+                           message=dict(turn['message'], content=[dict(type='text', text=marker)]))
+            out.write(json.dumps(sibling, separators=(',', ':')) + '\n')
+            if marker != endpoint.active:
+                siblings[marker] = sibling
+    return siblings
 
 
 def recover(lab, ws, original, bay):
@@ -821,6 +844,8 @@ def exercise(lab, omp, endpoint, qwen):
         selected = json.loads(bay('entry', 'status'))['omp']
         bay('exec', ident, '--', 'omp', '--session-id', selected, '--model', 'fixture/daily',
             '-p', '@/home/dev/pixel.png', 'Keep the attached fixture with this conversation.')
+        selected_file, = (home / 'sessions').rglob(f'*{selected}*.jsonl')
+        inactive = divergent_fixture(selected_file, endpoint)
         manual = lab.pane('manual', attach=False)
         lab.cmd([*lab.herd, 'pane', 'run', manual, 'bay shell daily'])
         lab.screen(manual, 'manual-shell', 'Ctrl-]', 10)
@@ -876,7 +901,11 @@ def exercise(lab, omp, endpoint, qwen):
             seen.add(branch['id'])
             branch = by_id.get(branch.get('parentId'))
         active = json.dumps([by_id[k] for k in seen])
-        require(endpoint.answer in active and all(ref in active for ref in selected_refs)
+        for marker, sibling in inactive.items():
+            require(by_id.get(sibling['id']) == sibling and marker not in active
+                    and sibling['parentId'] in seen, 'lost or activated a competing branch')
+        print('OMP: both synthetic sibling turns retained outside the resumed model context')
+        require(endpoint.active in active and endpoint.answer in active and all(ref in active for ref in selected_refs)
                 and 'Another topic' not in active, 'resumed branch lost first turn or attachment')
         # Persist a change newer than the latest checkpoint via the actual terminal.
         lab.send(pane, '! echo private > "$HOME/private-note" && echo later > untracked && echo revised > ignored && '
