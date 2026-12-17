@@ -8,7 +8,7 @@
 
 **Rust Process Draft + OMP: evaluation only.** No complete same-candidate daily-use pass is recorded here. Keep personal homes, registry data, subscriptions and valuable work outside these drills. This verdict applies to the combined workflow, not every individual capability. A reference guest result, a separate tool pilot or a later integration result cannot close it.
 
-**Next task:** measure sustained idle CPU and check idle supervision. Use the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
+**Next task:** extend the idle sample to a soak and verify lifecycle policy overrides. Use the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
 
 | ID | Status | Evidence to reuse and what is still required |
 |---|---|---|
@@ -18,7 +18,7 @@
 | D3 | Partial | [Pilot](#private-process-draft-pilot): offline shell, scoped OMP requests, direct and wrong-model refusals, live rotation and revocation, synthetic marker scan and genuine local inference. [Broker tests](../crates/bay-broker/tests/broker.rs) cover additional service controls. Not account or subscription qualification. |
 | D4 | Partial | [Pilot](#private-process-draft-pilot): manual OMP, watch, transfer, stale request refusal, reattach, newer competing transcript, missing-history refusal, exact new turn, controller loss, console recovery, attachment hashes, selected branch ancestry and one adapter-assisted Qwen write. Multiple divergent branches and native model tool calling remain unqualified. |
 | D5 | Partial | [Pilot](#private-process-draft-pilot): exchange disabled, stale approval, keep both, selected Apply, Undo, Absorb, paired rotation with independent Git indexes, console failure and manual CLI merge in both directions. [Interrupted promotion](../crates/bay-history/src/publication.rs) passed at the library boundary, not across a loss between transfer and promotion. |
-| D6 | Partial | [Measured subset](#private-process-draft-pilot). **No rollout.** Shell timing and bounded reclamation observed. Missing sustained idle CPU, independent review and outstanding controls above. |
+| D6 | Partial | [Measured subset](#private-process-draft-pilot). **No rollout.** Shell timing, short idle CPU sample and bounded reclamation observed. Missing extended soak, independent review and outstanding controls above. |
 
 **Maintainer rule:** update this table and the next task when evidence changes. Add a dated, sanitized record with ID, source revision and candidate digest, platform and tools, command or linked protocol, observations and failure controls, recovery and cleanup, remaining exclusions and next owner. Link it from the corresponding row. A test file link is a starting point, not a run result. Reopen affected rows on regression or changed assumptions. [Status and continuation rules](planning/README.md#how-to-continue-without-losing-work).
 
@@ -45,6 +45,8 @@
 **W4 · persistent console filter following `2861ac6be`.** Workspace PTYs kept the search across stale approval, Trial discard and refresh. A no-match query cleared with Escape. The operator retried Stop after a failed Save on the same filtered Draft without retyping its name.
 
 ### Private Process Draft pilot
+
+**2026-12-17 · D6 · Linux 7.3.8-1-cachyos x86-64 after `894e856ee`.** Archive SHA-256 `ebf60a21dc47a4d10862e7e4f884de5cd5600ef0834edddc82d4b76d303940e4`, host `2283412f1a23993d27aa9883c7d1ab175ebf78c7877c2bd056b1380035bf5904`. Checksums, [workspace PTYs](../scripts/rust-workspaces.py) with runsc and Pi and [private Herdr daily](../scripts/rust-daily.py) with Qwen passed. Cold Draft command 44.69 ms. Three warm reattachments took 2.33, 1.98 and 2.11 ms (median 2.11 ms vs 1.70 ms native). The preceding D5 run's warm median was 16.95 ms. One attached shell idle for five seconds used 0.0017% of one core for the supervisor thread and 0.0000% for its workload cgroup at displayed precision. This excludes other threads, broker, terminal client and Herdr. Whole-lab anonymous KiB went 50,444 → 86,344 → 50,540. Not a sustained fleet measurement.
 
 **2026-12-17 · D0 · Linux x86-64 after `48f31cc3c`.** 23 Draft and five adapter tests passed. Discovery left an older unmarked registry untouched. Rename invalidated the backfill review, confirmation required the new inventory, replay failed, and removing the marked workspace blocked automatic selection. Enrollment warned about Git hooks, `.envrc`, `.mcp.json` and repository `bay.toml`; the project file was copied without selecting its requested command or network setting. The synthetic host marker remained absent through Git status inspection. This does not prevent tools inside a workspace from loading project content.
 

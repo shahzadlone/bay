@@ -23,7 +23,7 @@ fn require_writer(current: Option<&UnixStream>, request: &UnixStream) -> Result<
 impl Run<'_> {
     pub(super) fn watch(&mut self, s: &mut UnixStream) -> Result<()> {
         require!(
-            self.job.is_some() && self.watchers.len() < 16,
+            self.job.is_some() && self.watchers.len() < super::MAX_VIEWERS,
             "terminal unavailable or viewer limit reached"
         );
         writeln!(s, "attached {}", Uuid::new_v4())?;
@@ -90,7 +90,10 @@ impl Run<'_> {
                 });
             }
             "separate" => {
-                require!(self.shells.len() < 4, "extra shell limit reached");
+                require!(
+                    self.shells.len() < super::MAX_SHELLS,
+                    "extra shell limit reached"
+                );
                 if self.cfg.checkpoints.open() {
                     self.capture("open", None, false)?;
                 }

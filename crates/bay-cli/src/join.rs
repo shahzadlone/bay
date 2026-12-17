@@ -41,12 +41,16 @@ impl Drop for Screen {
 
 fn disabled(status: &Value) -> [Option<&'static str>; 4] {
     [
-        (status["viewers"].as_u64().is_none_or(|n| n >= 16))
-            .then_some("Viewer limit reached or unknown. Reopen after a viewer leaves."),
+        (status["viewers"]
+            .as_u64()
+            .is_none_or(|n| n >= crate::runtime::MAX_VIEWERS as u64))
+        .then_some("Viewer limit reached or unknown. Reopen after a viewer leaves."),
         (status["request_pending"] != false)
             .then_some("Control request pending or unavailable. Reopen after the writer decides."),
-        (status["shells"].as_array().is_none_or(|s| s.len() >= 4))
-            .then_some("Shell capacity unavailable. Close an extra shell and reopen."),
+        (status["shells"]
+            .as_array()
+            .is_none_or(|s| s.len() >= crate::runtime::MAX_SHELLS))
+        .then_some("Shell capacity unavailable. Close an extra shell and reopen."),
         None,
     ]
 }

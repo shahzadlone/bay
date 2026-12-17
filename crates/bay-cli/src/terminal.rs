@@ -79,15 +79,20 @@ pub(crate) fn ready(first: RawFd, second: RawFd, millis: i32) -> Result<(bool, b
         revents: 0,
     };
     let mut fds = [item(first), item(second)];
-    // SAFETY: both poll slots are initialized; a negative fd means disabled.
-    let n = unsafe { libc::poll(fds.as_mut_ptr(), 2, millis) };
+    wait(&mut fds, millis)?;
+    Ok((fds[0].revents != 0, fds[1].revents != 0))
+}
+
+pub(crate) fn wait(fds: &mut [libc::pollfd], millis: i32) -> Result<()> {
+    // SAFETY: poll writes only revents in the supplied initialized slice.
+    let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, millis) };
     if n < 0 {
         let e = io::Error::last_os_error();
         if e.kind() != io::ErrorKind::Interrupted {
             return Err(e.into());
         }
     }
-    Ok((fds[0].revents != 0, fds[1].revents != 0))
+    Ok(())
 }
 
 struct Raw;

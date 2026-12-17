@@ -14,6 +14,8 @@ import secrets
 import shutil
 import shlex
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -441,6 +443,27 @@ def prompt_cost(lab):
         lab.bay('stop', 'winner', expect=False)
 
 
+def idle_cost(lab, ws, scope):
+    with socket.socket(socket.AF_UNIX) as client:
+        client.connect(str(ws / 'control.sock'))
+        pid, uid, _ = struct.unpack('3i', client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        require(uid == os.getuid() and (Path('/proc') / str(pid) / 'exe').samefile(lab.bin),
+                'unexpected supervisor for idle measurement')
+    def sample():
+        controller = int((Path('/proc') / str(pid) / 'schedstat').read_text().split()[0])
+        tasks = int(dict(line.split() for line in (scope / 'cpu.stat').read_text().splitlines())['usage_usec'])
+        return time.monotonic_ns(), controller, tasks * 1000
+    before = sample()
+    # Measure an idle shell, not a stopped process. No CLI polls inside this interval.
+    time.sleep(5)
+    after = sample()
+    elapsed, controller, tasks = [end - start for start, end in zip(before, after)]
+    require(elapsed > 0 and min(controller, tasks) >= 0, 'invalid CPU accounting')
+    require(json.loads(lab.bay('terminals', '--id', ws.name).stdout)['writer'], 'lost idle writer')
+    print('Idle shell seconds, supervisor and workload % of one core:',
+          round(elapsed / 1e9, 3), round(100 * controller / elapsed, 4), round(100 * tasks / elapsed, 4))
+
+
 def memory_cost(lab, owner, other):
     def anon():
         return int(dict(line.split() for line in (lab.cg / 'memory.stat').read_text().splitlines())['anon'])
@@ -465,6 +488,7 @@ def memory_cost(lab, owner, other):
     eventually(lambda: anon() < peak - 24 * 2**20, 5, 'anonymous memory reclamation')
     print('Two live Drafts, lab anonymous KiB (before, allocated, released):',
           before // 1024, peak // 1024, anon() // 1024)
+    idle_cost(lab, ws, scope)
     return scope
 
 

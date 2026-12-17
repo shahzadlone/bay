@@ -1,4 +1,6 @@
 mod control;
+pub(crate) const MAX_VIEWERS: usize = 16;
+pub(crate) const MAX_SHELLS: usize = 4;
 use crate::clients::{self, Pending, Shell};
 use crate::{
     Error, Result,
@@ -544,17 +546,50 @@ impl Run<'_> {
         }
         Ok(false)
     }
+    // Sleep on every client and PTY, not just the primary's output.
+    // Bound child reaping and lifecycle housekeeping even without an I/O event.
+    fn wait_for_io(&self, listener: &UnixListener) -> Result<bool> {
+        let mut fds = [libc::pollfd {
+            fd: -1,
+            events: libc::POLLIN,
+            revents: 0,
+        }; 4 + MAX_VIEWERS + 2 * MAX_SHELLS];
+        let mut count = 0;
+        let mut add = |fd| {
+            fds[count].fd = fd;
+            count += 1;
+        };
+        add(listener.as_raw_fd());
+        if let Some((master, _)) = &self.job {
+            add(master.as_raw_fd());
+        }
+        if let Some(writer) = &self.writer {
+            add(writer.as_raw_fd());
+        }
+        if let Some(pending) = &self.pending {
+            add(pending.socket.as_raw_fd());
+        }
+        for viewer in &self.watchers {
+            add(viewer.as_raw_fd());
+        }
+        for shell in &self.shells {
+            add(shell.master.as_raw_fd());
+            if let Some(stream) = &shell.stream {
+                add(stream.as_raw_fd());
+            }
+        }
+        let timeout = if count > 1 || self.cfg.lifecycle.idle_shutdown_minutes > 0 {
+            1000
+        } else {
+            -1
+        };
+        terminal::wait(&mut fds[..count], timeout)?;
+        Ok(fds[0].revents != 0)
+    }
+
     fn serve(&mut self, listener: UnixListener) -> Result<()> {
         loop {
-            let next = self.job.as_ref().map_or(-1, |(p, _)| p.as_raw_fd());
-            let timeout = if next >= 0 || !self.shells.is_empty() {
-                15
-            } else if self.cfg.lifecycle.idle_shutdown_minutes > 0 {
-                1000
-            } else {
-                -1
-            };
-            let (accept, _) = terminal::ready(listener.as_raw_fd(), next, timeout)?;
+            let accept = self.wait_for_io(&listener)?;
             self.pump()?;
             if self.maintain()? {
                 break;
