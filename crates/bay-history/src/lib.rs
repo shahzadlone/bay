@@ -207,37 +207,42 @@ pub fn verify_seed(ws: &Path, host: &Path) -> Result<()> {
 
 /// Extract the Draft component without touching the live project. The caller's
 /// extraction directory stays private even if the project root was mode 0755.
-pub fn materialize(ws: &Path, id: &str, dest: &Path) -> Result<()> {
-    extract(ws, dest, &|store| Ok(store.verified(id)?.tree))
+/// Return the sealed manifest digest so callers can distinguish reused `origin` IDs.
+pub fn materialize(ws: &Path, id: &str, dest: &Path) -> Result<String> {
+    let store = extraction_store(ws, dest)?;
+    store
+        .verified(id)?
+        .tree
+        .extract(&store.objects, dest, true)?;
+    Ok(store.manifest_digest(id)?.to_owned())
 }
 
 pub fn materialize_host(ws: &Path, id: &str, dest: &Path) -> Result<()> {
-    extract(ws, dest, &|store| {
-        store
-            .verified(id)?
-            .host
-            .ok_or(Error::Invalid("checkpoint has no host component"))
-    })
+    let store = extraction_store(ws, dest)?;
+    store
+        .verified(id)?
+        .host
+        .ok_or(Error::Invalid("checkpoint has no host component"))?
+        .extract(&store.objects, dest, true)?;
+    Ok(())
 }
 
 /// A retired receipt can supply files for review, never an in-place Undo.
 pub fn materialize_receipt(ws: &Path, id: &str, dest: &Path) -> Result<()> {
-    extract(ws, dest, &|store| {
-        let receipt = store
-            .state
-            .receipts
-            .iter()
-            .find(|r| r.id == id)
-            .ok_or(Error::Invalid("unknown restore receipt"))?;
-        let tree = store.undo_tree(receipt)?;
-        tree.verify(&store.objects)?;
-        Ok(tree)
-    })
+    let store = extraction_store(ws, dest)?;
+    let receipt = store
+        .state
+        .receipts
+        .iter()
+        .find(|r| r.id == id)
+        .ok_or(Error::Invalid("unknown restore receipt"))?;
+    let tree = store.undo_tree(receipt)?;
+    tree.verify(&store.objects)?;
+    tree.extract(&store.objects, dest, true)?;
+    Ok(())
 }
 
-type SelectTree<'request> = dyn Fn(&Store) -> Result<Tree> + 'request;
-
-fn extract(ws: &Path, dest: &Path, select: &SelectTree<'_>) -> Result<()> {
+fn extraction_store(ws: &Path, dest: &Path) -> Result<Store> {
     let store = Store::read(ws)?;
     disk::private_dir(dest)?;
     check(
@@ -248,8 +253,7 @@ fn extract(ws: &Path, dest: &Path, select: &SelectTree<'_>) -> Result<()> {
         !dest.starts_with(ws) && !ws.starts_with(dest),
         "review destination overlaps workspace",
     )?;
-    select(&store)?.extract(&store.objects, dest, true)?;
-    Ok(())
+    Ok(store)
 }
 
 /// Returns the exact rolling IDs that will expire (or did expire).

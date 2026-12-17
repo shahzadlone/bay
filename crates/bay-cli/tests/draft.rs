@@ -986,6 +986,100 @@ fn lost_receipt(changed: bool) {
 }
 
 #[test]
+fn saved_apply_stages_before_rotation_and_never_rewinds_the_draft() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let settings = ws.join("bay.toml");
+    let mut text = read(&settings);
+    text.push_str("\n[checkpoints]\nretain=1\nbefore_write=['apply']\n");
+    fs::write(settings, text).unwrap();
+    let review = f.ok(&["config", "refresh", "-n"]);
+    f.ok(&[
+        "config",
+        "refresh",
+        "--confirm",
+        review.split_once("Review ID: ").unwrap().1,
+    ]);
+    let file = ws.join("project/hello");
+    let host = f.src.join("hello");
+    fs::write(&file, "saved").unwrap();
+    let id = f.ok(&["checkpoint"]);
+    fs::write(&file, "newer").unwrap();
+    let plan = f.json(&["apply", "--from", &id, "--path", "hello", "-n", "--json"]);
+    assert_eq!(plan["request"]["from"], id);
+    assert_eq!(
+        plan["checkpoint_sha256"],
+        f.json(&["checkpoint", "list"])[0]["manifest_sha256"]
+    );
+    assert_eq!(read(&host), "original");
+    let receipt = plan["plan_id"].as_str().unwrap();
+    let apply = ["apply", "--confirm", receipt, "--json"];
+    assert_eq!(f.json(&apply)["already_committed"], false);
+    assert_eq!(read(&host), "saved");
+    assert_eq!(read(&file), "newer");
+    let history = f.json(&["checkpoint", "list"]);
+    assert_eq!(history[0]["cause"], "apply");
+    assert_eq!(history[1]["id"], "origin");
+    assert_eq!(history[1]["protected"], true);
+    let current = history[0]["id"].as_str().unwrap();
+    assert_eq!(
+        f.json(&["checkpoint", "diff", current])["modified"],
+        serde_json::json!([])
+    );
+    f.bad(&["checkpoint", "verify", &id]);
+    assert_eq!(f.json(&apply)["already_committed"], true);
+    let undo = f.json(&["undo", receipt, "-n", "--json"]);
+    f.ok(&["undo", "--confirm", undo["plan_id"].as_str().unwrap()]);
+    assert_eq!(read(&host), "original");
+    assert_eq!(read(&file), "newer");
+}
+
+#[test]
+fn saved_resolve_binds_host_and_history_even_for_reused_origin() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let file = ws.join("project/hello");
+    let host = f.src.join("hello");
+    fs::write(&host, "host only").unwrap();
+    let resolve = [
+        "resolve",
+        "--direction",
+        "apply",
+        "--from",
+        "origin",
+        "--path",
+        "hello",
+        "--choice",
+        "source",
+        "-n",
+        "--json",
+    ];
+    let plan = f.json(&resolve);
+    let confirm = ["apply", "--confirm", plan["plan_id"].as_str().unwrap()];
+    let reset = f.ok(&["checkpoint", "reset", "-n"]);
+    f.ok(&[
+        "checkpoint",
+        "reset",
+        "--confirm",
+        reset.split_once("Review ID: ").unwrap().1,
+    ]);
+    f.bad(&confirm);
+    assert_eq!(read(&host), "host only");
+    let fresh = f.json(&resolve);
+    fs::write(&host, "changed during review").unwrap();
+    f.bad(&["apply", "--confirm", fresh["plan_id"].as_str().unwrap()]);
+    fs::write(&file, "private").unwrap();
+    let approved = f.json(&resolve);
+    f.ok(&["apply", "--confirm", approved["plan_id"].as_str().unwrap()]);
+    assert_eq!(read(&host), "original");
+    assert_eq!(read(&file), "private");
+    f.bad(&["absorb", "--from", "origin", "-n"]);
+    f.bad(&["resolve", "--direction", "absorb", "--from", "origin", "-n"]);
+    f.bad(&["apply", "--from", "missing", "-n"]);
+    f.bad(&["apply", "--from", "origin", "--path", ".git/config", "-n"]);
+}
+
+#[test]
 fn apply_releases_host_lock_for_full_comparison() {
     let f = Fixture::new();
     let ws = f.enroll();

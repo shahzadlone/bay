@@ -31,7 +31,7 @@ struct Args {
     confirm: Option<String>,
     #[arg(long)]
     path: Vec<String>,
-    #[arg(long, value_parser = ["current"])]
+    #[arg(long)]
     from: Option<String>,
     #[arg(long, conflicts_with_all = ["path", "from", "receipt"])]
     undo: Option<String>,
@@ -55,7 +55,9 @@ impl Args {
         if self.command != Command::Resolve
             && (self.direction.is_some() || self.choice.is_some() || self.save_as.is_some())
             || self.command != Command::Undo && self.receipt.is_some()
-            || self.command != Command::Apply && self.from.is_some()
+            || self.from.is_some()
+                && self.command != Command::Apply
+                && !(self.command == Command::Resolve && self.direction == Some(Direction::Apply))
         {
             return Err(Error::Unsafe("option not valid for this transfer command"));
         }
@@ -90,6 +92,7 @@ impl Args {
         };
         Ok(Request {
             direction,
+            from: self.from.filter(|id| id != "current"),
             paths: self.path,
             choice: self.choice,
             save_as: self.save_as,
@@ -150,7 +153,15 @@ impl Preview<'_> {
         } else {
             match direction {
                 Direction::Apply => {
-                    writeln!(out, "Apply · Draft {:?} → Host {:?}", plan.draft, plan.host)?
+                    if let Some(id) = &plan.request.from {
+                        writeln!(
+                            out,
+                            "Apply · checkpoint {id:?} → Host {:?} · current Draft unchanged",
+                            plan.host
+                        )?;
+                    } else {
+                        writeln!(out, "Apply · Draft {:?} → Host {:?}", plan.draft, plan.host)?;
+                    }
                 }
                 Direction::Absorb => writeln!(
                     out,
@@ -273,7 +284,7 @@ pub(crate) fn run(
     if state.host != host {
         return Err(Error::Unsafe("unapproved host path"));
     }
-    let pair = Pair::open(ws, host)?;
+    let mut pair = Pair::open(ws, host)?;
     pair.revalidate(&state)?;
     let json = args.json;
     let (id, plan) = if let Some(id) = args.confirm {
@@ -293,6 +304,7 @@ pub(crate) fn run(
             receipt(&id, &plan, true, json)?;
             return Ok(None);
         }
+        pair.select(&plan.request, policy)?;
         (id, plan)
     } else {
         let interactive = !args.dry_run
@@ -301,6 +313,7 @@ pub(crate) fn run(
             && io::stdin().is_terminal()
             && io::stdout().is_terminal();
         let request = args.request(&store)?;
+        pair.select(&request, policy)?;
         let plan = Plan::build(&pair, &state, &store, request, now()?)?;
         let id = if plan.executable() {
             Some(store.remember(&plan)?)

@@ -48,10 +48,17 @@ pub enum Error {
     },
 }
 
+struct Saved {
+    root: File,
+    _staging: tempfile::TempDir,
+    digest: String,
+}
+
 struct Pair {
     project: PathBuf,
     draft: File,
     host: File,
+    saved: Option<Saved>,
 }
 
 impl Pair {
@@ -71,7 +78,31 @@ impl Pair {
             project: ws.join("project"),
             draft,
             host: root,
+            saved: None,
         })
+    }
+
+    // Stage before any pre-write save can rotate the selected point out.
+    // Keep the real Draft descriptor for root identity checks and promotion.
+    fn select(
+        &mut self,
+        request: &review::Request,
+        policy: Option<&dyn BeforeWrite>,
+    ) -> Result<()> {
+        let Some(id) = request.from.as_deref() else {
+            return Ok(());
+        };
+        if request.direction != review::Direction::Apply || request.undo.is_some() {
+            return Err(Error::Unsafe("only outbound Apply supports a saved source"));
+        }
+        let policy = policy.ok_or(Error::Unsafe("checkpoint source unavailable"))?;
+        let (staging, digest) = policy.checkpoint(id)?;
+        self.saved = Some(Saved {
+            root: open_root(staging.path())?,
+            _staging: staging,
+            digest,
+        });
+        Ok(())
     }
 
     fn revalidate(&self, state: &State) -> Result<()> {
@@ -163,6 +194,8 @@ pub fn run(ws: &Path, host: &Path, args: &[String]) -> Result<Option<String>> {
 }
 
 pub trait BeforeWrite {
+    /// Extract the verified workspace side and bind its immutable manifest.
+    fn checkpoint(&self, id: &str) -> Result<(tempfile::TempDir, String)>;
     fn capture(&self, direction: &str, plan: &str) -> Result<()>;
 }
 

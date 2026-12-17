@@ -71,7 +71,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay image add [--sha256 HEX] TAR       register a VM shell image
   bay enroll --image HEX [--entry shell|none|exec|omp|pi] ID [-- COMMAND ...]
   bay upgrade ID --as NAME [--image HEX] --key KEY --out ARCHIVE -n
-  bay apply | absorb | resolve | undo    review before writing
+  bay apply [--from current|POINT] [--path FILE] [-n | --confirm PLAN]
+  bay absorb | resolve | undo            review before writing
   bay exchange enable|disable [-n | --confirm PLAN]
   bay config explain | refresh           inspect settings or review changes
   bay profile list|diff|publish|resolve|status|refresh

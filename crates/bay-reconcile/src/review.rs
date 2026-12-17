@@ -26,7 +26,10 @@ impl Direction {
 
     pub fn roots(self, pair: &Pair) -> (&File, &File) {
         match self {
-            Self::Apply => (&pair.draft, &pair.host),
+            Self::Apply => (
+                pair.saved.as_ref().map_or(&pair.draft, |s| &s.root),
+                &pair.host,
+            ),
             Self::Absorb => (&pair.host, &pair.draft),
         }
     }
@@ -44,6 +47,8 @@ pub(crate) enum Choice {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Request {
     pub direction: Direction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     pub paths: Vec<String>,
     pub choice: Option<Choice>,
     pub save_as: Option<String>,
@@ -90,6 +95,8 @@ impl Entry {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Plan {
     pub request: Request,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub incoming: Option<Image>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -148,6 +155,7 @@ impl Plan {
             }
         }
         let mut plan = Self {
+            checkpoint_sha256: pair.saved.as_ref().map(|s| s.digest.clone()),
             incoming: None,
             merge_identity: None,
             request,

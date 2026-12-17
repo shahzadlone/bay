@@ -37,6 +37,18 @@ struct BeforeWrite<'a> {
     cfg: &'a Config,
 }
 impl bay_reconcile::BeforeWrite for BeforeWrite<'_> {
+    fn checkpoint(&self, id: &str) -> bay_reconcile::Result<(tempfile::TempDir, String)> {
+        use std::os::unix::fs::PermissionsExt;
+        let registry = self.ws.parent().unwrap().parent().unwrap();
+        let staging = tempfile::Builder::new()
+            .prefix(".bay-transfer-")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in(registry)?;
+        let digest =
+            bay_history::materialize(self.ws, id, staging.path()).map_err(std::io::Error::other)?;
+        Ok((staging, digest))
+    }
+
     fn capture(&self, direction: &str, plan: &str) -> bay_reconcile::Result<()> {
         if self.cfg.checkpoints.before(direction) {
             bay_history::save_once(
@@ -154,7 +166,9 @@ fn extract(ws: &Path, cfg: &Config, id: &str, dest: &Path, options: &[String]) -
         .prefix(".bay-extract-")
         .tempdir_in(parent)?;
     match options {
-        [] => bay_history::materialize(ws, id, staging.path())?,
+        [] => {
+            bay_history::materialize(ws, id, staging.path())?;
+        }
         [flag] if flag == "--host" => bay_history::materialize_host(ws, id, staging.path())?,
         [flag] if flag == "--receipt" => bay_history::materialize_receipt(ws, id, staging.path())?,
         _ => {

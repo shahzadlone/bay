@@ -24,6 +24,7 @@ fn interruption_rolls_back_only_known_postimages_and_blocks_on_a_third_value() -
     let (store, mut state) = Store::load(&ws)?;
     let request = Request {
         direction: Direction::Apply,
+        from: None,
         paths: Vec::new(),
         choice: None,
         save_as: None,
