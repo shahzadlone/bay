@@ -625,6 +625,57 @@ fn live_restore_requires_the_approved_original_and_current_contents() {
 }
 
 #[test]
+fn fork_recovers_both_paired_components_without_a_host_binding() {
+    let f = Fixture::new();
+    let base = f._dir.path();
+    fs::set_permissions(base, fs::Permissions::from_mode(0o700)).unwrap();
+    let ws = f.enroll();
+    fs::write(f.src.join("hello"), "old host").unwrap();
+    fs::write(ws.join("project/hello"), "old draft").unwrap();
+    let pair = ["checkpoint", "create", "--scope", "paired", "--quiesced"];
+    let plan = f.json(&pair);
+    let id = f.ok(&[&pair[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
+    fs::write(ws.join("project/hello"), "current").unwrap();
+    f.ok(&["keygen", "../key"]);
+    f.ok(&["export", "--key", "../key", "--out", "../copy.bay"]);
+    // Replace both original paths with an empty registry and unbound directory.
+    fs::rename(&f.root, base.join("unavailable")).unwrap();
+    fs::rename(&f.src, base.join("offline")).unwrap();
+    fs::create_dir(&f.src).unwrap();
+    f.ok(&["init"]);
+    let fork = ["fork", "recovered", "--key", "../key", "../copy.bay"];
+    let plan = f.json(&[&fork[..], &["-n"]].concat());
+    let new_id = f.ok(&[&fork[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
+    let current = f.root.join("workspaces").join(new_id);
+    assert_eq!(
+        f.json(&["ancestry", "--id", "recovered"])["points"][0]["id"],
+        id
+    );
+    for (name, expected) in [("original", "old host"), ("private", "old draft")] {
+        let destination = base.join(name);
+        fs::create_dir(&destination).unwrap();
+        fs::set_permissions(&destination, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut extract = vec![
+            "ancestry",
+            "--id",
+            "recovered",
+            &id,
+            "--out",
+            destination.to_str().unwrap(),
+        ];
+        if name == "original" {
+            extract.push("--host");
+        }
+        f.ok(&extract);
+        f.bad(&extract);
+        assert_eq!(read(&destination.join("hello")), expected);
+    }
+    assert_eq!(read(&current.join("project/hello")), "current");
+    assert!(!f.src.join("hello").exists());
+    f.bad(&["apply", "--id", "recovered", "-n"]);
+}
+
+#[test]
 fn live_backup_forks_privately_with_independent_history() {
     let f = Fixture::new();
     let base = f._dir.path();

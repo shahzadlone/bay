@@ -149,17 +149,24 @@ pub(crate) fn ancestry(ws: &Path, args: &[String]) -> Result<()> {
     let old = ws.join("ancestry").join(source);
     match args {
         [] => actions::output(&json!({"source":source,"points":bay_history::list(&old)?})),
-        [point, flag, path] if flag == "--out" => {
+        [point, flag, path, options @ ..]
+            if flag == "--out" && (options.is_empty() || options == ["--host"]) =>
+        {
             let dest = Path::new(path);
             let registry = ws.parent().unwrap().parent().unwrap();
             require!(
                 !dest.canonicalize()?.starts_with(registry),
                 "extract outside BAY_HOME"
             );
-            bay_history::materialize(&old, point, dest).map_err(Into::into)
+            if options.is_empty() {
+                bay_history::materialize(&old, point, dest)?;
+            } else {
+                bay_history::materialize_host(&old, point, dest)?;
+            }
+            Ok(())
         }
         _ => Err(Error::Refused(
-            "ancestry [POINT --out EMPTY_PRIVATE_DIR]".into(),
+            "ancestry [POINT --out EMPTY_PRIVATE_DIR [--host]]".into(),
         )),
     }
 }
