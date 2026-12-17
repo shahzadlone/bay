@@ -506,6 +506,41 @@ def review(bay, original, project):
     confirm('absorb', preview('absorb', '--path', 'incoming'))
     require((project / 'incoming').read_text() == 'host only', 'Absorb failed')
 
+    def protected():
+        point, = (item for item in json.loads(bay('checkpoint', 'list')) if item['protected'])
+        return point
+
+    require(protected()['id'] == 'origin', 'partial exchange advanced protection')
+    host_git = inventory(original, ('.git',))
+    draft_git = inventory(project, ('.git',))
+    require(host_git['.git/index'] != draft_git['.git/index'], 'missing distinct staging areas')
+    bay('apply', '-n', '--json', refuse=True)
+    bay('apply', '--path', '.git/index', '-n', '--json', refuse=True)
+    paths = ['note', 'double.py', 'tracked', 'ignored', 'untracked', 'worker.out', 'mcp.out', '.mcp.json']
+    # Undo restored the host note but did not erase the last shared baseline.
+    # A regular Apply must preserve that destination-only change.
+    batch = confirm('apply', preview('apply', *(arg for path in paths for arg in ('--path', path))))
+    require(note.read_text() == 'before' and protected()['id'] == 'origin', 'host-only change lost')
+    receipt = confirm('apply', preview('resolve', '--direction', 'apply', '--choice', 'source', '--path', 'note'))
+    host_files, draft_files = (inventory(root, ('.',)) for root in (original, project))
+    differences = sorted(path for path in host_files.keys() | draft_files.keys()
+                         if path != '.' and '.git' not in Path(path).parts
+                         and host_files.get(path) != draft_files.get(path))
+    require(not differences, 'worktrees differ after selected Apply: ' + str(differences))
+    matched = protected()
+    require(matched['cause'] == 'apply-matched' and matched['operation'] == receipt
+            and matched['coverage'] == 'paired', 'completed Apply did not promote matched pair')
+    require(inventory(original, ('.git',)) == host_git and inventory(project, ('.git',)) == draft_git,
+            'Apply overwrote Git metadata')
+    for root, option in [(original, ['--host']), (project, [])]:
+        out = original.parent / ('paired-' + root.name)
+        bay('checkpoint', 'extract', matched['id'], '--out', out, *option)
+        require(inventory(root, ('.',)) == inventory(out, ('.',)), 'paired extraction changed Git state')
+    confirm('undo', preview('undo', receipt))
+    confirm('undo', preview('undo', batch))
+    require(protected()['id'] == matched['id'] and note.read_text() == 'before'
+            and inventory(original, ('.git',)) == host_git, 'Undo changed protection or staging')
+
 
 def service_probe(lab, pane, endpoint, route, status):
     # Same approved body on both sides of the host's decision, inside the live OMP shell.

@@ -8,7 +8,7 @@
 
 **Rust Process Draft + OMP: evaluation only.** No complete same-candidate daily-use pass is recorded here. Keep personal homes, registry data, subscriptions and valuable work outside these drills. This verdict applies to the combined workflow, not every individual capability. A reference guest result, a separate tool pilot or a later integration result cannot close it.
 
-**Next task:** repeat the new publication controls through the supervisor and verify combined Git-state and protected checkpoint rotation after Apply. Use the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
+**Next task:** measure interactive startup and reclamation with two independent active scopes. Repeat the publication cuts through the supervisor. Use the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
 
 | ID | Status | Evidence to reuse and what is still required |
 |---|---|---|
@@ -17,14 +17,29 @@
 | D2 | Partial | [Pilot](#private-process-draft-pilot): durable edits and selected session survived controller loss; all retained trees at review and source-free encrypted import matched. Library publication cuts passed. Still require the [crash matrix](#draft-lifecycle-and-crash-recovery), including supervisor interruptions, reboot and machine loss. |
 | D3 | Partial | [Pilot](#private-process-draft-pilot): offline shell, scoped OMP requests, direct and wrong-model refusals, live rotation and revocation, synthetic marker scan and genuine local inference. [Broker tests](../crates/bay-broker/tests/broker.rs) cover additional service controls. Not account or subscription qualification. |
 | D4 | Partial | [Pilot](#private-process-draft-pilot): manual OMP, watch, transfer, stale request refusal, reattach, newer competing transcript, missing-history refusal, exact new turn, controller loss, console recovery, attachment hashes, selected branch ancestry and one adapter-assisted Qwen write. Multiple divergent branches and native model tool calling remain unqualified. |
-| D5 | Partial | [Pilot](#private-process-draft-pilot): exchange disabled, stale approval, keep both, selected Apply, Undo and Absorb. Separate console failure and Git-state checks passed. Need combined baseline rotation and post-exchange Git-state proof. |
-| D6 | Partial | [Measured subset](#private-process-draft-pilot). **No rollout.** Missing watcher, interactive cost, reclamation and independent review, as well as outstanding controls above. |
+| D5 | Partial | [Pilot](#private-process-draft-pilot): exchange disabled, stale approval, keep both, selected Apply, Undo, Absorb, paired rotation with independent Git indexes and console failure. Need manual merge and interruption at promotion. |
+| D6 | Partial | [Measured subset](#private-process-draft-pilot). **No rollout.** Missing interactive cost, reclamation and independent review, as well as outstanding controls above. |
 
 **Maintainer rule:** update this table and the next task when evidence changes. Add a dated, sanitized record with ID, source revision and candidate digest, platform and tools, command or linked protocol, observations and failure controls, recovery and cleanup, remaining exclusions and next owner. Link it from the corresponding row. A test file link is a starting point, not a run result. Reopen affected rows on regression or changed assumptions. [Status and continuation rules](planning/README.md#how-to-continue-without-losing-work).
 
 **W1/W2 · Partial · Linux x86-64, `a9fa6a96d`.** `cargo test --locked --offline -p bay-cli --test draft --test adapter` passed 23 cases. A changed global network setting was reported without activating it. An invalid replacement made review unavailable and left the lock untouched. Two Drafts following the same managed `.vimrc` channel both reported a pending change. The first approval could not be replayed in the second Bay; only the approved copy changed. Tests used temporary registries and no real dotfiles. Group review, notification delivery and reversible tool upgrades are not qualified.
 
 ### Private Process Draft pilot
+
+**Combined kit · Rust through `faf639ab6`**, Linux x86-64 7.3.8-1-cachyos, archive SHA-256 `da545141f68a8e90a2075f8df905ccd946a5dd00100a32b13a042fff61662d45`, host `820c7d1f3a79bd2633fd038d2379b9f9e3165e0cba2a0b1770076e1e2b68a232`. `make rust-package`, extracted checksums, the [guarded daily pilot](reference/rust.md#reproduce-the-private-omp-pilot) with `--qwen`, `rust-workspaces.py` with both Pi and runsc, `rust-storage.py` and `rust-trials.py` passed. The host now includes the history staging and console fixes. Private synthetic inputs only. This supersedes earlier kit results only for repeated cases.
+
+- **D5:** Git-wide Apply and targeting `.git/index` refused. After Undo, ordinary Apply preserved the host-only note and Beginning. Explicit Resolve to source made project contents agree and promoted the paired checkpoint tied to that receipt. Both extracted trees matched their respective independent inventories, including distinct Git indexes. Reversing both writes retained protection and host staging.
+- **D6:** `rust-cost.py --samples 7 --sysroot "$(rustc --print sysroot)"` with the extracted host, Git 2.56.1 and rustc 1.85.1. Milliseconds, median / nearest-rank p95 after warm-up:
+
+| Operation | Native | Process Draft |
+|---|---:|---:|
+| Batch including teardown | 0.486 / 0.609 | 58.831 / 62.200 |
+| Git status | 8.408 / 9.203 | 8.745 / 9.178 |
+| Incremental Rust metadata | 16.399 / 16.752 | 16.416 / 16.777 |
+| 4 MiB hash | 4.439 / 4.527 | 4.516 / 4.669 |
+| Replace through inotify delivery | 0.056 / 0.059 | 0.059 / 0.071 |
+
+The watcher verifies each moved filename and resulting contents in a single directory, not overflow or recursive coverage. The batch measurement is not an interactive prompt. Allocated project/history/home bytes were 4,415,488 / 225,280 / 416,976,896 including a private compiler. `rust-tool-cost.py --mib 4 --samples 3` observed one shared object across two workspaces; median manual checkpoint was 16.963 ms with mutable tool data versus 2.723 ms with a shared tool. Small synthetic samples do not establish general overhead.
 
 **D3/W3 · private `--qwen` pilot, registry and recovery kit below.** The model fixture required exactly one synthetic Authorization header from private host tmpfs. The same attached OMP shell saw HTTP 200 before rotation and 403 after replacing that input. The independent grant still worked until explicitly revoked, then returned 403. Neither denied request reached the upstream. The random marker was absent from the project, OMP journals and captured evidence; this did not examine all memory or every private-home file. The combined run also passed console recovery, selected attachment ancestry, the adapter-assisted Qwen write, isolated grading and source-free import. This kit predates the history staging and console error changes; repeat on the final candidate.
 

@@ -15,7 +15,7 @@ import time
 # Measure inside the same long-lived workload on each side, not a new Bay for
 # every single git status. Use process trees' CPU, not the machine's load.
 WORK = '''
-import json, resource, subprocess, time
+import ctypes, json, os, resource, select, struct, subprocess, time
 from pathlib import Path
 
 def sample(args):
@@ -27,6 +27,32 @@ def sample(args):
     cpu = 1000 * ((end.ru_utime-start.ru_utime) + (end.ru_stime-start.ru_stime))
     return [elapsed, cpu, output.decode().strip()]
 
+def watch_replace(fd, wd, n):
+    # Editors commonly save by renaming a sibling. Watch the directory,
+    # not the inode which the next save will replace.
+    Path('src/.incoming').write_text('pub fn id() -> i32 { %d }' % n)
+    start = time.monotonic_ns()
+    cpu = time.process_time_ns()
+    os.replace('src/.incoming', 'src/lib.rs')
+    if not select.select([fd], [], [], 2)[0]:
+        raise RuntimeError('missing atomic save notification')
+    event = os.read(fd, 4096)
+    wall = (time.monotonic_ns() - start) / 1e6
+    used = (time.process_time_ns() - cpu) / 1e6
+    descriptor, mask, cookie, size = struct.unpack_from('iIII', event)
+    if (descriptor != wd or mask != 0x80 or not cookie or len(event) != 16 + size
+            or event[16:].rstrip(bytes(1)) != b'lib.rs'):
+        raise RuntimeError('unexpected inotify event')
+    return [wall, used, Path('src/lib.rs').read_text()]
+
+libc = ctypes.CDLL(None, use_errno=True)
+fd = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
+if fd < 0:
+    raise OSError(ctypes.get_errno(), 'inotify_init1')
+wd = libc.inotify_add_watch(fd, b'src', 0x80)  # IN_MOVED_TO
+if wd < 0:
+    raise OSError(ctypes.get_errno(), 'inotify_add_watch')
+
 commands = {'git': ['git', '--no-optional-locks', 'status', '--porcelain'],
             'hash': ['sha256sum', 'data']}
 rustc = Path.home() / 'compiler/bin/rustc'
@@ -34,14 +60,18 @@ if not rustc.is_file():
     rustc = Path('/usr/bin/rustc')
 if rustc.is_file():
     commands['incremental'] = [str(rustc), '--crate-type=lib', '--emit=metadata',
-                               '-Cincremental=.cache', 'lib.rs']
+                               '-Cincremental=.cache', 'src/lib.rs']
 results = {name: [] for name in commands}
+results['watch_replace'] = []
 for i in range(SAMPLES + 1):
-    Path('lib.rs').write_text('pub fn id() -> i32 { %d }' % i)
+    row = watch_replace(fd, wd, i)
+    if i:
+        results['watch_replace'].append(row)
     for name, command in commands.items():
         row = sample(command)
         if i:
             results[name].append(row)
+os.close(fd)
 print(json.dumps(results))
 '''
 
@@ -83,7 +113,8 @@ def measure(base, bay, samples, sysroot):
     run('git', 'init', '-q', '-b', 'main')
     (src / '.gitignore').write_text('.cache/\n*.rmeta\n')
     (src / 'data').write_bytes(bytes(range(256)) * 16384)
-    (src / 'lib.rs').write_text('pub fn id() -> i32 { -1 }')
+    (src / 'src').mkdir()
+    (src / 'src/lib.rs').write_text('pub fn id() -> i32 { -1 }')
     run('git', 'add', '.')
     run('git', '-c', 'user.name=Bench', '-c', 'user.email=bench@example.invalid', 'commit', '-qm', 'seed')
     run(bay, 'init')

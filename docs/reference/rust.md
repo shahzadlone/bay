@@ -92,6 +92,8 @@ bay apply --path hello --dry-run --json
 
 Review the direction, paths and content. `bay apply --confirm PLAN_ID` commits the reviewed Draft → original change. **Absorb** goes the other way. Resolve divergent edits before overwriting either side. `bay restore POINT -n` previews recovery, `bay restore POINT --confirm PLAN_ID` executes it. Keep the receipt for `bay restore --undo RECEIPT -n`. Re-review if inputs change. A running shell is not a checkpoint; after a crash, saved files can survive but process memory and unflushed edits cannot. `bay emergency-stop` skips the stop checkpoint.
 
+In a Git project, select each file explicitly. Apply does **not** copy `.git`, stage, commit or push. A change only on the destination stays there unless you explicitly Resolve it. When Apply leaves the project trees matching, Bay protects a new paired checkpoint; each side retains its own Git metadata. Undo reverses the approved writes, not the protected recovery point. A partial transfer that leaves differences does not promote protection.
+
 For a stopped workspace, `bay checkpoint extract POINT --out NEW_DIRECTORY` writes a separate verified project tree without changing your current work. Append `--host` for a point that captured a host component. Use an absolute new path under a private directory outside the registry and original workspace. Never execute extracted code without review. This is not an export of the private home or conversation history.
 
 The host-owned `$BAY_HOME/workspaces/UUID/bay.toml` is the candidate, not the approved lock. Edit existing sections rather than duplicating tables. Review with `bay config refresh -n`, then use `bay config refresh --confirm REVIEW_ID`. Changing the candidate invalidates an earlier review.
