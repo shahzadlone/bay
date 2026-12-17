@@ -172,9 +172,7 @@ pub fn import_file(
     store.replace_captured(source, &tree, Some(before))
 }
 
-/// Show the complete reversal without publishing a new restore receipt.
-pub fn preview_undo(ws: &Path, receipt: &str) -> Result<Preview> {
-    let store = Store::read(ws)?;
+fn undo_source<'a>(store: &'a Store, receipt: &str) -> Result<(&'a Receipt, Tree)> {
     let prior = store
         .state
         .receipts
@@ -187,6 +185,13 @@ pub fn preview_undo(ws: &Path, receipt: &str) -> Result<Preview> {
     )?;
     let target = store.undo_tree(prior)?;
     target.verify(&store.objects)?;
+    Ok((prior, target))
+}
+
+/// Show the complete reversal without publishing a new restore receipt.
+pub fn preview_undo(ws: &Path, receipt: &str) -> Result<Preview> {
+    let store = Store::read(ws)?;
+    let (prior, target) = undo_source(&store, receipt)?;
     let current = Tree::scan(&original::project(ws)?, None)?;
     check(
         current.digest()? == prior.after_sha256,
@@ -207,18 +212,7 @@ pub fn undo_restore(ws: &Path, receipt: &str, dry_run: bool) -> Result<()> {
     } else {
         Store::write(ws)?
     };
-    let prior = store
-        .state
-        .receipts
-        .iter()
-        .find(|r| r.id == receipt)
-        .ok_or(Error::Invalid("unknown restore receipt"))?;
-    check(
-        prior.history_id == store.state.history_id,
-        "receipt belongs to a retired history",
-    )?;
-    let target = store.undo_tree(prior)?;
-    target.verify(&store.objects)?;
+    let (prior, target) = undo_source(&store, receipt)?;
     if dry_run {
         return check(
             Tree::scan(&original::project(ws)?, None)?.digest()? == prior.after_sha256,

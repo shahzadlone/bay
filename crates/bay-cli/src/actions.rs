@@ -61,7 +61,6 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         let (receipt, options) = options
             .split_first()
             .ok_or_else(|| Error::Refused("restore --undo RECEIPT [-n | --confirm PLAN]".into()))?;
-        bay_history::undo_restore(ws, receipt, true)?;
         let records = bay_history::receipts(ws)?;
         let original = records
             .iter()
@@ -69,10 +68,12 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             .ok_or_else(|| Error::Refused("missing receipt".into()))?;
         let hash = review_id(cfg, "undo-restore", original)?;
         if preview(options, &hash)? {
+            let changes = bay_history::preview_undo(ws, receipt)?;
             return output(
-                &serde_json::json!({"plan_id":hash,"undo":receipt,"target":target,"before":original.after_sha256,"after":original.before_sha256}),
+                &serde_json::json!({"plan_id":hash,"undo":receipt,"source":original.source,"target":target,"before":original.after_sha256,"after":original.before_sha256,"changes":changes}),
             );
         }
+        bay_history::undo_restore(ws, receipt, true)?;
         if cfg.checkpoints.before("restore") {
             bay_history::save(ws, "restore", None, cfg.checkpoints.limit())?;
         }

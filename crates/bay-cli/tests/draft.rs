@@ -808,6 +808,17 @@ fn selective_restore_is_exact_inside_scope_and_keeps_unrelated_work() {
     let receipts = f.json(&["checkpoint", "receipts"]);
     let receipt = receipts[0]["id"].as_str().unwrap();
     let undo = f.json(&["restore", "--undo", receipt, "-n"]);
+    assert_eq!(undo["source"], "selected:origin:src");
+    assert_eq!(undo["changes"]["added"], serde_json::json!(["src/new"]));
+    assert_eq!(
+        undo["changes"]["before_sha256"],
+        receipts[0]["after_sha256"]
+    );
+    assert_eq!(
+        undo["changes"]["after_sha256"],
+        receipts[0]["before_sha256"]
+    );
+    assert!(!p.join("src/new").exists());
     f.ok(&[
         "restore",
         "--undo",

@@ -128,6 +128,8 @@ Press **r** to preview restoring the selected point, or **u** to review reversin
 
 **Recover a file or directory.** Run `bay restore POINT --path src/parser.rs -n`, review `added`, `removed` and `modified`, then repeat with `--confirm PLAN_ID` instead of `-n`. Use a project-relative path, not a glob. The selected subtree becomes an exact copy: later additions inside it disappear, including a selected file absent from the checkpoint. A missing parent, a hard link crossing the selection or included Git administration data blocks the operation. Select a wider safe parent or extract elsewhere. Other entries, including the current Git index, retain their contents. Bay still stages and exchanges the entire directory, so allow space for a full copy, stop external writers and reopen Live folders afterward. Changes anywhere in the project invalidate review. Undo uses the same restore receipt as whole-project recovery.
 
+To reverse a restore, find its ID with `bay checkpoint receipts`. Run `bay restore --undo RECEIPT -n` to see the original operation, destination and exact path changes. Replace `-n` with `--confirm PLAN_ID` only after checking those changes. Undo refuses to overwrite newer edits anywhere in the tree. `bay undo` is separate: it reverses Apply or Absorb.
+
 **Compare before recovering.** In History press **d** on a paired point to compare its saved host with its saved Draft. This is read-only, including when you press **Y**. A changed `.` denotes root metadata. Paths include Git administrative files, unlike an Apply review.
 
 ```sh
