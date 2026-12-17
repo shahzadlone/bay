@@ -177,6 +177,40 @@ fn exact_restore_and_undo_reject_stale_inputs_and_keep_later_undo_after_expiry()
 }
 
 #[test]
+fn usage_separates_undo_objects_from_retained_charges() -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let (_tmp, ws) = workspace()?;
+    let initial = bay_history::usage(&ws)?;
+    fs::write(ws.join("project/file"), "only in undo")?;
+    bay_history::restore(&ws, "origin", false, Some(3))?;
+    let usage = bay_history::usage(&ws)?;
+    assert_eq!(initial.charged_bytes, usage.charged_bytes);
+    let details = usage.storage.unwrap();
+    assert_eq!(details.receipts, 1);
+    let history = ws.join("history");
+    let mut blocks = history.metadata()?.blocks();
+    let mut stored = 0;
+    for dir in [
+        history.clone(),
+        history.join("objects"),
+        history.join("manifests"),
+    ] {
+        for entry in fs::read_dir(&dir)? {
+            let meta = entry?.metadata()?;
+            blocks += meta.blocks();
+            if dir != history {
+                stored += meta.len();
+            }
+        }
+    }
+    assert!(stored > initial.charged_bytes);
+    assert_eq!(details.undo_only_bytes, stored - initial.charged_bytes);
+    assert_eq!(details.allocated_bytes, blocks * 512);
+    assert!(!details.cleanup_pending);
+    Ok(())
+}
+
+#[test]
 fn budget_counts_shared_objects_once_and_never_evicts_to_fit_a_failed_stop() -> Result<()> {
     let (_tmp, ws) = workspace()?;
     let file = ws.join("project/file");

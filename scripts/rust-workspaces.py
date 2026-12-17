@@ -461,6 +461,15 @@ def exercise(base, runsc, pi, soak):
         wait(b'Y confirm restore')
         os.write(fd, b'Y')
         wait(b'Undid restore')
+        usage = json.loads(run('checkpoint', 'usage', '--id', ident))
+        os.write(fd, b's')
+        wait(b'History / Storage')
+        wait(f"Undo only: {usage['undo_only_bytes']} (2 receipts)".encode())
+        wait(f"History blocks on disk: {usage['allocated_bytes']}".encode())
+        wait(b'Any key returns')
+        screen.clear()
+        os.write(fd, b' ')
+        wait(b'BAY / History')
         assert (project / 'example').read_text() == 'later'
         assert (project / 'addition-29').read_text() == 'newer'
         assert (cwd / 'example').read_text() == 'seed'

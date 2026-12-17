@@ -2,6 +2,7 @@ use crate::store::Store;
 use crate::{Error, Result, check, disk};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 #[derive(Debug, Serialize)]
@@ -12,6 +13,18 @@ pub struct Usage {
     pub logical_bytes: u64,
     pub available_bytes: u64,
     pub expiring: Vec<String>,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<Storage>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Storage {
+    /// st_blocks for the history root and its index, object and manifest stores.
+    pub allocated_bytes: u64,
+    pub undo_only_bytes: u64,
+    pub receipts: usize,
+    pub cleanup_pending: bool,
+    pub available_inodes: Option<u64>,
 }
 
 struct Object {
@@ -41,6 +54,10 @@ fn plus(a: u64, b: u64) -> Result<u64> {
 /// reclaims a chunk that remains in another protected, paired or rolling point.
 impl Store {
     pub fn budget(&self, newest: Option<&str>) -> Result<Usage> {
+        self.measure(newest, false)
+    }
+
+    fn measure(&self, newest: Option<&str>, inventory: bool) -> Result<Usage> {
         let stat = rustix::fs::statvfs(&self.dir)?;
         let mut usage = Usage {
             max_storage: self.state.max_storage,
@@ -48,6 +65,7 @@ impl Store {
             logical_bytes: 0,
             available_bytes: stat.f_bavail.saturating_mul(stat.f_frsize),
             expiring: Vec::new(),
+            storage: None,
         };
         let mut charges = HashMap::new();
         let mut refs = HashMap::new();
@@ -113,12 +131,58 @@ impl Store {
                 });
             }
         }
+        if inventory {
+            usage.storage =
+                Some(self.storage(&refs, (stat.f_files != 0).then_some(stat.f_favail))?);
+        }
         Ok(usage)
+    }
+
+    fn storage(
+        &self,
+        retained: &HashMap<String, Object>,
+        available_inodes: Option<u64>,
+    ) -> Result<Storage> {
+        let mut seen = HashSet::new();
+        let mut manifests = HashSet::new();
+        let mut undo_only_bytes = 0;
+        for receipt in &self.state.receipts {
+            if manifests.insert(&receipt.undo) {
+                undo_only_bytes = plus(
+                    undo_only_bytes,
+                    stored_bytes(&self.manifests, &receipt.undo)?,
+                )?;
+                for key in self.undo_tree(receipt)?.objects() {
+                    if !retained.contains_key(key) && !seen.contains(key) {
+                        seen.insert(key.to_owned());
+                        undo_only_bytes = plus(undo_only_bytes, stored_bytes(&self.objects, key)?)?;
+                    }
+                }
+            }
+        }
+        let mut blocks = self.dir.symlink_metadata()?.blocks();
+        for dir in [&self.dir, &self.objects, &self.manifests] {
+            for entry in std::fs::read_dir(dir)? {
+                let meta = entry?.path().symlink_metadata()?;
+                if meta.is_file() || meta.is_dir() {
+                    blocks = plus(blocks, meta.blocks())?;
+                }
+            }
+        }
+        Ok(Storage {
+            allocated_bytes: blocks
+                .checked_mul(512)
+                .ok_or(Error::Invalid("allocated size overflow"))?,
+            undo_only_bytes,
+            receipts: self.state.receipts.len(),
+            cleanup_pending: self.state.collect || self.dir.join("capture").try_exists()?,
+            available_inodes,
+        })
     }
 }
 
 pub fn usage(ws: &Path) -> Result<Usage> {
-    Store::read(ws)?.budget(None)
+    Store::read(ws)?.measure(None, true)
 }
 
 /// A budget reduction requires independent approval. Dry-run returns the exact

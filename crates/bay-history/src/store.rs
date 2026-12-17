@@ -84,7 +84,7 @@ pub(crate) struct State {
     pub receipts: Vec<Receipt>,
     pub pending: Option<Pending>,
     pub max_storage: Option<u64>,
-    collect: bool,
+    pub collect: bool,
 }
 
 impl State {

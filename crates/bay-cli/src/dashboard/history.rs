@@ -82,6 +82,49 @@ fn change_pin(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<Stri
     Ok(format!(" Saved: {verb} {}", point.id))
 }
 
+fn storage(ws: &Path) -> Result<()> {
+    let usage = bay_history::usage(ws)?;
+    let details = usage.storage.expect("usage includes the storage inventory");
+    let budget = usage
+        .max_storage
+        .map_or_else(|| "unlimited".into(), |n| n.to_string());
+    let inodes = details
+        .available_inodes
+        .map_or_else(|| "unknown".into(), |n| n.to_string());
+    let mut out = io::stdout().lock();
+    execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
+    writeln!(out, " BAY / History / Storage (bytes)\r")?;
+    writeln!(out, " Logical project data: {}\r", usage.logical_bytes)?;
+    writeln!(
+        out,
+        " Charged to retention: {} / {budget}\r",
+        usage.charged_bytes
+    )?;
+    writeln!(
+        out,
+        " Undo only: {} ({} receipts)\r",
+        details.undo_only_bytes, details.receipts
+    )?;
+    writeln!(
+        out,
+        " History blocks on disk: {}\r",
+        details.allocated_bytes
+    )?;
+    writeln!(
+        out,
+        " Filesystem available: {} bytes / {inodes} inodes\r",
+        usage.available_bytes
+    )?;
+    writeln!(out, " Cleanup pending: {}\r", details.cleanup_pending)?;
+    writeln!(
+        out,
+        " Shared blocks may not be freed by deletion. Any key returns.\r"
+    )?;
+    out.flush()?;
+    while !matches!(event::read()?, Event::Key(k) if k.kind == KeyEventKind::Press) {}
+    Ok(())
+}
+
 fn verify(root: &Path, row: &Value, point: &Point) -> Result<()> {
     let cfg = current(root, row)?;
     let ws = root.join("workspaces").join(cfg.id.to_string());
@@ -148,7 +191,7 @@ fn draw(row: &Value, points: &[Point], at: usize, filtered: bool, message: &str)
         let explicit = if p.explicit_stop { " (explicit)" } else { "" };
         line(&format!(" Reason: {reason}{explicit}"))?;
     }
-    line(" j/k select  f filter  p pin  v verify  r restore  u undo latest  R reload  Esc back")?;
+    line(" j/k move  f filter  p pin  v verify  s storage  r restore  u undo  R reload  Esc back")?;
     line(message)?;
     out.flush()?;
     Ok(page)
@@ -220,6 +263,11 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     .position(|p| p.manifest_sha256 == points[at].manifest_sha256)
                     .unwrap_or(0);
                 points = next;
+            }
+            KeyCode::Char('s') => {
+                if let Err(e) = storage(&ws) {
+                    message = format!(" Storage unavailable: {e}");
+                }
             }
             KeyCode::Char('v') => {
                 draw(row, &points, at, filtered, " Verifying saved contents...")?;

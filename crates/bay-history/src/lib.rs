@@ -13,7 +13,7 @@ mod restore;
 mod store;
 mod tree;
 
-pub use budget::{Usage, set_budget, usage};
+pub use budget::{Storage, Usage, set_budget, usage};
 pub use restore::{
     Preview, Receipt, import_file, preview, preview_undo, receipts, reconcile, restore,
     restore_reviewed, undo_restore,
