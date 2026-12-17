@@ -18,6 +18,22 @@ export BAY_HOME="$preview/state"
 
 A digest is not a signature. This is a local qualification artifact, not a public distribution. The host still needs compatible system libraries and confinement tools. The image does not include the host VM runtime. To qualify optional providers from the checkout, pass `--bay "$preview/bay"` to `scripts/rust-workspaces.py --runsc "$BAY_RUNSC"` or `scripts/rust-vm.py --image "$preview/shell.tar"`.
 
+### Rehearse an upgrade and rollback
+
+For a **stopped Process Draft**, keep the prior verified executable and its registry intact. Do not run two releases against the same registry or point an older binary at a registry written by a newer version. From the old version, export a full encrypted backup and verify it. Keep the key separately. Record the selected conversation, tool recipe, private notes and retained checkpoint IDs for comparison.
+
+1. Extract the new kit privately and check both digests above. Initialize a **separate** `BAY_HOME` with the new binary. Use `fork` with the pre-upgrade backup. Review the new identity, policy and offline shell. Check ignored files, the Git index, notes and `ancestry` before starting an agent. Reinstall only reviewed dependencies. No subscription, binding or exchange authority follows the fork.
+2. If validation fails, stop the new Bay. Export and verify any newer work under **another filename** before reverting. If the new Bay cannot export, preserve its entire registry and matching kit offline. Do not overwrite either copy or apply conflicting changes blindly.
+3. Return to the untouched previous installation, or use that version with a fresh registry and the **pre-upgrade** backup. Verify the restored state. Use the matching newer kit to import post-upgrade changes into an inert directory for manual comparison. This is recovery into a new identity, not an in-place downgrade. Keep both archives: exporting a fork does not include its ancestry.
+
+The [rollback drill](../../scripts/rust-rollback.py) uses disposable registries, two approved binaries, a dirty Git tree and a synthetic grant. Run unprivileged in a delegated scope, using the **host executable** digests from trusted records, not archive digests:
+
+```sh
+python3 -I scripts/rust-rollback.py \
+  --previous "$old/bay" --previous-sha256 "$old_host_sha256" \
+  --candidate "$preview/bay" --candidate-sha256 "$new_host_sha256"
+```
+
 ### What does Process cost?
 
 For a small, repeatable comparison, run this on the extracted host. `--sysroot` explicitly selects a trusted GNU/Linux x86-64 compiler. The script copies compiler files into a disposable private home, not the developer's account settings. Without it, the Rust measurement requires a working `/usr/bin/rustc`.
@@ -276,6 +292,8 @@ bay ancestry --id recovered RECEIPT_ID --out "$lab/before-restore" --receipt
 
 A fork has its own UUID, Beginning and offline shell. Even a Live backup opens as a private Draft. It restores project and private home, not permission to use a host directory, account, channel or startup command. Review private files for embedded secrets and executable startup hooks. Reinstall an exact pinned OCI image first if needed. Source checkpoints are separately browsable, not part of the fork's rolling retention. Keep the original archive: exporting a fork does not recursively archive its ancestors.
 
+Fork writes the source’s effective checkpoint triggers and lifecycle settings as explicit workspace overrides. This preserves a preset even when the destination has different defaults. To follow a different preset later, remove the corresponding trigger overrides and review `bay config refresh -n`. The preview shows `source_max_storage` and `max_storage` in bytes (`null` means unlimited). The source checkpoint budget applies to the fork’s **new** history, not its separately retained ancestry. If the current project has outgrown that budget, confirmation refuses publication. Review again with `--budget 2GiB` or `--budget unlimited` and use the same option at confirmation. This does not change the archive. A changed destination store also requires fresh review.
+
 For a Go v1 **VM backup**, use `bay import --vm --key KEY --out NEW_DIR ARCHIVE`. The private directory contains `manifest.json` and `object-000`, `object-001`, … in manifest order (I: image, S: snapshot, P: profile). Treat these as sensitive plaintext. Bay checks the authenticated end and every object before publishing the directory. It refuses owner-bound moves. Extraction neither boots nor registers the VM.
 
 ## OMP and network access
@@ -474,6 +492,8 @@ Files you put in the project or private home remain ordinary mutable data. Bay n
 ## Change the runtime
 
 `bay manifest --id demo` describes the stopped Draft as `bay.workspace.v1`. It identifies the generation, provider, fixed roots, tree fingerprints, history and profile-set digests. This is a comparison record, **not a backup**. It does not transfer authority. See the [portable workspace contract](../design/portable-workspaces.md).
+
+`history.policy` shows effective triggers and retention. `history.retention` includes the byte budget and a fingerprint of the actual rolling order. A budget change or a pin and release that changes eviction order invalidates an earlier migration preview even when the project bytes and displayed timeline are unchanged.
 
 Use `bay remap --id demo /new/shortcut -n` then repeat with `--confirm PLAN_ID` to change where bare `bay` finds that Draft. This changes neither its data nor its Apply destination. The target directory must already exist. Live originals cannot be rebound this way.
 

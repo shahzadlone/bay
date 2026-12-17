@@ -8,7 +8,7 @@
 
 **Rust Process Draft + OMP: evaluation only.** No complete same-candidate daily-use pass is recorded here. Keep personal homes, registry data, subscriptions and valuable work outside these drills. This verdict applies to the combined workflow, not every individual capability. A reference guest result, a separate tool pilot or a later integration result cannot close it.
 
-**Next task:** maintainer review of the [9512e8a6f kit results](#enrollment-review-candidate) against the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate), including the limits of the same-machine reboot and inference tests. The automated evidence review below is not human release approval. Do not substitute another optional integration for an open daily-use assertion.
+**Next task:** independent maintainer review of the [ad0122e11 kit and rollback results](#cold-rollback-candidate) against the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate), including the limits of same-machine reboot, inference and version compatibility. The automated evidence below is not human release approval. Do not substitute another optional integration for an open daily-use assertion.
 
 | ID | Status | Evidence to reuse and what is still required |
 |---|---|---|
@@ -18,7 +18,7 @@
 | D3 | Partial | [Pilot](#private-process-draft-pilot): offline shell, scoped OMP requests, direct and wrong-model refusals, live rotation and revocation, synthetic marker scan and genuine local inference. [Broker tests](../crates/bay-broker/tests/broker.rs) cover additional service controls. Not account or subscription qualification. |
 | D4 | Partial | [Pilot](#private-process-draft-pilot): manual OMP, watch, transfer, stale request refusal, reattach, newer competing transcript, missing-history refusal, native branch selection after crash and Stop, attachment hashes and automatic native Qwen3 write. The branch endpoint is scripted; the real model had one tool and an explicit task. |
 | D5 | Partial | [Pilot](#private-process-draft-pilot): exchange disabled, stale approval, keep both, selected and historical Apply, Undo, Absorb, paired rotation with independent Git indexes, console failure and manual CLI merge in both directions. [Interrupted promotion](../crates/bay-history/src/publication.rs) and lost receipt between transfer and promotion passed separately. Not a host power-loss test. |
-| D6 | Partial | [Measured subset](#private-process-draft-pilot). **No rollout.** Shell timing, one-minute detached CPU and empty-only expiry, attached idle sample and bounded reclamation observed. Independent review and outstanding controls above remain open. |
+| D6 | Partial | [Two-kit rollback and measurements](#cold-rollback-candidate). **No rollout.** Pre-upgrade work recovered under the previous binary, later work extracted separately. Independent review and outstanding controls above remain open. |
 
 **Maintainer rule:** update this table and the next task when evidence changes. Add a dated, sanitized record with ID, source revision and candidate digest, platform and tools, command or linked protocol, observations and failure controls, recovery and cleanup, remaining exclusions and next owner. Link it from the corresponding row. A test file link is a starting point, not a run result. Reopen affected rows on regression or changed assumptions. [Status and continuation rules](planning/README.md#how-to-continue-without-losing-work).
 
@@ -45,6 +45,17 @@
 **W4 · persistent console filter following `2861ac6be`.** Workspace PTYs kept the search across stale approval, Trial discard and refresh. A no-match query cleared with Escape. The operator retried Stop after a failed Save on the same filtered Draft without retyping its name.
 
 ### Private Process Draft pilot
+
+#### Cold rollback candidate
+
+**2026-12-17 · D0–D6, W1, R1 · Partial · `ad0122e11` · Linux x86-64 `7.3.8-1-cachyos`.** `make rust-package` archive SHA-256 `61d7cd2d1b68ca8b329d06fa24442fd05435fbf6f77f7a3368502f1e82e50a8c`, extracted executable `08c98a8c21cb488fda8ab406a79214463683d868e0348e0a66bad99e790804dc`. Local unsigned kits, private homes and synthetic projects only.
+
+- **D2/D6:** [Cold rollback drill](reference/rust.md#rehearse-an-upgrade-and-rollback) from previous host `8175813ad1da3c53017e8df530d3fce7cea0f985c7e467893c03d02836e126f6`. With the old registry and checkout withheld, the candidate recovered the dirty index, ignored and unfinished files, home and pinned history without the original grant, binding or executable entry. After a new confined edit, the old binary recovered its own pre-upgrade backup in a different registry. The candidate extracted the later backup without registering a writer. Wrong key, replay, identical binaries and incorrect host checksum refused. Disposable registries removed. Neither an in-place schema downgrade nor restoration of an account or running process.
+- **D0–D5:** [Private Herdr](../scripts/rust-daily.py) `--qwen3`, OMP `1089af27…`: branch recovery, separate child generation, native parent write confined to `triple.py` with three held-out inputs, scoped Git, manual merge, stale refusal, Undo and source-free import passed. [Terminal drill](../scripts/rust-workspaces.py) `--soak` with Pi and runsc covered stale enrollment, abrupt loss, Stop retry, timer recovery and Process → Container → gVisor → Process. A changed byte limit or changed eviction order with the same visible timeline invalidated migration before backup creation.
+- **D2/R1:** [Disk exhaustion](../scripts/rust-storage.py) at backup, journal, lock and receipt recovered once. [QEMU recovery](../scripts/rust-recovery.py) matched divergent paired trees without exchange; `--reboot --active-writer` retained three trees and latest synced state after abrupt guest loss. Guests stopped. Not physical power loss. [Fork regression](../crates/bay-cli/tests/draft.rs) separately covered conflicting defaults, missing and replaced storage, undersized budget without publication, inherited limit and approved unlimited override.
+- **D6:** Cold command native/Draft 2.07/64.02 ms, three Draft reattachments 1.81–3.21 ms. Across two active Drafts lab anonymous memory went 51,672 → 87,560 → 51,756 KiB. Detached controller used 0.00385% of a core over 60 seconds. [Three paired samples](../scripts/rust-cost.py) native/Draft median ms: batch including Stop 0.42/52.93, Git 7.94/9.06, incremental Rust 19.09/17.42. [Tool drill](../scripts/rust-tool-cost.py) 4 MiB mutable/shared median manual save 14.80/2.70 ms. Shared object count one. Small local samples, not performance guarantees.
+
+**Decision:** evaluation only. The maintainer must review the card and decide whether to authorize a supervised trial. No operator projects, real subscriptions, arbitrary version pairs or cross-architecture restores qualified.
 
 #### Enrollment review candidate
 
