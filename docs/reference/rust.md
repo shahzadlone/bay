@@ -311,6 +311,8 @@ Both runs use new homes, the same model and prompt, minimal tools, no host bash,
 
 With Harbor 0.28.0 installed, append `--harbor` to run the [adapted model case](../../tools/harbor/local_grade.py). The host supplies reviewed `tools` and `model` options. Only `allowlist` with `allowed_hosts = ["127.0.0.1"]` in both policies permits the model, and only through the selected broker route. The agent can't select the provider or use the provider's host network. A fresh `no-network` verifier receives only the answer and ordinary checkpoint input, not the agent's home, tools or model. This uses Harbor's agent and environment factories, not the upstream Gents root installer or an unchanged benchmark suite.
 
+Harbor starts a third cold model process, so neither prior prompt caches nor generation counters carry over. If the host pressure gate interrupts a comparison, report it as incomplete, not a zero grade.
+
 <details>
 <summary>What did the local check actually demonstrate?</summary>
 
@@ -318,10 +320,10 @@ One signed arithmetic request asking for `21 × 2` on Linux with Gents rc8 and t
 
 | Run | Wall | Turn | Largest child RSS | Private allocation |
 | --- | ---: | ---: | ---: | ---: |
-| Process Trial | 7.947 s | 6.400 s | 548,736 KiB | 784 KiB |
-| Native control | 7.879 s | 6.171 s | 568,364 KiB | 740 KiB |
+| Process Trial | 8.283 s | 6.628 s | 549,556 KiB | 792 KiB |
+| Native control | 8.805 s | 6.725 s | 587,968 KiB | 740 KiB |
 
-The Harbor agent ran separately against a warm server. Its isolated verifier returned `1`; the no-op and reference controls returned `0` and `1`. These observations are not throughput, general coding quality or a performance guarantee. They exclude enrollment, model loading and the shared executable. A cold model process does not clear the host filesystem cache.
+The Harbor agent ran separately against a third cold server (two generations, 6.588 s turn). Its isolated verifier returned `1`; the no-op and reference controls returned `0` and `1`. These observations are not throughput, general coding quality or a performance guarantee. They exclude enrollment, model loading and the shared executable. A cold model process does not clear the host filesystem cache.
 
 </details>
 

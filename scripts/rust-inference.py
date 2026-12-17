@@ -116,6 +116,14 @@ def comparison(lab, args):
     execute = ['trial', 'exec', trial, '--']
     cli(*execute, 'python3', '-I', '-c', PROBE, str(lab.port))
     command = ['python3', '-I', '-c', TURN, '19221', 'turn', PROMPT, str(base / 'canary')]
+    def cold_model(previous):
+        lab.model.terminate()
+        lab.model.wait(timeout=5)
+        (lab.evidence / 'model.log').rename(lab.evidence / (previous + '.log'))
+        lab.admit()
+        lab.start_model()
+        require(lab.port != 48891, 'fixture port collision')
+
     for role in ('trial', 'native'):
         lab.admit()
         if role == 'native':
@@ -124,10 +132,7 @@ def comparison(lab, args):
             cli(*execute, 'touch', 'must-not-run', ok=False)
             assert not (base / 'registry/trials' / trial / 'project/must-not-run').exists()
             cli(*create, '--confirm', review['plan_id'], ok=False)
-            lab.model.terminate()
-            lab.model.wait(timeout=5)
-            (lab.evidence / 'model.log').rename(lab.evidence / 'trial.log')
-            lab.start_model()
+            cold_model('trial')
         mark = (lab.evidence / 'model.log').stat().st_size
         started = time.monotonic()
         if role == 'trial':
@@ -149,6 +154,7 @@ def comparison(lab, args):
         lab.note('model-result', **report)
         print(json.dumps(report), flush=True)
     if args.harbor:
+        cold_model('native')
         cli('policy', 'grant-model', 'local', '--id', parent, '--model', 'qwen', '--ttl', '5m',
             '--url', f'http://127.0.0.1:{lab.port}/v1/chat/completions')
         spec = dict(bay=lab.bin, registry=base / 'registry', parent=parent, paths=['input'],
