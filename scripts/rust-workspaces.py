@@ -386,6 +386,42 @@ def exercise(base, runsc, pi):
         if (ws / 'control.sock').exists():
             run('emergency-stop')
     print('Stop: frozen supervisor loss preserved prior history; lost acknowledgment recorded exactly one point')
+    settings_text = preferences.read_text()
+    def adopt(text):
+        preferences.write_text(text)
+        review = run('config', 'refresh', '-n').split('Review ID: ')[1].splitlines()[0]
+        run('config', 'refresh', '--confirm', review)
+    adopt(settings_text + '\n[checkpoints]\nfrequency="manual"\n')
+    try:
+        run('start')
+        run('stop')
+        assert json.loads(run('checkpoint', 'list')) == committed
+        terminal([], b'Ctrl-]', b'mkfifo blocker && echo proof=$((9*9))\r')
+        run('stop', '--checkpoint', refused=True)
+        assert json.loads(run('terminals'))['primary']
+        terminal([], b'Ctrl-]', b'unlink blocker && echo proof=$((9*9))\r')
+        def save_stop(fd, wait, screen):
+            os.write(fd, b'/trial\rC')
+            wait(b'Confirm checkpoint-stop?')
+            os.write(fd, b'n')
+            assert json.loads(run('terminals'))['primary']
+            screen.clear()
+            os.write(fd, b'C')
+            wait(b'Confirm checkpoint-stop?')
+            screen.clear()
+            os.write(fd, b'y')
+            wait(b'stopped')
+        terminal(['-i'], b'Workspaces', save_stop)
+        saved = json.loads(run('checkpoint', 'list'))
+        assert saved[0]['sequence'] == committed[0]['sequence'] + 1
+        assert saved[0]['cause'] == 'stop' and saved[0]['reason'] == 'operator' and saved[0]['explicit_stop']
+        run('stop', '--checkpoint', refused=True)
+        assert json.loads(run('checkpoint', 'list')) == saved
+    finally:
+        if (ws / 'control.sock').exists():
+            run('emergency-stop')
+    adopt(settings_text)
+    print('Manual: plain Stop, failed capture, console cancellation and explicit Save + Stop passed')
     run('exec', 'trial', '--', '/bin/bash', '-c', 'echo original > marker')
     before = json.loads(run('checkpoint', 'list'))
     try:

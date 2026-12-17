@@ -45,6 +45,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay status | plan [ID] [--json]        observe without launching
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
   bay start | stop | emergency-stop ID   supervise or end a run
+  bay stop [ID] --checkpoint             save once before stopping, even under Manual
   bay emergency-stop --all               stop this registry's Rust terminal supervisors
   bay exec ID -- COMMAND ...             batch command on stopped workspace
   bay adapter                            private framed host stdio (v1)
@@ -266,6 +267,10 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             Err(bay_core::Error::Unbound) if bare => return workspace::wizard(root),
             Err(e) => return Err(e.into()),
         };
+        require!(
+            !(args[0] == "stop" && args.len() > 1),
+            "independent VM stop does not support checkpoint flags"
+        );
         return vm(root, args, &selected.id);
     };
     if id.is_none() {
@@ -331,6 +336,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             );
             dashboard::describe(root, &ws, &cfg, cmd == "plan" || !rest.is_empty())
         }
+        "stop" if rest == ["--checkpoint"] => runtime::client(&ws, &cfg, "checkpoint-stop"),
         "open" | "watch" | "shell" | "start" | "stop" | "emergency-stop" => {
             require!(rest.is_empty(), "unexpected arguments");
             if matches!(cmd, "watch" | "shell" | "open") {

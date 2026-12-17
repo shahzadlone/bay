@@ -19,6 +19,7 @@ pub struct Point {
     pub cause: String,
     pub label: Option<String>,
     pub reason: Option<String>,
+    pub explicit_stop: bool,
     pub operation: Option<String>,
     pub created_at: u64,
     pub coverage: &'static str,
@@ -49,6 +50,8 @@ pub(crate) struct Manifest {
     parent: Option<String>,
     cause: String,
     reason: Option<String>,
+    #[serde(default)]
+    explicit_stop: bool,
     label: Option<String>,
     created_at: u64,
     operation: Option<String>,
@@ -364,6 +367,7 @@ impl Store {
                 cause: m.cause,
                 label: m.label,
                 reason: m.reason,
+                explicit_stop: m.explicit_stop,
                 operation: m.operation,
                 created_at: m.created_at,
                 coverage: if m.host.is_some() {
@@ -398,6 +402,8 @@ impl Store {
             operation,
         } = capture;
         let reset = cause == "reset";
+        let explicit_stop = cause == "explicit_stop";
+        let cause = if explicit_stop { "stop" } else { cause };
         let reason = match cause {
             "beginning" => Some("enrollment"),
             "reset" => Some("reset"),
@@ -426,7 +432,9 @@ impl Store {
             {
                 let m = self.verified(&event.id)?;
                 check(
-                    m.cause == cause && m.label.as_deref() == label,
+                    m.cause == cause
+                        && m.label.as_deref() == label
+                        && m.explicit_stop == explicit_stop,
                     "operation ID already used by another checkpoint",
                 )?;
                 return Ok(m.id);
@@ -502,6 +510,7 @@ impl Store {
             created_at: timestamp()?,
             cause: cause.to_owned(),
             reason: reason.map(str::to_owned),
+            explicit_stop,
             label: label.map(str::to_owned),
             operation: operation.map(str::to_owned),
             tree_sha256,

@@ -213,7 +213,7 @@ def migration(lab, key, image, guest='microvm'):
                         'acknowledged terminal edit lost on power cut')
             lab.guest(ident, 'mkfifo', 'transient')
             lab.admit()
-            refused = lab.bay('stop', ident, expect=False)
+            refused = lab.bay('stop', ident, '--checkpoint', expect=False)
             require(refused.returncode and (ws / 'machine.json').exists(),
                     'unsupported guest data lost its recovery disk')
             if guest == 'fullvm':
@@ -221,10 +221,14 @@ def migration(lab, key, image, guest='microvm'):
             lab.admit()
             lab.guest(ident, 'unlink', 'transient')
             lab.admit()
-            lab.stop(ident)
+            lab.bay('stop', ident, '--checkpoint')
             require(not (ws / 'machine.json').exists(), 'VM retained writer authority')
             current = json.loads(lab.bay('checkpoint', 'list', '--id', ident).stdout)
             require(current[1:] == history, 'history changed or duplicate stop receipt')
+            require(current[0]['cause'] == 'stop' and current[0]['reason'] == 'operator'
+                    and current[0]['explicit_stop'], 'missing explicit stop marker')
+            require(lab.bay('stop', ident, '--checkpoint', expect=False).returncode,
+                    'already stopped guest acknowledged a second capture')
             cross_barrier_note(lab, ident, ws)
             if guest == 'microvm':
                 manual_entry(lab, ws)

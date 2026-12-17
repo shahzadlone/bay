@@ -38,6 +38,8 @@ struct Record {
     machine: Uuid,
     #[serde(default)]
     full: bool,
+    #[serde(default)]
+    explicit_stop: bool,
     image: String,
     generation: u64,
     phase: Phase,
@@ -138,6 +140,7 @@ fn create<'root>(
         workspace: cfg.id,
         machine: Uuid::new_v4(),
         full: target.kind == "fullvm",
+        explicit_stop: false,
         image: target
             .image
             .clone()
@@ -242,10 +245,14 @@ fn finish(ws: &Path, cfg: &Config, r: &mut Record, vm: &Disk<'_>) -> Result<()> 
             bay_portable::send(&ws.join("project"), &ws.join("home"), io::sink())? == *digest,
             "cold capture mismatch; preserved original disk"
         );
-        if cfg.checkpoints.stop() {
+        if r.explicit_stop || cfg.checkpoints.stop() {
             bay_history::save_once(
                 ws,
-                "on_stop",
+                if r.explicit_stop {
+                    "explicit_stop"
+                } else {
+                    "on_stop"
+                },
                 None,
                 cfg.checkpoints.limit(),
                 &format!("vm-stop:{}", r.machine),
@@ -276,7 +283,8 @@ pub(crate) fn handle(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
             "exec" => rest.len() > 1 && rest[0] == "--",
             "shell" | "open" =>
                 rest.is_empty() && io::stdin().is_terminal() && io::stdout().is_terminal(),
-            "start" | "stop" | "emergency-stop" => rest.is_empty(),
+            "stop" => rest.is_empty() || rest == ["--checkpoint"],
+            "start" | "emergency-stop" => rest.is_empty(),
             _ => false,
         },
         "use open or shell in a terminal, exec -- COMMAND, start or stop"
@@ -285,6 +293,13 @@ pub(crate) fn handle(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let vm = if existing {
         let mut record = read(ws, &cfg)?;
         let vm = Disk::connect(root, &record, false)?;
+        if command == "stop" && !rest.is_empty() && !record.explicit_stop {
+            require!(
+                matches!(record.phase, Phase::Active | Phase::Capturing),
+                "finish the previous VM operation before requesting a new checkpoint"
+            );
+            record.explicit_stop = true;
+        }
         if record.phase == Phase::Creating && matches!(command, "stop" | "emergency-stop") {
             return cleanup(ws, &record, &vm);
         }
@@ -297,6 +312,7 @@ pub(crate) fn handle(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         if record.phase == Phase::Capturing {
             // No host exchange is allowed before Install. An unsupported guest
             // file can still be repaired by reopening the authoritative disk.
+            record.explicit_stop = false;
             update(ws, &mut record, Phase::Active)?;
         }
         require!(
@@ -306,6 +322,10 @@ pub(crate) fn handle(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         vm
     } else {
         require!(cfg.barrier.private_kernel(), "workspace changed; reopen it");
+        require!(
+            command != "stop" || rest.is_empty(),
+            "VM already stopped; use bay checkpoint"
+        );
         if matches!(command, "stop" | "emergency-stop") {
             return Ok(());
         }

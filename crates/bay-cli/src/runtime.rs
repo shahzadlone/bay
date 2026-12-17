@@ -319,7 +319,7 @@ pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
     };
     s.set_read_timeout(None)?;
     let reply = request(&mut s, op)?;
-    if matches!(op, "stop" | "emergency-stop") {
+    if matches!(op, "stop" | "checkpoint-stop" | "emergency-stop") {
         wait_for_shutdown(ws)?;
     }
     if reply.starts_with("attached ") {
@@ -441,8 +441,10 @@ impl Run<'_> {
                 serde_json::json!({"primary":self.job.is_some(),"writer":self.writer.is_some(),"viewers":self.watchers.len(),"request_pending":self.pending.is_some(),"error":self.problem,"shells":self.shells.iter().map(|sh|serde_json::json!({"id":sh.id,"attached":sh.stream.is_some()})).collect::<Vec<_>>()})
             )?,
             "start" => writeln!(s, "running")?,
-            "stop" | "emergency-stop" => {
-                let point = if op == "stop" && self.cfg.checkpoints.stop() {
+            "stop" | "checkpoint-stop" | "emergency-stop" => {
+                let point = if op == "checkpoint-stop" {
+                    Some(self.capture("explicit_stop", None, true)?)
+                } else if op == "stop" && self.cfg.checkpoints.stop() {
                     Some(self.capture("on_stop", None, true)?)
                 } else {
                     None

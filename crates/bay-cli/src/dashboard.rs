@@ -225,11 +225,13 @@ fn invoke(root: &Path, row: &Value, action: &str) -> Result<()> {
     if row["version"] == 2 {
         current(root, row)?;
     }
-    crate::dispatch(
-        root,
-        vec![action.into(), "--id".into(), text(row, "id").into()],
-        false,
-    )
+    let mut args = if action == "checkpoint-stop" {
+        vec!["stop".into(), "--checkpoint".into()]
+    } else {
+        vec![action.into()]
+    };
+    args.extend(["--id".into(), text(row, "id").into()]);
+    crate::dispatch(root, args, false)
 }
 
 pub(crate) fn browse(root: &Path) -> Result<()> {
@@ -253,7 +255,7 @@ pub(crate) fn browse(root: &Path) -> Result<()> {
                 if let Err(e) = invoke(root, row, action) {
                     let reason = e.to_string();
                     let summary = match action {
-                        "stop" => "Stop failed · check status before retrying",
+                        "stop" | "checkpoint-stop" => "Stop failed · check status before retrying",
                         "checkpoint" => "Save failed · check history before retrying",
                         _ => "Action failed",
                     };
@@ -384,6 +386,9 @@ fn choose(
                 "stop" => {
                     "End this run, including unsaved process memory. Durable workspace files remain."
                 }
+                "checkpoint-stop" => {
+                    "Save one stop checkpoint even under Manual. Stop only if capture succeeds. Unsaved process memory will be lost."
+                }
                 "checkpoint" => {
                     "Pause Bay writers and save workspace files, not terminal memory or private home."
                 }
@@ -394,7 +399,7 @@ fn choose(
         } else {
             writeln!(
                 out,
-                " Enter open  s start  S stop  w watch  c save  h history  / find  R refresh  q quit\r"
+                " Enter open  s start  S stop  w watch  c save  C save+stop  h history  / find  R refresh  q quit\r"
             )?;
         }
         write!(out, " {}", feedback.as_deref().unwrap_or(notice))?;
@@ -454,6 +459,9 @@ fn choose(
             KeyCode::Char('s') => pending = Some("start"),
             KeyCode::Char('S') => pending = Some("stop"),
             KeyCode::Char('c') => pending = Some("checkpoint"),
+            KeyCode::Char('C') if filtered[pos].1["version"] == 2 => {
+                pending = Some("checkpoint-stop")
+            }
             KeyCode::Char('w') => pending = Some("watch"),
             KeyCode::Char('h') => {
                 if let Err(e) = history::show(root, filtered[pos].1) {

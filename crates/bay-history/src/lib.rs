@@ -135,6 +135,7 @@ fn save_event(
     validate_retain(retain)?;
     let cause = match cause {
         "on_stop" => "stop",
+        "explicit_stop" => cause,
         "on_open" => "open",
         "on_handoff" => "handoff",
         "manual" | "stop" | "restore" | "absorb" | "peer-accept" | "apply" | "migrate" | "open"
