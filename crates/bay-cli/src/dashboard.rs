@@ -202,10 +202,13 @@ fn snapshot(
     root: &Path,
     items: &[Value],
     selection: &mut Selection,
-    notice: &str,
+    notice: &mut String,
 ) -> Result<&'static str> {
     let trials = crate::trial::rows(root);
-    thread::scope(|scope| {
+    terminal::enable_raw_mode()?;
+    let _screen = Screen;
+    execute!(io::stdout(), terminal::EnterAlternateScreen, cursor::Hide)?;
+    let action = thread::scope(|scope| {
         let (tx, rx) = mpsc::channel();
         scope.spawn(move || {
             for (index, row) in items.iter().enumerate() {
@@ -217,8 +220,17 @@ fn snapshot(
                 }
             }
         });
-        choose(root, items, selection, notice, rx, trials.as_deref().ok())
-    })
+        choose(items, selection, notice, rx, trials.as_deref().ok())
+    })?;
+    // Join the Git observer before opening any writer lock. A concurrently
+    // spawned helper can inherit a flock until exec, even with CLOEXEC.
+    if action == "history" {
+        *notice = match history::show(root, &items[selection.index]) {
+            Ok(()) => String::new(),
+            Err(e) => format!("History unavailable: {}", e.to_string().escape_debug()),
+        };
+    }
+    Ok(action)
 }
 
 fn invoke(root: &Path, row: &Value, action: &str) -> Result<()> {
@@ -243,15 +255,17 @@ pub(crate) fn browse(root: &Path) -> Result<()> {
     let mut notice = String::new();
     let mut items = rows(root, true, false, true)?;
     loop {
-        let action = snapshot(root, &items, &mut selection, &notice)?;
+        let action = snapshot(root, &items, &mut selection, &mut notice)?;
         let selected = selection.index;
         if action == "quit" {
             return Ok(());
         }
         let id = items.get(selected).map(|r| text(r, "id").to_owned());
-        notice.clear();
+        if action != "history" {
+            notice.clear();
+        }
         if let Some(row) = items.get(selected) {
-            if action != "refresh" {
+            if !matches!(action, "refresh" | "history") {
                 if let Err(e) = invoke(root, row, action) {
                     let reason = e.to_string();
                     let summary = match action {
@@ -272,7 +286,6 @@ pub(crate) fn browse(root: &Path) -> Result<()> {
 }
 
 fn choose(
-    root: &Path,
     items: &[Value],
     selection: &mut Selection,
     notice: &str,
@@ -282,11 +295,7 @@ fn choose(
     let mut git = vec![None; items.len()];
     let mut outstanding = items.iter().filter(|row| row["version"] == 2).count();
     let mut out = io::stdout();
-    terminal::enable_raw_mode()?;
-    let _screen = Screen;
-    execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
     let mut pending = None;
-    let mut feedback = None;
     let Selection {
         index: selected,
         query,
@@ -402,7 +411,7 @@ fn choose(
                 " Enter open  s start  S stop  w watch  c save  C save+stop  h history  / find  R refresh  q quit\r"
             )?;
         }
-        write!(out, " {}", feedback.as_deref().unwrap_or(notice))?;
+        write!(out, " {notice}")?;
         out.flush()?;
         while outstanding > 0 && !event::poll(Duration::from_millis(60))? {
             if let Ok((index, label)) = updates.try_recv() {
@@ -420,7 +429,6 @@ fn choose(
         if key.modifiers.contains(event::KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             return Ok("quit");
         }
-        feedback = None;
         if let Some(op) = pending.take() {
             if key.code == KeyCode::Char('y') {
                 return Ok(op);
@@ -463,14 +471,7 @@ fn choose(
                 pending = Some("checkpoint-stop")
             }
             KeyCode::Char('w') => pending = Some("watch"),
-            KeyCode::Char('h') => {
-                if let Err(e) = history::show(root, filtered[pos].1) {
-                    feedback = Some(format!(
-                        "History unavailable: {}",
-                        e.to_string().escape_debug()
-                    ));
-                }
-            }
+            KeyCode::Char('h') => return Ok("history"),
             _ => (),
         }
     }
