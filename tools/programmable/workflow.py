@@ -6,8 +6,7 @@ import time
 import uuid
 
 from host import PROTOCOL, digest, encode
-
-FILES = ('src/main.js', 'tests/basic.json')
+from reader import PATHS as FILES, read_source
 
 
 def source(command, *args, **fields):
@@ -46,11 +45,14 @@ def roundtrip(binary, base, app, evidence):
     manifest, record, restored = base / 'app.bwf', base / 'evidence.json', base / 'restored'
     record.write_bytes(encode(evidence))
     expected = subprocess.check_output([binary, 'pack', app, record, manifest], timeout=10).decode().strip()
-    if digest(manifest.read_bytes()) != expected:
-        raise ValueError('unexpected BWF digest')
+    with manifest.open('rb') as stream:
+        review = read_source(stream.read((1 << 20) + 1), expected)
+    if review['evidence'] != evidence or any(
+            entry['text'].encode() != (app / entry['path']).read_bytes() for entry in review['files']):
+        raise ValueError('BWF differs from the reviewed build')
     unpacked = subprocess.check_output([binary, 'unpack', manifest, expected, restored], timeout=10)
     if json.loads(unpacked) != evidence or any(
-            (restored / f).read_bytes() != (app / f).read_bytes() for f in FILES):
+            (restored / entry['path']).read_bytes() != entry['text'].encode() for entry in review['files']):
         raise ValueError('BWF changed source or evidence')
     return restored, expected
 

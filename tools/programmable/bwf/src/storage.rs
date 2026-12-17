@@ -80,9 +80,12 @@ fn materialize(root: &Path, envelope: &Envelope<'_>) -> Result<()> {
     mkdir(root)?;
     for entry in &envelope.files {
         let path = root.join(entry.path);
-        mkdir(path.parent().ok_or(Error::Layout)?)?;
+        let dir = path.parent().ok_or(Error::Layout)?;
+        mkdir(dir)?;
         write(&path, entry.text.as_bytes())?;
+        open(dir, OFlags::DIRECTORY)?.sync_all()?;
     }
+    open(root, OFlags::DIRECTORY)?.sync_all()?;
     Ok(())
 }
 
@@ -104,6 +107,7 @@ pub enum Output<'data> {
 
 pub fn publish(output: &Path, contents: Output<'_>) -> Result<()> {
     let parent = parent(output)?;
+    let destination = open(parent, OFlags::DIRECTORY)?;
     let temp = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(parent)?;
@@ -113,5 +117,7 @@ pub fn publish(output: &Path, contents: Output<'_>) -> Result<()> {
         Output::Tree(envelope) => materialize(&item, envelope)?,
     }
     renameat_with(CWD, &item, CWD, output, RenameFlags::NOREPLACE)?;
+    temp.close().map_err(Error::Published)?;
+    destination.sync_all().map_err(Error::Published)?;
     Ok(())
 }

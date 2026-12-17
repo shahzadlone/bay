@@ -4,10 +4,13 @@ This is one closed Linux lab profile, **not** general BWF v1, a Bay backup, a Ge
 
 ```sh
 pin=$(bay-bwf pack SOURCE_DIR EVIDENCE_JSON OUT_JSON) || exit 1
-bay-bwf unpack IN_JSON "$pin" DEST_DIR
+bay-bwf inspect OUT_JSON "$pin"
+bay-bwf unpack OUT_JSON "$pin" DEST_DIR
 ```
 
 Keep the lowercase SHA-256 of **all envelope bytes** separately. On another host use a trusted channel for the pin; a digest delivered by the untrusted sender does not prove origin. `pack` creates a new file outside the source. `unpack` checks the pin before decoding, validates the entire record, creates a new private directory containing only the two files and prints the compact evidence object. Both commands stage in the destination parent and publish by no-replace rename. Inputs must have no symlink components; files must be regular with one link. No merge, overwrite, execution, implicit install, crash-durability or concurrent-snapshot guarantee.
+
+`inspect` validates the same pinned bytes without creating a tree. It reports the profile, requirements, paths, byte lengths, content digests and historical references, never source text. The [independent Python reader](../reader.py) checks the handoff against the author's build before Rust publishes the recipient source. Both readers enforce the closed profile; neither authenticates a sender. Publication syncs files, new directories and the destination parent. A reported post-rename failure means the output may already be present: inspect it before retrying. These checks do not establish power-loss safety.
 
 ## Wire rules
 

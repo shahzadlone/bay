@@ -100,6 +100,32 @@ impl Entry<'static> {
 }
 
 impl Envelope<'static> {
+    pub fn summary(&self) -> impl Serialize + '_ {
+        #[derive(Serialize)]
+        struct File<'a> {
+            path: &'a str,
+            bytes: usize,
+            digest: &'a str,
+        }
+        #[derive(Serialize)]
+        struct Summary<'a> {
+            version: &'a str,
+            requirements: [&'a str; 2],
+            files: [File<'a>; 2],
+            historical_evidence: &'a Evidence,
+        }
+        Summary {
+            version: self.version,
+            requirements: self.requirements,
+            files: self.files.each_ref().map(|entry| File {
+                path: entry.path,
+                bytes: entry.bytes,
+                digest: &entry.digest,
+            }),
+            historical_evidence: &self.evidence,
+        }
+    }
+
     pub fn new([source, test]: [String; 2], evidence: Evidence) -> Result<Self> {
         evidence.validate()?;
         Ok(Self {

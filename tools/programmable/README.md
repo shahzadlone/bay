@@ -27,6 +27,7 @@ To keep the **source only**, choose a new output in a trusted directory. This fi
 lab=$(mktemp -d)
 python3 -I -B tools/programmable/demo.py "${args[@]}" --out "$lab/app.bwf" > "$lab/report.json"
 pin=$(jq -er .sha256 "$lab/report.json")
+"$CARGO_TARGET_DIR/debug/bay-bwf" inspect "$lab/app.bwf" "$pin"
 "$CARGO_TARGET_DIR/debug/bay-bwf" unpack "$lab/app.bwf" "$pin" "$lab/source"
 diff -r tools/programmable/app "$lab/source"
 ```

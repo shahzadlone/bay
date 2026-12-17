@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -11,7 +12,8 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from demo import data_draft, execute, exercise, options, runtime
-from host import HERE, MAX_FRAME, PROTOCOL, Host, encode, receive
+from host import HERE, MAX_FRAME, PROTOCOL, Host, digest, encode, receive
+from reader import read_source
 from workflow import Grant, build, invoke, source
 
 
@@ -138,7 +140,34 @@ def restart(host, gents):
     return dict(cold_four_reopens_ms=baseline['elapsed_ms'], resident_four_turns_ms=separate['elapsed_ms'])
 
 
+def interop(binary, base):
+    root = base / 'vector'
+    (root / 'src').mkdir(parents=True)
+    (root / 'tests').mkdir()
+    (root / 'src/main.js').write_bytes('// café\r\nmodule.exports = x => x;'.encode())
+    (root / 'tests/basic.json').write_bytes(b'{"input":3,"expect":3}\n')
+    wire, refs = base / 'vector.bwf', base / 'refs'
+    refs.write_bytes(encode(dict(issuer='did:key:zLab123', source_digest='sha256:' + 'a' * 64,
+        artifact_digest='sha256:' + 'b' * 64, archive_digest='sha256:' + 'c' * 64, receipt_id='sha256:' + 'd' * 64)))
+    pin = subprocess.check_output([binary, 'pack', root, refs, wire], text=True).strip()
+    assert pin == '75968674734478ad96f1d52c301775935d68008ec5b2c7e1a9dcaca67ae97a2f'
+    raw = wire.read_bytes()
+    record = read_source(raw, pin)
+    summary = json.loads(subprocess.check_output([binary, 'inspect', wire, pin]))
+    assert summary['historical_evidence'] == record['evidence']
+    assert summary['files'] == [{k: v for k, v in entry.items() if k != 'text'} for entry in record['files']]
+    for invalid in (raw + b'\n', raw.replace(b'"bytes":34', b'"bytes":33'), raw.replace(b'no-install', b'install'),
+                    raw.replace(b'"id":', b'"id":"other","id":'), raw.replace(b'src/main.js', b'../main.js'),
+                    raw.replace(b'caf', b'CAF'), raw.replace(b'34,', b'34.0,'), b'[' * 4096):
+        wire.write_bytes(invalid)
+        with refused(ValueError):
+            read_source(invalid, digest(invalid))
+        result = subprocess.run([binary, 'inspect', wire, digest(invalid)], capture_output=True)
+        assert result.returncode == 1 and not result.stdout
+
+
 def qualify(host, args):
+    interop(args.bwf, host.base)
     for invalid in (b'{"pid":1,"pid":2}\n', b'{}', b'x' * MAX_FRAME + b'\n'):
         with refused(ValueError):
             receive(io.BytesIO(invalid))
