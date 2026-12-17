@@ -446,8 +446,21 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
 }
 
 pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+    stopped_at(root, ws, args, None)
+}
+
+pub(crate) fn stopped_at(
+    root: &Path,
+    ws: &Path,
+    args: &[String],
+    generation: Option<u64>,
+) -> Result<()> {
     let _guard = runtime::offline(ws)?;
     let cfg = config::load(root, ws)?;
+    require!(
+        generation.is_none_or(|g| g == cfg.generation),
+        "Workspace changed; review again"
+    );
     let cmd = args[0].as_str();
     let rest = &args[1..];
     if cfg.workspace.exchange && !matches!(cmd, "undo" | "resolve" | "apply" | "absorb") {

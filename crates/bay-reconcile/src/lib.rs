@@ -188,8 +188,14 @@ pub fn changed(ws: &Path) -> Result<u64> {
     Ok(tree::differences(&files, &state.base))
 }
 
-/// One exact saved file, reviewed by the host console. Confirmation uses
-/// the ordinary Apply plan, including the lock, policy and destination checks.
+#[derive(Clone, Copy)]
+pub enum Source<'a> {
+    Host,
+    Draft,
+    Checkpoint { id: &'a str, manifest: &'a str },
+}
+
+/// One exact file. Confirmation reuses the ordinary Apply or Absorb plan.
 pub struct FileReview {
     pub plan_id: Option<String>,
     pub action: String,
@@ -202,8 +208,7 @@ pub struct FileReview {
 pub fn review_file(
     ws: &Path,
     host: &Path,
-    point: &str,
-    manifest: &str,
+    source: Source<'_>,
     path: String,
     policy: &dyn BeforeWrite,
 ) -> Result<FileReview> {
@@ -214,9 +219,18 @@ pub fn review_file(
     }
     let mut pair = Pair::open(ws, host)?;
     pair.revalidate(&state)?;
+    let (direction, from, digest) = match source {
+        Source::Host => (review::Direction::Absorb, None, None),
+        Source::Draft => (review::Direction::Apply, None, None),
+        Source::Checkpoint { id, manifest } => (
+            review::Direction::Apply,
+            Some(id.to_owned()),
+            Some(manifest),
+        ),
+    };
     let request = review::Request {
-        direction: review::Direction::Apply,
-        from: Some(point.to_owned()),
+        direction,
+        from,
         paths: vec![path],
         choice: None,
         save_as: None,
@@ -225,11 +239,11 @@ pub fn review_file(
     };
     pair.select(&request, Some(policy))?;
     let plan = review::Plan::build(&pair, &state, &store, request, cli::now()?)?;
-    if plan.checkpoint_sha256.as_deref() != Some(manifest) {
+    if plan.checkpoint_sha256.as_deref() != digest {
         return Err(Error::Stale);
     }
     let [entry] = plan.entries.as_slice() else {
-        return Err(Error::Unsafe("No changes to apply"));
+        return Err(Error::Unsafe("No file changes to review"));
     };
     Ok(FileReview {
         plan_id: plan

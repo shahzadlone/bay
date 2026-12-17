@@ -1,4 +1,4 @@
-mod apply;
+pub(super) mod apply;
 mod recovery;
 use super::{current, name, text};
 use crate::Result;
@@ -231,7 +231,12 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             KeyCode::PageUp => at = at.saturating_sub(page),
             KeyCode::Char('R' | 'f' | 'p' | 'r' | 't' | 'u' | 'a') => {
                 if key.code == KeyCode::Char('a') {
-                    message = match apply::review(root, row, &ws, &points[at]) {
+                    let point = &points[at];
+                    let source = bay_reconcile::Source::Checkpoint {
+                        id: &point.id,
+                        manifest: &point.manifest_sha256,
+                    };
+                    message = match apply::review(root, row, &ws, source) {
                         Ok(status) => status,
                         Err(e) => format!(" Apply failed: {e}"),
                     };

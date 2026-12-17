@@ -795,6 +795,38 @@ def exercise(base, runsc, pi, soak):
         os.write(fd, b'q')
         wait(b'Workspaces')
     terminal(['-i'], b'Workspaces', saved_apply)
+    def exchange(fd, wait, screen):
+        os.write(fd, b'/publish\r')
+        def preview(key, prompt):
+            screen.clear()
+            os.write(fd, key + b'example\r')
+            wait(prompt)
+            wait(b'HOST: ' + bytes(host))
+            for label, file in ((b'Host', target), (b'Draft', private)):
+                digest = hashlib.sha256(file.read_bytes()).hexdigest().encode()
+                assert re.search(label + rb': [^\r\n]+' + digest, screen)
+        for confirm in (b'B', b'A'):
+            preview(b'a', b'A confirm Apply to HOST')
+            os.write(fd, confirm)
+            wait(b'Cancelled' if confirm == b'B' else b'Applied to host. Receipt:')
+            assert target.read_text() == ('approved' if confirm == b'B' else 'newer')
+            assert private.read_text() == 'newer'
+        target.write_text('upstream')
+        for step in ('wrong key', 'rename', 'accept'):
+            preview(b'b', b'B confirm Absorb into DRAFT')
+            if step == 'rename':
+                run('rename', '--id', source, 'renamed')
+            os.write(fd, b'A' if step == 'wrong key' else b'B')
+            wait({'wrong key': b'Cancelled', 'rename': b'Workspace changed; review again',
+                  'accept': b'Absorbed into Draft. Receipt:'}[step])
+            assert target.read_text() == 'upstream'
+            assert private.read_text() == ('upstream' if step == 'accept' else 'newer')
+            if step == 'rename':
+                wait(b'No matches')
+                os.write(fd, b'/renamed\r')
+                wait(b'/renamed')
+    terminal(['-i'], b'Workspaces', exchange)
+    print('Dashboard: current Apply and Absorb, exact destination, cross-key and stale generation checks passed')
     print('History: saved Apply cancelled, rejected stale host, blocked conflict, committed without rewind')
     if soak:
         adopt(settings_text + '\n[lifecycle]\non_empty="keep"\nidle_shutdown_minutes=1\n')

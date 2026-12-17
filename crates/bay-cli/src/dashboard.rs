@@ -226,6 +226,17 @@ fn snapshot(
     })?;
     // Join the Git observer before opening any writer lock. A concurrently
     // spawned helper can inherit a flock until exec, even with CLOEXEC.
+    if matches!(action, "apply" | "absorb") {
+        let row = &items[selection.index];
+        let ws = root.join("workspaces").join(text(row, "id"));
+        let source = if action == "apply" {
+            bay_reconcile::Source::Draft
+        } else {
+            bay_reconcile::Source::Host
+        };
+        *notice = history::apply::review(root, row, &ws, source)
+            .unwrap_or_else(|e| format!("{action} failed: {}", e.to_string().escape_debug()));
+    }
     if action == "history" {
         *notice = match history::show(root, &items[selection.index]) {
             Ok(()) => String::new(),
@@ -263,11 +274,12 @@ pub(crate) fn browse(root: &Path) -> Result<()> {
             return Ok(());
         }
         let id = items.get(selected).map(|r| text(r, "id").to_owned());
-        if action != "history" {
+        let reviewed = matches!(action, "history" | "apply" | "absorb");
+        if !reviewed {
             notice.clear();
         }
         if let Some(row) = items.get(selected) {
-            if !matches!(action, "refresh" | "history") {
+            if !reviewed && action != "refresh" {
                 if let Err(e) = invoke(root, row, action) {
                     let reason = e.to_string();
                     let summary = match action {
@@ -410,7 +422,7 @@ fn choose(
         } else {
             writeln!(
                 out,
-                " Enter open  s start  S stop  w watch  c save  C save+stop  h history  / find  R refresh  q quit\r"
+                " Enter open  s start  S stop  w watch  c save  C save+stop  h history  a Apply  b Absorb  / find  R refresh  q quit\r"
             )?;
         }
         write!(out, " {notice}")?;
@@ -474,6 +486,8 @@ fn choose(
             }
             KeyCode::Char('w') => pending = Some("watch"),
             KeyCode::Char('h') => return Ok("history"),
+            KeyCode::Char('a') if filtered[pos].1["version"] == 2 => return Ok("apply"),
+            KeyCode::Char('b') if filtered[pos].1["version"] == 2 => return Ok("absorb"),
             _ => (),
         }
     }
