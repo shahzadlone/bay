@@ -1,6 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """Private Process Draft acceptance. Real OMP and Herdr, deterministic model responses."""
 import argparse
+import fcntl
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -19,6 +20,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
 import time
 import uuid
@@ -318,6 +320,35 @@ def prompt_args(home, bridge, instruction):
             '--system-prompt-template', '/home/dev/.omp/agent/' + template.name]
 
 
+def nested_math(lab, ident, home, bridge, log):
+    """Start a separate model-backed OMP from the confined parent extension."""
+    sid = str(uuid.uuid4())
+    args = ['--model', 'inference/qwen', '--no-tools', '--no-extensions', '--thinking', 'off',
+            *prompt_args(home, bridge, 'You are a calculator. Return just the result, e.g. for 2 * 4 return 8.'),
+            '--session-id', sid, '-p', '11 * 3 = ? Output one integer. No words, formatting, or punctuation.']
+    extension = home / 'math-worker.mjs'
+    extension.write_text(
+        "import {execFileSync} from 'node:child_process';\n"
+        "export default function() {\n"
+        f"  const reply = execFileSync('omp', {json.dumps(args)}, "
+        "{encoding:'utf8',timeout:45000,stdio:['ignore','pipe','pipe']});\n"
+        "  process.stdout.write('child-result:' + reply.trim() + '\\n');\n}\n")
+    mark = log.stat().st_size
+    try:
+        run = lab.bay('exec', ident, '--', 'omp', '--offline', '--mode', 'rpc', '--no-session',
+                      '-e', '/home/dev/.omp/agent/math-worker.mjs', timeout=60)
+        count = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since'](log, mark)
+        transcript, = (home / 'sessions').rglob(f'*{sid}*.jsonl')
+        messages = [json.loads(line).get('message', {}) for line in transcript.read_text().splitlines()]
+        answer = next(m for m in reversed(messages) if m.get('role') == 'assistant')
+        text = ''.join(p['text'] for p in answer['content'] if p.get('type') == 'text').strip()
+        require(count == 1 and text == '33' and 'child-result:33' in run.stdout + run.stderr,
+                f'nested model returned {text[:80]!r}, generations={count}, output={run.stdout[-180:]!r}')
+        print('Nested OMP: independent Qwen3 generation and transcript verified')
+    finally:
+        extension.unlink(missing_ok=True)
+
+
 def coding_turn(lab, bay, ident, home, log, bridge):
     project = home.parents[2] / 'project'
     before = inventory(project, ('.',))
@@ -394,6 +425,8 @@ def evaluate(lab, bay, home, provider, ident, bridge):
         generations = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since'](log, mark)
         require(result.stdout.strip() == '42', 'wrong local model answer: ' + result.stdout[-200:])
         print(f'OMP + local Qwen: 42, generations={generations}, {time.monotonic() - start:.2f}s')
+        if lab.qwen3:
+            nested_math(lab, ident, home, bridge, log)
         coding_turn(lab, bay, ident, home, log, bridge)
     finally:
         config.write_bytes(previous)
@@ -555,6 +588,72 @@ def prompt_cost(lab):
         lab.bay('stop', 'winner', expect=False)
 
 
+def foreground(lab):
+    """Lose the actual client PTY while its foreground process is waiting."""
+    root = lab.root / 'guided'
+    def connect():
+        master, slave = pty.openpty()
+        try:
+            client = subprocess.Popen([lab.bin], stdin=slave, stdout=slave, stderr=slave,
+                                      cwd=root, env=lab.env, start_new_session=True)
+        finally:
+            os.close(slave)
+        return master, client
+
+    def read_until(token):
+        data = bytearray()
+        end = time.monotonic() + 8
+        while token not in data:
+            left = end - time.monotonic()
+            require(left > 0 and select.select([master], [], [], left)[0],
+                    f'foreground {token!r} not received: {data[-240:]!r}')
+            data.extend(os.read(master, 4096))
+        return bytes(data)
+
+    def status():
+        return json.loads(lab.bay('terminals', '--id', 'winner').stdout)
+
+    def resize(rows, cols):
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
+
+    master, client = connect()
+    try:
+        resize(31, 97)
+        read_until(b'Ctrl-]')
+        task = ('import os,signal,secrets; tag=secrets.token_hex(8); '
+                'show=lambda *_:print("job",tag,*os.get_terminal_size(),flush=True); '
+                'signal.signal(signal.SIGWINCH,show); show(); input()')
+        os.write(master, (shlex.join(['python3', '-IB', '-c', task]) + '\r').encode())
+        started = read_until(b'97 31')
+        tag = re.search(rb'job ([0-9a-f]{16}) 97 31', started)
+        require(tag, 'no foreground job identity')
+        original = status()
+        resize(38, 104)
+        read_until(tag[1] + b' 104 38')
+        os.close(master)
+        master = None
+        client.wait(8)
+        eventually(lambda: not status()['writer'], 6, 'lost client lease')
+        master, client = connect()
+        resize(41, 109)
+        read_until(tag[1] + b' 109 41')
+        require(status() == original, 'reattach changed terminal identity or client count')
+        os.write(master, b'\x03')
+        read_until(b'KeyboardInterrupt')
+        os.write(master, b'echo returned-"after-interrupt"\r')
+        read_until(b'returned-after-interrupt')
+        os.write(master, b'\x1d')
+        require(client.wait(6) == 0, 'reattached client failed to detach')
+        print('Foreground: resize, PTY loss, same job reattached, Ctrl-C returned to shell')
+    finally:
+        if master is not None:
+            os.close(master)
+        if client.poll() is None:
+            client.kill()
+            client.wait()
+        lab.bay('stop', 'winner', expect=False)
+
+
 def idle_cost(lab, ws, scope):
     with socket.socket(socket.AF_UNIX) as client:
         client.connect(str(ws / 'control.sock'))
@@ -646,8 +745,9 @@ def emergency(lab):
     finally:
         if held.exists():
             held.rename(path)
-        for dest in ('outside', 'daily'):
-            lab.bay('emergency-stop', '--all', dest=dest, expect=False)
+        if not lab.guard_error:
+            for dest in ('outside', 'daily'):
+                lab.bay('emergency-stop', '--all', dest=dest)
 
 
 def offline(lab, endpoint):
@@ -666,6 +766,7 @@ def offline(lab, endpoint):
     require(not json.loads(lab.bay('list', '--json').stdout), 'cancel created a workspace')
     first_use(lab)
     prompt_cost(lab)
+    foreground(lab)
     emergency(lab)
     ident = lab.bay('enroll', 'plain-off', '--from', source, '--network', 'off', '--quiesced', '--yes').stdout.strip()
     lab.bay('checkpoint', 'verify', 'origin', '--id', ident)
@@ -677,7 +778,6 @@ for port in [48891, int(sys.argv[1])]:
         s.settimeout(1)
         assert s.connect_ex(('127.0.0.1', port)) != 0
 ''', endpoint.server_port)
-    lab.other = ident
     lab.cmd([*lab.herd, 'pane', 'run', pane, 'bay'])
     lab.screen(pane, 'shell', 'Ctrl-]', 10)
     lab.send(pane, 'echo private > note; echo shell-\"ready\"')
@@ -1076,6 +1176,27 @@ def exercise(lab, omp, endpoint, qwen):
             lab.bay('emergency-stop', '--id', ident, expect=False)
 
 
+def close_daily(lab):
+    # Guard rejection blocks normal lab commands. Enter teardown before
+    # sweeping both registries, including failures before `offline` returns.
+    lab.stopping.set()
+    errors = []
+    try:
+        for dest in ('outside', 'daily'):
+            store = lab.stores.get(dest)
+            if store is None or not (store / 'owner').is_file():
+                continue
+            result = lab.bay('emergency-stop', '--all', dest=dest, expect=False)
+            if result.returncode:
+                errors.append(f'{dest}: {result.stderr[-300:]}')
+    finally:
+        try:
+            lab.close()
+        finally:
+            lab.log.close()
+    require(not errors, 'daily emergency cleanup failed: ' + '; '.join(errors))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('bay', 'omp'):
@@ -1111,11 +1232,8 @@ def main():
                 exercise(lab, args.omp, endpoint, args.qwen)
         finally:
             lab.stopping.set()
-            if getattr(lab, 'other', None):
-                lab.bay('emergency-stop', lab.other, expect=False)
             endpoint.shutdown()
-            lab.close()
-            lab.log.close()
+            close_daily(lab)
 
 
 if __name__ == '__main__':

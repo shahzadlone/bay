@@ -8,7 +8,7 @@
 
 **Rust Process Draft + OMP: evaluation only.** No complete same-candidate daily-use pass is recorded here. Keep personal homes, registry data, subscriptions and valuable work outside these drills. This verdict applies to the combined workflow, not every individual capability. A reference guest result, a separate tool pilot or a later integration result cannot close it.
 
-**Next task:** exercise terminal loss with an active foreground job and a real resize, then prove independent nested inference rather than scripted worker behavior. Use the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
+**Next task:** qualify same-candidate reboot recovery on a disposable machine and a wider performance comparison, then obtain independent review. Use the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
 
 | ID | Status | Evidence to reuse and what is still required |
 |---|---|---|
@@ -45,6 +45,10 @@
 **W4 · persistent console filter following `2861ac6be`.** Workspace PTYs kept the search across stale approval, Trial discard and refresh. A no-match query cleared with Escape. The operator retried Stop after a failed Save on the same filtered Draft without retyping its name.
 
 ### Private Process Draft pilot
+
+**2026-12-17 · D1/D4 · same host `1c22e50b…` below, runner after `bef3490e2`.** A foreground process generated a random identifier and reported 97×31, then 104×38. Closing the actual client PTY released its writer lease. A fresh attachment saw the same process report 109×41; Ctrl-C interrupted that job and returned to the original interactive shell. The [Qwen3 pilot](reference/rust.md#reproduce-the-private-omp-pilot) also ran an offline OMP parent extension which launched a separate OMP process using the approved route. The child's unique transcript, one server generation and the parent's received answer agreed on `33`. This tests nested inference, not autonomous task delegation. The same run completed the automatic write, three independent checks and cold import.
+
+A real pressure interruption exposed a **lab teardown bug**: the guard blocked cleanup before the second registry was recorded. Three fixture supervisors survived until their exact disposable systemd scope was identified and stopped. The runner now enters teardown before sweeping both registries. An injected guard interruption with three live supervisors verified all three socket and scope markers disappeared before either registry was removed. A subsequent real pressure stop left no matching fixture supervisor. The passing run kept the host guard enabled.
 
 **2026-12-17 · D2/D4/D5/D6 · Linux x86-64 `19db67c29`.** Kit `200fa4d625d006bbb5c41f1c1eb2811cfdab0ab018bf2e43736fed9f316302f9`, extracted host `1c22e50baea4d89a65b7ca84fe8cb19b524a408a0484c7e2cf935c94c8f2a1c9`. [Private pilot](reference/rust.md#reproduce-the-private-omp-pilot), OMP 19.7.1 and `--qwen3`:
 
