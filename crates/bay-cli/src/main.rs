@@ -61,7 +61,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay entry status|reset|select UUID      manage native conversation or exec receipt
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
   bay policy list|grant-model|grant-git|revoke
-  bay peer note|release|receive|list|cancel
+  bay peer note|release|receive|list|cancel|reject
   bay peer identity | request|answer|accept|receipt PEER_UUID CHANNEL
   bay peer poll|serve-status PEER_UUID CHANNEL  one direct PINC exchange
   bay image add --oci LAYOUT --digest sha256:HEX

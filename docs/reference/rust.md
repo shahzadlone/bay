@@ -663,6 +663,8 @@ bay peer --id "$receiver" receive "$sender" "$exchange" --confirm "$receiver_pla
 
 The first review produces an exchange ID and release plan. The receiver independently reviews the staged note. Receipt does not write a project file or execute text. The default is local custody with no external service.
 
+Instead of receiving, the recipient can run `bay peer --id "$receiver" reject "$sender" "$exchange"` without opening the note. Rejection discards the sealed note and invalidates pending Receive approvals. Only the recipient sees `rejected`; the sender's list still shows `staged`, just as after acceptance. The sender alone can run `bay peer --id "$sender" cancel "$receiver" "$exchange"` before a decision. Neither operation recalls a previously displayed preview. Earlier controllers that don't recognize `rejected` cannot read that journal while the record remains; upgrade before using Reject.
+
 ## Pair two stopped Drafts for Git status
 
 A `status.v1` channel shares exactly **clean**, **dirty** or **unknown** about the current Git worktree. Clean does not mean pushed. Missing Git metadata or an unavailable probe means unknown. The signed messages include routing, timestamps and public identities, not paths, remotes, filenames or note text. They are **not encrypted**. Carry them over a private, authenticated channel. Nothing listens on a network port.

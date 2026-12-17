@@ -48,6 +48,7 @@ enum State {
     PendingLocal,
     Staged,
     Received,
+    Rejected,
     Cancelled,
     Expired,
     Revoked,
@@ -71,11 +72,12 @@ impl Record {
     fn view(&self, actor: Uuid) -> Value {
         let e = &self.envelope;
         // A staged receipt is not a read notification or an automatic reply.
-        let state = if actor == e.source.id && self.state == State::Received {
-            State::Staged
-        } else {
-            self.state
-        };
+        let state =
+            if actor == e.source.id && matches!(self.state, State::Received | State::Rejected) {
+                State::Staged
+            } else {
+                self.state
+            };
         json!({
             "exchange_id": e.exchange_id, "source": e.source.id, "target": e.target.id,
             "channel": e.channel, "type": e.kind, "expires_at": e.expires_at,
@@ -286,15 +288,21 @@ impl Store {
             Action::Note { channel, text } => self.prepare(actor, peer, channel, &text),
             Action::Release(id, plan) => self.review(actor, peer, id, true, plan),
             Action::Receive(id, plan) => self.review(peer, actor, id, false, plan),
-            Action::Cancel(id) => {
+            Action::Cancel(id) | Action::Reject(id) => {
                 let record = self.journal.items.get_mut(&id).ok_or(Error::Replay)?;
-                if !record.envelope.pair(a, b)
-                    || record.key.is_none()
-                    || (record.envelope.target.id == a && record.state != State::Staged)
-                {
+                if !record.envelope.pair(a, b) || record.key.is_none() {
                     return Err(Error::Replay);
                 }
-                record.retire(State::Cancelled);
+                let state = match action {
+                    Action::Cancel(_) if record.envelope.source.id == a => State::Cancelled,
+                    Action::Reject(_)
+                        if record.envelope.target.id == a && record.state == State::Staged =>
+                    {
+                        State::Rejected
+                    }
+                    _ => return Err(Error::Replay),
+                };
+                record.retire(state);
                 Ok(record.view(a))
             }
             Action::List => Ok(Value::Array(

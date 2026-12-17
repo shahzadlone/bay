@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(
-        "peer note TARGET_UUID CHANNEL < TEXT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID | cancel OTHER_UUID EXCHANGE_ID"
+        "peer note TARGET_UUID CHANNEL < TEXT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID | cancel TARGET_UUID EXCHANGE_ID | reject SOURCE_UUID EXCHANGE_ID"
     )]
     Usage,
     #[error("peer requires distinct, canonical local workspace UUIDs")]
@@ -90,6 +90,7 @@ enum Action<'a> {
     Release(Uuid, Option<&'a str>),
     Receive(Uuid, Option<&'a str>),
     Cancel(Uuid),
+    Reject(Uuid),
     List,
 }
 
@@ -130,6 +131,7 @@ where
             }
         }
         ("cancel", [id]) => Action::Cancel(uuid(id)?),
+        ("reject", [id]) => Action::Reject(uuid(id)?),
         ("list", []) => Action::List,
         _ => return Err(Error::Usage),
     };

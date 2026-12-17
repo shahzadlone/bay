@@ -297,6 +297,50 @@ fn previews_are_inert_and_only_approvals_advance_the_correct_side() {
 }
 
 #[test]
+fn rejection_retires_staged_custody_without_a_reply() {
+    let p = Pair::new();
+    let (id, release) = p.prepare();
+    assert!(matches!(
+        p.act(p.b, Action::Reject(id), 100),
+        Err(Error::Replay)
+    ));
+    let staged = p
+        .act(p.a, Action::Release(id, Some(&release)), 101)
+        .unwrap();
+    let incoming = p.act(p.b, Action::Receive(id, None), 102).unwrap();
+    assert!(matches!(
+        p.act(p.a, Action::Reject(id), 102),
+        Err(Error::Replay)
+    ));
+    assert!(matches!(
+        p.act(p.b, Action::Cancel(id), 102),
+        Err(Error::Replay)
+    ));
+    let args = [
+        "peer".into(),
+        "reject".into(),
+        p.a.to_string(),
+        id.to_string(),
+    ];
+    let (other, reject) = parse(&args, io::empty()).unwrap();
+    assert_eq!(other, p.a);
+    let result = p.act(p.b, reject, 103).unwrap();
+    assert_eq!(result["state"], "rejected");
+    assert!(result.get("escaped_text").is_none());
+    assert!(!p.root.path().join(format!("peers/note-{id}")).exists());
+    assert_eq!(p.act(p.a, Action::List, 104).unwrap()[0], staged);
+    assert_eq!(p.act(p.b, Action::List, 104).unwrap()[0], result);
+    assert!(matches!(
+        p.act(p.b, Action::Receive(id, incoming["plan_id"].as_str()), 105),
+        Err(Error::Replay)
+    ));
+    assert!(matches!(
+        p.act(p.b, Action::Reject(id), 105),
+        Err(Error::Replay)
+    ));
+}
+
+#[test]
 fn crash_before_commit_and_lost_ack_do_not_stage_twice() {
     let p = Pair::new();
     let (id, token) = p.prepare();
