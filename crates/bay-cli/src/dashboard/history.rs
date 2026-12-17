@@ -32,7 +32,7 @@ fn verify(root: &Path, row: &Value, point: &Point) -> Result<()> {
     Ok(())
 }
 
-fn draw(row: &Value, points: &[Point], at: usize, message: &str) -> Result<usize> {
+fn draw(row: &Value, points: &[Point], at: usize, filtered: bool, message: &str) -> Result<usize> {
     let (width, height) = terminal::size()?;
     let page = usize::from(height.saturating_sub(8)).max(1);
     let mut out = io::stdout().lock();
@@ -52,7 +52,11 @@ fn draw(row: &Value, points: &[Point], at: usize, message: &str) -> Result<usize
         at + 1,
         points.len()
     ))?;
-    line(" Saved checkpoints only. No changes to working files.")?;
+    if filtered {
+        line(&format!(" Cause: {}   f show all", points[at].cause))?;
+    } else {
+        line(" Saved checkpoints only. No changes to working files.")?;
+    }
     for (index, p) in points.iter().enumerate().skip(at / page * page).take(page) {
         let marker = if index == at { '>' } else { ' ' };
         let protected = if p.protected { " Protected" } else { "" };
@@ -71,7 +75,11 @@ fn draw(row: &Value, points: &[Point], at: usize, message: &str) -> Result<usize
         " {} logical bytes | {} | Unix time {}",
         p.logical_bytes, p.consistency, p.created_at
     ))?;
-    line(" j/k select   PgUp/PgDn page   v verify (stopped)   R reload   Esc back")?;
+    if let Some(reason) = &p.reason {
+        let explicit = if p.explicit_stop { " (explicit)" } else { "" };
+        line(&format!(" Reason: {reason}{explicit}"))?;
+    }
+    line(" j/k select   PgUp/PgDn page   f filter cause   v verify   R reload   Esc back")?;
     line(message)?;
     out.flush()?;
     Ok(page)
@@ -89,8 +97,9 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
     let mut points = load()?;
     let mut at = 0;
     let mut message = String::new();
+    let mut filtered = false;
     loop {
-        let page = draw(row, &points, at, &message)?;
+        let page = draw(row, &points, at, filtered, &message)?;
         let Event::Key(key) = event::read()? else {
             continue;
         };
@@ -105,8 +114,20 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             KeyCode::Up | KeyCode::Char('k') => at = at.saturating_sub(1),
             KeyCode::PageDown => at = (at + page).min(points.len() - 1),
             KeyCode::PageUp => at = at.saturating_sub(page),
-            KeyCode::Char('R') => {
-                let next = load()?;
+            KeyCode::Char('R' | 'f') => {
+                let mut next = load()?;
+                if key.code == KeyCode::Char('f') {
+                    filtered = !filtered;
+                }
+                if filtered {
+                    let cause = &points[at].cause;
+                    if next.iter().any(|p| p.cause == *cause) {
+                        next.retain(|p| p.cause == *cause);
+                    } else {
+                        filtered = false;
+                        message = format!(" No retained {cause} points. Showing all.");
+                    }
+                }
                 at = next
                     .iter()
                     .position(|p| p.manifest_sha256 == points[at].manifest_sha256)
@@ -114,7 +135,7 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                 points = next;
             }
             KeyCode::Char('v') => {
-                draw(row, &points, at, " Verifying saved contents...")?;
+                draw(row, &points, at, filtered, " Verifying saved contents...")?;
                 message = match verify(root, row, &points[at]) {
                     Ok(()) => format!(" Verified checkpoint {}", points[at].id),
                     Err(e) => format!(" Verification failed: {e}"),

@@ -145,6 +145,12 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         []=>println!("{}",bay_history::save(ws,"manual",None,retain)?),
         [flag,label] if flag=="--label"=>println!("{}",bay_history::save(ws,"manual",Some(label),retain)?),
         [cmd] if cmd=="list"=>return output(&bay_history::list(ws)?),
+        [cmd,flag,cause] if cmd=="list" && flag=="--cause"=>{
+            require!(!cause.is_empty() && cause.bytes().all(|b|b.is_ascii_lowercase() || b==b'-'), "expected a checkpoint cause");
+            let mut points = bay_history::list(ws)?;
+            points.retain(|p| p.cause == *cause);
+            return output(&points)
+        }
         [cmd] if cmd=="receipts"=>return output(&bay_history::receipts(ws)?),
         [cmd] if cmd=="usage"=>return output(&bay_history::usage(ws)?),
         [cmd,amount,options @ ..] if cmd=="budget"=>{

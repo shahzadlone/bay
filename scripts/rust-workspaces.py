@@ -380,6 +380,18 @@ def exercise(base, runsc, pi, soak):
         latest = json.loads(run('checkpoint', 'list', '--id', ident))[0]
         expect(b'Verified checkpoint ' + latest['id'].encode())
         screen.clear()
+        os.write(master, b'f')
+        expect(b'Cause: manual')
+        assert b'Protected' not in screen
+        screen.clear()
+        os.write(master, b'Rv')
+        expect(b'Verified checkpoint ' + latest['id'].encode())
+        expect(b'Cause: manual')
+        os.write(master, b'f')
+        expect(b'Protected')
+        assert json.loads(run('checkpoint', 'list', '--id', ident, '--cause', 'manual'))[0] == latest
+        assert not json.loads(run('checkpoint', 'list', '--id', ident, '--cause', 'timer'))
+        screen.clear()
         os.write(master, b'q')
         expect(b'1/2  /review')
         assert json.loads(run('checkpoint', 'list', '--id', ident))[0] == latest
@@ -474,8 +486,23 @@ def exercise(base, runsc, pi, soak):
         saved = json.loads(run('checkpoint', 'list'))
         assert saved[0]['sequence'] == committed[0]['sequence'] + 1
         assert saved[0]['cause'] == 'stop' and saved[0]['reason'] == 'operator' and saved[0]['explicit_stop']
+        assert json.loads(run('checkpoint', 'list', '--cause', 'stop')) == [p for p in saved if p['cause'] == 'stop']
+        def reason(fd, wait, screen):
+            os.write(fd, b'/trial\rh')
+            wait(b'Reason: operator (explicit)')
+            os.write(fd, b'f')
+            wait(b'Cause: stop')
+            for index in range(3):
+                run('checkpoint', '--label', f'rotate-{index}')
+            screen.clear()
+            os.write(fd, b'R')
+            wait(b'No retained stop points. Showing all.')
+            assert b'rotate-2' in screen and b'Protected' in screen
+            os.write(fd, b'q')
+            wait(b'1/3  /trial')
         run('stop', '--checkpoint', refused=True)
         assert json.loads(run('checkpoint', 'list')) == saved
+        terminal(['-i'], b'Workspaces', reason)
     finally:
         if (ws / 'control.sock').exists():
             run('emergency-stop')

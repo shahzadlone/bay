@@ -103,6 +103,7 @@ From the host:
 bay checkpoint --label 'before review'
 bay stop
 bay checkpoint list
+bay checkpoint list --cause stop
 bay checkpoint usage
 review=$(mktemp -d)
 bay checkpoint extract origin --out "$review/beginning"
@@ -114,6 +115,8 @@ Review the direction, paths and content. `bay apply --confirm PLAN_ID` commits t
 In a Git project, select each file explicitly. Apply does **not** copy `.git`, stage, commit or push. A change only on the destination stays there unless you explicitly Resolve it. When Apply leaves the project trees matching, Bay protects a new paired checkpoint; each side retains its own Git metadata. Undo reverses the approved writes, not the protected recovery point. A partial transfer that leaves differences does not promote protection.
 
 For a stopped workspace, `bay checkpoint extract POINT --out NEW_DIRECTORY` writes a separate verified project tree without changing your current work. Append `--host` for a point that captured a host component. Use an absolute new path under a private directory outside the registry and original workspace. Never execute extracted code without review. This is not an export of the private home or conversation history.
+
+In `bay -i`, select a Bay and press **h** for History. Press **f** to see only the selected event type, such as `manual`, `stop` or `apply-matched`. **R** refreshes the filtered list; **f** again shows all points. If the last matching point expires, History shows all points and explains why. The selected stop shows its reason, including whether the operator explicitly requested a checkpoint. The CLI `--cause` filter matches the exact cause, not a label, and returns an empty array when none match.
 
 **Start a new history** only if you want to discard all retained checkpoints, including the protected one. Stop the Bay and external writers first. `bay checkpoint reset -n` reports the count and any separate host capture. Pinned saves block reset. `bay checkpoint reset --confirm REVIEW_ID` protects a new Beginning from current files, not the last checkpoint. Host and Draft may differ: neither overwrites the other. Changed history or changed contents on either side invalidate approval. Reset is not a backup.
 
