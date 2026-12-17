@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::fs::{self, File, Metadata};
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::Path;
 
 use rustix::fs::{Mode, OFlags, ResolveFlags, llistxattr_query, openat2};
@@ -185,6 +185,16 @@ impl Capture<'_> {
             return Err(Error::StreamLimit);
         }
         let meta = self.open(path, OFlags::PATH)?.metadata()?;
+        // OMP can leave these endpoints behind after its daemon exits. Never
+        // drop regular files by name or generalize this to arbitrary sockets.
+        if meta.file_type().is_socket()
+            && matches!(
+                path.as_os_str().as_bytes(),
+                b"home/.omp/run/daemon/daemon.sock" | b"home/.omp/run/daemon/touch.sock"
+            )
+        {
+            return Ok(());
+        }
         let mut node = self.describe(path, &meta)?;
         let full = self.full(path);
         let mut source = None;

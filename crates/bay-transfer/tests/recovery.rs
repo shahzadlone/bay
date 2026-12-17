@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::fs::{self, File, Permissions};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -181,6 +182,27 @@ fn recovers_without_source_registry_and_never_enrolls() -> Result<()> {
     }
     assert!(f.recover().is_err());
     assert_eq!(fs::read(dirty)?, content);
+    Ok(())
+}
+
+#[test]
+fn stopped_omp_sockets_are_not_durable_files() -> Result<()> {
+    let f = Fixture::new()?;
+    let run = "home/.omp/run/daemon";
+    let dir = f.ws.join(run);
+    fs::create_dir_all(&dir)?;
+    let socket = f._temp.path().join("socket");
+    drop(UnixListener::bind(&socket)?);
+    fs::rename(&socket, dir.join("unknown.sock"))?;
+    assert!(matches!(f.backup(), Err(Error::UnsafeEntry)));
+    assert!(!f.archive.exists());
+    fs::rename(dir.join("unknown.sock"), dir.join("daemon.sock"))?;
+    put(&dir.join("touch.sock"), b"ordinary file")?;
+    f.backup()?;
+    f.recover()?;
+    let restored = f.dest.join(run);
+    assert!(!restored.join("daemon.sock").try_exists()?);
+    assert_eq!(fs::read(restored.join("touch.sock"))?, b"ordinary file");
     Ok(())
 }
 
