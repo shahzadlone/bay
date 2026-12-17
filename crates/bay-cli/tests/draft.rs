@@ -240,6 +240,20 @@ fn profile_head_changes_require_review_for_each_follower() {
         .next()
         .unwrap();
     f.bad(&["config", "refresh", "--id", "right", "--confirm", id]);
+    let ws = left.parent().unwrap().parent().unwrap();
+    let lock = read(&ws.join("bay.lock"));
+    fs::set_permissions(&left, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&left, "private edit").unwrap();
+    f.bad(&["config", "refresh", "--id", "left", "--confirm", id]);
+    let conflict = f.run(&["config", "refresh", "--id", "left", "-n"]);
+    assert!(!conflict.status.success());
+    assert!(!String::from_utf8_lossy(&conflict.stdout).contains("Review ID:"));
+    assert_eq!(read(&left), "private edit");
+    assert_eq!(read(&ws.join("bay.lock")), lock);
+    assert!(!ws.join("updating").exists());
+    assert!(!ws.join("profiles.pending").exists());
+    fs::write(&left, "set number\n").unwrap();
+    fs::set_permissions(&left, fs::Permissions::from_mode(0o400)).unwrap();
     f.ok(&["config", "refresh", "--id", "left", "--confirm", id]);
     assert_eq!(read(&left), "set nonumber\n");
     assert_eq!(read(&right), "set number\n");

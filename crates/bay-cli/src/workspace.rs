@@ -503,13 +503,14 @@ fn settings_review(ws: &Path, cfg: &Config, next: &Config, explain: bool) -> Res
 
 fn preview(root: &Path, ws: &Path, cfg: &Config, next: &Config, hash: &str) -> Result<()> {
     println!(
-        "Active:\n{}\n{}\nProposed:\n{}\n{}\nReview ID: {hash}",
+        "Active:\n{}\n{}\nProposed:\n{}\n{}",
         toml::to_string_pretty(cfg)?,
         cfg.checkpoints,
         toml::to_string_pretty(next)?,
         next.checkpoints
     );
     bay_profiles::install(root, ws, &next.pins, true)?;
+    println!("Review ID: {hash}");
     io::stdout().flush()?;
     Ok(())
 }
@@ -563,8 +564,9 @@ pub(crate) fn review(root: &Path, ws: &Path, cfg: &Config, confirm: Option<&str>
         None => preview(root, ws, cfg, &next, &hash)?,
         Some(id) => {
             require!(hash == id, "review expired; preview again");
-            store::put(&ws.join("updating"), id.as_bytes())?;
-            bay_profiles::install(root, ws, &next.pins, false)?;
+            bay_profiles::adopt(root, ws, &next.pins, || {
+                store::put(&ws.join("updating"), id.as_bytes()).map_err(io::Error::other)
+            })?;
             store::put(
                 &ws.join("bay.lock"),
                 toml::to_string_pretty(&next)?.as_bytes(),

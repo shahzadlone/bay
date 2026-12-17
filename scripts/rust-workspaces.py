@@ -672,6 +672,38 @@ def exercise(base, runsc, pi, soak):
         if (preferences.parent / 'control.sock').exists():
             run('emergency-stop')
     print('Settings: console, Later, uninterrupted warm reattach, cold review and adoption passed')
+    source = base / 'editor-settings'
+    def publish_editor(text):
+        source.write_text(text)
+        diff = run('profile', 'diff-file', '--channel', 'editor', '--mode', 'managed',
+                   '--to', '.vimrc', source)
+        run('profile', 'publish', '--channel', 'editor', '--approve-scope', diff.split()[-1])
+    publish_editor('set number\n')
+    editor = run('enroll', 'editor', '--empty', '--network', 'off', '--profile', 'editor', '--yes')
+    settings_file = state / 'workspaces' / editor / 'home/.vimrc'
+    def editor_value():
+        return run('exec', editor, '--', '/bin/cat', '/home/dev/.vimrc')
+    publish_editor('set relativenumber\n')
+    publish_editor('set nonumber\n')
+    assert json.loads(run('plan', editor))['settings_review'] == 'pending'
+    assert editor_value() == 'set number'
+    catalog = state / 'profiles'
+    offline = base / 'offline-profiles'
+    catalog.rename(offline)
+    try:
+        assert json.loads(run('plan', editor))['settings_review'] == 'unavailable'
+        run('config', 'refresh', '--id', editor, '-n', refused=True)
+        assert editor_value() == 'set number'
+    finally:
+        offline.rename(catalog)
+    assert settings_file.read_text() == 'set number\n'
+    request = ['config', 'refresh', '--id', editor]
+    approved = run(*request, '-n').split('Review ID: ')[1].split()[0]
+    run(*request, '--confirm', approved)
+    assert editor_value() == 'set nonumber'
+    assert json.loads(run('plan', editor))['settings_review'] == 'current'
+    print('Profiles: missed revisions, cold offline launch and explicit latest adoption passed')
+    trial_filter = f"1/{len(json.loads(run('list', '--json')))}  /trial".encode()
     ws = state / 'workspaces' / ident
     original = json.loads(run('checkpoint', 'list'))
     try:
@@ -747,7 +779,7 @@ def exercise(base, runsc, pi, soak):
             wait(b'No retained stop points. Showing all.')
             assert b'rotate-2' in screen and b'Protected' in screen
             os.write(fd, b'q')
-            wait(b'1/3  /trial')
+            wait(trial_filter)
         run('stop', '--checkpoint', refused=True)
         assert json.loads(run('checkpoint', 'list')) == saved
         terminal(['-i'], b'Workspaces', reason)
@@ -772,7 +804,7 @@ def exercise(base, runsc, pi, soak):
                 os.write(master, b'y')
                 expect(failure)
                 expect(b'special file')
-                assert b'1/3  /trial' in screen
+                assert trial_filter in screen
                 assert json.loads(run('terminals'))['primary']
                 assert (ws / 'project/marker').read_text() == 'latest\n'
 

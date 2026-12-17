@@ -325,6 +325,26 @@ pub fn verify_pins(ws: &Path, pins: &[String]) -> Result<()> {
 /// exclusive stopped-workspace lock. Pass reviewed pins for race-free consent.
 /// A preview never creates directories, updates the lock, or recovers intent.
 pub fn install(root: &Path, ws: &Path, names: &[String], dry_run: bool) -> Result<()> {
+    apply(root, ws, names, dry_run, || Ok(()))
+}
+
+pub trait BeginAdoption: FnOnce() -> io::Result<()> {}
+impl<F> BeginAdoption for F where F: FnOnce() -> io::Result<()> {}
+
+/// Under the workspace writer lock, record the enclosing configuration
+/// transaction only after the complete file plan passed conflict checks.
+/// The caller must also commit its lock when no home files need changing.
+pub fn adopt(root: &Path, ws: &Path, names: &[String], begin: impl BeginAdoption) -> Result<()> {
+    apply(root, ws, names, false, begin)
+}
+
+fn apply(
+    root: &Path,
+    ws: &Path,
+    names: &[String],
+    dry_run: bool,
+    begin: impl BeginAdoption,
+) -> Result<()> {
     let dir = Dir::open(ws)?;
     let home = dir
         .walk("home", false)?
@@ -335,6 +355,9 @@ pub fn install(root: &Path, ws: &Path, names: &[String], dry_run: bool) -> Resul
         recover(&dir, &home, &old)?;
     }
     if names.is_empty() && old.profiles.is_empty() {
+        if !dry_run {
+            begin()?;
+        }
         return Ok(());
     }
     let mut profiles = Vec::new();
@@ -380,6 +403,7 @@ pub fn install(root: &Path, ws: &Path, names: &[String], dry_run: bool) -> Resul
         }
         return Ok(());
     }
+    begin()?;
     if changes.is_empty()
         && old
             .profiles
