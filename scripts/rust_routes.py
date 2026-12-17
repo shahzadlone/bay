@@ -21,20 +21,14 @@ def inventory(root, names=('project', 'home')):
     return tree
 
 
-def refusals(lab, ws, move, approve, pins, target, source):
+def refusals(lab, ws, move, approve, pins, target, source, pending_settings):
     """Vary one input at a time; the old approval must not transfer."""
     alternate = lab.root / 'other.bay'
     redirected = move.copy()
     redirected[-1] = alternate
     require(lab.bay(*redirected, *approve, expect=False).returncode and not alternate.exists(),
             'approval survived backup destination change')
-    candidate = ws / 'bay.toml'
-    original = candidate.read_bytes()
-    try:
-        candidate.write_bytes(original + b'\\n# pending revision\\n')
-        require(lab.bay(*move, *approve, expect=False).returncode, 'pending policy accepted')
-    finally:
-        candidate.write_bytes(original)
+    pending_settings(ws, lambda: lab.bay(*move, *approve, expect=False))
     # Use a real, registered alternate provider. A parser error on an invalid
     # digest is not evidence that the approval is bound to the target.
     other = next(p for p in pins if p not in (source, target))
@@ -95,7 +89,8 @@ def replay_publications(lab, ws, old_lock, prior, receipt):
 def routes(lab, key, micro, full):
     lab.env['BAY_RUNSC'] = str(Path(os.environ['BAY_RUNSC']).resolve(strict=True))
     layout = lab.root / 'oci'
-    oci = runpy.run_path(str(Path(__file__).with_name('rust-workspaces.py')))['image'](layout)
+    controls = runpy.run_path(str(Path(__file__).with_name('rust-workspaces.py')))
+    oci = controls['image'](layout)
     lab.bay('image', 'add', '--oci', layout, '--digest', oci)
     lab.bay('image', 'add', '--sha256', micro, lab.image)
     pins = {'container': ['--oci', oci], 'gvisor': ['--oci', oci], 'process': [],
@@ -140,7 +135,7 @@ printf saved > ~/private; printf first > marker''')
             old_history = inventory(ws, ('history',))
             old_lock = (ws / 'bay.lock').read_bytes()
             prior = (ws / 'bay.toml').read_bytes()
-            refusals(lab, ws, move, approve, pins, target, source)
+            refusals(lab, ws, move, approve, pins, target, source, controls['pending_settings'])
             changed = ws / 'home/after-review'
             changed.write_text('new')
             require(lab.bay(*move, *approve, expect=False).returncode, 'stale approval accepted')

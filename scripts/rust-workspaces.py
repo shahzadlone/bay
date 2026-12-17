@@ -123,6 +123,18 @@ def interrupt(ws, binary=None, *, stop_phase=None):
             events.seek(0)
 
 
+def pending_settings(ws, confirm):
+    """A valid but unapproved settings revision must block provider changes."""
+    candidate = ws / 'bay.toml'
+    original = candidate.read_bytes()
+    try:
+        candidate.write_bytes(original + b'\n# pending revision\n')
+        result = confirm()
+        assert result.returncode and 'review pending edits before switching barriers' in result.stderr, result
+    finally:
+        candidate.write_bytes(original)
+
+
 def supervisor(ws):
     with socket.socket(socket.AF_UNIX) as channel:
         channel.connect(str(ws / 'control.sock'))
@@ -529,6 +541,9 @@ def exercise(base, runsc, pi, soak):
             run(*args, *approval, refused=True)
             assert not (base / (target + '.bay')).exists()
             approval.extend(['--approve-startup', startup['review_id']])
+        pending_settings(ws, lambda: subprocess.run([BAY, *args, *approval], cwd=cwd, env=env,
+                                                    capture_output=True, text=True, timeout=30))
+        assert not (base / (target + '.bay')).exists()
         run(*args, *approval)
         after = json.loads(run('plan'))
         assert (after['id'], after['barrier'], after['network']) == (ident, target, 'off')
