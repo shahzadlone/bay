@@ -123,7 +123,54 @@ def interrupt(ws, binary=None, *, stop_phase=None):
             events.seek(0)
 
 
-def exercise(base, runsc, pi):
+def supervisor(ws):
+    with socket.socket(socket.AF_UNIX) as channel:
+        channel.connect(str(ws / 'control.sock'))
+        pid, uid, _ = struct.unpack('3i', channel.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        assert uid == os.getuid() and Path(f'/proc/{pid}/exe').samefile(BAY)
+        return pid
+
+
+def idle_boundary(run, terminal, ws):
+    """One real minute, same idle policy, only the empty supervisor may expire."""
+    empty = run('enroll', 'empty-timer', '--empty', '--network', 'off', '--yes')
+    idle = ws.parent / empty
+    settings = idle / 'bay.toml'
+    settings.write_text(settings.read_text() + '\n[lifecycle]\non_empty="keep"\nidle_shutdown_minutes=1\n')
+    review = run('config', 'refresh', '--id', empty, '-n').split('Review ID: ')[1].splitlines()[0]
+    run('config', 'refresh', '--id', empty, '--confirm', review)
+    try:
+        terminal([], b'Ctrl-]', b'echo persistent > awake; echo proof=$((9*9))\r')
+        pid = supervisor(ws)
+        stat = Path(f'/proc/{pid}/schedstat')
+        scope = Path((ws / 'scope').read_text())
+        def sample():
+            workload = dict(line.split() for line in (scope / 'cpu.stat').read_text().splitlines())
+            return time.monotonic_ns(), int(stat.read_text().split()[0]), int(workload['usage_usec'])
+        start = time.monotonic()
+        run('start', empty)
+        fd = os.pidfd_open(supervisor(idle))
+        try:
+            before = sample()
+            assert select.select([fd], [], [], 70)[0], 'empty supervisor missed idle shutdown'
+            elapsed, controller, tasks = [b - a for a, b in zip(before, sample())]
+        finally:
+            os.close(fd)
+        assert time.monotonic() - start >= 60 and elapsed > 59e9 and min(controller, tasks) >= 0
+        point = json.loads(run('checkpoint', 'list', '--id', empty))[0]
+        assert point['cause'] == 'stop' and point['reason'] == 'idle' and not point['explicit_stop']
+        assert supervisor(ws) == pid and json.loads(run('terminals'))['primary']
+        terminal([], b'Ctrl-]', b'[[ $(<awake) = persistent ]] && echo resumed=$((8*9))\r', proof=b'resumed=72')
+        run('stop')
+        print('Idle expiry and detached resume: seconds, controller and workload % of core:',
+              round(elapsed / 1e9, 3), round(100 * controller / elapsed, 5), round(1e5 * tasks / elapsed, 5))
+    finally:
+        for path in (ws, idle):
+            if (path / 'control.sock').exists():
+                run('emergency-stop', path.name)
+
+
+def exercise(base, runsc, pi, soak):
     state = base / 'state'
     cwd = base / 'original'
     cwd.mkdir(mode=0o700)
@@ -496,11 +543,15 @@ def exercise(base, runsc, pi):
         print(target + ': same identity, private file, PTY and cold stop passed')
     if pi:
         exercise_pi()
+    if soak:
+        adopt(settings_text + '\n[lifecycle]\non_empty="keep"\nidle_shutdown_minutes=1\n')
+        idle_boundary(run, terminal, ws)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--runsc', type=Path, help='include the pinned gVisor runtime')
+    parser.add_argument('--soak', action='store_true', help='measure detached CPU across a real one-minute idle expiry')
     parser.add_argument('--pi', type=Path, help='exercise a standalone Pi 1.9.1 executable')
     parser.add_argument('--bay', type=Path, default=BAY, help='test this built host executable')
     options = parser.parse_args()
@@ -509,4 +560,4 @@ if __name__ == '__main__':
         raise SystemExit('use unprivileged Python without -O')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-proof-') as temp:
-        exercise(Path(temp), options.runsc, options.pi)
+        exercise(Path(temp), options.runsc, options.pi, options.soak)

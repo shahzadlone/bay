@@ -8,7 +8,7 @@
 
 **Rust Process Draft + OMP: evaluation only.** No complete same-candidate daily-use pass is recorded here. Keep personal homes, registry data, subscriptions and valuable work outside these drills. This verdict applies to the combined workflow, not every individual capability. A reference guest result, a separate tool pilot or a later integration result cannot close it.
 
-**Next task:** extend the idle sample to a soak and verify lifecycle policy overrides. Use the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
+**Next task:** verify multiple divergent OMP branches and explicit selection across cold recovery. Use the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). Do not substitute another optional integration for an open daily-use assertion.
 
 | ID | Status | Evidence to reuse and what is still required |
 |---|---|---|
@@ -18,7 +18,7 @@
 | D3 | Partial | [Pilot](#private-process-draft-pilot): offline shell, scoped OMP requests, direct and wrong-model refusals, live rotation and revocation, synthetic marker scan and genuine local inference. [Broker tests](../crates/bay-broker/tests/broker.rs) cover additional service controls. Not account or subscription qualification. |
 | D4 | Partial | [Pilot](#private-process-draft-pilot): manual OMP, watch, transfer, stale request refusal, reattach, newer competing transcript, missing-history refusal, exact new turn, controller loss, console recovery, attachment hashes, selected branch ancestry and one adapter-assisted Qwen write. Multiple divergent branches and native model tool calling remain unqualified. |
 | D5 | Partial | [Pilot](#private-process-draft-pilot): exchange disabled, stale approval, keep both, selected Apply, Undo, Absorb, paired rotation with independent Git indexes, console failure and manual CLI merge in both directions. [Interrupted promotion](../crates/bay-history/src/publication.rs) passed at the library boundary, not across a loss between transfer and promotion. |
-| D6 | Partial | [Measured subset](#private-process-draft-pilot). **No rollout.** Shell timing, short idle CPU sample and bounded reclamation observed. Missing extended soak, independent review and outstanding controls above. |
+| D6 | Partial | [Measured subset](#private-process-draft-pilot). **No rollout.** Shell timing, one-minute detached CPU and empty-only expiry, attached idle sample and bounded reclamation observed. Independent review and outstanding controls above remain open. |
 
 **Maintainer rule:** update this table and the next task when evidence changes. Add a dated, sanitized record with ID, source revision and candidate digest, platform and tools, command or linked protocol, observations and failure controls, recovery and cleanup, remaining exclusions and next owner. Link it from the corresponding row. A test file link is a starting point, not a run result. Reopen affected rows on regression or changed assumptions. [Status and continuation rules](planning/README.md#how-to-continue-without-losing-work).
 
@@ -45,6 +45,8 @@
 **W4 · persistent console filter following `2861ac6be`.** Workspace PTYs kept the search across stale approval, Trial discard and refresh. A no-match query cleared with Escape. The operator retried Stop after a failed Save on the same filtered Draft without retyping its name.
 
 ### Private Process Draft pilot
+
+**2026-12-17 · D2/D6 · Linux x86-64 `2d345c2cb`.** Extracted archive `1bc9eaa839a4aebecf8646d4b61313d04ed56b0b14a8cb36439ee7ff5b33d933`, host `24e6b359d0da89927d571c8438e53e03fe94d597eb1fda52a66e2d98905efdae`. [PTY checks](../scripts/rust-workspaces.py) with `--soak`, runsc and Pi passed. Two Process Drafts used `on_empty="keep"` and `idle_shutdown_minutes=1`. The empty supervisor exited with an idle checkpoint. The detached primary resumed under the same supervisor and read its file. Over 60.058 s its main thread consumed 0.00219% of one core, the workload 0% at displayed precision. Not total host cost. [Private Herdr](../scripts/rust-daily.py) with Qwen on that same host binary passed scoped edits, recovery and invalid-import controls. Cold command 42.56 ms, three warm median 2.29 ms vs native 2.54 ms, whole-lab anonymous KiB 50,524 → 86,400 → 50,596. Synthetic workspaces only; no account access or operator rollout.
 
 **2026-12-17 · D2 · Linux x86-64 after `8080e5445`.** Debug CLI `005be53542ffcd026a7c140789805f295bf1ccde5c8d5393fea4fcd79148cc2e`. [Workspace PTYs](../scripts/rust-workspaces.py) passed Manual Stop without capture, failed forced save with a still-usable shell, console cancellation and **C** with one explicit operator checkpoint. Both [KVM migration cases](../scripts/rust-vm.py) (`migration`, `qemu`) passed power interruption, unsupported FIFO refusal, repair, explicit stop and duplicate request refusal. Disposable guests cleaned up. These are not host power-loss tests.
 
