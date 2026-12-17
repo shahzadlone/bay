@@ -5,6 +5,7 @@ Run after cargo build --locked -p bay-cli. No network or accounts. Requires
 an unprivileged delegated cgroup, merged /usr, ldd and the pinned runtimes.
 """
 import argparse
+import ctypes
 import fcntl
 import hashlib
 import io
@@ -56,7 +57,32 @@ def image(layout):
                                       'mediaType': 'application/vnd.oci.image.manifest.v1+json'})['digest']
 
 
-def interrupt(ws, binary=None):
+def begin_interrupted_stop(ws, connection):
+    # The capture marker is published after writer freeze and before tree scanning.
+    libc = ctypes.CDLL(None, use_errno=True)
+    watcher = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
+    if watcher < 0:
+        raise OSError(ctypes.get_errno(), 'inotify_init1')
+    try:
+        if libc.inotify_add_watch(watcher, bytes(ws / 'history'), 0x80 | 0x100) < 0:
+            raise OSError(ctypes.get_errno(), 'inotify_add_watch')
+        connection.sendall(b'stop\n')
+        deadline = time.monotonic() + 8
+        while select.select([watcher], [], [], max(0, deadline - time.monotonic()))[0]:
+            batch = os.read(watcher, 65536)
+            offset = 0
+            while offset < len(batch):
+                _, _, _, size = struct.unpack_from('iIII', batch, offset)
+                offset += 16
+                if batch[offset:offset + size].rstrip(b'\0') == b'capture':
+                    return
+                offset += size
+        raise RuntimeError('no capture marker during Stop')
+    finally:
+        os.close(watcher)
+
+
+def interrupt(ws, binary=None, *, stop_phase=None):
     """Signal only this trial's verified controller, via a stable pidfd."""
     scope = Path((ws / 'scope').read_text())
     for limit in ('memory.max', 'cpu.max'):
@@ -72,11 +98,21 @@ def interrupt(ws, binary=None):
                     or (proc / 'cmdline').read_bytes().split(b'\0')[1:] != [b'__serve', ws.name.encode(), b'']
                     or b'BAY_HOME=' + bytes(ws.parents[1]) not in (proc / 'environ').read_bytes().split(b'\0')):
                 raise RuntimeError('unexpected controller identity')
-            signal.pidfd_send_signal(fd, signal.SIGKILL)
-            if not select.select([fd], [], [], 5)[0]:
+            if stop_phase == 'capture':
+                begin_interrupted_stop(ws, connection)
+                assert 'frozen 1' in (scope / 'cgroup.events').read_text().splitlines()
+            if stop_phase == 'lost-reply':
+                connection.sendall(b'stop\n')
+                connection.close()
+            else:
+                signal.pidfd_send_signal(fd, signal.SIGKILL)
+            if not select.select([fd], [], [], 15)[0]:
                 raise RuntimeError('controller still active')
         finally:
             os.close(fd)
+    if stop_phase == 'lost-reply':
+        assert not scope.exists() and not (ws / 'scope').exists()
+        return
     with (scope / 'cgroup.events').open() as events:
         poll = select.poll()
         poll.register(events, select.POLLPRI)
@@ -325,9 +361,33 @@ def exercise(base, runsc, pi):
         if (preferences.parent / 'control.sock').exists():
             run('emergency-stop')
     print('Settings: console, Later, uninterrupted warm reattach, cold review and adoption passed')
+    ws = state / 'workspaces' / ident
+    original = json.loads(run('checkpoint', 'list'))
+    try:
+        terminal([], b'Ctrl-]', b'echo frozen > note; echo session > ~/memo; '
+                 b'dd if=/dev/zero of=bulk bs=1M count=8 status=none && sync && echo proof=$((9*9))\r')
+        interrupt(ws, stop_phase='capture')
+        assert (ws / 'history/capture').is_file()
+        assert json.loads(run('checkpoint', 'list')) == original
+        assert not (ws / 'history/capture').exists()
+        terminal([], b'Ctrl-]', b'[[ $(<note) = frozen && $(<~/memo) = session && $(stat -c%s bulk) = 8388608 ]] '
+                 b'&& unlink bulk && echo committed > note && echo proof=$((9*9))\r')
+        interrupt(ws, stop_phase='lost-reply')
+        committed = json.loads(run('checkpoint', 'list'))
+        assert committed[0]['cause'] == 'stop'
+        assert committed[0]['sequence'] == original[0]['sequence'] + 1
+        for point in committed:
+            run('checkpoint', 'verify', point['id'])
+        assert json.loads(run('checkpoint', 'list')) == committed
+        terminal([], b'Ctrl-]', b'[[ $(<note) = committed && $(<~/memo) = session && ! -e bulk ]] && echo proof=$((9*9))\r')
+        run('emergency-stop')
+        assert json.loads(run('checkpoint', 'list')) == committed
+    finally:
+        if (ws / 'control.sock').exists():
+            run('emergency-stop')
+    print('Stop: frozen supervisor loss preserved prior history; lost acknowledgment recorded exactly one point')
     run('exec', 'trial', '--', '/bin/bash', '-c', 'echo original > marker')
     before = json.loads(run('checkpoint', 'list'))
-    ws = state / 'workspaces' / ident
     try:
         terminal([], b'Ctrl-]', b'echo latest > marker; echo durable > ~/saved; sync; echo proof=$((9*9))\r')
         interrupt(ws)
@@ -359,7 +419,7 @@ def exercise(base, runsc, pi):
             run('emergency-stop')
     run('exec', 'trial', '--', '/bin/bash', '-ec',
         'git init -q -b main; git remote add origin https://github.com/example/demo; '
-        'git add marker; git -c user.name=Test -c user.email=test@example.invalid commit -qm base; '
+        'git add marker note; git -c user.name=Test -c user.email=test@example.invalid commit -qm base; '
         'git update-ref refs/remotes/origin/main HEAD; git branch -u origin/main >/dev/null; '
         'git -c user.name=Test -c user.email=test@example.invalid commit --allow-empty -qm second; '
         'printf dirty >untracked')
@@ -390,6 +450,7 @@ def exercise(base, runsc, pi):
         after = json.loads(run('plan'))
         assert (after['id'], after['barrier'], after['network']) == (ident, target, 'off')
         assert run('exec', 'trial', '--', '/usr/bin/cat', 'marker') == 'latest'
+        assert run('exec', 'trial', '--', '/usr/bin/cat', 'note') == 'committed'
         try:
             terminal([], b'Ctrl-]', b'echo proof=$((9*9))\r')
             run('stop')
