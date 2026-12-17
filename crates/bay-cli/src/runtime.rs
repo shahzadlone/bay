@@ -436,7 +436,7 @@ impl Run<'_> {
             "terminals" => writeln!(
                 s,
                 "{}",
-                serde_json::json!({"primary":self.job.is_some(),"writer":self.writer.is_some(),"viewers":self.watchers.len(),"error":self.problem,"shells":self.shells.iter().map(|sh|serde_json::json!({"id":sh.id,"attached":sh.stream.is_some()})).collect::<Vec<_>>()})
+                serde_json::json!({"primary":self.job.is_some(),"writer":self.writer.is_some(),"viewers":self.watchers.len(),"request_pending":self.pending.is_some(),"error":self.problem,"shells":self.shells.iter().map(|sh|serde_json::json!({"id":sh.id,"attached":sh.stream.is_some()})).collect::<Vec<_>>()})
             )?,
             "start" => writeln!(s, "running")?,
             "stop" | "emergency-stop" => {

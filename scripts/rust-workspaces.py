@@ -128,7 +128,8 @@ def exercise(base, runsc, pi):
             expect(marker)
             if callable(action):
                 action(master, expect, screen)
-                os.write(master, b'q' if args == ['-i'] else b'\x1d')
+                if process.poll() is None:
+                    os.write(master, b'q' if args == ['-i'] else b'\x1d')
             elif action == b'\x1d':
                 os.write(master, action)
             elif action:
@@ -178,7 +179,50 @@ def exercise(base, runsc, pi):
     run('enroll', 'direct', '--from', '.', '--live', '--quiesced', '--yes')
     terminal(['-i'], b'Live Mode', None)
     try:
-        terminal([], b'Ctrl-]', b'echo changed > work; echo proof=$((9*9))\r')
+        def inspect_choices(master, expect, screen):
+            def step(keys, token):
+                screen.clear()
+                os.write(master, keys)
+                expect(token)
+            expect(b'Return to the calling terminal')
+            step(b'\x1b[<35;6;4M', b'See this terminal')
+            step(b'\r', b'Return to the calling terminal')
+            step(b'\x1b[<35;6;5M', b'Ask the writer')
+            step(b'\x1b[<0;6;6M', b'Start a new prompt')
+            expect(b'Enter select')
+            assert str(cwd).encode() in screen.replace(b'\r', b'').replace(b'\n', b'')
+            step(b'\x1b[<35;6;7M', b'Return to the calling terminal')
+            step(b'\r', b'Start a new prompt')
+            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 14, 60, 0, 0))
+            step(b'k', b'Resize to select')
+            step(b'\r', b'Resize to select')
+            step(b'\x1b[6~', b'Resize to select')
+            current = json.loads(run('terminals'))
+            assert current['writer'] and not current['request_pending']
+            assert not current['shells'] and not current['viewers']
+            os.write(master, b'q')
+            expect(b'\x1b[?1049l')
+
+        def writer(master, expect, screen):
+            terminal([], b'What would you like to do?', inspect_choices)
+            def add_shell(fd, wait, _):
+                os.write(fd, b'k\r')
+                wait(b'Ctrl-]')
+            for _ in range(4):
+                terminal([], b'What would you like to do?', add_shell)
+            def full(fd, wait, buf):
+                os.write(fd, b'k')
+                wait(b'Shell capacity unavailable')
+                buf.clear()
+                os.write(fd, b'\r')
+                wait(b'Unavailable')
+                assert len(json.loads(run('terminals'))['shells']) == 4
+                os.write(fd, b'q')
+                wait(b'\x1b[?1049l')
+            terminal([], b'What would you like to do?', full)
+            os.write(master, b'echo changed > work; echo proof=$((9*9))\r')
+            expect(b'proof=81')
+        terminal([], b'Ctrl-]', writer)
         assert (cwd / 'work').read_text().strip() == 'changed'
         run('checkpoint', '--label', 'detached')
         run('stop')

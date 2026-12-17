@@ -76,6 +76,8 @@ Press **h** on a Rust workspace to browse its saved checkpoints. **j/k** or the 
 | Open separate shell | A different prompt with the same writable files and routes. Use `bay terminals` then `bay attach SHELL_UUID` to return. |
 | Cancel | No change. |
 
+Hover previews the full consequence without selecting it. Click to focus, then Enter to act. If the pointer previews another row, the first Enter only restores keyboard help. Control and separate-shell help identify the actual writable workspace. Unavailable options explain why. Page Up/Down scroll long help; resize before activating a choice whose explanation cannot fit. Escape cancels.
+
 ## Save and bring back work
 
 **Emergency stop from a trusted host terminal:** `bay emergency-stop --all` asks every reachable Rust terminal supervisor in the selected registry to end its run without saving a new checkpoint. Check `BAY_HOME` first. The report lists each UUID; nonzero means shutdown was not fully verified. An absent workspace does not prevent other reachable supervisors from stopping. Stop new launches before using this command: it is a sweep, not a persistent lockout. It does not stop external agents, other registries, legacy guests or independent batch jobs. For a VM in custody, use its individual stop command.

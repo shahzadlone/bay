@@ -1,10 +1,11 @@
-use crate::Result;
+use crate::{Result, config::Config};
 use crossterm::{
     cursor,
     event::{self, Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind},
     execute,
     terminal::{self, Clear, ClearType},
 };
+use serde_json::Value;
 use std::io::{self, Write};
 
 const CHOICES: [(&str, &str); 4] = [
@@ -14,11 +15,11 @@ const CHOICES: [(&str, &str); 4] = [
     ),
     (
         "Request control",
-        "Ask the writer to hand you this same session. The writer keeps control until approval. If they decline or the request expires after 30 seconds, nothing changes. On approval the writer leaves; the agent keeps running. Live edits change the original immediately.",
+        "Ask the writer to hand you this same session. The writer keeps control until approval. If they decline or the request expires after 30 seconds, nothing changes. On approval the writer leaves; the agent keeps running.",
     ),
     (
         "Open separate shell",
-        "Start a new prompt inside this Bay, not the agent's terminal. Your commands share the workspace and permissions and can change files the agent is using. Live edits affect the original immediately. Draft edits affect the shared copy. For isolated edits use a different Bay.",
+        "Start a new prompt inside this Bay, not the agent's terminal. Your commands share the workspace and permissions and can change files the agent is using. For isolated edits use a different Bay.",
     ),
     (
         "Cancel",
@@ -38,7 +39,33 @@ impl Drop for Screen {
     }
 }
 
-pub(crate) fn choose(name: &str, terminal_id: &str) -> Result<Option<&'static str>> {
+fn disabled(status: &Value) -> [Option<&'static str>; 4] {
+    [
+        (status["viewers"].as_u64().is_none_or(|n| n >= 16))
+            .then_some("Viewer limit reached or unknown. Reopen after a viewer leaves."),
+        (status["request_pending"] != false)
+            .then_some("Control request pending or unavailable. Reopen after the writer decides."),
+        (status["shells"].as_array().is_none_or(|s| s.len() >= 4))
+            .then_some("Shell capacity unavailable. Close an extra shell and reopen."),
+        None,
+    ]
+}
+
+pub(crate) fn choose(
+    cfg: &Config,
+    terminal_id: &str,
+    status: &Value,
+) -> Result<Option<&'static str>> {
+    let name = &cfg.name;
+    let blocked = disabled(status);
+    let effect = match cfg.workspace.original() {
+        Some(path) => format!("Live Mode - Original Workspace: edits immediately change {path:?}."),
+        None => {
+            "Draft Mode - Copy Workspace: edits change the shared copy, not the host until Apply."
+                .into()
+        }
+    };
+    let mut scroll = 0usize;
     terminal::enable_raw_mode()?;
     let _screen = Screen;
     let mut out = io::stdout();
@@ -53,10 +80,20 @@ pub(crate) fn choose(name: &str, terminal_id: &str) -> Result<Option<&'static st
     loop {
         let (width, height) = terminal::size()?;
         let choice = hover.unwrap_or(focus);
-        let help = CHOICES[choice].1;
+        let mut help = CHOICES[choice].1.to_owned();
+        if matches!(choice, 1 | 2) {
+            help.push(' ');
+            help.push_str(&effect);
+        }
+        if let Some(reason) = blocked[choice] {
+            help.push(' ');
+            help.push_str(reason);
+        }
         let available = usize::from(width.saturating_sub(2)).max(1);
-        let fits =
-            width >= 40 && usize::from(height) >= 11 + help.chars().count().div_ceil(available);
+        let page = usize::from(height.saturating_sub(11)).max(1);
+        let rows = help.chars().count().div_ceil(available);
+        let fits = width >= 40 && height >= 12;
+        scroll = scroll.min(rows.saturating_sub(page));
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
         if !fits {
             write!(out, "Resize for terminal actions. Esc cancels.")?;
@@ -69,23 +106,51 @@ pub(crate) fn choose(name: &str, terminal_id: &str) -> Result<Option<&'static st
             for (i, (title, _)) in CHOICES.iter().enumerate() {
                 writeln!(
                     out,
-                    " {}{} {title}\r",
+                    " {}{} {title}{}\r",
                     if i == focus { ">" } else { " " },
-                    if hover == Some(i) { "*" } else { " " }
+                    if hover == Some(i) { "*" } else { " " },
+                    if blocked[i].is_some() {
+                        " (unavailable)"
+                    } else {
+                        ""
+                    }
                 )?;
             }
             writeln!(out, "\r")?;
-            for (n, c) in help.chars().enumerate() {
+            for (n, c) in help
+                .chars()
+                .skip(scroll * available)
+                .take(page * available)
+                .enumerate()
+            {
                 if n > 0 && n % available == 0 {
                     writeln!(out, "\r")?;
                 }
                 write!(out, "{c}")?;
             }
-            write!(out, "\r\n\r\n Enter select · Esc cancel")?;
+            let hint = if rows > page {
+                "PgUp/Dn help · Resize to select"
+            } else if blocked[choice].is_some() {
+                "Unavailable · Esc cancel"
+            } else {
+                "Enter select · Esc cancel"
+            };
+            write!(out, "\r\n\r\n {hint}")?;
         }
         out.flush()?;
         match event::read()? {
             Event::Key(k) if k.kind == KeyEventKind::Press => {
+                match k.code {
+                    KeyCode::PageUp => {
+                        scroll = scroll.saturating_sub(page);
+                        continue;
+                    }
+                    KeyCode::PageDown => {
+                        scroll = scroll.saturating_add(page);
+                        continue;
+                    }
+                    _ => scroll = 0,
+                }
                 let mismatch = hover.take().is_some_and(|i| i != focus);
                 match k.code {
                     KeyCode::Esc | KeyCode::Char('q') => return Ok(None),
@@ -94,7 +159,9 @@ pub(crate) fn choose(name: &str, terminal_id: &str) -> Result<Option<&'static st
                     }
                     KeyCode::Up | KeyCode::BackTab | KeyCode::Char('k') => focus = (focus + 3) % 4,
                     KeyCode::Down | KeyCode::Tab | KeyCode::Char('j') => focus = (focus + 1) % 4,
-                    KeyCode::Enter if fits && !mismatch => {
+                    KeyCode::Enter
+                        if fits && rows <= page && !mismatch && blocked[focus].is_none() =>
+                    {
                         return Ok([Some("watch"), Some("request"), Some("separate"), None][focus]);
                     }
                     _ => (),
@@ -103,10 +170,14 @@ pub(crate) fn choose(name: &str, terminal_id: &str) -> Result<Option<&'static st
             Event::Mouse(m) if fits => {
                 let row = m.row.checked_sub(3).map(usize::from).filter(|i| *i < 4);
                 match m.kind {
-                    MouseEventKind::Moved => hover = row,
+                    MouseEventKind::Moved if hover != row => {
+                        hover = row;
+                        scroll = 0;
+                    }
                     MouseEventKind::Down(MouseButton::Left) => {
                         if let Some(i) = row {
                             focus = i;
+                            scroll = 0;
                             hover = None;
                         }
                     }

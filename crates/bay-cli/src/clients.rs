@@ -91,7 +91,10 @@ pub(crate) fn notify(
 pub(crate) fn occupied(ws: &Path, cfg: &Config, lease: &str) -> Result<()> {
     let token =
         Uuid::parse_str(lease).map_err(|_| Error::Refused("invalid session owner".into()))?;
-    let Some(action) = crate::join::choose(&cfg.name, &token.to_string())? else {
+    let status = request(&mut connect(ws)?, "terminals")?;
+    let Some(action) =
+        crate::join::choose(cfg, &token.to_string(), &serde_json::from_str(&status)?)?
+    else {
         return Ok(());
     };
     let mut stream = connect(ws)?;
