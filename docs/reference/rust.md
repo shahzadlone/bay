@@ -171,6 +171,18 @@ For Process Pi, use `bay enroll assistant --empty --bind . --network off --pi-bi
 
 Balanced is a broker, not open Internet. Every process in a run can use that run's routes. Grant Git fetch and push separately; push can affect any ref the upstream accepts. For an authenticated route, `--header Authorization --credential-ref ABS_PATH` references a private operator-owned tmpfs file containing the complete header value. Never put credentials in argv, the project or an export. The approved service must not echo credentials. New grants require a new run. `bay policy revoke local` interrupts outstanding access; it can't undo an operation already sent. Use `--network off` at enrollment for no broker.
 
+### Reproduce the private OMP pilot
+
+Use the [extracted host](#build-a-private-preview-kit), a trusted standalone OMP executable and a private copy of the [lab fixtures](../../tests/e2e/lab.py). The fixture root must contain `bin/herdr`; `--qwen` also needs `llama/llama-server`, its libraries and the pinned `cache/qwen-verified.gguf`. Use Linux x86-64 with `libseccomp.so.2`, Git, Python and the Process prerequisites above. Do **not** substitute your normal Herdr socket or agent home. The scope caps the entire experiment, not each Bay.
+
+```sh
+export BAY_E2E_FIXTURES=/absolute/path/to/fixtures
+systemd-run --user --quiet --scope -p MemoryMax=5G -p MemorySwapMax=0 -p TasksMax=512 -p CPUQuota=400% \
+  python3 -IB scripts/rust-daily.py --bay "$preview/bay" --omp /absolute/path/to/omp --qwen
+```
+
+[The runner](../../scripts/rust-daily.py) creates disposable data, denies selected prerequisites in child processes, kills its own verified controller and removes its synthetic source and registry before testing recovery. It never needs a personal repository or credentials. Without `--qwen` it exercises real terminals, tools and history with a scripted model endpoint only. With it, a separate local inference checks generation. See the [evidence and exclusions](../acceptance.md#private-process-draft-pilot).
+
 ### Gents as a private node
 
 Use a separately approved standalone Linux executable. `bay enroll assistant --empty --network off --gents-binary /absolute/path/to/gents --yes` stages it without starting a node, installing services or copying an existing identity. In `bay open --id assistant`, run `gents init` once, then `gents server --p2p-transport none --store-memory desktop`. Keep clients in the same network namespace. Restart the server with that same private home, not another project's node keys. The offline node cannot contact a model outside the sandbox. Gents owns its managed JavaScript engine; no standalone Burn runtime is installed or granted extra authority.

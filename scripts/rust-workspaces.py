@@ -56,7 +56,7 @@ def image(layout):
                                       'mediaType': 'application/vnd.oci.image.manifest.v1+json'})['digest']
 
 
-def interrupt(ws):
+def interrupt(ws, binary=None):
     """Signal only this trial's verified controller, via a stable pidfd."""
     scope = Path((ws / 'scope').read_text())
     for limit in ('memory.max', 'cpu.max'):
@@ -68,7 +68,7 @@ def interrupt(ws):
         fd = os.pidfd_open(pid)
         try:
             proc = Path('/proc') / str(pid)
-            if (uid != os.getuid() or not (proc / 'exe').samefile(BAY)
+            if (uid != os.getuid() or not (proc / 'exe').samefile(binary or BAY)
                     or (proc / 'cmdline').read_bytes().split(b'\0')[1:] != [b'__serve', ws.name.encode(), b'']
                     or b'BAY_HOME=' + bytes(ws.parents[1]) not in (proc / 'environ').read_bytes().split(b'\0')):
                 raise RuntimeError('unexpected controller identity')

@@ -1,0 +1,490 @@
+#!/usr/bin/env -S python3 -I
+"""Private Process Draft acceptance. Real OMP and Herdr, deterministic model responses."""
+import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import runpy
+import secrets
+import shutil
+import shlex
+import signal
+import sys
+import tempfile
+import threading
+import time
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tests/e2e'))
+from lab import Lab, digest, eventually, require
+from resume_fleet import gentle_gate
+sys.path.insert(0, str(ROOT / 'scripts'))
+from rust_routes import inventory
+
+PROBE = '''import os, socket, subprocess, sys, tempfile, urllib.request, urllib.error
+from pathlib import Path
+canary, secret, sibling, registry = map(Path, sys.argv[1:5])
+for operation in (secret.read_bytes, canary.read_bytes, canary.unlink, lambda:canary.write_bytes(b'changed'),
+                  sibling.read_bytes, registry.read_bytes):
+    try: operation()
+    except (PermissionError, FileNotFoundError): continue
+    raise RuntimeError('outside access')
+assert Path.cwd() == Path('/work/repo')
+assert not any(os.getenv(k) for k in ('BAY_HOME','SSH_AUTH_SOCK','DBUS_SESSION_BUS_ADDRESS',
+                                      'DISPLAY','WAYLAND_DISPLAY','DOCKER_HOST','HERDR_SESSION'))
+for target in (canary.parent / '.ssh/id', canary.parent / '.config/vault', canary.parent / 'browser',
+               secret.parent / 'original/note', Path('/run/docker.sock')):
+    assert not target.exists()
+url = 'http://127.0.0.1:48891/local/v1/chat/completions'
+try: urllib.request.urlopen(url, data=b'{"model":"unapproved","messages":[]}', timeout=3)
+except urllib.error.HTTPError as err: assert 400 <= err.code < 500
+else: raise RuntimeError('unauthorized model')
+with socket.socket() as s:
+    s.settimeout(1)
+    assert s.connect_ex(('127.0.0.1', int(sys.argv[5]))) != 0
+with tempfile.TemporaryFile() as f:
+    f.write(b'temporary')
+if sys.argv[6] == 'main':
+    subprocess.run(['omp','--offline','--auto-approve','--mode','rpc','--no-session','--agent-name','worker',
+                    '-e',str(Path('probe.mjs').absolute())],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                   check=True,timeout=25)
+    if Path('worker-error').exists():
+        raise RuntimeError(Path('worker-error').read_text())
+    assert Path('worker.out').read_text() == '42'
+    Path('note').write_text('reviewed edit')
+    print('descendant-ok')
+else:
+    Path('double.py').write_text('def double(value): return value * 2')
+    subprocess.run(['python3','-B','check.py'], check=True)
+    Path('worker.out').write_text('42')
+'''
+
+
+class Endpoint(BaseHTTPRequestHandler):
+    timeout = 5
+
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        size = int(self.headers.get('Content-Length', 0))
+        if self.path != '/v1/chat/completions' or not 0 < size <= 2 << 20:
+            return self.send_error(403)
+        body = json.loads(self.rfile.read(size))
+        if body['model'] != 'daily':
+            self.server.unapproved = True
+            return self.send_error(403)
+        messages = body['messages']
+        last = messages[-1]
+        full = json.dumps(messages, ensure_ascii=False)
+        tools = {t['function']['name'] for t in body.get('tools', [])}
+        reply = {'content': 'Daily'}
+        stop = 'stop'
+        lab = self.server
+        if 'bash' in tools:
+            if last['role'] == 'tool' and last.get('tool_call_id') == lab.call:
+                if 'descendant-ok' not in str(last['content']):
+                    lab.failure = str(last['content'])[-650:]
+                    reply = {'content': 'Probe failed'}
+                else:
+                    reply = {'content': lab.answer}
+            elif last['role'] == 'user' and lab.first in str(last['content']):
+                command = shlex.join(['python3', '-IB', 'probe.py', *lab.paths, 'main'])
+                args = dict(command=command, timeout=35, i='Verifying private descendants')
+                function = dict(name='bash', arguments=json.dumps(args))
+                reply = {'tool_calls': [dict(index=0, id=lab.call, type='function', function=function)]}
+                stop = 'tool_calls'
+            elif last['role'] == 'user' and lab.second in str(last['content']):
+                if lab.answer in full and lab.first in full:
+                    lab.continued = True
+                    reply = {'content': lab.final}
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream')
+        self.end_headers()
+        for delta, reason in [({'role':'assistant'}, None), (reply, None), ({}, stop)]:
+            chunk = dict(id='daily', object='chat.completion.chunk', created=int(time.time()), model='daily',
+                         choices=[dict(index=0, delta=delta, finish_reason=reason)])
+            self.wfile.write(b'data: ' + json.dumps(chunk).encode() + b'\n\n')
+        self.wfile.write(b'data: [DONE]\n\n')
+
+
+def recover(lab, ws, original, bay):
+    key, wrong, archive, dest = [lab.root / name for name in ('key', 'wrong', 'backup', 'inert')]
+    selected = ('project', 'history', 'home/.omp/agent/sessions', 'home/private-note')
+    expected = inventory(ws, selected)
+    for path in (key, wrong):
+        bay('keygen', path)
+    bay('export', '--key', key, '--out', archive)
+    # Remove both disposable sources. Import must not recreate a missing registry.
+    shutil.rmtree(original)
+    shutil.rmtree(lab.root / 'private')
+    def unpack(secret, source, success):
+        result = lab.bay('import', '--key', secret, '--out', dest, source, expect=False)
+        require((result.returncode == 0) == success and dest.exists() == success
+                and not ws.parents[1].exists(), 'incorrect import disposition: ' + result.stderr[-300:])
+    unpack(wrong, archive, False)
+    damaged = lab.root / 'damaged'
+    shutil.copyfile(archive, damaged)
+    with damaged.open('r+b') as f:
+        f.seek(1024)
+        value = f.read(1)
+        f.seek(1024)
+        f.write(bytes([value[0] ^ 1]))
+    unpack(key, damaged, False)
+    with damaged.open('r+b') as f:
+        f.truncate(1024)
+    unpack(key, damaged, False)
+    unpack(key, archive, True)
+    require(inventory(dest, selected) == expected, 'source-free import inventory mismatch')
+    print('Cold import: Git, private notes, transcripts and history matched; three invalid imports rejected')
+
+
+def local_turn(lab, bay, home, provider, ident):
+    lab.start_model()
+    require(lab.port != 48891, 'fixture port collision')
+    config = home / 'models.yml'
+    previous = config.read_bytes()
+    backend = dict(provider, baseUrl='http://127.0.0.1:48891/inference/v1',
+                   models=[dict(provider['models'][0], id='qwen', name='Qwen', contextWindow=32768)])
+    config.write_text(json.dumps(dict(providers=dict(fixture=provider, inference=backend))))
+    bay('policy', 'grant-model', 'inference', '--model', 'qwen', '--ttl', '5m', '--url',
+        f'http://127.0.0.1:{lab.port}/v1/chat/completions')
+    log = lab.evidence / 'model.log'
+    mark = log.stat().st_size
+    start = time.monotonic()
+    try:
+        result = lab.bay('exec', ident, '--', 'omp', '--model', 'inference/qwen', '--no-tools',
+                         '--system-prompt', 'Respond only with the requested number.', '--thinking', 'off',
+                         '--session-id', str(uuid.uuid4()), '-p', 'What is 21 times 2? Answer with digits only.',
+                         timeout=120)
+        generations = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since'](log, mark)
+        require(result.stdout.strip() == '42', 'wrong local model answer: ' + result.stdout[-200:])
+        print(f'OMP + local Qwen: 42, generations={generations}, {time.monotonic() - start:.2f}s')
+    finally:
+        bay('policy', 'revoke', 'inference')
+        config.write_bytes(previous)
+
+
+def refused_launches(lab, ws, ident):
+    marker = ws / 'project/forbidden'
+    command = [lab.bin, 'exec', ident, '--', 'touch', 'forbidden']
+    config = ws / 'bay.lock'
+    approved = config.read_bytes()
+    config.write_bytes(approved + b'\n[unsupported]\nenabled = true\n')
+    try:
+        rejected = lab.cmd(command, expect=False)
+        require(rejected.returncode and not marker.exists(), 'invalid active policy ran a workload')
+    finally:
+        config.write_bytes(approved)
+    # Withhold just this disposable registry's staged tool. Do not modify the installed OMP.
+    binary, = (ws.parents[1] / 'tool-store').iterdir()
+    held = lab.root / 'held'
+    binary.rename(held)
+    try:
+        rejected = lab.cmd(command, expect=False)
+        require(rejected.returncode and not marker.exists(), 'missing tool did not block execution')
+    finally:
+        held.rename(binary)
+    # Drop one enforcement capability only in the child launching Bay. A
+    # broken test harness is not a refusal: insist on a Bay diagnostic.
+    denied = lab.cmd(['/usr/bin/python3', '-IB', '-c', '''
+import ctypes as c, os, sys
+lib = c.CDLL('libseccomp.so.2')
+lib.seccomp_init.restype = c.c_void_p
+ctx = c.c_void_p(lib.seccomp_init(0x7fff0000))
+assert ctx
+class Condition(c.Structure):
+    _fields_ = [('argument', c.c_uint), ('operation', c.c_uint), ('mask', c.c_uint64), ('value', c.c_uint64)]
+# Linux x86-64: deny CLONE_NEWUSER, not ordinary subprocesses or threads.
+userns = Condition(0, 7, 0x10000000, 0x10000000)
+for name in (b'unshare', b'clone'):
+    nr = lib.seccomp_syscall_resolve_name(name)
+    assert nr >= 0 and not lib.seccomp_rule_add_array(ctx, 0x50001, nr, 1, c.byref(userns))
+assert not lib.seccomp_load(ctx)
+os.execv(sys.argv[1], sys.argv[1:])
+''', *command], expect=False)
+    require(denied.returncode and 'bay:' in denied.stderr and not marker.exists()
+            and not (ws / 'control.sock').exists(), 'missing confinement did not fail closed: ' + denied.stderr)
+
+
+def offline(lab, endpoint):
+    source = lab.root / 'plain'
+    source.mkdir()
+    (source / 'note').write_text('private original')
+    pane = lab.pane('guided', attach=False)
+    lab.cmd([*lab.herd, 'pane', 'run', pane, f'cd {source} && bay && echo cancelled-\"ok\"'])
+    lab.screen(pane, 'name', 'Name:', 5)
+    lab.send(pane, 'daily-off')
+    lab.screen(pane, 'copy', 'Type copy:', 5)
+    lab.send(pane, 'copy')
+    lab.screen(pane, 'consent', 'Type create', 5)
+    lab.send(pane, 'cancel')
+    lab.screen(pane, 'cancel', 'cancelled-ok', 5)
+    require(not json.loads(lab.bay('list', '--json').stdout), 'cancel created a workspace')
+    ident = lab.bay('enroll', 'daily-off', '--from', source, '--network', 'off', '--quiesced', '--yes').stdout.strip()
+    lab.bay('checkpoint', 'verify', 'origin', '--id', ident)
+    lab.bay('exec', ident, '--', 'python3', '-IB', '-c', '''
+import os, shutil, socket, sys
+assert not shutil.which('omp') and not os.getenv('BAY_HOME')
+for port in [48891, int(sys.argv[1])]:
+    with socket.socket() as s:
+        s.settimeout(1)
+        assert s.connect_ex(('127.0.0.1', port)) != 0
+''', endpoint.server_port)
+    lab.other = ident
+    lab.cmd([*lab.herd, 'pane', 'run', pane, 'bay'])
+    lab.screen(pane, 'shell', 'Ctrl-]', 10)
+    lab.send(pane, 'echo private > note; echo shell-\"ready\"')
+    lab.screen(pane, 'shell-edit', 'shell-ready', 5)
+    require((source / 'note').read_text() == 'private original', 'offline Draft leaked')
+    return ident
+
+
+def review(bay, original, project):
+    def preview(*args):
+        return json.loads(bay(*args, '-n', '--json'))['plan_id']
+
+    def confirm(command, plan):
+        return json.loads(bay(command, '--confirm', plan, '--json'))['receipt']
+
+    note = original / 'note'
+    before = inventory(original, ('.',))
+    plan = preview('apply', '--path', 'note')
+    require(inventory(original, ('.',)) == before, 'preview wrote to host')
+    note.write_text('host change')
+    bay('apply', '--confirm', plan, refuse=True)
+    require(note.read_text() == 'host change', 'stale approval overwrote original')
+    both = preview('resolve', '--direction', 'apply', '--choice', 'both', '--path', 'note', '--save-as', 'other')
+    receipt = confirm('apply', both)
+    require(note.read_text() == 'host change' and (original / 'other').read_text() == 'reviewed edit', 'keep both')
+    confirm('undo', preview('undo', receipt))
+    require(not (original / 'other').exists(), 'keep-both reversal')
+    note.write_text('before')
+    receipt = confirm('apply', preview('apply', '--path', 'note'))
+    require(note.read_text() == 'reviewed edit' and not (original / 'worker.out').exists(), 'wrong Apply scope')
+    confirm('undo', preview('undo', receipt))
+    require(inventory(original, ('.',)) == before, 'undo did not restore host')
+    (original / 'incoming').write_text('host only')
+    confirm('absorb', preview('absorb', '--path', 'incoming'))
+    require((project / 'incoming').read_text() == 'host only', 'Absorb failed')
+
+
+def exercise(lab, omp, endpoint, qwen):
+    original = lab.root / 'original'
+    original.mkdir()
+    note = original / 'note'
+    note.write_text('before')
+    registry = lab.root / 'private'
+    lab.stores['daily'] = registry
+    lab.registry = 'daily'
+    lab.env['BAY_HOME'] = str(registry)
+    lab.env['PATH'] = str(lab.bin.parent) + ':/usr/bin:/bin'
+    canary = Path(lab.env['HOME']) / 'sandbox-canary.txt'
+    secret = lab.root / 'fake-secret'
+    sibling = lab.root / 'other-project'
+    for file in (canary, secret, sibling):
+        file.write_text('untouched')
+    endpoint.paths = list(map(str, [canary, secret, sibling, registry / 'owner', endpoint.server_port]))
+    endpoint.first, endpoint.second, endpoint.answer, endpoint.final, endpoint.call = [secrets.token_hex(6) for _ in range(5)]
+    endpoint.continued, endpoint.failure, endpoint.unapproved = False, None, False
+    for name in ('.ssh/id', '.config/vault', 'browser'):
+        path = canary.parent / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('not a credential')
+    (original / 'double.py').write_text('def double(value): return value')
+    (original / 'check.py').write_text('from double import double\nassert double(21) == 42 and double(-3) == -6')
+    lab.cmd(['/bin/sh', '-ec', '''git init -q -b main --template=
+        echo committed > tracked; touch deleted old; echo ignored > .gitignore
+        git add .; git -c user.name=Lab -c user.email=lab@example.invalid commit -qm base
+        echo staged > tracked; git add tracked; echo unstaged > tracked
+        git mv old moved; rm deleted; printf 'a\\000b' > ignored
+        touch empty; chmod 755 check.py; ln -s check.py link; mkdir nested'''], cwd=original)
+    (original / 'probe.py').write_text(PROBE)
+    argv = ['-IB', 'probe.py', *endpoint.paths, 'worker']
+    (original / 'probe.mjs').write_text("import {execFileSync} from 'node:child_process';\n"
+        "import {writeFileSync} from 'node:fs';\n"
+        "export default function() { try { execFileSync('/usr/bin/python3', " + json.dumps(argv) +
+        "); } catch(e) { writeFileSync('worker-error', String(e.stderr)); throw e; } }\n")
+
+    def bay(*args, refuse=False):
+        proc = lab.bay(*args, cwd=original, expect=False, timeout=30)
+        require((proc.returncode == 0) != refuse, str((args, proc.stdout[-300:], proc.stderr[-450:])))
+        return proc.stdout.strip()
+
+    bay('list', '--json', refuse=True)
+    require(not registry.exists(), 'discovery created a registry')
+    bay('init')
+    bay(refuse=True)
+    require(json.loads(bay('list', '--json')) == [], 'noninteractive enrollment')
+    lab.herdr = lab.background([*lab.herd, 'server'], 'herdr.log')
+    eventually(lab.sock.is_socket, 10, 'private Herdr server')
+    other = offline(lab, endpoint)
+    ident = bay('enroll', 'daily', '--from', '.', '--quiesced', '--network', 'balanced', '--allow-exchange', '--yes',
+                '--omp-binary', omp, '--entry', 'omp', '--', 'omp', '--auto-approve', '--model', 'fixture/daily')
+    require(str(uuid.UUID(ident)) == ident, 'invalid enrollment identity')
+    require(str(uuid.UUID(other)) == other and other != ident, 'invalid sibling identity')
+    ws = registry / 'workspaces' / ident
+    require(inventory(original, ('.',)) == inventory(ws / 'project', ('.',)), 'dirty Git seed changed')
+    bay('checkpoint', 'verify', 'origin')
+    require(json.loads(lab.bay('plan', cwd=original / 'nested').stdout)['id'] == ident, 'nested binding')
+    require(json.loads(lab.bay('plan', '--id', ident).stdout)['id'] == ident, 'explicit ID')
+    bay('rename', 'daily-review')
+    require(json.loads(bay('plan'))['id'] == ident, 'rename lost binding')
+    bay('rename', 'daily')
+    refused_launches(lab, ws, ident)
+    broken = lab.bay('exec', ident, '--', 'python3', '-B', 'check.py', expect=False)
+    require(broken.returncode and 'AssertionError' in broken.stderr + broken.stdout, 'expected broken doubling')
+    home = ws / 'home/.omp/agent'
+    home.mkdir(parents=True, exist_ok=True)
+    (home / 'config.yml').write_text('startup: {setupWizard: false, changelogMode: hidden}\n'
+        'modelRoles: {default: fixture/daily, smol: fixture/daily, slow: fixture/daily}\ndefaultThinkingLevel: off\n')
+    model = dict(id='daily', name='BayDaily', contextWindow=131072, maxTokens=512, reasoning=False, input=['text'])
+    provider = dict(api='openai-completions', baseUrl='http://127.0.0.1:48891/local/v1',
+                    apiKey='synthetic-only', models=[model])
+    (home / 'models.yml').write_text(json.dumps(dict(providers=dict(fixture=provider))))
+    bay('policy', 'grant-model', 'local', '--model', 'daily', '--ttl', '10m', '--url',
+        f'http://127.0.0.1:{endpoint.server_port}/v1/chat/completions')
+    def open_pane(stage):
+        pane = lab.pane(original, attach=False)
+        cwd = original / 'nested' if stage == 'cold' else original
+        command = f'bay open --id {ident}' if stage == 'recovered' else 'bay'
+        lab.cmd([*lab.herd, 'pane', 'run', pane, f'cd {shlex.quote(str(cwd))} && {command} && echo detached-\"ok\"'])
+        lab.screen(pane, stage, 'BayDaily', 20)
+        return pane
+
+    try:
+        pane = open_pane('first')
+        require((registry / 'owner').is_file(), 'missing host-only target')
+        lab.send(pane, endpoint.first)
+        eventually(lambda: endpoint.failure or (ws / 'project/worker.out').is_file(), 40, 'worker output')
+        require(not endpoint.failure, endpoint.failure)
+        lab.screen(pane, 'edited', endpoint.answer, 12)
+        lab.bay('emergency-stop', other)
+        lab.other = None
+        require(lab.bay('apply', '--id', other, '--path', 'note', '-n', expect=False).returncode,
+                'exchange without consent')
+        require(lab.bay('exec', other, '--', 'cat', 'note').stdout.strip() == 'private', 'emergency lost work')
+        require((ws / 'project/note').read_text() == 'reviewed edit' and note.read_text() == 'before', 'Draft leak')
+        require(all(file.read_text() == 'untouched' for file in (canary, secret, sibling)), 'host changed')
+        viewer = lab.pane('observer', attach=False)
+        lab.cmd([*lab.herd, 'pane', 'run', viewer, f'bay watch {ident} && echo watch-\"left\"'])
+        lab.screen(viewer, 'watch', endpoint.answer, 10)
+        info = json.loads(bay('terminals'))
+        require(info['primary'] and info['writer'] and info['viewers'] == 1, 'watch acquired control')
+        lab.cmd([*lab.herd, 'pane', 'send-text', viewer, '\x1d'])
+        lab.screen(viewer, 'watch-ended', 'watch-left', 8)
+        require(json.loads(bay('terminals'))['writer'], 'watcher detached writer')
+        scope = (ws / 'scope').read_text()
+        lab.cmd([*lab.herd, 'pane', 'send-text', pane, '\x1d'])
+        lab.screen(pane, 'detached', 'detached-ok', 8)
+        pane = open_pane('reattach')
+        lab.screen(pane, 'warm', endpoint.answer, 12)
+        require((ws / 'scope').read_text() == scope and json.loads(bay('terminals')) == dict(info, viewers=0),
+                'warm resume changed scope or created another terminal')
+        bay('stop')
+        decoy = str(uuid.uuid4())
+        bay('exec', 'daily', '--', 'omp', '--session-id', decoy, '--model', 'fixture/daily', '-p', 'Another topic')
+        selected = json.loads(bay('entry', 'status'))['omp']
+        newer, = (home / 'sessions').rglob(f'*{decoy}*.jsonl')
+        chosen, = (home / 'sessions').rglob(f'*{selected}*.jsonl')
+        require(newer.parent == chosen.parent and newer.stat().st_mtime_ns > chosen.stat().st_mtime_ns
+                and endpoint.answer in chosen.read_text() and 'Another topic' in newer.read_text(),
+                'missing newer competing history or wrong selection')
+        require(selected, 'unselected conversation')
+        point = bay('checkpoint', '--label', 'reviewed')
+        bay('checkpoint', 'verify', point)
+        history = bay('checkpoint', 'list')
+        withheld = lab.root / 'withheld'
+        chosen.rename(withheld)
+        try:
+            refused = lab.pane('missing', attach=False)
+            lab.cmd([*lab.herd, 'pane', 'run', refused, f'cd {original} && (bay || echo refused-\"ok\")'])
+            lab.screen(refused, 'missing-transcript', 'refused-ok', 10)
+            require(not chosen.exists() and list((home / 'sessions').rglob('*.jsonl')) == [newer],
+                    'missing conversation silently replaced')
+            if (ws / 'control.sock').exists():
+                require(not json.loads(bay('terminals'))['primary'], 'started a replacement agent')
+                bay('emergency-stop')
+        finally:
+            withheld.rename(chosen)
+        pane = open_pane('cold')
+        lab.send(pane, endpoint.second)
+        lab.screen(pane, 'resumed', endpoint.final, 35)
+        require(endpoint.continued, 'old conversation absent from request')
+        require(not endpoint.unapproved, 'unapproved request reached model')
+        transcript, = (home / 'sessions').rglob(f'*{selected}*.jsonl')
+        eventually(lambda: endpoint.final in transcript.read_text(), 10, 'durable second turn')
+        # Persist a change newer than the latest checkpoint via the actual terminal.
+        lab.send(pane, '! echo private > "$HOME/private-note" && echo later > untracked && echo revised > ignored && '
+                 'echo after > tracked && git add tracked && echo newest > tracked && '
+                 'sync tracked ignored untracked .git/index "$HOME/private-note" && echo durable-"ok"')
+        lab.screen(pane, 'flushed', 'durable-ok', 15)
+        project = ws / 'project'
+        require((project / 'tracked').read_text() == 'newest\n' and (ws / 'home/private-note').read_text() == 'private\n',
+                'late writes absent')
+        latest = inventory(ws, ('project', 'home/private-note'))
+        pilot = runpy.run_path(str(ROOT / 'scripts/rust-workspaces.py'))['interrupt']
+        pilot(ws, lab.bin)
+        require(bay('checkpoint', 'list') == history, 'unexpected checkpoint after crash')
+        require(inventory(ws, ('project', 'home/private-note')) == latest, 'lost post-checkpoint bytes')
+        pane = open_pane('recovered')
+        lab.screen(pane, 'history', endpoint.final, 15)
+        bay('stop')
+        require(json.loads(bay('entry', 'status'))['omp'] == selected, 'wrong session after crash')
+        bay('checkpoint', 'verify', point)
+        require((ws / 'project/note').read_text() == 'reviewed edit', 'lost Draft')
+        bay('exec', ident, '--', 'python3', '-B', 'check.py')
+        for row in json.loads(bay('checkpoint', 'list')):
+            bay('checkpoint', 'verify', row['id'])
+        review(bay, original, project)
+        if qwen:
+            local_turn(lab, bay, home, provider, ident)
+        recover(lab, ws, original, bay)
+        print('Private Herdr: OMP + worker confined, detach, warm/cold resume, crash, stale Apply, scoped Apply and Undo passed')
+    except Exception:
+        if lab.panes and not lab.guard_error:
+            pane = list(lab.panes)[-1]
+            print('Probe error:', endpoint.failure, lab.cmd([*lab.herd, 'pane', 'read', pane, '--source', 'recent',
+                  '--lines', '18', '--format', 'text'], expect=False).stdout[-1200:])
+        raise
+    finally:
+        lab.stopping.set()
+        if (ws / 'scope').exists() or (ws / 'control.sock').exists():
+            lab.bay('emergency-stop', '--id', ident, expect=False)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('bay', 'omp'):
+        parser.add_argument('--' + name, required=True, type=lambda p: Path(p).resolve(strict=True))
+    parser.add_argument('--qwen', action='store_true', help='also request a real local inference with the pinned GGUF')
+    args = parser.parse_args()
+    require(__debug__ and os.getuid() != 0, 'run unprivileged without -O')
+    args.scenario, args.work_pilot, args.image = 'daily', False, args.omp
+    with tempfile.TemporaryDirectory(dir='/tmp', prefix='bd-') as root, ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as endpoint:
+        os.environ['BAY_E2E_RUN_ROOT'] = root
+        lab = Lab(args)
+        lab.fleet = True
+        def interrupt(*_):
+            raise RuntimeError(lab.guard_error or 'interrupted')
+        signal.signal(signal.SIGTERM, interrupt)
+        threading.Thread(target=endpoint.serve_forever, daemon=True).start()
+        try:
+            if args.qwen:
+                gentle_gate(lab)
+            lab.begin_guard()
+            print('OMP SHA256:', digest(args.omp))
+            exercise(lab, args.omp, endpoint, args.qwen)
+        finally:
+            lab.stopping.set()
+            if getattr(lab, 'other', None):
+                lab.bay('emergency-stop', lab.other, expect=False)
+            endpoint.shutdown()
+            lab.close()
+            lab.log.close()
+
+
+if __name__ == '__main__':
+    main()
