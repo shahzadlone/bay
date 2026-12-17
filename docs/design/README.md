@@ -16,6 +16,7 @@ The interactive previews show the intended experience. See the [implementation p
 
 - [Workspace contract](workspace-contract.md) — identity, configuration, first open and changing barriers.
 - [Programmable workspaces](programmable-workspaces.md) — BWF, Gents, Afterburner, delegated APIs and document-backed Drafts. [Ten integration experiments](programmable-workspace-lab.md) cover source, deployment, Trials, transfer, search and cost.
+- [Eight approved interoperability decisions](workspace-interoperability.md) — first-class document and Git workflows, transfer profiles, build and release boundaries, recovery and implementation gates.
 - [Twelve Source Network workspace experiments](workspace-stack-lab.md) — Git fidelity, managed builds, ACP, search, PINC convergence and a complete application handoff.
 - [Console](console.md) — find a Bay, resume work and share a terminal.
 - [Checkpoints](checkpoints.md) — Live and Draft modes, recovery and reviewed transfers.

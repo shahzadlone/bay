@@ -30,14 +30,14 @@ The first release test is a developer opening a bound project, working normally,
 
 ### Programmable workspaces alongside native Bay
 
-[Follow-up evidence: twelve Source Network workspace experiments](docs/design/workspace-stack-lab.md). Research for review, not authorization to change the CLI or introduce a mandatory service.
+[Eight approved interoperability decisions and delivery gates](docs/design/workspace-interoperability.md) · [Twelve Source Network experiments](docs/design/workspace-stack-lab.md). Implement both filesystem and checkout-free document authoring. The decisions below govern the integration track, not current CLI availability. No mandatory service.
 
 [Approved integration plan](docs/design/programmable-workspaces.md) · [Ten experiments and measurements](docs/design/programmable-workspace-lab.md). Keep everyday `bay` independent. Support both Gents running its embedded Afterburner inside a Bay and an optional delegated Bay package inside managed code. Reuse Gents source, verification, installation and wiring. Bay owns portable state, snapshots, reconciliation and reviewed dispatch, not a second language or installer.
 
-- **P0:** specify declarative BWF and reusable Rust operations. Separate source revision, built bytes, issuer receipts, deployment, data and session scope. Map Gents kinds without forcing a native repository into documents.
-- **P1:** extend the [resident JS prototype](tools/programmable/README.md) and [bounded BWF source profile](tools/programmable/bwf/PROFILE.md) into a scoped JS/TS binding, supervised document-to-Draft exchange and independent rollback. Prefer one conversation for related requests, without preauthorizing later effects. Require conditional publication and independent verification of candidate bytes.
-- **P2:** qualify authorized DefraDB search, `.afb` references and capability-aware dispatch. Protected queries scanned in the pilot. Preserve access checks even when an index cannot serve them.
-- **P3:** extend to authorized peers only after separate-device transfer and recovery tests. A successful same-host fork is not a custody move.
+- **P0:** define reusable Rust operations for revisions, BWF Source / Repository / Workspace profiles, immutable proposals, scopes, grants and receipts. Start Git fidelity fixtures and explicit target discovery. Keep the [bounded JS profile](tools/programmable/bwf/PROFILE.md) stable.
+- **P1:** take the [resident prototype](tools/programmable/README.md) through checkout-free Gents development, a scoped SDK, reviewed Source ↔ Git exchange, local Afterburner builds, verified Gents deployment and rollback. Keep one conversation for related requests without preauthorizing effects. Require independent tests and conditional publication.
+- **P2:** qualify full Git and dirty-state recovery, composite snapshots, native ACP with tracked delegation across providers, permission-aware hybrid search and wider runtime dispatch. Preserve access checks when an index cannot serve them.
+- **P3:** qualify durable PINC replay and explicit reconciliation. Replication never approves a release. Gate custody moves separately on two-device recovery and old-writer fencing.
 
 ## Portable workspace and task execution decisions
 

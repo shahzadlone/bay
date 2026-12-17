@@ -6,7 +6,7 @@ A developer can enter a folder with `bay`, start a shell or OMP and recover work
 
 **Try the [resident JS prototype](../../tools/programmable/README.md).** It connects the [Rust BWF source profile](../../tools/programmable/bwf/PROFILE.md) to real Gents builds on two local identities. One recipient conversation drives four embedded Afterburner calls with host-checked Bay operations between them. This implements a fixed application, not the full SDK below.
 
-[Can a workspace move from Git to Gents and back?](workspace-stack-lab.md) Twelve follow-up experiments distinguish verified source, installed behavior, recoverable Git state and replicated proposals. The findings are research, not additions to the supported CLI.
+[Eight approved interoperability decisions](workspace-interoperability.md) govern the filesystem and document paths, Git profiles, Afterburner deployment and release boundaries. The [twelve follow-up experiments](workspace-stack-lab.md) are evidence, not additions to the supported CLI.
 
 ## Two integration directions
 
@@ -120,9 +120,11 @@ Peer search and replication require separately approved [channel directions](pee
 
 | Priority | Work | Evidence needed beyond the pilot |
 | --- | --- | --- |
-| P0 | Reusable Rust operations, BWF reader/writer fixtures and Gents kind mapping | Native Bay stays independent. Two readers agree on valid and invalid inventories, source consistency and no authority transfer. |
-| P1 | JS/TS package and managed binding, document adapter, private materialization, snapshot coverage | Real embedded SDK, atomic conflict refusal with competing writers, restart-safe replay and cleanup, binary/multi-file round trips and separate deployment/data/session tests. |
-| P2 | Authorized local semantic search, cross-runtime dispatch and portable `.afb` references | Explain plans at realistic size, revocation races, index rebuild and purge, package licensing, ABI, policy and artifact checks on each supported runtime. |
-| P3 | Distributed programmable workspaces | Two physical devices, interrupted transfer, verified destination, policy changes, revoked sender, duplicate effects and old-writer fencing. No scheduling based on a same-host fork. |
+| P0 | Typed Rust operations, BWF profiles, proposal and grant boundaries, Gents kind mapping, Git fixtures and build discovery | Native Bay stays independent. Two readers agree on valid and invalid inventories, source consistency and no authority transfer. |
+| P1 | Scoped JS/TS binding, checkout-free documents, private Source materialization, explicit local `.afb` build and Gents deployment | Real SDK, atomic conflict refusal, independent verification of the installed candidate, rollback, restart-safe replay and cleanup. |
+| P2 | Full Git fidelity, composite snapshots, tracked ACP grants, authorized hybrid search and wider runtime dispatch | Binary/multi-file round trips, separate deployment/data/session tests, explain plans at realistic size, revocation races, index rebuild and purge. |
+| P3 | Durable peer proposals, replay, reconciliation and independent release review | Two physical devices, interrupted transfer, verified destination, policy changes, revoked sender, duplicate effects and old-writer fencing. No scheduling based on a same-host fork. |
+
+Apply the [detailed gates](workspace-interoperability.md#implementation-order-and-handoff) at each stage. Check licensing, ABI, policy and actual execution for every supported runtime, including the first local target.
 
 Keep the [daily developer path](../../PLAN.md#delivery-order-for-the-practical-track) independent of these integrations. Every adapter must be removable without losing authoritative files, history or the ability to recover locally.

@@ -70,6 +70,8 @@ Report model and suite revisions, workload digest, runtime and tool versions, ef
 
 ## Programmable workspace qualification
 
+[Approved stage gates](design/workspace-interoperability.md#implementation-order-and-handoff) separate implementation scope from release evidence. Require the local document-to-Git and compiled-plugin paths first. Test full dirty-state fidelity, multi-store recovery, independent downstream revocation and protected historical search before extending those claims. Require separate evidence for peer replay, reviewed publication and custody transfer.
+
 [Twelve follow-up experiments](design/workspace-stack-lab.md) include a continuous two-identity application handoff through Bay and DefraDB.rs. An installed pack could fail on invocation, and converged replicas could disagree with the intended test. Require a destination execution check on the exact reviewed revision. These controlled studies do not qualify arbitrary Git conversion, automatic deployment or cross-device migration.
 
 [Ten experiments: protocol, results and limitations](design/programmable-workspace-lab.md) · [Approved scope and release gates](design/programmable-workspaces.md#implementation-order-and-release-gates)

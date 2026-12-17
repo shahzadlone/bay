@@ -4,7 +4,7 @@
 
 **Yes for the tested application. Not as a generic conversion of arbitrary repositories.** Two Gents identities built and ran the same JavaScript source without an application checkout in either node. A separate DefraDB.rs instance carried the real source envelope. The recipient produced the same Git tree. Reconstructing a dirty repository required much more than that envelope. [Jump to the continuous demonstration](#12-one-end-to-end-source-network-demonstration).
 
-These are **twelve new research experiments**, not new product commands. Decisions below are recommendations for review, not approved scope. Each study names what ran, where a disposable controller supplied missing behavior and what the experiment cannot establish.
+These are **twelve research experiments**, not new product commands. The [eight resulting decisions and implementation gates](workspace-interoperability.md) are approved. Each study names what ran, where a disposable controller supplied missing behavior and what the experiment cannot establish.
 
 | # | Question | What changed our recommendation |
 |---|---|---|
