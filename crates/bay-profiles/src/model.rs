@@ -246,7 +246,9 @@ fn settings_valid(settings: &toml::Table) -> Result<()> {
                 ("checkpoints", "frequency") => {
                     matches!(text, "minimal" | "manual" | "balanced" | "frequent")
                 }
-                ("checkpoints", "on_open" | "on_stop" | "on_handoff") => value.is_bool(),
+                ("checkpoints", "on_open" | "on_stop" | "on_handoff" | "allow_pinning") => {
+                    value.is_bool()
+                }
                 ("lifecycle", "idle_shutdown_minutes") | ("checkpoints", "interval_minutes") => {
                     value
                         .as_integer()

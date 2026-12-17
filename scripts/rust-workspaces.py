@@ -640,7 +640,9 @@ def exercise(base, runsc, pi, soak):
         terminal([], b'Ctrl-]', b'mkfifo blocker && echo proof=$((9*9))\r')
         run('stop', '--checkpoint', refused=True)
         assert json.loads(run('terminals'))['primary']
-        terminal([], b'Ctrl-]', b'unlink blocker && echo proof=$((9*9))\r')
+        # Reattachment replays the earlier mkfifo proof before reading new input.
+        terminal([], b'Ctrl-]', b'unlink blocker && echo removed=$((9*8))\r', proof=b'removed=72')
+        assert not (ws / 'project/blocker').exists()
         def save_stop(fd, wait, screen):
             os.write(fd, b'/trial\rS')
             wait(b'No Stop checkpoint. Current durable files remain.')
@@ -859,6 +861,19 @@ def exercise(base, runsc, pi, soak):
                 wait(b'/renamed')
     terminal(['-i'], b'Workspaces', exchange)
     print('Dashboard: current Apply and Absorb, exact destination, cross-key and stale generation checks passed')
+    config = private.parent.parent / 'bay.toml'
+    config.write_text(config.read_text() + '\n[checkpoints]\nallow_pinning=false\n')
+    approval = run('config', 'refresh', '--id', source, '-n').split('Review ID: ')[1].splitlines()[0]
+    run('config', 'refresh', '--id', source, '--confirm', approval)
+    before_pin = run('checkpoint', 'list', '--id', source)
+    def denied_pin(fd, wait, screen):
+        os.write(fd, b'/renamed\rhp')
+        wait(b'New checkpoint pins disabled')
+        screen.clear()
+        os.write(fd, b'q')
+        wait(b'Workspaces')
+    terminal(['-i'], b'Workspaces', denied_pin)
+    assert run('checkpoint', 'list', '--id', source) == before_pin
     print('History: saved Apply cancelled, rejected stale host, blocked conflict, committed without rewind')
     if soak:
         adopt(settings_text + '\n[lifecycle]\non_empty="keep"\nidle_shutdown_minutes=1\n')

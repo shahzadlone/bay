@@ -248,6 +248,63 @@ fn profile_head_changes_require_review_for_each_follower() {
 }
 
 #[test]
+fn pin_policy_preserves_existing_pins_and_allows_release() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let lock = ws.join("bay.lock");
+    assert!(!read(&lock).contains("allow_pinning"));
+    let pin = |verb: &str, point: &str| {
+        let review = f.json(&["checkpoint", verb, point, "-n"]);
+        f.ok(&[
+            "checkpoint",
+            verb,
+            point,
+            "--confirm",
+            review["plan_id"].as_str().unwrap(),
+        ]);
+    };
+    let first = f.ok(&["checkpoint"]);
+    pin("pin", &first);
+    let old = f.json(&["checkpoint", "pin", "origin", "-n"]);
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "[checkpoints]\nallow_pinning=false\nretain=1\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let adopt = || {
+        let review = f.ok(&["config", "refresh", "-n"]);
+        f.ok(&[
+            "config",
+            "refresh",
+            "--confirm",
+            review.split_once("Review ID: ").unwrap().1,
+        ]);
+    };
+    assert_eq!(f.json(&["plan"])["checkpoints"]["allow_pinning"], true);
+    adopt();
+    f.bad(&[
+        "checkpoint",
+        "pin",
+        "origin",
+        "--confirm",
+        old["plan_id"].as_str().unwrap(),
+    ]);
+    f.bad(&["checkpoint", "pin", "origin", "-n"]);
+    f.ok(&["checkpoint"]);
+    f.ok(&["checkpoint"]);
+    f.ok(&["checkpoint", "verify", &first]);
+    pin("unpin", &first);
+    f.ok(&["checkpoint"]);
+    f.bad(&["checkpoint", "verify", &first]);
+    let file = ws.join("bay.toml");
+    fs::write(
+        &file,
+        format!("{}\n[checkpoints]\nallow_pinning=true\n", read(&file)),
+    )
+    .unwrap();
+    adopt();
+    pin("pin", "origin");
+}
+
+#[test]
 fn reducing_retention_requires_review_of_the_actual_rolling_order() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -789,6 +846,9 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     let f = Fixture::new();
     let base = f._dir.path();
     fs::set_permissions(base, fs::Permissions::from_mode(0o700)).unwrap();
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "[checkpoints]\nallow_pinning=false\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
     let ws = f.enroll();
     fs::write(f.src.join("hello"), "old host").unwrap();
     fs::write(ws.join("project/hello"), "old draft").unwrap();
@@ -807,6 +867,11 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     let plan = f.json(&[&fork[..], &["-n"]].concat());
     let new_id = f.ok(&[&fork[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
     let current = f.root.join("workspaces").join(new_id);
+    assert_eq!(
+        f.json(&["plan", "recovered"])["checkpoints"]["allow_pinning"],
+        false
+    );
+    f.bad(&["checkpoint", "pin", "origin", "--id", "recovered", "-n"]);
     assert_eq!(
         f.json(&["ancestry", "--id", "recovered"])["points"][0]["id"],
         id

@@ -88,8 +88,16 @@ pub(crate) struct Checkpoints {
     pub on_open: Option<bool>,
     pub on_handoff: Option<bool>,
     pub before_write: Option<Vec<String>>,
+    #[serde(default = "pinning_default", skip_serializing_if = "is_enabled")]
+    pub allow_pinning: bool,
     #[serde(default)]
     pub interval_minutes: u64,
+}
+fn pinning_default() -> bool {
+    true
+}
+fn is_enabled(value: &bool) -> bool {
+    *value
 }
 fn keep() -> String {
     "keep".into()
@@ -104,6 +112,7 @@ impl Checkpoints {
     pub fn effective(&self) -> serde_json::Value {
         serde_json::json!({
             "frequency": self.frequency, "retain": self.retain,
+            "allow_pinning": self.allow_pinning,
             "on_open": self.open(), "on_stop": self.stop(), "on_handoff": self.handoff(),
             "before_write": self.writes().collect::<Vec<_>>(),
             "interval_minutes": self.interval_minutes
@@ -152,9 +161,10 @@ impl std::fmt::Display for Checkpoints {
             write!(f, ",{event}")?;
         }
         match self.interval_minutes {
-            0 => f.write_str(" · timer off"),
-            n => write!(f, " · every {n} min"),
+            0 => f.write_str(" · timer off")?,
+            n => write!(f, " · every {n} min")?,
         }
+        write!(f, " · allow_pinning={}", self.allow_pinning)
     }
 }
 

@@ -67,6 +67,7 @@ cwd = "project:/subdir"
 mode = "off"
 [settings.checkpoints]
 retain = "all"
+allow_pinning = false
 frequency = "manual"
 [settings.lifecycle]
 on_empty = "keep"
@@ -343,6 +344,7 @@ fn unsafe_inputs_are_rejected_before_review() -> Result<()> {
     }
     for variant in [
         DAILY.replace("[settings.network]", "[settings.grants]"),
+        DAILY.replace("allow_pinning = false", "allow_pinning = 'false'"),
         DAILY.replace("--auto-approve", "--token=DO_NOT_DISCLOSE"),
         DAILY.replace("kind = \"omp\"", "kind = \"none\""),
         DAILY.replace("schema = 1", "schema = 1\nschema = 2"),

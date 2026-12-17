@@ -246,6 +246,10 @@ pub(crate) fn pin_review(
     id: &str,
     pin: bool,
 ) -> Result<(String, Vec<String>)> {
+    require!(
+        !pin || cfg.checkpoints.allow_pinning,
+        "New checkpoint pins disabled by approved settings"
+    );
     let pending = bay_history::pin(ws, id, pin, true, cfg.checkpoints.limit())?;
     let verb = if pin { "pin" } else { "unpin" };
     let hash = review_id(cfg, verb, (id, &pending, bay_history::list(ws)?))?;
