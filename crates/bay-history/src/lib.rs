@@ -273,7 +273,7 @@ pub fn pin(
 }
 
 #[derive(serde::Serialize)]
-pub struct ResetReview {
+pub struct CaptureReview {
     history: String,
     project: String,
     host: Option<String>,
@@ -296,17 +296,55 @@ fn reset_allowed(store: &Store, host: Option<&Path>) -> Result<()> {
 }
 
 /// Bind replacement of history to both current trees and the entire retention decision.
-pub fn review_reset(ws: &Path, host: Option<&Path>) -> Result<ResetReview> {
+pub fn review_reset(ws: &Path, host: Option<&Path>) -> Result<CaptureReview> {
     let store = Store::read(ws)?;
     reset_allowed(&store, host)?;
-    Ok(ResetReview {
+    review_capture(ws, &store, host)
+}
+
+fn review_capture(ws: &Path, store: &Store, host: Option<&Path>) -> Result<CaptureReview> {
+    Ok(CaptureReview {
         history: disk::digest(&store.state)?,
         project: fingerprint(&original::project(ws)?)?,
         host: host.map(fingerprint).transpose()?,
     })
 }
 
-pub fn reset(ws: &Path, host: Option<&Path>, review: &ResetReview) -> Result<()> {
+pub fn review_pair(ws: &Path, host: &Path) -> Result<CaptureReview> {
+    let store = Store::read(ws)?;
+    store.check_host(host)?;
+    review_capture(ws, &store, Some(host))
+}
+
+/// The caller holds both writer locks. Divergence is allowed; this never
+/// promotes protection or modifies the exchange baseline.
+pub fn save_pair(
+    ws: &Path,
+    host: &Path,
+    review: &CaptureReview,
+    operation: &str,
+    label: Option<&str>,
+    retain: Option<usize>,
+) -> Result<String> {
+    validate_retain(retain)?;
+    let mut store = Store::write(ws)?;
+    check(
+        disk::digest(&store.state)? == review.history,
+        "history changed since paired review",
+    )?;
+    store.append_checked(
+        Capture {
+            cause: "manual",
+            label,
+            host: Some(host),
+            operation: Some(operation),
+        },
+        retain,
+        Some(review),
+    )
+}
+
+pub fn reset(ws: &Path, host: Option<&Path>, review: &CaptureReview) -> Result<()> {
     let mut store = Store::write(ws)?;
     reset_allowed(&store, host)?;
     check(

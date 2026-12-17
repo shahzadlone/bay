@@ -393,7 +393,7 @@ impl Store {
         &mut self,
         capture: Capture<'_>,
         retain: Option<usize>,
-        review: Option<&crate::ResetReview>,
+        review: Option<&crate::CaptureReview>,
     ) -> Result<String> {
         let Capture {
             cause,
@@ -478,7 +478,7 @@ impl Store {
         if let Some(review) = review {
             check(
                 tree_sha256 == review.project && host_sha256 == review.host,
-                "workspace or host changed since reset review",
+                "workspace or host changed since capture review",
             )?;
         }
         if let Some(other) = &paired {
@@ -488,7 +488,7 @@ impl Store {
                     tree.matches_project(other),
                     "host and current Draft differ; protection unchanged",
                 )?;
-            } else if !reset {
+            } else if !reset && cause != "manual" {
                 check(
                     host_sha256.as_ref() == Some(&tree_sha256),
                     "copy differs from approved host seed",

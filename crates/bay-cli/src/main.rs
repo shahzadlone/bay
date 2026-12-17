@@ -51,6 +51,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter                            private framed host stdio (v1)
   bay trial create | list | inspect | exec | import | promote | discard
   bay checkpoint [--label TEXT]          save a recovery point
+  bay checkpoint create --scope paired --quiesced [--name TEXT] [-n | --confirm PLAN]
   bay checkpoint extract ID --out NEW_DIRECTORY [--host]   recover files without restoring in place
   bay checkpoint list [--cause CAUSE]    filter saved points by event
   bay checkpoint receipts|usage|budget BYTES|diff ID|verify ID|pin ID|unpin ID|reset

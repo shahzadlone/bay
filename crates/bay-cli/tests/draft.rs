@@ -822,6 +822,91 @@ fn read(path: &Path) -> String {
 }
 
 #[test]
+fn paired_capture_keeps_divergent_trees_without_moving_protection() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let host = f.src.join("hello");
+    let draft = ws.join("project/hello");
+    let args = [
+        "checkpoint",
+        "create",
+        "--scope",
+        "paired",
+        "--quiesced",
+        "--name",
+        "before review",
+    ];
+    f.bad(&args[..4]);
+    let preview = || f.json(&[&args[..], &["-n"]].concat());
+    let confirm =
+        |p: &Value| f.run(&[&args[..], &["--confirm", p["plan_id"].as_str().unwrap()]].concat());
+    let first = preview();
+    fs::write(&host, "host only").unwrap();
+    assert!(!confirm(&first).status.success());
+    let second = preview();
+    fs::write(&draft, "draft only").unwrap();
+    assert!(!confirm(&second).status.success());
+    let third = preview();
+    let keep = f.ok(&["checkpoint", "--label", "keep"]);
+    assert!(!confirm(&third).status.success());
+    let pin = f.json(&["checkpoint", "pin", &keep, "-n"]);
+    f.ok(&[
+        "checkpoint",
+        "pin",
+        &keep,
+        "--confirm",
+        pin["plan_id"].as_str().unwrap(),
+    ]);
+    let final_review = preview();
+    let result = confirm(&final_review);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(!confirm(&final_review).status.success());
+    let saved = String::from_utf8(result.stdout).unwrap();
+    let id = saved.trim();
+    let points = f.json(&["checkpoint", "list"]);
+    assert_eq!(points[0]["id"], id);
+    assert_eq!(points[0]["coverage"], "paired");
+    assert_eq!(points[0]["label"], "before review");
+    assert_eq!(points[0]["protected"], false);
+    assert_eq!(points[1]["pinned"], true);
+    assert_eq!(points[2]["protected"], true);
+    assert_eq!(points[2]["id"], "origin");
+    assert_eq!(read(&host), "host only");
+    assert_eq!(read(&draft), "draft only");
+    let review_dir = f._dir.path().join("review");
+    fs::create_dir(&review_dir).unwrap();
+    fs::set_permissions(&review_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    for (name, expected) in [("host", "host only"), ("draft", "draft only")] {
+        let dest = review_dir.join(name);
+        let mut cmd = vec!["checkpoint", "extract", id, "--out", dest.to_str().unwrap()];
+        if name == "host" {
+            cmd.push("--host");
+        }
+        f.ok(&cmd);
+        assert_eq!(read(&dest.join("hello")), expected);
+    }
+}
+
+#[test]
+fn paired_capture_requires_an_approved_host_pair() {
+    let f = Fixture::new();
+    f.ok(&["enroll", "private", "--from", ".", "--quiesced", "--yes"]);
+    f.bad(&[
+        "checkpoint",
+        "create",
+        "--scope",
+        "paired",
+        "--quiesced",
+        "-n",
+    ]);
+    assert_eq!(f.json(&["checkpoint", "list"]).as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn extraction_publishes_only_new_review_trees_outside_the_source() {
     let f = Fixture::new();
     let ws = f.enroll();

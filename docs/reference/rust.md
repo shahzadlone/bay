@@ -118,6 +118,15 @@ For a stopped workspace, `bay checkpoint extract POINT --out NEW_DIRECTORY` writ
 
 In `bay -i`, select a Bay and press **h** for History. Press **f** to see only the selected event type, such as `manual`, `stop` or `apply-matched`. **R** refreshes the filtered list; **f** again shows all points. If the last matching point expires, History shows all points and explains why. The selected stop shows its reason, including whether the operator explicitly requested a checkpoint. The CLI `--cause` filter matches the exact cause, not a label, and returns an empty array when none match.
 
+**Save both sides without merging.** Stop the exchange-enabled Draft and all external writers. `--quiesced` confirms they are stopped; Bay cannot pause unrelated host editors. Review the host path before confirming. Both complete project trees include Git data, ignored files and any secrets in them. Neither includes the private home.
+
+```sh
+bay checkpoint create --scope paired --quiesced --name before-review -n
+bay checkpoint create --scope paired --quiesced --name before-review --confirm PLAN_ID
+```
+
+One rolling checkpoint records both trees and the comparison baseline's generation and digest. The trees may differ. Nothing is copied between them and protection does not move. Extract the Draft with `bay checkpoint extract POINT --out NEW_DIRECTORY` and the original with `--host` into another directory. The baseline digest identifies the comparison state; extraction does not roll back the exchange journal. If files or history change, preview again.
+
 **Start a new history** only if you want to discard all retained checkpoints, including the protected one. Stop the Bay and external writers first. `bay checkpoint reset -n` reports the count and any separate host capture. Pinned saves block reset. `bay checkpoint reset --confirm REVIEW_ID` protects a new Beginning from current files, not the last checkpoint. Host and Draft may differ: neither overwrites the other. Changed history or changed contents on either side invalidate approval. Reset is not a backup.
 
 The host-owned `$BAY_HOME/workspaces/UUID/bay.toml` is the candidate, not the approved lock. Edit existing sections rather than duplicating tables. Review with `bay config refresh -n`, then use `bay config refresh --confirm REVIEW_ID`. Changing the candidate invalidates an earlier review.

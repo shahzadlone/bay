@@ -139,10 +139,68 @@ fn extract(ws: &Path, cfg: &Config, id: &str, dest: &Path, host: bool) -> Result
     Ok(())
 }
 
+fn paired(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    #[derive(clap::Parser)]
+    struct Options {
+        #[arg(long, value_parser = ["paired"])]
+        scope: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        quiesced: bool,
+        #[arg(short = 'n', long, conflicts_with = "confirm")]
+        dry_run: bool,
+        #[arg(long)]
+        confirm: Option<String>,
+    }
+    use clap::Parser;
+    let opts = Options::try_parse_from(args).map_err(|e| Error::Refused(e.to_string()))?;
+    require!(
+        opts.quiesced,
+        "stop external writers and pass --quiesced before capturing both trees"
+    );
+    require!(
+        cfg.workspace.exchange && cfg.workspace.original().is_none(),
+        "paired capture requires an exchange-enabled Draft"
+    );
+    let host = cfg
+        .workspace
+        .source
+        .as_deref()
+        .ok_or_else(|| Error::Refused("no host source".into()))?;
+    let (_guard, generation, base) = bay_reconcile::comparison_base(ws, host)?;
+    let review = bay_history::review_pair(ws, host)?;
+    let hash = review_id(
+        cfg,
+        "paired",
+        (host, generation, &base, &review, &opts.name),
+    )?;
+    let Some(approval) = opts.confirm else {
+        return output(&serde_json::json!({
+            "plan_id":hash, "scope":opts.scope, "name":opts.name, "host":host,
+            "comparison_generation":generation, "base_sha256":base, "capture":review,
+            "effect":"Save both complete project trees including ignored files and Git metadata. Retention applies. No private home, transfer or change of protection."
+        }));
+    };
+    require!(approval == hash, "paired review changed; preview again");
+    let operation = format!("paired:{generation}:{base}:{hash}");
+    let id = bay_history::save_pair(
+        ws,
+        host,
+        &review,
+        &operation,
+        opts.name.as_deref(),
+        cfg.checkpoints.limit(),
+    )?;
+    println!("{id}");
+    Ok(())
+}
+
 fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let retain = cfg.checkpoints.limit();
     match args {
         []=>println!("{}",bay_history::save(ws,"manual",None,retain)?),
+        [cmd,..] if cmd=="create"=>return paired(ws,cfg,args),
         [flag,label] if flag=="--label"=>println!("{}",bay_history::save(ws,"manual",Some(label),retain)?),
         [cmd] if cmd=="list"=>return output(&bay_history::list(ws)?),
         [cmd,flag,cause] if cmd=="list" && flag=="--cause"=>{

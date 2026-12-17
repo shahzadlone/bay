@@ -124,6 +124,16 @@ pub fn ensure_ready(ws: &Path) -> Result<()> {
 /// Reconfirm a previously seeded host without reading its files or resetting
 /// the common base. A moved tree must not inherit an old exchange approval.
 pub fn check_pair(ws: &Path, host: &Path) -> Result<u64> {
+    Ok(checked_state(ws, host)?.0.generation)
+}
+
+/// Keep the validated host locked until the caller publishes its paired point.
+pub fn comparison_base(ws: &Path, host: &Path) -> Result<(File, u64, String)> {
+    let (state, guard) = checked_state(ws, host)?;
+    Ok((guard, state.generation, store::fingerprint(&state.base)?))
+}
+
+fn checked_state(ws: &Path, host: &Path) -> Result<(store::State, File)> {
     let (_, state) = Store::load(ws)?;
     if let Some(id) = state.pending {
         return Err(Error::Pending(id));
@@ -131,8 +141,9 @@ pub fn check_pair(ws: &Path, host: &Path) -> Result<u64> {
     if state.host != host {
         return Err(Error::Unsafe("host differs from original enrollment"));
     }
-    Pair::open(ws, host)?.revalidate(&state)?;
-    Ok(state.generation)
+    let pair = Pair::open(ws, host)?;
+    pair.revalidate(&state)?;
+    Ok((state, pair.host))
 }
 
 /// Count regular project files diverging from the agreed base without touching
