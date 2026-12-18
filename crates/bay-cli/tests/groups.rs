@@ -371,6 +371,18 @@ fn whole_group_fork_publishes_one_independent_offline_registry() {
     assert_eq!(plan["review"]["source_group"], group["id"]);
     assert_eq!(plan["review"]["members"].as_array().unwrap().len(), 2);
     assert!(!output.exists() && !host.root.exists());
+    host.reject(
+        &[
+            &args[..],
+            &[
+                "--defer-images",
+                "--confirm",
+                plan["plan_id"].as_str().unwrap(),
+            ],
+        ]
+        .concat(),
+    );
+    assert!(!output.exists());
     let confirm = |review: &Value| {
         host.run(
             &[

@@ -73,13 +73,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         fs::rename(recovered, &old)?;
         old
     };
-    let prepared = prepare(
-        root,
-        &old,
-        source,
-        Some(&opts.name),
-        inventory.group.is_some(),
-    )?;
+    let prepared = prepare(root, &old, source, Some(&opts.name), false)?;
     let cfg = &prepared.cfg;
     let source_limit = prepared.source_limit;
     let limit = override_limit.unwrap_or(source_limit);
@@ -150,7 +144,7 @@ pub(crate) fn prepare(
     old: &Path,
     source: &str,
     name: Option<&str>,
-    group: bool,
+    defer_images: bool,
 ) -> Result<Prepared> {
     // A portable lock intentionally excludes the owner and host authority.
     #[derive(serde::Deserialize)]
@@ -163,17 +157,13 @@ pub(crate) fn prepare(
     }
     let prefs: Portable = toml::from_str(&store::read(&old.join("bay.lock"))?)?;
     require!(prefs.id.to_string() == source, "source identity changed");
-    require!(
-        !group || prefs.barrier.kind == "process",
-        "group member recovery requires a Process Draft"
-    );
     let points = bay_history::list(old)?;
     bay_history::verify_protected(old)?;
     for point in &points {
         bay_history::verify(old, &point.id)?;
     }
-    let mut barrier = prefs.barrier;
-    let expected = barrier.inventory.take();
+    let mut barrier = prefs.barrier.clone();
+    barrier.inventory = None;
     let request = toml::toml! {
         schema=1
         profiles=[]
@@ -205,9 +195,14 @@ pub(crate) fn prepare(
         .get_or_insert_with(|| "standalone".into());
     request.insert("lifecycle".into(), toml::Value::try_from(lifecycle)?);
     let source_limit = bay_history::retention(old)?.max_storage;
-    let cfg = config::resolve(root, &toml::to_string(&request)?, 1)?;
+    let text = toml::to_string(&request)?;
+    let cfg = if defer_images {
+        config::offline_lock(root, &text, &prefs.barrier)?
+    } else {
+        config::resolve(root, &text, 1)?
+    };
     require!(
-        cfg.barrier.inventory == expected,
+        cfg.barrier == prefs.barrier,
         "reinstall the exact approved image before forking"
     );
     Ok(Prepared {

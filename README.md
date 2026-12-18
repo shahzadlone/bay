@@ -547,7 +547,7 @@ bay group show backend
 bay group backup backend --key "$KEY" --out "$FILE" -n
 ```
 
-Keep `backup_sha256` from the confirmed backup separately. Choose **import** for inactive files or [fork the group](docs/reference/rust.md#recover-the-entire-group-as-offline-drafts) for independent Process Drafts in a new registry. Neither transfers ownership. Use an absolute output path in a private directory.
+Keep `backup_sha256` from the confirmed backup separately. Choose **import** for inactive files or [fork the group](docs/reference/rust.md#recover-the-entire-group-as-offline-drafts) for independent offline Drafts in a new registry. For mixed barriers, `--defer-images` preserves each pin until you install the matching image. Neither transfers ownership. Use an absolute output path in a private directory.
 
 ```sh
 bay verify --key "$KEY" --sha256 "$backup_sha256" "$FILE"

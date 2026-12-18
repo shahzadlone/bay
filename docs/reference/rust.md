@@ -740,7 +740,7 @@ Keep both key and output outside every member's original and shortcut folders. B
 
 ### Recover the entire group as offline Drafts
 
-When all members are Process Drafts, recover the group into a **new, nonexistent registry**. The output's parent must already be private (0700). Use absolute paths and the digest from the trusted backup receipt. The original registry need not exist.
+Recover the group into a **new, nonexistent registry**. The output's parent must already be private (0700). Use absolute paths and the digest from the trusted backup receipt. The original registry need not exist.
 
 ```sh
 bay group fork --key "$keys/recovery" --sha256 "$backup_sha256" --out "$disk/new-registry" "$disk/backend.bay" -n
@@ -750,6 +750,8 @@ BAY_HOME="$disk/new-registry" bay ancestry --id api
 ```
 
 The preview authenticates and privately extracts the whole kit. Confirmation prepares all members before publishing the registry in one no-replace rename. Budget failures, unsupported barriers and collisions cannot publish a subset. Allow room for extracted files and each new Beginning. The group keeps its name and membership under new UUIDs. Each Bay starts offline with a shell, private files and separate ancestry. Reinstall tools and approve settings before use. If the reply is lost, inspect `group-fork.json` in the new registry for the old-to-new ID mapping. Never assume a failed reply means the output is absent.
+
+**Mixed barriers:** the new registry has no runtime images. By default missing images block recovery. Add `--defer-images` to both preview and confirmation to keep each original barrier and exact image pin without installing it. Review `members[].barrier` and `requires_image_install`. This is offline file recovery, not a boot test. Install the matching image in the **new** registry before opening an image-backed Bay. The flag never substitutes Process, imports a VM disk or grants access to an old registry. A changed flag requires a new approval.
 
 This is a fork, **not a move**. It does not revoke the old registry, authorize shared writers or transfer live terminals. Keep the old archive independently.
 
@@ -771,7 +773,7 @@ bay fork api-recovered --key "$keys/recovery" --member "$uuid" "$disk/backend.ba
 bay ancestry --id api-recovered
 ```
 
-Bay checks **the entire encrypted kit**, including members you did not select, but extracts only the selected member. A different kit invalidates approval. This path accepts Process Drafts only: it will not quietly downgrade another barrier. You get a fresh offline identity and shell, independent Beginning and retained ancestry. The original group, bindings, peer channels and grants do not follow. This is a fork, not a handoff.
+Bay checks **the entire encrypted kit**, including members you did not select, but extracts only the selected member. A different kit invalidates approval. As with a single-project fork, install the exact image first for an image-backed member. Bay preserves the barrier and refuses a missing or different image. You get a fresh offline identity and shell, independent Beginning and retained ancestry. The original group, bindings, peer channels and grants do not follow. This is a fork, not a handoff.
 
 ## Rebuild a toolchain
 

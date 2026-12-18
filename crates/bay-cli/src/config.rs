@@ -505,6 +505,19 @@ fn preferences(root: &Path, text: &str, generation: u64) -> Result<Config> {
     Ok(config)
 }
 
+/// Restore an authenticated image pin into a fresh offline registry. This
+/// validates only the lock, not image availability or launch readiness.
+pub(crate) fn offline_lock(root: &Path, text: &str, barrier: &Barrier) -> Result<Config> {
+    let mut cfg = preferences(root, text, 1)?;
+    cfg.barrier.inventory.clone_from(&barrier.inventory);
+    require!(
+        cfg.barrier == *barrier,
+        "restored barrier differs from the archived pin"
+    );
+    cfg.validate()?;
+    Ok(cfg)
+}
+
 /// Compare policy inputs without opening a runtime image or installing files.
 pub(crate) fn pending(root: &Path, ws: &Path, active: &Config) -> Result<bool> {
     let text = store::read(&ws.join("bay.toml"))?;

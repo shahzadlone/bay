@@ -22,6 +22,9 @@ pub(super) struct Options {
     #[arg(long)]
     out: PathBuf,
     archive: PathBuf,
+    /// Preserve unavailable image pins without installing or running an image.
+    #[arg(long)]
+    defer_images: bool,
     #[arg(short = 'n', long, conflicts_with = "confirm")]
     dry_run: bool,
     #[arg(long)]
@@ -78,7 +81,13 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
     let mut selection = Vec::with_capacity(kit.members.len());
     for source in &kit.members {
         let old = restored.join(source.to_string());
-        let prepared = fork::prepare(&registry, &old, &source.to_string(), None, true)?;
+        let prepared = fork::prepare(
+            &registry,
+            &old,
+            &source.to_string(),
+            None,
+            opts.defer_images,
+        )?;
         require!(
             names.insert(prepared.cfg.name.clone()),
             "duplicate workspace name in group kit"
@@ -86,13 +95,14 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
         let limit = prepared.source_limit;
         let member = json!({"source":source,"name":prepared.cfg.name,"source_points":prepared.points,
             "max_storage":limit,"checkpoint_policy":prepared.cfg.checkpoints.effective(),
-            "lifecycle":prepared.cfg.lifecycle});
+            "lifecycle":prepared.cfg.lifecycle,"barrier":prepared.cfg.barrier,
+            "requires_image_install":prepared.cfg.barrier.image.is_some()});
         selection.push((old, prepared));
         members.push(member);
     }
     let review = json!({"action":"group_fork","archive_sha256":opts.sha256,"destination":opts.out,
         "source_group":kit.id,"revision":kit.revision,"name":kit.name,"members":members,
-        "barrier":"process","network":"off","entry":"shell","writer_transfer":false,
+        "defer_images":opts.defer_images,"network":"off","entry":"shell","writer_transfer":false,
         "effect":"New owner, group and Draft IDs. Preserve source checkpoints as ancestry. No bindings, grants, peer channels or automatic launch. Inspect startup files before opening."});
     let plan = config::digest(&(&review, &bound))?;
     let Some(approval) = &opts.confirm else {
