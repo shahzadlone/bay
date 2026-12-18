@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import shlex
+import shutil
 import uuid
 
 from lab import FIX, digest, eventually, require
@@ -43,7 +44,35 @@ PROFILE = {
 }
 
 
-def exercise(lab, bridge, backend, probe, generations):
+def recover(lab, run, ws, ident, source):
+    archive, key = lab.root / 'range.bay', lab.root / 'recovery.key'
+    run('checkpoint', '--id', ident, '--label', 'tested')
+    expected = inventory(ws, ('project', 'home/.omp/agent/sessions', 'home/.vimrc', 'history'))
+    run('keygen', key)
+    run('export', '--id', ident, '--key', key, '--out', archive)
+    run('emergency-stop', '--all')
+    shutil.rmtree(source)
+    shutil.rmtree(lab.stores['coding'])
+    lab.stores['replay'] = lab.root / 'replay'
+
+    def replay(*args):
+        return lab.bay(*args, dest='replay').stdout.strip()
+
+    replay('init')
+    request = ['fork', 'offline', '--key', key, archive]
+    plan = json.loads(replay(*request, '-n'))['plan_id']
+    restored = replay(*request, '--confirm', plan)
+    target = lab.stores['replay'] / 'workspaces' / restored
+    actual = inventory(target, ('project', 'home/.omp/agent/sessions', 'home/.vimrc'))
+    actual.update(inventory(target / 'ancestry' / ident, ('history',)))
+    require(expected == actual, 'recovered project, index, permissions, profile, sessions or history differ')
+    status = json.loads(replay('plan', restored))
+    require(status['network'] == 'off' and status['entry_kind'] == 'shell', 'fork inherited startup or network')
+    require(replay('exec', restored, '--', 'make', 'check').endswith('passed 288'), 'offline rebuild failed')
+    print('Tracked edit: original untouched, full source-free fork and offline rebuild passed')
+
+
+def exercise(lab, bridge, backend, probe, generations, *, tracked=False):
     root = lab.root
     lab.stores['coding'] = root / 'coding'
     source = root / 'range'
@@ -58,12 +87,27 @@ def exercise(lab, bridge, backend, probe, generations):
               '--session-id', sid, '-p', task]
     check = ['python3', '-IB', 'probe.py', *lab.canary_paths, str(bridge.server_port), 'inference']
     files = dict(FILES, **{'probe.py': probe, 'delegate.sh': 'set -eu\n' + shlex.join(check) + '\nexec ' + shlex.join(worker) + '\n'})
+    if tracked:
+        files = dict(FILES)
+        del files['src/fallback.c']
+        files['src/clamp.c'] = ('#include "clamp.h"\nint clamp(int n, int lo, int hi) {\n'
+                                '    if (n < lo) return lo;\n    if (n > hi) return lo;\n    return n;\n}\n')
     for name, data in files.items():
         path = source / name
         path.parent.mkdir(exist_ok=True)
         path.write_text(data)
+        if tracked:
+            path.chmod(0o644)
+            if path.parent != source:
+                path.parent.chmod(0o755)
     lab.cmd(['/bin/sh', '-ec', 'git init -q -b main --template=; git add .; '
              'git -c user.name=Lab -c user.email=lab@example.invalid commit -qm initial'], cwd=source)
+    if tracked:
+        (source / 'note').write_text('staged')
+        lab.cmd(['git', 'add', 'note'], cwd=source)
+        (source / 'note').write_text('unstaged')
+        (source / 'build').mkdir()
+        (source / 'build/local').write_bytes(b'ignored\x00bytes')
     expected = inventory(source, ('.',))
 
     def run(*args):
@@ -72,6 +116,12 @@ def exercise(lab, bridge, backend, probe, generations):
     run('init')
     # Provider slots are not profile files, including this synthetic lab slot.
     require(backend['apiKey'] == 'synthetic-only', 'personal provider prohibited')
+    rejected = root / 'provider.json'
+    rejected.write_text(json.dumps(dict(providers=dict(inference=backend))))
+    result = lab.bay('profile', 'diff-file', '--channel', 'unsafe', '--mode', 'seed',
+                     '--to', '.omp/agent/models.yml', rejected, dest='coding', expect=False)
+    require(result.returncode and 'contents withheld' in result.stderr
+            and 'synthetic-only' not in result.stdout + result.stderr, 'provider profile not safely refused')
     profile = PROFILE
     enrollment = []
     for index, (name, text) in enumerate(profile.items()):
@@ -101,10 +151,13 @@ def exercise(lab, bridge, backend, probe, generations):
     mark = log.stat().st_size
     prompt = ('Delegate the fix to the coding agent. Call bash once with command `sh delegate.sh` '
               'and timeout 150 seconds. Wait for the result, then answer done.')
+    if tracked:
+        prompt = ('Use bash to edit src/clamp.c with sed -i. On line 4 only, replace lo with hi. '
+                  'Use the line number as the sed address. Keep everything else unchanged. Reply done.')
     lab.send(pane, prompt)
     def finished():
         paths = list(journals.rglob('*.jsonl'))
-        return (any(sid in p.name and complete(p, 0) for p in paths)
+        return ((tracked or any(sid in p.name and complete(p, 0) for p in paths))
                 and any(sid not in p.name and complete(p, 0) for p in paths))
     try:
         eventually(finished, 195, 'parent and child assistant completion')
@@ -138,19 +191,29 @@ def exercise(lab, bridge, backend, probe, generations):
         return calls[-1]['arguments'], result
 
     invocation, receipt = tool(selected, 'bash')
-    require(invocation.get('command') == 'sh delegate.sh' and 'nested-confined' in str(receipt['content']),
-            'delegation was not executed by the model tool call')
-    write, _ = tool(sid, 'write')
     changed = 'src/clamp.c'
     after = inventory(ws / 'project', ('.',))
-    require(changed not in before and after.pop(changed, None) and before == after
-            and inventory(source, ('.',)) == expected,
-            'missing change, collateral damage or host write')
-    require(write['content'].strip() == (ws / 'project' / changed).read_text().strip(), 'worker output mismatch')
-    require(generations(log, mark) >= 4 and not bridge.unapproved, 'missing generation or unauthorized upstream')
+    if tracked:
+        require('sed' in invocation['command'] and changed in invocation['command'], 'unexpected edit command')
+        require(before.pop(changed)[0] == after.pop(changed)[0] == 0o100644, 'changed source mode')
+        fixed = files[changed].replace('if (n > hi) return lo;', 'if (n > hi) return hi;')
+        require((ws / 'project' / changed).read_text() == fixed, 'unexpected tracked edit: ' + invocation['command'][:200])
+    else:
+        require(invocation.get('command') == 'sh delegate.sh' and 'nested-confined' in str(receipt['content']),
+                'delegation was not executed by the model tool call')
+        write, _ = tool(sid, 'write')
+        require(changed not in before and after.pop(changed, None), 'missing new file')
+        require(write['content'].strip() == (ws / 'project' / changed).read_text().strip(), 'worker output mismatch')
+    require(before == after and inventory(source, ('.',)) == expected, 'collateral damage or host write')
+    require(generations(log, mark) >= (2 if tracked else 4) and not bridge.unapproved,
+            'missing generation or unauthorized upstream')
     require(run('exec', ident, '--', 'make', 'check').endswith('passed 288'), 'held-out build failed')
-    manifest = dict(files=FILES, probe=probe, profile=profile, task=task, prompt=prompt, parent=parent, backend=backend)
-    print('Delegation: model bash -> OMP write; original unchanged; revoked before C rebuild and 288 assertions')
+    manifest = dict(files=files if tracked else FILES, profile=profile, prompt=prompt, parent=parent, backend=backend)
+    if tracked:
+        recover(lab, run, ws, ident, source)
+    else:
+        manifest.update(probe=probe, task=task)
+        print('Delegation: model bash -> OMP write; original unchanged; revoked before C rebuild and 288 assertions')
     print('Fixture SHA256:', hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest())
     for tool_path in [lab.bin, lab.image, lab.herd[0], FIX/'llama/llama-server', lab.qwen3,
                       '/usr/bin/cc', '/usr/bin/make', '/usr/bin/git', '/usr/bin/bwrap']:

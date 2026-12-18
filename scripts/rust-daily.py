@@ -1362,11 +1362,11 @@ def close_daily(lab):
     require(not errors, 'daily emergency cleanup failed: ' + '; '.join(errors))
 
 
-def continuation(lab, delegation):
-    if delegation:
-        import rust_delegation as drill
+def continuation(lab, args):
+    if args.delegation_only or args.tracked_edit_only:
+        from rust_delegation import exercise
     else:
-        import rust_continuation as drill
+        from rust_continuation import exercise
     lab.herdr = lab.background([*lab.herd, 'server'], 'herdr.log')
     eventually(lab.sock.is_socket, 10, 'private Herdr server')
     lab.canary_paths = []
@@ -1379,7 +1379,8 @@ def continuation(lab, delegation):
                                                        maxTokens=512, reasoning=False, input=['text'])])
     generations = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since']
     with inference(lab) as bridge:
-        drill.exercise(lab, bridge, backend, PROBE, generations)
+        options = {'tracked': True} if args.tracked_edit_only else {}
+        exercise(lab, bridge, backend, PROBE, generations, **options)
     require(all(Path(p).read_text() == 'fixture' for p in lab.canary_paths), 'canary changed')
 
 
@@ -1398,8 +1399,11 @@ def main():
                           help='only the real Herdr coding, stopped resume and independent fork drill (requires --qwen3)')
     scenario.add_argument('--delegation-only', action='store_true',
                           help='only agent-invoked coding and the independent C build (requires --qwen3)')
+    scenario.add_argument('--tracked-edit-only', action='store_true',
+                          help='only tracked source editing and a source-free offline rebuild (requires --qwen3)')
     args = parser.parse_args()
-    if (args.continuation_only or args.delegation_only) and not args.qwen3:
+    isolated = args.continuation_only or args.delegation_only or args.tracked_edit_only
+    if isolated and not args.qwen3:
         parser.error('isolated coding drills require --qwen3')
     require(__debug__ and os.getuid() != 0, 'run unprivileged without -O')
     # A parent and coding child overlap. Use the existing smaller prefill
@@ -1422,8 +1426,8 @@ def main():
                 gentle_gate(lab)
             lab.begin_guard()
             print('OMP SHA256:', digest(args.omp))
-            if args.continuation_only or args.delegation_only:
-                return continuation(lab, args.delegation_only)
+            if isolated:
+                return continuation(lab, args)
             with tempfile.TemporaryDirectory(dir='/dev/shm', prefix='bay-proof-') as inputs:
                 endpoint.inputs = Path(inputs)
                 exercise(lab, args.omp, endpoint, args.qwen)
