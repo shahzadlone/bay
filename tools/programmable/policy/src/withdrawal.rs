@@ -1,9 +1,32 @@
 //! Local withdrawal is unconditional once the issuer is authenticated. Provider
 //! actions are separately retried, never a prerequisite for local denial.
-use super::{Error, Grant, Grants, Pin, Result, Route, Target, Uuid, VerifiedCaller};
+use super::{Error, Grants, Pin, Principal, Result, Route, Target, Uuid, VerifiedCaller};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+mod journal;
+pub(super) use journal::Journal;
+
+/// A provider-side withdrawal address, never an authorization or a bearer token.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Binding {
+    pub id: Uuid,
+    pub subject: Principal,
+    pub target: Target,
+    pub policy: Pin,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Record {
+    pub(super) binding: Binding,
+    issuer: Principal,
+    parent: Option<Uuid>,
+    state: State,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum State {
     LocalOnly,
     Pending,
@@ -26,20 +49,30 @@ pub trait Provider {
     fn identity(&self) -> Uuid;
     /// Idempotent by grant and policy. Return None on disconnect, ambiguity,
     /// unsupported per-binding withdrawal, or any other unverified result.
-    fn withdraw_and_verify(&mut self, grant: &Grant) -> Option<Confirmation>;
+    fn withdraw_and_verify(&mut self, grant: &Binding) -> Option<Confirmation>;
 }
 
 impl Grants {
     fn branch(&self, caller: &impl VerifiedCaller, id: Uuid) -> Result<Vec<Uuid>> {
-        let root = self.0.get(&id).ok_or(Error::Denied)?;
-        if root.issuer != caller.principal() || root.grant.target.audience != caller.audience() {
+        let (issuer, audience) = if let Some(root) = self.active.get(&id) {
+            (root.issuer, root.grant.target.audience)
+        } else {
+            let root = self.withdrawn.get(&id).ok_or(Error::Denied)?;
+            (root.issuer, root.binding.target.audience)
+        };
+        if issuer != caller.principal() || audience != caller.audience() {
             return Err(Error::Denied);
         }
         // Only withdrawals need reverse edges. Iterate rather than recurse on
         // delegation depth. Every edge points to a previously issued grant.
         let mut children = BTreeMap::<_, Vec<_>>::new();
-        for (child, entry) in &self.0 {
-            if let Some(parent) = entry.parent {
+        let active = self.active.iter().map(|(id, entry)| (id, entry.parent));
+        let retired = self
+            .withdrawn
+            .iter()
+            .map(|(id, record)| (id, record.parent));
+        for (child, parent) in active.chain(retired) {
+            if let Some(parent) = parent {
                 children.entry(parent).or_default().push(*child);
             }
         }
@@ -58,13 +91,31 @@ impl Grants {
     pub fn withdraw(&mut self, caller: &impl VerifiedCaller, id: Uuid) -> Result<Report> {
         let mut report = Report::new();
         for grant in self.branch(caller, id)? {
-            let entry = self.0.get_mut(&grant).ok_or(Error::Denied)?;
-            let state = entry.withdrawal.get_or_insert(match entry.grant.target.route {
-                Route::Provider(_) => State::Pending,
-                Route::Local => State::LocalOnly,
-            });
-            report.insert(grant, state.clone());
+            if let Some(entry) = self.active.remove(&grant) {
+                let state = match entry.grant.target.route {
+                    Route::Provider(_) => State::Pending,
+                    Route::Local => State::LocalOnly,
+                };
+                self.withdrawn.insert(
+                    grant,
+                    Record {
+                        binding: Binding {
+                            id: grant,
+                            subject: entry.grant.subject,
+                            target: entry.grant.target,
+                            policy: entry.grant.policy,
+                        },
+                        issuer: entry.issuer,
+                        parent: entry.parent,
+                        state,
+                    },
+                );
+            }
+            report.insert(grant, self.withdrawn[&grant].state.clone());
         }
+        // Local denial survives even a failed commit. Never acknowledge an
+        // intent or contact a provider until the complete branch is durable.
+        self.persist()?;
         Ok(report)
     }
 
@@ -77,23 +128,27 @@ impl Grants {
         provider: &mut impl Provider,
     ) -> Result<Report> {
         let ids = self.branch(caller, id)?;
-        let root = &self.0[&id];
-        if root.withdrawal.is_none() || root.grant.target.route != Route::Provider(provider.identity()) {
+        let root = self.withdrawn.get(&id).ok_or(Error::Denied)?;
+        if root.binding.target.route != Route::Provider(provider.identity()) {
             return Err(Error::Denied);
         }
+        self.persist()?;
         let mut report = Report::new();
         for grant in ids {
-            let entry = self.0.get_mut(&grant).ok_or(Error::Denied)?;
-            let state = entry.withdrawal.as_mut().ok_or(Error::Denied)?;
-            if *state == State::Pending {
-                if let Some(proof) = provider.withdraw_and_verify(&entry.grant).filter(|proof| {
-                    proof.grant == grant && proof.policy == entry.grant.policy && proof.target == entry.grant.target
+            let entry = self.withdrawn.get_mut(&grant).ok_or(Error::Denied)?;
+            if entry.state == State::Pending {
+                let binding = &entry.binding;
+                if let Some(proof) = provider.withdraw_and_verify(binding).filter(|proof| {
+                    proof.grant == grant
+                        && proof.policy == binding.policy
+                        && proof.target == binding.target
                 }) {
-                    *state = State::Confirmed(proof.evidence);
+                    entry.state = State::Confirmed(proof.evidence);
                 }
             }
-            report.insert(grant, state.clone());
+            report.insert(grant, entry.state.clone());
         }
+        self.persist()?;
         Ok(report)
     }
 }

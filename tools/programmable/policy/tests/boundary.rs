@@ -220,7 +220,7 @@ fn withdrawal_distinguishes_local_pending_and_confirmed_per_descendant() {
     }
     impl Provider for Directory {
         fn identity(&self) -> Uuid { self.identity }
-        fn withdraw_and_verify(&mut self, grant: &Grant) -> Option<Confirmation> {
+        fn withdraw_and_verify(&mut self, grant: &withdrawal::Binding) -> Option<Confirmation> {
             self.calls.push(grant.id);
             self.bindings.remove(&grant.id);
             if self.lost_reply && grant.id == id(7) {
@@ -279,6 +279,152 @@ fn withdrawal_distinguishes_local_pending_and_confirmed_per_descendant() {
     grants.issue(&owner, owner.grant(30)).unwrap();
     assert_eq!(grants.withdraw(&owner, id(30)).unwrap()[&id(30)], State::LocalOnly);
     assert!(matches!(grants.reconcile(&owner, id(30), &mut provider), Err(Error::Denied)));
+}
+
+#[test]
+fn durable_withdrawal_replays_only_uncertain_bindings_without_restoring_access() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use withdrawal::{Binding, Confirmation, Provider, State};
+    struct Remote(Vec<Uuid>);
+    impl Provider for Remote {
+        fn identity(&self) -> Uuid { id(60) }
+        fn withdraw_and_verify(&mut self, binding: &Binding) -> Option<Confirmation> {
+            self.0.push(binding.id);
+            if binding.id == id(7) && self.0.len() == 2 {
+                return None;
+            }
+            Some(Confirmation { grant: binding.id, target: binding.target.clone(),
+                policy: binding.policy.clone(), evidence: Pin::digest(binding.id.as_bytes()) })
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let path = dir.path().join("private");
+    let state = path.join("withdrawals.v1");
+    let (owner, child, leaf) = (Session::new(1), Session::new(2), Session::new(3));
+    let audience = owner.audience();
+    let mut remote = Remote(Vec::new());
+    let mut grants = Grants::create(&path, audience).unwrap();
+    assert!(Grants::open(&path, audience).is_err());
+    grants.issue(&owner, child.grant(10)).unwrap();
+    grants.delegate(&child, id(10), leaf.grant(7)).unwrap();
+    grants.issue(&owner, leaf.grant(20)).unwrap();
+    let review = grants.prepare(&leaf, leaf.edit(20)).unwrap();
+    grants.withdraw(&owner, id(10)).unwrap();
+    drop(grants);
+    assert!(Grants::open(&path, id(81)).is_err());
+    let data = fs::read_to_string(&state).unwrap();
+    for forbidden in ["limits","operations","src/main.js", &id(20).to_string()] {
+        assert!(!data.contains(forbidden));
+    }
+    let mut grants = Grants::open(&path, audience).unwrap();
+    assert_eq!(grants.pending(&owner), [id(10)].into());
+    assert!(grants.pending(&leaf).is_empty());
+    assert!(grants.reconcile(&leaf, id(10), &mut remote).is_err());
+    assert!(remote.0.is_empty());
+    assert!(matches!(grants.prepare(&leaf, leaf.edit(20)),Err(Error::Denied)));
+    assert!(matches!(grants.issue(&owner, child.grant(10)),Err(Error::Conflict)));
+    grants.issue(&owner, leaf.grant(20)).unwrap();
+    assert!(grants.with_recheck(&leaf, review, |_| panic!("stale review")).is_err());
+    let first = grants.reconcile(&owner, id(10), &mut remote).unwrap();
+    assert_eq!(first[&id(7)], State::Pending);
+    assert!(matches!(first[&id(10)],State::Confirmed(_)));
+    grants.prepare(&leaf, leaf.edit(20)).unwrap();
+    drop(grants);
+    let mut grants = Grants::open(&path, audience).unwrap();
+    assert_eq!(grants.pending(&owner),[id(10)].into());
+    let done = grants.reconcile(&owner, id(10), &mut remote).unwrap();
+    assert!(done.values().all(|s| matches!(s,State::Confirmed(_))));
+    drop(grants);
+    let mut grants = Grants::open(&path, audience).unwrap();
+    assert!(grants.pending(&owner).is_empty());
+    assert_eq!(grants.reconcile(&owner,id(10),&mut remote).unwrap(),done);
+    assert_eq!(remote.0,[id(10),id(7),id(7)]);
+    grants.issue(&owner, leaf.grant(40)).unwrap();
+    fs::write(&state,b"broken").unwrap();
+    assert!(matches!(grants.withdraw(&owner,id(40)),Err(Error::Journal)));
+    assert!(matches!(grants.prepare(&leaf,leaf.edit(40)),Err(Error::Revoked)));
+    assert!(matches!(grants.reconcile(&owner,id(40),&mut remote),Err(Error::Journal)));
+    assert_eq!(remote.0.len(),3);
+    drop(grants);
+    assert!(Grants::open(&path,audience).is_err());
+    fs::remove_file(state).unwrap();
+    assert!(Grants::open(&path,audience).is_err());
+    assert!(Grants::create(&path,audience).is_err());
+}
+
+#[test]
+fn interrupted_provider_readback_is_reconciled_after_exit() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use withdrawal::{Binding, Confirmation, Provider, State};
+
+    struct Directory(std::path::PathBuf);
+    impl Provider for Directory {
+        fn identity(&self) -> Uuid { id(60) }
+        fn withdraw_and_verify(&mut self, binding: &Binding) -> Option<Confirmation> {
+            assert_eq!(binding.id, id(7));
+            let marker = self.0.join(binding.id.to_string());
+            if marker.exists() {
+                fs::remove_file(marker).unwrap();
+                // The remote completed, but no confirmation reached the supervisor.
+                std::process::exit(73);
+            }
+            Some(Confirmation {
+                grant: binding.id,
+                target: binding.target.clone(),
+                policy: binding.policy.clone(),
+                evidence: Pin::digest(b"verified absent"),
+            })
+        }
+    }
+    let (owner, child, leaf) = (Session::new(1), Session::new(2), Session::new(3));
+    let audience = owner.audience();
+    const LAB: &str = "BAY_SCOPE_TEST_PRIVATE_LAB";
+    if let Some(path) = std::env::var_os(LAB) {
+        let root = std::path::PathBuf::from(path);
+        let mut grants = Grants::create(&root.join("ledger"), audience).unwrap();
+        grants.issue(&owner, child.grant(10)).unwrap();
+        grants.delegate(&child, id(10), leaf.grant(7)).unwrap();
+        grants.issue(&owner, leaf.grant(20)).unwrap();
+        grants.withdraw(&child, id(7)).unwrap();
+        grants.reconcile(&child, id(7), &mut Directory(root)).unwrap();
+        panic!("did not interrupt provider");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+    for grant in [7, 20] {
+        fs::write(root.join(id(grant).to_string()), b"active").unwrap();
+    }
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "interrupted_provider_readback_is_reconciled_after_exit"])
+        .env(LAB, root).status().unwrap();
+    assert_eq!(status.code(), Some(73));
+    assert!(!root.join(id(7).to_string()).exists());
+    let path = root.join("ledger");
+    let mut grants = Grants::open(&path, audience).unwrap();
+    assert_eq!(grants.pending(&child), [id(7)].into());
+    assert!(grants.pending(&owner).is_empty());
+    assert!(grants.prepare(&child, child.edit(10)).is_err());
+    grants.issue(&owner, owner.grant(10)).unwrap();
+    assert_eq!(grants.withdraw(&owner, id(10)).unwrap().len(), 1);
+    let report = grants.reconcile(&child, id(7), &mut Directory(root.to_owned())).unwrap();
+    assert_eq!(report[&id(7)], State::Confirmed(Pin::digest(b"verified absent")));
+    assert_eq!(fs::read(root.join(id(20).to_string())).unwrap(), b"active");
+    drop(grants);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(Grants::open(&path, audience).is_err());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    let file = path.join("withdrawals.v1");
+    let link = root.join("alias");
+    fs::hard_link(&file, &link).unwrap();
+    assert!(Grants::open(&path, audience).is_err());
+    fs::remove_file(&link).unwrap();
+    fs::rename(&file, &link).unwrap();
+    std::os::unix::fs::symlink(&link, &file).unwrap();
+    assert!(Grants::open(&path, audience).is_err());
 }
 
 #[test]

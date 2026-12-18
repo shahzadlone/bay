@@ -31,6 +31,8 @@ pub enum Error {
     TooLarge,
     #[error("grant identifier already used")]
     Conflict,
+    #[error("withdrawal journal unavailable or inconsistent; do not assume provider withdrawal")]
+    Journal,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -224,12 +226,16 @@ struct Entry {
     grant: Grant,
     issuer: Principal,
     parent: Option<Uuid>,
-    withdrawal: Option<withdrawal::State>,
 }
 
-/// Single-host, single-session grants. No import path or bearer credentials.
+/// Live permissions exist only in this process. Only withdrawals can survive restart.
 #[derive(Default)]
-pub struct Grants(BTreeMap<Uuid, Entry>, Arc<()>);
+pub struct Grants {
+    active: BTreeMap<Uuid, Entry>,
+    session: Arc<()>,
+    withdrawn: BTreeMap<Uuid, withdrawal::Record>,
+    journal: Option<withdrawal::Journal>,
+}
 
 /// Immutable through the review window. The digest must cover all effect inputs.
 #[derive(Debug)]
@@ -285,12 +291,17 @@ impl Grants {
     }
 
     fn active(&self, caller: &impl VerifiedCaller, id: Uuid) -> Result<&Grant> {
-        let entry = self.0.get(&id).ok_or(Error::Denied)?;
+        if let Some(record) = self.withdrawn.get(&id) {
+            return if record.binding.subject == caller.principal()
+                && record.binding.target.audience == caller.audience() {
+                Err(Error::Revoked)
+            } else {
+                Err(Error::Denied)
+            };
+        }
+        let entry = self.active.get(&id).ok_or(Error::Denied)?;
         if entry.grant.subject != caller.principal() || entry.grant.target.audience != caller.audience() {
             return Err(Error::Denied);
-        }
-        if entry.withdrawal.is_some() {
-            return Err(Error::Revoked);
         }
         Ok(&entry.grant)
     }
@@ -302,6 +313,9 @@ impl Grants {
         grant: Grant,
     ) -> Result<()> {
         let limits = &grant.limits;
+        if self.journal.as_ref().is_some_and(|j| j.audience != grant.target.audience) {
+            return Err(Error::Denied);
+        }
         if grant.id.is_nil()
             || !grant.subject.valid()
             || !caller.principal().valid()
@@ -314,7 +328,7 @@ impl Grants {
         {
             return Err(Error::Invalid);
         }
-        if self.0.contains_key(&grant.id) {
+        if self.active.contains_key(&grant.id) || self.withdrawn.contains_key(&grant.id) {
             return Err(Error::Conflict);
         }
         let authority = current(caller, &grant)?;
@@ -337,11 +351,10 @@ impl Grants {
                 return Err(Error::Denied);
             }
         }
-        self.0.insert(grant.id, Entry {
+        self.active.insert(grant.id, Entry {
             grant,
             issuer: caller.principal(),
             parent,
-            withdrawal: None,
         });
         Ok(())
     }
@@ -369,7 +382,7 @@ impl Grants {
         let started = caller.now();
         let policy = self.check(caller, &request, started)?.clone();
         Ok(Review {
-            session: Arc::clone(&self.1),
+            session: Arc::clone(&self.session),
             request,
             principal: caller.principal(),
             policy,
@@ -384,7 +397,7 @@ impl Grants {
         review: Review,
         apply: impl ApplyRequest<T>,
     ) -> Result<T> {
-        if !Arc::ptr_eq(&self.1, &review.session)
+        if !Arc::ptr_eq(&self.session, &review.session)
             || caller.principal() != review.principal
             || self.check(caller, &review.request, review.started)? != &review.policy
         {
