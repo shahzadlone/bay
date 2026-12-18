@@ -544,6 +544,7 @@ fn save_effect(
             "No Stop checkpoint. Current durable files remain.".into(),
         ));
     };
+    let actions::SaveImpact { next, space } = next;
     let mut summary = match next.expiring.as_slice() {
         [] => "No expiry by count".into(),
         [id] => format!("Would expire by count: {id}"),
@@ -557,7 +558,17 @@ fn save_effect(
     } else {
         "One Stop checkpoint"
     };
-    Ok((hash, format!("{cause} · {summary} (estimate)")))
+    let mut effect = format!("{cause} · {summary} (estimate)");
+    if space.low() {
+        let inodes = space
+            .available_inodes
+            .map_or_else(|| "unknown".into(), |n| n.to_string());
+        effect.push_str(&format!(
+            "\r\n Low checkpoint space: {} bytes, {inodes} inodes available. Confirm to save anyway.",
+            space.available_bytes
+        ));
+    }
+    Ok((hash, effect))
 }
 
 fn choose(
@@ -860,7 +871,11 @@ fn choose(
                         selection.save_review = Some(hash);
                         effect = summary;
                     }
-                    Err(_) => return Ok(op),
+                    Err(error) => {
+                        pending = None;
+                        *notice =
+                            format!("Review unavailable: {}", error.to_string().escape_debug());
+                    }
                 }
             }
         }

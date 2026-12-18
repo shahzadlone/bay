@@ -12,10 +12,13 @@ import json
 import os
 import pty
 from pathlib import Path
+import select
 import shutil
 import subprocess
 import sys
 import tempfile
+import termios
+import time
 import tomllib
 
 
@@ -65,7 +68,51 @@ def inventory(ws):
     return result
 
 
+@contextmanager
+def console():
+    master, slave = pty.openpty()
+    try:
+        termios.tcsetwinsize(slave, (35, 132))
+        with subprocess.Popen(['/bay', '-i'], stdin=slave, stdout=slave, stderr=slave,
+                              env=dict(os.environ, TERM='xterm-256color')) as child:
+            def step(keys, expected):
+                if keys:
+                    os.write(master, keys)
+                deadline = time.monotonic() + 5
+                screen = bytearray()
+                while expected not in screen:
+                    left = deadline - time.monotonic()
+                    require(left > 0 and select.select([master], [], [], left)[0], (expected, screen[-900:]))
+                    screen.extend(os.read(master, 65536))
+                return screen
+            try:
+                step(b'', b'Enter open')
+                yield step
+                os.write(master, b'q')
+                require(child.wait(timeout=5) == 0, 'console failed to exit')
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
 def save_pressure(ws):
+    initial = bay('checkpoint', 'list')
+    with console() as step:
+        frame = step(b'c', b'Confirm checkpoint?')
+        require(b'Low checkpoint space' in frame and b'save anyway' in frame, frame)
+        step(b'n', b'Enter open')
+        with exhaust(256):
+            frame = step(b'c', b'1 MiB reserve')
+            require(b'Confirm checkpoint?' not in frame, frame)
+        require(bay('checkpoint', 'list') == initial, 'declined or blocked save changed history')
+        step(b'lpressure test\r', b'Confirm checkpoint?')
+        step(b'y', b'Workspaces')
+    saved = json.loads(bay('checkpoint', 'list'))[0]
+    require(saved['label'] == 'pressure test', 'missing reviewed low-space save')
+    bay('checkpoint', 'verify', saved['id'])
     initial = bay('checkpoint', 'list')
     cmd = ['/bay', 'checkpoint', '--label', 'pressure']
     refused = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
@@ -256,8 +303,11 @@ def warning_boundary():
     initial = bay('checkpoint', 'list')
     clear = json.loads(bay(*args, '-n'))
     require(not clear['storage']['low'], 'expected healthy history volume')
-    with tempfile.TemporaryFile(dir=root) as hold:
+    with console() as step, tempfile.TemporaryFile(dir=root) as hold:
+        frame = step(b'c', b'Confirm checkpoint?')
+        require(b'Low checkpoint space' not in frame, frame)
         os.posix_fallocate(hold.fileno(), 0, 9 << 20)
+        step(b'y', b'storage warning changed')
         low = json.loads(bay(*args, '-n'))
         require(low['storage']['low'] and low['plan_id'] != clear['plan_id'], low)
         stale = subprocess.run(['/bay', *args, '--confirm', clear['plan_id']], capture_output=True, timeout=10)

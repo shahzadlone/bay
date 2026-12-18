@@ -312,11 +312,16 @@ pub(crate) fn pin_review(
     Ok((hash, pending))
 }
 
+pub(crate) struct SaveImpact {
+    pub next: bay_history::NextSave,
+    pub space: bay_history::Capacity,
+}
+
 pub(crate) fn save_review(
     ws: &Path,
     cfg: &Config,
     op: &str,
-) -> Result<(String, Option<bay_history::NextSave>)> {
+) -> Result<(String, Option<SaveImpact>)> {
     require!(
         matches!(op, "stop" | "checkpoint-stop" | "checkpoint")
             || op.strip_prefix("checkpoint ").is_some_and(|label| {
@@ -324,10 +329,16 @@ pub(crate) fn save_review(
             }),
         "invalid save operation"
     );
-    let effect = (op != "stop" || cfg.checkpoints.stop())
-        .then(|| bay_history::next_save(ws, cfg.checkpoints.limit()))
-        .transpose()?;
-    Ok((review_id(cfg, op, &effect)?, effect))
+    if op == "stop" && !cfg.checkpoints.stop() {
+        return Ok((review_id(cfg, op, ())?, None));
+    }
+    let space = bay_history::capacity(&ws.join("history"))?;
+    space.check_write(1)?;
+    let next = bay_history::next_save(ws, cfg.checkpoints.limit())?;
+    // Ordinary free-block fluctuations must not invalidate a review, but
+    // crossing the warning threshold requires a fresh operator decision.
+    let hash = review_id(cfg, op, (&next, space.low()))?;
+    Ok((hash, Some(SaveImpact { next, space })))
 }
 
 // Check under the same controller ownership as capture, not at keypress:
@@ -335,7 +346,7 @@ pub(crate) fn save_review(
 pub(crate) fn check_save(ws: &Path, cfg: &Config, op: &str, review: &str) -> Result<()> {
     require!(
         save_review(ws, cfg, op)?.0 == review,
-        "Checkpoint history or settings changed; review again"
+        "Checkpoint history or settings changed, or storage warning changed; review again"
     );
     Ok(())
 }
@@ -370,7 +381,7 @@ pub(crate) fn manual_save(
     let path = ws.join("history");
     let space = bay_history::capacity(&path)?;
     space.check_write(1)?;
-    if space.low() {
+    if space.low() && review.is_none() {
         warn_space(&path, space);
         if !approved {
             require!(
