@@ -1429,9 +1429,11 @@ def main():
     if isolated and not args.qwen3:
         parser.error('isolated coding drills require --qwen3')
     require(__debug__ and os.getuid() != 0, 'run unprivileged without -O')
-    # A parent and coding child overlap. Use the existing smaller prefill
-    # microbatch for that case without changing context or the safety gate.
-    args.scenario, args.work_pilot, args.image = 'daily', args.delegation_only, args.omp
+    # Overlapping agents and long resumed prompts use the smaller prefill
+    # microbatch. Keep the same context window and admission gates.
+    args.scenario = 'daily'
+    args.work_pilot = args.delegation_only or args.continuation_only
+    args.image = args.omp
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bd-') as root, ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as endpoint:
         os.environ['BAY_E2E_RUN_ROOT'] = root
         lab = Lab(args)

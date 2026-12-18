@@ -46,6 +46,7 @@ def exercise(lab, bridge, backend, probe, generations):
     root = lab.root
     source = root / 'coding-source'
     source.mkdir()
+    (source / 'nested').mkdir()
     (source / 'probe.py').write_text(probe)
     key, archive, recipe = (root / name for name in ('coding.key', 'coding.bay', 'recipe.toml'))
     sid, child = str(uuid.uuid4()), str(uuid.uuid4())
@@ -94,8 +95,9 @@ def exercise(lab, bridge, backend, probe, generations):
     guest = '/home/dev/.omp/agent/'
     journal = None
     log = lab.evidence / 'model.log'
-    factors = secrets.SystemRandom().sample(range(101, 999), 4)
-    for index, name in enumerate(['triple', 'scale', 'convert']):
+    names = ['triple', 'scale', 'convert', 'multiply']
+    factors = secrets.SystemRandom().sample(range(101, 999), 2 * (len(names) - 1))
+    for index, name in enumerate(names):
         if index:
             grant()
             marker, prior_tip, factor = branch(home / journal, factors[2 * index - 2:2 * index])
@@ -113,13 +115,17 @@ def exercise(lab, bridge, backend, probe, generations):
             run('policy', 'revoke', 'inference', '--id', ident)
             run('keygen', key)
             run('export', '--id', ident, '--key', key, '--out', archive)
+            pin = digest(archive)
+            proof = json.loads(run('verify', '--receipt', '--key', key, archive))
+            require(proof['backup_sha256'] == pin and proof['verified']['projects'] == [ident],
+                    'wrong archived conversation generation')
             expected = inventory(ws, ('project', 'home/.omp/agent/sessions'))
             run('emergency-stop', '--all')
             shutil.rmtree(source)
             shutil.rmtree(lab.stores[dest])
             dest = 'replay'
             run('init')
-            ident = approve('fork', 'recovered', '--key', key, archive)
+            ident = approve('fork', 'recovered', '--key', key, '--sha256', pin, archive)
             ws = lab.stores[dest] / 'workspaces' / ident
             home = ws / 'home/.omp/agent'
             require(inventory(ws, ('project', 'home/.omp/agent/sessions')) == expected,
@@ -129,6 +135,9 @@ def exercise(lab, bridge, backend, probe, generations):
             binaries.mkdir()
             shutil.copyfile(lab.image, binaries / digest(lab.image))
             approve('recipe', '--id', ident, '--install', recipe, '--artifacts', binaries)
+            # Prove the installed tool is independent of the staging copy,
+            # and don't charge that extra executable to every later turn.
+            shutil.rmtree(binaries)
             settings = ws / 'bay.toml'
             settings.write_text(settings.read_text().replace('mode = "off"', 'mode = "balanced"')
                                 .replace('kind = "shell"', 'kind = "omp"\nargv = ' + json.dumps(preset)))
@@ -145,9 +154,27 @@ def exercise(lab, bridge, backend, probe, generations):
         if index:
             previous = (home / journal).read_bytes()
             require(json.loads(run('entry', 'status', '--id', ident))['omp'] == sid, 'lost native selection')
-            launch = ('cd ' + shlex.quote(str(source)) + ' && ' + shlex.join(command)
-                      if index == 1 else shlex.join([*command, 'open', ident]))
+            if index == 1:
+                launch = 'cd ' + shlex.quote(str(source / 'nested')) + ' && ' + shlex.join(command)
+            elif index == 2:
+                launch = shlex.join([*command, 'open', ident])
+            else:
+                launch = shlex.join([*command, '-i'])
             lab.cmd([*lab.herd, 'pane', 'run', pane, launch])
+            if index == 3:
+                lab.screen(pane, 'model-console', 'Workspaces', 10)
+                lab.send(pane, '/recovered')
+                lab.screen(pane, 'model-selected', ident, 5)
+                lab.keys(pane, 'Enter')
+                lab.screen(pane, 'model-review', 'Confirm open?', 5)
+                lab.keys(pane, 'Escape')
+                lab.screen(pane, 'model-cancel', 'Enter open', 5)
+                require(not (ws / 'scope').exists() and not (ws / 'control.sock').exists()
+                        and (home / journal).read_bytes() == previous and other.read_bytes() == decoy_bytes,
+                        'cancel opened a writer or changed a conversation')
+                lab.keys(pane, 'Enter')
+                lab.screen(pane, 'model-approve', 'Confirm open?', 5)
+                lab.keys(pane, 'y')
             lab.screen(pane, name + '-agent', 'Qwen', 25)
             prompt = (f'Use write to create {name}.py with a Python function {name}(n) returning n times '
                       'the project multiplier I just told you. Use its literal integer value. Then reply done.')
