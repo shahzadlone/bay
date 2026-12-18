@@ -91,6 +91,11 @@ def capture(lab, archive, key):
     require(hosts[point] != points[point], 'paired fixture did not diverge')
     pin = ['checkpoint', 'pin', point, '--id', ident]
     lab.bay(*pin, '--confirm', json.loads(lab.bay(*pin, '-n').stdout)['plan_id'])
+    (checkout / 'tracked').write_text('new host, no Draft component')
+    host_save = ['checkpoint', 'create', '--id', ident, '--scope', 'host', '--quiesced']
+    approval = json.loads(lab.bay(*host_save, '-n').stdout)['plan_id']
+    host_id = lab.bay(*host_save, '--confirm', approval).stdout.strip()
+    hosts[host_id] = fingerprint(checkout)
     (project / 'tracked').write_text('latest')
     (project / 'old').rename(project / 'renamed')
     (project / 'deleted').unlink()
@@ -103,8 +108,9 @@ def capture(lab, archive, key):
     require(plan['phase'] == 'stopped' and plan['mode'] == 'copy' and plan['network'] == 'off'
             and plan['entry_kind'] == 'exec' and plan['binding'] == str(checkout), 'wrong source state')
     history = json.loads(lab.bay('checkpoint', 'list', '--id', ident).stdout)
-    require([row['id'] for row in history] == list(reversed(points)) and len(points) == 3
-            and history[0]['pinned'] and history[-1]['protected'], 'missing retained checkpoints')
+    require([row['id'] for row in history] == [host_id, *reversed(points)] and len(points) == 3
+            and history[0]['coverage'] == 'host' and history[0]['tree_sha256'] is None
+            and history[1]['pinned'] and history[-1]['protected'], 'missing retained checkpoints')
     trees = {name: fingerprint(ws / name) for name in ('project', 'home', 'history')}
     lab.bay('keygen', key)
     lab.bay('export', '--id', ident, '--key', key, '--out', archive)
@@ -277,7 +283,7 @@ def recover(lab, child, key, owner, ident, trees, points, history, hosts, receip
     preview = json.loads(receive('preview'))
     fork = preview['fork']
     require(target and target != owner and fork['owner'] == target and fork['source'] == ident
-            and fork['network'] == 'off' and fork['entry'] == 'shell' and fork['source_points'] == len(points),
+            and fork['network'] == 'off' and fork['entry'] == 'shell' and fork['source_points'] == len(history),
             'wrong fork review')
     send(preview['plan_id'].encode())
     plan = json.loads(receive('plan'))
@@ -305,7 +311,7 @@ def recover(lab, child, key, owner, ident, trees, points, history, hosts, receip
     print('Verified complete pre-restore tree; no inherited Undo authority.')
     require(receive('private-after-extraction') == trees['project'], 'host extraction changed the private tree')
     lab.note('paired-ancestry', host_inventory=originals, exchange=False)
-    print('Verified Beginning and divergent paired host inventories; no exchange restored.')
+    print('Verified Beginning, divergent pair and independent host-only tree; no exchange restored.')
     pair_recovered(lab, receive, send, plan['id'])
     receive('done')
     require(child.wait(timeout=6) == 0, 'unclean guest shutdown')

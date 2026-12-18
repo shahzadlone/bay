@@ -131,6 +131,11 @@ done
 IFS= read -r hosts
 for point in $hosts; do
     mkdir "host-$point"
+    if [ ! -d "$point" ]; then
+        if bay ancestry --id "$id" "$point" --out "$PWD/host-$point" >unexpected 2>error; then exit 1; fi
+        test ! -s unexpected
+        grep -q 'no workspace component' error
+    fi
     bay ancestry --id "$id" "$point" --out "$PWD/host-$point" --host
     report "host-$point" inventory "host-$point"
 done
