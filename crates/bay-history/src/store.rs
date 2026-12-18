@@ -481,23 +481,45 @@ impl Store {
 
     pub fn checked_manifest(&self, id: &str) -> Result<Manifest> {
         let m = self.load(self.state.locate(id)?)?;
+        Self::check_trees(&m)?;
+        Ok(m)
+    }
+
+    fn check_trees(m: &Manifest) -> Result<()> {
         check(
             m.tree.as_ref().map(Tree::digest).transpose()? == m.tree_sha256
                 && m.host.as_ref().map(Tree::digest).transpose()? == m.host_sha256,
             "tree checksum mismatch",
-        )?;
-        Ok(m)
+        )
     }
 
     pub fn verified(&self, id: &str) -> Result<Manifest> {
         let m = self.checked_manifest(id)?;
+        self.check_objects(&m)?;
+        Ok(m)
+    }
+
+    pub fn verify_index(&self, index: usize) -> Result<()> {
+        let m = self.load(index)?;
+        Self::check_trees(&m)?;
+        self.check_objects(&m)
+    }
+
+    pub fn verified_points(&self) -> Result<Vec<Point>> {
+        self.points(&mut |m, _| {
+            Self::check_trees(m)?;
+            self.check_objects(m)
+        })
+    }
+
+    fn check_objects(&self, m: &Manifest) -> Result<()> {
         for tree in m.trees() {
             tree.verify(&self.objects)?;
         }
         if let Some(session) = &m.session {
             session.stream_from(&self.objects, m.session_space(), std::io::sink())?;
         }
-        Ok(m)
+        Ok(())
     }
 
     pub fn points(&self, inspect: &mut InspectPoint<'_>) -> Result<Vec<Point>> {

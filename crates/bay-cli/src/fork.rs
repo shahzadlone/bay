@@ -157,11 +157,7 @@ pub(crate) fn prepare(
     }
     let prefs: Portable = toml::from_str(&store::read(&old.join("bay.lock"))?)?;
     require!(prefs.id.to_string() == source, "source identity changed");
-    let points = bay_history::list(old)?;
-    bay_history::verify_protected(old)?;
-    for point in &points {
-        bay_history::verify(old, &point.id)?;
-    }
+    let points = bay_history::verify_all(old)?;
     let mut barrier = prefs.barrier.clone();
     barrier.inventory = None;
     let request = toml::toml! {
@@ -208,7 +204,7 @@ pub(crate) fn prepare(
     Ok(Prepared {
         cfg,
         source_limit,
-        points: points.len(),
+        points,
         request,
     })
 }

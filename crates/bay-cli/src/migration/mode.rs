@@ -134,10 +134,7 @@ fn snapshot(ws: &Path, host: &Path, cfg: &Config) -> Result<serde_json::Value> {
         let (copy, original) = bay_history::matching_roots(&ws.join("project"), host)?;
         (Some(copy), original)
     };
-    let points = bay_history::list(ws)?;
-    for point in &points {
-        bay_history::verify(ws, &point.id)?;
-    }
+    let points = bay_history::verified_points(ws)?;
     Ok(
         json!({"host_identity":stamp(host)?,"host":original,"draft":project,
         "history":config::digest(&(points,bay_history::receipts(ws)?,bay_history::retention(ws)?))?,

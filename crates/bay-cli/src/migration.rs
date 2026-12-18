@@ -274,9 +274,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         "select the default shell before switching toolchains"
     );
     bay_profiles::verify_pins(ws, &cfg.pins)?;
-    for point in bay_history::list(ws)? {
-        bay_history::verify(ws, &point.id)?;
-    }
+    bay_history::verify_all(ws)?;
     let mut updated = cfg.clone();
     updated.barrier = target(root, &opt)?;
     require!(

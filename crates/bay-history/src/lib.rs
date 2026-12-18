@@ -240,6 +240,22 @@ pub fn list(ws: &Path) -> Result<Vec<Point>> {
     Store::read(ws)?.points(&mut |_, _| Ok(()))
 }
 
+/// Inspect a single locked history revision, checking every retained object.
+pub fn verified_points(ws: &Path) -> Result<Vec<Point>> {
+    Store::read(ws)?.verified_points()
+}
+
+/// Verify without materializing a second copy of the timeline for count-only callers.
+pub fn verify_all(ws: &Path) -> Result<usize> {
+    let store = Store::read(ws)?;
+    let mut count = 0;
+    for (index, _) in store.retained() {
+        store.verify_index(index)?;
+        count += 1;
+    }
+    Ok(count)
+}
+
 pub fn verify(ws: &Path, id: &str) -> Result<()> {
     Store::read(ws)?.verified(id)?;
     Ok(())
