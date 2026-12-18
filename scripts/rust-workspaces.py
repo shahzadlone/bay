@@ -419,6 +419,11 @@ def group_recovery(base, runsc):
     try:
         proof = run('group', 'receipt', '--plan-id', review['plan_id'], '--sha256', receipt['backup_sha256'])
         assert json.loads(proof) == result
+        cold = json.loads(run('group', 'check', 'mixed'))
+        assert not cold['ok'] and not cold['runtime_probed']
+        for row in cold['members']:
+            assert row['ok'] == (row['barrier'] == 'process') and row['verified_ancestry'] > 0
+            assert row['image_verified'] is (None if row['barrier'] == 'process' else False)
         selected = ['fork', 'isolated', '--member', ids['container'], *common]
         run(*selected, '-n', refused=True)
         for kind in ids:
@@ -426,6 +431,7 @@ def group_recovery(base, runsc):
                 run('exec', 'demo-' + kind, '--', '/bin/bash', '-c', 'echo wrong > fallback', refused=True)
         assert not any(fresh.glob('workspaces/*/project/fallback'))
         run(*install)
+        assert json.loads(run('group', 'check', 'mixed'))['ok']
         new = approve(*selected)
         for kind, name in [(k, 'demo-' + k) for k in ids] + [('container', new)]:
             assert json.loads(run('plan', '--id', name))['barrier'] == kind

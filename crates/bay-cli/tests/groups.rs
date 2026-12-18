@@ -268,6 +268,59 @@ fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
 }
 
 #[test]
+fn group_check_reports_every_member_and_never_repairs_bad_history() {
+    let host = Host::new();
+    let a = host.enroll("alpha");
+    let b = host.enroll("beta");
+    let ws = host.root.join("workspaces").join(&a);
+    fs::write(ws.join("project/private-note"), "not in reports").unwrap();
+    host.ok(&["checkpoint", "--id", &a]);
+    let preview = host.group(&["create", "team", &a, &b, "-n"]);
+    host.group(&[
+        "create",
+        "team",
+        &a,
+        &b,
+        "--confirm",
+        preview["plan_id"].as_str().unwrap(),
+    ]);
+    let check = || host.group(&["check", "team"]);
+    let initial = check();
+    assert_eq!(initial["ok"], true);
+    let first = usize::from(a > b);
+    assert_eq!(initial["members"][first]["verified_points"], 2);
+    let held = fs::File::open(&ws).unwrap();
+    rustix::fs::flock(&held, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    assert_eq!(check()["members"][first]["blocked"], "busy_or_unavailable");
+    drop(held);
+    let object = fs::read_dir(ws.join("history/objects"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let hidden = host.dir.path().join("saved");
+    fs::rename(&object, &hidden).unwrap();
+    let damaged = check();
+    assert_eq!(damaged["ok"], false);
+    assert!(damaged["members"][first]["verified_points"].is_null());
+    assert_eq!(damaged["members"][1 - first]["ok"], true);
+    assert!(!damaged.to_string().contains("private-note"));
+    assert!(!object.exists());
+    fs::rename(hidden, object).unwrap();
+    assert_eq!(check(), initial);
+    let settings = ws.join("bay.toml");
+    let text = fs::read_to_string(&settings).unwrap();
+    fs::write(&settings, format!("{text}\n# unapproved revision\n")).unwrap();
+    assert_eq!(check()["members"][first]["settings_current"], false);
+    fs::write(&settings, text).unwrap();
+    fs::rename(&ws, host.dir.path().join("absent")).unwrap();
+    let missing = check();
+    assert_eq!(missing["members"][first]["blocked"], "unavailable");
+    assert_eq!(missing["members"][1 - first]["ok"], true);
+}
+
+#[test]
 fn group_backup_refuses_bound_shortcuts_and_changed_key_revision() {
     let host = Host::new();
     let id = host.enroll("one");

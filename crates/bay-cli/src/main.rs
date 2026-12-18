@@ -43,6 +43,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay group create NAME MEMBER... -n     review a named selection of local Bays
   bay group update GROUP MEMBER... -n    review complete replacement membership
   bay group list | show GROUP            inspect identities and dependencies
+  bay group check GROUP                  verify stopped Draft files, history and image pins
   bay group writers GROUP                check overlaps with other approved host writers
   bay group backup GROUP --key KEY --out NEW_ARCHIVE -n
   bay group fork --key KEY --sha256 DIGEST --out NEW_REGISTRY ARCHIVE [--defer-images] [-n | --confirm PLAN]

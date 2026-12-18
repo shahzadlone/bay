@@ -1,5 +1,6 @@
 //! Local membership only. A selection is never authority to start or move a writer.
 mod backup;
+mod check;
 mod inventory;
 mod receipt;
 mod recovery;
@@ -18,6 +19,10 @@ use uuid::Uuid;
 #[command(name = "bay group", no_binary_name = true)]
 enum Command {
     Create(Change),
+    /// Inspect each stopped Draft without booting providers or repairing data.
+    Check {
+        group: String,
+    },
     Backup(backup::Backup),
     /// Rebuild independent offline Drafts in a fresh registry.
     Fork(recovery::Options),
@@ -75,6 +80,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         Command::Receipt { plan_id, sha256 } => {
             receipt::inspect(root, &registry, &plan_id, &sha256)
         }
+        Command::Check { group } => check::run(root, &registry.groups[registry.find(&group)?]),
         Command::Backup(opts) => {
             let selected = &registry.groups[registry.find(&opts.group)?];
             backup::run(root, selected, opts)

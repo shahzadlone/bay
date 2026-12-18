@@ -25,7 +25,7 @@ pub(super) struct Backup {
     confirm: Option<String>,
 }
 
-fn inspect(root: &Path, ws: &Path, options: &Backup) -> Result<Value> {
+pub(super) fn stopped(ws: &Path) -> Result<()> {
     for file in [
         "scope",
         "control.sock",
@@ -39,6 +39,11 @@ fn inspect(root: &Path, ws: &Path, options: &Backup) -> Result<Value> {
             "stop and recover all group members first"
         );
     }
+    Ok(())
+}
+
+fn inspect(root: &Path, ws: &Path, options: &Backup) -> Result<Value> {
+    stopped(ws)?;
     let cfg = config::load(root, ws)?;
     require!(
         cfg.workspace.original().is_none(),
@@ -55,9 +60,7 @@ fn inspect(root: &Path, ws: &Path, options: &Backup) -> Result<Value> {
         "review pending settings first"
     );
     bay_profiles::verify_pins(ws, &cfg.pins)?;
-    for point in bay_history::list(ws)? {
-        bay_history::verify(ws, &point.id)?;
-    }
+    bay_history::verify_all(ws)?;
     let manifest = portable::manifest(ws, &cfg)?;
     Ok(
         json!({"id":cfg.id,"generation":cfg.generation,"checkpoints":manifest["history"]["points"],

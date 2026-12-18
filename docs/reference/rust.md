@@ -715,12 +715,15 @@ bay group create backend api database -n
 bay group create backend api database --confirm PLAN
 bay group list
 bay group show backend
+bay group check backend
 bay group writers backend
 bay group update backend database worker -n
 bay group update backend database worker --confirm NEW_PLAN
 ```
 
 Review `previous`, `proposed` and `plan_id` before confirming. `show` reports a membership revision, unavailable UUIDs, approved barriers and dependency IDs without exposing raw host paths. A declared dependency is not proof that its bytes are available. External writers and mount aliases are unknown; group Move is unsupported.
+
+Use `bay group check backend` after recovery or before a backup. It reads each stopped Draft separately, without starting a provider or repairing files. **Read the JSON `ok` field**; command success means the report was produced, not that every member passed. A blocked member reports a reason without hiding the other results. `verified_points` and `verified_ancestry` count checked saves; null means verification failed. `image_verified` is null for Process and false for a missing or mismatched image. Check again after installing images. Current tree readability is not equality with a checkpoint. This is not a consistent group snapshot, an application health check or permission to start a writer.
 
 `writers` checks the approved Live and exchange-enabled original folders against the registered Bays. It detects identical or nested paths and matching directory identities. It lists only selected UUIDs; an overlapping Bay outside the selection contributes a count, not its name or path. A private Draft without exchange is not a writer of its seed directory. `root_observed` means the configured directory was found, not that it is still the one mounted. Missing roots, aliases and external programs prevent a claim of exclusive access. A zero outside count is **not** a clearance to move; the report never stops a writer or expands the group.
 
