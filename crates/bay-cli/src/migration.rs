@@ -113,6 +113,55 @@ fn target(root: &Path, opts: &Options) -> Result<Barrier> {
     }
 }
 
+// Review the key revision, not its contents. A directory's ctime changes when
+// the archive is staged, so bind only its identity and recheck its permissions.
+fn backup_binding(root: &Path, cfg: &Config, key: &Path, out: &Path) -> Result<String> {
+    use std::os::unix::fs::MetadataExt;
+    let dest = out
+        .parent()
+        .ok_or_else(|| Error::Refused("missing backup directory".into()))?;
+    let private = key.symlink_metadata()?;
+    let parent = dest.symlink_metadata()?;
+    require!(
+        key.is_absolute()
+            && key.canonicalize()? == key
+            && private.is_file()
+            && private.nlink() == 1
+            && private.len() == 32
+            && private.mode() & 0o077 == 0
+            && private.uid() == rustix::process::getuid().as_raw()
+            && out.is_absolute()
+            && dest.canonicalize()? == dest
+            && parent.is_dir()
+            && parent.uid() == private.uid()
+            && parent.mode() & 0o022 == 0,
+        "use a private standalone key and an operator-controlled backup directory"
+    );
+    for tree in [
+        Some(root),
+        cfg.workspace.source.as_deref(),
+        cfg.workspace.binding.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        require!(
+            !key.starts_with(tree) && !out.starts_with(tree),
+            "keep the key and backup outside Bay storage and project folders"
+        );
+    }
+    config::digest(&(
+        key,
+        private.dev(),
+        private.ino(),
+        private.ctime(),
+        private.ctime_nsec(),
+        out,
+        parent.dev(),
+        parent.ino(),
+    ))
+}
+
 pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let opt = Options::try_parse_from(args)?;
     require!(
@@ -120,7 +169,9 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         "migration needs a stopped Draft; never copy an original implicitly"
     );
     require!(
-        opt.key.is_absolute() && opt.out.is_absolute() && !opt.out.try_exists()?,
+        opt.key.is_absolute()
+            && opt.out.is_absolute()
+            && matches!(opt.out.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
         "use absolute --key and a new absolute --out path for the cold backup"
     );
     require!(
@@ -181,7 +232,9 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         ))?;
         review["review_id"] = id.into();
     }
+    let binding = backup_binding(root, cfg, &opt.key, &opt.out)?;
     let receipt = serde_json::json!({
+        "backup_binding":binding,
         "workspace":cfg.id,"generation":updated.generation,"source":cfg.barrier,
         "target":updated.barrier,"network":"off","exchange":false,"mode":"copy",
         "backup":opt.out,"key_path":opt.key,"state":tree,"startup_review":startup,
@@ -207,10 +260,15 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     }
     // The automatic checkpoint may expire older points. Back up exactly
     // what the operator reviewed before changing retention or the runtime.
+    require!(
+        binding == backup_binding(root, cfg, &opt.key, &opt.out)?,
+        "backup review expired"
+    );
     bay_transfer::export(ws, &opt.key, &opt.out)?;
     let verified = bay_transfer::verify(&opt.key, &opt.out)?;
     require!(
-        verified.projects == [cfg.id.to_string()]
+        binding == backup_binding(root, cfg, &opt.key, &opt.out)?
+            && verified.projects == [cfg.id.to_string()]
             && tree == crate::portable::manifest(ws, cfg)?
             && store::read(&ws.join("bay.toml"))? == prior
             && store::read(&ws.join("bay.lock"))? == old_lock,

@@ -301,6 +301,8 @@ Stop from another host terminal with `bay stop direct`. Preview `bay restore --i
 
 `bay mode` changes a stopped Process workspace, not its barrier or UUID. The approved source and folder binding must be the same private directory. Stop all other writers, withdraw grants, remove peer channels and finish pending transfers first. Supply a separate recovery key and new archive path outside the project and registry. Each switch verifies a full encrypted backup **before** any configured migration checkpoint can expire older saves.
 
+For both `mode` and `migrate`, use a standalone private key and a new file in an operator-controlled backup directory. Keep both outside the source, bound folder and Bay registry. Replacing the directory or rewriting the key, even at the same path, requires a fresh preview. If a backup was already written before a change was detected, keep it for inspection and choose a different output for the retry.
+
 ```sh
 bay mode draft --id direct --quiesced --allow-exchange --key "$keys/key" --out "$disk/live.bay" -n
 bay mode draft --id direct --quiesced --allow-exchange --key "$keys/key" --out "$disk/live.bay" --confirm PLAN

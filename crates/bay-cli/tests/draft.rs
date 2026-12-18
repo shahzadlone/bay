@@ -1071,7 +1071,9 @@ fn mode_switch_preserves_identity_without_applying_divergent_work() {
     fs::write(ws.join("home/private"), "notes").unwrap();
     f.ok(&["checkpoint", "--id", id]);
     let history = f.json(&["checkpoint", "list", "--id", id]);
-    let backup = base.join("draft.bay");
+    let destination = base.join("backups");
+    fs::create_dir(&destination).unwrap();
+    let backup = destination.join("draft.bay");
     let live = [
         "mode",
         "live",
@@ -1098,6 +1100,15 @@ fn mode_switch_preserves_identity_without_applying_divergent_work() {
     let mut no_auth = live.to_vec();
     no_auth.extend(["--confirm", start["plan_id"].as_str().unwrap()]);
     f.bad(&no_auth);
+    fs::rename(&destination, base.join("renamed")).unwrap();
+    fs::create_dir(&destination).unwrap();
+    assert!(!approve(&start).status.success());
+    assert!(!backup.exists());
+    let key_review = f.json(&live);
+    fs::write(key, [83; 32]).unwrap();
+    assert!(!approve(&key_review).status.success());
+    assert!(!backup.exists());
+    let start = f.json(&live);
     fs::write(ws.join("project/hello"), "private").unwrap();
     f.bad(&live);
     assert!(!approve(&start).status.success());

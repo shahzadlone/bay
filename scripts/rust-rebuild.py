@@ -166,6 +166,18 @@ def rebuild(lab, ws, kind, source, target, other):
         refused(lab, apply, '')
     finally:
         aside.rename(key)
+    # Rewriting the same inode must expire the review, even if the pathname,
+    # mode, size and destination remain unchanged.
+    same_path = json.loads(lab.bay(*move, target, '-n').stdout)
+    original_key = key.read_bytes()
+    try:
+        key.write_bytes(os.urandom(32))
+        refused(lab, [*move, target, '--confirm', same_path['plan_id'], *approval],
+                'migration review expired')
+    finally:
+        key.write_bytes(original_key)
+    current = json.loads(lab.bay(*move, target, '-n').stdout)
+    apply = [*move, target, '--confirm', current['plan_id'], *approval]
     if kind == 'gvisor':
         runtime = lab.env['BAY_RUNSC']
         lab.env['BAY_RUNSC'] = str(lab.root / 'absent-runsc')

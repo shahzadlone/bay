@@ -240,16 +240,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     bay_broker::check_ungranted(ws)?;
     bay_profiles::verify_pins(ws, &cfg.pins)?;
     require!(
-        opt.key.is_absolute()
-            && opt.out.is_absolute()
-            && !opt.out.try_exists()?
-            && !opt.key.canonicalize()?.starts_with(host)
-            && !opt
-                .out
-                .parent()
-                .ok_or_else(|| Error::Refused("backup path required".into()))?
-                .canonicalize()?
-                .starts_with(host),
+        matches!(opt.out.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
         "choose an independent key and a new backup outside the project"
     );
     let prior = store::read(&ws.join("bay.toml"))?;
@@ -276,11 +267,12 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     updated.validate()?;
     let lock = toml::to_string_pretty(&updated)?;
     let state = snapshot(ws, host, cfg)?;
+    let binding = super::backup_binding(root, cfg, &opt.key, &opt.out)?;
     let approval = live
         .then(|| config::digest(&("direct-host-writes", host, &old, &lock, &state)))
         .transpose()?;
     let receipt = json!({"workspace":cfg.id,"generation":updated.generation,"source":cfg.workspace.label(),"target":updated.workspace.label(),
-        "original":host,"network":"off","exchange":opt.allow_exchange,"backup":opt.out,"key_identity":stamp(&opt.key)?,"state":state,
+        "original":host,"network":"off","exchange":opt.allow_exchange,"backup":opt.out,"key_identity":stamp(&opt.key)?,"backup_binding":binding,"state":state,
         "before_save":cfg.checkpoints.before("migrate"),"approve_live":approval,
         "effect":if live {"Edits and in-place restores change the original immediately. The matching private project is retired; the host keeps its timestamps. Existing exchange receipts become archival."}else{"Copy the original once. Edits and restores stay private. No automatic Apply."}});
     let plan = actions::review_id(cfg, "mode", (&receipt, &old, &lock))?;
@@ -311,6 +303,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     let (mut temp, switch) = stage(ws, host, live, opt.allow_exchange)?;
     require!(
         snapshot(ws, host, cfg)? == state
+            && binding == super::backup_binding(root, cfg, &opt.key, &opt.out)?
             && store::read(&ws.join("bay.lock"))? == old
             && store::read(&ws.join("bay.toml"))? == prior,
         "source changed; review again"
