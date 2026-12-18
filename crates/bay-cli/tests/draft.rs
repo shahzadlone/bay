@@ -262,6 +262,105 @@ fn profile_head_changes_require_review_for_each_follower() {
 }
 
 #[test]
+fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new();
+    let path = f._dir.path().join("editor");
+    fs::write(&path, "old").unwrap();
+    let file = path.to_str().unwrap();
+    let diff = f.ok(&[
+        "profile",
+        "diff-file",
+        "--channel",
+        "daily",
+        "--mode",
+        "managed",
+        "--to",
+        ".vimrc",
+        file,
+    ]);
+    let pin = diff.split_whitespace().last().unwrap();
+    f.ok(&[
+        "profile",
+        "publish",
+        "--channel",
+        "daily",
+        "--approve-scope",
+        pin,
+    ]);
+    let id = f.ok(&[
+        "enroll",
+        "active",
+        "--empty",
+        "--yes",
+        "--profile",
+        "@daily",
+    ]);
+    f.ok(&["enroll", "fixed", "--empty", "--yes", "--profile", pin]);
+    let target = f.root.join("workspaces").join(id).join("home/.vimrc");
+    let track = [
+        "profile",
+        "track",
+        "--channel",
+        "daily",
+        "--to",
+        ".vimrc",
+        file,
+    ];
+    let update = ["profile", "update", "--channel", "daily"];
+    let untrack = ["profile", "untrack", "--channel", "daily"];
+    let review = |args: &[&str]| {
+        f.ok(&[args, &["-n"]].concat())
+            .split_once("Review ID: ")
+            .unwrap()
+            .1
+            .to_owned()
+    };
+    let approve = |args: &[&str], hash: &str| f.ok(&[args, &["--confirm", hash]].concat());
+    let before = review(&track);
+    fs::write(&path, "changed").unwrap();
+    f.bad(&[&track[..], &["--confirm", &before]].concat());
+    f.bad(&[&update[..], &["-n"]].concat());
+    fs::write(&path, "old").unwrap();
+    approve(&track, &review(&track));
+    f.bad(&[&track[..], &["-n"]].concat());
+    fs::write(&path, "first revision").unwrap();
+    let stale = review(&update);
+    fs::write(&path, "second revision").unwrap();
+    f.bad(&[&update[..], &["--confirm", &stale]].concat());
+    assert_eq!(f.ok(&["profile", "resolve", "@daily"]), pin);
+    let notice = f.ok(&["plan", "active"]);
+    assert!(notice.contains("source changed"));
+    assert!(!notice.contains(file) && !notice.contains("second revision"));
+    assert_eq!(
+        f.json(&["plan", "fixed"])["source_notices"],
+        serde_json::json!([])
+    );
+    approve(&update, &review(&update));
+    assert_eq!(read(&target), "old");
+    let adopt = ["config", "refresh", "--id", "active"];
+    approve(&adopt, &review(&adopt));
+    assert_eq!(read(&target), "second revision");
+    fs::remove_file(&path).unwrap();
+    let outside = f._dir.path().join("unapproved");
+    fs::write(&outside, "not for publication").unwrap();
+    symlink(&outside, &path).unwrap();
+    f.bad(&[&update[..], &["-n"]].concat());
+    assert!(f.ok(&["plan", "active"]).contains("unavailable"));
+    fs::remove_file(&path).unwrap();
+    fs::hard_link(&outside, &path).unwrap();
+    f.bad(&[&update[..], &["-n"]].concat());
+    fs::remove_file(&path).unwrap();
+    assert!(f.ok(&["plan", "active"]).contains("unavailable"));
+    approve(&untrack, &review(&untrack));
+    assert_eq!(read(&target), "second revision");
+    assert_eq!(
+        f.json(&["plan", "active"])["source_notices"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
 fn pin_policy_preserves_existing_pins_and_allows_release() {
     let f = Fixture::new();
     let ws = f.enroll();

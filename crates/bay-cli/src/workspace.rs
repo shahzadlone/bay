@@ -325,7 +325,7 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
         let legacy = bay_core::list_locked(&registry)?;
         require!(
             workspace.binding.as_ref() == Some(&cwd)
-                && select(root, None)?.is_none()
+                && select(root, None, false)?.is_none()
                 && !legacy.iter().any(|p| {
                     !p.binding.is_empty() && p.phase != "retired" && cwd.starts_with(&p.binding)
                 }),
@@ -406,7 +406,11 @@ fn present(path: &Path) -> Result<bool> {
     }
 }
 
-pub(crate) fn select(root: &Path, query: Option<&str>) -> Result<Option<(PathBuf, Config)>> {
+pub(crate) fn select(
+    root: &Path,
+    query: Option<&str>,
+    opening: bool,
+) -> Result<Option<(PathBuf, Config)>> {
     // UUIDs cannot be names. Recovery must not depend on readable siblings.
     if let Some(key) = query.filter(|q| Uuid::parse_str(q).is_ok_and(|id| id.to_string() == *q)) {
         let base = root.join("workspaces");
@@ -455,6 +459,9 @@ pub(crate) fn select(root: &Path, query: Option<&str>) -> Result<Option<(PathBuf
                 }
             }
         }
+    }
+    if opening && query.is_none() {
+        crate::opening::choose(root, &mut matches)?;
     }
     require!(
         matches.len() <= 1,
@@ -518,6 +525,9 @@ fn preview(root: &Path, ws: &Path, cfg: &Config, next: &Config, hash: &str) -> R
 pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Config>> {
     if !io::stderr().is_terminal() || crate::runtime::state(ws) != "stopped" {
         return Ok(None);
+    }
+    for notice in bay_profiles::source_notices(root, &cfg.profiles) {
+        eprintln!("{notice}");
     }
     match config::pending(root, ws, cfg) {
         Ok(false) => return Ok(None),

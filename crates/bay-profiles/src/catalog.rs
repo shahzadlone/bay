@@ -130,11 +130,22 @@ pub(crate) struct Catalog(Dir);
 
 impl Catalog {
     pub fn open(root: &Path, write: bool) -> Result<Self> {
+        Self::locked(root, write, write)
+    }
+
+    pub(crate) fn locked(root: &Path, create: bool, exclusive: bool) -> Result<Self> {
         let dir = Dir::open(root)?
-            .walk("profiles", write)?
+            .walk("profiles", create)?
             .ok_or(Error::Invalid("no profiles published"))?;
-        dir.lock(write)?;
+        dir.lock(exclusive)?;
         Ok(Self(dir))
+    }
+
+    pub(crate) fn directory(&self, name: &str, create: bool) -> Result<Dir> {
+        require(is_name(name), "expected a lowercase profile name")?;
+        self.0
+            .walk(name, create)?
+            .ok_or_else(|| Error::Unavailable(name.into()))
     }
 
     pub fn names(&self) -> Result<Vec<String>> {
@@ -153,11 +164,7 @@ impl Catalog {
     }
 
     pub fn channel(&self, name: &str, create: bool) -> Result<Channel> {
-        require(is_name(name), "expected a lowercase profile name")?;
-        let dir = self
-            .0
-            .walk(name, create)?
-            .ok_or_else(|| Error::Unavailable(name.to_owned()))?;
+        let dir = self.directory(name, create)?;
         let state = match dir.read("channel.json", 4096)? {
             None => Head::Local(None),
             Some(raw) => serde_json::from_slice(&raw)
@@ -254,7 +261,7 @@ struct Review {
 }
 
 pub(crate) struct Channel {
-    dir: Dir,
+    pub(crate) dir: Dir,
     pub state: Head,
     pub bundle: Bundle,
 }

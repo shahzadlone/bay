@@ -6,7 +6,7 @@ use clap::{Args, Parser, Subcommand};
 use crate::catalog::{Catalog, Channel, Head};
 use crate::model::{Bundle, Mode, is_digest};
 use crate::signed::{self, Trust};
-use crate::{Error, Result, require};
+use crate::{Error, Result, require, tracking};
 
 #[derive(Parser)]
 #[command(
@@ -51,6 +51,20 @@ enum Command {
         to: String,
         source: PathBuf,
     },
+    /// Monitor an already published managed mapping without auto-installing.
+    Track {
+        #[command(flatten)]
+        review: tracking::Review,
+        #[arg(long)]
+        to: String,
+        source: PathBuf,
+    },
+    /// Review and publish the latest tracked source to the local channel.
+    Update(tracking::Review),
+    /// Watch one tracked source in the foreground; never publish or install.
+    Watch(Named),
+    /// Stop reading a source; leave the installed copies untouched.
+    Untrack(tracking::Review),
     /// Publish only the captured bytes of a matching review.
     Publish(Publish),
     /// Resolve a name, @channel, name@digest or digest to a verified revision.
@@ -114,6 +128,19 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
     };
     if let Command::Keygen { out: path } = cmd {
         return Ok(writeln!(out, "{}", signed::keygen(root, &path)?)?);
+    }
+    match cmd {
+        Command::Track { review, to, source } => {
+            return tracking::change(root, review, tracking::Action::Track(source, to), out);
+        }
+        Command::Update(review) => {
+            return tracking::change(root, review, tracking::Action::Update, out);
+        }
+        Command::Watch(name) => return tracking::watch(root, &name.channel, out),
+        Command::Untrack(review) => {
+            return tracking::change(root, review, tracking::Action::Untrack, out);
+        }
+        _ => {}
     }
     let write = !matches!(
         cmd,
@@ -220,7 +247,11 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
             channel.publish(&expect, &release.bundle)?;
             writeln!(out, "{expect}")?;
         }
-        Command::Keygen { .. } => unreachable!(),
+        Command::Keygen { .. }
+        | Command::Track { .. }
+        | Command::Update(_)
+        | Command::Untrack(_)
+        | Command::Watch(_) => unreachable!(),
     }
     Ok(())
 }

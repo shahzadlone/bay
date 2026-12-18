@@ -683,8 +683,16 @@ def exercise(base, runsc, pi, soak):
     settings_file = state / 'workspaces' / editor / 'home/.vimrc'
     def editor_value():
         return run('exec', editor, '--', '/bin/cat', '/home/dev/.vimrc')
-    publish_editor('set relativenumber\n')
-    publish_editor('set nonumber\n')
+    def confirm_profile(*args):
+        token = run(*args, '-n').split('Review ID: ')[1].split()[0]
+        run(*args, '--confirm', token)
+    confirm_profile('profile', 'track', '--channel', 'editor', '--to', '.vimrc', source)
+    source.write_text('set relativenumber\n')
+    assert 'source changed' in run('status', editor)
+    assert json.loads(run('plan', editor))['settings_review'] == 'current'
+    confirm_profile('profile', 'update', '--channel', 'editor')
+    source.write_text('set nonumber\n')
+    confirm_profile('profile', 'update', '--channel', 'editor')
     assert json.loads(run('plan', editor))['settings_review'] == 'pending'
     assert editor_value() == 'set number'
     catalog = state / 'profiles'
@@ -702,6 +710,37 @@ def exercise(base, runsc, pi, soak):
     run(*request, '--confirm', approved)
     assert editor_value() == 'set nonumber'
     assert json.loads(run('plan', editor))['settings_review'] == 'current'
+    source.write_text('set wrap\n')
+    try:
+        terminal(['open', editor], b'source changed', lambda fd, wait, screen: wait(b'Ctrl-]'))
+        run('stop', editor)
+    finally:
+        if (settings_file.parent.parent / 'control.sock').exists():
+            run('emergency-stop', editor)
+    if soak:
+        with subprocess.Popen([BAY, 'profile', 'watch', '--channel', 'editor'], env=env,
+                              cwd=cwd, stdout=subprocess.PIPE, text=True) as watcher:
+            def notice(label):
+                assert select.select([watcher.stdout], [], [], 12)[0], label
+                line = watcher.stdout.readline()
+                assert label in line and str(source) not in line and 'set wrap' not in line, line
+            try:
+                notice('source changed')
+                source.unlink()
+                notice('unavailable')
+                assert editor_value() == 'set nonumber'
+                source.write_text('set nonumber\n')
+                notice('current')
+                confirm_profile('profile', 'untrack', '--channel', 'editor')
+                notice('not tracked')
+                assert watcher.wait(timeout=3) == 0
+            finally:
+                if watcher.poll() is None:
+                    watcher.terminate()
+        print('Watch: redacted drift, missing source, recovery and untrack exit passed')
+    else:
+        confirm_profile('profile', 'untrack', '--channel', 'editor')
+    assert not json.loads(run('plan', editor))['source_notices']
     print('Profiles: missed revisions, cold offline launch and explicit latest adoption passed')
     trial_filter = f"1/{len(json.loads(run('list', '--json')))}  /trial".encode()
     ws = state / 'workspaces' / ident
@@ -1032,6 +1071,51 @@ def exercise(base, runsc, pi, soak):
         if (config.parent / 'control.sock').exists():
             run('emergency-stop', source)
     print('Dashboard: concurrent saves cancelled stale Save, Stop and Save + Stop; fresh Save passed')
+    shared = base / 'shared-shortcut'
+    shared.mkdir()
+    previous = cwd
+    cwd = shared
+    try:
+        first = run('enroll', 'alpha', '--empty', '--bind', '.', '--yes')
+        second = run('enroll', 'beta', '--empty', '--bind', '.', '--yes')
+        def set_default(*args):
+            plan = json.loads(run('default', *args, '-n'))
+            run('default', *args, '--confirm', plan['plan_id'])
+        def refuses_open(reason):
+            result = subprocess.run([BAY], cwd=cwd, env=env, capture_output=True, text=True, timeout=10)
+            assert result.returncode > 0 and reason in result.stderr, result.stderr
+        refuses_open('ambiguous binding')
+        set_default('--id', 'beta')
+        run('rename', 'renamed-beta', '--id', second)
+        run('checkpoint', refused=True)
+        run('stop', refused=True)
+        run('trial', 'create', '--path', 'input', '-n', refused=True)
+        def opens(expected, args):
+            terminal(args, b'Ctrl-]', b'\x1d')
+            assert json.loads(run('plan', expected))['phase'] != 'stopped'
+            run('stop', expected)
+        opens(second, [])
+        opens(first, ['open', 'alpha'])
+        child = shared / 'nested'
+        child.mkdir()
+        nested = run('enroll', 'child-draft', '--empty', '--bind', child, '--yes')
+        cwd = child
+        opens(nested, [])
+        run('default', '--id', 'alpha', '-n', refused=True)
+        cwd = shared
+        shared.rename(base / 'prior-directory')
+        shared.mkdir()
+        refuses_open('another registry or directory')
+        stale = json.loads(run('default', '--id', first, '-n'))
+        run('rename', 'renamed-alpha', '--id', first)
+        run('default', '--id', first, '--confirm', stale['plan_id'], refused=True)
+        set_default('--id', first)
+        opens(first, [])
+        set_default('--clear')
+        run('plan', refused=True)
+        print('Opening default: UUID after rename, nested and explicit selection, stale review and ambiguous mutations passed')
+    finally:
+        cwd = previous
     if soak:
         adopt(settings_text + '\n[lifecycle]\non_empty="keep"\nidle_shutdown_minutes=1\n')
         timer_boundary(run, terminal, ws)

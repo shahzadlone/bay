@@ -12,6 +12,7 @@ mod image;
 mod join;
 mod machine;
 mod migration;
+mod opening;
 mod portable;
 mod qemu;
 mod recipe;
@@ -78,9 +79,13 @@ const HELP: &str = "Bay · Rust Linux preview
   bay exchange enable|disable [-n | --confirm PLAN]
   bay config explain | refresh           inspect settings or review changes
   bay profile list|diff|publish|resolve|status|refresh
+  bay profile track --channel NAME --to DEST ABSOLUTE_FILE {-n | --confirm REVIEW_ID}
+  bay profile update|untrack --channel NAME {-n | --confirm REVIEW_ID}
+  bay profile watch --channel NAME        report changes without publishing
   bay profile refresh --followers NAME -n | --confirm REVIEW_ID
   bay rename NEW_NAME                    keep workspace UUID and history
   bay remap DIR [-n | --confirm PLAN]    change only the local Draft shortcut
+  bay default --id DRAFT|--clear {-n | --confirm PLAN}   choose only for opening here
   bay manifest                           inspect stopped portable Draft
   bay recipe [--install FILE --artifacts DIR {-n | --confirm PLAN}]
   bay tool list | tool prune SHA256 {-n | --confirm PLAN}
@@ -186,6 +191,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
         }
         "trial" => trial::run(&root, &args),
         "tool" => tools::run(&root, &owner, &args[1..]),
+        "default" => opening::run(&root, &owner, &args),
         "fork" => fork::run(&root, &args),
         "upgrade" => upgrade::run(&root, &args),
         "entry"
@@ -269,7 +275,7 @@ fn take_id(args: &mut Vec<String>) -> Result<Option<String>> {
 
 fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
     let id = take_id(&mut args)?;
-    let selected = workspace::select(root, id.as_deref())?;
+    let selected = workspace::select(root, id.as_deref(), args[0] == "open")?;
     let Some((ws, cfg)) = selected else {
         let selected = match bay_core::resolve(root, id.as_deref()) {
             Ok(p) => p,

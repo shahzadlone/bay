@@ -1,0 +1,262 @@
+//! A tracking binding is host authority. Keep it out of bundles, applied
+//! profiles and workspace backups. Observation never advances a channel.
+use crate::{
+    Error, Result,
+    catalog::{Catalog, Channel, Head},
+    files::Dir,
+    model::{Bundle, Mode, canonical, digest, is_name, safe_path},
+    require,
+};
+use clap::Args;
+use serde::{Deserialize, Serialize};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+const RECORD: &str = "tracked.json";
+
+#[derive(Args)]
+pub(super) struct Review {
+    #[arg(long)]
+    channel: String,
+    #[arg(
+        short = 'n',
+        long,
+        conflicts_with = "confirm",
+        required_unless_present = "confirm"
+    )]
+    dry_run: bool,
+    #[arg(long)]
+    confirm: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Binding {
+    version: u8,
+    owner: String,
+    channel: String,
+    source: PathBuf,
+    to: String,
+}
+
+fn owner(root: &Path) -> Result<String> {
+    let bytes = Dir::open(root)?.required("owner", 64)?;
+    let id = std::str::from_utf8(&bytes).unwrap_or_default().trim();
+    require(
+        id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid registry owner",
+    )?;
+    Ok(id.to_owned())
+}
+
+impl Binding {
+    fn read(dir: &Dir) -> Result<Option<Self>> {
+        dir.read(RECORD, 32768)?
+            .map(|raw| {
+                serde_json::from_slice(&raw).map_err(|_| Error::Invalid("invalid tracking record"))
+            })
+            .transpose()
+    }
+
+    fn capture(&self, root: &Path, name: &str, channel: &Channel) -> Result<Bundle> {
+        require(
+            self.version == 1
+                && self.owner == owner(root)?
+                && self.channel == name
+                && self.source.is_absolute()
+                && matches!(channel.state, Head::Local(Some(_))),
+            "tracking requires the original local registry and channel",
+        )?;
+        safe_path(&self.to)?;
+        let entry = channel
+            .bundle
+            .files
+            .iter()
+            .find(|e| e.to == self.to)
+            .ok_or(Error::Invalid("publish a managed file before tracking it"))?;
+        require(
+            entry.mode == Mode::Managed
+                && self
+                    .source
+                    .file_name()
+                    .is_some_and(|s| s == entry.from.as_str()),
+            "tracking requires an existing managed mapping with the same filename",
+        )?;
+        channel
+            .bundle
+            .update_file(root, &self.source, self.to.clone(), Mode::Managed)
+    }
+}
+
+pub(super) enum Action {
+    Track(PathBuf, String),
+    Update,
+    Untrack,
+}
+
+pub(super) fn change(
+    root: &Path,
+    review: Review,
+    action: Action,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let name = review.channel;
+    let catalog = Catalog::locked(root, false, review.confirm.is_some())?;
+    let mut channel = catalog.channel(&name, false)?;
+    let existing = Binding::read(&channel.dir)?;
+    let current = channel
+        .state
+        .current(&name)?
+        .ok_or(Error::Invalid("unpublished channel"))?;
+    let (verb, binding, candidate) = match action {
+        Action::Track(source, to) => {
+            require(existing.is_none(), "untrack the existing source first")?;
+            let binding = Binding {
+                version: 1,
+                owner: owner(root)?,
+                channel: name.clone(),
+                source,
+                to,
+            };
+            let next = binding.capture(root, &name, &channel)?;
+            require(
+                next.id()? == current,
+                "publish matching bytes before tracking",
+            )?;
+            ("track", binding, None)
+        }
+        Action::Update => {
+            let binding = existing.ok_or(Error::Invalid("no tracked source"))?;
+            let next = binding.capture(root, &name, &channel)?;
+            require(next.id()? != current, "tracked file already current")?;
+            ("update", binding, Some(next))
+        }
+        Action::Untrack => (
+            "untrack",
+            existing.ok_or(Error::Invalid("no tracked source"))?,
+            None,
+        ),
+    };
+    let next = candidate.as_ref().map(Bundle::id).transpose()?;
+    let plan = digest(&canonical(&(
+        "tracking-v1",
+        owner(root)?,
+        &name,
+        verb,
+        &binding,
+        current,
+        &next,
+    ))?);
+    let Some(approval) = review.confirm else {
+        writeln!(
+            out,
+            "{verb} @{name}: {:?} -> {:?} (managed)\nPublished: {current}",
+            binding.source, binding.to
+        )?;
+        if let Some(bundle) = candidate {
+            bundle.review(&channel.bundle, out)?;
+            writeln!(
+                out,
+                "Publish {}. Existing Bays still require adoption.",
+                bundle.id()?
+            )?;
+        } else if verb == "track" {
+            writeln!(
+                out,
+                "Allow host checks of this file only. No automatic publication or installation."
+            )?;
+        } else {
+            writeln!(
+                out,
+                "Stop checking the file. Keep all published and installed copies."
+            )?;
+        }
+        writeln!(out, "Review ID: {plan}")?;
+        return Ok(());
+    };
+    require(approval == plan, "tracking review expired; preview again")?;
+    if let (Some(bundle), Some(id)) = (candidate, next) {
+        channel.state = Head::Local(Some(id.clone()));
+        channel.publish(&id, &bundle)?;
+    } else if verb == "track" {
+        channel
+            .dir
+            .write(RECORD, &canonical(&binding)?, 0o600, false)?;
+    } else {
+        channel.dir.remove(RECORD)?;
+    }
+    writeln!(out, "{verb} @{name} confirmed")?;
+    Ok(())
+}
+
+/// Check only mutable channels selected by this Bay. Return redacted
+/// notices, never paths, file text, or errors from the host filesystem.
+pub fn source_notices(root: &Path, profiles: &[String]) -> Vec<String> {
+    let mut notices = Vec::new();
+    for profile in profiles {
+        let name = profile.strip_prefix('@').unwrap_or(profile);
+        if !is_name(name) {
+            continue;
+        }
+        match observe(root, name) {
+            Ok(State::Untracked | State::Current) => (),
+            Ok(State::Changed(_)) => notices.push(format!(
+                "@{name} source changed · bay profile update --channel {name} -n"
+            )),
+            Err(_) => notices.push(format!(
+                "@{name} source or catalog unavailable · keeping approved files"
+            )),
+        }
+    }
+    notices
+}
+
+#[derive(PartialEq)]
+enum State {
+    Untracked,
+    Current,
+    Changed(String),
+}
+
+fn observe(root: &Path, name: &str) -> Result<State> {
+    let catalog = Catalog::open(root, false)?;
+    let dir = catalog.directory(name, false)?;
+    let Some(binding) = Binding::read(&dir)? else {
+        return Ok(State::Untracked);
+    };
+    let channel = catalog.channel(name, false)?;
+    let candidate = binding.capture(root, name, &channel)?;
+    if candidate.files == channel.bundle.files {
+        return Ok(State::Current);
+    }
+    Ok(State::Changed(candidate.id()?))
+}
+
+/// Foreground, opt-in, redacted notifications. Release the catalog lock
+/// between observations so publication and untracking are never blocked.
+pub(super) fn watch(root: &Path, name: &str, out: &mut dyn Write) -> Result<()> {
+    require(is_name(name), "invalid channel")?;
+    let registry = owner(root)?;
+    let mut previous = None;
+    loop {
+        require(owner(root)? == registry, "registry changed")?;
+        let state = observe(root, name).ok();
+        if previous.as_ref() != Some(&state) {
+            let label = match state {
+                Some(State::Untracked) => {
+                    writeln!(out, "@{name} not tracked")?;
+                    return Ok(());
+                }
+                Some(State::Current) => "current",
+                Some(State::Changed(_)) => "source changed · review required",
+                None => "unavailable · keeping approved files",
+            };
+            writeln!(out, "@{name} {label}")?;
+            out.flush()?;
+            previous = Some(state);
+        }
+        std::thread::sleep(std::time::Duration::from_secs(5));
+    }
+}

@@ -275,7 +275,7 @@ struct Seed {
     ttl: u64,
 }
 fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -> Result<()> {
-    let (parent, _) = workspace::select(root, seed.id.as_deref())?
+    let (parent, _) = workspace::select(root, seed.id.as_deref(), false)?
         .ok_or_else(|| Error::Refused("select a parent workspace".into()))?;
     let _guard = runtime::offline(&parent)?;
     let cfg = config::load(root, &parent)?;

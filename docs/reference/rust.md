@@ -73,6 +73,8 @@ bay
 
 `--quiesced` means **you stopped other writers**. Enrollment copies the source, including ignored files and Git metadata. Remove sensitive inputs first. `--allow-exchange` opts into reviewed host changes; omit it for a private experiment. `--empty` starts without a copy. Keep the registry outside the source. The name can change; the UUID identifies the workspace. Use `--id demo` outside the binding or when ambiguous.
 
+**Multiple Drafts in one folder.** Run `bay default --id demo -n` in the exact bound directory. Review the UUID and other bindings, then `bay default --id demo --confirm "$plan_id"`. Bare `bay` and `bay open` now select that Draft by UUID, even after a rename. An explicit selection wins, and a deeper binding wins in a subdirectory. Replacing the bound directory requires a fresh review. Use `bay default --clear -n` and confirm separately to remove the preference. This host-only choice never resolves an ambiguous Stop, checkpoint, Apply, Trial or other operation. Supply `--id` for those.
+
 Before typing `create`, check the source path, tree fingerprint, effective settings and any executable paths and SHA-256 digests. The tree fingerprint covers contents, paths, links, permissions and modification times. Bay compares the saved Beginning with that review and refuses a changed source, replaced executable, changed effective settings or replaced workspace store. Review again rather than bypassing a refusal. `-n` previews only; a later `--yes` approves the inputs at that later invocation. Neither a digest nor a checkpoint filters secrets.
 
 Safe internal symbolic links can remain in the seed. Bay compares the link targets as text without following them. Apply and Absorb transfer regular files only: select the exact file with `--path`, not a link or a path through one. Selecting a link refuses the review.
@@ -205,6 +207,33 @@ The host-owned `$BAY_HOME/workspaces/UUID/bay.toml` is the candidate, not the ap
 `bay -i` shows preference status for the selected workspace. When opening a stopped Process or container workspace interactively, `bay` offers **review** if settings changed. Enter keeps the old approved settings for now. Type `review` to see both versions and profile file changes, then `adopt` to approve that exact version. `cancel` exits without opening. Reattaching does not prompt or replace running settings. `bay shell` bypasses the offer, not the approved policy.
 
 Missed a change while Bay was stopped? The next check compares current revisions, without replaying intermediate ones. If the profile catalog is unavailable, a cold Process launch can still use intact approved local copies. A missing or edited managed file **inside** the Bay is different: preserve the private changes separately and repair the approved copy before opening. A conflicting preview gives no review ID. A conflict discovered at confirmation leaves the prior lock and private edits intact without starting an update.
+
+### Follow a host file without mounting it
+
+Use one local channel per tracked file. Start with a reviewed, ordinary UTF-8 configuration file, not an account file. The following example assumes `$lab/editor` already exists. Inspect the diff and use its last digest for `published`. Never use a project-controlled source for startup files.
+
+```sh
+bay profile diff-file --channel editor --mode managed --to .vimrc "$lab/editor"
+bay profile publish --channel editor --approve-scope "$published"
+bay profile track --channel editor --to .vimrc "$lab/editor" -n
+bay profile track --channel editor --to .vimrc "$lab/editor" --confirm "$tracking_review"
+bay enroll demo --empty --profile editor --network off
+```
+
+Tracking authorizes **reading only that absolute path** for comparison. The filename, contents and destination must match an existing managed mapping. Signed channels, seeds, symlinks and multiply linked files aren't eligible. The binding stays in the host catalog, not in a workspace backup. A missing source never removes the installed copy.
+
+`bay status demo`, `bay plan demo` (`source_notices`) and a cold interactive open check for drift. Pinned revisions don't follow changes. For continuous notifications run `bay profile watch --channel editor` in a host terminal. It checks every five seconds, prints only channel and state transitions, and exits on Ctrl-C or when untracked. It doesn't wake a Bay. No watcher is needed to catch changes at next open.
+
+After editing the source, review and publish the exact new bytes, then review adoption in each stopped Bay. The two approvals are independent. Publication alone changes neither a running session nor its next approved entry. A later edit requires another publication review.
+
+```sh
+bay profile update --channel editor -n
+bay profile update --channel editor --confirm "$publication_review"
+bay config refresh --id demo -n
+bay config refresh --id demo --confirm "$adoption_review"
+```
+
+To stop monitoring, run `bay profile untrack --channel editor -n` and repeat with `--confirm REVIEW_ID` instead of `-n`. This works even after the source disappears. It preserves published revisions and private copies. To move the source, untrack first, then review the new binding.
 
 **One approval for selected followers.** Individual review is the default. To participate, add `[updates]` with `approval = "followers"` to each host-managed `bay.toml` or its reviewed profile settings and approve that change individually. Override with `approval = "individual"`. Participation never installs future updates automatically.
 
@@ -521,6 +550,8 @@ bay migrate --id demo --barrier container --oci "$digest" --key "$lab/key" --out
 ```
 
 Use a stopped, ungranted shell Draft without peer channels. Repeat with `--confirm PLAN_ID` instead of `-n` after review. The destination runs offline. The UUID, files and history stay together; live memory does not migrate. Return with `--barrier process`, omitting `--oci` and choosing a new backup path. A changed image or stale review is not approval.
+
+To rebuild a Container or gVisor Draft, use its current barrier and a different imported image digest. Review the new toolchain and startup files; changing the image requires a new review. Returning to the previous image is another migration with a separate backup. An identical provider and image is not a rebuild. Process uses host tools, so use a [reviewed tool recipe](#rebuild-a-toolchain) and cold relaunch instead. Export a separate backup before changing a recipe; recipe changes do not advance the provider generation.
 
 The archive captures the reviewed history **before** a migration checkpoint can expire older points. If the backup fails, retention is unchanged. After interruption the approved lock determines which runtime resumes. Bay preserves conflicting manual edits and refuses to guess which preferences should win.
 

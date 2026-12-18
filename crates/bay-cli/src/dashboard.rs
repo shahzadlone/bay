@@ -35,6 +35,7 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
         value["git"] = git_label(root, &value).into();
     }
     let review = preference_state(root, ws, cfg);
+    let notices = bay_profiles::source_notices(root, &cfg.profiles);
     value["settings_pending"] = (review != "current").into();
     value["settings_review"] = review.into();
     value["checkpoints"] = cfg.checkpoints.effective();
@@ -53,6 +54,7 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     }
     .into();
     if json {
+        value["source_notices"] = notices.into();
         return actions::output(&value);
     }
     println!(
@@ -67,6 +69,9 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
         text(&value, "settings_review")
     );
     println!("{}", cfg.checkpoints);
+    for notice in notices {
+        println!("{notice}");
+    }
     if git {
         println!("Git: {}", text(&value, "git"));
     }
