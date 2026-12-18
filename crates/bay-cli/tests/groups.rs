@@ -1,6 +1,7 @@
 use serde_json::Value;
 use std::{
     fs,
+    os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::{Command, Output},
 };
@@ -14,6 +15,7 @@ struct Host {
 impl Host {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let root = dir.path().join("state");
         let host = Self { dir, root };
         host.ok(&["init"]);
@@ -54,6 +56,23 @@ impl Host {
         self.ok(&["enroll", name, "--empty", "--yes"])
     }
 
+    fn backup(&self, key: &str, archive: &str) {
+        let key = self.dir.path().join(key);
+        let archive = self.dir.path().join(archive);
+        let args = [
+            "backup",
+            "space",
+            "--key",
+            key.to_str().unwrap(),
+            "--out",
+            archive.to_str().unwrap(),
+        ];
+        let review = self.group(&[&args[..], &["-n"]].concat());
+        self.group(
+            &[&args[..], &["--confirm", review["plan_id"].as_str().unwrap()]].concat(),
+        );
+    }
+
     fn create(&self, member: &str) -> Value {
         let plan = self.group(&["create", "space", member, "-n"]);
         self.group(&[
@@ -68,10 +87,8 @@ impl Host {
 
 #[test]
 fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
-    use std::os::unix::fs::PermissionsExt;
     let host = Host::new();
     let base = host.dir.path();
-    fs::set_permissions(base, fs::Permissions::from_mode(0o700)).unwrap();
     let left = host.enroll("source");
     let right = host.enroll("plain");
     let a = host.root.join("workspaces").join(&left);
@@ -225,6 +242,146 @@ fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
         bay_history::verify(&first, &p.id).unwrap();
     }
     assert!(!host.root.exists());
+}
+
+#[test]
+fn single_member_kit_still_requires_selection_and_is_not_a_single_backup() {
+    let host = Host::new();
+    let id = host.enroll("alone");
+    host.create(&id);
+    host.ok(&["keygen", "key"]);
+    host.backup("key", "kit");
+    host.ok(&["export", "--id", &id, "--key", "key", "--out", "single"]);
+    let fork = ["fork", "copy", "--key", "key"];
+    host.reject(&[&fork[..], &["kit", "-n"]].concat());
+    host.reject(&[&fork[..], &["--member", "alone", "kit", "-n"]].concat());
+    host.reject(&[&fork[..], &["--member", &id, "single", "-n"]].concat());
+    let member = [&fork[..], &["--member", &id, "kit"]].concat();
+    let review: Value = serde_json::from_str(&host.ok(&[&member[..], &["-n"]].concat())).unwrap();
+    let plan = review["plan_id"].as_str().unwrap();
+    host.reject(&[&fork[..], &["single", "--confirm", plan]].concat());
+    let single: Value =
+        serde_json::from_str(&host.ok(&[&fork[..], &["single", "-n"]].concat())).unwrap();
+    let copy = host.ok(&[
+        &fork[..],
+        &["single", "--confirm", single["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    assert_ne!(copy, id);
+    assert_eq!(host.group(&["show", "space"])["members"][0]["id"], id);
+}
+
+#[test]
+fn group_fork_binds_the_whole_kit_but_restores_only_the_selected_draft() {
+    let host = Host::new();
+    let base = host.dir.path();
+    let mut ids = [host.enroll("one"), host.enroll("two")];
+    ids.sort();
+    let [selected, peer] = &ids;
+    let ws = host.root.join("workspaces").join(selected);
+    let other = host.root.join("workspaces").join(peer);
+    fs::write(ws.join("project/note"), "saved").unwrap();
+    host.ok(&["checkpoint", "--id", selected]);
+    fs::write(ws.join("project/note"), "current").unwrap();
+    fs::write(ws.join("home/note"), "private").unwrap();
+    // Force a later frame containing only unselected data.
+    fs::write(other.join("project/peer-only"), vec![7; 600_000]).unwrap();
+    host.ok(&["keygen", "key"]);
+    host.ok(&["keygen", "other-key"]);
+    host.create(selected);
+    host.backup("key", "older");
+    let change = host.group(&["update", "space", selected, peer, "-n"]);
+    let group = host.group(&[
+        "update",
+        "space",
+        selected,
+        peer,
+        "--confirm",
+        change["plan_id"].as_str().unwrap(),
+    ]);
+    host.backup("key", "kit");
+    host.backup("other-key", "rekeyed");
+    fs::write(other.join("home/changed"), "unselected edit").unwrap();
+    host.backup("key", "edited");
+    let missing = uuid::Uuid::nil().to_string();
+    fs::rename(&host.root, base.join("source")).unwrap();
+    host.ok(&["init"]);
+
+    let key = base.join("key");
+    let kit = base.join("kit");
+    let staged = base.join("selected");
+    let member = Some(uuid::Uuid::parse_str(selected).unwrap());
+    bay_transfer::import_fork(&host.root, &key, &kit, &staged, member).unwrap();
+    assert!(staged.join(selected).is_dir());
+    assert!(!staged.join(peer).exists());
+    assert!(!staged.join("group.json").exists());
+    let mut damaged = fs::read(&kit).unwrap();
+    let tail = damaged.len() - 100;
+    damaged[tail] ^= 1;
+    fs::write(base.join("damaged"), damaged).unwrap();
+
+    let args = [
+        "fork", "recovered", "--key", "key", "--member", selected, "kit",
+    ];
+    let review: Value = serde_json::from_str(&host.ok(&[&args[..], &["-n"]].concat())).unwrap();
+    let receipt = &review["fork"];
+    assert_eq!(receipt["source"], *selected);
+    assert_eq!(receipt["group"]["id"], group["id"]);
+    assert_eq!(receipt["group"]["revision"], group["revision"]);
+    assert_eq!(receipt["writer_transfer"], false);
+    assert!(!review.to_string().contains(peer));
+    let plan = review["plan_id"].as_str().unwrap();
+    host.reject(&["fork", "recovered", "--key", "key", "kit", "-n"]);
+    host.reject(&[&args[..5], &[&missing, "kit", "-n"]].concat());
+    host.reject(&[&args[..6], &["damaged", "-n"]].concat());
+    for (secret, id, file) in [
+        ("key", &missing, "kit"),
+        ("key", peer, "kit"),
+        ("key", selected, "older"),
+        ("key", selected, "edited"),
+        ("other-key", selected, "kit"),
+        ("other-key", selected, "rekeyed"),
+        ("key", selected, "damaged"),
+    ] {
+        host.reject(&[
+            "fork", "recovered", "--key", secret, "--member", id, file, "--confirm", plan,
+        ]);
+    }
+    assert_eq!(host.ok(&["list", "--json"]), "[]");
+    let new = host.ok(&[&args[..], &["--confirm", plan]].concat());
+    assert_ne!(&new, selected);
+    assert_ne!(&new, peer);
+    assert_eq!(host.group(&["list"]), serde_json::json!([]));
+    let restored = host.root.join("workspaces").join(&new);
+    let cfg: Value = serde_json::from_str(&host.ok(&["plan", &new])).unwrap();
+    assert_eq!(cfg["mode"], "copy");
+    assert_eq!(cfg["barrier"], "process");
+    assert_eq!(cfg["network"], "off");
+    assert_eq!(cfg["entry_kind"], "shell");
+    assert!(cfg["binding"].is_null());
+    assert_eq!(fs::read(restored.join("project/note")).unwrap(), b"current");
+    assert_eq!(fs::read(restored.join("home/note")).unwrap(), b"private");
+    assert!(!restored.join("project/peer-only").exists());
+    assert!(!restored.join("ancestry").join(peer).exists());
+    assert_eq!(bay_history::list(&restored).unwrap().len(), 1);
+    let ancestry: Value = serde_json::from_str(&host.ok(&["ancestry", "--id", &new])).unwrap();
+    assert_eq!(ancestry["source"], *selected);
+    let point = ancestry["points"][0]["id"].as_str().unwrap();
+    let out = base.join("point");
+    fs::create_dir(&out).unwrap();
+    fs::set_permissions(&out, fs::Permissions::from_mode(0o700)).unwrap();
+    host.ok(&[
+        "ancestry",
+        "--id",
+        &new,
+        point,
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert_eq!(fs::read(out.join("note")).unwrap(), b"saved");
+    fs::write(restored.join("project/note"), "fork edit").unwrap();
+    let original = base.join("source/workspaces").join(selected);
+    assert_eq!(fs::read(original.join("project/note")).unwrap(), b"current");
 }
 
 #[test]

@@ -76,7 +76,11 @@ pub fn export_group(root: &Path, group: &GroupKit, key: &Path, dest: &Path) -> R
     Ok(verified)
 }
 
-pub(super) fn receive(mut reader: Reader<'_>, mut stage: Option<&mut Stage>) -> Result<Inventory> {
+pub(super) fn receive(
+    mut reader: Reader<'_>,
+    mut stage: Option<&mut Stage>,
+    member: Option<Uuid>,
+) -> Result<Inventory> {
     let len = u32::from_be_bytes(reader.array()?) as usize;
     if len > 256 << 10 {
         return Err(Error::StreamLimit);
@@ -88,15 +92,27 @@ pub(super) fn receive(mut reader: Reader<'_>, mut stage: Option<&mut Stage>) -> 
     if serde_json::to_vec(&group)? != header {
         return Err(Error::Manifest);
     }
-    let mut projects = Vec::with_capacity(group.members.len());
-    for id in &group.members {
-        workspace::receive_member(&mut reader, stage.as_deref_mut(), Some(*id), &mut |r, n| {
+    if member.is_some_and(|id| group.members.binary_search(&id).is_err()) {
+        return Err(Error::Member);
+    }
+    let mut projects = Vec::with_capacity(if member.is_some() {
+        1
+    } else {
+        group.members.len()
+    });
+    for &id in &group.members {
+        // Selection changes only where bytes go, never what is authenticated.
+        let selected = member.is_none_or(|wanted| wanted == id);
+        let output = stage.as_deref_mut().filter(|_| selected);
+        workspace::receive_member(&mut reader, output, Some(id), &mut |r, n| {
             r.file(n, &mut std::io::sink())
         })?;
-        projects.push(id.to_string());
+        if selected {
+            projects.push(id.to_string());
+        }
     }
     reader.finish()?;
-    if let Some(stage) = stage {
+    if let Some(stage) = stage.filter(|_| member.is_none()) {
         let path = stage.dir.path().join("group.json");
         let mut output = OpenOptions::new()
             .write(true)

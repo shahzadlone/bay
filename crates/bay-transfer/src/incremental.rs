@@ -5,30 +5,17 @@
 //! or zero (end). References are strictly increasing, so recovery needs one
 //! sequential pass over the base, no random reads or plaintext staging.
 use std::fs::File;
-use std::io::{self, Read, Seek};
+use std::io::{Read, Seek};
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
 use crate::stream::{MAX_PLAIN, Reader, Sealer, Version};
-use crate::{Error, Inventory, Result, export_root, storage, workspace};
+use crate::{Error, Inventory, Result, Wire, export_root, storage, workspace};
 
 const COPY: u32 = 1 << 31;
 const BLOCK: usize = 128 << 10;
 type Hash = [u8; 32];
-
-struct Wire {
-    file: File,
-    hash: Sha256,
-}
-
-impl Read for Wire {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let n = self.file.read(buf)?;
-        self.hash.update(&buf[..n]);
-        Ok(n)
-    }
-}
 
 type ReadBlock<'input> = dyn FnMut(&mut [u8]) -> Result<()> + 'input;
 type VisitBlock<'output> = dyn FnMut(&[u8]) -> Result<()> + 'output;

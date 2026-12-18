@@ -16,13 +16,16 @@ pub use legacy::{
     VmBackup, VmCapture, VmExport, VmLibrary, stage_handoff, stage_library, stage_vm,
 };
 
-use std::io::{self, Write};
+use std::fs::File;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use stream::{Reader, Sealer, Version};
 use thiserror::Error;
+use uuid::Uuid;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -74,6 +77,10 @@ pub enum Error {
     MoveImport,
     #[error("VM restore requires one backup project and a distinct new project ID")]
     Fork,
+    #[error("forking a group kit requires an explicit --member UUID")]
+    MissingMember,
+    #[error("--member must identify a workspace in a group kit")]
+    Member,
     #[error("expected a stopped, independent network-off VM")]
     ColdVm,
     #[error("expected a complete UUID Draft workspace with matching configuration")]
@@ -111,7 +118,7 @@ fn verify_stream(input: &mut dyn io::Read, key: &[u8; 32]) -> Result<Inventory> 
     match reader.version {
         Version::Legacy => legacy::verify(reader),
         Version::Workspace => workspace::receive(reader, None),
-        Version::Group => group::receive(reader, None),
+        Version::Group => group::receive(reader, None, None),
         Version::Incremental => Err(Error::Incremental),
         Version::Transfer => Err(Error::Unsupported),
     }
@@ -173,6 +180,53 @@ fn export_tree(
 pub fn import(root: &Path, key: &Path, archive: &Path, dest: &Path) -> Result<()> {
     let mut file = storage::archive(archive)?;
     let reader = Reader::new(&mut file, &*storage::key(key)?)?;
+    extract(root, reader, dest, None)?;
+    Ok(())
+}
+
+// Hash exactly the ciphertext consumed by the authenticated reader, including EOF.
+struct Wire {
+    file: File,
+    hash: Sha256,
+}
+
+impl Read for Wire {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.file.read(buf)?;
+        self.hash.update(&buf[..n]);
+        Ok(n)
+    }
+}
+
+/// Authenticate a whole backup and stage exactly one workspace. For a group,
+/// only dest/UUID is written. The returned projects list describes the output.
+pub fn import_fork(
+    root: &Path,
+    key: &Path,
+    archive: &Path,
+    dest: &Path,
+    member: Option<Uuid>,
+) -> Result<(Inventory, String)> {
+    let mut wire = Wire {
+        file: storage::archive(archive)?,
+        hash: Sha256::new(),
+    };
+    let reader = Reader::new(&mut wire, &*storage::key(key)?)?;
+    match (reader.version, member) {
+        (Version::Group, None) => return Err(Error::MissingMember),
+        (Version::Group, Some(_)) | (_, None) => {}
+        (_, Some(_)) => return Err(Error::Member),
+    }
+    let inventory = extract(root, reader, dest, member)?;
+    Ok((inventory, format!("{:x}", wire.hash.finalize())))
+}
+
+fn extract(
+    root: &Path,
+    reader: Reader<'_>,
+    dest: &Path,
+    member: Option<Uuid>,
+) -> Result<Inventory> {
     match reader.version {
         Version::Legacy => return Err(Error::LegacyImport),
         Version::Incremental => return Err(Error::Incremental),
@@ -181,12 +235,13 @@ pub fn import(root: &Path, key: &Path, archive: &Path, dest: &Path) -> Result<()
     }
     let output = storage::Output::new(root, dest, false)?;
     let mut stage = output.stage()?;
-    if reader.version == Version::Group {
-        group::receive(reader, Some(&mut stage))?;
+    let inventory = if reader.version == Version::Group {
+        group::receive(reader, Some(&mut stage), member)?
     } else {
-        workspace::receive(reader, Some(&mut stage))?;
-    }
-    output.install(stage)
+        workspace::receive(reader, Some(&mut stage))?
+    };
+    output.install(stage)?;
+    Ok(inventory)
 }
 
 pub fn keygen(root: &Path, dest: &Path) -> Result<()> {

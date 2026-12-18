@@ -15,6 +15,9 @@ struct Args {
     name: String,
     #[arg(long)]
     key: PathBuf,
+    /// Required for group kits, even if the kit contains only one workspace.
+    #[arg(long, value_name = "UUID")]
+    member: Option<Uuid>,
     archive: PathBuf,
     #[arg(long)]
     budget: Option<String>,
@@ -35,29 +38,27 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         .as_deref()
         .map(actions::budget_limit)
         .transpose()?;
-    let inventory = bay_transfer::verify(&opts.key, &opts.archive)?;
-    require!(
-        inventory.group.is_none(),
-        "a group recovery kit is not an individual fork; import it as inert data"
-    );
-    let [source] = inventory.projects.as_slice() else {
-        return Err(Error::Refused(
-            "fork needs a single workspace backup".into(),
-        ));
-    };
-    let id = Uuid::try_parse(source)
-        .map_err(|_| Error::Refused("fork requires a workspace UUID".into()))?;
-    require!(
-        id.to_string() == *source && inventory.destination_owner.is_none(),
-        "a move is not a fork"
-    );
     workspace::unique(root, &opts.name, None)?;
     let scratch = tempfile::Builder::new()
         .prefix(".bay-fork-")
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(root.parent().unwrap())?;
-    let old = scratch.path().join(source);
-    bay_transfer::import(root, &opts.key, &opts.archive, &old)?;
+    let recovered = scratch.path().join("recovered");
+    let (inventory, archive_sha256) =
+        bay_transfer::import_fork(root, &opts.key, &opts.archive, &recovered, opts.member)?;
+    let [source] = inventory.projects.as_slice() else {
+        return Err(Error::Refused(
+            "fork needs a single workspace backup".into(),
+        ));
+    };
+    // History checks its workspace directory's UUID against the saved index.
+    let old = if inventory.group.is_some() {
+        recovered.join(source)
+    } else {
+        let old = scratch.path().join(source);
+        fs::rename(recovered, &old)?;
+        old
+    };
     // A portable lock intentionally excludes the owner and host authority.
     #[derive(serde::Deserialize)]
     struct Portable {
@@ -67,7 +68,11 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         checkpoints: config::Checkpoints,
     }
     let prefs: Portable = toml::from_str(&store::read(&old.join("bay.lock"))?)?;
-    require!(prefs.id == id, "source identity changed");
+    require!(prefs.id.to_string() == *source, "source identity changed");
+    require!(
+        inventory.group.is_none() || prefs.barrier.kind == "process",
+        "group member recovery requires a Process Draft"
+    );
     let points = bay_history::list(&old)?;
     bay_history::verify_protected(&old)?;
     for point in &points {
@@ -112,8 +117,9 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         cfg.barrier.inventory == expected,
         "reinstall the exact approved image before forking"
     );
-    let receipt = json!({
+    let mut receipt = json!({
         "source":source,"source_points":points.len(),"name":cfg.name,"owner":cfg.owner,
+        "archive_sha256":archive_sha256,
         "barrier":cfg.barrier,"checkpoint_policy":cfg.checkpoints.effective(),"lifecycle":cfg.lifecycle,
         "source_max_storage":source_limit,"max_storage":limit,
         "destination":[destination.dev(),destination.ino()],
@@ -123,7 +129,21 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         "mode":"Draft Mode — Copy Workspace","entry":"shell","network":"off",
         "authority":"New UUID and Beginning. No host binding, grants, peer approvals or automatic agent. Review restored startup files before opening."
     });
-    let plan = config::digest(&receipt)?;
+    let plan = if let Some(group) = inventory.group {
+        receipt["group"] = json!({"id":group.id,"revision":group.revision});
+        receipt["writer_transfer"] = false.into();
+        let key = opts.key.symlink_metadata()?;
+        config::digest(&(
+            &receipt,
+            &opts.key,
+            key.dev(),
+            key.ino(),
+            key.ctime(),
+            key.ctime_nsec(),
+        ))?
+    } else {
+        config::digest(&receipt)?
+    };
     let Some(approval) = opts.confirm else {
         return actions::output(&json!({"plan_id":plan,"fork":receipt}));
     };
