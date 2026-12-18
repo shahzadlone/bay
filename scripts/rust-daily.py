@@ -1270,6 +1270,20 @@ def exercise(lab, omp, endpoint, qwen):
                 expected = inventory(project, ('.',))
             require(inventory(dest, ('.',)) == expected, 'extracted tree mismatch: ' + row['id'])
         review(bay, original, project)
+        session_key = lab.root / 'conversation.key'
+        bay('keygen', session_key)
+        def approve_session(*args):
+            preview = json.loads(bay(*args, '--key', session_key, '-n'))
+            return bay(*args, '--key', session_key, '--confirm', preview['plan_id'])
+        saved = approve_session('checkpoint', 'create', '--include-session')
+        imported = json.loads(approve_session('restore', saved, '--session-only'))['imported']
+        require(imported != selected and json.loads(bay('entry', 'status'))['omp'] == selected,
+                'session recovery changed the original selection')
+        new_file, = (home / 'sessions').rglob(f'*{imported}*.jsonl')
+        verify_attachment(new_file, endpoint.switched, home, selected_refs)
+        bay('entry', 'select', imported)
+        bay('entry', 'select', selected)
+        print('OMP: encrypted snapshot restored the selected branch and attachments with a fresh ID')
         if qwen:
             local_turn(lab, bay, home, provider, ident)
         markers = (*git_markers, endpoint.marker, replacement)

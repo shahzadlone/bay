@@ -456,7 +456,29 @@ def exercise(base, runsc, pi, soak):
             finally:
                 run('stop', agent)
             assert json.loads(run('entry', 'status', '--id', agent))['pi'] == chosen
-        print('Pi: selected exact history across two offline Process PTYs')
+        key = base / 'pi-session.key'
+        run('keygen', key)
+        def approve(*args):
+            plan = json.loads(run(*args, '--id', agent, '-n'))
+            return run(*args, '--id', agent, '--confirm', plan['plan_id'])
+        point = approve('checkpoint', 'create', '--include-session', '--key', key)
+        def inspect_saved(fd, wait, screen):
+            os.write(fd, b'h')
+            wait(b'+ encrypted session')
+            wait(point.encode())
+            assert chosen.encode() not in screen
+            os.write(fd, b'q')
+            wait(b'Workspaces')
+        terminal(['-i', '--id', agent], b'Workspaces', inspect_saved)
+        fork = json.loads(approve('restore', point, '--session-only', '--key', key))['imported']
+        assert fork != chosen and json.loads(run('entry', 'status', '--id', agent))['pi'] == chosen
+        run('entry', 'select', fork, '--id', agent)
+        try:
+            terminal(['open', agent], b'qwen', b'\x1d', private / '.bay/pi-active')
+            assert (private / '.bay/pi-active').read_text().strip() == fork
+        finally:
+            run('stop', agent)
+        print('Pi: exact history across two offline PTYs and a new native ID from encrypted History passed')
 
     run('init')
     enrollment_review(base, cwd, env)
