@@ -539,6 +539,17 @@ Review `previous`, `proposed` and `plan_id` before confirming. `show` reports a 
 
 Host clients can require `group_inventory_v1` during `bay adapter` negotiation and call `Client::group_inventory` with a trusted registry owner, group UUID and exact membership revision. A stale selection returns no graph. The response is a read-only observation like `group show`, never permission to open a terminal, grant access or copy data.
 
+**Back up the entire selection.** Stop every member, finish pending updates and keep outside writers stopped. Use private, absolute paths outside the registry and original folders. Keep the key separately from the backup. This requires private Drafts; one Live, unavailable, busy or inconsistent member blocks the group.
+
+```sh
+bay group backup backend --key "$keys/recovery" --out "$disk/backend.bay" -n
+bay group backup backend --key "$keys/recovery" --out "$disk/backend.bay" --confirm PLAN
+bay verify --key "$keys/recovery" "$disk/backend.bay"
+bay import --key "$keys/recovery" --out "$disk/inspect" "$disk/backend.bay"
+```
+
+One authenticated archive contains the reviewed membership and revision, portable settings, each project, private home with the usual exclusions and retained local history. Bay holds all member locks and verifies the encrypted kit before publishing. It adds no checkpoint and does not prune history. Import publishes `group.json` and one inert directory per UUID together, never a partial group or active registry. A group kit is not a single-Bay fork. It does not include host originals, shared tool binaries, image layers, external volumes, live memory, credentials from the broker or access grants. Keep the toolchain and independent recovery material separately. A different filesystem alone does not prove a different failure domain.
+
 ## Rebuild a toolchain
 
 `bay recipe --id demo` prints a versioned Linux TOML recipe for the current provider, pinned image and staged OMP, Pi and Gents binaries. Save it **outside** the project. The recipe contains no installer, account or executable bytes. On another computer, prepare the same provider and place independently approved standalone binaries in a private directory named by their SHA-256 digests.

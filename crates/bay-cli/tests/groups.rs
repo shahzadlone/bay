@@ -67,6 +67,167 @@ impl Host {
 }
 
 #[test]
+fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let host = Host::new();
+    let base = host.dir.path();
+    fs::set_permissions(base, fs::Permissions::from_mode(0o700)).unwrap();
+    let left = host.enroll("source");
+    let right = host.enroll("plain");
+    let a = host.root.join("workspaces").join(&left);
+    let b = host.root.join("workspaces").join(&right);
+    let project = a.join("project");
+    for args in [&["init", "-q"][..], &["read-tree", "--empty"]] {
+        assert!(
+            Command::new("/usr/bin/git")
+                .env_clear()
+                .env("HOME", base)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .current_dir(&project)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    fs::write(project.join(".gitignore"), "ignored\n").unwrap();
+    fs::write(project.join("ignored"), "untracked cache").unwrap();
+    assert!(
+        Command::new("/usr/bin/git")
+            .env_clear()
+            .env("HOME", base)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(&project)
+            .args(["check-ignore", "-q", "ignored"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(project.join("notes"), "pre-save").unwrap();
+    fs::write(b.join("project/empty"), "").unwrap();
+    fs::write(b.join("home/notes"), "private notes").unwrap();
+    fs::create_dir(b.join("home/.ssh")).unwrap();
+    fs::write(b.join("home/.ssh/fake"), "omitted").unwrap();
+    host.ok(&["checkpoint", "--id", &left]);
+    let history = host.ok(&["checkpoint", "list", "--id", &left]);
+    let index = fs::read(project.join(".git/index")).unwrap();
+    let group_plan = host.group(&["create", "team", &left, &right, "-n"]);
+    let group = host.group(&[
+        "create",
+        "team",
+        &left,
+        &right,
+        "--confirm",
+        group_plan["plan_id"].as_str().unwrap(),
+    ]);
+    let archive = base.join("kit");
+    let file = archive.to_str().unwrap();
+    let key = base.join("key");
+    let secret = key.to_str().unwrap();
+    host.ok(&["keygen", secret]);
+    let review = || {
+        host.group(&["backup", "team", "--out", file, "--key", secret, "-n"])["plan_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let stale = review();
+    fs::write(project.join("notes"), "dirty now").unwrap();
+    host.reject(&[
+        "group",
+        "backup",
+        "team",
+        "--out",
+        file,
+        "--key",
+        secret,
+        "--confirm",
+        &stale,
+    ]);
+    assert!(!archive.exists());
+    let plan = review();
+    let guard = fs::File::open(&b).unwrap();
+    rustix::fs::flock(&guard, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    host.reject(&[
+        "group",
+        "backup",
+        "team",
+        "--out",
+        file,
+        "--key",
+        secret,
+        "--confirm",
+        &plan,
+    ]);
+    drop(guard);
+    assert!(!archive.exists());
+    let result = host.group(&[
+        "backup",
+        "team",
+        "--out",
+        file,
+        "--key",
+        secret,
+        "--confirm",
+        &plan,
+    ]);
+    assert_eq!(result["verified"]["group"]["id"], group["id"]);
+    assert_eq!(result["verified"]["projects"].as_array().unwrap().len(), 2);
+    assert_eq!(host.ok(&["checkpoint", "list", "--id", &left]), history);
+    fs::rename(&host.root, base.join("unavailable")).unwrap();
+    let recovered = base.join("recovery");
+    let dest = recovered.to_str().unwrap();
+    let damaged = base.join("truncated");
+    fs::copy(&archive, &damaged).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&damaged)
+        .unwrap()
+        .set_len(archive.metadata().unwrap().len() - 1)
+        .unwrap();
+    host.reject(&[
+        "import",
+        "--key",
+        secret,
+        "--out",
+        dest,
+        damaged.to_str().unwrap(),
+    ]);
+    assert!(!recovered.exists());
+    let verified: Value =
+        serde_json::from_str(&host.ok(&["verify", "--key", secret, file])).unwrap();
+    assert_eq!(verified, result["verified"]);
+    host.ok(&["import", "--key", secret, "--out", dest, file]);
+    host.reject(&["import", "--key", secret, "--out", dest, file]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(recovered.join("group.json")).unwrap()).unwrap(),
+        verified["group"]
+    );
+    let first = recovered.join(&left);
+    let second = recovered.join(&right);
+    assert_eq!(fs::read(first.join("project/.git/index")).unwrap(), index);
+    assert_eq!(
+        fs::read_to_string(first.join("project/notes")).unwrap(),
+        "dirty now"
+    );
+    assert_eq!(
+        fs::read_to_string(first.join("project/ignored")).unwrap(),
+        "untracked cache"
+    );
+    assert_eq!(
+        fs::read_to_string(second.join("home/notes")).unwrap(),
+        "private notes"
+    );
+    assert!(!second.join("home/.ssh").exists());
+    assert_eq!(fs::metadata(second.join("project/empty")).unwrap().len(), 0);
+    assert_eq!(bay_history::list(&first).unwrap().len(), 2);
+    for p in bay_history::list(&first).unwrap() {
+        bay_history::verify(&first, &p.id).unwrap();
+    }
+    assert!(!host.root.exists());
+}
+
+#[test]
 fn rename_preserves_membership_but_invalidates_review() {
     let host = Host::new();
     let id = host.enroll("atlas");

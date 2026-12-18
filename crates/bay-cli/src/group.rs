@@ -1,4 +1,5 @@
 //! Local membership only. A selection is never authority to start or move a writer.
+mod backup;
 mod inventory;
 mod registry;
 
@@ -14,6 +15,7 @@ use uuid::Uuid;
 #[command(name = "bay group", no_binary_name = true)]
 enum Command {
     Create(Change),
+    Backup(backup::Backup),
     Update(Change),
     Show { group: String },
     List,
@@ -48,6 +50,10 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let _registry = store::lock(root)?;
     let mut registry = Registry::load(root)?;
     match command {
+        Command::Backup(opts) => {
+            let selected = &registry.groups[registry.find(&opts.group)?];
+            backup::run(root, selected, opts)
+        }
         Command::Create(change) => {
             registry.check_name(&change.group)?;
             apply(root, &mut registry, change, None)
