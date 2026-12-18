@@ -269,10 +269,63 @@ def warning_boundary():
     print('Host: crossing the free-space warning threshold invalidated approval', flush=True)
 
 
+def encrypted_reset_pressure():
+    root = VOLUME / 'reset'
+    source = root / 'source'
+    source.mkdir(parents=True)
+    os.chdir(source)
+    os.environ['BAY_HOME'] = str(root / 'state')
+    (source / 'note').write_text('original')
+    bay('init')
+    program = root / 'pi'
+    shutil.copy('/usr/bin/true', program)
+    ident = bay('enroll', 'reset', '--from', '.', '--quiesced', '--allow-exchange',
+                '--entry', 'pi', '--pi-binary', program, '--yes')
+    ws = root / 'state/workspaces' / ident
+    sessions = ws / 'home/.pi/agent/sessions'
+    sessions.mkdir(parents=True)
+    sid = '00000000-0000-4000-8000-000000000001'
+    journal = sessions / f'2026-01-01T00-00-00-000Z_{sid}.jsonl'
+    header = dict(type='session', version=3, id=sid, cwd='/work/repo', timestamp='2026-01-01T00:00:00.000Z')
+    journal.write_text(json.dumps(header) + '\n')
+    bay('entry', 'select', sid)
+    key = root / 'session.key'
+    bay('keygen', key)
+    opts = ['--include-session', '--key', key, '--quiesced']
+    create = ['checkpoint', 'create', *opts]
+    old = bay(*create, '--confirm', json.loads(bay(*create, '-n'))['plan_id'])
+    initial = inventory(ws)
+    reset = ['checkpoint', 'reset', *opts]
+    plan = json.loads(bay(*reset, '-n'))
+    require(plan['storage']['low'] and plan['scope'] == 'paired', plan)
+    confirm = [*reset, '--confirm', plan['plan_id']]
+    # The unchanged trees reuse existing objects. Leave one page each for
+    # the intent, fresh ciphertext and sealed manifest, but none for commit.
+    for pages in range(4):
+        with exhaust(256 + pages):
+            failed = subprocess.run(['/bay', *confirm], capture_output=True, timeout=10)
+            require(failed.returncode > 0 and b'1 MiB reserve' in failed.stderr and not failed.stdout, failed)
+            require((ws / 'history/capture').exists() == bool(pages), 'unexpected publication stage')
+            require(os.statvfs(VOLUME).f_bavail == 256, 'unexpected staged allocation')
+        bay('checkpoint', 'verify', old)
+        require(inventory(ws) == initial, 'abandoned reset changed prior files or left staging data')
+    require(bay(*confirm) == 'origin', 'retry did not replace history')
+    point, = json.loads(bay('checkpoint', 'list'))
+    require(point['session'] and point['protected'] and point['coverage'] == 'paired', point)
+    restore = ['restore', 'origin', '--session-only', '--key', key]
+    result = json.loads(bay(*restore, '--confirm', json.loads(bay(*restore, '-n'))['plan_id']))
+    require(result['imported'] != sid and json.loads(bay('entry', 'status'))['pi'] == sid,
+            'recovery replaced the selected conversation')
+    os.chdir(VOLUME)
+    shutil.rmtree(root)
+    print('Encrypted reset: four reserve cuts, exact rollback, retry and fresh conversation passed', flush=True)
+
+
 def trial():
     os.umask(0o077)
     Path('/restore').chmod(0o700)
     warning_boundary()
+    encrypted_reset_pressure()
     for stage, blocks in [('backup', 2), ('journal', 0), ('lock', 1), ('receipt', 2)]:
         exercise(stage, blocks)
 
