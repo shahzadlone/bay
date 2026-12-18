@@ -81,6 +81,25 @@ impl Output {
     }
 
     pub(crate) fn new(root: &Path, dest: &Path, private: bool) -> Result<Self> {
+        let output = Self::resolve(root, dest, private)?;
+        output.require_new()?;
+        Ok(output)
+    }
+
+    // Only a transfer resuming under its journal lock can distinguish a
+    // collision from the result of its own earlier NOREPLACE rename.
+    pub(super) fn resume_target(root: &Path, dest: &Path) -> Result<Self> {
+        Self::resolve(root, dest, false)
+    }
+
+    pub(super) fn require_new(&self) -> Result<()> {
+        match self.path.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            _ => Err(Error::Output),
+        }
+    }
+
+    fn resolve(root: &Path, dest: &Path, private: bool) -> Result<Self> {
         let name = dest.file_name().ok_or(Error::Output)?;
         let parent = dest
             .parent()
@@ -104,12 +123,7 @@ impl Output {
         if private && (inside || !owner || meta.mode() & 0o077 != 0) {
             return Err(Error::KeyDirectory);
         }
-        if inside
-            || !meta.is_dir()
-            || !owner
-            || meta.mode() & 0o022 != 0
-            || !matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-        {
+        if inside || !meta.is_dir() || !owner || meta.mode() & 0o022 != 0 {
             return Err(Error::Output);
         }
         Ok(Self { parent, path })

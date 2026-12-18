@@ -94,8 +94,28 @@ fn transfer_restarts_at_83_percent_and_recovers_without_source() -> Result<()> {
     assert_eq!(done["missing_bytes"], 0);
     assert_eq!(f.out.metadata()?.ino(), inode);
     assert_eq!(fs::read(&f.out)?, fs::read(&f.source)?);
-    assert!(!f.stage(id).exists());
+    assert!(!payload.exists());
+    let receipt = f.stage(id).join("manifest");
+    assert_eq!(receipt.metadata()?.mode() & 0o777, 0o600);
+    assert_eq!(f.stage(id).metadata()?.mode() & 0o777, 0o700);
+    // The sender lost the final JSON. The same ID verifies the entire kit
+    // even with a one-chunk limit, without copying or republishing anything.
+    let replay = f.copy(Some(id), "1")?;
+    assert_eq!(replay["transfer_id"], id);
+    assert_eq!(replay["phase"], "complete");
+    assert_eq!(replay["reused_bytes"], total);
+    assert_eq!(replay["verified_bytes"], total);
+    assert_eq!(replay["copied_bytes"], 0);
+    assert_eq!(replay["missing_bytes"], 0);
+    assert_eq!(replay["reused_chunks"], 6);
+    assert_eq!(replay["verified_chunks"], 6);
+    assert_eq!(replay["copied_chunks"], 0);
+    assert_eq!(replay["missing_chunks"], 0);
+    assert!(!replay.to_string().contains("private"));
+    assert_eq!(f.copy(Some(id), "1")?, replay);
+    assert_eq!(f.out.metadata()?.ino(), inode);
     fs::remove_file(&f.source)?;
+    assert!(f.copy(Some(id), "1").is_err());
     let recovered = f.dir.path().join("recovered");
     import(&f.root, &f.key, &f.out, &recovered)?;
     assert_eq!(
@@ -103,6 +123,119 @@ fn transfer_restarts_at_83_percent_and_recovers_without_source() -> Result<()> {
         vec![0x5a; size]
     );
     assert!(!f.root.exists());
+    Ok(())
+}
+
+#[test]
+fn transfer_restart_on_either_side_of_the_publish_rename() -> Result<()> {
+    for published in [false, true] {
+        let f = Fixture::new(MIB)?;
+        let paused = f.copy(None, "1")?;
+        let id = paused["transfer_id"].as_str().unwrap();
+        let payload = f.stage(id).join("payload");
+        let wire = fs::read(&f.source)?;
+        let file = File::options().append(true).open(&payload)?;
+        let inode = file.metadata()?.ino();
+        (&file).write_all(&wire[MIB..])?;
+        file.sync_all()?;
+        drop(file);
+        if published {
+            fs::rename(&payload, &f.out)?;
+        }
+        let done = f.copy(Some(id), "1")?;
+        assert_eq!(done["phase"], "complete");
+        assert_eq!(done["reused_bytes"], wire.len());
+        assert_eq!(done["copied_bytes"], 0);
+        assert_eq!(f.out.metadata()?.ino(), inode);
+        assert_eq!(fs::read(&f.out)?, wire);
+        assert!(!payload.exists());
+        assert_eq!(f.copy(Some(id), "1")?, done);
+    }
+    Ok(())
+}
+
+#[test]
+fn transfer_receipt_rejects_wrong_identity_key_and_tampering() -> Result<()> {
+    let mut f = Fixture::new(0)?;
+    let done = f.copy(None, "1")?;
+    let id = done["transfer_id"].as_str().unwrap();
+    let wire = fs::read(&f.out)?;
+    let wrong_id = uuid::Uuid::new_v4().to_string();
+    fs::rename(f.stage(id), f.stage(&wrong_id))?;
+    assert!(matches!(f.copy(Some(&wrong_id), "1"), Err(Error::Transfer)));
+    fs::rename(f.stage(&wrong_id), f.stage(id))?;
+
+    let key = f.key.clone();
+    f.key = f.dir.path().join("wrong-key");
+    keygen(&f.root, &f.key)?;
+    assert!(matches!(f.copy(Some(id), "1"), Err(Error::Authentication)));
+    f.key = key;
+    let out = f.out.clone();
+    f.out = f.dir.path().join("other-output");
+    fs::rename(&out, &f.out)?;
+    assert!(matches!(f.copy(Some(id), "1"), Err(Error::Transfer)));
+    fs::rename(&f.out, &out)?;
+    f.out = out;
+
+    let source = f.dir.path().join("original");
+    fs::rename(&f.source, &source)?;
+    fs::copy(&source, &f.source)?;
+    assert!(matches!(f.copy(Some(id), "1"), Err(Error::Transfer)));
+    assert_eq!(fs::read(&f.out)?, wire);
+    Ok(())
+}
+
+#[test]
+fn transfer_receipt_requires_original_private_output_and_manifest() -> Result<()> {
+    let f = Fixture::new(0)?;
+    let done = f.copy(None, "1")?;
+    let id = done["transfer_id"].as_str().unwrap();
+    let saved = f.dir.path().join("saved");
+    fs::rename(&f.out, &saved)?;
+    assert!(f.copy(Some(id), "1").is_err());
+    assert!(!f.out.exists());
+    fs::copy(&saved, &f.out)?;
+    assert!(matches!(f.copy(Some(id), "1"), Err(Error::Transfer)));
+    fs::remove_file(&f.out)?;
+    symlink(&saved, &f.out)?;
+    assert!(f.copy(Some(id), "1").is_err());
+    fs::remove_file(&f.out)?;
+    fs::hard_link(&saved, &f.out)?;
+    assert!(matches!(f.copy(Some(id), "1"), Err(Error::Transfer)));
+    fs::remove_file(&f.out)?;
+    fs::rename(&saved, &f.out)?;
+    assert_eq!(f.copy(Some(id), "1")?["phase"], "complete");
+
+    let manifest = f.stage(id).join("manifest");
+    let mut sealed = fs::read(&manifest)?;
+    *sealed.last_mut().unwrap() ^= 1;
+    fs::write(&manifest, sealed)?;
+    assert!(matches!(f.copy(Some(id), "1"), Err(Error::Authentication)));
+    fs::remove_file(manifest)?;
+    fs::remove_dir(f.stage(id))?;
+    assert!(f.copy(Some(id), "1").is_err());
+    assert!(matches!(f.copy(None, "1"), Err(Error::Output)));
+    assert_eq!(fs::read(&f.out)?, fs::read(&f.source)?);
+    Ok(())
+}
+
+#[test]
+fn transfer_receipt_rechecks_ciphertext_even_for_another_valid_kit() -> Result<()> {
+    let f = Fixture::new(0)?;
+    let done = f.copy(None, "1")?;
+    let id = done["transfer_id"].as_str().unwrap();
+    let mut wire = fs::read(&f.out)?;
+    *wire.last_mut().unwrap() ^= 1;
+    fs::write(&f.out, &wire)?;
+    assert!(matches!(f.copy(Some(id), "1"), Err(Error::Authentication)));
+    let mut builder = Builder::new()?;
+    builder.record(b'F', b"private-note", &[]);
+    let other = builder.finish(&*storage::key(&f.key)?, false)?;
+    assert_eq!(other.len(), wire.len());
+    fs::write(&f.out, &other)?;
+    assert_eq!(verify(&f.key, &f.out)?.kind, "backup");
+    assert!(matches!(f.copy(Some(id), "1"), Err(Error::Transfer)));
+    assert_eq!(fs::read(&f.out)?, other);
     Ok(())
 }
 

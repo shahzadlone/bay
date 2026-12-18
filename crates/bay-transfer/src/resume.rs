@@ -1,14 +1,15 @@
 //! Host-only transport for an already encrypted backup. The append-only
 //! ciphertext prefix is the progress record; no counter can get ahead of it.
+//! Publication moves that exact inode, leaving the sealed manifest as a receipt.
 mod manifest;
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, Seek, Write};
 use std::num::NonZeroU64;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
-use rustix::fs::{self as sys, AtFlags, CWD, FlockOperation, Mode, OFlags, RenameFlags};
+use rustix::fs::{self as sys, CWD, FlockOperation, Mode, OFlags, RenameFlags};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -26,7 +27,7 @@ pub(super) struct Args {
     key: PathBuf,
     #[arg(long, value_name = "NEW_ARCHIVE")]
     out: PathBuf,
-    /// Continue the exact source and destination of this transfer.
+    /// Continue or reverify a completed copy with the same source and destination.
     #[arg(long, value_name = "ID")]
     resume: Option<Uuid>,
     /// Pause after at most N additional 1 MiB chunks (default: finish).
@@ -93,7 +94,11 @@ impl Plan {
         let id = args.resume.unwrap_or_else(Uuid::new_v4);
         let source = storage::archive(&args.archive)?;
         let meta = source.metadata()?;
-        let out = storage::Output::new(root, &args.out, false)?;
+        let out = if args.resume.is_some() {
+            storage::Output::resume_target(root, &args.out)?
+        } else {
+            storage::Output::new(root, &args.out, false)?
+        };
         let binding = manifest::binding(id, &args.archive, &meta, out.path())?;
         let stage = out.path().with_file_name(format!(".bay-transfer-{id}"));
         Ok(Self {
@@ -126,9 +131,16 @@ fn lock(path: &Path) -> Result<File> {
     Ok(dir)
 }
 
-fn member(dir: &File, name: &str, access: OFlags) -> Result<File> {
+// Relative journal members and the absolute published destination must all
+// be single-link private files on the journal's filesystem.
+fn member(dir: &File, name: impl AsRef<Path>, access: OFlags) -> Result<File> {
     let flags = access | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-    let file = File::from(sys::openat(dir, name, flags, Mode::RUSR | Mode::WUSR)?);
+    let file = File::from(sys::openat(
+        dir,
+        name.as_ref(),
+        flags,
+        Mode::RUSR | Mode::WUSR,
+    )?);
     let meta = file.metadata()?;
     if !meta.is_file()
         || meta.uid() != rustix::process::getuid().as_raw()
@@ -145,6 +157,7 @@ struct Stage {
     dir: File,
     payload: File,
     chunks: Vec<Hash>,
+    published: bool,
 }
 
 impl Stage {
@@ -167,18 +180,31 @@ impl Stage {
             dir,
             payload,
             chunks,
+            published: false,
         })
     }
 
     fn resume(plan: &Plan, key: &[u8; 32]) -> Result<Self> {
         let dir = lock(&plan.stage)?;
-        let payload = member(&dir, PAYLOAD, OFlags::RDWR | OFlags::APPEND)?;
+        // The rename is the commit point. Never accept an occupied target
+        // while the staged payload exists, or fall back on any other error.
+        let (payload, published) = match member(&dir, PAYLOAD, OFlags::RDWR | OFlags::APPEND) {
+            Ok(payload) => {
+                plan.out.require_new()?;
+                (payload, false)
+            }
+            Err(Error::Filesystem(rustix::io::Errno::NOENT)) => {
+                (member(&dir, plan.out.path(), OFlags::RDONLY)?, true)
+            }
+            Err(e) => return Err(e),
+        };
         let mut file = member(&dir, MANIFEST, OFlags::RDONLY)?;
         let chunks = manifest::load(&mut file, key, plan.binding, &payload, plan.size)?;
         Ok(Self {
             dir,
             payload,
             chunks,
+            published,
         })
     }
 
@@ -243,29 +269,39 @@ impl Stage {
         Ok(Progress::new(plan.id, plan.size, reused, verified))
     }
 
-    fn publish(mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<()> {
+    fn finish(mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<()> {
+        let before = self.payload.metadata()?;
         self.payload.rewind()?;
-        if manifest::scan(&self.payload, key, plan.size)? != self.chunks {
-            return Err(Error::Chunk);
-        }
-        plan.recheck(args)?;
-        let named = member(&self.dir, PAYLOAD, OFlags::RDONLY)?;
-        if named.metadata()?.ino() != self.payload.metadata()?.ino() {
+        if before.len() != plan.size || manifest::scan(&self.payload, key, plan.size)? != self.chunks
+        {
             return Err(Error::Transfer);
         }
-        sys::renameat_with(
-            &self.dir,
-            PAYLOAD,
-            CWD,
-            plan.out.path(),
-            RenameFlags::NOREPLACE,
-        )?;
-        let parent = File::open(plan.out.path().parent().ok_or(Error::Output)?)?;
-        parent.sync_all()?;
-        sys::unlinkat(&self.dir, MANIFEST, AtFlags::empty())?;
+        plan.recheck(args)?;
+        let path = if self.published {
+            plan.out.path()
+        } else {
+            Path::new(PAYLOAD)
+        };
+        let named = member(&self.dir, path, OFlags::RDONLY)?.metadata()?;
+        if named.ino() != before.ino()
+            || named.len() != before.len()
+            || named.ctime() != before.ctime()
+            || named.ctime_nsec() != before.ctime_nsec()
+        {
+            return Err(Error::Transfer);
+        }
+        if !self.published {
+            sys::renameat_with(
+                &self.dir,
+                PAYLOAD,
+                CWD,
+                plan.out.path(),
+                RenameFlags::NOREPLACE,
+            )?;
+        }
+        // A retry may have arrived just after rename, before either fsync.
+        File::open(plan.out.path().parent().ok_or(Error::Output)?)?.sync_all()?;
         self.dir.sync_all()?;
-        fs::remove_dir(&plan.stage)?;
-        parent.sync_all()?;
         Ok(())
     }
 }
@@ -278,9 +314,13 @@ pub(super) fn transfer(root: &Path, args: &Args) -> Result<Progress> {
     } else {
         Stage::begin(root, args, &plan, &key)?
     };
-    let progress = stage.copy(&plan, args.max_chunks)?;
+    let progress = if stage.published {
+        Progress::new(plan.id, plan.size, plan.size, plan.size)
+    } else {
+        stage.copy(&plan, args.max_chunks)?
+    };
     if progress.missing_bytes == 0 {
-        stage.publish(&plan, args, &key)?;
+        stage.finish(&plan, args, &key)?;
     } else {
         plan.recheck(args)?;
     }
