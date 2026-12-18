@@ -37,6 +37,11 @@ pub(crate) fn manifest(ws: &Path, cfg: &Config) -> Result<Value> {
         "a Live original must be exported as an inert backup"
     );
     let points = bay_history::list(ws)?;
+    let registry = ws
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| crate::Error::Refused("workspace registry missing".into()))?;
+    let sealed = crate::sealed::inventory(registry, cfg.id)?;
     let project = bay_history::fingerprint(&ws.join("project"))?;
     let home = bay_history::fingerprint(&ws.join("home"))?;
     Ok(json!({
@@ -48,7 +53,8 @@ pub(crate) fn manifest(ws: &Path, cfg: &Config) -> Result<Value> {
             "policy":cfg.checkpoints.effective(),"retention":bay_history::retention(ws)?},
         "profile_set":config::digest(&cfg.pins)?,"entry":cfg.entry.kind,
         "requirements":["private-home","private-project","cold-stop","exclusive-writer","network-off"],
-        "excluded":["grants","process-memory","sockets","host-binding-authority"],
+        "sealed":{"local_revisions":sealed.len(),"inventory_sha256":config::digest(&sealed)?,"included_in_backup":false},
+        "excluded":["grants","process-memory","sockets","host-binding-authority","sealed-inputs"],
     }))
 }
 

@@ -547,6 +547,29 @@ For the [linked host runner](../../tools/gents/README.md#exercise-gents-own-grad
 
 Restrict use to a trusted single-user lab. The helper exposes an ephemeral host loopback listener for the evaluator, not a remote service. It must be able to rename the two dedicated private directories into the Trial on the **same filesystem**. Keep the signing client separate. A missing cleanup receipt or unsafe output can leave data inside the private Trial. Stop work, inspect the reported Trial and both directory locations, and recover the store and project before confirming discard. Never point this at a personal home or an existing Gents account.
 
+## Keep an encrypted input outside the workspace
+
+Stop the Bay. Choose an independent, trusted native `age` executable, its verified SHA-256 and a recipient you control. Use a public X25519 or hybrid recipient, not an identity, plugin or SSH key. Capture a **new** private input, never a secret already exposed to a project. Choose a lowercase slot, not a sensitive filename.
+ 
+```sh
+bay sealed capture schema --id api --from /private/input --recipient "$public" --age /usr/bin/age --age-sha256 "$pin" -n
+bay sealed capture schema --id api --from /private/input --recipient "$public" --age /usr/bin/age --age-sha256 "$pin" --confirm PLAN
+bay sealed list --id api
+```
+
+Preview checks metadata without reading the input. The path and public recipient appear in the operator's command line, not the receipt. Use one operator-owned regular file (0400 or 0600, at most 1 MiB), no links, outside Bay storage, registered sources, bindings, tracked profile inputs and runtime trees. Linux must grant a read lease and Bay must be able to rule out alternate mounts. Concurrent writers, changed approvals and helper mismatches abort capture.
+
+Every capture creates a separate revision in `$BAY_HOME/sealed/UUID`. No reader or guest grant is created. Neither a checkpoint nor a workspace or group backup includes these records. `manifest` shows the excluded count and an inventory digest. Group inventory uses opaque dependency IDs. Trash and purge retain the separate records; export what you need **before** retiring the workspace. Keep recovery identities separately.
+
+For an independently recoverable copy, add `--portable` to **both** capture commands. Then approve the exact revision and a new file in a private folder outside Bay and its projects:
+
+```sh
+bay sealed export REVISION --id api --out "$disk/input.age" -n
+bay sealed export REVISION --id api --out "$disk/input.age" --confirm PLAN
+```
+
+Only the ciphertext is copied. No private key or host binding travels. Holders of the recipient identity can decrypt it without Bay; this access cannot be revoked remotely. Save a trusted copy of the expected ciphertext digest separately. Listing verifies local hashes, not publisher identity or decryption. For independent recovery authenticate the entire age stream first. Check the first JSON line (`version: 1`, `workspace`, `slot`, `revision`, `portable`, `length`) against the expected record. Take exactly `length` binary bytes after the newline and check zero padding to a total of 1 MiB + 256 bytes. Never feed partially verified output to a tool.
+
 ## Inspect a workspace group
 
 A group names a selection, not a shared filesystem. Stop the proposed members before confirming membership. `update` replaces the **whole** selection. Names resolve to UUIDs, so renaming a member does not change the selection. Restoring a quarantined member makes that same ID visible again. Adding a new Bay with its old name does not.
@@ -574,6 +597,18 @@ bay import --key "$keys/recovery" --out "$disk/inspect" "$disk/backend.bay"
 ```
 
 One authenticated archive contains the reviewed membership and revision, portable settings, each project, private home with the usual exclusions and retained local history. Bay holds all member locks and verifies the encrypted kit before publishing. It adds no checkpoint and does not prune history. Import publishes `group.json` and one inert directory per UUID together, never a partial group or active registry. A group kit is not a single-Bay fork. It does not include host originals, shared tool binaries, image layers, external volumes, live memory, credentials from the broker or access grants. Keep the toolchain and independent recovery material separately. A different filesystem alone does not prove a different failure domain.
+
+### Recover just one group member
+
+Use `bay verify` to find its UUID, even for a one-member kit. Pick a new name on the recovery host.
+
+```sh
+bay fork api-recovered --key "$keys/recovery" --member "$uuid" "$disk/backend.bay" -n
+bay fork api-recovered --key "$keys/recovery" --member "$uuid" "$disk/backend.bay" --confirm PLAN
+bay ancestry --id api-recovered
+```
+
+Bay checks **the entire encrypted kit**, including members you did not select, but extracts only the selected member. A different kit invalidates approval. This path accepts Process Drafts only: it will not quietly downgrade another barrier. You get a fresh offline identity and shell, independent Beginning and retained ancestry. The original group, bindings, peer channels and grants do not follow. This is a fork, not a handoff.
 
 ## Rebuild a toolchain
 

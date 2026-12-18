@@ -113,9 +113,11 @@ fn describe(root: &Path, ws: &Path) -> Result<Value> {
     let cfg = config::load(root, ws)?;
     let inv = inventory(ws)?;
     let points = bay_history::list(ws)?;
+    let sealed = crate::sealed::inventory(root, cfg.id)?;
     Ok(
         json!({"id":cfg.id,"owner":cfg.owner,"name":cfg.name,"mode":cfg.workspace.label(),
         "generation":cfg.generation,"checkpoints":points.len(),
+        "sealed_revisions_retained_outside_trash":sealed.len(),
         "pinned":points.iter().filter(|p|p.pinned).count(),
         "protected":points.iter().filter(|p|p.protected).count(),
         "logical_bytes":inv.logical,"allocated_bytes":inv.allocated,

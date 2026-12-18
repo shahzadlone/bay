@@ -61,7 +61,7 @@ fn inspect(root: &Path, ws: &Path, options: &Backup) -> Result<Value> {
     let manifest = portable::manifest(ws, &cfg)?;
     Ok(
         json!({"id":cfg.id,"generation":cfg.generation,"checkpoints":manifest["history"]["points"],
-        "state":config::digest(&(&cfg,manifest))?,"barrier":cfg.barrier.kind}),
+        "sealed":manifest["sealed"],"state":config::digest(&(&cfg,manifest))?,"barrier":cfg.barrier.kind}),
     )
 }
 
@@ -106,7 +106,7 @@ pub(super) fn run(root: &Path, group: &Group, options: Backup) -> Result<()> {
     }
     let review = json!({"action":"group_backup","group":group,"members":members,"output":options.out,
         "coverage":["project","private home with login exclusions","history","portable configuration"],
-        "excluded":["originals","tool binaries","image layers","active grants","host bindings","external volumes","running sessions"],
+        "excluded":["originals","tool binaries","image layers","active grants","host bindings","external volumes","running sessions","sealed inputs"],
         "same_filesystem":fs::metadata(root)?.dev()==parent.dev(),"writer_transfer":false});
     let plan = config::digest(&(
         &review,

@@ -120,7 +120,10 @@ fn member(root: &Path, ws: &Path, id: Uuid) -> Result<Member> {
         Ok(_) => store::private(ws)?,
     }
     let cfg = config::load(root, ws)?;
-    let dependencies = dependencies(ws, &cfg)?;
+    let mut dependencies = dependencies(ws, &cfg)?;
+    for digest in crate::sealed::inventory(root, id)? {
+        dependencies.push(reference(&cfg, "sealed_input", &digest, "host_only")?);
+    }
     Ok(Member::Registered {
         id,
         approval: config::digest(&cfg)?,
