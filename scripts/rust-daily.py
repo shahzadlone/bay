@@ -1,6 +1,7 @@
 #!/usr/bin/env -S python3 -I
-"""Private Process Draft acceptance. Real OMP and Herdr, deterministic model responses."""
+"""Private Process Draft acceptance. Real OMP and Herdr; scripted branches and optional local inference."""
 import argparse
+from contextlib import contextmanager
 import fcntl
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -447,6 +448,12 @@ def coding_turn(lab, bay, ident, home, log, bridge):
 
 
 def local_turn(lab, bay, home, provider, ident):
+    with inference(lab) as bridge:
+        evaluate(lab, bay, home, provider, ident, bridge)
+
+
+@contextmanager
+def inference(lab):
     lab.start_model(greedy=True, qwen3=lab.qwen3)
     with ThreadingHTTPServer(('127.0.0.1', 0), LocalModel) as bridge:
         bridge.native_tools = lab.native_tools
@@ -456,7 +463,7 @@ def local_turn(lab, bay, home, provider, ident):
         bridge.port = lab.port
         threading.Thread(target=bridge.serve_forever, daemon=True).start()
         try:
-            evaluate(lab, bay, home, provider, ident, bridge)
+            yield bridge
         finally:
             bridge.shutdown()
 
@@ -1334,7 +1341,7 @@ def close_daily(lab):
     lab.stopping.set()
     errors = []
     try:
-        for dest in ('outside', 'daily'):
+        for dest in ('coding', 'replay', 'outside', 'daily'):
             store = lab.stores.get(dest)
             if store is None or not (store / 'owner').is_file():
                 continue
@@ -1352,6 +1359,24 @@ def close_daily(lab):
     require(not errors, 'daily emergency cleanup failed: ' + '; '.join(errors))
 
 
+def continuation(lab):
+    import rust_continuation
+    lab.herdr = lab.background([*lab.herd, 'server'], 'herdr.log')
+    eventually(lab.sock.is_socket, 10, 'private Herdr server')
+    lab.canary_paths = []
+    for name in ('canary', 'secret', 'other', 'registry'):
+        path = lab.root / name
+        path.write_text('fixture')
+        lab.canary_paths.append(str(path))
+    backend = dict(api='openai-completions', baseUrl='http://127.0.0.1:48891/inference/v1',
+                   apiKey='synthetic-only', models=[dict(id='qwen', name='Qwen', contextWindow=8192,
+                                                       maxTokens=512, reasoning=False, input=['text'])])
+    generations = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since']
+    with inference(lab) as bridge:
+        rust_continuation.exercise(lab, bridge, backend, PROBE, generations)
+    require(all(Path(p).read_text() == 'fixture' for p in lab.canary_paths), 'canary changed')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('bay', 'omp'):
@@ -1362,7 +1387,11 @@ def main():
     choice.add_argument('--auto-tools', action='store_true', help='leave native tool choice and responses unchanged')
     choice.add_argument('--qwen3', type=lambda p: Path(p).resolve(strict=True),
                         help='use pinned Qwen3-1.7B Q8_0 with automatic tool choice')
+    parser.add_argument('--continuation-only', action='store_true',
+                        help='only the real Herdr coding, stopped resume and independent fork drill (requires --qwen3)')
     args = parser.parse_args()
+    if args.continuation_only and not args.qwen3:
+        parser.error('--continuation-only requires --qwen3')
     require(__debug__ and os.getuid() != 0, 'run unprivileged without -O')
     args.scenario, args.work_pilot, args.image = 'daily', False, args.omp
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bd-') as root, ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as endpoint:
@@ -1382,6 +1411,8 @@ def main():
                 gentle_gate(lab)
             lab.begin_guard()
             print('OMP SHA256:', digest(args.omp))
+            if args.continuation_only:
+                return continuation(lab)
             with tempfile.TemporaryDirectory(dir='/dev/shm', prefix='bay-proof-') as inputs:
                 endpoint.inputs = Path(inputs)
                 exercise(lab, args.omp, endpoint, args.qwen)
