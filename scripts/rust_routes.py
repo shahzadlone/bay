@@ -48,6 +48,16 @@ def refusals(lab, ws, move, approve, pins, target, source, pending_settings):
                 lab.env[name] = saved
 
 
+def cutover(lab, command, review, archive):
+    transition = review['transition']
+    result = lab.bay(*command, '--confirm', review['plan_id'], '--approve-startup',
+                     transition['startup_review']['review_id'])
+    receipt = json.loads(result.stdout)
+    require(receipt == {**transition, 'backup_sha256': digest(archive)},
+            'cutover differs from preview or archive digest')
+    return receipt
+
+
 def replay_publications(lab, ws, old_lock, prior, receipt):
     """Reconstruct cold on-disk boundaries from a real completed transition.
 
@@ -145,16 +155,15 @@ printf saved > ~/private; printf first > marker''')
                     'preview or refusal changed custody')
             # Removing the extra file does not restore the directory timestamp.
             fresh = json.loads(lab.bay(*move, '-n').stdout)
-            lab.bay(*move, '--confirm', fresh['plan_id'], '--approve-startup',
-                    fresh['transition']['startup_review']['review_id'])
+            receipt = cutover(lab, move, fresh, archive)
             recovered = lab.root / f'restored-{number}'
-            lab.bay('import', '--key', key, '--out', recovered, archive)
+            lab.bay('import', '--key', key, '--sha256', receipt['backup_sha256'], '--out', recovered, archive)
             require(inventory(recovered) == current and inventory(recovered, ('history',)) == old_history
                     and (recovered / 'bay.lock').is_file(), 'backup mismatch')
             receipts = [json.loads(file.read_text()) for file in (ws / 'migrations').iterdir()]
-            require(receipts.count(fresh['transition']) == 1 and not (ws / 'migrating').exists(),
+            require(receipts.count(receipt) == 1 and not (ws / 'migrating').exists(),
                     'missing, repeated or unfinished cutover receipt')
-            replay_publications(lab, ws, old_lock, prior, fresh['transition'])
+            replay_publications(lab, ws, old_lock, prior, receipt)
         updated = tomllib.loads((ws / 'bay.lock').read_text())
         require(updated['generation'] == lock['generation'] + int(a != b) and updated['id'] == ident
                 and updated['barrier']['kind'] == target and inventory(ws) == current, 'cutover mismatch')

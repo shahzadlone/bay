@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(ROOT / 'tests/e2e'), str(ROOT / 'scripts')]
 from lab import Lab, digest, require
-from rust_routes import inventory, replay_publications
+from rust_routes import cutover, inventory, replay_publications
 
 
 def images(lab):
@@ -65,9 +65,10 @@ def refused(lab, args, reason):
     require(result.returncode > 0 and reason in result.stderr, (args, result.stderr))
 
 
-def restore(lab, archive, expected):
+def restore(lab, archive, expected, pin=None):
     recovered = archive.with_suffix('.restored')
-    lab.bay('import', '--key', lab.root / 'key', '--out', recovered, archive)
+    flags = ['--sha256', pin] if pin else []
+    lab.bay('import', '--key', lab.root / 'key', *flags, '--out', recovered, archive)
     require(inventory(recovered, ('project', 'home', 'history')) == expected,
             'backup lost work, permissions or retained history')
 
@@ -194,9 +195,8 @@ def rebuild(lab, ws, kind, source, target, other):
             and (ws / 'bay.toml').read_bytes() == prefs and inventory(ws, ('project', 'home', 'history')) == before,
             'preview or refusal changed custody')
     fresh = json.loads(lab.bay(*move, target, '-n').stdout)
-    receipt = fresh['transition']
-    lab.bay(*move, target, '--confirm', fresh['plan_id'], '--approve-startup', receipt['startup_review']['review_id'])
-    restore(lab, archive, before)
+    receipt = cutover(lab, [*move, target], fresh, archive)
+    restore(lab, archive, before, receipt['backup_sha256'])
     replay_publications(lab, ws, lock, prefs, receipt)
     new = tomllib.loads((ws / 'bay.lock').read_text())
     require(new['generation'] == old['generation'] + 1 and new['id'] == ws.name
