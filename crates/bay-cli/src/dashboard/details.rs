@@ -21,7 +21,7 @@ p   Inspect the next open. A preview never authorizes an action.
 Enter   Review opening or rejoining the selected workspace.
 s   Start without entering. w requests an output-only view.
 S   Review Stop. Durable files remain. Unsaved process memory is lost.
-c   Review a workspace save. C requests a checkpoint before Stop.
+c   Review a workspace save. l names a save. C requests a checkpoint before Stop.
 h   Browse history, compare, verify, pin or review recovery.
 a   Review Apply from the private Draft to the host.
 b   Review Absorb from the host into the private Draft.

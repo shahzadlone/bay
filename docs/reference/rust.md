@@ -120,6 +120,8 @@ A connection menu ignores input while the terminal reports it is unfocused. To a
 
 ## Save and bring back work
 
+In `bay -i`, **c** reviews an unnamed checkpoint. Press lowercase **l** for a labeled checkpoint instead. Type the label, press **Enter** to review it alongside estimated retention impact, then **y** to save. **Esc** cancels. A concurrent save invalidates the review. Neither option saves terminal memory or the private home. **C** is different: save once and stop.
+
 In `bay -i`, select a stopped Draft with approved host exchange. Press **a** to Apply a current Draft file to the original folder or **b** to Absorb a host file into the private Draft. Enter a project-relative path. Compare the base, host and Draft hashes, sizes and modes, including any `absent` side. Only uppercase **A** confirms Apply; only uppercase **B** confirms Absorb. The other direction's key cancels. A conflicting file stays untouched: review with `bay resolve` instead. A changed configuration or file invalidates the review. Use `bay undo RECEIPT -n` to review a reversal. **h → a** instead selects the saved version from History.
 
 **If Apply loses its reply**, the host may already have changed. Keep the original plan ID. Repeating that exact `bay apply --confirm PLAN_ID --json` can still execute a valid uncommitted approval, so do so only if you still approve it. `already_committed: true` returns the existing receipt without repeating the write or advancing protection. Inspect `bay checkpoint list` separately. To review reversal use `bay undo RECEIPT --dry-run`; a later host edit can prevent Undo.

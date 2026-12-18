@@ -328,6 +328,7 @@ struct Selection {
     filters: Filters,
     query: String,
     save_review: Option<String>,
+    label: Option<String>,
 }
 
 impl Selection {
@@ -399,7 +400,7 @@ fn snapshot(
     Ok(action)
 }
 
-fn invoke(root: &Path, row: &Value, action: &str, review: Option<&str>) -> Result<()> {
+fn invoke(root: &Path, row: &Value, action: &str, selection: &Selection) -> Result<()> {
     require!(row["unavailable"] != true, "Workspace settings unavailable");
     let mut args = if action == "checkpoint-stop" {
         vec!["stop".into(), "--checkpoint".into()]
@@ -414,10 +415,13 @@ fn invoke(root: &Path, row: &Value, action: &str, review: Option<&str>) -> Resul
             "Workspace state changed or unknown; review the refreshed row"
         );
         if matches!(action, "checkpoint" | "stop" | "checkpoint-stop") {
-            let hash = review.ok_or_else(|| {
+            let hash = selection.save_review.as_deref().ok_or_else(|| {
                 crate::Error::Refused("Checkpoint impact unknown; inspect History first".into())
             })?;
             if action == "checkpoint" {
+                if let Some(label) = &selection.label {
+                    args.extend(["--label".into(), label.clone()]);
+                }
                 return actions::manual_save(root, &ws, &cfg, &args, false, Some(hash));
             }
             if cfg.barrier.private_kernel() || ws.join("machine.json").try_exists()? {
@@ -510,7 +514,7 @@ pub(crate) fn browse(root: &Path, explicit: Option<&str>) -> Result<()> {
         if !matches!(action, "plan" | "help" | "history" | "apply" | "absorb") {
             notice.clear();
             let row = &inventory.items[selection.index.unwrap()];
-            if let Err(e) = invoke(root, row, action, selection.save_review.as_deref()) {
+            if let Err(e) = invoke(root, row, action, &selection) {
                 let reason = e.to_string();
                 let summary = match action {
                     "stop" | "checkpoint-stop" => "Stop failed · check status before retrying",
@@ -524,10 +528,16 @@ pub(crate) fn browse(root: &Path, explicit: Option<&str>) -> Result<()> {
     }
 }
 
-fn save_effect(root: &Path, row: &Value, op: &str) -> Result<(String, String)> {
+fn save_effect(
+    root: &Path,
+    row: &Value,
+    op: &str,
+    label: Option<&str>,
+) -> Result<(String, String)> {
     let cfg = current(root, row)?;
     let ws = root.join("workspaces").join(text(row, "id"));
-    let (hash, next) = actions::save_review(&ws, &cfg, op)?;
+    let named = label.map(|label| format!("checkpoint {label}"));
+    let (hash, next) = actions::save_review(&ws, &cfg, named.as_deref().unwrap_or(op))?;
     let Some(next) = next else {
         return Ok((
             hash,
@@ -690,6 +700,9 @@ fn choose(
                 _ => unreachable!(),
             };
             writeln!(out, " {detail}\r")?;
+            if let Some(label) = &selection.label {
+                writeln!(out, " Label: \"{}\"\r", label.escape_default())?;
+            }
             if !effect.is_empty() {
                 writeln!(out, " {effect}\r")?;
             }
@@ -773,6 +786,7 @@ fn choose(
             continue;
         }
         let rust = selected.is_some_and(|row| row["version"] == 2);
+        selection.label = None;
         match key.code {
             KeyCode::Char('q') => return Ok("quit"),
             KeyCode::Char('R') => {
@@ -815,6 +829,20 @@ fn choose(
             KeyCode::Char('s') => pending = Some("start"),
             KeyCode::Char('S') => pending = Some("stop"),
             KeyCode::Char('c') => pending = Some("checkpoint"),
+            KeyCode::Char('l') if rust && key.modifiers.is_empty() => match history::label() {
+                Ok(Some(label))
+                    if label.len() <= 512
+                        && label.escape_default().count() + 12 < usize::from(width) =>
+                {
+                    selection.label = Some(label);
+                    pending = Some("checkpoint");
+                }
+                Ok(Some(_)) => {
+                    *notice = "Label too long for review; shorten it or use the CLI".into()
+                }
+                Ok(None) => *notice = "Cancelled".into(),
+                Err(e) => *notice = e.to_string().escape_debug().to_string(),
+            },
             KeyCode::Char('C') if rust => pending = Some("checkpoint-stop"),
             KeyCode::Char('w') => pending = Some("watch"),
             KeyCode::Char('h') => return Ok("history"),
@@ -827,7 +855,7 @@ fn choose(
         if let Some(op @ ("stop" | "checkpoint-stop" | "checkpoint")) = pending {
             let row = selected.unwrap();
             if row["version"] == 2 {
-                match save_effect(root, row, op) {
+                match save_effect(root, row, op, selection.label.as_deref()) {
                     Ok((hash, summary)) => {
                         selection.save_review = Some(hash);
                         effect = summary;

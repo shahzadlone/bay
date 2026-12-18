@@ -551,7 +551,7 @@ impl Run<'_> {
                 self.writer(s)?;
             }
             _ if op.starts_with("checkpoint ") => {
-                let label = op.trim_start_matches("checkpoint ");
+                let label = &op["checkpoint ".len()..];
                 let point = self.capture("manual", (!label.is_empty()).then_some(label), false)?;
                 self.problem = None;
                 writeln!(s, "{point}")?;

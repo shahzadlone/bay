@@ -112,10 +112,18 @@ pub(super) fn compare(ws: &Path, point: &Point) -> Result<()> {
 }
 
 pub(super) fn choose_path(title: &str, effect: &str) -> Result<Option<String>> {
+    prompt(title, effect, "Project-relative path")
+}
+
+pub(in crate::dashboard) fn prompt(
+    title: &str,
+    effect: &str,
+    field: &str,
+) -> Result<Option<String>> {
     let (width, height) = terminal::size()?;
     require!(
         width >= 79 && height >= 6,
-        "Enlarge terminal for path entry"
+        "Enlarge terminal for text entry"
     );
     let mut path = String::new();
     let mut out = io::stdout().lock();
@@ -123,10 +131,7 @@ pub(super) fn choose_path(title: &str, effect: &str) -> Result<Option<String>> {
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
         writeln!(out, " BAY / {title}\r")?;
         writeln!(out, " {effect}\r")?;
-        writeln!(
-            out,
-            " Project-relative path. Enter previews / Esc cancels\r"
-        )?;
+        writeln!(out, " {field}. Enter previews / Esc cancels\r")?;
         write!(out, " > {}", path.escape_default())?;
         out.flush()?;
         match review_key((width, height))? {
@@ -140,7 +145,7 @@ pub(super) fn choose_path(title: &str, effect: &str) -> Result<Option<String>> {
                     path.push(c);
                     require!(
                         path.escape_default().count() + 4 < usize::from(width),
-                        "Path too long for terminal; use the CLI"
+                        "Text too long for terminal; use the CLI"
                     );
                 }
                 _ => return Ok(None),

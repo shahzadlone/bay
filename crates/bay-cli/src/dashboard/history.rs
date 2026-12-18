@@ -1,5 +1,13 @@
 pub(super) mod apply;
 mod recovery;
+
+pub(super) fn label() -> Result<Option<String>> {
+    recovery::prompt(
+        "Name checkpoint",
+        "Manual workspace save · not terminal memory or private home",
+        "Label",
+    )
+}
 use super::{current, modal_event, name, text};
 use crate::Result;
 use bay_history::Point;

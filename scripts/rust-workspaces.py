@@ -1327,9 +1327,22 @@ def exercise(base, runsc, pi, soak):
     terminal(['-i'], b'Workspaces', denied_pin)
     assert run('checkpoint', 'list', '--id', source) == before_pin
     print('History: saved Apply cancelled, rejected stale host, blocked conflict, committed without rewind')
+    def named(fd, wait, screen):
+        os.write(fd, b'ltemporary\x1b')
+        wait(b'Cancelled')
+        assert run('checkpoint', 'list', '--id', source) == before_pin
+        screen.clear()
+        os.write(fd, b'lcheckpoint offline\r')
+        wait(b'Label: "checkpoint offline"')
+        wait(b'Confirm checkpoint?')
+        os.write(fd, b'y')
+        wait(b'Workspaces')
+    terminal(['-i', '--id', source], b'Workspaces', named)
+    before_pin = run('checkpoint', 'list', '--id', source)
+    assert json.loads(before_pin)[0]['label'] == 'checkpoint offline'
     def raced_save(fd, wait, screen):
         os.write(fd, b'/renamed\r')
-        for key in (b'c', b'S', b'C'):
+        for key in (b'c', b'S', b'C', b'lstale name\r'):
             screen.clear()
             os.write(fd, key)
             wait(b'Confirm ')
@@ -1339,7 +1352,8 @@ def exercise(base, runsc, pi, soak):
             wait(b'Checkpoint history or settings changed')
             run('terminals', '--id', source)
         screen.clear()
-        os.write(fd, b'c')
+        os.write(fd, b'lcheckpoint before release\r')
+        wait(b'Label: "checkpoint before release"')
         wait(b'Confirm checkpoint?')
         screen.clear()
         os.write(fd, b'y')
@@ -1352,7 +1366,9 @@ def exercise(base, runsc, pi, soak):
         run('start', source)
         terminal(['-i'], b'Workspaces', raced_save)
         final = json.loads(run('checkpoint', 'list', '--id', source))
-        assert final[0]['sequence'] == json.loads(before_pin)[0]['sequence'] + 5
+        assert final[0]['sequence'] == json.loads(before_pin)[0]['sequence'] + 6
+        assert final[1]['label'] == 'checkpoint before release'
+        assert all(p.get('label') != 'stale name' for p in final)
         assert [point['cause'] for point in final[:3]] == ['stop', 'manual', 'manual']
     finally:
         if (config.parent / 'control.sock').exists():

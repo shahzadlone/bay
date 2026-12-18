@@ -318,7 +318,10 @@ pub(crate) fn save_review(
     op: &str,
 ) -> Result<(String, Option<bay_history::NextSave>)> {
     require!(
-        matches!(op, "stop" | "checkpoint-stop" | "checkpoint"),
+        matches!(op, "stop" | "checkpoint-stop" | "checkpoint")
+            || op.strip_prefix("checkpoint ").is_some_and(|label| {
+                !label.is_empty() && label.len() <= 512 && !label.contains(char::is_control)
+            }),
         "invalid save operation"
     );
     let effect = (op != "stop" || cfg.checkpoints.stop())
@@ -381,10 +384,15 @@ pub(crate) fn manual_save(
             require!(matches!(reply.trim(), "y" | "Y"), "checkpoint cancelled");
         }
     }
+    let action = args.get(2).map_or_else(
+        || "checkpoint".to_owned(),
+        |label| format!("checkpoint {label}"),
+    );
     if matches!(runtime::state(ws).as_str(), "running" | "detached") {
         let message = match review {
-            Some(hash) => format!("reviewed {hash} checkpoint"),
-            None => format!("checkpoint {}", args.get(2).map_or("", String::as_str)),
+            Some(hash) => format!("reviewed {hash} {action}"),
+            None if args.len() == 1 => "checkpoint ".into(),
+            None => action,
         };
         runtime::client(ws, cfg, &message)?;
     } else if let Some(hash) = review {
@@ -393,8 +401,8 @@ pub(crate) fn manual_save(
         if current.workspace.exchange {
             bay_reconcile::ensure_ready(ws)?;
         }
-        check_save(ws, &current, "checkpoint", hash)?;
-        checkpoint(ws, &current, &[])?;
+        check_save(ws, &current, &action, hash)?;
+        checkpoint(ws, &current, &args[1..])?;
     } else {
         stopped(root, ws, args)?;
     }
