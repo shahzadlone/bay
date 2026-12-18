@@ -119,8 +119,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay sealed withdraw REVISION -n         block future local exports, not existing copies
   bay sealed audit                        private decisions and incomplete attempts
   bay observe | catalog query            record or display private observations
-  bay keygen FILE | verify --key KEY [--sha256 DIGEST] ARCHIVE
-  bay rekey --key OLD --new-key NEW --out NEW_ARCHIVE ARCHIVE
+  bay keygen FILE | verify --key KEY [--sha256 DIGEST] [--receipt] ARCHIVE
+  bay rekey --key OLD --new-key NEW --out NEW_ARCHIVE [--sha256 DIGEST] ARCHIVE
   bay export --key KEY --base ARCHIVE --out DELTA
   bay combine --key KEY --base ARCHIVE --delta DELTA --out NEW_ARCHIVE
   bay fork NAME --key KEY ARCHIVE [--sha256 DIGEST] [--member UUID] [--budget SIZE|unlimited] [-n | --confirm PLAN]

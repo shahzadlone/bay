@@ -544,6 +544,35 @@ fn group_rekey_retains_membership_and_private_state() {
         h.ok(&["keygen", base.join(name).to_str().unwrap()]);
     }
     h.backup("old", "kit");
+    h.backup("old", "other");
+    let receipt = |key: &str, name: &str| {
+        serde_json::from_str::<Value>(&h.ok(&["verify", "--key", key, "--receipt", name])).unwrap()
+    };
+    let initial = receipt("old", "kit");
+    let pin = initial["backup_sha256"].as_str().unwrap();
+    assert_eq!(initial["verified"], receipt("old", "other")["verified"]);
+    h.reject(&[
+        "verify",
+        "--key",
+        "old",
+        "--receipt",
+        "--sha256",
+        pin,
+        "other",
+    ]);
+    h.reject(&[
+        "rekey",
+        "--key",
+        "old",
+        "--new-key",
+        "new",
+        "--out",
+        "rotated",
+        "--sha256",
+        pin,
+        "other",
+    ]);
+    assert!(!base.join("rotated").exists());
     let result: Value = serde_json::from_str(&h.ok(&[
         "rekey",
         "--key",
@@ -552,13 +581,27 @@ fn group_rekey_retains_membership_and_private_state() {
         "new",
         "--out",
         "rotated",
+        "--sha256",
+        pin,
         "kit",
     ]))
     .unwrap();
     assert_eq!(result["group"]["id"], group["id"]);
     assert_eq!(result["group"]["members"][0], id);
     h.reject(&["verify", "--key", "old", "rotated"]);
-    h.ok(&["import", "--key", "new", "--out", "recovered", "rotated"]);
+    let rotated = receipt("new", "rotated");
+    assert_eq!(rotated["verified"], initial["verified"]);
+    assert_ne!(rotated["backup_sha256"], pin);
+    h.ok(&[
+        "import",
+        "--key",
+        "new",
+        "--out",
+        "recovered",
+        "--sha256",
+        rotated["backup_sha256"].as_str().unwrap(),
+        "rotated",
+    ]);
     assert_eq!(
         fs::read_to_string(base.join("recovered").join(id).join("home/note")).unwrap(),
         "remember"

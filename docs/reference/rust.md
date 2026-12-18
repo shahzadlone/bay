@@ -406,13 +406,16 @@ bay import --key "$lab/key" --out "$lab/recovered" "$lab/demo.bay"
 
 Import produces inert files, not a running clone or fresh authorization. Review those files before using them. Do not expect credentials or active grants to transfer.
 
+**Lost the backup receipt?** `bay verify --receipt --key "$lab/key" "$lab/demo.bay"` returns `verified` and `backup_sha256` after authenticating the complete archive. Save the digest separately. This identifies the bytes you have now, not whether they are the latest or the ones you originally approved. Supply `--sha256` from an independent record if available. Without `--receipt`, Verify prints the inventory alone.
+
 **Rotate a recovery key without restoring the project.** Work offline with a full workspace or group backup. Generate a separate recovery key, then write a new archive:
 
 ```sh
 bay keygen "$keys/next"
-bay rekey --key "$keys/old" --new-key "$keys/next" --out "$disk/rotated.bay" "$disk/original.bay"
-bay verify --key "$keys/next" "$disk/rotated.bay"
-bay import --key "$keys/next" --out "$disk/recovery-test" "$disk/rotated.bay"
+bay rekey --key "$keys/old" --new-key "$keys/next" --sha256 "$backup_sha256" --out "$disk/rotated.bay" "$disk/original.bay"
+bay verify --receipt --key "$keys/next" "$disk/rotated.bay"
+# Use the new receipt's backup_sha256, not the old ciphertext digest.
+bay import --key "$keys/next" --sha256 "$rotated_sha256" --out "$disk/recovery-test" "$disk/rotated.bay"
 ```
 
 Bay authenticates the input and checks the new encrypted inventory before publishing. Rekey does not extract a plaintext directory, touch a registry, replace the old archive or delete either key. Old copies still open with the old key. Check a separate recovery before retiring them. Combine any deltas with the original base and key first. Transfer receipts, VM handoffs and loose sealed inputs are not converted. This does not encrypt the working directory or local checkpoint store.

@@ -345,7 +345,14 @@ impl Wire {
 
 /// Rotate an independent workspace or group backup, not a live workspace,
 /// an ownership receipt, or one side of a base/delta relationship.
-fn rekey(root: &Path, key: &Path, next: &Path, archive: &Path, dest: &Path) -> Result<Inventory> {
+fn rekey(
+    root: &Path,
+    key: &Path,
+    next: &Path,
+    archive: &Path,
+    dest: &Path,
+    expected: Option<&str>,
+) -> Result<Inventory> {
     use std::io::Seek;
     use std::os::unix::fs::MetadataExt;
     let old = storage::key(key)?;
@@ -354,9 +361,15 @@ fn rekey(root: &Path, key: &Path, next: &Path, archive: &Path, dest: &Path) -> R
         return Err(Error::UnchangedKey);
     }
     let output = storage::Output::new(root, dest, false)?;
-    let mut input = storage::archive(archive)?;
-    let before = input.metadata()?;
-    let source = Reader::new(&mut input, &old)?;
+    let mut pinned = expected.map(|pin| pinned_wire(archive, pin)).transpose()?;
+    let mut plain;
+    let (before, input): (_, &mut dyn Read) = if let Some(wire) = &mut pinned {
+        (wire.file.metadata()?, wire)
+    } else {
+        plain = storage::archive(archive)?;
+        (plain.metadata()?, &mut plain)
+    };
+    let source = Reader::new(input, &old)?;
     match source.version {
         Version::Workspace | Version::Group => (),
         Version::Incremental => return Err(Error::Incremental),
@@ -366,6 +379,9 @@ fn rekey(root: &Path, key: &Path, next: &Path, archive: &Path, dest: &Path) -> R
     let mut tmp = output.temporary()?;
     let writer = Sealer::new(&mut tmp, &new, source.version)?;
     source.reseal(writer)?;
+    if let Some((wire, pin)) = pinned.zip(expected) {
+        wire.check_digest(pin)?;
+    }
     tmp.as_file().sync_all()?;
     tmp.rewind()?;
     // Reopen the operator's key and verify the *new* file including its entire
@@ -407,6 +423,8 @@ enum Command {
         #[arg(long)]
         key: PathBuf,
         #[arg(long)]
+        sha256: Option<String>,
+        #[arg(long)]
         new_key: PathBuf,
         #[arg(long)]
         out: PathBuf,
@@ -418,6 +436,9 @@ enum Command {
     Verify {
         #[arg(long)]
         key: PathBuf,
+        /// Include the SHA-256 of the exact authenticated ciphertext.
+        #[arg(long)]
+        receipt: bool,
         #[arg(long)]
         sha256: Option<String>,
         archive: PathBuf,
@@ -449,14 +470,34 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             key,
             archive,
             sha256,
+            receipt,
         } => {
-            let Some(expected) = sha256 else {
+            if !receipt && sha256.is_none() {
                 return report(&verify(&key, &archive)?);
+            }
+            let mut wire = match sha256.as_deref() {
+                Some(pin) => pinned_wire(&archive, pin)?,
+                None => Wire {
+                    file: storage::archive(&archive)?,
+                    hash: Sha256::new(),
+                },
             };
-            let mut wire = pinned_wire(&archive, &expected)?;
-            let inventory = verify_stream(&mut wire, &*storage::key(&key)?)?;
-            wire.check_digest(&expected)?;
-            report(&inventory)
+            let revision = wire.file.metadata()?;
+            let verified = verify_stream(&mut wire, &*storage::key(&key)?)?;
+            let backup_sha256 = format!("{:x}", wire.hash.finalize());
+            if sha256.is_some_and(|pin| pin != backup_sha256) {
+                return Err(Error::WrongDigest);
+            }
+            PublishedBackup {
+                file: wire.file,
+                revision,
+            }
+            .check_path(&archive)?;
+            if receipt {
+                report(&serde_json::json!({"verified":verified,"backup_sha256":backup_sha256}))
+            } else {
+                report(&verified)
+            }
         }
         Command::Transfer(args) => report(&resume::transfer(root, &args)?),
         Command::Rekey {
@@ -464,7 +505,15 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             new_key,
             out,
             archive,
-        } => report(&rekey(root, &key, &new_key, &archive, &out)?),
+            sha256,
+        } => report(&rekey(
+            root,
+            &key,
+            &new_key,
+            &archive,
+            &out,
+            sha256.as_deref(),
+        )?),
         Command::Import {
             vm,
             key,
