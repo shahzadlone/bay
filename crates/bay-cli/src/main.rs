@@ -108,6 +108,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay task task-v1|transform-v1 MODULE --module-sha256 HEX --engine-sha256 HEX < TEXT
   bay sealed list | sealed capture SLOT --from FILE --recipient PUBLIC --age BIN --age-sha256 HEX [--portable] -n
   bay sealed export REVISION --out NEW_FILE -n    ciphertext only; separate approval
+  bay sealed withdraw REVISION -n         block future local exports, not existing copies
   bay observe | catalog query            record or display private observations
   bay keygen FILE | verify --key KEY ARCHIVE
   bay rekey --key OLD --new-key NEW --out NEW_ARCHIVE ARCHIVE

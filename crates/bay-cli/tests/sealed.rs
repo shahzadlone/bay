@@ -301,7 +301,9 @@ fn native_age_verifies_binary_binding_history_and_tamper_refusal() {
             "--out",
             text(&output),
         ];
+        let withdraw = ["sealed", "withdraw", revision, "--id", &lab.id];
         if row["portable"] != true {
+            assert!(!lab.run(&[&withdraw[..], &["-n"]].concat()).status.success());
             assert!(!lab.run(&[&export[..], &["-n"]].concat()).status.success());
             continue;
         }
@@ -323,6 +325,52 @@ fn native_age_verifies_binary_binding_history_and_tamper_refusal() {
             format!("{:x}", Sha256::digest(fs::read(&output).unwrap())),
             row["ciphertext_sha256"]
         );
+        assert!(decrypt(&lab.binary, &key, &output).status.success());
+        let preview = || -> Value {
+            serde_json::from_str(&lab.ok(&[&withdraw[..], &["-n"]].concat())).unwrap()
+        };
+        let approval = preview();
+        assert_eq!(lab.list(), rows);
+        lab.ok(&["rename", "new-name", "--id", &lab.id]);
+        assert!(
+            !lab.run(
+                &[
+                    &withdraw[..],
+                    &["--confirm", approval["plan_id"].as_str().unwrap()]
+                ]
+                .concat()
+            )
+            .status
+            .success()
+        );
+        let fresh = preview();
+        let old_export: Value =
+            serde_json::from_str(&lab.ok(&[&redirected[..7], &["-n"]].concat())).unwrap();
+        let revoke = [
+            &withdraw[..],
+            &["--confirm", fresh["plan_id"].as_str().unwrap()],
+        ]
+        .concat();
+        let result = lab.ok(&revoke);
+        assert_eq!(lab.ok(&revoke), result);
+        let retired: Value = serde_json::from_str(&result).unwrap();
+        assert!(retired["export_withdrawn_unix"].is_u64());
+        assert_eq!(retired["ciphertext_sha256"], row["ciphertext_sha256"]);
+        assert!(lab.list().contains(&retired));
+        let fresh_export = [&redirected[..7], &["-n"]].concat();
+        assert!(!lab.run(&fresh_export).status.success());
+        assert!(
+            !lab.run(
+                &[
+                    &redirected[..7],
+                    &["--confirm", old_export["plan_id"].as_str().unwrap()]
+                ]
+                .concat()
+            )
+            .status
+            .success()
+        );
+        assert!(!alternate.exists());
         assert!(decrypt(&lab.binary, &key, &output).status.success());
     }
     assert!(output.exists());

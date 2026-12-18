@@ -60,6 +60,26 @@ struct Receipt {
     portable: bool,
 }
 
+#[derive(Serialize)]
+struct Revision {
+    #[serde(flatten)]
+    receipt: Receipt,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    export_withdrawn_unix: Option<u64>,
+}
+
+impl Revision {
+    fn name(&self, owner: &str) -> Result<String> {
+        match self.export_withdrawn_unix {
+            None => config::digest(&(owner, &self.receipt)),
+            Some(at) => Ok(format!(
+                "withdrawn.{at}.{}",
+                config::digest(&(owner, self))?
+            )),
+        }
+    }
+}
+
 fn exists(path: &Path) -> Result<bool> {
     match path.symlink_metadata() {
         Ok(_) => Ok(true),
@@ -71,7 +91,7 @@ fn exists(path: &Path) -> Result<bool> {
 pub(crate) fn inventory(root: &Path, id: Uuid) -> Result<Vec<String>> {
     let mut hashes: Vec<_> = receipts(root, id)?
         .into_iter()
-        .map(|row| row.ciphertext_sha256)
+        .map(|row| row.receipt.ciphertext_sha256)
         .collect();
     hashes.sort_unstable();
     Ok(hashes)
@@ -90,7 +110,7 @@ fn local_dir(root: &File, dir: &Path) -> Result<()> {
     store::private(dir)
 }
 
-fn receipts(root: &Path, id: Uuid) -> Result<Vec<Receipt>> {
+fn receipts(root: &Path, id: Uuid) -> Result<Vec<Revision>> {
     let base = root.join("sealed");
     let mut rows = Vec::new();
     if !exists(&base)? {
@@ -104,6 +124,7 @@ fn receipts(root: &Path, id: Uuid) -> Result<Vec<Receipt>> {
     local_dir(&File::open(&base)?, &dir)?;
     let owner = store::owner(root)?;
     let parent = File::open(&dir)?;
+    let mut seen = std::collections::HashSet::new();
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
         local_dir(&parent, &path)?;
@@ -116,13 +137,28 @@ fn receipts(root: &Path, id: Uuid) -> Result<Vec<Receipt>> {
                 && bay_core::valid_id(&row.slot)
                 && bay_core::valid_digest(&row.recipient_sha256)
                 && bay_core::valid_digest(&row.age_sha256)
-                && path.file_name().unwrap() == config::digest(&(&owner, &row))?.as_str()
+                && seen.insert(row.revision)
                 && age::verify(&path.join("record.age"))? == row.ciphertext_sha256,
             "damaged or misplaced sealed revision"
         );
-        rows.push(row);
+        let name = path.file_name().unwrap();
+        let withdrawn = name
+            .to_str()
+            .and_then(|s| s.strip_prefix("withdrawn."))
+            .and_then(|s| s.split_once('.'))
+            .and_then(|(t, _)| t.parse().ok());
+        let revision = Revision {
+            receipt: row,
+            export_withdrawn_unix: withdrawn,
+        };
+        require!(
+            name == revision.name(&owner)?.as_str()
+                && (withdrawn.is_none() || revision.receipt.portable),
+            "damaged or misplaced sealed revision"
+        );
+        rows.push(revision);
     }
-    rows.sort_unstable_by_key(|r| (r.captured_unix, r.revision));
+    rows.sort_unstable_by_key(|r| (r.receipt.captured_unix, r.receipt.revision));
     Ok(rows)
 }
 
@@ -216,6 +252,7 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     match args.get(1).map(String::as_str) {
         Some("list") if args.len() == 2 => actions::output(&receipts(root, cfg.id)?),
         Some("export") => export::run(root, &registry, &cfg, &args[1..]),
+        Some("withdraw") => export::withdraw(root, &cfg, &args[1..]),
         Some("capture") => {
             // Never reflect unrecognized arguments, private paths or key material.
             let opts = Capture::try_parse_from(&args[1..]).map_err(|_| {
@@ -224,7 +261,7 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
             capture(root, &registry, &cfg, opts)
         }
         _ => Err(Error::Refused(
-            "expected sealed capture, list or export".into(),
+            "expected sealed capture, list, export or withdraw".into(),
         )),
     }
 }

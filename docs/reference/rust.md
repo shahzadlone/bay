@@ -595,6 +595,16 @@ bay sealed export REVISION --id api --out "$disk/input.age" --confirm PLAN
 
 Only the ciphertext is copied. No private key or host binding travels. Holders of the recipient identity can decrypt it without Bay; this access cannot be revoked remotely. Save a trusted copy of the expected ciphertext digest separately. Listing verifies local hashes, not publisher identity or decryption. For independent recovery authenticate the entire age stream first. Check the first JSON line (`version: 1`, `workspace`, `slot`, `revision`, `portable`, `length`) against the expected record. Take exactly `length` binary bytes after the newline and check zero padding to a total of 1 MiB + 256 bytes. Never feed partially verified output to a tool.
 
+To stop **future Bay exports here**, withdraw a portable revision. Use its revision UUID, not a slot name. Review the effect before confirming:
+
+```sh
+bay sealed withdraw REVISION --id api -n
+bay sealed withdraw REVISION --id api --confirm PLAN
+bay sealed list --id api
+```
+
+`portable` records the original choice. `export_withdrawn_unix` means export is now blocked, including previously previewed exports. Repeating the same confirmation after a lost reply returns the recorded withdrawal if the approved configuration still matches. The ciphertext stays in the local inventory. No undo: capture a new revision for future exports. This is local policy, not cryptographic erasure. It cannot recall an earlier export, invalidate a recipient key or prevent an operator from restoring a pre-withdrawal registry. Older controllers may refuse to inspect withdrawn revisions.
+
 ## Inspect a workspace group
 
 A group names a selection, not a shared filesystem. Stop the proposed members before confirming membership. `update` replaces the **whole** selection. Names resolve to UUIDs, so renaming a member does not change the selection. Restoring a quarantined member makes that same ID visible again. Adding a new Bay with its old name does not.

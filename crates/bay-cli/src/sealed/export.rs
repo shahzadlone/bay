@@ -1,5 +1,5 @@
 //! A separate host decision, never a workspace backup side effect.
-use super::{receipts, source};
+use super::{Revision, receipts, source};
 use crate::{Error, Result, actions, config, store};
 use clap::Parser;
 use serde_json::json;
@@ -29,6 +29,72 @@ struct Export {
     confirm: Option<String>,
 }
 
+#[derive(Parser)]
+#[command(name = "bay sealed withdraw")]
+struct Withdraw {
+    revision: Uuid,
+    #[arg(
+        short = 'n',
+        long,
+        required_unless_present = "confirm",
+        conflicts_with = "confirm"
+    )]
+    dry_run: bool,
+    #[arg(long)]
+    confirm: Option<String>,
+}
+
+fn portable(root: &Path, cfg: &config::Config, id: Uuid) -> Result<Revision> {
+    let revision = receipts(root, cfg.id)?
+        .into_iter()
+        .find(|r| r.receipt.revision == id)
+        .ok_or_else(|| Error::Refused("sealed revision not found".into()))?;
+    require!(
+        revision.receipt.portable,
+        "local-only revision; no ciphertext export permitted"
+    );
+    Ok(revision)
+}
+
+// The registry and workspace are locked by the caller. Move the sole
+// exportable directory, not a sidecar whose loss would re-enable export.
+pub(super) fn withdraw(root: &Path, cfg: &config::Config, args: &[String]) -> Result<()> {
+    let opts = Withdraw::try_parse_from(args)
+        .map_err(|_| Error::Refused("sealed withdraw REVISION {-n | --confirm PLAN}".into()))?;
+    let mut revision = portable(root, cfg, opts.revision)?;
+    let review = json!({"action":"sealed_withdraw","workspace":cfg.id,"revision":opts.revision,
+        "ciphertext_sha256":revision.receipt.ciphertext_sha256,
+        "effect":"Permanently block future Bay exports here. Retain local ciphertext. Existing copies and recipient keys still work."});
+    let plan = config::digest(&(cfg, &review))?;
+    let Some(approval) = opts.confirm else {
+        require!(
+            revision.export_withdrawn_unix.is_none(),
+            "export already withdrawn"
+        );
+        return actions::output(&json!({"plan_id":plan,"review":review}));
+    };
+    require!(approval == plan, "withdrawal review expired");
+    let parent = File::open(root.join("sealed").join(cfg.id.to_string()))?;
+    if revision.export_withdrawn_unix.is_none() {
+        let active = revision.name(&cfg.owner)?;
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| Error::Refused("invalid host clock".into()))?
+            .as_secs();
+        revision.export_withdrawn_unix = Some(at);
+        let retired = revision.name(&cfg.owner)?;
+        rustix::fs::renameat_with(
+            &parent,
+            active,
+            &parent,
+            retired,
+            rustix::fs::RenameFlags::NOREPLACE,
+        )?;
+    }
+    parent.sync_all()?;
+    actions::output(&revision)
+}
+
 fn destination(root: &Path, registry: &File, out: &Path) -> Result<File> {
     let parent = out
         .parent()
@@ -53,14 +119,12 @@ pub(super) fn run(
     let opts = Export::try_parse_from(args).map_err(|_| {
         Error::Refused("sealed export REVISION --out NEW_FILE {-n | --confirm PLAN}".into())
     })?;
-    let row = receipts(root, cfg.id)?
-        .into_iter()
-        .find(|r| r.revision == opts.revision)
-        .ok_or_else(|| Error::Refused("sealed revision not found".into()))?;
+    let revision = portable(root, cfg, opts.revision)?;
     require!(
-        row.portable,
-        "local-only revision; no ciphertext export permitted"
+        revision.export_withdrawn_unix.is_none(),
+        "sealed export withdrawn"
     );
+    let row = revision.receipt;
     let dir = destination(root, registry, &opts.out)?;
     let info = dir.metadata()?;
     let review = json!({"action":"sealed_export","workspace":cfg.id,"revision":row.revision,"recipient_sha256":row.recipient_sha256,
