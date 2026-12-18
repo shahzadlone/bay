@@ -345,7 +345,7 @@ Changing entry does not install a tool. A command must exist inside the barrier.
 ```sh
 bay checkpoint create --name before-rewrite      # Workspace files
 bay checkpoint create --scope host --name original   # Host files instead
-bay checkpoint create --scope paired --include-session --name handoff
+bay checkpoint create --scope paired --quiesced --include-session --key "$key" --name handoff -n
 bay checkpoint list                              # IDs, trigger, scope and pins
 bay checkpoint diff cp-018 current --path src/   # Inspect differences first
 bay checkpoint pin cp-018                        # Keep outside rolling retention
@@ -353,7 +353,9 @@ bay checkpoint unpin cp-018 --dry-run            # Check whether it would expire
 bay checkpoint unpin cp-018                      # Return it to normal retention
 ```
 
-A paired save captures both sides. Session inclusion adds supported conversation data, not running process memory. To recover, choose **one** destination and inspect the preview:
+A paired save captures both sides. In the [Rust preview](docs/reference/rust.md#encrypted-conversation-checkpoints), **+ encrypted session** marks a checkpoint containing the selected OMP or Pi conversation. `bay restore POINT --session-only --key "$key" -n` previews importing a fresh conversation without switching away from the current one. Ordinary Restore leaves conversations untouched.
+
+To recover files, choose **one** destination and inspect the preview:
 
 ```sh
 bay checkpoint restore cp-018 --to /recovery/atlas-review -n  # Inspect a copy

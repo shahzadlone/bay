@@ -205,6 +205,35 @@ bay checkpoint diff A B --host      # saved host A -> saved host B
 
 Only the first form compares current content. A missing host component is an error, never a request to read the current host instead.
 
+### Encrypted conversation checkpoints
+
+Stop the Bay. Use `bay entry status` to check which native OMP or Pi conversation is selected. Use `bay entry select UUID` first if necessary. The selected conversation is included only on explicit request. A shell-only entry, a VM guest, a missing transcript or an unsupported format is not a partial success.
+
+```sh
+bay keygen "$keys/session"   # once, in a private directory outside Bay and all projects
+bay checkpoint create --include-session --key "$keys/session" --name before-edit -n
+bay checkpoint create --include-session --key "$keys/session" --name before-edit --confirm PLAN_ID
+bay checkpoint list
+```
+
+Review the adapter, conversation ID, working directory, sizes, retention and available space. The native transcript can contain sensitive text, including inactive branches. Bay saves the selected conversation and supported attachments, not unrelated conversations, account databases, private settings, other home files or process memory. The native package limit is 16 MiB. Use a separate 32-byte recovery key at an absolute path. Keep a second secure copy. Rotating an archive key does not rotate this key.
+
+Add `--scope paired --quiesced` on both commands to include the authorized original alongside a Draft. Stop external writers first, including for a Live capture (`--quiesced`). A host-only point cannot include a conversation. History marks the resulting point **+ encrypted session**. Normal rolling expiry applies; pin it if needed. Only this component is encrypted: the project history and active application files are not. Extraction, Apply and Git do not include the private component.
+
+```sh
+bay restore POINT --session-only --key "$keys/session" -n
+bay restore POINT --session-only --key "$keys/session" --confirm PLAN_ID
+bay entry select NEW_ID   # optional, after inspecting the recovered conversation
+```
+
+Use the same workspace, native adapter and working directory. Restore writes a new plaintext conversation into the private home. It does not overwrite, select or start it. The preview names the new ID. After a lost response check that ID rather than assuming the import failed. The key is not installed in the workspace.
+
+After `bay fork`, use `bay ancestry --id recovered` to find the source point. Preview `bay restore POINT --id recovered --session-only --ancestry --key "$keys/session" -n` and confirm with its own `--confirm PLAN_ID`. The archived entry must still describe the native adapter and working directory that saved the conversation. This copies only a new conversation into the fork's private home; the offline shell remains the default. Reinstall and approve the harness separately. There is no combined file restore from ancestry.
+
+**Files only** is the default, even for a point with a conversation. For **files and conversation**, replace `--session-only` with `--include-session` on both restore commands. Review all file changes. For Live this replaces the original folder; stop external writers first. For a paired point it restores the Draft, not the host. This is ordered recovery, not an atomic transaction across both directories: the new conversation is imported first and remains available if file restore fails. Re-preview files alone to finish. File Undo does not erase the recovered conversation. An encrypted checkpoint is not a full backup.
+
+### Host and paired checkpoints
+
 **Before saving Host or Paired**, read `storage` and `retention` in the preview. `expiring` lists the rolling IDs the count limit would remove. A byte budget can remove more once the new data is known. Free bytes and inodes describe the host history store, not a guarantee that the capture fits. Confirming a low-space preview means **Save anyway**. Crossing the warning threshold invalidates the preview. A confirmation never overrides the hard reserve. Bay repeats the warning on stderr if space is still low after saving.
 
 **Save only the original.** Stop the exchange-enabled Draft and external writers. To preserve the authorized host project without capturing the private copy, review the path and use the plan ID from the first command:
