@@ -76,6 +76,10 @@ pub(crate) struct Output {
 }
 
 impl Output {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub(crate) fn new(root: &Path, dest: &Path, private: bool) -> Result<Self> {
         let name = dest.file_name().ok_or(Error::Output)?;
         let parent = dest

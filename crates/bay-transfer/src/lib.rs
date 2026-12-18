@@ -4,6 +4,7 @@
 
 mod incremental;
 mod legacy;
+mod resume;
 mod storage;
 mod stream;
 mod workspace;
@@ -81,6 +82,10 @@ pub enum Error {
     Changed,
     #[error("insufficient recovery space including a 256 MiB reserve")]
     Space,
+    #[error("transfer ID, source generation, destination or private staging does not match")]
+    Transfer,
+    #[error("transfer chunk failed its length or checksum check; staging not published")]
+    Chunk,
 }
 
 #[derive(Debug, Serialize)]
@@ -94,11 +99,16 @@ pub struct Inventory {
 /// Authenticate the entire stream without touching a registry or staging plaintext.
 pub fn verify(key: &Path, archive: &Path) -> Result<Inventory> {
     let mut file = storage::archive(archive)?;
-    let reader = Reader::new(&mut file, &*storage::key(key)?)?;
+    verify_stream(&mut file, &*storage::key(key)?)
+}
+
+fn verify_stream(input: &mut dyn io::Read, key: &[u8; 32]) -> Result<Inventory> {
+    let reader = Reader::new(input, key)?;
     match reader.version {
         Version::Legacy => legacy::verify(reader),
         Version::Workspace => workspace::receive(reader, None),
         Version::Incremental => Err(Error::Incremental),
+        Version::Transfer => Err(Error::Unsupported),
     }
 }
 
@@ -161,6 +171,7 @@ pub fn import(root: &Path, key: &Path, archive: &Path, dest: &Path) -> Result<()
     match reader.version {
         Version::Legacy => return Err(Error::LegacyImport),
         Version::Incremental => return Err(Error::Incremental),
+        Version::Transfer => return Err(Error::Unsupported),
         Version::Workspace => {}
     }
     let output = storage::Output::new(root, dest, false)?;
@@ -187,6 +198,8 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Copy an encrypted backup, resuming a private local stage by ID.
+    Transfer(resume::Args),
     Keygen {
         new_private_file: PathBuf,
     },
@@ -206,16 +219,18 @@ enum Command {
     },
 }
 
+fn report(value: &impl Serialize) -> Result<()> {
+    let mut out = io::stdout().lock();
+    serde_json::to_writer(&mut out, value)?;
+    writeln!(out)?;
+    Ok(())
+}
+
 pub fn run(root: &Path, args: &[String]) -> Result<()> {
     match Args::try_parse_from(args)?.command {
         Command::Keygen { new_private_file } => keygen(root, &new_private_file),
-        Command::Verify { key, archive } => {
-            let inventory = verify(&key, &archive)?;
-            let mut out = io::stdout().lock();
-            serde_json::to_writer(&mut out, &inventory)?;
-            writeln!(out)?;
-            Ok(())
-        }
+        Command::Verify { key, archive } => report(&verify(&key, &archive)?),
+        Command::Transfer(args) => report(&resume::transfer(root, &args)?),
         Command::Import {
             vm: false,
             key,

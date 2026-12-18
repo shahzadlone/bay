@@ -1,0 +1,288 @@
+//! Host-only transport for an already encrypted backup. The append-only
+//! ciphertext prefix is the progress record; no counter can get ahead of it.
+mod manifest;
+
+use std::fs::{self, File};
+use std::io::{self, Seek, Write};
+use std::num::NonZeroU64;
+use std::os::unix::fs::{FileExt, MetadataExt};
+use std::path::{Path, PathBuf};
+
+use rustix::fs::{self as sys, AtFlags, CWD, FlockOperation, Mode, OFlags, RenameFlags};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::{Error, Result, storage};
+
+const CHUNK: u64 = 1 << 20;
+const PAYLOAD: &str = "payload";
+const MANIFEST: &str = "manifest";
+type Hash = [u8; 32];
+
+#[derive(clap::Args)]
+pub(super) struct Args {
+    #[arg(long)]
+    key: PathBuf,
+    #[arg(long, value_name = "NEW_ARCHIVE")]
+    out: PathBuf,
+    /// Continue the exact source and destination of this transfer.
+    #[arg(long, value_name = "ID")]
+    resume: Option<Uuid>,
+    /// Pause after at most N additional 1 MiB chunks (default: finish).
+    #[arg(long, value_name = "N")]
+    max_chunks: Option<NonZeroU64>,
+    archive: PathBuf,
+}
+
+#[derive(Serialize)]
+pub(super) struct Progress {
+    transfer_id: Uuid,
+    phase: &'static str,
+    chunk_bytes: u64,
+    total_bytes: u64,
+    reused_bytes: u64,
+    copied_bytes: u64,
+    verified_bytes: u64,
+    missing_bytes: u64,
+    total_chunks: u64,
+    reused_chunks: u64,
+    copied_chunks: u64,
+    verified_chunks: u64,
+    missing_chunks: u64,
+}
+
+impl Progress {
+    fn new(id: Uuid, total: u64, reused: u64, verified: u64) -> Self {
+        let total_chunks = total.div_ceil(CHUNK);
+        let reused_chunks = reused.div_ceil(CHUNK);
+        let verified_chunks = verified.div_ceil(CHUNK);
+        Self {
+            transfer_id: id,
+            phase: if verified == total {
+                "complete"
+            } else {
+                "paused"
+            },
+            chunk_bytes: CHUNK,
+            total_bytes: total,
+            reused_bytes: reused,
+            copied_bytes: verified - reused,
+            verified_bytes: verified,
+            missing_bytes: total - verified,
+            total_chunks,
+            reused_chunks,
+            copied_chunks: verified_chunks - reused_chunks,
+            verified_chunks,
+            missing_chunks: total_chunks - verified_chunks,
+        }
+    }
+}
+
+struct Plan {
+    id: Uuid,
+    source: File,
+    size: u64,
+    binding: Hash,
+    out: storage::Output,
+    stage: PathBuf,
+}
+
+impl Plan {
+    fn new(root: &Path, args: &Args) -> Result<Self> {
+        let id = args.resume.unwrap_or_else(Uuid::new_v4);
+        let source = storage::archive(&args.archive)?;
+        let meta = source.metadata()?;
+        let out = storage::Output::new(root, &args.out, false)?;
+        let binding = manifest::binding(id, &args.archive, &meta, out.path())?;
+        let stage = out.path().with_file_name(format!(".bay-transfer-{id}"));
+        Ok(Self {
+            id,
+            source,
+            size: meta.len(),
+            binding,
+            out,
+            stage,
+        })
+    }
+
+    fn recheck(&self, args: &Args) -> Result<()> {
+        let meta = self.source.metadata()?;
+        if manifest::binding(self.id, &args.archive, &meta, self.out.path())? != self.binding {
+            return Err(Error::Transfer);
+        }
+        Ok(())
+    }
+}
+
+fn lock(path: &Path) -> Result<File> {
+    let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let dir = File::from(sys::open(path, flags, Mode::empty())?);
+    let meta = dir.metadata()?;
+    if meta.uid() != rustix::process::getuid().as_raw() || meta.mode() & 0o077 != 0 {
+        return Err(Error::Transfer);
+    }
+    sys::flock(&dir, FlockOperation::NonBlockingLockExclusive)?;
+    Ok(dir)
+}
+
+fn member(dir: &File, name: &str, access: OFlags) -> Result<File> {
+    let flags = access | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let file = File::from(sys::openat(dir, name, flags, Mode::RUSR | Mode::WUSR)?);
+    let meta = file.metadata()?;
+    if !meta.is_file()
+        || meta.uid() != rustix::process::getuid().as_raw()
+        || meta.mode() & 0o077 != 0
+        || meta.nlink() != 1
+        || meta.dev() != dir.metadata()?.dev()
+    {
+        return Err(Error::Transfer);
+    }
+    Ok(file)
+}
+
+struct Stage {
+    dir: File,
+    payload: File,
+    chunks: Vec<Hash>,
+}
+
+impl Stage {
+    fn begin(root: &Path, args: &Args, plan: &Plan, key: &[u8; 32]) -> Result<Self> {
+        let chunks = manifest::scan(&plan.source, key, plan.size)?;
+        plan.recheck(args)?;
+        plan.out.check_space(plan.size)?;
+        let journal = storage::Output::new(root, &plan.stage, false)?;
+        let temp = journal.stage()?;
+        let dir = lock(temp.dir.path())?;
+        let create = OFlags::CREATE | OFlags::EXCL;
+        let payload = member(&dir, PAYLOAD, create | OFlags::RDWR | OFlags::APPEND)?;
+        payload.sync_all()?;
+        let mut file = member(&dir, MANIFEST, create | OFlags::WRONLY)?;
+        manifest::seal(&mut file, key, plan.binding, &payload, &chunks)?;
+        journal.install(temp)?;
+        // A disconnect before the final JSON must not strand an unknown ID.
+        writeln!(io::stderr().lock(), "bay transfer: --resume {}", plan.id)?;
+        Ok(Self {
+            dir,
+            payload,
+            chunks,
+        })
+    }
+
+    fn resume(plan: &Plan, key: &[u8; 32]) -> Result<Self> {
+        let dir = lock(&plan.stage)?;
+        let payload = member(&dir, PAYLOAD, OFlags::RDWR | OFlags::APPEND)?;
+        let mut file = member(&dir, MANIFEST, OFlags::RDONLY)?;
+        let chunks = manifest::load(&mut file, key, plan.binding, &payload, plan.size)?;
+        Ok(Self {
+            dir,
+            payload,
+            chunks,
+        })
+    }
+
+    fn check(&self, offset: u64, buf: &mut [u8], digest: &Hash) -> Result<()> {
+        self.payload.read_exact_at(buf, offset)?;
+        if Hash::from(Sha256::digest(buf)) != *digest {
+            return Err(Error::Chunk);
+        }
+        Ok(())
+    }
+
+    // A crash can leave part of the next chunk. Request that chunk again,
+    // reject a bad prefix, and append only the suffix; never overwrite bytes.
+    fn append(&mut self, source: &File, offset: u64, partial: usize, buf: &mut [u8]) -> Result<()> {
+        let digest = self.chunks[(offset / CHUNK) as usize];
+        let prior = if partial > 0 {
+            self.payload.read_exact_at(&mut buf[..partial], offset)?;
+            Some(Sha256::digest(&buf[..partial]))
+        } else {
+            None
+        };
+        source.read_exact_at(buf, offset)?;
+        if Hash::from(Sha256::digest(&*buf)) != digest
+            || prior.is_some_and(|hash| Sha256::digest(&buf[..partial]) != hash)
+        {
+            return Err(Error::Chunk);
+        }
+        self.payload.write_all(&buf[partial..])?;
+        self.payload.sync_data()?;
+        self.check(offset, buf, &digest)
+    }
+
+    fn copy(&mut self, plan: &Plan, limit: Option<NonZeroU64>) -> Result<Progress> {
+        let present = self.payload.metadata()?.len();
+        if present > plan.size {
+            return Err(Error::Chunk);
+        }
+        plan.out.check_space(plan.size - present)?;
+        let mut buf = vec![0; CHUNK.min(plan.size) as usize];
+        let mut reused = 0;
+        let mut verified = 0;
+        let mut remaining = limit.map_or(u64::MAX, NonZeroU64::get);
+        while verified < plan.size {
+            let n = CHUNK.min(plan.size - verified);
+            let bytes = &mut buf[..n as usize];
+            if verified + n <= present {
+                self.check(verified, bytes, &self.chunks[(verified / CHUNK) as usize])?;
+                reused += n;
+            } else if remaining > 0 {
+                let partial = present.saturating_sub(verified) as usize;
+                self.append(&plan.source, verified, partial, bytes)?;
+                remaining -= 1;
+            } else {
+                break;
+            }
+            verified += n;
+        }
+        self.payload.sync_all()?;
+        if self.payload.metadata()?.len() != verified {
+            return Err(Error::Chunk);
+        }
+        Ok(Progress::new(plan.id, plan.size, reused, verified))
+    }
+
+    fn publish(mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<()> {
+        self.payload.rewind()?;
+        if manifest::scan(&self.payload, key, plan.size)? != self.chunks {
+            return Err(Error::Chunk);
+        }
+        plan.recheck(args)?;
+        let named = member(&self.dir, PAYLOAD, OFlags::RDONLY)?;
+        if named.metadata()?.ino() != self.payload.metadata()?.ino() {
+            return Err(Error::Transfer);
+        }
+        sys::renameat_with(
+            &self.dir,
+            PAYLOAD,
+            CWD,
+            plan.out.path(),
+            RenameFlags::NOREPLACE,
+        )?;
+        let parent = File::open(plan.out.path().parent().ok_or(Error::Output)?)?;
+        parent.sync_all()?;
+        sys::unlinkat(&self.dir, MANIFEST, AtFlags::empty())?;
+        self.dir.sync_all()?;
+        fs::remove_dir(&plan.stage)?;
+        parent.sync_all()?;
+        Ok(())
+    }
+}
+
+pub(super) fn transfer(root: &Path, args: &Args) -> Result<Progress> {
+    let key = storage::key(&args.key)?;
+    let plan = Plan::new(root, args)?;
+    let mut stage = if args.resume.is_some() {
+        Stage::resume(&plan, &key)?
+    } else {
+        Stage::begin(root, args, &plan, &key)?
+    };
+    let progress = stage.copy(&plan, args.max_chunks)?;
+    if progress.missing_bytes == 0 {
+        stage.publish(&plan, args, &key)?;
+    } else {
+        plan.recheck(args)?;
+    }
+    Ok(progress)
+}

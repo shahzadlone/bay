@@ -17,6 +17,7 @@ pub(crate) enum Version {
     Legacy,
     Workspace,
     Incremental,
+    Transfer,
 }
 
 impl Version {
@@ -25,6 +26,7 @@ impl Version {
             Self::Legacy => b"BAY-XFER\x01",
             Self::Workspace => b"BAY-XFER\x02",
             Self::Incremental => b"BAY-XFER\x03",
+            Self::Transfer => b"BAY-COPY\x01",
         }
     }
 }
@@ -160,10 +162,15 @@ impl<'archive> Reader<'archive> {
     pub(crate) fn new(input: &'archive mut dyn Read, key: &[u8; 32]) -> Result<Self> {
         let mut magic = [0; 9];
         input.read_exact(&mut magic)?;
-        let version = [Version::Legacy, Version::Workspace, Version::Incremental]
-            .into_iter()
-            .find(|v| *v.magic() == magic)
-            .ok_or(Error::Unsupported)?;
+        let version = [
+            Version::Legacy,
+            Version::Workspace,
+            Version::Incremental,
+            Version::Transfer,
+        ]
+        .into_iter()
+        .find(|v| *v.magic() == magic)
+        .ok_or(Error::Unsupported)?;
         let mut salt = [0; 32];
         input.read_exact(&mut salt)?;
         Ok(Self {
