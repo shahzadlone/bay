@@ -550,7 +550,7 @@ Restrict use to a trusted single-user lab. The helper exposes an ephemeral host 
 ## Keep an encrypted input outside the workspace
 
 Stop the Bay. Choose an independent, trusted native `age` executable, its verified SHA-256 and a recipient you control. Use a public X25519 or hybrid recipient, not an identity, plugin or SSH key. Capture a **new** private input, never a secret already exposed to a project. Choose a lowercase slot, not a sensitive filename.
- 
+
 ```sh
 bay sealed capture schema --id api --from /private/input --recipient "$public" --age /usr/bin/age --age-sha256 "$pin" -n
 bay sealed capture schema --id api --from /private/input --recipient "$public" --age /usr/bin/age --age-sha256 "$pin" --confirm PLAN
