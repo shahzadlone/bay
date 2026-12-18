@@ -210,6 +210,78 @@ fn revoked_parent_blocks_in_flight_child_not_independent_grant() {
 }
 
 #[test]
+fn withdrawal_distinguishes_local_pending_and_confirmed_per_descendant() {
+    use withdrawal::{Confirmation, Provider, State};
+    struct Directory {
+        identity: Uuid,
+        bindings: std::collections::BTreeSet<Uuid>,
+        calls: Vec<Uuid>,
+        lost_reply: bool,
+    }
+    impl Provider for Directory {
+        fn identity(&self) -> Uuid { self.identity }
+        fn withdraw_and_verify(&mut self, grant: &Grant) -> Option<Confirmation> {
+            self.calls.push(grant.id);
+            self.bindings.remove(&grant.id);
+            if self.lost_reply && grant.id == id(7) {
+                return None;
+            }
+            let mut proof = Confirmation {
+                grant: grant.id,
+                policy: grant.policy.clone(),
+                target: grant.target.clone(),
+                evidence: Pin::digest(grant.id.as_bytes()),
+            };
+            if self.lost_reply && grant.id == id(8) {
+                proof.target.workspace = id(900);
+            }
+            Some(proof)
+        }
+    }
+    let (mut owner, child, leaf) = (Session::new(1), Session::new(2), Session::new(3));
+    let mut grants = Grants::default();
+    grants.issue(&owner, child.grant(10)).unwrap();
+    grants.delegate(&child, id(10), leaf.grant(7)).unwrap();
+    grants.delegate(&leaf, id(7), leaf.grant(8)).unwrap();
+    grants.issue(&owner, leaf.grant(20)).unwrap();
+    let mut provider = Directory {
+        identity: id(60),
+        bindings: [id(10), id(7), id(8), id(20)].into(),
+        calls: vec![],
+        lost_reply: true,
+    };
+    assert!(matches!(grants.reconcile(&owner, id(10), &mut provider), Err(Error::Denied)));
+    assert!(matches!(grants.withdraw(&leaf, id(10)), Err(Error::Denied)));
+    let review = grants.prepare(&leaf, leaf.edit(8)).unwrap();
+    owner.connected = false;
+    let local = grants.withdraw(&owner, id(10)).unwrap();
+    assert_eq!(local, [(id(7), State::Pending), (id(8), State::Pending), (id(10), State::Pending)].into());
+    assert!(matches!(grants.with_recheck(&leaf, review, |_| panic!()), Err(Error::Revoked)));
+    assert!(matches!(grants.delegate(&leaf, id(8), leaf.grant(9)), Err(Error::Revoked)));
+    grants.prepare(&leaf, leaf.edit(20)).unwrap();
+    owner.connected = true;
+    provider.identity = id(61);
+    assert!(matches!(grants.reconcile(&owner, id(10), &mut provider), Err(Error::Denied)));
+    provider.identity = id(60);
+    let first = grants.reconcile(&owner, id(10), &mut provider).unwrap();
+    assert_eq!(provider.calls, [id(10), id(7), id(8)]);
+    assert_eq!(first[&id(7)], State::Pending);
+    assert_eq!(first[&id(8)], State::Pending);
+    assert_eq!(first[&id(10)], State::Confirmed(Pin::digest(id(10).as_bytes())));
+    assert_eq!(grants.withdraw(&owner, id(10)).unwrap(), first);
+    provider.lost_reply = false;
+    let done = grants.reconcile(&owner, id(10), &mut provider).unwrap();
+    assert!(done.values().all(|v| matches!(v, State::Confirmed(_))));
+    assert_eq!(grants.reconcile(&owner, id(10), &mut provider).unwrap(), done);
+    assert_eq!(provider.calls, [id(10), id(7), id(8), id(7), id(8)]);
+    assert_eq!(provider.bindings, [id(20)].into());
+    owner.target.route = Route::Local;
+    grants.issue(&owner, owner.grant(30)).unwrap();
+    assert_eq!(grants.withdraw(&owner, id(30)).unwrap()[&id(30)], State::LocalOnly);
+    assert!(matches!(grants.reconcile(&owner, id(30), &mut provider), Err(Error::Denied)));
+}
+
+#[test]
 fn a_review_does_not_follow_a_reissued_grant_into_another_session() {
     let user = Session::new(1);
     let mut original = Grants::default();

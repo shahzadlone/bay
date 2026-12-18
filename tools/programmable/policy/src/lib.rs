@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 pub use uuid::Uuid;
 
 pub mod search;
+pub mod withdrawal;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -223,7 +224,7 @@ struct Entry {
     grant: Grant,
     issuer: Principal,
     parent: Option<Uuid>,
-    revoked: bool,
+    withdrawal: Option<withdrawal::State>,
 }
 
 /// Single-host, single-session grants. No import path or bearer credentials.
@@ -288,16 +289,10 @@ impl Grants {
         if entry.grant.subject != caller.principal() || entry.grant.target.audience != caller.audience() {
             return Err(Error::Denied);
         }
-        let mut ancestor = entry;
-        loop {
-            if ancestor.revoked {
-                return Err(Error::Revoked);
-            }
-            let Some(parent) = ancestor.parent else {
-                return Ok(&entry.grant);
-            };
-            ancestor = &self.0[&parent];
+        if entry.withdrawal.is_some() {
+            return Err(Error::Revoked);
         }
+        Ok(&entry.grant)
     }
 
     fn insert(
@@ -346,18 +341,8 @@ impl Grants {
             grant,
             issuer: caller.principal(),
             parent,
-            revoked: false,
+            withdrawal: None,
         });
-        Ok(())
-    }
-
-    /// An issuer can always withdraw its own grant locally, even while disconnected.
-    pub fn withdraw(&mut self, caller: &impl VerifiedCaller, id: Uuid) -> Result<()> {
-        let entry = self.0.get_mut(&id).ok_or(Error::Denied)?;
-        if entry.issuer != caller.principal() || entry.grant.target.audience != caller.audience() {
-            return Err(Error::Denied);
-        }
-        entry.revoked = true;
         Ok(())
     }
 
