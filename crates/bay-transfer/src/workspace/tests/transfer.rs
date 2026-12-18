@@ -69,6 +69,32 @@ impl Fixture {
 }
 
 #[test]
+fn transfer_paces_new_bytes_and_refuses_zero_rate() -> Result<()> {
+    let f = Fixture::new(128 << 10)?;
+    let command = |rate| {
+        Args::try_parse_from([
+            "transfer",
+            "--key",
+            f.key.to_str().unwrap(),
+            "--out",
+            f.out.to_str().unwrap(),
+            "--bytes-per-second",
+            rate,
+            f.source.to_str().unwrap(),
+        ])
+    };
+    assert!(command("0").is_err());
+    let Command::Transfer(args) = command("1048576")?.command else {
+        unreachable!()
+    };
+    let began = std::time::Instant::now();
+    resume::transfer(&f.root, &args)?;
+    assert!(began.elapsed() >= std::time::Duration::from_millis(125));
+    assert_eq!(fs::read(f.source)?, fs::read(f.out)?);
+    Ok(())
+}
+
+#[test]
 fn transfer_restarts_at_83_percent_and_recovers_without_source() -> Result<()> {
     let size = 6 * MIB - 4096;
     let f = Fixture::new(size)?;

@@ -33,6 +33,9 @@ pub(super) struct Args {
     /// Pause after at most N additional 1 MiB chunks (default: finish).
     #[arg(long, value_name = "N")]
     max_chunks: Option<NonZeroU64>,
+    /// Pace new destination writes in bytes per second for this invocation.
+    #[arg(long, value_name = "BYTES")]
+    bytes_per_second: Option<NonZeroU64>,
     archive: PathBuf,
 }
 
@@ -218,7 +221,14 @@ impl Stage {
 
     // A crash can leave part of the next chunk. Request that chunk again,
     // reject a bad prefix, and append only the suffix; never overwrite bytes.
-    fn append(&mut self, source: &File, offset: u64, partial: usize, buf: &mut [u8]) -> Result<()> {
+    fn append(
+        &mut self,
+        source: &File,
+        offset: u64,
+        partial: usize,
+        buf: &mut [u8],
+        rate: Option<NonZeroU64>,
+    ) -> Result<()> {
         let digest = self.chunks[(offset / CHUNK) as usize];
         let prior = if partial > 0 {
             self.payload.read_exact_at(&mut buf[..partial], offset)?;
@@ -232,12 +242,24 @@ impl Stage {
         {
             return Err(Error::Chunk);
         }
-        self.payload.write_all(&buf[partial..])?;
+        let suffix = &buf[partial..];
+        if let Some(rate) = rate {
+            // Never accumulate credit while verifying old chunks or waiting
+            // for storage. Bound a single write to 100 ms or 64 KiB of credit.
+            let burst = (rate.get() / 10).clamp(1, 64 << 10) as usize;
+            for bytes in suffix.chunks(burst) {
+                let ns = (bytes.len() as u64 * 1_000_000_000).div_ceil(rate.get());
+                std::thread::sleep(std::time::Duration::from_nanos(ns));
+                self.payload.write_all(bytes)?;
+            }
+        } else {
+            self.payload.write_all(suffix)?;
+        }
         self.payload.sync_data()?;
         self.check(offset, buf, &digest)
     }
 
-    fn copy(&mut self, plan: &Plan, limit: Option<NonZeroU64>) -> Result<Progress> {
+    fn copy(&mut self, plan: &Plan, args: &Args) -> Result<Progress> {
         let present = self.payload.metadata()?.len();
         if present > plan.size {
             return Err(Error::Chunk);
@@ -246,7 +268,7 @@ impl Stage {
         let mut buf = vec![0; CHUNK.min(plan.size) as usize];
         let mut reused = 0;
         let mut verified = 0;
-        let mut remaining = limit.map_or(u64::MAX, NonZeroU64::get);
+        let mut remaining = args.max_chunks.map_or(u64::MAX, NonZeroU64::get);
         while verified < plan.size {
             let n = CHUNK.min(plan.size - verified);
             let bytes = &mut buf[..n as usize];
@@ -255,7 +277,13 @@ impl Stage {
                 reused += n;
             } else if remaining > 0 {
                 let partial = present.saturating_sub(verified) as usize;
-                self.append(&plan.source, verified, partial, bytes)?;
+                self.append(
+                    &plan.source,
+                    verified,
+                    partial,
+                    bytes,
+                    args.bytes_per_second,
+                )?;
                 remaining -= 1;
             } else {
                 break;
@@ -272,7 +300,8 @@ impl Stage {
     fn finish(mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<()> {
         let before = self.payload.metadata()?;
         self.payload.rewind()?;
-        if before.len() != plan.size || manifest::scan(&self.payload, key, plan.size)? != self.chunks
+        if before.len() != plan.size
+            || manifest::scan(&self.payload, key, plan.size)? != self.chunks
         {
             return Err(Error::Transfer);
         }
@@ -317,7 +346,7 @@ pub(super) fn transfer(root: &Path, args: &Args) -> Result<Progress> {
     let progress = if stage.published {
         Progress::new(plan.id, plan.size, plan.size, plan.size)
     } else {
-        stage.copy(&plan, args.max_chunks)?
+        stage.copy(&plan, args)?
     };
     if progress.missing_bytes == 0 {
         stage.finish(&plan, args, &key)?;
