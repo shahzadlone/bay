@@ -516,6 +516,68 @@ def draft_entry(lab, key, image, agent):
     lab.note('draft-native-cold-open', agent=agent, project=ident)
 
 
+def private_group(lab, key, micro, full, boot):
+    """Use distinct cold disks. An offline fork never owns its parent's runtime."""
+    (lab.stores['s'] / 'defaults.toml').write_text('[checkpoints]\non_open=true\non_stop=false\n')
+    lab.bay('image', 'add', '--sha256', micro, lab.image)
+    members = {}
+    for kind, pin, suffix in [('microvm', micro, '-draft'), ('fullvm', full, '-reviewer')]:
+        lab.admit()
+        ident = lab.bay('enroll', lab.prefix + suffix, '--empty', '--network', 'off', '--yes').stdout.strip()
+        members[ident] = kind
+        move = ['migrate', '--id', ident, '--barrier', kind, '--image', pin,
+                '--key', key, '--out', lab.root / (kind + '.bay')]
+        review = json.loads(lab.bay(*move, '-n').stdout)
+        startup = review['transition']['startup_review']
+        extra = ['--approve-startup', startup['review_id']] if startup else []
+        lab.bay(*move, '--confirm', review['plan_id'], *extra)
+        lab.guest(ident, '/bin/sh', '-ec', 'printf %s "$1" > work; printf home > ~/note', 'seed', kind)
+        lab.stop(ident)
+    create = ['group', 'create', 'disks', *members]
+    lab.bay(*create, '--confirm', json.loads(lab.bay(*create, '-n').stdout)['plan_id'])
+    kit = lab.root / 'disks.bay'
+    backup = ['group', 'backup', 'disks', '--key', key, '--out', kit]
+    plan = json.loads(lab.bay(*backup, '-n').stdout)
+    receipt = json.loads(lab.bay(*backup, '--confirm', plan['plan_id']).stdout)
+    require(digest(kit) == receipt['backup_sha256'], 'group archive digest mismatch')
+    fork = ['group', 'fork', '--out', lab.stores['d'], '--key', key, '--sha256', digest(kit), kit]
+    require(lab.bay(*fork, '-n', expect=False).returncode and not lab.stores['d'].exists(),
+            'unexpected private image installation')
+    fork.append('--defer-images')
+    review = json.loads(lab.bay(*fork, '-n').stdout)
+    result = json.loads(lab.bay(*fork, '--confirm', review['plan_id']).stdout)
+    require({m['source'] for m in result['members']} == set(members), 'incomplete group recovery')
+    for item in result['members']:
+        new = item['id']
+        before = lab.bay('checkpoint', 'list', '--id', new, dest='d').stdout
+        require(lab.bay('exec', new, '--', '/bin/sh', '-c', 'echo wrong > fallback',
+                        dest='d', expect=False).returncode, 'missing image launched')
+        ws = lab.stores['d'] / 'workspaces' / new
+        require(not (ws / 'machine.json').exists() and not (ws / 'project/fallback').exists(),
+                'missing image left an active disk or fallback execution')
+        require(lab.bay('checkpoint', 'list', '--id', new, dest='d').stdout == before,
+                'missing image rotated checkpoint history')
+    lab.bay('image', 'add', '--sha256', micro, lab.image, dest='d')
+    require(lab.bay('image', 'add', '--qemu', boot, dest='d').stdout.strip() == full, 'boot pin changed')
+    for item in result['members']:
+        old, new = item['source'], item['id']
+        kind = members[old]
+        require(new not in members and json.loads(lab.bay('plan', new, dest='d').stdout)['barrier'] == kind,
+                'group fork reused an ID or changed barrier')
+        for marker in [kind, 'new']:
+            lab.admit()
+            lab.guest(new, '/bin/sh', '-ec', 'test "$(cat work)" = "$1"; test "$(cat ~/note)" = home; '
+                      'printf new > work', 'check', marker, dest='d')
+            lab.stop(new, dest='d')
+        points = json.loads(lab.bay('checkpoint', 'list', '--id', new, dest='d').stdout)
+        require(sum(p['cause'] == 'open' for p in points) == 2, 'cold checkpoint count mismatch')
+        source = lab.stores['s'] / 'workspaces' / old
+        require((source / 'project/work').read_text() == kind and not (source / 'machine.json').exists(),
+                'fork changed original state')
+        lab.note('private-group-fork', barrier=kind, cold_reopens=1, source_unchanged=True)
+        print(kind + ': missing image refused; independent write and cold reopen passed', flush=True)
+
+
 def exercise(lab, scenario, legacy):
     src, dst = lab.stores['s'], lab.stores['d']
     alpha, beta = lab.prefix + '-source', lab.prefix + '-fork'
@@ -531,13 +593,15 @@ def exercise(lab, scenario, legacy):
     if scenario == 'historical':
         historical(lab, legacy, alpha, key, archive, image)
         return
-    if scenario in ('qemu', 'routes'):
+    if scenario in ('qemu', 'routes', 'group'):
         for name in ('BAY_QEMU', 'BAY_QEMU_LIB'):
             if os.getenv(name):
                 lab.env[name] = os.environ[name]
         boot = Path(os.environ['BAY_QEMU_BOOT']).resolve(strict=True)
         pinned = lab.bay('image', 'add', '--qemu', boot).stdout.strip()
-        if scenario == 'routes':
+        if scenario == 'group':
+            private_group(lab, key, image, pinned, boot)
+        elif scenario == 'routes':
             sys.path.insert(0, str(ROOT / 'scripts'))
             from rust_routes import routes
             routes(lab, key, image, pinned)
@@ -710,7 +774,7 @@ def cleanup(lab):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, default=ROOT / 'target/debug/bay')
-    parser.add_argument('--case', choices=['all', 'backup', 'migration', 'upgrade', 'historical', 'omp', 'pi', 'qemu', 'routes'], default='all')
+    parser.add_argument('--case', choices=['all', 'backup', 'migration', 'upgrade', 'historical', 'omp', 'pi', 'qemu', 'routes', 'group'], default='all')
     parser.add_argument('--legacy', type=Path, help='also round-trip a library through this Go CLI')
     parser.add_argument('--msb', type=Path, default=os.environ.get('BAY_MSB', BUILD / 'runtime/msb'))
     parser.add_argument('--image', type=Path, default=BUILD / 'rust-guest-image/shell.tar')
