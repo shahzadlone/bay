@@ -68,12 +68,55 @@ impl Fixture {
     }
 
     fn backup(&self) -> Result<()> {
-        export(&self.ws, &self.key, &self.archive)
+        export(&self.ws, &self.key, &self.archive).map(drop)
     }
 
     fn recover(&self) -> Result<()> {
         import(&self.root, &self.key, &self.archive, &self.dest)
     }
+}
+
+#[test]
+fn publication_rejects_another_valid_backup_of_the_same_project() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new()?;
+    let id = uuid::Uuid::parse_str(ID).unwrap();
+    f.backup()?;
+    fs::rename(&f.archive, &f.dest)?;
+    put(&f.ws.join("project/new"), b"new state")?;
+    let mut backup = export(&f.ws, &f.key, &f.archive)?;
+    let digest = backup.authenticate(&f.key, &f.archive, id)?;
+    assert_eq!(
+        digest,
+        format!("{:x}", Sha256::digest(fs::read(&f.archive)?))
+    );
+    assert!(
+        backup
+            .authenticate(&f.key, &f.archive, uuid::Uuid::nil())
+            .is_err()
+    );
+    fs::rename(&f.dest, &f.archive)?;
+    assert_eq!(verify(&f.key, &f.archive)?.projects, [ID]);
+    assert!(matches!(
+        backup.check_path(&f.archive),
+        Err(Error::BackupChanged)
+    ));
+    assert!(backup.authenticate(&f.key, &f.archive, id).is_err());
+    Ok(())
+}
+
+#[test]
+fn cutover_refuses_changed_or_missing_published_archive() -> Result<()> {
+    let f = Fixture::new()?;
+    let backup = export(&f.ws, &f.key, &f.archive)?;
+    fs::hard_link(&f.archive, &f.dest)?;
+    assert!(backup.check_path(&f.archive).is_err());
+    fs::remove_file(&f.dest)?;
+    File::create(&f.archive)?;
+    assert!(backup.check_path(&f.archive).is_err());
+    fs::remove_file(&f.archive)?;
+    assert!(backup.check_path(&f.archive).is_err());
+    Ok(())
 }
 
 #[test]

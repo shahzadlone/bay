@@ -284,8 +284,8 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         "changed review or missing --approve-live ID; review again"
     );
     let _policy = bay_broker::require_ungranted(ws)?;
-    if live {
-        bay_transfer::export(ws, &opt.key, &opt.out)?;
+    let mut backup = if live {
+        bay_transfer::export(ws, &opt.key, &opt.out)?
     } else {
         bay_transfer::export_original(
             ws,
@@ -293,13 +293,10 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
             &opt.out,
             host,
             bay_history::original_directory(ws, host)?,
-        )?;
-    }
-    let kit = bay_transfer::verify(&opt.key, &opt.out)?;
-    require!(
-        kit.group.is_none() && kit.projects == [cfg.id.to_string()],
-        "mode backup did not verify"
-    );
+        )?
+    };
+    let mut receipt = receipt;
+    receipt["backup_sha256"] = backup.authenticate(&opt.key, &opt.out, cfg.id)?.into();
     let (mut temp, switch) = stage(ws, host, live, opt.allow_exchange)?;
     require!(
         snapshot(ws, host, cfg)? == state
@@ -321,6 +318,11 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     if cfg.checkpoints.before("migrate") {
         bay_history::save_once(ws, "migrate", Some("mode"), cfg.checkpoints.limit(), &plan)?;
     }
+    backup.check_path(&opt.out)?;
+    require!(
+        binding == super::backup_binding(root, cfg, &opt.key, &opt.out)?,
+        "backup review expired"
+    );
     store::put(&ws.join("migrating"), &bytes)?;
     temp.disable_cleanup(true);
     store::put(&ws.join("bay.lock"), lock.as_bytes())?;

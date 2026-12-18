@@ -141,10 +141,14 @@ impl Output {
     }
 
     pub(crate) fn publish(self, file: NamedTempFile) -> Result<()> {
+        self.publish_open(file).map(drop)
+    }
+
+    pub(crate) fn publish_open(self, file: NamedTempFile) -> Result<File> {
         file.as_file().sync_all()?;
-        file.persist_noclobber(self.path).map_err(|err| err.error)?;
+        let published = file.persist_noclobber(self.path).map_err(|err| err.error)?;
         File::open(self.parent)?.sync_all()?;
-        Ok(())
+        Ok(published)
     }
 
     pub(crate) fn stage(&self) -> Result<Stage> {

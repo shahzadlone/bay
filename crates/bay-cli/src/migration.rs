@@ -264,11 +264,11 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         binding == backup_binding(root, cfg, &opt.key, &opt.out)?,
         "backup review expired"
     );
-    bay_transfer::export(ws, &opt.key, &opt.out)?;
-    let verified = bay_transfer::verify(&opt.key, &opt.out)?;
+    let mut backup = bay_transfer::export(ws, &opt.key, &opt.out)?;
+    let mut receipt = receipt;
+    receipt["backup_sha256"] = backup.authenticate(&opt.key, &opt.out, cfg.id)?.into();
     require!(
         binding == backup_binding(root, cfg, &opt.key, &opt.out)?
-            && verified.projects == [cfg.id.to_string()]
             && tree == crate::portable::manifest(ws, cfg)?
             && store::read(&ws.join("bay.toml"))? == prior
             && store::read(&ws.join("bay.lock"))? == old_lock,
@@ -287,6 +287,11 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     if cfg.checkpoints.before("migrate") {
         bay_history::save_once(ws, "migrate", None, cfg.checkpoints.limit(), &plan)?;
     }
+    backup.check_path(&opt.out)?;
+    require!(
+        binding == backup_binding(root, cfg, &opt.key, &opt.out)?,
+        "backup review expired"
+    );
     commit(ws, &lock, &bytes, &intent.receipt)
 }
 

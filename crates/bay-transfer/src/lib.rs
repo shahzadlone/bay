@@ -92,6 +92,8 @@ pub enum Error {
     Workspace,
     #[error("unsupported workspace entry, metadata, mount, or escaping link")]
     UnsafeEntry,
+    #[error("published rollback backup changed; refusing cutover")]
+    BackupChanged,
     #[error("workspace changed during cold capture")]
     Changed,
     #[error("insufficient recovery space including a 256 MiB reserve")]
@@ -131,7 +133,7 @@ fn verify_stream(input: &mut dyn io::Read, key: &[u8; 32]) -> Result<Inventory> 
 
 /// The caller must hold the exclusive workspace lifecycle lock, verify the
 /// approved record and exclude writers (including active recovery operations).
-pub fn export(ws: &Path, key: &Path, dest: &Path) -> Result<()> {
+pub fn export(ws: &Path, key: &Path, dest: &Path) -> Result<PublishedBackup> {
     export_tree(ws, key, dest, None)
 }
 
@@ -143,7 +145,7 @@ pub fn export_original(
     dest: &Path,
     original: &Path,
     dir: std::fs::File,
-) -> Result<()> {
+) -> Result<PublishedBackup> {
     let parent = dest
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -170,7 +172,7 @@ fn export_tree(
     key: &Path,
     dest: &Path,
     original: Option<(&Path, std::fs::File)>,
-) -> Result<()> {
+) -> Result<PublishedBackup> {
     let root = export_root(ws, key)?;
     let key = storage::key(key)?;
     let output = storage::Output::new(root, dest, false)?;
@@ -178,7 +180,57 @@ fn export_tree(
     let mut writer = Sealer::new(&mut file, &key, Version::Workspace)?;
     workspace::send(ws, &mut writer, original)?;
     writer.finish()?;
-    output.publish(file)
+    let file = output.publish_open(file)?;
+    let revision = file.metadata()?;
+    Ok(PublishedBackup { file, revision })
+}
+
+/// Retain the actual published inode through a cutover. A different valid
+/// backup of the same workspace is not a substitute for the reviewed one.
+pub struct PublishedBackup {
+    file: File,
+    revision: std::fs::Metadata,
+}
+
+impl PublishedBackup {
+    pub fn check_path(&self, path: &Path) -> Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let current = path.symlink_metadata()?;
+        let initial = &self.revision;
+        if current.is_file()
+            && current.nlink() == 1
+            && current.dev() == initial.dev()
+            && current.ino() == initial.ino()
+            && current.len() == initial.len()
+            && current.ctime() == initial.ctime()
+            && current.ctime_nsec() == initial.ctime_nsec()
+            && current.mtime() == initial.mtime()
+            && current.mtime_nsec() == initial.mtime_nsec()
+        {
+            Ok(())
+        } else {
+            Err(Error::BackupChanged)
+        }
+    }
+
+    pub fn authenticate(&mut self, key: &Path, path: &Path, id: Uuid) -> Result<String> {
+        use std::io::Seek;
+        self.check_path(path)?;
+        self.file.rewind()?;
+        let mut wire = Wire {
+            file: self.file.try_clone()?,
+            hash: Sha256::new(),
+        };
+        let inventory = verify_stream(&mut wire, &*storage::key(key)?)?;
+        if inventory.kind != "backup"
+            || inventory.group.is_some()
+            || inventory.projects != [id.to_string()]
+        {
+            return Err(Error::Inventory);
+        }
+        self.check_path(path)?;
+        Ok(format!("{:x}", wire.hash.finalize()))
+    }
 }
 
 /// Recover only to a fresh private directory. Never install a registry entry.

@@ -1127,6 +1127,12 @@ fn mode_switch_preserves_identity_without_applying_divergent_work() {
         "{}",
         String::from_utf8_lossy(&confirmed.stderr)
     );
+    use sha2::{Digest, Sha256};
+    let receipt: Value = serde_json::from_slice(&confirmed.stdout).unwrap();
+    assert_eq!(
+        receipt["backup_sha256"],
+        format!("{:x}", Sha256::digest(fs::read(&backup).unwrap()))
+    );
     assert!(!ws.join("project").exists() && ws.join("original.json").is_file());
     assert_eq!(f.json(&["checkpoint", "list", "--id", id]), history);
     assert_eq!(fs::read_to_string(f.src.join("hello")).unwrap(), "original");
@@ -1151,7 +1157,11 @@ fn mode_switch_preserves_identity_without_applying_divergent_work() {
     let review = f.json(&draft);
     let mut args = draft.to_vec();
     args.extend(["--confirm", review["plan_id"].as_str().unwrap()]);
-    f.ok(&args);
+    let receipt = f.json(&args);
+    assert_eq!(
+        receipt["backup_sha256"],
+        format!("{:x}", Sha256::digest(fs::read(&out).unwrap()))
+    );
     assert_eq!(
         fs::read_to_string(ws.join("project/hello")).unwrap(),
         "live edit"

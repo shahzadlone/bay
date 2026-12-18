@@ -1109,7 +1109,11 @@ def exercise(base, runsc, pi, soak):
         pending_settings(ws, lambda: subprocess.run([BAY, *args, *approval], cwd=cwd, env=env,
                                                     capture_output=True, text=True, timeout=30))
         assert not (base / (target + '.bay')).exists()
-        run(*args, *approval)
+        receipt = json.loads(run(*args, *approval))
+        with (base / (target + '.bay')).open('rb') as archive:
+            assert receipt['backup_sha256'] == hashlib.file_digest(archive, 'sha256').hexdigest()
+        lock_digest = hashlib.sha256((ws / 'bay.lock').read_bytes()).hexdigest()
+        assert json.loads((ws / 'migrations' / lock_digest).read_text()) == receipt
         after = json.loads(run('plan'))
         assert (after['id'], after['barrier'], after['network']) == (ident, target, 'off')
         assert run('exec', 'trial', '--', '/usr/bin/cat', 'marker') == 'latest'
