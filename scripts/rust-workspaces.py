@@ -704,8 +704,37 @@ def exercise(base, runsc, pi, soak):
     preferences.write_text(preferences.read_text() + '\n[network]\nmode = "off"\n')
 
     def settings(master, expect, screen):
-        os.write(master, b'/trial\r')
+        def step(keys, token):
+            screen.clear()
+            os.write(master, keys)
+            expect(token)
+
+        step(b'/trial\rp', b'BAY / Next open')
+        expect(b'Verify before a cold open')
+        expect(b'Network: balanced')
         expect(b'Preferences: pending')
+        expect(b'Arguments hidden')
+        step(b'q', b'/trial')
+        step(b'/no-match-here', b'No matches')
+        step(b'\x1b', b'/trial')
+        expect(ident.encode())
+        step(b'?', b'BAY / Keys')
+        expect(b'Quit')
+        step(b'q', b'/trial')
+        step(b'/' + ident.encode() + b'\rp', b'BAY / Next open')
+        expect(ident.encode())
+        step(b'q', b'Workspaces')
+        rows = [row for row in json.loads(run('list', '--json')) if row['entry_kind'] == 'shell']
+        assert len(rows) > 1
+        step(b'/shell\r\x1b[F', rows[-1]['id'].encode())
+        step(b'\x1b[H', rows[0]['id'].encode())
+        step(b'/direct\rp', b'Edits immediately change the original folder.')
+        step(b'q', b'/direct')
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 10, 48, 0, 0))
+        step(b'p', b'BAY / Next open')
+        step(b'\x1b[F', b'Snapshot only.')
+        step(b'\x1b[H', b'BAY / Next open')
+        step(b'q', b'Workspaces')
 
     def later(master, expect, screen):
         os.write(master, b'\r')
@@ -719,9 +748,21 @@ def exercise(base, runsc, pi, soak):
         os.write(master, b'adopt\r')
         expect(b'Ctrl-]')
 
+    before_preview = run('checkpoint', 'list')
     terminal(['-i'], b'Workspaces', settings)
+    assert not (preferences.parent / 'control.sock').exists()
+    assert run('checkpoint', 'list') == before_preview
+
+    def running_preview(fd, wait, screen):
+        os.write(fd, b'/trial\rp')
+        wait(b'Rejoin the terminal if present')
+        screen.clear()
+        os.write(fd, b'q')
+        wait(b'/trial')
+
     try:
         terminal([], b'Preferences changed', later)
+        terminal(['-i'], b'Workspaces', running_preview)
         assert json.loads(run('plan'))['network'] == 'balanced'
         terminal([], b'Ctrl-]', b'\x1d')
         run('stop')

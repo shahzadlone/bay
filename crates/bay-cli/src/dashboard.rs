@@ -16,6 +16,7 @@ use std::{
     thread,
 };
 
+mod details;
 mod history;
 mod refresh;
 use refresh::{Inventory, Monitor};
@@ -48,13 +49,7 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
             json!(cfg.entry.command()?)
         };
     value["cwd"] = cfg.entry.path()?.into();
-    value["decision"] = match value["phase"].as_str() {
-        Some("running" | "detached") => "attach_or_start_entry",
-        Some("VM custody") => "verify_guest_before_reentry",
-        Some("stopped") => "verify_before_cold_open",
-        _ => "reconcile_before_open",
-    }
-    .into();
+    value["decision"] = decision(text(&value, "phase")).into();
     if json {
         value["source_notices"] = notices.into();
         return actions::output(&value);
@@ -81,6 +76,15 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
         }
     }
     Ok(())
+}
+
+fn decision(phase: &str) -> &'static str {
+    match phase {
+        "running" | "detached" => "attach_or_start_entry",
+        "VM custody" => "verify_guest_before_reentry",
+        "stopped" => "verify_before_cold_open",
+        _ => "reconcile_before_open",
+    }
 }
 
 fn preference_state(root: &Path, ws: &Path, cfg: &Config) -> &'static str {
@@ -225,6 +229,11 @@ fn observe(root: &Path, row: &Value) -> Result<Observation> {
     Ok(report.into_observation())
 }
 
+struct PriorSearch {
+    query: String,
+    identity: Option<(Value, Value)>,
+}
+
 #[derive(Default)]
 struct Selection {
     index: Option<usize>,
@@ -234,7 +243,12 @@ struct Selection {
 
 impl Selection {
     fn matches(&self, row: &Value) -> bool {
-        self.query.is_empty() || name(row).to_lowercase().contains(self.query.as_str())
+        self.query.is_empty()
+            || name(row).to_ascii_lowercase().contains(self.query.as_str())
+            || text(row, "id").contains(self.query.as_str())
+            || row["entry_kind"]
+                .as_str()
+                .is_some_and(|entry| entry.contains(self.query.as_str()))
     }
 
     // Only an operator edit (not a reload) may move to the first search result.
@@ -265,6 +279,13 @@ fn snapshot(
     })?;
     // Join the Git observer before opening any writer lock. A concurrently
     // spawned helper can inherit a flock until exec, even with CLOEXEC.
+    if matches!(action, "plan" | "help") {
+        let selected = selection.index.map(|index| &inventory.items[index]);
+        *notice = match details::show(root, selected, action == "help") {
+            Ok(()) => String::new(),
+            Err(e) => format!("Preview unavailable: {}", e.to_string().escape_debug()),
+        };
+    }
     if matches!(action, "apply" | "absorb") {
         let row = &inventory.items[selection.index.unwrap()];
         let ws = root.join("workspaces").join(text(row, "id"));
@@ -341,7 +362,7 @@ pub(crate) fn browse(root: &Path) -> Result<()> {
         if action == "quit" {
             return Ok(());
         }
-        if !matches!(action, "history" | "apply" | "absorb") {
+        if !matches!(action, "plan" | "help" | "history" | "apply" | "absorb") {
             notice.clear();
             let row = &inventory.items[selection.index.unwrap()];
             if let Err(e) = invoke(root, row, action, selection.save_review.as_deref()) {
@@ -394,7 +415,7 @@ fn choose(
     let mut out = io::stdout();
     let mut pending = None;
     let mut effect = String::new();
-    let mut searching = false;
+    let mut prior_search: Option<PriorSearch> = None;
     loop {
         if pending.is_none() {
             monitor.advance(inventory, selection)?;
@@ -421,7 +442,7 @@ fn choose(
         if items.is_empty() {
             writeln!(out, " No workspaces · bay enroll --help\r")?;
         } else if filtered.is_empty() {
-            writeln!(out, " No matches · Esc clears the filter\r")?;
+            writeln!(out, " No matches · Esc cancels or clears search\r")?;
         }
         let mut clipped_git = None;
         for (i, (index, row)) in filtered
@@ -485,7 +506,12 @@ fn choose(
                 )?;
             }
         }
-        if let Some(op) = pending {
+        if prior_search.is_some() {
+            writeln!(
+                out,
+                " Find by name, ID or entry · Enter keep · Esc cancel\r"
+            )?;
+        } else if let Some(op) = pending {
             let detail = match op {
                 "open" => {
                     "Resume the current terminal, or start the configured entry if none is running."
@@ -520,7 +546,7 @@ fn choose(
         } else {
             writeln!(
                 out,
-                " Enter open  s start  S stop  w watch  c save  C save+stop  h history  a Apply  b Absorb  / find  R refresh  q quit\r"
+                " Enter open  p plan  s start  S stop  w watch  c save  C save+stop  h history  a Apply  b Absorb  / find  R refresh  ? keys  q quit\r"
             )?;
         }
         write!(out, " {notice}")?;
@@ -535,7 +561,7 @@ fn choose(
             return Ok("quit");
         }
         if !monitor.visible() {
-            if !searching && pending.is_none() && key.code == KeyCode::Char('q') {
+            if prior_search.is_none() && pending.is_none() && key.code == KeyCode::Char('q') {
                 return Ok("quit");
             }
             continue;
@@ -546,14 +572,20 @@ fn choose(
             }
             continue;
         }
-        if searching {
+        if prior_search.is_some() {
             match key.code {
                 KeyCode::Esc => {
-                    selection.query.clear();
-                    searching = false;
+                    let prior = prior_search.take().unwrap();
+                    selection.query = prior.query;
+                    selection.index = prior.identity.and_then(|(id, owner)| {
+                        items.iter().position(|row| {
+                            row["id"] == id && row["owner"] == owner && selection.matches(row)
+                        })
+                    });
+                    continue;
                 }
                 KeyCode::Enter => {
-                    searching = false;
+                    prior_search = None;
                     continue;
                 }
                 KeyCode::Backspace => {
@@ -573,11 +605,18 @@ fn choose(
                 monitor.reload(inventory, selection)?;
                 continue;
             }
-            KeyCode::Char('/') | KeyCode::Esc => {
-                selection.query.clear();
-                searching = key.code == KeyCode::Char('/');
+            KeyCode::Char('?') => return Ok("help"),
+            KeyCode::Char('/') => {
+                let identity = selected.map(|row| (row["id"].clone(), row["owner"].clone()));
+                prior_search = Some(PriorSearch {
+                    query: std::mem::take(&mut selection.query),
+                    identity,
+                });
             }
+            KeyCode::Esc => selection.query.clear(),
             _ if filtered.is_empty() => (),
+            KeyCode::Home => selection.index = Some(filtered[0].0),
+            KeyCode::End => selection.index = Some(filtered[filtered.len() - 1].0),
             KeyCode::Up | KeyCode::Char('k') => {
                 let index = pos.map_or(filtered.len() - 1, |p| p.saturating_sub(1));
                 selection.index = Some(filtered[index].0);
@@ -587,6 +626,7 @@ fn choose(
                 selection.index = Some(filtered[index].0);
             }
             _ if inventory.warning().is_some() || pos.is_none() => (),
+            KeyCode::Char('p') => return Ok("plan"),
             KeyCode::Enter => pending = Some("open"),
             KeyCode::Char('s') => pending = Some("start"),
             KeyCode::Char('S') => pending = Some("stop"),

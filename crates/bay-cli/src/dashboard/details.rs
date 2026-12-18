@@ -1,0 +1,135 @@
+use super::{current, decision, preference_state, text};
+use crate::{Result, runtime};
+use crossterm::{
+    cursor,
+    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
+    execute,
+    terminal::{self, Clear, ClearType},
+};
+use serde_json::Value;
+use std::{
+    io::{self, Write},
+    path::Path,
+};
+
+const HELP: &str = "j/k or arrows   Select a workspace. Home/End jump to the first/last match.
+/   Search names, IDs and entry types. Enter keeps the filter. Esc cancels editing.
+Esc   Clear an accepted filter. R refreshes local observations without fetching.
+p   Inspect the next open. A preview never authorizes an action.
+Enter   Review opening or rejoining the selected workspace.
+s   Start without entering. w requests an output-only view.
+S   Review Stop. Durable files remain. Unsaved process memory is lost.
+c   Review a workspace save. C requests a checkpoint before Stop.
+h   Browse history, compare, verify, pin or review recovery.
+a   Review Apply from the private Draft to the host.
+b   Review Absorb from the host into the private Draft.
+Rust workspace history and transfer actions do not apply to legacy VMs.
+q   Leave the library. Quitting does not stop a workspace.";
+
+fn plan(root: &Path, row: &Value) -> Result<String> {
+    require!(
+        row["version"] == 2,
+        "For a legacy VM use bay plan with its ID"
+    );
+    let cfg = current(root, row)?;
+    let ws = root.join("workspaces").join(text(row, "id"));
+    let phase = runtime::state(&ws);
+    require!(
+        row["phase"] == phase,
+        "Run changed; refresh before previewing"
+    );
+    let next = match decision(&phase) {
+        "verify_before_cold_open" => "Verify before a cold open.",
+        "attach_or_start_entry" => {
+            "Rejoin the terminal if present; otherwise use the configured entry."
+        }
+        "verify_guest_before_reentry" => "Verify guest custody before re-entry.",
+        _ => "Reconcile runtime state before opening.",
+    };
+    let review = preference_state(root, &ws, &cfg);
+    let policy = &cfg.lifecycle;
+    let empty = if policy.on_empty == "stop" {
+        format!("stop after {} s", policy.grace())
+    } else {
+        "keep running".into()
+    };
+    let idle = match policy.idle_shutdown_minutes {
+        0 => "off".into(),
+        n => format!("{n} min"),
+    };
+    let impact = if cfg.workspace.original().is_some() {
+        "Edits immediately change the original folder."
+    } else {
+        "Edits stay in this copy until Apply."
+    };
+    Ok(format!(
+        "{} / {}\nState: {phase} · {next}\n{}\n{impact}\nBarrier: {} · Network: {}\nApproved generation: {} · Preferences: {review}\nEntry: {} · Arguments hidden\n{}\nDetach: {} · Empty: {empty} · Idle shutdown: {idle}\nSnapshot only. Open checks current state again.",
+        cfg.name,
+        cfg.id,
+        cfg.workspace.label(),
+        cfg.barrier.kind,
+        cfg.network.mode,
+        cfg.generation,
+        cfg.entry.kind,
+        cfg.checkpoints,
+        policy.on_detach
+    ))
+}
+
+pub(super) fn show(root: &Path, selected: Option<&Value>, help: bool) -> Result<()> {
+    let summary;
+    let (title, content) = if help {
+        ("Keys", HELP)
+    } else {
+        let Some(row) = selected else { return Ok(()) };
+        summary = plan(root, row)?;
+        ("Next open", summary.as_str())
+    };
+    let mut offset = 0usize;
+    loop {
+        let (cols, rows) = terminal::size()?;
+        let width = usize::from(cols.saturating_sub(3)).max(1);
+        let page = usize::from(rows.saturating_sub(4)).max(1);
+        let mut lines = Vec::new();
+        for line in content.lines() {
+            let mut rest = line;
+            while let Some((end, _)) = rest.char_indices().nth(width) {
+                lines.push(&rest[..end]);
+                rest = &rest[end..];
+            }
+            lines.push(rest);
+        }
+        let end = lines.len().saturating_sub(page);
+        offset = offset.min(end);
+        let mut out = io::stdout().lock();
+        execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
+        if cols < 40 || rows < 7 {
+            write!(out, "Resize · Esc back")?;
+        } else {
+            writeln!(out, " BAY / {title}\r\n\r")?;
+            for line in lines.iter().skip(offset).take(page) {
+                writeln!(out, " {line}\r")?;
+            }
+            write!(out, " j/k scroll · Esc back · {}/{}", offset + 1, end + 1)?;
+        }
+        out.flush()?;
+        drop(out);
+        let Event::Key(key) = event::read()? else {
+            continue;
+        };
+        if key.kind != KeyEventKind::Press {
+            continue;
+        }
+        match key.code {
+            KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => return Ok(()),
+            KeyCode::Up | KeyCode::Char('k') => offset = offset.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => offset += 1,
+            KeyCode::PageUp => offset = offset.saturating_sub(page),
+            KeyCode::PageDown => offset += page,
+            KeyCode::Home => offset = 0,
+            KeyCode::End => offset = end,
+            _ => (),
+        }
+    }
+}
