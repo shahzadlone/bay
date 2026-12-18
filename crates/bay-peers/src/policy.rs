@@ -31,6 +31,8 @@ pub(crate) enum Kind {
     Note,
     #[serde(rename = "status.v1")]
     Status,
+    #[serde(rename = "files.v1")]
+    Files,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -81,6 +83,8 @@ struct Channel {
     bridge: Option<crate::bridge::Bridge>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     transform: Option<Transform>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
 }
 
 /// A ceiling and explicit per-peer grants. Neither implies the other.
@@ -121,12 +125,18 @@ impl Peers {
                 || !(1..=MAX_BYTES).contains(&row.max_bytes)
                 || !(1..=MAX_TTL).contains(&row.ttl_seconds)
                 || row.bridge.as_ref().is_some_and(|b| !b.valid())
+                || (row.kind != Kind::Files && row.path.is_some())
                 || row
                     .transform
                     .as_ref()
                     .is_some_and(|t| !t.valid() || row.kind != Kind::Note)
                 || !match (&row.kind, &row.review, &row.peer_key) {
                     (Kind::Note, Review::Each, None) => row.direct.is_none(),
+                    (Kind::Files, Review::Each, None) => {
+                        row.direct.is_none()
+                            && row.bridge.is_none()
+                            && row.path.as_deref().is_some_and(crate::files::valid_path)
+                    }
                     (Kind::Status, Review::Automatic, Some(key)) => {
                         row.bridge.is_none()
                             && crate::device::verify_key(key).is_ok()
@@ -149,7 +159,7 @@ impl Peers {
                     && row.direction.allows(outbound)
                     && row.peer == peer
                     && row.channel == channel
-                    && row.kind == Kind::Note
+                    && row.kind != Kind::Status
             })
             .ok_or(Error::Denied)
     }
@@ -289,8 +299,20 @@ impl Endpoint {
             .as_ref())
     }
 
+    pub fn file_path(&self, target: &Self, channel: &str) -> Result<&str> {
+        self.authorize(target, channel, 0)?;
+        self.peers
+            .grant(target.revision.id, channel, true)?
+            .path
+            .as_deref()
+            .ok_or(Error::Denied)
+    }
+
     pub fn transform(&self, target: &Self, channel: &str) -> Result<Option<&Transform>> {
         self.authorize(target, channel, 0)?;
+        if self.peers.grant(target.revision.id, channel, true)?.kind != Kind::Note {
+            return Err(Error::Denied);
+        }
         Ok(self
             .peers
             .grant(target.revision.id, channel, true)?
@@ -301,7 +323,11 @@ impl Endpoint {
     pub fn authorize(&self, target: &Self, channel: &str, length: usize) -> Result<u64> {
         let send = self.peers.grant(target.revision.id, channel, true)?;
         let receive = target.peers.grant(self.revision.id, channel, false)?;
-        if send.bridge != receive.bridge || send.transform != receive.transform {
+        if send.kind != receive.kind
+            || send.path != receive.path
+            || send.bridge != receive.bridge
+            || send.transform != receive.transform
+        {
             return Err(Error::Denied);
         }
         if length > send.max_bytes.min(receive.max_bytes) {

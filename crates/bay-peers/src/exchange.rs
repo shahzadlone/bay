@@ -87,7 +87,11 @@ impl Record {
 
     fn preview(&self, actor: Uuid, text: &str, plan: String) -> Value {
         let mut view = self.view(actor);
-        view["escaped_text"] = Value::String(text.escape_default().to_string());
+        if self.envelope.kind == Kind::Files {
+            view["hex"] = text.into();
+        } else {
+            view["escaped_text"] = Value::String(text.escape_default().to_string());
+        }
         view["plan_id"] = Value::String(plan);
         view["bytes"] = self.envelope.bytes.into();
         view
@@ -174,10 +178,11 @@ impl Store {
         source: &Endpoint,
         target: &Endpoint,
         channel: &str,
+        kind: Kind,
         text: &str,
     ) -> Result<Value> {
         let note = Note {
-            kind: Kind::Note,
+            kind,
             text: Cow::Borrowed(text),
         };
         let mut data = Zeroizing::new(serde_json::to_vec(&note)?);
@@ -207,7 +212,10 @@ impl Store {
             key: Some(key),
             staged_receipt: None,
         };
-        let view = record.preview(source.revision.id, text, plan);
+        let mut view = record.preview(source.revision.id, text, plan);
+        if note.kind == Kind::Files {
+            view["path"] = source.file_path(target, channel)?.into();
+        }
         self.journal.items.insert(exchange_id, record);
         Ok(view)
     }
@@ -219,6 +227,7 @@ impl Store {
         id: Uuid,
         release: bool,
         confirm: Option<&str>,
+        file: Option<crate::Acceptance>,
     ) -> Result<Value> {
         let record = self.journal.items.get(&id).ok_or(Error::Replay)?;
         let e = &record.envelope;
@@ -250,9 +259,38 @@ impl Store {
         if note.kind != e.kind {
             return Err(Error::Custody);
         }
+        if !release && (e.kind == Kind::Files) != file.is_some() {
+            return Err(Error::Denied);
+        }
+        if let Some(policy) = file {
+            let offer = crate::files::Offer {
+                root: self.root(),
+                source,
+                target,
+                channel: &e.channel,
+                id,
+                expires: e.expires_at,
+                receipt: &receipt,
+                text: &note.text,
+            };
+            let mut view = record.view(actor);
+            if offer.accept(policy, confirm, &mut view)? {
+                self.journal
+                    .items
+                    .get_mut(&id)
+                    .ok_or(Error::Replay)?
+                    .retire(State::Received);
+                view["state"] = "received".into();
+            }
+            return Ok(view);
+        }
         let plan = self.authenticate(action, e)?;
         let Some(confirm) = confirm else {
-            return Ok(record.preview(actor, &note.text, plan));
+            let mut view = record.preview(actor, &note.text, plan);
+            if e.kind == Kind::Files {
+                view["path"] = source.file_path(target, &e.channel)?.into();
+            }
+            return Ok(view);
         };
         if confirm != plan {
             return Err(Error::Review);
@@ -289,14 +327,30 @@ impl Store {
                 if actor.transform(peer, channel)?.is_some() {
                     return Err(Error::Denied);
                 }
-                self.prepare(actor, peer, channel, &text)
+                self.prepare(actor, peer, channel, Kind::Note, &text)
             }
             Action::Projected { permit, text } => {
                 permit.check(actor, peer, text.len())?;
-                self.prepare(actor, peer, &permit.channel, &text)
+                self.prepare(actor, peer, &permit.channel, Kind::Note, &text)
             }
-            Action::Release(id, plan) => self.review(actor, peer, id, true, plan),
-            Action::Receive(id, plan) => self.review(peer, actor, id, false, plan),
+            Action::File {
+                channel,
+                checkpoint,
+            } => {
+                let path = actor.file_path(peer, channel)?;
+                let ws = self.root().join("workspaces").join(a.to_string());
+                let bytes = Zeroizing::new(
+                    bay_history::saved_file(&ws, checkpoint, path, crate::policy::MAX_BYTES / 2)
+                        .map_err(|_| Error::Selection)?,
+                );
+                let text = Zeroizing::new(hex::encode(bytes.as_slice()));
+                self.prepare(actor, peer, channel, Kind::Files, &text)
+            }
+            Action::Release(id, plan) => self.review(actor, peer, id, true, plan, None),
+            Action::Receive(id, plan) => self.review(peer, actor, id, false, plan, None),
+            Action::AcceptFile(id, plan, policy) => {
+                self.review(peer, actor, id, false, plan, Some(policy))
+            }
             Action::Cancel(id) | Action::Reject(id) => {
                 let record = self.journal.items.get_mut(&id).ok_or(Error::Replay)?;
                 if !record.envelope.pair(a, b) || record.key.is_none() {

@@ -839,6 +839,35 @@ bay peer --id "$receiver" receive "$sender" "$exchange" --confirm "$receiver_pla
 
 The first review produces an exchange ID and release plan. The receiver independently reviews the staged note. Receipt does not write a project file or execute text. The default is local custody with no external service.
 
+### Offer a saved file to another Draft
+
+Both stopped local Drafts must approve the **same** exact `share/NAME` path on a `files.v1` channel. Use the other UUID on each side, `out` on the sender and `in` on the recipient. Create the real `share` directory inside each Draft first. Only the sender should have the named file. Save a checkpoint there before preparing the offer.
+
+```toml
+[peers]
+direction = "out"
+[[peers.channels]]
+peer = "7fe52cde-0919-45e6-9220-3c1c38a7d122"
+channel = "report"
+direction = "out"
+type = "files.v1"
+path = "share/result.txt"
+max_bytes = 16384
+ttl_seconds = 600
+review = "each"
+```
+
+```sh
+bay peer --id "$sender" file "$receiver" report "$checkpoint"
+bay peer --id "$sender" release "$receiver" "$exchange" --confirm "$release_plan"
+bay peer --id "$receiver" accept-file "$sender" "$exchange" -n
+bay peer --id "$receiver" accept-file "$sender" "$exchange" --confirm "$accept_plan"
+```
+
+Review the exact hex bytes and path before release. The encoded payload, including two hex characters per byte, must fit both channel ceilings. The selected file comes from the saved project, **not** later edits, the paired host tree or the private home. Bay rejects links, directories and hidden names. A permitted file can still contain secrets. Release stages one sealed offer; it never edits the other project.
+
+The receiving operator reviews the current Draft, content hash, exact bytes and checkpoint impact. Acceptance only creates a new mode `0600` file. A case collision, changed tree, expired offer or stale policy stops the transfer. The `peer-accept` checkpoint trigger applies if enabled. Keep the returned `undo_receipt` for `bay restore --undo RECEIPT -n`. Use `bay checkpoint receipts` after an interrupted response. Apply is separate. This local path has no automatic execution, Live writes or PINC forwarding.
+
 ### Transform a note before review
 
 To share just a projection, install the [data-only worker](#run-a-data-only-task). Append the following subtable to **both** matching `note.v1` channel definitions. Replace the example values with independently verified SHA-256 pins. Review and approve both configs.

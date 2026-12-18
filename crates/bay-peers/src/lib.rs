@@ -3,6 +3,8 @@ mod device;
 pub use device::{Status, device};
 mod bridge;
 mod exchange;
+mod files;
+pub use files::{Acceptance, accept_file};
 mod policy;
 mod projection;
 pub use projection::{Projection, projection};
@@ -27,12 +29,14 @@ use zeroize::Zeroizing;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(
-        "peer note TARGET_UUID CHANNEL < TEXT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID | cancel TARGET_UUID EXCHANGE_ID | reject SOURCE_UUID EXCHANGE_ID"
+        "peer note TARGET_UUID CHANNEL < TEXT | file TARGET_UUID CHANNEL CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID | cancel TARGET_UUID EXCHANGE_ID | reject SOURCE_UUID EXCHANGE_ID"
     )]
     Usage,
     #[error("peer requires distinct, canonical local workspace UUIDs")]
     Identity,
-    #[error("invalid peer policy; expected reviewed local note.v1 or pinned automatic status.v1")]
+    #[error(
+        "invalid peer policy; expected reviewed note.v1, exact files.v1 or pinned automatic status.v1"
+    )]
     Policy,
     #[error("workspace approval is missing, stale or belongs to another owner")]
     Approval,
@@ -60,6 +64,14 @@ pub enum Error {
     Review,
     #[error("pinned PINC or Vera helper refused the exchange; no fallback")]
     Bridge,
+    #[error("select one independent saved file on an approved files.v1 channel")]
+    Selection,
+    #[error(
+        "file acceptance requires a new private Draft path with existing parents; inspect history and pending operations"
+    )]
+    Destination,
+    #[error(transparent)]
+    History(#[from] bay_history::Error),
     #[error("peer storage failed authentication or validation")]
     Custody,
     #[error("peer storage I/O failed: {0}")]
@@ -89,6 +101,11 @@ enum Action<'a> {
         channel: &'a str,
         text: Zeroizing<String>,
     },
+    File {
+        channel: &'a str,
+        checkpoint: &'a str,
+    },
+    AcceptFile(Uuid, Option<&'a str>, Acceptance),
     Projected {
         permit: &'a Projection,
         text: Zeroizing<String>,
@@ -112,6 +129,10 @@ where
     }
     let other = uuid(other)?;
     let action = match (verb.as_str(), rest) {
+        ("file", [channel, checkpoint]) => Action::File {
+            channel,
+            checkpoint,
+        },
         ("note", [channel]) => {
             let mut text = Zeroizing::new(String::new());
             input
@@ -202,6 +223,9 @@ impl<'a> Host<'a> {
                 }
                 Action::Projected { permit, text } => {
                     permit.check(&actor, &peer, text.len())?;
+                }
+                Action::File { channel, .. } => {
+                    actor.file_path(&peer, channel)?;
                 }
                 Action::List => return Ok(Value::Array(Vec::new())),
                 _ => return Err(Error::Replay),

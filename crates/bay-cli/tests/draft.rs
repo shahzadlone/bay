@@ -67,6 +67,116 @@ impl Fixture {
 }
 
 #[test]
+fn peer_file_uses_a_saved_selection_and_reversible_private_acceptance() {
+    let f = Fixture::new();
+    fs::create_dir(f.src.join("share")).unwrap();
+    let original = f.src.join("share/report");
+    fs::write(&original, b"saved\0bytes").unwrap();
+    let sender = f.enroll();
+    let a = sender.file_name().unwrap().to_str().unwrap();
+    let b = f.ok(&["enroll", "reviewer", "--empty", "--yes"]);
+    let receiver = f.root.join("workspaces").join(&b);
+    let project = receiver.join("project");
+    let incoming = project.join("share/report");
+    for (id, peer, direction) in [(a, b.as_str(), "out"), (b.as_str(), a, "in")] {
+        let file = f.root.join("workspaces").join(id).join("bay.toml");
+        let mut text = fs::read_to_string(&file).unwrap();
+        text.push_str(&format!(
+            r#"
+[peers]
+direction = "{direction}"
+[[peers.channels]]
+peer = "{peer}"
+channel = "review"
+direction = "{direction}"
+type = "files.v1"
+path = "share/report"
+review = "each"
+max_bytes = 1024
+ttl_seconds = 300
+"#
+        ));
+        fs::write(&file, text).unwrap();
+        let review = f.ok(&["config", "refresh", "--id", id, "-n"]);
+        let plan = review
+            .split_once("Review ID: ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap();
+        f.ok(&["config", "refresh", "--id", id, "--confirm", plan]);
+    }
+    fs::write(sender.join("project/share/report"), "later").unwrap();
+    let offered = f.json(&["peer", "--id", a, "file", &b, "review", "origin"]);
+    assert_eq!(offered["hex"], "7361766564006279746573");
+    assert_eq!(offered["path"], "share/report");
+    let exchange = offered["exchange_id"].as_str().unwrap();
+    let release = offered["plan_id"].as_str().unwrap();
+    let accept = ["peer", "--id", &b, "accept-file", a, exchange];
+    f.bad(&accept);
+    f.ok(&[
+        "peer",
+        "--id",
+        a,
+        "release",
+        &b,
+        exchange,
+        "--confirm",
+        release,
+    ]);
+    f.bad(&["peer", "--id", &b, "receive", a, exchange, "-n"]);
+    f.bad(&accept);
+    std::os::unix::fs::symlink(f.src.join("share"), project.join("share")).unwrap();
+    f.bad(&accept);
+    fs::remove_file(project.join("share")).unwrap();
+    fs::create_dir(project.join("share")).unwrap();
+    let confirm = |plan: &str| f.run(&[&accept[..], &["--confirm", plan]].concat());
+    let review = f.json(&accept);
+    assert_eq!(review["hex"], offered["hex"]);
+    assert!(!incoming.exists());
+    fs::write(project.join("other"), "unrelated").unwrap();
+    assert!(
+        !confirm(review["plan_id"].as_str().unwrap())
+            .status
+            .success()
+    );
+    fs::write(&incoming, "existing").unwrap();
+    f.bad(&accept);
+    assert_eq!(fs::read(&incoming).unwrap(), b"existing");
+    fs::remove_file(&incoming).unwrap();
+    let review = f.json(&accept);
+    let token = review["plan_id"].as_str().unwrap();
+    let result = confirm(token);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let received: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(fs::read(&incoming).unwrap(), b"saved\0bytes");
+    assert_eq!(
+        incoming.metadata().unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let receipt = received["undo_receipt"].as_str().unwrap();
+    let undo = f.json(&["restore", "--id", &b, "--undo", receipt, "-n"]);
+    f.ok(&[
+        "restore",
+        "--id",
+        &b,
+        "--undo",
+        receipt,
+        "--confirm",
+        undo["plan_id"].as_str().unwrap(),
+    ]);
+    assert!(!confirm(token).status.success());
+    assert!(!incoming.exists());
+    assert_eq!(fs::read(project.join("other")).unwrap(), b"unrelated");
+    assert_eq!(fs::read(original).unwrap(), b"saved\0bytes");
+}
+
+#[test]
 fn trash_keeps_private_history_and_never_changes_the_host() {
     let f = Fixture::new();
     let ws = f.enroll();

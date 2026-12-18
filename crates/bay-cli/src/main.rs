@@ -74,6 +74,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
   bay policy list|grant-model|grant-git|revoke
   bay peer note|release|receive|list|cancel|reject
+  bay peer file PEER_UUID CHANNEL CHECKPOINT   review one approved saved file
+  bay peer accept-file PEER_UUID EXCHANGE_ID [-n | --confirm PLAN]
   bay peer transform PEER_UUID CHANNEL MODULE < TEXT    review a pinned Wasm projection
   bay peer identity | request|answer|accept|receipt PEER_UUID CHANNEL
   bay peer poll|serve-status PEER_UUID CHANNEL  one direct PINC exchange
@@ -105,7 +107,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay keygen FILE | verify --key KEY ARCHIVE
   bay export --key KEY --base ARCHIVE --out DELTA
   bay combine --key KEY --base ARCHIVE --delta DELTA --out NEW_ARCHIVE
-  bay fork NAME --key KEY ARCHIVE [--budget SIZE|unlimited] [-n | --confirm PLAN]
+  bay fork NAME --key KEY ARCHIVE [--member UUID] [--budget SIZE|unlimited] [-n | --confirm PLAN]
   bay ancestry [--receipts | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]] --id NAME
   bay export --key KEY --out ARCHIVE | import [--vm] --key KEY --out NEW_DIR ARCHIVE
   bay export VM_ID [--preserve-guest] --key KEY --out ARCHIVE
@@ -344,6 +346,14 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             ) =>
         {
             Ok(bay_peers::device(root, &ws, rest, git::remote_status)?)
+        }
+        "peer" if rest.first().is_some_and(|v| v == "accept-file") => {
+            let policy = bay_peers::Acceptance {
+                generation: cfg.generation,
+                before_save: cfg.checkpoints.before("peer-accept"),
+                retain: cfg.checkpoints.limit(),
+            };
+            actions::output(&bay_peers::accept_file(root, &ws, &rest[1..], policy)?)
         }
         "peer" if rest.first().is_some_and(|v| v == "transform") => {
             task::project(root, &ws, &rest[1..])

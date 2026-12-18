@@ -6,6 +6,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+bay-history = { path = "../bay-history" }
+bay-reconcile = { path = "../bay-reconcile" }
 ed25519-dalek = "2.2"
 hex = "0.4"
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "zeroize"] }

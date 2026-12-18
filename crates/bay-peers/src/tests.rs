@@ -395,6 +395,75 @@ fn rejection_retires_staged_custody_without_a_reply() {
 }
 
 #[test]
+fn saved_file_receipt_recovers_without_reapplying_after_undo() -> Result<()> {
+    let p = Pair::new();
+    let a = p.ws(p.a);
+    let b = p.ws(p.b);
+    for (id, peer, direction) in [(p.a, p.b, "out"), (p.b, p.a, "in")] {
+        let channel = policy(peer, direction, direction, 1024, 600).replace("note.v1", "files.v1")
+            + "path = \"share/report\"\n";
+        p.configure(id, 2, &channel);
+        fs::create_dir(p.ws(id).join("project/share"))?;
+    }
+    for path in [
+        "share/../key",
+        ".git/index",
+        "share/.env",
+        "share/AGENTS.md",
+        "share/sub/report",
+    ] {
+        assert!(!files::valid_path(path));
+    }
+    fs::write(a.join("project/share/report"), b"result")?;
+    for ws in [&a, &b] {
+        bay_history::save(ws, "origin", None, Some(3))?;
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let out = p.act(
+        p.a,
+        Action::File {
+            channel: "review",
+            checkpoint: "origin",
+        },
+        now,
+    )?;
+    let exchange = uuid(out["exchange_id"].as_str().unwrap())?;
+    p.act(p.a, Action::Release(exchange, out["plan_id"].as_str()), now)?;
+    let policy = || Acceptance {
+        generation: 2,
+        before_save: true,
+        retain: Some(3),
+    };
+    let review = p.act(p.b, Action::AcceptFile(exchange, None, policy()), now)?;
+    let accept = || Action::AcceptFile(exchange, review["plan_id"].as_str(), policy());
+    let received = {
+        // Drop the pending peer decision after the workspace commit.
+        let mut store = store::Store::open(p.root.path(), OWNER)?;
+        let sender = Endpoint::load(&a, p.a, OWNER)?;
+        let receiver = Endpoint::load(&b, p.b, OWNER)?;
+        store.apply(&receiver, &sender, accept())?
+    };
+    assert_eq!(fs::read(b.join("project/share/report"))?, b"result");
+    let saved = bay_history::list(&b)?;
+    assert_eq!(saved[0].cause, "peer-accept");
+    assert_eq!(saved.len(), 2);
+    bay_history::undo_restore(
+        &b,
+        received["undo_receipt"].as_str().unwrap(),
+        bay_history::BeforeRestore::Skip,
+    )?;
+    let reply = p.act(p.b, accept(), now)?;
+    assert_eq!(reply["already_committed"], true);
+    assert_eq!(reply["undo_receipt"], received["undo_receipt"]);
+    assert!(!b.join("project/share/report").exists());
+    assert_eq!(bay_history::list(&b)?.len(), 2);
+    Ok(())
+}
+
+#[test]
 fn crash_before_commit_and_lost_ack_do_not_stage_twice() {
     let p = Pair::new();
     let (id, token) = p.prepare();
