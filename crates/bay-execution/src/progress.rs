@@ -9,6 +9,8 @@ pub const TRANSFER_INSPECT: &str = "transfer_inspect_v1";
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TransferPhase {
+    Cancelling,
+    Cancelled,
     Paused,
     Staged,
     Complete,
@@ -46,6 +48,7 @@ impl TransferProgress {
             && self.reused_bytes == self.verified_bytes
             && self.reused_chunks == self.verified_chunks
             && match self.phase {
+                TransferPhase::Cancelling | TransferPhase::Cancelled => self.verified_bytes == 0,
                 TransferPhase::Paused => {
                     self.missing_bytes > 0 && self.verified_bytes % self.chunk_bytes == 0
                 }

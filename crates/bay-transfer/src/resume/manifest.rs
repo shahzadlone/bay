@@ -19,12 +19,26 @@ fn identity(hash: &mut Sha256, meta: &Metadata) {
 
 // Pin the opened generation, including ctime (not just a caller-settable
 // mtime), so reconnecting need not read already delivered source ranges.
-pub(super) fn binding(id: Uuid, source: &Path, meta: &Metadata, out: &Path) -> Result<Hash> {
+pub(super) fn binding(
+    id: Uuid,
+    source: &Path,
+    meta: &Metadata,
+    out: &Path,
+    pin: Option<&str>,
+) -> Result<Hash> {
     let named = source.symlink_metadata()?;
     if !named.is_file() || (named.dev(), named.ino()) != (meta.dev(), meta.ino()) {
         return Err(Error::Transfer);
     }
     let mut hash = Sha256::new();
+    // Preserve the original binding for journals created without a receipt.
+    if let Some(expected) = pin {
+        if !bay_core::valid_digest(expected) {
+            return Err(Error::WrongDigest);
+        }
+        hash.update(b"bay.transfer.pinned.v1");
+        hash.update(expected.as_bytes());
+    }
     hash.update(id.as_bytes());
     hash.update(CHUNK.to_be_bytes());
     hash.update(Sha256::digest(
@@ -46,6 +60,7 @@ pub(super) fn binding(id: Uuid, source: &Path, meta: &Metadata, out: &Path) -> R
 struct Wire<'a> {
     file: &'a File,
     hash: Sha256,
+    archive: Option<Sha256>,
     used: usize,
     chunks: Vec<Hash>,
 }
@@ -55,6 +70,9 @@ impl Read for Wire<'_> {
         let available = buf.len().min(CHUNK as usize - self.used);
         let n = self.file.read(&mut buf[..available])?;
         self.hash.update(&buf[..n]);
+        if let Some(archive) = &mut self.archive {
+            archive.update(&buf[..n]);
+        }
         self.used += n;
         if self.used == CHUNK as usize {
             self.chunks.push(self.hash.finalize_reset().into());
@@ -64,10 +82,11 @@ impl Read for Wire<'_> {
     }
 }
 
-pub(super) fn scan(file: &File, key: &[u8; 32], size: u64) -> Result<Vec<Hash>> {
+pub(super) fn scan(file: &File, key: &[u8; 32], size: u64, pin: Option<&str>) -> Result<Vec<Hash>> {
     let mut wire = Wire {
         file,
         hash: Sha256::new(),
+        archive: pin.map(|_| Sha256::new()),
         used: 0,
         chunks: Vec::with_capacity(size.div_ceil(CHUNK) as usize),
     };
@@ -76,6 +95,11 @@ pub(super) fn scan(file: &File, key: &[u8; 32], size: u64) -> Result<Vec<Hash>> 
     }
     if wire.chunks.len() as u64 * CHUNK + wire.used as u64 != size {
         return Err(Error::Transfer);
+    }
+    if let Some((hash, expected)) = wire.archive.zip(pin) {
+        if format!("{:x}", hash.finalize()) != expected {
+            return Err(Error::WrongDigest);
+        }
     }
     if wire.used > 0 {
         wire.chunks.push(wire.hash.finalize().into());

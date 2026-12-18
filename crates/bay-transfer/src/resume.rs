@@ -19,6 +19,7 @@ use crate::{Error, Result, storage};
 const CHUNK: u64 = 1 << 20;
 const PAYLOAD: &str = "payload";
 const MANIFEST: &str = "manifest";
+const CANCELLED: &str = "cancelled";
 type Hash = [u8; 32];
 
 #[derive(clap::Args)]
@@ -27,6 +28,12 @@ pub(super) struct Args {
     key: PathBuf,
     #[arg(long, value_name = "NEW_ARCHIVE")]
     out: PathBuf,
+    /// Pin the exact encrypted backup. Repeat this digest on every invocation.
+    #[arg(long)]
+    sha256: Option<String>,
+    /// Retire this unpublished copy and release its payload space.
+    #[arg(long, requires = "resume", conflicts_with_all = ["inspect","repair","max_chunks","bytes_per_second"])]
+    cancel: bool,
     /// Pick a UUID before the first call. Repeating Begin only inspects.
     #[arg(long, value_name = "ID", conflicts_with = "resume")]
     begin: Option<Uuid>,
@@ -118,6 +125,8 @@ impl TransferObserver {
             out: PathBuf,
             #[arg(long)]
             resume: Uuid,
+            #[arg(long)]
+            sha256: Option<String>,
             archive: PathBuf,
         }
         let host = Binding::try_parse_from(args)?;
@@ -126,6 +135,8 @@ impl TransferObserver {
             out: host.out,
             archive: host.archive,
             resume: Some(host.resume),
+            sha256: host.sha256,
+            cancel: false,
             begin: None,
             repair: false,
             inspect: true,
@@ -165,7 +176,8 @@ impl Plan {
         } else {
             storage::Output::new(root, &args.out, false)?
         };
-        let binding = manifest::binding(id, &args.archive, &meta, out.path())?;
+        let binding =
+            manifest::binding(id, &args.archive, &meta, out.path(), args.sha256.as_deref())?;
         let stage = out.path().with_file_name(format!(".bay-transfer-{id}"));
         if stage == out.path() {
             return Err(Error::Output);
@@ -182,7 +194,14 @@ impl Plan {
 
     fn recheck(&self, args: &Args) -> Result<()> {
         let meta = self.source.metadata()?;
-        if manifest::binding(self.id, &args.archive, &meta, self.out.path())? != self.binding {
+        if manifest::binding(
+            self.id,
+            &args.archive,
+            &meta,
+            self.out.path(),
+            args.sha256.as_deref(),
+        )? != self.binding
+        {
             return Err(Error::Transfer);
         }
         Ok(())
@@ -227,12 +246,13 @@ struct Stage {
     payload: File,
     chunks: Vec<Hash>,
     published: bool,
+    cancelled: bool,
 }
 
 impl Stage {
     fn begin(root: &Path, args: &Args, plan: &Plan, key: &[u8; 32]) -> Result<Self> {
         plan.out.require_new()?;
-        let chunks = manifest::scan(&plan.source, key, plan.size)?;
+        let chunks = manifest::scan(&plan.source, key, plan.size, args.sha256.as_deref())?;
         plan.recheck(args)?;
         plan.out.check_space(plan.size)?;
         let journal = storage::Output::new(root, &plan.stage, false)?;
@@ -251,6 +271,7 @@ impl Stage {
             payload,
             chunks,
             published: false,
+            cancelled: false,
         })
     }
 
@@ -263,15 +284,19 @@ impl Stage {
         } else {
             OFlags::RDWR
         };
-        let (payload, published) = match member(&dir, PAYLOAD, access) {
-            Ok(payload) => {
+        let present = |name| match member(&dir, name, access) {
+            Ok(file) => Ok(Some(file)),
+            Err(Error::Filesystem(rustix::io::Errno::NOENT)) => Ok(None),
+            Err(e) => Err(e),
+        };
+        let (payload, published, cancelled) = match (present(PAYLOAD)?, present(CANCELLED)?) {
+            (Some(payload), None) => {
                 plan.out.require_new()?;
-                (payload, false)
+                (payload, false, false)
             }
-            Err(Error::Filesystem(rustix::io::Errno::NOENT)) => {
-                (member(&dir, plan.out.path(), OFlags::RDONLY)?, true)
-            }
-            Err(e) => return Err(e),
+            (None, Some(retired)) => (retired, false, true),
+            (None, None) => (member(&dir, plan.out.path(), OFlags::RDONLY)?, true, false),
+            (Some(_), Some(_)) => return Err(Error::Transfer),
         };
         let mut file = member(&dir, MANIFEST, OFlags::RDONLY)?;
         let chunks = manifest::load(&mut file, key, plan.binding, &payload, plan.size)?;
@@ -280,7 +305,39 @@ impl Stage {
             payload,
             chunks,
             published,
+            cancelled,
         })
+    }
+
+    fn retire(&self, plan: &Plan, args: &Args) -> Result<Progress> {
+        plan.recheck(args)?;
+        self.check_name(&self.payload.metadata()?, plan)?;
+        if args.cancel {
+            // The rename is the decision. Persist it before reclaiming space;
+            // a crash between the two leaves an authenticated, retryable inode.
+            if !self.cancelled {
+                plan.out.require_new()?;
+                sys::renameat_with(
+                    &self.dir,
+                    PAYLOAD,
+                    &self.dir,
+                    CANCELLED,
+                    RenameFlags::NOREPLACE,
+                )?;
+            }
+            self.dir.sync_all()?;
+            if self.payload.metadata()?.len() != 0 {
+                self.payload.set_len(0)?;
+            }
+            self.payload.sync_all()?;
+        }
+        let mut progress = Progress::new(plan.id, plan.size, 0, 0);
+        progress.phase = if self.payload.metadata()?.len() == 0 {
+            "cancelled"
+        } else {
+            "cancelling"
+        };
+        Ok(progress)
     }
 
     fn check(&self, offset: u64, buf: &mut [u8], digest: &Hash) -> Result<()> {
@@ -422,7 +479,7 @@ impl Stage {
         let before = self.payload.metadata()?;
         self.payload.rewind()?;
         if before.len() != plan.size
-            || manifest::scan(&self.payload, key, plan.size)? != self.chunks
+            || manifest::scan(&self.payload, key, plan.size, None)? != self.chunks
         {
             return Err(Error::Transfer);
         }
@@ -433,6 +490,8 @@ impl Stage {
     fn check_name(&self, before: &Metadata, plan: &Plan) -> Result<()> {
         let path = if self.published {
             plan.out.path()
+        } else if self.cancelled {
+            Path::new(CANCELLED)
         } else {
             Path::new(PAYLOAD)
         };
@@ -468,15 +527,16 @@ impl Stage {
 pub(super) fn transfer(root: &Path, args: &Args) -> Result<Progress> {
     let key = storage::key(&args.key)?;
     let plan = Plan::new(root, args)?;
-    if args.begin.is_some() && plan.stage.try_exists()? {
-        return Stage::resume(&plan, &key, true)?.inspect(&plan, args, &key);
-    }
-    let mut stage = if args.resume.is_some() {
-        Stage::resume(&plan, &key, args.inspect)?
+    let observe = args.inspect || (args.begin.is_some() && plan.stage.try_exists()?);
+    let mut stage = if args.resume.is_some() || observe {
+        Stage::resume(&plan, &key, observe)?
     } else {
         Stage::begin(root, args, &plan, &key)?
     };
-    if args.inspect {
+    if stage.cancelled || (args.cancel && !stage.published) {
+        return stage.retire(&plan, args);
+    }
+    if observe || args.cancel {
         return stage.inspect(&plan, args, &key);
     }
     let progress = if stage.published {

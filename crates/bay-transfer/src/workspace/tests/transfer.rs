@@ -76,6 +76,89 @@ impl Fixture {
 }
 
 #[test]
+fn pinned_transfer_rejects_changed_or_missing_receipt_and_preserves_publication() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new(MIB + 17)?;
+    let bytes = fs::read(&f.source)?;
+    let pin = format!("{:x}", Sha256::digest(&bytes));
+    let wrong = "0".repeat(64);
+    let id = uuid::Uuid::new_v4().to_string();
+    for bad in [&wrong[..], "invalid"] {
+        assert!(matches!(
+            f.options(&["--begin", &id, "--sha256", bad]),
+            Err(Error::WrongDigest)
+        ));
+        assert!(!f.stage(&id).exists());
+    }
+    f.options(&["--begin", &id, "--sha256", &pin, "--max-chunks", "1"])?;
+    assert!(f.inspect(&id).is_err());
+    assert!(
+        f.options(&["--resume", &id, "--cancel", "--sha256", &wrong])
+            .is_err()
+    );
+    assert!(!f.out.exists());
+    let args = ["--resume", &id, "--sha256", &pin];
+    let result = f.options(&args)?;
+    assert_eq!(result["phase"], "complete");
+    assert_eq!(result["reused_bytes"], MIB);
+    assert_eq!(
+        f.options(&[&args[..], &["--cancel"]].concat())?["phase"],
+        "complete"
+    );
+    assert_eq!(fs::read(f.out)?, bytes);
+    Ok(())
+}
+
+#[test]
+fn cancellation_is_terminal_even_across_a_cut_before_space_reclamation() -> Result<()> {
+    for cut in [false, true] {
+        let f = Fixture::new(MIB + 1)?;
+        let started = f.copy(None, "1")?;
+        let id = started["transfer_id"].as_str().unwrap();
+        let stage = f.stage(id);
+        let cancel = ["--resume", id, "--cancel"];
+        let payload = stage.join("payload");
+        let retired = stage.join("cancelled");
+        let lock = File::open(&stage)?;
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
+        assert!(f.options(&cancel).is_err());
+        drop(lock);
+        for flag in [
+            "--inspect",
+            "--repair",
+            "--max-chunks",
+            "--bytes-per-second",
+        ] {
+            let mut args = cancel.to_vec();
+            args.push(flag);
+            if flag == "--max-chunks" || flag == "--bytes-per-second" {
+                args.push("1");
+            }
+            assert!(f.options(&args).is_err());
+        }
+        assert_eq!(payload.metadata()?.len(), MIB as u64);
+        if cut {
+            fs::rename(&payload, &retired)?;
+            assert_eq!(f.inspect(id)?["phase"], "cancelling");
+            assert_eq!(f.copy(Some(id), "1")?["phase"], "cancelling");
+            assert_eq!(retired.metadata()?.len(), MIB as u64);
+        }
+        let receipt = f.options(&cancel)?;
+        assert_eq!(receipt["phase"], "cancelled");
+        assert_eq!(receipt["missing_bytes"], started["total_bytes"]);
+        assert_eq!(retired.metadata()?.len(), 0);
+        assert_eq!(f.options(&cancel)?, receipt);
+        assert_eq!(f.options(&["--begin", id])?, receipt);
+        assert_eq!(f.copy(Some(id), "1")?, receipt);
+        assert!(!f.out.exists());
+        assert_eq!(f.copy(None, "4")?["phase"], "complete");
+        assert_eq!(f.options(&cancel)?, receipt);
+        assert_eq!(fs::read(&f.out)?, fs::read(&f.source)?);
+    }
+    Ok(())
+}
+
+#[test]
 fn transfer_paces_new_bytes_and_refuses_zero_rate() -> Result<()> {
     let f = Fixture::new(128 << 10)?;
     let command = |rate| {

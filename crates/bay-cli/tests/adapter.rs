@@ -236,6 +236,26 @@ fn transfer_pipe_can_only_observe_one_preselected_copy() {
     fs::write(&out, "changed").unwrap();
     assert!(pipe.client.inspect_transfer(&owner, transfer).is_err());
     assert_eq!(fs::read(out).unwrap(), b"changed");
+    use sha2::{Digest, Sha256};
+    let pin = format!("{:x}", Sha256::digest(fs::read(from).unwrap()));
+    let other = dir.join("other");
+    let target = other.to_str().unwrap();
+    let begin = [
+        "transfer", "--key", key, "--out", target, "--sha256", &pin, from,
+    ];
+    let started: serde_json::Value =
+        serde_json::from_str(&h.cli(&[&begin[..], &["--max-chunks", "1"]].concat())).unwrap();
+    let uid = started["transfer_id"].as_str().unwrap();
+    let resume = [&begin[..], &["--resume", uid]].concat();
+    let mut watch = h.pipe(&resume, TRANSFER_INSPECT);
+    h.cli(&[&resume[..], &["--cancel"]].concat());
+    let stopped = watch
+        .client
+        .inspect_transfer(&owner, uid.parse().unwrap())
+        .unwrap();
+    assert_eq!(stopped.phase, TransferPhase::Cancelled);
+    assert_eq!(stopped.verified_bytes, 0);
+    assert!(!other.exists());
 }
 
 fn exec(target: &Target, operation: Uuid, cmd: &str, ms: u64) -> Action {

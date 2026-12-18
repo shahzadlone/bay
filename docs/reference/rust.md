@@ -428,6 +428,15 @@ bay verify --key "$lab/key" "$lab/second.bay"
 
 If a launcher might lose the **first** response, generate and persist a fresh UUID before starting and pass `--begin UUID`. Retry with the same UUID, key, archive and output. Once the journal exists, repeating Begin only inspects it, even if the first call paused. IDs are scoped to the destination directory, not a global registry. Use `--resume UUID` to continue copying.
 
+When you have a separately retained backup receipt, include `--sha256` **from the first call**. Repeat the same pin on Begin, Resume, Inspect, Repair, Cancel and the adapter launcher. A missing or different pin cannot resume a pinned journal. A journal started without one cannot be upgraded in place.
+
+```sh
+bay transfer --key "$lab/key" --out "$lab/copy.bay" --sha256 "$backup_sha256" --max-chunks 1 "$lab/demo.bay"
+bay transfer --key "$lab/key" --out "$lab/copy.bay" --sha256 "$backup_sha256" --resume TRANSFER_ID --cancel "$lab/demo.bay"
+```
+
+**Cancel** retires an unpublished copy and frees its staged ciphertext. Wait for an active invocation to pause or exit first. The source and published backups stay intact. Keep the small private journal: a repeated Begin or Resume reports `cancelled` rather than restarting. Use a new ID to start over. If interrupted after retirement but before space is released, `cancelling` means repeat `--cancel` with the same inputs. Neither state counts retired bytes as verified progress. After publication, Cancel verifies and reports `complete` instead. Cancellation does not revoke ownership or stop a workspace.
+
 Ordinary Resume refuses corrupt chunks. To explicitly replace bad **staging** bytes, repeat Resume with `--repair` instead of `--max-chunks` or `--inspect`. Bay authenticates the pinned manifest, verifies replacement chunks against it and completes the copy. It never repairs a published destination. `repaired_bytes` counts rewritten bytes within `copied_bytes`; `reused_tail_bytes` counts a matching torn prefix within `reused_bytes` only after the whole chunk verifies. Both fields are omitted when zero. A changed source or damaged manifest requires independent recovery.
 
 `--inspect` requires an existing transfer ID and no copy limits. Use it between invocations, not while another process holds the transfer lock. It authenticates the manifest and rechecks completed chunks without appending, repairing or publishing. `paused` excludes any incomplete tail from verified bytes. `staged` means all bytes verified but the destination has not been published; resume without `--inspect` to finish. `complete` means the published file verified, not that ownership moved.
