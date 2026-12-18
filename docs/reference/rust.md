@@ -332,11 +332,14 @@ Import produces inert files, not a running clone or fresh authorization. Review 
 
 ```sh
 bay transfer --key "$lab/key" --out "$lab/second.bay" --max-chunks 5 "$lab/demo.bay"
+bay transfer --key "$lab/key" --out "$lab/second.bay" --resume TRANSFER_ID --inspect "$lab/demo.bay"
 bay transfer --key "$lab/key" --out "$lab/second.bay" --resume TRANSFER_ID "$lab/demo.bay"
 bay verify --key "$lab/key" "$lab/second.bay"
 ```
 
 `--max-chunks` counts additional 1 MiB chunks. `--bytes-per-second 4194304` limits new ciphertext writes to 4 MiB/s for this invocation, not reads, verification, metadata or other transfers. Repeat the flag to keep the limit on resume. Omit it for unrestricted copying.
+
+`--inspect` requires an existing transfer ID and no copy limits. Use it between invocations, not while another process holds the transfer lock. It authenticates the manifest and rechecks completed chunks without appending, repairing or publishing. `paused` excludes any incomplete tail from verified bytes. `staged` means all bytes verified but the destination has not been published; resume without `--inspect` to finish. `complete` means the published file verified, not that ownership moved.
 
 If `phase` is `paused` **or the final reply was lost**, retry with `--resume` and the same inputs. Keep the private `.bay-transfer-ID` directory beside the archive. Its sealed manifest lets Bay verify the completed destination and return `complete` with zero additional bytes copied. Removing the receipt after completion disables replay but not standalone Verify or Import. Changing the original, substituting another destination or losing the receipt requires independent inspection. A committed destination is never overwritten.
 

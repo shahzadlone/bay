@@ -3,7 +3,7 @@
 //! Publication moves that exact inode, leaving the sealed manifest as a receipt.
 mod manifest;
 
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{self, Seek, Write};
 use std::num::NonZeroU64;
 use std::os::unix::fs::{FileExt, MetadataExt};
@@ -30,6 +30,9 @@ pub(super) struct Args {
     /// Continue or reverify a completed copy with the same source and destination.
     #[arg(long, value_name = "ID")]
     resume: Option<Uuid>,
+    /// Authenticate progress without copying, finalizing or publishing.
+    #[arg(long, requires = "resume", conflicts_with_all = ["max_chunks", "bytes_per_second"])]
+    inspect: bool,
     /// Pause after at most N additional 1 MiB chunks (default: finish).
     #[arg(long, value_name = "N")]
     max_chunks: Option<NonZeroU64>,
@@ -187,11 +190,16 @@ impl Stage {
         })
     }
 
-    fn resume(plan: &Plan, key: &[u8; 32]) -> Result<Self> {
+    fn resume(plan: &Plan, key: &[u8; 32], inspect: bool) -> Result<Self> {
         let dir = lock(&plan.stage)?;
         // The rename is the commit point. Never accept an occupied target
         // while the staged payload exists, or fall back on any other error.
-        let (payload, published) = match member(&dir, PAYLOAD, OFlags::RDWR | OFlags::APPEND) {
+        let access = if inspect {
+            OFlags::RDONLY
+        } else {
+            OFlags::RDWR | OFlags::APPEND
+        };
+        let (payload, published) = match member(&dir, PAYLOAD, access) {
             Ok(payload) => {
                 plan.out.require_new()?;
                 (payload, false)
@@ -297,7 +305,38 @@ impl Stage {
         Ok(Progress::new(plan.id, plan.size, reused, verified))
     }
 
-    fn finish(mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<()> {
+    fn inspect(mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Progress> {
+        let meta = self.payload.metadata()?;
+        let present = meta.len();
+        if present > plan.size || (self.published && present != plan.size) {
+            return Err(Error::Transfer);
+        }
+        let verified = if present == plan.size {
+            self.verify_complete(plan, args, key)?;
+            present
+        } else {
+            // Torn tails are not a complete authenticated object. Re-read
+            // their source chunk only on Resume, never charge them as reuse.
+            let end = present / CHUNK * CHUNK;
+            if end > 0 {
+                let mut bytes = vec![0; CHUNK as usize];
+                for index in 0..end / CHUNK {
+                    self.check(index * CHUNK, &mut bytes, &self.chunks[index as usize])?;
+                }
+            }
+            plan.recheck(args)?;
+            plan.out.require_new()?;
+            self.check_name(&meta, plan)?;
+            end
+        };
+        let mut status = Progress::new(plan.id, plan.size, verified, verified);
+        if !self.published && verified == plan.size {
+            status.phase = "staged";
+        }
+        Ok(status)
+    }
+
+    fn verify_complete(&mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<()> {
         let before = self.payload.metadata()?;
         self.payload.rewind()?;
         if before.len() != plan.size
@@ -306,6 +345,10 @@ impl Stage {
             return Err(Error::Transfer);
         }
         plan.recheck(args)?;
+        self.check_name(&before, plan)
+    }
+
+    fn check_name(&self, before: &Metadata, plan: &Plan) -> Result<()> {
         let path = if self.published {
             plan.out.path()
         } else {
@@ -319,6 +362,11 @@ impl Stage {
         {
             return Err(Error::Transfer);
         }
+        Ok(())
+    }
+
+    fn finish(mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<()> {
+        self.verify_complete(plan, args, key)?;
         if !self.published {
             sys::renameat_with(
                 &self.dir,
@@ -339,10 +387,13 @@ pub(super) fn transfer(root: &Path, args: &Args) -> Result<Progress> {
     let key = storage::key(&args.key)?;
     let plan = Plan::new(root, args)?;
     let mut stage = if args.resume.is_some() {
-        Stage::resume(&plan, &key)?
+        Stage::resume(&plan, &key, args.inspect)?
     } else {
         Stage::begin(root, args, &plan, &key)?
     };
+    if args.inspect {
+        return stage.inspect(&plan, args, &key);
+    }
     let progress = if stage.published {
         Progress::new(plan.id, plan.size, plan.size, plan.size)
     } else {

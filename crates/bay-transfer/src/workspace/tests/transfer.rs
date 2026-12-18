@@ -63,6 +63,25 @@ impl Fixture {
         Ok(serde_json::to_value(resume::transfer(&self.root, &args)?)?)
     }
 
+    fn inspect(&self, id: &str) -> Result<Value> {
+        let Command::Transfer(args) = Args::try_parse_from([
+            "transfer",
+            "--key",
+            self.key.to_str().unwrap(),
+            "--out",
+            self.out.to_str().unwrap(),
+            "--resume",
+            id,
+            "--inspect",
+            self.source.to_str().unwrap(),
+        ])?
+        .command
+        else {
+            unreachable!()
+        };
+        Ok(serde_json::to_value(resume::transfer(&self.root, &args)?)?)
+    }
+
     fn stage(&self, id: &str) -> PathBuf {
         self.dir.path().join(format!(".bay-transfer-{id}"))
     }
@@ -153,6 +172,31 @@ fn transfer_restarts_at_83_percent_and_recovers_without_source() -> Result<()> {
 }
 
 #[test]
+fn inspection_does_not_charge_or_repair_an_unverified_tail() -> Result<()> {
+    let f = Fixture::new(2 * MIB)?;
+    let paused = f.copy(None, "1")?;
+    let id = paused["transfer_id"].as_str().unwrap();
+    let payload = f.stage(id).join("payload");
+    let file = File::options().write(true).open(&payload)?;
+    file.write_all_at(b"torn", MIB as u64)?;
+    let before = file.metadata()?;
+    let status = f.inspect(id)?;
+    assert_eq!(status["phase"], "paused");
+    assert_eq!(status["verified_bytes"], MIB);
+    assert_eq!(status["copied_bytes"], 0);
+    assert_eq!(
+        status["missing_bytes"],
+        f.source.metadata()?.len() - MIB as u64
+    );
+    assert_eq!(file.metadata()?.modified()?, before.modified()?);
+    assert_eq!(file.metadata()?.len(), before.len());
+    file.write_all_at(b"tamper", 0)?;
+    assert!(matches!(f.inspect(id), Err(Error::Chunk)));
+    assert!(!f.out.exists());
+    Ok(())
+}
+
+#[test]
 fn transfer_restart_on_either_side_of_the_publish_rename() -> Result<()> {
     for published in [false, true] {
         let f = Fixture::new(MIB)?;
@@ -168,6 +212,14 @@ fn transfer_restart_on_either_side_of_the_publish_rename() -> Result<()> {
         if published {
             fs::rename(&payload, &f.out)?;
         }
+        let snapshot = f.inspect(id)?;
+        assert_eq!(
+            snapshot["phase"],
+            if published { "complete" } else { "staged" }
+        );
+        assert_eq!(snapshot["missing_bytes"], 0);
+        assert_eq!(snapshot["copied_bytes"], 0);
+        assert_eq!(f.out.exists(), published);
         let done = f.copy(Some(id), "1")?;
         assert_eq!(done["phase"], "complete");
         assert_eq!(done["reused_bytes"], wire.len());
