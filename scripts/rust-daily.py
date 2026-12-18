@@ -1362,8 +1362,11 @@ def close_daily(lab):
     require(not errors, 'daily emergency cleanup failed: ' + '; '.join(errors))
 
 
-def continuation(lab):
-    import rust_continuation
+def continuation(lab, delegation):
+    if delegation:
+        import rust_delegation as drill
+    else:
+        import rust_continuation as drill
     lab.herdr = lab.background([*lab.herd, 'server'], 'herdr.log')
     eventually(lab.sock.is_socket, 10, 'private Herdr server')
     lab.canary_paths = []
@@ -1376,7 +1379,7 @@ def continuation(lab):
                                                        maxTokens=512, reasoning=False, input=['text'])])
     generations = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since']
     with inference(lab) as bridge:
-        rust_continuation.exercise(lab, bridge, backend, PROBE, generations)
+        drill.exercise(lab, bridge, backend, PROBE, generations)
     require(all(Path(p).read_text() == 'fixture' for p in lab.canary_paths), 'canary changed')
 
 
@@ -1390,13 +1393,18 @@ def main():
     choice.add_argument('--auto-tools', action='store_true', help='leave native tool choice and responses unchanged')
     choice.add_argument('--qwen3', type=lambda p: Path(p).resolve(strict=True),
                         help='use pinned Qwen3-1.7B Q8_0 with automatic tool choice')
-    parser.add_argument('--continuation-only', action='store_true',
-                        help='only the real Herdr coding, stopped resume and independent fork drill (requires --qwen3)')
+    scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument('--continuation-only', action='store_true',
+                          help='only the real Herdr coding, stopped resume and independent fork drill (requires --qwen3)')
+    scenario.add_argument('--delegation-only', action='store_true',
+                          help='only agent-invoked coding and the independent C build (requires --qwen3)')
     args = parser.parse_args()
-    if args.continuation_only and not args.qwen3:
-        parser.error('--continuation-only requires --qwen3')
+    if (args.continuation_only or args.delegation_only) and not args.qwen3:
+        parser.error('isolated coding drills require --qwen3')
     require(__debug__ and os.getuid() != 0, 'run unprivileged without -O')
-    args.scenario, args.work_pilot, args.image = 'daily', False, args.omp
+    # A parent and coding child overlap. Use the existing smaller prefill
+    # microbatch for that case without changing context or the safety gate.
+    args.scenario, args.work_pilot, args.image = 'daily', args.delegation_only, args.omp
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bd-') as root, ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as endpoint:
         os.environ['BAY_E2E_RUN_ROOT'] = root
         lab = Lab(args)
@@ -1414,8 +1422,8 @@ def main():
                 gentle_gate(lab)
             lab.begin_guard()
             print('OMP SHA256:', digest(args.omp))
-            if args.continuation_only:
-                return continuation(lab)
+            if args.continuation_only or args.delegation_only:
+                return continuation(lab, args.delegation_only)
             with tempfile.TemporaryDirectory(dir='/dev/shm', prefix='bay-proof-') as inputs:
                 endpoint.inputs = Path(inputs)
                 exercise(lab, args.omp, endpoint, args.qwen)
