@@ -110,6 +110,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay sealed export REVISION --out NEW_FILE -n    ciphertext only; separate approval
   bay observe | catalog query            record or display private observations
   bay keygen FILE | verify --key KEY ARCHIVE
+  bay rekey --key OLD --new-key NEW --out NEW_ARCHIVE ARCHIVE
   bay export --key KEY --base ARCHIVE --out DELTA
   bay combine --key KEY --base ARCHIVE --delta DELTA --out NEW_ARCHIVE
   bay fork NAME --key KEY ARCHIVE [--member UUID] [--budget SIZE|unlimited] [-n | --confirm PLAN]
@@ -177,7 +178,9 @@ fn run(mut args: Vec<String>) -> Result<()> {
             return Ok(bay_msb::backup(&root, &args)?);
         }
         "combine" => return portable::combine(&store::root()?, &args),
-        "keygen" | "import" | "transfer" => return Ok(bay_transfer::run(&store::root()?, &args)?),
+        "keygen" | "import" | "transfer" | "rekey" => {
+            return Ok(bay_transfer::run(&store::root()?, &args)?);
+        }
         _ => (),
     }
     let root = store::root()?;

@@ -239,6 +239,21 @@ impl<'archive> Reader<'archive> {
         Ok(hash.finalize().into())
     }
 
+    // Only called on a freshly opened full backup. Authenticate each frame
+    // before passing it to the new sealer, including the final empty frame.
+    pub(super) fn reseal(mut self, mut dest: Sealer<'_>) -> Result<()> {
+        loop {
+            self.frame()?;
+            if self.len == 0 {
+                if self.input.read(&mut [0])? != 0 {
+                    return Err(Error::Trailing);
+                }
+                return dest.finish();
+            }
+            dest.write(&self.frames.buffer[..self.len])?;
+        }
+    }
+
     // No success inventory or published directory before both EOF checks.
     pub(crate) fn finish(mut self) -> Result<()> {
         if self.offset != self.len {

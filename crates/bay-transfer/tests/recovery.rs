@@ -77,6 +77,59 @@ impl Fixture {
 }
 
 #[test]
+fn rotation_needs_no_registry_and_preserves_the_original() -> Result<()> {
+    let f = Fixture::new()?;
+    let data = vec![0x53; 600_037];
+    put(&f.ws.join("project/dirty"), &data)?;
+    put(&f.ws.join("history/saved"), b"origin")?;
+    f.backup()?;
+    fs::remove_dir_all(&f.root)?;
+    let old = fs::read(&f.archive)?;
+    let new = f._temp.path().join("new.key");
+    let output = f._temp.path().join("rotated");
+    let args = [
+        "rekey",
+        "--key",
+        f.key.to_str().unwrap(),
+        "--new-key",
+        new.to_str().unwrap(),
+        "--out",
+        output.to_str().unwrap(),
+        f.archive.to_str().unwrap(),
+    ]
+    .map(String::from);
+    put(&new, &fs::read(&f.key)?)?;
+    assert!(matches!(run(&f.root, &args), Err(Error::UnchangedKey)));
+    fs::remove_file(&new)?;
+    keygen(&f.root, &new)?;
+    for changed in [&old[..old.len() - 1], &[&old[..], b"extra"].concat()] {
+        put(&f.archive, changed)?;
+        assert!(run(&f.root, &args).is_err());
+        assert!(!output.exists());
+    }
+    let mut corrupt = old.clone();
+    corrupt[60] ^= 1;
+    put(&f.archive, &corrupt)?;
+    assert!(matches!(run(&f.root, &args), Err(Error::Authentication)));
+    assert!(!output.exists());
+    put(&f.archive, &old)?;
+    run(&f.root, &args)?;
+    assert!(matches!(run(&f.root, &args), Err(Error::Output)));
+    assert_eq!(fs::read(&f.archive)?, old);
+    assert_eq!(verify(&f.key, &f.archive)?.projects, [ID]);
+    assert!(verify(&f.key, &output).is_err());
+    assert!(verify(&new, &f.archive).is_err());
+    assert_eq!(output.metadata()?.mode() & 0o777, 0o600);
+    fs::remove_file(&f.key)?;
+    fs::remove_file(&f.archive)?;
+    import(&f.root, &new, &output, &f.dest)?;
+    assert_eq!(fs::read(f.dest.join("project/dirty"))?, data);
+    assert_eq!(fs::read(f.dest.join("history/saved"))?, b"origin");
+    assert!(!f.root.exists());
+    Ok(())
+}
+
+#[test]
 fn recovers_without_source_registry_and_never_enrolls() -> Result<()> {
     let f = Fixture::new()?;
     let work = f.ws.join("project");

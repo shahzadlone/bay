@@ -54,6 +54,8 @@ pub enum Error {
     Output,
     #[error("recovery key directory must be private (0700) and outside BAY_HOME")]
     KeyDirectory,
+    #[error("supply a different recovery key for the new backup")]
+    UnchangedKey,
     #[error("not a supported encrypted Bay archive")]
     Unsupported,
     #[error("materialize this incremental archive with its exact full base first")]
@@ -245,6 +247,46 @@ fn extract(
     Ok(inventory)
 }
 
+/// Rotate an independent workspace or group backup, not a live workspace,
+/// an ownership receipt, or one side of a base/delta relationship.
+fn rekey(root: &Path, key: &Path, next: &Path, archive: &Path, dest: &Path) -> Result<Inventory> {
+    use std::io::Seek;
+    use std::os::unix::fs::MetadataExt;
+    let old = storage::key(key)?;
+    let new = storage::key(next)?;
+    if *old == *new {
+        return Err(Error::UnchangedKey);
+    }
+    let output = storage::Output::new(root, dest, false)?;
+    let mut input = storage::archive(archive)?;
+    let before = input.metadata()?;
+    let source = Reader::new(&mut input, &old)?;
+    match source.version {
+        Version::Workspace | Version::Group => (),
+        Version::Incremental => return Err(Error::Incremental),
+        _ => return Err(Error::Unsupported),
+    }
+    output.check_space(before.len())?;
+    let mut tmp = output.temporary()?;
+    let writer = Sealer::new(&mut tmp, &new, source.version)?;
+    source.reseal(writer)?;
+    tmp.as_file().sync_all()?;
+    tmp.rewind()?;
+    // Reopen the operator's key and verify the *new* file including its entire
+    // workspace inventory. No plaintext recovery directory is necessary.
+    let verified = verify_stream(&mut tmp, &*storage::key(next)?)?;
+    let after = archive.symlink_metadata()?;
+    if before.dev() != after.dev()
+        || before.ino() != after.ino()
+        || before.ctime() != after.ctime()
+        || before.ctime_nsec() != after.ctime_nsec()
+    {
+        return Err(Error::Changed);
+    }
+    output.publish(tmp)?;
+    Ok(verified)
+}
+
 pub fn keygen(root: &Path, dest: &Path) -> Result<()> {
     let output = storage::Output::new(root, dest, true)?;
     let mut bytes = zeroize::Zeroizing::new([0; 32]);
@@ -265,6 +307,15 @@ struct Args {
 enum Command {
     /// Copy an encrypted backup, resuming a private local stage by ID.
     Transfer(resume::Args),
+    Rekey {
+        #[arg(long)]
+        key: PathBuf,
+        #[arg(long)]
+        new_key: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        archive: PathBuf,
+    },
     Keygen {
         new_private_file: PathBuf,
     },
@@ -296,6 +347,12 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         Command::Keygen { new_private_file } => keygen(root, &new_private_file),
         Command::Verify { key, archive } => report(&verify(&key, &archive)?),
         Command::Transfer(args) => report(&resume::transfer(root, &args)?),
+        Command::Rekey {
+            key,
+            new_key,
+            out,
+            archive,
+        } => report(&rekey(root, &key, &new_key, &archive, &out)?),
         Command::Import {
             vm: false,
             key,

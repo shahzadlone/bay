@@ -249,6 +249,42 @@ fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
 }
 
 #[test]
+fn group_rekey_retains_membership_and_private_state() {
+    let h = Host::new();
+    let base = h.dir.path();
+    let id = h.enroll("one");
+    let group = h.create(&id);
+    fs::write(
+        h.root.join("workspaces").join(&id).join("home/note"),
+        "remember",
+    )
+    .unwrap();
+    for name in ["old", "new"] {
+        h.ok(&["keygen", base.join(name).to_str().unwrap()]);
+    }
+    h.backup("old", "kit");
+    let result: Value = serde_json::from_str(&h.ok(&[
+        "rekey",
+        "--key",
+        "old",
+        "--new-key",
+        "new",
+        "--out",
+        "rotated",
+        "kit",
+    ]))
+    .unwrap();
+    assert_eq!(result["group"]["id"], group["id"]);
+    assert_eq!(result["group"]["members"][0], id);
+    h.reject(&["verify", "--key", "old", "rotated"]);
+    h.ok(&["import", "--key", "new", "--out", "recovered", "rotated"]);
+    assert_eq!(
+        fs::read_to_string(base.join("recovered").join(id).join("home/note")).unwrap(),
+        "remember"
+    );
+}
+
+#[test]
 fn single_member_kit_still_requires_selection_and_is_not_a_single_backup() {
     let host = Host::new();
     let id = host.enroll("alone");

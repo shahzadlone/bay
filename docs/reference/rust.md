@@ -330,6 +330,17 @@ bay import --key "$lab/key" --out "$lab/recovered" "$lab/demo.bay"
 
 Import produces inert files, not a running clone or fresh authorization. Review those files before using them. Do not expect credentials or active grants to transfer.
 
+**Rotate a recovery key without restoring the project.** Work offline with a full workspace or group backup. Generate a separate recovery key, then write a new archive:
+
+```sh
+bay keygen "$keys/next"
+bay rekey --key "$keys/old" --new-key "$keys/next" --out "$disk/rotated.bay" "$disk/original.bay"
+bay verify --key "$keys/next" "$disk/rotated.bay"
+bay import --key "$keys/next" --out "$disk/recovery-test" "$disk/rotated.bay"
+```
+
+Bay authenticates the input and checks the new encrypted inventory before publishing. Rekey does not extract a plaintext directory, touch a registry, replace the old archive or delete either key. Old copies still open with the old key. Check a separate recovery before retiring them. Combine any deltas with the original base and key first. Transfer receipts, VM handoffs and loose sealed inputs are not converted. This does not encrypt the working directory or local checkpoint store.
+
 **Resume a local copy of a full encrypted backup.** Use an absolute, new output path in a private directory. Each invocation verifies the source; only missing ciphertext is copied. Use the returned `transfer_id` to resume with the same source, key and destination.
 
 ```sh
