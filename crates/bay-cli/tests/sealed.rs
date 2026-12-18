@@ -1,0 +1,369 @@
+use rustix::fs::inotify;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File, Permissions},
+    os::unix::fs::{PermissionsExt, symlink},
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+use tempfile::TempDir;
+
+const DATA: &[u8] = b"disposable-sealed-canary\x00\xff\n";
+const NAME: &str = "private-filename-canary";
+const PUBLIC: &str = "age1lvyvwawkr0mcnnnncaghunadrqkmuf9e6507x9y920xxpp866cnql7dp2z";
+
+struct Lab {
+    dir: TempDir,
+    root: PathBuf,
+    input: PathBuf,
+    id: String,
+    binary: PathBuf,
+    digest: String,
+    key: String,
+    portable: bool,
+}
+
+fn write(path: &Path) {
+    fs::write(path, DATA).unwrap();
+    fs::set_permissions(path, Permissions::from_mode(0o600)).unwrap();
+}
+
+fn text(path: &Path) -> &str {
+    path.to_str().unwrap()
+}
+
+impl Lab {
+    fn new(binary: PathBuf) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("registry");
+        let input = dir.path().join(NAME);
+        write(&input);
+        let digest = format!("{:x}", Sha256::digest(fs::read(&binary).unwrap()));
+        let mut host = Self {
+            dir,
+            root,
+            input,
+            id: String::new(),
+            binary,
+            digest,
+            key: PUBLIC.into(),
+            portable: false,
+        };
+        host.ok(&["init"]);
+        host.id = host.ok(&["enroll", "sample", "--empty", "--yes"]);
+        host
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        let out = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", &self.root)
+            .current_dir(self.dir.path())
+            .args(args)
+            .output()
+            .unwrap();
+        for bytes in [&out.stdout, &out.stderr] {
+            let s = String::from_utf8_lossy(bytes);
+            assert!(!s.contains(NAME) && !s.contains("disposable-sealed-canary"));
+            assert!(!s.contains(&self.key) && !s.contains(&format!("{:x}", Sha256::digest(DATA))));
+        }
+        out
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let out = self.run(args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    fn list(&self) -> Vec<Value> {
+        serde_json::from_str(&self.ok(&["sealed", "list", "--id", &self.id])).unwrap()
+    }
+
+    fn capture(&self, path: &Path, plan: Option<&str>) -> Output {
+        let mut args = vec![
+            "sealed",
+            "capture",
+            "schema",
+            "--from",
+            text(path),
+            "--age",
+            text(&self.binary),
+            "--age-sha256",
+            &self.digest,
+            "--recipient",
+            &self.key,
+            "--id",
+            &self.id,
+        ];
+        if self.portable {
+            args.push("--portable");
+        }
+        match plan {
+            Some(id) => args.extend(["--confirm", id]),
+            None => args.push("-n"),
+        }
+        self.run(&args)
+    }
+
+    fn plan(&self) -> String {
+        let out = self.capture(&self.input, None);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+        value["plan_id"].as_str().unwrap().into()
+    }
+
+    fn refuse(&self, path: &Path, plan: Option<&str>) {
+        let out = self.capture(path, plan);
+        assert!(!out.status.success() && out.stdout.is_empty());
+    }
+}
+
+#[test]
+fn previews_never_open_input_and_reject_changed_sources_before_reading() {
+    let mut lab = Lab::new("/usr/bin/false".into());
+    let watcher =
+        inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC).unwrap();
+    inotify::add_watch(&watcher, &lab.input, inotify::WatchFlags::ACCESS).unwrap();
+    let plan = lab.plan();
+    assert!(!lab.root.join("sealed").exists());
+    fs::write(&lab.input, vec![b'x'; DATA.len()]).unwrap();
+    lab.refuse(&lab.input, Some(&plan));
+    lab.binary = lab.input.clone();
+    lab.refuse(&lab.input, None);
+    let mut buf = [0; 128];
+    assert_eq!(
+        rustix::io::read(&watcher, &mut buf[..]),
+        Err(rustix::io::Errno::AGAIN)
+    );
+    fs::read(&lab.input).unwrap();
+    assert!(rustix::io::read(&watcher, &mut buf[..]).is_ok());
+    assert!(lab.list().is_empty());
+}
+
+#[test]
+fn refuses_unsafe_inputs_and_sibling_exposure() {
+    let mut lab = Lab::new("/usr/bin/false".into());
+    let dir = lab.dir.path();
+    let tree = dir.join("source");
+    let binding = dir.join("shortcut");
+    fs::create_dir(&tree).unwrap();
+    fs::create_dir(&binding).unwrap();
+    lab.ok(&[
+        "enroll",
+        "another",
+        "--from",
+        text(&tree),
+        "--bind",
+        text(&binding),
+        "--quiesced",
+        "--yes",
+    ]);
+    for base in [
+        tree,
+        binding,
+        lab.root.clone(),
+        lab.root.join("workspaces").join(&lab.id).join("home"),
+    ] {
+        let file = base.join(NAME);
+        write(&file);
+        lab.refuse(&file, None);
+    }
+    let link = dir.join("link");
+    symlink(&lab.input, &link).unwrap();
+    lab.refuse(&link, None);
+    symlink(dir, dir.join("alias")).unwrap();
+    lab.refuse(&dir.join("alias").join(NAME), None);
+    let pipe = dir.join("pipe");
+    rustix::fs::mkfifoat(rustix::fs::CWD, &pipe, rustix::fs::Mode::RWXU).unwrap();
+    lab.refuse(&pipe, None);
+    lab.refuse(dir, None);
+    let hard = dir.join("hard");
+    fs::hard_link(&lab.input, &hard).unwrap();
+    lab.refuse(&lab.input, None);
+    fs::remove_file(hard).unwrap();
+    let file = File::options().write(true).open(&lab.input).unwrap();
+    file.set_len((1 << 20) + 1).unwrap();
+    lab.refuse(&lab.input, None);
+    file.set_len(1).unwrap();
+    let plan = lab.plan();
+    lab.refuse(&lab.input, Some(&plan));
+    drop(file);
+    lab.refuse(&lab.input, Some(&plan));
+    lab.digest = "a".repeat(64);
+    lab.refuse(&lab.input, None);
+    lab.key = "AGE-SECRET-KEY-1-SYNTHETIC".into();
+    lab.refuse(&lab.input, None);
+    assert!(lab.list().is_empty());
+}
+
+fn identity(keygen: &Path, dest: &Path) -> String {
+    let make = Command::new(keygen)
+        .env_clear()
+        .arg("-o")
+        .arg(dest)
+        .output()
+        .unwrap();
+    assert!(make.status.success());
+    let public = Command::new(keygen)
+        .env_clear()
+        .arg("-y")
+        .arg(dest)
+        .output()
+        .unwrap();
+    assert!(public.status.success());
+    String::from_utf8(public.stdout).unwrap().trim().to_owned()
+}
+
+fn decrypt(binary: &Path, identity: &Path, record: &Path) -> Output {
+    Command::new(binary)
+        .env_clear()
+        .args(["-d", "-i"])
+        .arg(identity)
+        .arg(record)
+        .output()
+        .unwrap()
+}
+
+#[test]
+#[ignore = "set BAY_TEST_AGE_DIR to a trusted directory containing age and age-keygen"]
+fn native_age_verifies_binary_binding_history_and_tamper_refusal() {
+    let tools = PathBuf::from(std::env::var_os("BAY_TEST_AGE_DIR").unwrap());
+    let mut lab = Lab::new(tools.join("age"));
+    let key = lab.dir.path().join("identity");
+    let wrong = lab.dir.path().join("wrong");
+    let keygen = tools.join("age-keygen");
+    let wrong_recipient = identity(&keygen, &wrong);
+    lab.key = identity(&keygen, &key);
+    let review = lab.plan();
+    let first = lab.key.clone();
+    lab.key = wrong_recipient;
+    lab.refuse(&lab.input, Some(&review));
+    lab.key = first;
+    let writer = File::options().write(true).open(&lab.input).unwrap();
+    lab.refuse(&lab.input, Some(&review));
+    drop(writer);
+    for portable in [false, true] {
+        let stale = lab.plan();
+        lab.portable = portable;
+        if portable {
+            lab.refuse(&lab.input, Some(&stale));
+        }
+        let plan = lab.plan();
+        let out = lab.capture(&lab.input, Some(&plan));
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        lab.refuse(&lab.input, Some(&plan));
+    }
+    let rows = lab.list();
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0]["revision"], rows[1]["revision"]);
+    assert_ne!(rows[0]["ciphertext_sha256"], rows[1]["ciphertext_sha256"]);
+    lab.ok(&["rename", "renamed", "--id", &lab.id]);
+    assert_eq!(lab.list(), rows);
+    let manifest: Value = serde_json::from_str(&lab.ok(&["manifest", "--id", &lab.id])).unwrap();
+    assert_eq!(manifest["sealed"]["local_revisions"], 2);
+    assert_eq!(manifest["sealed"]["included_in_backup"], false);
+    let group = ["group", "create", "selection", &lab.id];
+    let plan: Value = serde_json::from_str(&lab.ok(&[&group[..], &["-n"]].concat())).unwrap();
+    lab.ok(&[
+        &group[..],
+        &["--confirm", plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let graph = lab.ok(&["group", "show", "selection"]);
+    assert_eq!(graph.matches("\"sealed_input\"").count(), 2);
+    assert!(!graph.contains(rows[0]["ciphertext_sha256"].as_str().unwrap()));
+    let private = lab.dir.path().join("recovery");
+    fs::create_dir(&private).unwrap();
+    fs::set_permissions(&private, Permissions::from_mode(0o700)).unwrap();
+    let output = private.join("backup.age");
+    for row in &rows {
+        let revision = row["revision"].as_str().unwrap();
+        let export = [
+            "sealed",
+            "export",
+            revision,
+            "--id",
+            &lab.id,
+            "--out",
+            text(&output),
+        ];
+        if row["portable"] != true {
+            assert!(!lab.run(&[&export[..], &["-n"]].concat()).status.success());
+            continue;
+        }
+        let review: Value =
+            serde_json::from_str(&lab.ok(&[&export[..], &["-n"]].concat())).unwrap();
+        assert!(!output.exists());
+        let confirm = [
+            &export[..],
+            &["--confirm", review["plan_id"].as_str().unwrap()],
+        ]
+        .concat();
+        let mut redirected = confirm.clone();
+        let alternate = private.join("other.age");
+        redirected[6] = text(&alternate);
+        assert!(!lab.run(&redirected).status.success() && !alternate.exists());
+        lab.ok(&confirm);
+        assert!(!lab.run(&confirm).status.success());
+        assert_eq!(
+            format!("{:x}", Sha256::digest(fs::read(&output).unwrap())),
+            row["ciphertext_sha256"]
+        );
+        assert!(decrypt(&lab.binary, &key, &output).status.success());
+    }
+    assert!(output.exists());
+    let store = lab.root.join("sealed").join(&lab.id);
+    let mut records = Vec::new();
+    for entry in fs::read_dir(store).unwrap() {
+        let dir = entry.unwrap().path();
+        let record = dir.join("record.age");
+        let bytes = fs::read(&record).unwrap();
+        assert!(!bytes.windows(DATA.len()).any(|w| w == DATA));
+        let hash = format!("{:x}", Sha256::digest(&bytes));
+        let row = rows
+            .iter()
+            .find(|r| r["ciphertext_sha256"] == hash)
+            .unwrap();
+        let raw = fs::read_to_string(dir.join("receipt.json")).unwrap();
+        assert!(!raw.contains(NAME) && !raw.contains(&lab.key) && !raw.contains("length"));
+        assert!(!raw.contains(&format!("{:x}", Sha256::digest(DATA))));
+        assert!(!decrypt(&lab.binary, &wrong, &record).status.success());
+        let opened = decrypt(&lab.binary, &key, &record);
+        assert!(opened.status.success());
+        let mut parts = opened.stdout.splitn(2, |b| *b == b'\n');
+        let header: Value = serde_json::from_slice(parts.next().unwrap()).unwrap();
+        assert_eq!(header["version"], 1);
+        assert_eq!(header["workspace"], lab.id);
+        assert_eq!(header["slot"], "schema");
+        assert_eq!(header["revision"], row["revision"]);
+        assert_eq!(header["length"], DATA.len());
+        let payload = parts.next().unwrap();
+        assert_eq!(&payload[..DATA.len()], DATA);
+        assert!(payload[DATA.len()..].iter().all(|b| *b == 0));
+        records.push(record);
+    }
+    rustix::fs::renameat_with(
+        rustix::fs::CWD,
+        &records[0],
+        rustix::fs::CWD,
+        &records[1],
+        rustix::fs::RenameFlags::EXCHANGE,
+    )
+    .unwrap();
+    let failed = lab.run(&["sealed", "list", "--id", &lab.id]);
+    assert!(!failed.status.success() && failed.stdout.is_empty());
+}

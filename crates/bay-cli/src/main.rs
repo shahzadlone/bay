@@ -19,6 +19,7 @@ mod qemu;
 mod recipe;
 mod runtime;
 mod scope;
+mod sealed;
 mod store;
 mod task;
 mod terminal;
@@ -103,6 +104,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay recipe [--install FILE --artifacts DIR {-n | --confirm PLAN}]
   bay tool list | tool prune SHA256 {-n | --confirm PLAN}
   bay task task-v1|transform-v1 MODULE --module-sha256 HEX --engine-sha256 HEX < TEXT
+  bay sealed list | sealed capture SLOT --from FILE --recipient PUBLIC --age BIN --age-sha256 HEX [--portable] -n
+  bay sealed export REVISION --out NEW_FILE -n    ciphertext only; separate approval
   bay observe | catalog query            record or display private observations
   bay keygen FILE | verify --key KEY ARCHIVE
   bay export --key KEY --base ARCHIVE --out DELTA
@@ -358,6 +361,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         "peer" if rest.first().is_some_and(|v| v == "transform") => {
             task::project(root, &ws, &rest[1..])
         }
+        "sealed" => sealed::run(root, &ws, &args),
         "peer" => Ok(bay_peers::run(root, &ws, &args)?),
         "attach" if rest.len() == 1 => {
             require!(
