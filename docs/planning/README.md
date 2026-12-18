@@ -42,6 +42,8 @@ D0–D3 use controlled fixtures. D4 repeats earlier controls on the actual harne
 
 ## W · Finish the personal workspace experience
 
+**Gentrix integration, not a separate queue.** Reserve the generic [group and transfer contracts](../design/workspace-groups.md) while designing these interfaces. W4 adds [opt-in verified-empty grace](../design/console.md#verified-empty-grace-for-integrations), default zero, independently of a client's recoverable close or idle timer. W7 exposes authorized dependency inventory, stable transfer IDs, resumable progress and distinct readiness, ownership and per-entry health receipts. Require capability negotiation and refusal for unimplemented operations. Run the [gate-specific drills](../design/workspace-groups.md#delivery-and-qualification).
+
 After D, extend usability without weakening the qualified path. If a feature below is needed to make D safe, deliver that minimum in D and qualify its broader variants here. Every row inherits D's refusal, recovery and evidence rules.
 
 | ID | Deliverable and contract owner | Additional release proof |
@@ -55,6 +57,8 @@ After D, extend usability without weakening the qualified path. If a feature bel
 | W7 | Host API and [execution contract](../design/execution-and-trials.md#one-execution-interface): one demand-started controller, typed Rust library, private versioned client, identical review IDs across CLI, TUI and trusted callers. | Repeat [client gates](../acceptance.md#workspace-and-trial-release-gates) for version negotiation, owner, PTY vs streams, partial transfer, cancellation, restart, receipts and idempotence. No management handles inside workloads. Verify idle supervision and exit with no outstanding obligations. |
 
 ## R · Recovery, independent work and runtime choice
+
+R1 adds [verified missing-object transfer](../design/workspace-groups.md#resumable-transfer-contract), budgets, interruption and independent restore of mixed Git/plain state. R3 extends [cutover](../design/workspace-groups.md#handoff-protocol) to one tab or a complete group: include shared writers, stage offline, verify target startup, commit one owner set, then prove actual sessions healthy before client archival. Unsupported group atomicity must block the operation, not silently reduce it to independent moves.
 
 | ID | Deliverable and contract owner | Additional release proof |
 |---|---|---|
@@ -75,6 +79,8 @@ Use [the eight approved decisions](../design/workspace-interoperability.md) and 
 | I4 | Interoperability P2 · decisions 2–7. Repository and Workspace fidelity, composite consistency markers, tracked descendants, protected code intelligence, additional application kinds and runtime matrix. | Dirty state round trip and independent history; detect edits reverted during capture and install-only drift. Test explicit downstream revocation. Compare lexical, structural, semantic and historical retrieval under policy, including stale indexes. Unsupported targets remain explicit. |
 
 ## X · Collaboration and distributed custody
+
+X3 requires [two-device custody evidence](../design/workspace-groups.md#delivery-and-qualification), including stale projections, lost receipts and reverse moves carrying new writes. Keep large encrypted payloads outside the optional catalog. No projection, timeout or client reconnect can create an owner.
 
 | ID | Deliverable and contract owner | Additional release proof |
 |---|---|---|

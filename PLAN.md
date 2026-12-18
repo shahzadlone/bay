@@ -30,6 +30,10 @@ Keep daily development independent of a database, paid service, VM runtime, pick
 
 **Local storage decision:** keep the file journal authoritative and build a generation-checked in-memory view for `bay -i`. No mandatory Regolith dependency, toolchain increase or database service. Revisit a single-owner transactional adapter only for measured sustained Trial/evaluation traffic or a demonstrated atomicity requirement. The [Regolith experiments and adoption gates](docs/design/regolith.md) distinguish fast resident writes from independent CLI access and process recovery from power-loss safety.
 
+### Workspace groups and verified moves
+
+[Approved integration contract](docs/design/workspace-groups.md) · [Lifecycle policy](docs/design/console.md#verified-empty-grace-for-integrations). Bay owns portable state and exclusive writer custody; Gentrix owns tabs, Spaces and navigation. Design the group inventory and receipt interfaces early, without a Gentrix dependency or a change to standalone defaults. Implement in the existing W4, W7, R1, R3 and X3 gates, never ahead of daily agent safety. Successful transfer requires more than copying bytes: prove independent recovery, target readiness, exclusive ownership and actual requested session health before archiving source navigation.
+
 ### Programmable workspaces alongside native Bay
 
 [Eight approved interoperability decisions and delivery gates](docs/design/workspace-interoperability.md) · [Twelve Source Network experiments](docs/design/workspace-stack-lab.md). Implement both filesystem and checkout-free document authoring. **P0–P3 here are integration-local stages (I2–I4, X3), not priorities above the daily agent path.** No mandatory service.

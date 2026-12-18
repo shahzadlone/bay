@@ -44,6 +44,8 @@ Garbage collection must respect active runs, Trials, historical points, archives
 
 ## One execution interface
 
+The [workspace group host contract](workspace-groups.md#resumable-transfer-contract) extends this interface for coordinated recovery and moves. Reserve stable group, transfer, manifest, generation and per-entry correlation IDs early. Negotiate group inventory, verified chunk progress, pause/resume, custody and health evidence independently. Reconnecting to a log stream does not resume a data transfer or reauthorize a move. Integrations use the [host-side empty grace](console.md#verified-empty-grace-for-integrations), not a delayed client Stop.
+
 **Choose a typed Rust library first**, then a small host-side, versioned stdio adapter for non-Rust clients. No public HTTP daemon, Docker socket, workspace-mounted controller or human terminal parsing. The host authenticates callers and binds each handle to the caller and resource. A harness sees only explicitly delegated operations, not the private controller transport. Separate untrusted data from trusted setup, runtime and verifier roles.
 
 - Negotiate major version, optional features, limits and provider capabilities before writes. Reject unknown required fields/features and incompatible majors. Keep canonical fixtures for each supported version. A schema is not a policy grant.

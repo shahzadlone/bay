@@ -173,6 +173,29 @@ Reject invalid values. To keep a Bay running until explicitly stopped, set both 
 
 If empty and timed rules coincide, issue just one stop. Under the lifecycle lock revalidate the epoch, block new work admission and recheck occupancy before quiescing. A competing open, handoff, new job or changed evidence cancels the automatic decision. If the provider cannot exclude racing work, do not auto-stop. Flush durable storage, verify the configured pre-stop point (enabled by default), then verify shutdown and record the reason. Never force-kill, silently skip a required save or repeatedly retry a failed capture. On failure surface the observed state, not a false success. Reopen the existing durable Draft as described [above](#stop-a-draft-and-come-back). Require the [lifecycle and crash recovery drills](../acceptance.md#draft-lifecycle-and-crash-recovery) before enabling a provider.
 
+### Verified-empty grace for integrations
+
+**Approved extension · W4, not a current configuration guarantee.** A trusted integration such as Gentrix may offer a grace period after the last workload exits. This is an optional delay to the existing `on_empty = "stop"` rule, not an idle timeout, process lease or permission to terminate a detached workload. Standalone Bay retains zero grace, no idle timer and the existing verified-empty rule.
+
+```toml
+# Example of the reviewed Gentrix preset, not a new global default.
+[lifecycle]
+on_detach = "keep"
+on_empty = "stop"
+empty_grace_seconds = 600
+idle_shutdown_minutes = 0
+```
+
+- **Resolve once per run.** Use the trusted integration identity and approved launch profile, not an environment variable, workspace hint or current viewer. A client can propose a preset, never replace an explicit Bay policy. Explicit Bay settings, including zero or `on_empty = "keep"`, win. Apply the integration preference only when opted in and not overridden. Reject negative, fractional and overflowing durations. Show requested and effective values, provenance and any inactive reason. If the provider cannot monitor or delay safely, report unsupported rather than silently stopping early.
+- **Separate clocks.** Gentrix owns its recoverable-close window (for example 600 seconds). Bay owns the verified-empty clock (also optionally 600 seconds). Closing a tab only detaches its client. If Gentrix releases a still-running shell after its window, the Bay clock starts only when the shell and all other work actually end. If work ended independently, count from that verified transition, not the UI deadline. Never assume a fixed 1,200-second shutdown or use `idle_shutdown_minutes` as a substitute.
+- **Arm only after work.** The host supervisor observes a nonempty → verified-empty transition, stores the run epoch and monotonic deadline, and shows the remaining time and reason to every client. An empty `bay start`, a quiet program, client loss or the gap before a successor shell cannot arm it. A different client attaching does not install a new policy. Explicit host Stop and emergency controls remain separate.
+- **Cancel on uncertainty.** A new job, open, handoff, changed policy, suspend, monitor loss, uncertain occupancy or active [group transfer](workspace-groups.md) cancels the pending decision. Never count an unobserved interval. After interruption require fresh proof of prior work and continuous emptiness for a full new interval; if unavailable, keep running. A transfer hold must not release a source fence or race retention. A timed idle decision cannot bypass the empty grace for an empty runtime.
+- **At expiry** take the lifecycle lock, revalidate the run, policy and occupancy, exclude competing work and issue at most one graceful stop with reason `empty`. Follow the configured pre-stop checkpoint gate exactly once, even when a second shutdown trigger arrives. Under Minimal a failed save blocks ordinary shutdown, retains recoverable state and reports the error. Do not force termination or spin on retries. A new open after a committed stop reopens the same durable workspace.
+
+**Example:** at 10:00 a Gentrix tab closes. At 10:10 its recoverable-close window ends, but a build still runs. At 10:14 the last job exits. With verified emptiness throughout, the earliest empty-triggered stop is 10:24. An open at 10:23 cancels it. An agent waiting for input would have prevented it from starting.
+
+**Qualification:** use a controllable monotonic clock and a real supervised session. Compare standalone zero, explicit keep, explicit zero overriding a preset, invalid durations and the opted-in preset. At 599 seconds require no stop; at 600 require one verified checkpoint and stop under Minimal. Test a new job at the boundary, late client disconnect, two concurrent clients, monitor restart, sleep, missed activity, idle collision, transfer hold, checkpoint exhaustion and reopening after both successful and failed stops. Verify an unrelated Bay remains unaffected. A client-side sleep followed by `bay stop` is not equivalent.
+
 ### Why not just attach twice?
 
 [Today's host open](../../internal/app/cli.go) boots or reuses a project, skips launch if live and attaches after the project operation. [The guest](../../internal/guest/terminal.go) releases its launch lock before ordinary `tmux attach-session -t =bay`. A lock around creation does not arbitrate input for the lifetime of a terminal. Read-only clients and coordinated handoff are **not** currently enforced. Do not assume the second terminal is safe for observation today.

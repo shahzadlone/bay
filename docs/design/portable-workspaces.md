@@ -58,6 +58,8 @@ Same-class changes of image, platform or authority can still require migration. 
 
 ## Cutover and recovery
 
+For host-to-host moves, including a single Gentrix tab or an entire Space, apply the [workspace group and verified move contract](workspace-groups.md). Review shared writers as one dependency set. Distinguish the temporary source fence, verified independent backup, resumable staging, trusted readiness probe, ownership commit, actual session health and client navigation acknowledgment. Never retire source navigation on a byte count or a boot probe alone.
+
 1. **Preview.** Resolve UUID, owner, generation, policy, destination capabilities and selected volumes without starting the destination. Show the proposed strategy, permission differences, tool/version conflicts, missing dependencies, disk reserve, application continuity, backup destination and recovery limits. Bind confirmation to that evidence. `--dry-run` is never authorization.
 2. **Fence and capture.** Lock ownership, exclude all writers including extra terminals and managed workers, flush, stop and independently confirm quiescence. Refuse a racing source. Drain leases. Recheck the review. Verify retained history and make an independently recoverable encrypted cold backup of the reviewed current state before any optional migration checkpoint can prune older points. The backup is mandatory even at Manual frequency.
 3. **Stage offline.** Provision a clean target without active grants or an independently writable identity. Reconstruct pinned dependencies. Validate actual type, size, path, permissions, links, digests, old receipts, compatibility and space. Exercise trusted provider probes, not project startup code. Do not replace a missing tool with a different version without approval.

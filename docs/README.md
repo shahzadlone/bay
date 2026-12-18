@@ -22,6 +22,7 @@
 | Herdr, attachment, Git observations, shutdown | [Console](design/console.md) | Session Map is a separate optional picker |
 | Files, broker, network, vault and grants | [Protected inputs](design/protected-inputs.md) | [Linux process comparison](design/process-pilot.md) |
 | Five barriers, migration, transfer and WASM | [Portable workspaces](design/portable-workspaces.md) | [Portability evidence](acceptance.md#portable-workspace-qualification) |
+| Gentrix tabs, Spaces and cross-host recovery | [Workspace groups and verified moves](design/workspace-groups.md) | [Verified-empty grace](design/console.md#verified-empty-grace-for-integrations) |
 | Immutable tools, private client, Trials, Harbor and Gents evaluation | [Execution and Trials](design/execution-and-trials.md) | [Release gates](acceptance.md#workspace-and-trial-release-gates) |
 | BWF, Git exchange, applications, authorization, search and deployment | [Eight interoperability decisions](design/workspace-interoperability.md) | [Programmable workspace and SDK design](design/programmable-workspaces.md) |
 | Cross-Bay cooperation, ownership and replication | [Peer channels](design/peer-channels.md) | [Catalog design and transport](../PLAN.md#defradb-integration-and-independent-pinc-port) |
