@@ -933,8 +933,12 @@ def review(bay, original, project):
             and inventory(original, ('.git',)) == host_git, 'Undo changed protection or staging')
 
 
-def route_lifetime(bay, ident, endpoint, history):
+def route_lifetime(lab, endpoint, history):
     """One confined client, on both sides of expiry. No policy changes during the run."""
+    # Keep large OMP executable verification outside the five-second lease.
+    ident = lab.bay('enroll', 'lease-probe', '--empty', '--network', 'balanced', '--yes').stdout.strip()
+    def policy(*args):
+        return lab.bay('policy', *args, '--id', ident).stdout
     key = endpoint.inputs / 'lease'
     key.write_text('Bearer ' + endpoint.marker)
     key.chmod(0o600)
@@ -944,10 +948,10 @@ def route_lifetime(bay, ident, endpoint, history):
         # Reserve an unlistened local port throughout the test.
         down.bind(('127.0.0.1', 0))
         for name, port, ttl in [('down', down.getsockname()[1], '1m'), ('lease', endpoint.server_port, '5s')]:
-            bay('policy', 'grant-model', name, '--model', 'daily', '--ttl', ttl, '--url',
+            policy('grant-model', name, '--model', 'daily', '--ttl', ttl, '--url',
                 f'http://127.0.0.1:{port}/v1/chat/completions', '--header', 'Authorization', '--credential-ref', key)
-        leases = {row['name']: row for row in json.loads(bay('policy', 'list'))}
-        bay('exec', ident, '--', 'python3', '-IB', '-c', '''
+        leases = {row['name']: row for row in json.loads(policy('list'))}
+        lab.bay('exec', ident, '--', 'python3', '-IB', '-c', '''
 import json, os, sys, time, urllib.error, urllib.request
 try: os.listdir(sys.argv[2])
 except (FileNotFoundError, PermissionError): pass
@@ -967,10 +971,10 @@ time.sleep(max(0, int(sys.argv[1]) - time.time() + 0.1))
 probe('lease', 403)
 ''', str(leases['lease']['expires']), history)
     require(endpoint.requests == before + 1 and not endpoint.failure, 'expired request reached upstream')
-    leases = {row['name']: row for row in json.loads(bay('policy', 'list'))}
+    leases = {row['name']: row for row in json.loads(policy('list'))}
     require(leases['lease']['status'] == 'expired', 'operator view missed expiry')
     for route in ('down', 'lease'):
-        bay('policy', 'revoke', route)
+        policy('revoke', route)
     print('Balanced: host history hidden, unavailable endpoint 502, live lease 200 then 403 without another upstream request')
 
 
@@ -1071,7 +1075,7 @@ def exercise(lab, omp, endpoint, qwen):
     (home / 'models.yml').write_text(json.dumps(dict(providers=dict(fixture=provider))))
     endpoint.requests = 0
     endpoint.marker = secrets.token_hex(24)
-    route_lifetime(bay, ident, endpoint, ws / 'history')
+    route_lifetime(lab, endpoint, ws / 'history')
     for route in ('local', 'rotate'):
         path = endpoint.inputs / route
         path.write_text('Bearer ' + endpoint.marker)
