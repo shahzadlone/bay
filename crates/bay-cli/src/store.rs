@@ -57,6 +57,61 @@ pub(crate) fn dir(path: &Path) -> Result<()> {
     private(path)
 }
 
+/// Only for a retired, identity-checked directory in private host storage.
+/// Never chmod a file: an unlinked hard link may still have a live owner.
+pub(crate) fn discard(path: &Path) -> Result<()> {
+    use rustix::fs::{self as sys, AtFlags, Mode, OFlags, ResolveFlags};
+    use std::ffi::OsStr;
+
+    fn remove(parent: &File, name: &OsStr, depth: usize) -> Result<()> {
+        require!(depth < 256, "retired directory exceeds cleanup depth");
+        let dir = File::from(sys::openat2(
+            parent,
+            name,
+            OFlags::DIRECTORY | OFlags::RDONLY | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
+        )?);
+        let meta = dir.metadata()?;
+        if meta.mode() & 0o300 != 0o300 {
+            require!(
+                meta.uid() == rustix::process::geteuid().as_raw(),
+                "foreign read-only directory"
+            );
+            sys::fchmod(&dir, Mode::RWXU)?;
+        }
+        for entry in sys::Dir::read_from(&dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if matches!(name.to_bytes(), b"." | b"..") {
+                continue;
+            }
+            match sys::unlinkat(&dir, name, AtFlags::empty()) {
+                Ok(()) => (),
+                Err(rustix::io::Errno::ISDIR) => {
+                    use std::os::unix::ffi::OsStrExt;
+                    remove(&dir, OsStr::from_bytes(name.to_bytes()), depth + 1)?;
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
+        sys::unlinkat(parent, name, AtFlags::REMOVEDIR)?;
+        Ok(())
+    }
+
+    let base = path
+        .parent()
+        .ok_or_else(|| Error::Refused("missing private parent".into()))?;
+    private(base)?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| Error::Refused("missing retired name".into()))?;
+    let parent = File::open(base)?;
+    remove(&parent, name, 0)?;
+    parent.sync_all()?;
+    Ok(())
+}
+
 pub(crate) fn lock_directory(path: &Path) -> Result<File> {
     let file = OpenOptions::new()
         .read(true)

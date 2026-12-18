@@ -105,6 +105,13 @@ fn trash_keeps_private_history_and_never_changes_the_host() {
     commit("put", &review("put"));
     let stale = review("purge");
     std::os::unix::fs::symlink(&f.src, archived.join("project/host")).unwrap();
+    let cache = archived.join("project/cache");
+    fs::create_dir(&cache).unwrap();
+    let canary = f.src.join("hello");
+    fs::set_permissions(&canary, fs::Permissions::from_mode(0o400)).unwrap();
+    fs::hard_link(&canary, cache.join("alias")).unwrap();
+    std::os::unix::fs::symlink(&f.src, cache.join("outside")).unwrap();
+    fs::set_permissions(&cache, fs::Permissions::from_mode(0o500)).unwrap();
     f.bad(&["trash", "purge", id, "--confirm", &stale]);
     let purge = review("purge");
     commit("purge", &purge);
@@ -117,6 +124,10 @@ fn trash_keeps_private_history_and_never_changes_the_host() {
     fs::write(replacement.join("untouched"), "independent").unwrap();
     f.bad(&["trash", "purge", id, "--confirm", &purge]);
     assert!(replacement.join("untouched").exists());
+    assert_eq!(
+        canary.metadata().unwrap().permissions().mode() & 0o777,
+        0o400
+    );
     assert_eq!(fs::read_to_string(f.src.join("hello")).unwrap(), "original");
     f.ok(&["plan", &other]);
     f.ok(&["list"]);

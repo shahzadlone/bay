@@ -185,8 +185,7 @@ fn finish(root: &Path, key: &str, hash: &str) -> Result<()> {
             "purge directory changed"
         );
         inventory(&dest)?;
-        fs::remove_dir_all(dest)?;
-        File::open(dir)?.sync_all()?;
+        store::discard(&dest)?;
     }
     let done = format!("{hash}:done");
     if !decision.starts_with(&format!("{done}:")) {

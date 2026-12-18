@@ -122,9 +122,7 @@ impl Switch {
                 "mode source changed during recovery"
             );
         }
-        fs::remove_dir_all(dir)?;
-        File::open(ws)?.sync_all()?;
-        Ok(())
+        store::discard(&dir)
     }
 }
 
@@ -347,6 +345,7 @@ mod tests {
             for cut in 0..=4 {
                 let temp = tempfile::tempdir()?;
                 let ws = temp.path();
+                fs::set_permissions(ws, fs::Permissions::from_mode(0o700))?;
                 let id = Uuid::new_v4();
                 let stage = ws.join(format!(".mode-{id}"));
                 store::dir(&stage)?;
@@ -357,6 +356,10 @@ mod tests {
                     if path.ends_with("project") {
                         store::dir(path)?;
                         fs::write(path.join("data"), "preserved")?;
+                        let cache = path.join("cache");
+                        store::dir(&cache)?;
+                        fs::write(cache.join("data"), "read-only")?;
+                        fs::set_permissions(&cache, fs::Permissions::from_mode(0o500))?;
                     } else {
                         store::put(path, b"binding")?;
                     }
@@ -389,6 +392,12 @@ mod tests {
                     if cut == 0 { live } else { !live }
                 );
                 assert!(!stage.exists());
+                let kept = ws.join("project/cache");
+                if kept.exists() {
+                    assert_eq!(kept.metadata()?.mode() & 0o777, 0o500);
+                    assert_eq!(fs::read(kept.join("data"))?, b"read-only");
+                    fs::set_permissions(&kept, fs::Permissions::from_mode(0o700))?;
+                }
             }
         }
         Ok(())
