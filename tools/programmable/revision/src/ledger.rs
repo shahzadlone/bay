@@ -11,6 +11,9 @@ use uuid::Uuid;
 
 use crate::{Error, Result, Source, digest, pin, read};
 
+mod outbox;
+pub(crate) use outbox::Direction;
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Owner {
@@ -48,11 +51,15 @@ pub struct Ledger {
     history: Vec<Decision>,
 }
 
-fn store(root: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+fn stage(root: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     let mut staged = tempfile::NamedTempFile::new_in(root)?;
     staged.write_all(bytes)?;
     staged.as_file().sync_all()?;
-    staged
+    Ok(staged)
+}
+
+fn store(root: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+    stage(root, bytes)?
         .persist_noclobber(root.join(name))
         .map_err(|e| e.error)?;
     File::open(root)?.sync_all()?;
@@ -77,9 +84,13 @@ impl Ledger {
     }
 
     pub fn open(root: &Path) -> Result<Self> {
+        Self::open_locked(root, FlockOperation::LockExclusive)
+    }
+
+    fn open_locked(root: &Path, operation: FlockOperation) -> Result<Self> {
         crate::private(root)?;
         let lock = File::open(root)?;
-        flock(&lock, FlockOperation::LockExclusive)?;
+        flock(&lock, operation)?;
         let owner: Owner = serde_json::from_slice(&read(&root.join("owner"))?)?;
         let mut history = Vec::new();
         let count = fs::read_dir(root)?.try_fold(0_usize, |n, item| -> Result<_> {
@@ -138,13 +149,18 @@ impl Ledger {
     }
 
     pub fn source(&self, id: &str) -> Result<Source> {
-        let source = Source::parse(&self.object(id)?)?;
+        Ok(self.source_bytes(id)?.0)
+    }
+
+    fn source_bytes(&self, id: &str) -> Result<(Source, Vec<u8>)> {
+        let bytes = self.object(id)?;
+        let source = Source::parse(&bytes)?;
         if source.workspace != self.owner.workspace
             || read(&self.root.join(format!("proposal-{}", source.proposal)))? != id.as_bytes()
         {
             return Err(Error::Stale);
         }
-        Ok(source)
+        Ok((source, bytes))
     }
 
     // A resolution is a new complete proposal, not a waiver of the base check.

@@ -2,11 +2,12 @@
 #![forbid(unsafe_code)]
 use std::fs::File;
 use std::io::{self, Read};
+use std::num::NonZeroUsize;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
-use ledger::{Ledger, Verification};
+use ledger::{Direction, Ledger, Verification};
 use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -26,6 +27,10 @@ enum Error {
     Source,
     #[error("stale decision, missing verification or mismatched operation")]
     Stale,
+    #[error("local transport disabled in this direction")]
+    Offline,
+    #[error("unexpected source or destination journal")]
+    Endpoint,
     #[error("use a private, absolute, link-free directory owned by the operator")]
     Private,
     #[error("lab size limit exceeded")]
@@ -109,6 +114,28 @@ enum Action {
     Inspect {
         candidate: String,
     },
+    /// Identify this endpoint or explicitly change its local transport gate.
+    Transport {
+        #[arg(value_enum)]
+        direction: Option<Direction>,
+    },
+    /// Queue locally using the recipient's previously obtained endpoint pin.
+    Queue {
+        candidate: String,
+        endpoint: String,
+        operation: Uuid,
+    },
+    /// List durable local offers without contacting a recipient.
+    Outbox,
+    /// Review the entire ancestry; confirm to deliver only missing proposals.
+    Replay {
+        operation: Uuid,
+        destination: PathBuf,
+        #[arg(long)]
+        confirm: Option<String>,
+        #[arg(long)]
+        batch: Option<NonZeroUsize>,
+    },
     /// Trusted local verifier only. Never import a receipt with source.
     Attest {
         candidate: String,
@@ -153,6 +180,19 @@ fn run(options: Options) -> Result<serde_json::Value> {
             Ok(json!({"candidate":ledger.submit(&bytes)?}))
         }
         Action::Inspect { candidate } => Ok(serde_json::to_value(ledger.source(&candidate)?)?),
+        Action::Transport { direction } => ledger.transport(direction),
+        Action::Queue {
+            candidate,
+            endpoint,
+            operation,
+        } => ledger.queue(candidate, endpoint, operation),
+        Action::Outbox => ledger.outbox(),
+        Action::Replay {
+            operation,
+            destination,
+            confirm,
+            batch,
+        } => ledger.replay(operation, &destination, confirm, batch),
         Action::Attest {
             candidate,
             artifact,
