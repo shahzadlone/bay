@@ -456,7 +456,12 @@ fn reset_summary(
             p.logical_bytes
         );
     }
-    println!("Workspace changes since newest retained point (included in new Beginning):");
+    if let Some(point) = impact.points.iter().find(|p| p.tree_sha256.is_some()) {
+        println!(
+            "Workspace changes since {} (included in new Beginning):",
+            point.id
+        );
+    }
     for (kind, paths) in [
         ("add", &impact.changes.added),
         ("remove", &impact.changes.removed),
