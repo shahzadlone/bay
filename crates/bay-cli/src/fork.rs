@@ -15,6 +15,8 @@ struct Args {
     name: String,
     #[arg(long)]
     key: PathBuf,
+    #[arg(long)]
+    sha256: Option<String>,
     /// Required for group kits, even if the kit contains only one workspace.
     #[arg(long, value_name = "UUID")]
     member: Option<Uuid>,
@@ -29,6 +31,12 @@ struct Args {
 
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let opts = Args::try_parse_from(args)?;
+    if let Some(expected) = &opts.sha256 {
+        require!(
+            bay_core::valid_digest(expected),
+            "expected a lowercase SHA-256 digest"
+        );
+    }
     let base = root.join("workspaces");
     store::private(&base)?;
     let storage = File::open(&base)?;
@@ -46,6 +54,12 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let recovered = scratch.path().join("recovered");
     let (inventory, archive_sha256) =
         bay_transfer::import_fork(root, &opts.key, &opts.archive, &recovered, opts.member)?;
+    require!(
+        opts.sha256
+            .as_ref()
+            .is_none_or(|expected| expected == &archive_sha256),
+        "archive SHA-256 differs from the supplied receipt"
+    );
     let [source] = inventory.projects.as_slice() else {
         return Err(Error::Refused(
             "fork needs a single workspace backup".into(),

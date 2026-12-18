@@ -120,6 +120,38 @@ fn cutover_refuses_changed_or_missing_published_archive() -> Result<()> {
 }
 
 #[test]
+fn receipt_pins_authenticated_input_before_recovery_publication() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new()?;
+    f.backup()?;
+    let digest = format!("{:x}", Sha256::digest(fs::read(&f.archive)?));
+    let check = |verb: &str, expected: &str| {
+        let mut args = vec![
+            verb.into(),
+            "--key".into(),
+            f.key.display().to_string(),
+            "--sha256".into(),
+            expected.into(),
+            f.archive.display().to_string(),
+        ];
+        if verb == "import" {
+            args.extend(["--out".into(), f.dest.display().to_string()]);
+        }
+        run(&f.root, &args)
+    };
+    for bad in ["short", &"0".repeat(64), &"A".repeat(64)] {
+        for verb in ["verify", "import"] {
+            assert!(matches!(check(verb, bad), Err(Error::WrongDigest)));
+            assert!(!f.dest.exists());
+        }
+    }
+    check("verify", &digest)?;
+    check("import", &digest)?;
+    assert!(f.dest.join("project").is_dir());
+    Ok(())
+}
+
+#[test]
 fn rotation_needs_no_registry_and_preserves_the_original() -> Result<()> {
     let f = Fixture::new()?;
     let data = vec![0x53; 600_037];

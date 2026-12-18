@@ -791,7 +791,18 @@ To rebuild a Container or gVisor Draft, use its current barrier and a different 
 
 The archive captures the reviewed history **before** a migration checkpoint can expire older points. If the backup fails, retention is unchanged. After interruption the approved lock determines which runtime resumes. Bay preserves conflicting manual edits and refuses to guess which preferences should win.
 
-Keep the successful `bay migrate` or `bay mode` receipt separately. Its `backup_sha256` identifies the exact encrypted rollback file, not just the workspace UUID. Compare `sha256sum` of the file with this value before recovery, then authenticate with `bay verify --key KEY ARCHIVE`. The preview has no digest because no backup exists yet. Bay checks the published file again before starting cutover. Do not move, modify or link it during the operation. A refusal at this final check leaves the old runtime active; a configured pre-switch checkpoint may already have been saved.
+Keep the successful `bay migrate` or `bay mode` receipt separately. Its `backup_sha256` identifies the exact encrypted rollback file, not just the workspace UUID. The preview has no digest because no backup exists yet. Bay checks the published file again before starting cutover. Do not move, modify or link it during the operation. A refusal at this final check leaves the old runtime active; a configured pre-switch checkpoint may already have been saved.
+
+Use the **64 lowercase hex characters from the trusted receipt**, not a digest computed from the file you just received. Repeat the check on recovery: a prior verification cannot prevent a later file swap.
+
+```sh
+bay verify --key "$key" --sha256 "$backup_sha256" "$archive"
+# Recover as inert files, or preview a new private Bay:
+bay import --key "$key" --sha256 "$backup_sha256" --out "$new_dir" "$archive"
+bay fork recovered --key "$key" --sha256 "$backup_sha256" "$archive" -n
+```
+
+Repeat the fork with the same digest and `--confirm PLAN_ID` instead of `-n`. A mismatched digest prevents publication even for another valid backup encrypted with the same key. Re-encrypting a backup changes its digest.
 
 **gVisor** uses the same image contract, but interposes a userspace kernel on the `ptrace` platform. It is not a VM. Use `--barrier gvisor --oci "$digest"` on enrollment or migration; `--barrier process` removes that layer and no longer takes an image. No direct host network, sockets or FIFOs. There is no retry with a different platform or provider.
 

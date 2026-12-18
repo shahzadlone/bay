@@ -64,6 +64,8 @@ pub enum Error {
     Incremental,
     #[error("incremental transfer requires the matching full archive of the same UUID Draft")]
     Base,
+    #[error("archive SHA-256 differs from the supplied receipt")]
+    WrongDigest,
     #[error("archive authentication failed")]
     Authentication,
     #[error("archive exceeds stream or object limit")]
@@ -237,8 +239,8 @@ impl PublishedBackup {
 pub fn import(root: &Path, key: &Path, archive: &Path, dest: &Path) -> Result<()> {
     let mut file = storage::archive(archive)?;
     let reader = Reader::new(&mut file, &*storage::key(key)?)?;
-    extract(root, reader, dest, None)?;
-    Ok(())
+    let (output, stage, _) = stage_archive(root, reader, dest, None)?;
+    output.install(stage)
 }
 
 // Hash exactly the ciphertext consumed by the authenticated reader, including EOF.
@@ -274,16 +276,17 @@ pub fn import_fork(
         (Version::Group, Some(_)) | (_, None) => {}
         (_, Some(_)) => return Err(Error::Member),
     }
-    let inventory = extract(root, reader, dest, member)?;
+    let (output, stage, inventory) = stage_archive(root, reader, dest, member)?;
+    output.install(stage)?;
     Ok((inventory, format!("{:x}", wire.hash.finalize())))
 }
 
-fn extract(
+fn stage_archive(
     root: &Path,
     reader: Reader<'_>,
     dest: &Path,
     member: Option<Uuid>,
-) -> Result<Inventory> {
+) -> Result<(storage::Output, storage::Stage, Inventory)> {
     match reader.version {
         Version::Legacy => return Err(Error::LegacyImport),
         Version::Incremental => return Err(Error::Incremental),
@@ -297,8 +300,26 @@ fn extract(
     } else {
         workspace::receive(reader, Some(&mut stage))?
     };
-    output.install(stage)?;
-    Ok(inventory)
+    Ok((output, stage, inventory))
+}
+
+fn pinned_wire(archive: &Path, expected: &str) -> Result<Wire> {
+    if !bay_core::valid_digest(expected) {
+        return Err(Error::WrongDigest);
+    }
+    Ok(Wire {
+        file: storage::archive(archive)?,
+        hash: Sha256::new(),
+    })
+}
+
+impl Wire {
+    fn check_digest(self, expected: &str) -> Result<()> {
+        if format!("{:x}", self.hash.finalize()) != expected {
+            return Err(Error::WrongDigest);
+        }
+        Ok(())
+    }
 }
 
 /// Rotate an independent workspace or group backup, not a live workspace,
@@ -376,11 +397,15 @@ enum Command {
     Verify {
         #[arg(long)]
         key: PathBuf,
+        #[arg(long)]
+        sha256: Option<String>,
         archive: PathBuf,
     },
     Import {
         #[arg(long)]
         vm: bool,
+        #[arg(long)]
+        sha256: Option<String>,
         #[arg(long)]
         key: PathBuf,
         #[arg(long, value_name = "NEW_DIRECTORY")]
@@ -399,7 +424,19 @@ fn report(value: &impl Serialize) -> Result<()> {
 pub fn run(root: &Path, args: &[String]) -> Result<()> {
     match Args::try_parse_from(args)?.command {
         Command::Keygen { new_private_file } => keygen(root, &new_private_file),
-        Command::Verify { key, archive } => report(&verify(&key, &archive)?),
+        Command::Verify {
+            key,
+            archive,
+            sha256,
+        } => {
+            let Some(expected) = sha256 else {
+                return report(&verify(&key, &archive)?);
+            };
+            let mut wire = pinned_wire(&archive, &expected)?;
+            let inventory = verify_stream(&mut wire, &*storage::key(&key)?)?;
+            wire.check_digest(&expected)?;
+            report(&inventory)
+        }
         Command::Transfer(args) => report(&resume::transfer(root, &args)?),
         Command::Rekey {
             key,
@@ -408,25 +445,44 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             archive,
         } => report(&rekey(root, &key, &new_key, &archive, &out)?),
         Command::Import {
-            vm: false,
+            vm,
             key,
             out,
             archive,
-        } => import(root, &key, &archive, &out),
-        Command::Import {
-            vm: true,
-            key,
-            out,
-            archive,
+            sha256,
         } => {
-            let mut file = storage::archive(&archive)?;
-            let reader = Reader::new(&mut file, &*storage::key(&key)?)?;
-            if reader.version != Version::Legacy {
-                return Err(Error::Unsupported);
+            if !vm && sha256.is_none() {
+                return import(root, &key, &archive, &out);
             }
-            let output = storage::Output::new(root, &out, false)?;
-            let stage = output.stage()?;
-            legacy::extract(reader, stage.dir.path())?;
+            // Never reopen a path between digest comparison and extraction.
+            // The private stage becomes visible only after both checks.
+            let mut wire = sha256
+                .as_deref()
+                .map(|expected| pinned_wire(&archive, expected))
+                .transpose()?;
+            let mut file;
+            let input: &mut dyn Read = if let Some(reader) = &mut wire {
+                reader
+            } else {
+                file = storage::archive(&archive)?;
+                &mut file
+            };
+            let reader = Reader::new(input, &*storage::key(&key)?)?;
+            let (output, stage) = if vm {
+                if reader.version != Version::Legacy {
+                    return Err(Error::Unsupported);
+                }
+                let output = storage::Output::new(root, &out, false)?;
+                let stage = output.stage()?;
+                legacy::extract(reader, stage.dir.path())?;
+                (output, stage)
+            } else {
+                let (output, stage, _) = stage_archive(root, reader, &out, None)?;
+                (output, stage)
+            };
+            if let Some((wire, expected)) = wire.zip(sha256) {
+                wire.check_digest(&expected)?;
+            }
             output.install(stage)
         }
     }

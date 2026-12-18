@@ -1421,7 +1421,14 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     fs::rename(&f.src, base.join("offline")).unwrap();
     fs::create_dir(&f.src).unwrap();
     f.ok(&["init"]);
+    use sha2::{Digest, Sha256};
+    let digest = format!(
+        "{:x}",
+        Sha256::digest(fs::read(base.join("copy.bay")).unwrap())
+    );
     let fork = ["fork", "recovered", "--key", "../key", "../copy.bay"];
+    f.bad(&[&fork[..], &["--sha256", &"0".repeat(64), "-n"]].concat());
+    let fork = [&fork[..], &["--sha256", &digest]].concat();
     let plan = f.json(&[&fork[..], &["-n"]].concat());
     let new_id = f.ok(&[&fork[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
     let current = f.root.join("workspaces").join(new_id);
