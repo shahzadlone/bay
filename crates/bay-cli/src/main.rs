@@ -88,6 +88,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay peer poll|serve-status PEER_UUID CHANNEL  one direct PINC exchange
   bay image add --oci LAYOUT --digest sha256:HEX
   bay mode draft|live --quiesced --key KEY --out BACKUP -n   review where edits land
+  bay migrate receipts [GENERATION]       list transitions or recover a committed receipt
   bay migrate --barrier process|container|gvisor [--oci DIGEST] --key KEY --out BACKUP -n
   bay migrate --barrier microvm|fullvm --image HEX --key KEY --out BACKUP -n
   bay image add --qemu BOOT_DIR           pin Q35 guest and firmware

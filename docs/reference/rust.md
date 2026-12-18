@@ -793,6 +793,8 @@ The archive captures the reviewed history **before** a migration checkpoint can 
 
 Keep the successful `bay migrate` or `bay mode` receipt separately. Its `backup_sha256` identifies the exact encrypted rollback file, not just the workspace UUID. The preview has no digest because no backup exists yet. Bay checks the published file again before starting cutover. Do not move, modify or link it during the operation. A refusal at this final check leaves the old runtime active; a configured pre-switch checkpoint may already have been saved.
 
+**Lost the terminal after confirmation?** With the Bay stopped, run `bay migrate receipts --id demo`. This lists committed barrier, mode, exchange and shortcut changes newest first. Run `bay migrate receipts 3 --id demo` for the original JSON receipt for generation 3. Generation numbers can have gaps because other settings also advance the generation. A null digest means the record has no archive pin; older receipts are not retroactively verified. The list does not access keys, verify backup availability or restore anything. Full receipts can include private host paths.
+
 Use the **64 lowercase hex characters from the trusted receipt**, not a digest computed from the file you just received. Repeat the check on recovery: a prior verification cannot prevent a later file swap.
 
 ```sh

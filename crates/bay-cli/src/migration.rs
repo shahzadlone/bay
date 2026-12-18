@@ -162,7 +162,87 @@ fn backup_binding(root: &Path, cfg: &Config, key: &Path, out: &Path) -> Result<S
     ))
 }
 
+// Receipt paths describe a past operation. Never follow one to discover
+// whether a backup, key or former host folder still exists.
+fn receipts(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    let wanted = match args {
+        [] => None,
+        [value] => Some(
+            value
+                .parse::<u64>()
+                .map_err(|_| Error::Refused("expected a generation number".into()))?,
+        ),
+        _ => {
+            return Err(Error::Refused(
+                "usage: bay migrate receipts [GENERATION]".into(),
+            ));
+        }
+    };
+    let log = ws.join("migrations");
+    let mut entries = std::collections::BTreeMap::new();
+    let mut detail = None;
+    let workspace = cfg.id.to_string();
+    if log.try_exists()? {
+        store::private(&log)?;
+        for item in fs::read_dir(&log)? {
+            let item = item?;
+            let name = item.file_name();
+            let Some(digest) = name.to_str().filter(|s| bay_core::valid_digest(s)) else {
+                // Mode switches also archive retired exchange directories here.
+                continue;
+            };
+            let value: serde_json::Value = serde_json::from_str(&store::read(&item.path())?)?;
+            let generation = value["generation"]
+                .as_u64()
+                .ok_or_else(|| Error::Refused("missing transition generation".into()))?;
+            require!(
+                value["workspace"] == workspace
+                    && (2..=cfg.generation).contains(&generation)
+                    && !entries.contains_key(&generation),
+                "foreign, future or duplicate transition receipt"
+            );
+            let action = if value.get("strategy").is_some() {
+                "migrate"
+            } else if value.get("approve_live").is_some() {
+                "mode"
+            } else if value.get("binding").is_some() {
+                "remap"
+            } else {
+                require!(value["exchange"].is_boolean(), "unknown transition receipt");
+                "exchange"
+            };
+            if let Some(pin) = value.get("backup_sha256") {
+                require!(
+                    pin.as_str().is_some_and(bay_core::valid_digest) && value["backup"].is_string(),
+                    "invalid rollback archive reference"
+                );
+            }
+            entries.insert(
+                generation,
+                serde_json::json!({
+                    "generation":generation, "operation":action, "lock_sha256":digest,
+                    "backup":value["backup"], "backup_sha256":value["backup_sha256"]
+                }),
+            );
+            if wanted == Some(generation) {
+                detail = Some(value);
+            }
+        }
+    }
+    if wanted.is_some() {
+        return actions::output(
+            &detail.ok_or_else(|| {
+                Error::Refused("no transition receipt for this generation".into())
+            })?,
+        );
+    }
+    actions::output(&entries.into_values().rev().collect::<Vec<_>>())
+}
+
 pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    if args.get(1).is_some_and(|verb| verb == "receipts") {
+        return receipts(ws, cfg, &args[2..]);
+    }
     let opt = Options::try_parse_from(args)?;
     require!(
         cfg.workspace.original().is_none(),

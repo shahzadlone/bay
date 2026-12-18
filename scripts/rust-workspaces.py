@@ -1114,6 +1114,9 @@ def exercise(base, runsc, pi, soak):
             assert receipt['backup_sha256'] == hashlib.file_digest(archive, 'sha256').hexdigest()
         lock_digest = hashlib.sha256((ws / 'bay.lock').read_bytes()).hexdigest()
         assert json.loads((ws / 'migrations' / lock_digest).read_text()) == receipt
+        summary = json.loads(run('migrate', 'receipts'))[0]
+        assert summary['lock_sha256'] == lock_digest and summary['operation'] == 'migrate'
+        assert json.loads(run('migrate', 'receipts', str(summary['generation']))) == receipt
         after = json.loads(run('plan'))
         assert (after['id'], after['barrier'], after['network']) == (ident, target, 'off')
         assert run('exec', 'trial', '--', '/usr/bin/cat', 'marker') == 'latest'

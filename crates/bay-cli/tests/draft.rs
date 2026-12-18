@@ -918,6 +918,51 @@ fn remapping_a_draft_never_redirects_exchange_or_replays_a_review() {
     assert_eq!(before["history"], after["history"]);
     assert_eq!(before["id"], after["id"]);
     assert_eq!(after["generation"], 2);
+    let list = f.json(&["migrate", "receipts", "--id", "demo"]);
+    assert_eq!(list[0]["operation"], "remap");
+    assert!(list[0]["backup"].is_null());
+    assert_eq!(
+        f.json(&["migrate", "receipts", "2", "--id", "demo"]),
+        changed
+    );
+}
+
+#[test]
+fn transition_receipts_refuse_substitution_and_ambiguous_generations() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let log = ws.join("migrations");
+    let list = ["migrate", "receipts"];
+    assert_eq!(f.json(&list), serde_json::json!([]));
+    assert!(!log.exists());
+    f.bad(&["migrate", "receipts", "2"]);
+    let plan = f.json(&["exchange", "disable", "-n"]);
+    let receipt = f.json(&[
+        "exchange",
+        "disable",
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    let summary = f.json(&list);
+    assert_eq!(summary[0]["operation"], "exchange");
+    let file = log.join(summary[0]["lock_sha256"].as_str().unwrap());
+    let duplicate = log.join("0".repeat(64));
+    fs::copy(&file, &duplicate).unwrap();
+    f.bad(&list);
+    fs::remove_file(&duplicate).unwrap();
+    std::os::unix::fs::symlink(&file, &duplicate).unwrap();
+    f.bad(&list);
+    fs::remove_file(&duplicate).unwrap();
+    for (field, invalid) in [
+        ("workspace", serde_json::json!(uuid::Uuid::nil())),
+        ("generation", serde_json::json!(42)),
+        ("backup_sha256", serde_json::json!("bad")),
+    ] {
+        let mut edited = receipt.clone();
+        edited[field] = invalid;
+        fs::write(&file, edited.to_string()).unwrap();
+        f.bad(&list);
+    }
 }
 
 #[test]
@@ -1172,6 +1217,18 @@ fn mode_switch_preserves_identity_without_applying_divergent_work() {
     );
     assert!(!ws.join("original.json").exists());
     assert_eq!(f.json(&["checkpoint", "list", "--id", id]), history);
+    fs::remove_file(&backup).unwrap();
+    fs::remove_file(&out).unwrap();
+    fs::remove_file(key).unwrap();
+    let transitions = f.json(&["migrate", "receipts", "--id", id]);
+    assert_eq!(transitions.as_array().unwrap().len(), 2);
+    assert_eq!(transitions[0]["operation"], "mode");
+    assert_eq!(transitions[0]["backup_sha256"], receipt["backup_sha256"]);
+    let number = receipt["generation"].to_string();
+    assert_eq!(
+        f.json(&["migrate", "receipts", &number, "--id", id]),
+        receipt
+    );
     fs::write(ws.join("project/hello"), "next draft").unwrap();
     assert_eq!(
         fs::read_to_string(f.src.join("hello")).unwrap(),
