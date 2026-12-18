@@ -106,6 +106,11 @@ impl Scope {
             .ok()
             .and_then(|s| s.trim().parse().ok());
     }
+    pub(crate) fn verified_empty(&self) -> bool {
+        fs::read_to_string(self.dir.join("cgroup.events"))
+            .is_ok_and(|events| events.lines().any(|line| line == "populated 0"))
+    }
+
     pub fn freeze(&self) -> Result<()> {
         self.write("cgroup.freeze", b"1")?;
         if let Err(e) = wait_for(&self.dir, "frozen 1") {

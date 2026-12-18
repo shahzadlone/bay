@@ -181,6 +181,34 @@ pub(crate) struct Lifecycle {
     pub on_detach: String,
     #[serde(default)]
     pub idle_shutdown_minutes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty_grace_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty_preset: Option<String>,
+}
+
+impl Lifecycle {
+    pub(crate) fn grace(&self) -> u64 {
+        self.empty_grace_seconds
+            .unwrap_or(if self.empty_preset.as_deref() == Some("gentrix") {
+                600
+            } else {
+                0
+            })
+    }
+
+    pub(crate) fn summary(&self) -> serde_json::Value {
+        let active = self.on_empty == "stop";
+        serde_json::json!({
+            "on_empty":self.on_empty, "on_detach":self.on_detach,
+            "idle_shutdown_minutes":self.idle_shutdown_minutes,
+            "requested_seconds":self.empty_grace_seconds,
+            "effective_seconds":active.then(|| self.grace()),
+            "preset":self.empty_preset.as_deref().unwrap_or("standalone"),
+            "source":if self.empty_grace_seconds.is_some() {"explicit"} else {"preset"},
+            "inactive_reason":(!active).then_some("on_empty=keep"),
+        })
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -274,6 +302,7 @@ impl Config {
                                 .is_some_and(bay_core::valid_digest)
                             && self.lifecycle.on_detach == "keep"
                             && self.lifecycle.idle_shutdown_minutes == 0
+                            && self.lifecycle.grace() == 0
                             && self.checkpoints.interval_minutes == 0
                             && !self.checkpoints.handoff(),
                     "container" | "gvisor" =>
@@ -319,7 +348,12 @@ impl Config {
         require!(
             matches!(self.lifecycle.on_empty.as_str(), "keep" | "stop")
                 && matches!(self.lifecycle.on_detach.as_str(), "keep" | "stop")
-                && self.lifecycle.idle_shutdown_minutes <= 525600,
+                && self.lifecycle.idle_shutdown_minutes <= 525600
+                && self.lifecycle.grace() <= 31_536_000
+                && matches!(
+                    self.lifecycle.empty_preset.as_deref(),
+                    None | Some("standalone" | "gentrix")
+                ),
             "invalid lifecycle policy"
         );
         require!(

@@ -29,7 +29,7 @@ libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-rustix = {workspace = true, features=["net"]}
+rustix = {workspace = true, features=["net", "time"]}
 tempfile.workspace = true
 thiserror.workspace = true
 toml.workspace = true

@@ -265,6 +265,10 @@ fn settings_valid(settings: &toml::Table) -> Result<()> {
                 ("checkpoints", "retain") => {
                     text == "all" || value.as_integer().is_some_and(|n| n > 0)
                 }
+                ("lifecycle", "empty_grace_seconds") => value
+                    .as_integer()
+                    .is_some_and(|n| (0..=31_536_000).contains(&n)),
+                ("lifecycle", "empty_preset") => matches!(text, "standalone" | "gentrix"),
                 ("lifecycle", "on_empty" | "on_detach") => matches!(text, "keep" | "stop"),
                 _ => false,
             };

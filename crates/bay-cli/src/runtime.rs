@@ -1,5 +1,6 @@
 pub(crate) mod batch;
 mod control;
+mod empty;
 pub(crate) const MAX_VIEWERS: usize = 16;
 pub(crate) const MAX_SHELLS: usize = 4;
 use crate::clients::{self, Pending, Shell};
@@ -391,9 +392,8 @@ struct Run<'a> {
     lease: Uuid,
     pending: Option<Pending>,
     shells: Vec<Shell>,
-    empty_since: Instant,
+    empty: empty::Monitor,
     last_save: Instant,
-    started: bool,
     problem: Option<String>,
 }
 impl Run<'_> {
@@ -413,7 +413,7 @@ impl Run<'_> {
         require!(!argv.is_empty(), "no automatic entry; use bay shell");
         let kind = if shell { "shell" } else { &self.cfg.entry.kind };
         self.job = Some(self.spawn_terminal(kind, &argv, true)?);
-        self.started = true;
+        self.empty.busy();
         Ok(())
     }
     fn spawn_terminal(&self, kind: &str, argv: &[String], primary: bool) -> Result<(File, Child)> {
@@ -492,7 +492,9 @@ impl Run<'_> {
             "terminals" => writeln!(
                 s,
                 "{}",
-                serde_json::json!({"primary":self.job.is_some(),"writer":self.writer.is_some(),"viewers":self.watchers.len(),"request_pending":self.pending.is_some(),"error":self.problem,"shells":self.shells.iter().map(|sh|serde_json::json!({"id":sh.id,"attached":sh.stream.is_some()})).collect::<Vec<_>>()})
+                serde_json::json!({"primary":self.job.is_some(),"writer":self.writer.is_some(),"viewers":self.watchers.len(),"request_pending":self.pending.is_some(),"error":self.problem,
+                    "shutdown":self.empty.report(&self.cfg.lifecycle, self.problem.is_some()),
+                    "shells":self.shells.iter().map(|sh|serde_json::json!({"id":sh.id,"attached":sh.stream.is_some()})).collect::<Vec<_>>()})
             )?,
             "start" => writeln!(s, "running")?,
             "stop" | "checkpoint-stop" | "emergency-stop" => {
@@ -533,6 +535,7 @@ impl Run<'_> {
                         "close extra shells before launching the configured entry"
                     );
                     if op == "open" && self.cfg.entry.kind == "none" {
+                        self.empty.cancel();
                         writeln!(s, "running · no entry configured · use bay shell")?;
                         return Ok(false);
                     }
@@ -599,7 +602,6 @@ impl Run<'_> {
             self.job = None;
             self.writer = None;
             self.watchers.clear();
-            self.empty_since = Instant::now();
         }
         Ok(false)
     }
@@ -635,7 +637,7 @@ impl Run<'_> {
                 add(stream.as_raw_fd());
             }
         }
-        let timeout = if count > 1 || self.cfg.lifecycle.idle_shutdown_minutes > 0 {
+        let timeout = if count > 1 || self.empty.armed(&self.cfg.lifecycle) {
             1000
         } else {
             -1
@@ -648,7 +650,7 @@ impl Run<'_> {
         loop {
             let accept = self.wait_for_io(&listener)?;
             self.pump()?;
-            if self.maintain()? {
+            if self.maintain(&listener)? {
                 break;
             }
             if accept {
@@ -666,6 +668,7 @@ impl Run<'_> {
                         let _ = writeln!(stream, "err {}", e.to_string().replace('\n', " "));
                         if stopping(&op) {
                             self.last_save = Instant::now();
+                            self.empty.cancel();
                         }
                         if matches!(op.as_str(), "open" | "shell")
                             && self.job.is_none()
@@ -674,6 +677,11 @@ impl Run<'_> {
                             break;
                         }
                     }
+                }
+                // Frequent status observations must not indefinitely postpone
+                // shutdown. Pending work still wins over the empty deadline.
+                if self.job.is_none() && self.shells.is_empty() && self.maintain(&listener)? {
+                    break;
                 }
             }
             self.timed_save(&listener)?;
@@ -702,9 +710,8 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         lease: Uuid::new_v4(),
         pending: None,
         shells: vec![],
-        empty_since: Instant::now(),
+        empty: empty::Monitor::new(),
         last_save: Instant::now(),
-        started: false,
         problem: None,
     };
     let result = run.serve(listener);

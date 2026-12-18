@@ -180,7 +180,7 @@ impl Run<'_> {
         Ok(())
     }
 
-    pub(super) fn maintain(&mut self) -> Result<bool> {
+    pub(super) fn maintain(&mut self, listener: &std::os::unix::net::UnixListener) -> Result<bool> {
         self.watchers
             .retain(|s| matches!(terminal::ready(s.as_raw_fd(), -1, 0), Ok((false, _))));
         if self.pending.as_ref().is_some_and(|p| {
@@ -201,24 +201,41 @@ impl Run<'_> {
             }
         }
         if self.job.is_some() || !self.shells.is_empty() {
-            self.empty_since = Instant::now();
-            self.started = true;
+            self.empty.busy();
             return Ok(false);
         }
-        let idle = self.cfg.lifecycle.idle_shutdown_minutes;
-        let auto = self.started && self.cfg.lifecycle.on_empty == "stop";
-        if self.problem.is_none()
-            && (auto || idle > 0 && self.empty_since.elapsed().as_secs() >= idle * 60)
-        {
-            if self.cfg.checkpoints.stop() {
-                let reason = if auto { "empty" } else { "idle" };
-                if let Err(e) = self.capture("on_stop", Some(reason), true) {
-                    self.problem = Some(e.to_string());
-                    return Ok(false);
-                }
-            }
-            return Ok(true);
+        if self.problem.is_some() || !self.empty.armed(&self.cfg.lifecycle) {
+            return Ok(false);
         }
-        Ok(false)
+        if !self.scope.verified_empty()
+            || self.ws.join("transfer.hold").try_exists().unwrap_or(true)
+        {
+            self.empty.cancel();
+            return Ok(false);
+        }
+        let Some(reason) = self.empty.verified(&self.cfg.lifecycle) else {
+            return Ok(false);
+        };
+        // The run owns the workspace lock throughout. A queued client wins
+        // this tick, including an explicit Stop racing an empty deadline.
+        if terminal::ready(listener.as_raw_fd(), -1, 0)?.0 {
+            return Ok(false);
+        }
+        let root = self.ws.parent().unwrap().parent().unwrap();
+        if !crate::config::load(root, self.ws).is_ok_and(|current| current == self.cfg)
+            || !self.scope.verified_empty()
+            || self.ws.join("transfer.hold").try_exists().unwrap_or(true)
+        {
+            self.empty.cancel();
+            return Ok(false);
+        }
+        if self.cfg.checkpoints.stop() {
+            if let Err(e) = self.capture("on_stop", Some(reason), true) {
+                self.empty.cancel();
+                self.problem = Some(e.to_string());
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }

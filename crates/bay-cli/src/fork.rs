@@ -95,7 +95,12 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         triggers["before_write"] = json!(events);
     }
     request.insert("checkpoints".into(), toml::Value::try_from(triggers)?);
-    request.insert("lifecycle".into(), toml::Value::try_from(prefs.lifecycle)?);
+    let mut lifecycle = prefs.lifecycle;
+    lifecycle.empty_grace_seconds = Some(lifecycle.grace());
+    lifecycle
+        .empty_preset
+        .get_or_insert_with(|| "standalone".into());
+    request.insert("lifecycle".into(), toml::Value::try_from(lifecycle)?);
     let source_limit = bay_history::retention(&old)?.max_storage;
     let limit = override_limit.unwrap_or(source_limit);
     let mut cfg = config::resolve(root, &toml::to_string(&request)?, 1)?;
