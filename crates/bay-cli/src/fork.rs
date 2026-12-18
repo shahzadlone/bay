@@ -36,6 +36,10 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         .map(actions::budget_limit)
         .transpose()?;
     let inventory = bay_transfer::verify(&opts.key, &opts.archive)?;
+    require!(
+        inventory.group.is_none(),
+        "a group recovery kit is not an individual fork; import it as inert data"
+    );
     let [source] = inventory.projects.as_slice() else {
         return Err(Error::Refused(
             "fork needs a single workspace backup".into(),

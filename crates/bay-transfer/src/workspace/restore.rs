@@ -29,12 +29,41 @@ pub(crate) fn receive_with<'a>(
     stage: Option<&'a mut Stage>,
     visit: &'a mut Visitor<'a>,
 ) -> Result<Inventory> {
+    let id = receive_member(&mut reader, stage, None, visit)?;
+    reader.finish()?;
+    Ok(Inventory {
+        kind: "backup",
+        group: None,
+        destination_owner: None,
+        projects: vec![id.to_string()],
+    })
+}
+
+pub(crate) fn receive_member<'a>(
+    reader: &mut Reader<'_>,
+    stage: Option<&'a mut Stage>,
+    expected: Option<Uuid>,
+    visit: &'a mut Visitor<'a>,
+) -> Result<Uuid> {
     let id = Uuid::from_bytes(reader.array()?);
+    if expected.is_some_and(|key| key != id) {
+        return Err(Error::Inventory);
+    }
+    let base = stage.as_ref().map(|s| s.dir.path().to_path_buf());
+    let base = match (base, expected) {
+        (Some(parent), Some(key)) => {
+            let child = parent.join(key.to_string());
+            fs::DirBuilder::new().mode(0o700).create(&child)?;
+            Some(child)
+        }
+        (base, _) => base,
+    };
     let [flags] = reader.array()?;
     if flags > 1 {
         return Err(Error::Manifest);
     }
     let mut tree = Restore {
+        base,
         stage,
         visit,
         links: HashMap::new(),
@@ -45,11 +74,11 @@ pub(crate) fn receive_with<'a>(
             continue;
         }
         let [kind] = reader.array()?;
-        let (name, node) = descriptor(&mut reader, kind)?;
+        let (name, node) = descriptor(reader, kind)?;
         if name != root {
             return Err(Error::Inventory);
         }
-        tree.entry(&mut reader, Path::new(root), node, 0)?;
+        tree.entry(reader, Path::new(root), node, 0)?;
         if !tree.links.is_empty() {
             return Err(Error::Inventory);
         }
@@ -64,15 +93,13 @@ pub(crate) fn receive_with<'a>(
     }
     let mut actual = vec![0; expected.len()];
     reader.read(&mut actual)?;
-    reader.finish()?;
     if actual != expected {
         return Err(Error::Inventory);
     }
-    Ok(Inventory {
-        kind: "backup",
-        destination_owner: None,
-        projects: vec![id.to_string()],
-    })
+    if let Some(base) = tree.base {
+        File::open(base)?.sync_all()?;
+    }
+    Ok(id)
 }
 
 fn descriptor(reader: &mut Reader<'_>, kind: u8) -> Result<(OsString, Node)> {
@@ -102,6 +129,7 @@ struct Group {
 }
 
 struct Restore<'stage> {
+    base: Option<PathBuf>,
     stage: Option<&'stage mut Stage>,
     visit: &'stage mut Visitor<'stage>,
     links: HashMap<u64, Group>,
@@ -120,7 +148,7 @@ impl Restore<'_> {
             return Err(Error::StreamLimit);
         }
         self.catalog.record(path, &node)?;
-        let dest = self.stage.as_ref().map(|s| s.dir.path().join(path));
+        let dest = self.base.as_ref().map(|base| base.join(path));
         if let Some(stage) = &self.stage {
             check_space(
                 stage.dir.path(),
@@ -200,8 +228,8 @@ impl Restore<'_> {
                 if node.attributes != group.attributes {
                     return Err(Error::Inventory);
                 }
-                if let (Some(dest), Some(stage)) = (&dest, &self.stage) {
-                    fs::hard_link(stage.dir.path().join(&group.first), dest)?;
+                if let (Some(dest), Some(base)) = (&dest, &self.base) {
+                    fs::hard_link(base.join(&group.first), dest)?;
                 }
                 group.outstanding -= 1;
                 if group.outstanding == 0 {

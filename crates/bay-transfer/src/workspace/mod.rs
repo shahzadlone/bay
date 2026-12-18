@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::{Error, Result, stream::MAX_PLAIN};
 
 pub(crate) use capture::{Sink, send};
-pub(crate) use restore::{receive, receive_with};
+pub(crate) use restore::{receive, receive_member, receive_with};
 
 const ROOTS: [&str; 6] = [
     "bay.toml",

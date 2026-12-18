@@ -18,6 +18,7 @@ pub(crate) enum Version {
     Workspace,
     Incremental,
     Transfer,
+    Group,
 }
 
 impl Version {
@@ -27,6 +28,7 @@ impl Version {
             Self::Workspace => b"BAY-XFER\x02",
             Self::Incremental => b"BAY-XFER\x03",
             Self::Transfer => b"BAY-COPY\x01",
+            Self::Group => b"BAY-GRUP\x01",
         }
     }
 }
@@ -167,6 +169,7 @@ impl<'archive> Reader<'archive> {
             Version::Workspace,
             Version::Incremental,
             Version::Transfer,
+            Version::Group,
         ]
         .into_iter()
         .find(|v| *v.magic() == magic)

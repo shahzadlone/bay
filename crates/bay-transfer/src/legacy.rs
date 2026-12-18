@@ -327,6 +327,7 @@ pub(crate) fn verify(reader: Reader<'_>) -> Result<Inventory> {
     let (manifest, _) = receive(reader, None)?;
     let moving = !manifest.destination_owner.is_empty();
     Ok(Inventory {
+        group: None,
         kind: if moving { "move" } else { "backup" },
         destination_owner: moving.then_some(manifest.destination_owner),
         projects: manifest.projects.into_iter().map(|p| p.id).collect(),

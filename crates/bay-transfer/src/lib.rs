@@ -2,6 +2,8 @@
 //! A recovered tree is data, not an enrollment, a grant, or a new writer.
 #![forbid(unsafe_code)]
 
+mod group;
+pub use group::{GroupKit, export_group};
 mod incremental;
 mod legacy;
 mod resume;
@@ -90,6 +92,8 @@ pub enum Error {
 
 #[derive(Debug, Serialize)]
 pub struct Inventory {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<GroupKit>,
     pub kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub destination_owner: Option<String>,
@@ -107,6 +111,7 @@ fn verify_stream(input: &mut dyn io::Read, key: &[u8; 32]) -> Result<Inventory> 
     match reader.version {
         Version::Legacy => legacy::verify(reader),
         Version::Workspace => workspace::receive(reader, None),
+        Version::Group => group::receive(reader, None),
         Version::Incremental => Err(Error::Incremental),
         Version::Transfer => Err(Error::Unsupported),
     }
@@ -172,11 +177,15 @@ pub fn import(root: &Path, key: &Path, archive: &Path, dest: &Path) -> Result<()
         Version::Legacy => return Err(Error::LegacyImport),
         Version::Incremental => return Err(Error::Incremental),
         Version::Transfer => return Err(Error::Unsupported),
-        Version::Workspace => {}
+        Version::Workspace | Version::Group => {}
     }
     let output = storage::Output::new(root, dest, false)?;
     let mut stage = output.stage()?;
-    workspace::receive(reader, Some(&mut stage))?;
+    if reader.version == Version::Group {
+        group::receive(reader, Some(&mut stage))?;
+    } else {
+        workspace::receive(reader, Some(&mut stage))?;
+    }
     output.install(stage)
 }
 
