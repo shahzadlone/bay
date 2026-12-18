@@ -78,6 +78,30 @@ fn history(ws: &Path) -> String {
     )
 }
 
+fn conversation(ws: &Path, cfg: &crate::config::Config, phase: &str) -> Result<String> {
+    use bay_entry::Conversation;
+    if !matches!(cfg.entry.kind.as_str(), "omp" | "pi") {
+        return Ok(String::new());
+    }
+    let summary = if cfg.barrier.private_kernel() {
+        "Guest managed · not inspected".into()
+    } else if phase != "stopped" {
+        "Stop before checking cold history".into()
+    } else {
+        match bay_entry::preview(ws, &cfg.entry.kind, &cfg.entry.path()?) {
+            Ok(Conversation::New) => "New · no selection recorded".into(),
+            Ok(Conversation::AwaitingFirstTurn(id)) => format!("Awaiting first turn · {id}"),
+            Ok(Conversation::Resume(id)) => format!("Resume · {id}"),
+            Err(bay_entry::Error::Missing) => "Missing history · check bay entry status".into(),
+            Err(bay_entry::Error::DirectoryChanged) => {
+                "Working directory changed · review entry".into()
+            }
+            Err(_) => "Cannot verify selection · review entry".into(),
+        }
+    };
+    Ok(format!("\nConversation: {summary}"))
+}
+
 fn plan(root: &Path, row: &Value) -> Result<String> {
     require!(
         row["version"] == 2,
@@ -101,6 +125,7 @@ fn plan(root: &Path, row: &Value) -> Result<String> {
     let review = preference_state(root, &ws, &cfg);
     let terminal = occupancy(&ws, &phase).unwrap_or_else(|_| "Terminal: unknown".into());
     let history = history(&ws);
+    let conversation = conversation(&ws, &cfg, &phase)?;
     current(root, row)?;
     let policy = &cfg.lifecycle;
     let empty = if policy.on_empty == "stop" {
@@ -118,7 +143,7 @@ fn plan(root: &Path, row: &Value) -> Result<String> {
         "Edits stay in this copy until Apply."
     };
     Ok(format!(
-        "{} / {}\nState: {phase} · {next}\n{terminal}\n{}\n{impact}\nBarrier: {} · Network: {}\nApproved generation: {} · Preferences: {review}\nEntry: {} · Arguments hidden\n{history}\n{}\nDetach: {} · Empty: {empty} · Idle shutdown: {idle}\nSnapshot only. Open checks current state again.",
+        "{} / {}\nState: {phase} · {next}\n{terminal}\n{}\n{impact}\nBarrier: {} · Network: {}\nApproved generation: {} · Preferences: {review}\nEntry: {} · Arguments hidden{conversation}\n{history}\n{}\nDetach: {} · Empty: {empty} · Idle shutdown: {idle}\nSnapshot only. Open checks current state again.",
         cfg.name,
         cfg.id,
         cfg.workspace.label(),

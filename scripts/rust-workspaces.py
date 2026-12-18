@@ -521,6 +521,21 @@ def exercise(base, runsc, pi, soak):
                       'timestamp': '2026-01-01T00:00:00.000Z'}
             (histories / ('2026-01-01T00-00-00-000Z_' + sid + '.jsonl')).write_text(json.dumps(header) + '\n')
         run('entry', 'select', chosen, '--id', agent)
+        def preview(expected):
+            def inspect(fd, wait, screen):
+                assert chosen.encode() not in screen
+                os.write(fd, b'p')
+                wait(expected)
+                assert (chosen[:-1] + '2').encode() not in screen
+                os.write(fd, b'q')
+                wait(b'Enter open')
+            terminal(['-i', '--id', agent], b'Workspaces', inspect)
+        selected, = histories.glob('*' + chosen + '.jsonl')
+        selected.rename(base / 'withheld')
+        preview(b'Conversation: Missing history')
+        assert not selected.exists() and not (private / '.bay/pi-active').exists()
+        (base / 'withheld').rename(selected)
+        preview(chosen.encode())
         for _ in range(2):
             try:
                 terminal(['open', agent], b'qwen', b'\x1d', private / '.bay/pi-active')
