@@ -122,8 +122,22 @@ impl Pair {
 /// Establish a common base only after verifying the independently copied seed.
 pub fn seed(ws: &Path, host: &Path) -> Result<()> {
     let pair = Pair::open(ws, host)?;
-    let base = inventory(&pair.draft)?;
-    if tree::differences(&inventory(&pair.host)?, &base) != 0 {
+    let state = initial(ws, host, &pair.draft, &pair.host)?;
+    pair.revalidate(&state)?;
+    Store::create(&open_root(ws)?, &state)
+}
+
+/// Prepare an inactive comparison base for a Live → Draft cutover. The
+/// supervisor holds the original and registry locks until journal publication.
+pub fn stage_seed(ws: &Path, stage: &Path, host: &Path) -> Result<()> {
+    let target = open_root(stage)?;
+    let state = initial(ws, host, &open_dir(&target, "project")?, &open_root(host)?)?;
+    Store::create(&target, &state)
+}
+
+fn initial(ws: &Path, host: &Path, draft: &File, original: &File) -> Result<State> {
+    let base = inventory(draft)?;
+    if tree::differences(&inventory(original)?, &base) != 0 {
         return Err(Error::Unsafe(
             "host and copied Draft differ; cannot establish a common base",
         ));
@@ -133,14 +147,13 @@ pub fn seed(ws: &Path, host: &Path) -> Result<()> {
         version: 1,
         workspace: identity(&workspace)?,
         host: host.to_owned(),
-        host_identity: identity(&pair.host)?,
+        host_identity: identity(original)?,
         generation: 0,
         base,
         pending: None,
         receipts: BTreeMap::new(),
     };
-    pair.revalidate(&state)?;
-    Store::create(&workspace, &state)
+    Ok(state)
 }
 
 /// Block new workspace writers until an interrupted operation is reconciled.

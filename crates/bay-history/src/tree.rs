@@ -368,6 +368,15 @@ impl Tree {
         Ok(changes)
     }
 
+    pub(crate) fn same_files(&self, other: &Self) -> bool {
+        fn all(tree: &Tree) -> impl Iterator<Item = (&String, u32, &Kind)> {
+            tree.entries
+                .iter()
+                .map(|(name, entry)| (name, entry.mode, &entry.kind))
+        }
+        all(self).eq(all(other))
+    }
+
     pub fn matches_project(&self, other: &Self) -> bool {
         fn project(tree: &Tree) -> impl Iterator<Item = (&String, u32, &Kind)> {
             tree.entries

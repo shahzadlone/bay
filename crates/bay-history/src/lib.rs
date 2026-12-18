@@ -273,6 +273,18 @@ pub fn fingerprint(path: &Path) -> Result<String> {
     Tree::scan(path, None)?.digest()
 }
 
+/// Include Git administration, ignored files, links, directory modes and empty
+/// directories. Times are reviewed individually but need not match after Apply.
+pub fn matching_roots(draft: &Path, host: &Path) -> Result<(String, String)> {
+    let copy = Tree::scan(draft, None)?;
+    let original = Tree::scan(host, None)?;
+    check(
+        copy.same_files(&original),
+        "Draft and original differ, including modes or Git metadata; reconcile before switching to Live",
+    )?;
+    Ok((copy.digest()?, original.digest()?))
+}
+
 pub fn verify_seed(ws: &Path, host: &Path) -> Result<()> {
     let store = Store::read(ws)?;
     store.check_host(host)?;
