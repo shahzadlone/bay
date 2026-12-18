@@ -115,22 +115,32 @@ pub(super) fn retire(ws: &File) -> Result<()> {
     history::save(ws, RECORD, &selection)
 }
 
-pub(super) fn launch(ws: &File, argv: &[String], cwd: &str) -> Result<Vec<String>> {
-    let previous = Selection::load(ws)?;
-    if previous.as_ref().is_some_and(|s| s.cwd != cwd) {
+fn previous(ws: &File, cwd: &str) -> Result<Option<Selection>> {
+    let Some(mut selection) = Selection::load(ws)? else {
+        return Ok(None);
+    };
+    if selection.cwd != cwd {
         return Err(Error::DirectoryChanged);
     }
+    if selection.observing {
+        if let Some(bytes) = history::small(ws, "home/.bay/pi-active", 37)? {
+            selection.observe(&bytes)?;
+        }
+    }
+    selection.resolve(ws)?;
+    Ok(Some(selection))
+}
+
+pub(super) fn preview(ws: &File, cwd: &str) -> Result<crate::Conversation> {
+    use crate::Conversation;
+    Ok(previous(ws, cwd)?.map_or(Conversation::New, |s| Conversation::Resume(s.id)))
+}
+
+pub(super) fn launch(ws: &File, argv: &[String], cwd: &str) -> Result<Vec<String>> {
+    let previous = previous(ws, cwd)?;
     let state = history::private_dir(ws, STATE)?;
     let mut selection = match previous {
-        Some(mut s) => {
-            if s.observing {
-                if let Some(bytes) = history::small(&state, POINTER, 37)? {
-                    s.observe(&bytes)?;
-                }
-            }
-            s.resolve(ws)?;
-            s
-        }
+        Some(s) => s,
         None => {
             history::prepare_pi(ws)?;
             Selection {

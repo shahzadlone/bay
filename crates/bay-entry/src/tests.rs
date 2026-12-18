@@ -103,6 +103,8 @@ fn persist_before_launch_resume_exact_history_or_refuse() -> Result<()> {
 fn follows_verified_new_on_registered_pty_and_ignores_manual_shell() -> Result<()> {
     let dir = tempdir()?;
     let ws = dir.path();
+    assert_eq!(preview(ws, "omp", CWD)?, Conversation::New);
+    assert_eq!(fs::read_dir(ws)?.count(), 0);
     let initial = prepare(ws, "omp", &[], CWD)?;
     let first = guest(ws, &transcript(ws, &initial[2])?);
     let next = guest(ws, &transcript(ws, OTHER)?);
@@ -113,6 +115,8 @@ fn follows_verified_new_on_registered_pty_and_ignores_manual_shell() -> Result<(
     point(ws, &first, false)?;
     register_terminal(ws, 10)?;
     point(ws, &next, false)?;
+    assert_eq!(preview(ws, "omp", CWD)?, Conversation::Resume(OTHER.into()));
+    assert_eq!(selected(ws, "omp")?.as_ref(), Some(&initial[2]));
     prepare(ws, "shell", &[], CWD)?;
     point(ws, &first, false)?;
     assert_eq!(
@@ -132,6 +136,10 @@ fn missing_history_requires_observed_lazy_first_turn_not_a_switched_or_deleted_s
     register_terminal(ws, 10)?;
     let path = ws.join(BUCKET).join(format!("lazy_{}.jsonl", first[2]));
     point(ws, &guest(ws, &path), true)?;
+    assert_eq!(
+        preview(ws, "omp", CWD)?,
+        Conversation::AwaitingFirstTurn(first[2].clone())
+    );
     assert_eq!(prepare(ws, "omp", &[], CWD)?, first);
     register_terminal(ws, 10)?;
     point(

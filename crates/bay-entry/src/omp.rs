@@ -237,17 +237,29 @@ impl Selection {
     }
 }
 
-pub(super) fn launch(ws: &File, argv: &[String], cwd: &str) -> Result<Vec<String>> {
-    let mut selection = match Selection::load(ws)? {
-        None => Selection::new(Uuid::new_v4().to_string(), cwd, None),
-        Some(mut previous) => {
-            if previous.cwd != cwd {
-                return Err(Error::DirectoryChanged);
-            }
-            previous.resolve(ws)?;
-            previous
-        }
+fn previous(ws: &File, cwd: &str) -> Result<Option<Selection>> {
+    let Some(mut selection) = Selection::load(ws)? else {
+        return Ok(None);
     };
+    if selection.cwd != cwd {
+        return Err(Error::DirectoryChanged);
+    }
+    selection.resolve(ws)?;
+    Ok(Some(selection))
+}
+
+pub(super) fn preview(ws: &File, cwd: &str) -> Result<crate::Conversation> {
+    use crate::Conversation;
+    Ok(match previous(ws, cwd)? {
+        None => Conversation::New,
+        Some(s) if s.path.is_none() => Conversation::AwaitingFirstTurn(s.id),
+        Some(s) => Conversation::Resume(s.id),
+    })
+}
+
+pub(super) fn launch(ws: &File, argv: &[String], cwd: &str) -> Result<Vec<String>> {
+    let mut selection =
+        previous(ws, cwd)?.unwrap_or_else(|| Selection::new(Uuid::new_v4().to_string(), cwd, None));
     selection.fresh = false;
     selection.save(ws)?;
     let mut result = Vec::with_capacity(argv.len().max(1) + 2);

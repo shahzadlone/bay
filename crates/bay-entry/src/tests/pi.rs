@@ -19,6 +19,8 @@ fn pins_before_spawn_resumes_exact_file_and_never_recreates_missing_history() ->
     let dir = tempdir()?;
     let ws = dir.path();
     let args = argv(&["pi", "--offline", "--approve", "--model=local/example"]);
+    assert_eq!(preview(ws, "pi", CWD)?, Conversation::New);
+    assert_eq!(fs::read_dir(ws)?.count(), 0);
     let launch = prepare(ws, "pi", &args, CWD)?;
     let id = selected(ws, "pi")?.unwrap();
     assert!(valid_id(&id));
@@ -79,6 +81,8 @@ fn follows_only_verified_switches_and_ignores_manual_or_stale_pointers() -> Resu
     assert!(matches!(prepare(ws, "pi", &[], CWD), Err(Error::Missing)));
     assert_eq!(selected(ws, "pi")?.as_deref(), Some(CHOSEN));
     let next = guest(ws, &journal(ws, OTHER)?);
+    assert_eq!(preview(ws, "pi", CWD)?, Conversation::Resume(OTHER.into()));
+    assert_eq!(selected(ws, "pi")?.as_deref(), Some(CHOSEN));
     prepare(ws, "shell", &[], CWD)?;
     assert_eq!(selected(ws, "pi")?.as_deref(), Some(OTHER));
     fs::write(&pointer, CHOSEN)?;

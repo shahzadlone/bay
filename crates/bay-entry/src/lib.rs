@@ -163,6 +163,25 @@ pub fn register_terminal(ws: &Path, number: u32) -> Result<()> {
     omp::register(&history::workspace(ws)?, number)
 }
 
+/// Native conversation metadata for an explicit cold-open preview. This does
+/// not inspect message bodies, select a session or authorize the next launch.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Conversation {
+    New,
+    AwaitingFirstTurn(String),
+    Resume(String),
+}
+
+pub fn preview(ws: &Path, kind: &str, cwd: &str) -> Result<Conversation> {
+    check_cwd(cwd)?;
+    let root = history::workspace(ws)?;
+    match kind {
+        "omp" => omp::preview(&root, cwd),
+        "pi" => pi::preview(&root, cwd),
+        _ => Err(Error::Arguments),
+    }
+}
+
 /// Last committed selection. Reading status does not consume a live pointer.
 pub fn selected(ws: &Path, kind: &str) -> Result<Option<String>> {
     match kind {
