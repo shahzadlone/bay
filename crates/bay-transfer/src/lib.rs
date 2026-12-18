@@ -8,6 +8,8 @@ mod incremental;
 mod legacy;
 mod resume;
 pub use resume::TransferObserver;
+mod session;
+pub use session::{open_session, seal_session};
 mod storage;
 mod stream;
 mod workspace;

@@ -1,4 +1,4 @@
-//! All payload formats use the original Bay frame protocol. The version byte
+//! All streamed formats use the original Bay frame protocol. The version byte
 //! is also in the HKDF info, so an archive cannot be relabelled across formats.
 use std::io::{Read, Write};
 
@@ -40,14 +40,18 @@ struct Frames {
     buffer: Vec<u8>,
 }
 
+pub(crate) fn cipher(domain: &[u8], key: &[u8; 32], salt: &[u8; 32]) -> Aes256Gcm {
+    let mut derived = Zeroizing::new([0; 32]);
+    Hkdf::<Sha256>::new(Some(salt), key)
+        .expand(domain, derived.as_mut())
+        .expect("one SHA-256 block is a valid HKDF output length");
+    Aes256Gcm::new((&*derived).into())
+}
+
 impl Frames {
     fn new(version: Version, key: &[u8; 32], salt: &[u8; 32]) -> Self {
-        let mut derived = Zeroizing::new([0; 32]);
-        Hkdf::<Sha256>::new(Some(salt), key)
-            .expand(version.magic(), derived.as_mut())
-            .expect("one SHA-256 block is a valid HKDF output length");
         Self {
-            cipher: Aes256Gcm::new((&*derived).into()),
+            cipher: cipher(version.magic(), key, salt),
             count: 0,
             total: 0,
             buffer: vec![0; CHUNK],
