@@ -321,11 +321,49 @@ def encrypted_reset_pressure():
     print('Encrypted reset: four reserve cuts, exact rollback, retry and fresh conversation passed', flush=True)
 
 
+def group_pressure():
+    root = VOLUME / 'group'
+    root.mkdir()
+    os.chdir(root)
+    os.environ['BAY_HOME'] = str(root / 'state')
+    bay('init')
+    key, kit = root / 'key', root / 'team.bay'
+    bay('keygen', key)
+    ids = [bay('enroll', name, '--empty', '--yes') for name in ('left', 'right')]
+    workspaces = [root / 'state/workspaces' / ident for ident in ids]
+    for ws in workspaces:
+        (ws / 'project/data').write_bytes(os.urandom(65536))
+        (ws / 'home/notes').write_text(ws.name)
+    create = ['group', 'create', 'team', *ids]
+    bay(*create, '--confirm', json.loads(bay(*create, '-n'))['plan_id'])
+    initial = [inventory(ws) for ws in workspaces]
+    args = ['group', 'backup', 'team', '--key', key, '--out', kit]
+    approve = [*args, '--confirm', json.loads(bay(*args, '-n'))['plan_id']]
+    prior = set(root.iterdir())
+    with exhaust(18):
+        bay(*approve, full=True)
+    require(set(root.iterdir()) == prior and [inventory(ws) for ws in workspaces] == initial,
+            'partial group publication or changed source after ENOSPC')
+    receipt = json.loads(bay(*approve))
+    pin = receipt['backup_sha256']
+    require(hashlib.sha256(kit.read_bytes()).hexdigest() == pin, 'group receipt mismatch')
+    shutil.rmtree(root / 'state')
+    restored = Path('/restore/team')
+    bay('import', '--key', key, '--sha256', pin, '--out', restored, kit)
+    require([inventory(restored / ident) for ident in ids] == initial, 'incomplete group recovery')
+    require(not (root / 'state').exists(), 'group import created a registry')
+    shutil.rmtree(restored)
+    os.chdir(VOLUME)
+    shutil.rmtree(root)
+    print('Group: interrupted backup, clean retry and source-free receipt recovery passed', flush=True)
+
+
 def trial():
     os.umask(0o077)
     Path('/restore').chmod(0o700)
     warning_boundary()
     encrypted_reset_pressure()
+    group_pressure()
     for stage, blocks in [('backup', 2), ('journal', 0), ('lock', 1), ('receipt', 2)]:
         exercise(stage, blocks)
 
