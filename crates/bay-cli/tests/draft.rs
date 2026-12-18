@@ -2627,6 +2627,33 @@ fn project_preferences_and_hooks_are_data_not_host_authority() {
 }
 
 #[test]
+fn emergency_retires_only_verified_abandoned_scope_records() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let record = ws.join("scope");
+    let name = format!("bay-{}", uuid::Uuid::new_v4());
+    let before = f.json(&["checkpoint", "list"]);
+    std::os::unix::fs::symlink(ws.join("missing"), &record).unwrap();
+    f.bad(&["emergency-stop", "--all"]);
+    assert!(record.is_symlink());
+    fs::remove_file(&record).unwrap();
+    for bad in [
+        format!("/sys/fs/cgroup/../{name}"),
+        "/sys/fs/cgroup/bay-invalid".into(),
+        format!("/tmp/{name}"),
+    ] {
+        fs::write(&record, &bad).unwrap();
+        fs::set_permissions(&record, fs::Permissions::from_mode(0o600)).unwrap();
+        f.bad(&["emergency-stop", "--all"]);
+        assert_eq!(read(&record), bad);
+    }
+    fs::write(&record, format!("/sys/fs/cgroup/{name}")).unwrap();
+    assert!(f.ok(&["emergency-stop", "--all"]).contains("inactive"));
+    assert!(!record.exists());
+    assert_eq!(f.json(&["checkpoint", "list"]), before);
+}
+
+#[test]
 fn explicit_uuid_can_stop_and_recover_an_intact_sibling() {
     let f = Fixture::new();
     let ws = f.enroll();

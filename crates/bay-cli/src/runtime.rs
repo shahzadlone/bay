@@ -309,7 +309,9 @@ fn emergency_one(ws: &Path, owner: &str, id: &str) -> Result<&'static str> {
         "VM custody; stop separately"
     );
     if let Ok(_lock) = store::lock(ws) {
-        require!(!ws.join("scope").try_exists()?, "unreconciled scope");
+        // A killed batch controller can release its lock before the sandbox
+        // finishes exiting. Never signal a task based on a saved path.
+        Scope::reconcile_shutdown(ws)?;
         return Ok("inactive");
     }
     let msg = format!("emergency-stop {owner} {id}");

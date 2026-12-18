@@ -766,6 +766,31 @@ def memory_cost(lab, owner, other):
     return scope
 
 
+def interrupted_batch(lab, root, ident):
+    ws = root / 'workspaces' / ident
+    before = lab.bay('checkpoint', 'list', '--id', ident).stdout
+    marker = ws / 'project/batch-marker'
+    env = dict(lab.env, BAY_HOME=str(root))
+    with subprocess.Popen([lab.bin, 'exec', ident, '--', 'sh', '-c',
+                           'echo written > batch-marker; exec sleep 30'],
+                          cwd=lab.root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                          env=env) as controller:
+        try:
+            eventually(marker.is_file, 8, 'interrupted batch ready')
+            group = Path((ws / 'scope').read_text())
+        finally:
+            controller.kill()
+            controller.wait(5)
+    require(controller.returncode == -signal.SIGKILL, 'controller did not die abruptly')
+    require((ws / 'scope').is_file(), 'missing interrupted controller receipt')
+    lab.bay('emergency-stop', '--all')
+    require(not group.exists() and not (ws / 'scope').exists(), 'batch scope survived reconciliation')
+    require(marker.read_text() == 'written\n'
+            and lab.bay('checkpoint', 'list', '--id', ident).stdout == before,
+            'batch interruption lost work or fabricated a checkpoint')
+    print('Emergency: killed batch controller left no scope, saved writes survived without a checkpoint')
+
+
 def emergency(lab):
     # Two independent registries with the same label. Deliberately lose
     # one inactive registration while stopping both reachable supervisors.
@@ -780,6 +805,7 @@ def emergency(lab):
     before = lab.bay('checkpoint', 'list', '--id', other).stdout
     try:
         lab.bay('start', foreign, dest='outside')
+        interrupted_batch(lab, root, other)
         lab.bay('start', other)
         pane = lab.pane('running', attach=False)
         lab.cmd([*lab.herd, 'pane', 'run', pane, 'bay open winner'])

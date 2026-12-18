@@ -29,27 +29,45 @@ pub(crate) struct Scope {
 }
 impl Scope {
     pub fn reconcile(ws: &Path) -> Result<()> {
+        Self::retire(ws, false)
+    }
+    pub(crate) fn reconcile_shutdown(ws: &Path) -> Result<()> {
+        Self::retire(ws, true)
+    }
+    fn retire(ws: &Path, draining: bool) -> Result<()> {
         let record = ws.join("scope");
-        if record.try_exists()? {
-            let old = PathBuf::from(store::read(&record)?);
-            require!(
-                old.starts_with("/sys/fs/cgroup")
-                    && old
-                        .file_name()
-                        .is_some_and(|n| n.to_string_lossy().starts_with("bay-")),
-                "invalid previous scope"
-            );
-            if old.try_exists()? {
+        match record.symlink_metadata() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            result => result?,
+        };
+        let old = PathBuf::from(store::read(&record)?);
+        let id = old
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_prefix("bay-"));
+        require!(
+            old.starts_with("/sys/fs/cgroup")
+                && !old
+                    .components()
+                    .any(|c| c == std::path::Component::ParentDir)
+                && id.is_some_and(|s| Uuid::parse_str(s)
+                    .is_ok_and(|uuid| uuid.get_version_num() == 4 && uuid.to_string() == s)),
+            "invalid previous scope"
+        );
+        if old.try_exists()? {
+            if draining {
+                wait_for(&old, "populated 0")?;
+            } else {
                 require!(
                     fs::read_to_string(old.join("cgroup.events"))?
                         .lines()
                         .any(|line| line == "populated 0"),
                     "previous run has surviving tasks; reconcile it first"
                 );
-                fs::remove_dir(old)?;
             }
-            fs::remove_file(&record)?;
+            fs::remove_dir(old)?;
         }
+        fs::remove_file(&record)?;
         Ok(())
     }
     pub fn create(ws: &Path) -> Result<Self> {
