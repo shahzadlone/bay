@@ -148,6 +148,25 @@ pub(crate) fn trial_exec(root: &Path, id: Uuid, argv: Vec<String>) -> Result<()>
 }
 fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) -> Result<()> {
     let id = match action {
+        Action::GroupInventory {
+            owner,
+            group,
+            revision,
+        } => {
+            if !input.is_empty() {
+                response.meta.state = State::PolicyDenied;
+            } else if let Some(graph) = crate::group::observation(root, &owner, group, revision)? {
+                if graph.len() > api::MAX_DATA {
+                    response.meta.state = State::Capacity;
+                } else {
+                    response.out = graph;
+                    response.meta.state = State::Ready;
+                }
+            } else {
+                response.meta.state = State::Stale;
+            }
+            return Ok(());
+        }
         Action::Provision(spec) => {
             require!(input.is_empty(), "unexpected lifecycle input");
             let workspace = spec.operation;

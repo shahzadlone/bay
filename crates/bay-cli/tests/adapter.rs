@@ -92,6 +92,59 @@ impl Pipe {
             .unwrap()
     }
 }
+#[test]
+fn group_graph_requires_owner_and_revision_but_never_starts_the_member() {
+    let h = Host::new();
+    let owner = h.cli(&["owner"]);
+    let plan: serde_json::Value =
+        serde_json::from_str(&h.cli(&["group", "create", "team", "trial", "-n"])).unwrap();
+    let graph: serde_json::Value = serde_json::from_str(&h.cli(&[
+        "group",
+        "create",
+        "team",
+        "trial",
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]))
+    .unwrap();
+    let id = graph["id"].as_str().unwrap().parse().unwrap();
+    let mut pipe = h.connect();
+    let inventory = pipe.client.group_inventory(&owner, id, 1).unwrap();
+    assert_eq!(inventory.members[0].id(), h.id);
+    assert!(!inventory.move_supported);
+    for (expected, revision, state, data) in [
+        ("different", 1, State::Stale, &[][..]),
+        (owner.as_str(), 2, State::Stale, &[][..]),
+        (owner.as_str(), 1, State::PolicyDenied, &b"unexpected"[..]),
+    ] {
+        let (reply, out, err) = pipe.call(
+            Action::GroupInventory {
+                owner: expected.into(),
+                group: id,
+                revision,
+            },
+            data,
+        );
+        assert_eq!(reply.state, state);
+        assert!(out.is_empty() && err.is_empty());
+    }
+    let (reply, out, _) = pipe.call(
+        Action::GroupInventory {
+            owner,
+            group: id,
+            revision: 1,
+        },
+        &[],
+    );
+    assert_eq!(reply.state, State::Ready);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out).unwrap(),
+        graph
+    );
+    assert!(!h.workspace().join("scope").exists());
+    assert!(!h.workspace().join("control.sock").exists());
+}
+
 fn exec(target: &Target, operation: Uuid, cmd: &str, ms: u64) -> Action {
     Action::Run {
         target: target.clone(),

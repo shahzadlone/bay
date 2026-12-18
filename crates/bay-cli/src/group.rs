@@ -1,0 +1,140 @@
+//! Local membership only. A selection is never authority to start or move a writer.
+mod inventory;
+mod registry;
+
+use crate::{Error, Result, actions, config, store, workspace};
+use clap::Parser;
+use inventory::Inventory;
+use registry::{Group, Registry};
+use serde::Serialize;
+use std::{collections::BTreeSet, path::Path};
+use uuid::Uuid;
+
+#[derive(Parser)]
+#[command(name = "bay group", no_binary_name = true)]
+enum Command {
+    Create(Change),
+    Update(Change),
+    Show { group: String },
+    List,
+}
+
+#[derive(clap::Args)]
+struct Change {
+    group: String,
+    /// The complete replacement selection, by workspace name or UUID.
+    #[arg(required = true)]
+    members: Vec<String>,
+    #[arg(
+        short = 'n',
+        long,
+        conflicts_with = "confirm",
+        required_unless_present = "confirm"
+    )]
+    dry_run: bool,
+    #[arg(long)]
+    confirm: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Review<'a> {
+    plan_id: String,
+    previous: Option<&'a Group>,
+    proposed: &'a Inventory,
+}
+
+pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
+    let command = Command::try_parse_from(args)?;
+    let _registry = store::lock(root)?;
+    let mut registry = Registry::load(root)?;
+    match command {
+        Command::Create(change) => {
+            registry.check_name(&change.group)?;
+            apply(root, &mut registry, change, None)
+        }
+        Command::Update(change) => {
+            let index = registry.find(&change.group)?;
+            apply(root, &mut registry, change, Some(index))
+        }
+        Command::Show { group } => {
+            let selected = &registry.groups[registry.find(&group)?];
+            actions::output(&Inventory::inspect(root, selected)?)
+        }
+        Command::List => {
+            let groups = registry
+                .groups
+                .iter()
+                .map(|g| Inventory::inspect(root, g))
+                .collect::<Result<Vec<_>>>()?;
+            actions::output(&groups)
+        }
+    }
+}
+
+pub(crate) fn observation(
+    root: &Path,
+    owner: &str,
+    group: Uuid,
+    revision: u64,
+) -> Result<Option<Vec<u8>>> {
+    let _registry = store::lock(root)?;
+    let registry = Registry::load(root)?;
+    if owner != registry.owner {
+        return Ok(None);
+    }
+    let Some(selected) = registry
+        .groups
+        .iter()
+        .find(|g| g.id == group && g.revision == revision)
+    else {
+        return Ok(None);
+    };
+    Ok(Some(serde_json::to_vec(&Inventory::inspect(
+        root, selected,
+    )?)?))
+}
+
+fn resolve(root: &Path, queries: &[String]) -> Result<BTreeSet<Uuid>> {
+    let mut selected = BTreeSet::new();
+    for query in queries {
+        let (_, cfg) = workspace::select(root, Some(query), false)?.ok_or_else(|| {
+            Error::Refused("expected a current local workspace name or UUID".into())
+        })?;
+        selected.insert(cfg.id);
+    }
+    Ok(selected)
+}
+
+fn apply(root: &Path, registry: &mut Registry, change: Change, index: Option<usize>) -> Result<()> {
+    let previous = index.map(|i| &registry.groups[i]);
+    let members = resolve(root, &change.members)?;
+    let mut group = Group::propose(previous, change.group, members)?;
+    // Keep the selected lock generations stable through publication. Removed
+    // members need no access: the prior UUID set and revision are reviewed too.
+    let _guards = inventory::lock_members(root, &group.members)?;
+    let mut proposed = Inventory::inspect(root, &group)?;
+    let plan_id = config::digest(&(
+        "bay.group.selection.v1",
+        &registry.owner,
+        previous,
+        &proposed,
+        proposed.approvals()?,
+    ))?;
+    let Some(approval) = change.confirm else {
+        return actions::output(&Review {
+            plan_id,
+            previous,
+            proposed: &proposed,
+        });
+    };
+    require!(
+        approval == plan_id,
+        "group or selection changed; review again"
+    );
+    if index.is_none() {
+        group.id = Uuid::new_v4();
+        proposed.id = Some(group.id);
+    }
+    registry.publish(root, index, group)?;
+    actions::output(&proposed)
+}

@@ -67,6 +67,131 @@ impl Fixture {
 }
 
 #[test]
+fn trash_keeps_private_history_and_never_changes_the_host() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let review = |action: &str| {
+        f.json(&["trash", action, id, "-n"])["plan_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let commit = |action: &str, hash: &str| f.ok(&["trash", action, id, "--confirm", hash]);
+    let stale = review("put");
+    fs::write(ws.join("project/hello"), "private").unwrap();
+    f.bad(&["trash", "put", id, "--confirm", &stale]);
+    f.ok(&["checkpoint", "--id", id]);
+    let before = f.json(&["checkpoint", "list", "--id", id]);
+    let put = review("put");
+    commit("put", &put);
+    let archived = f.root.join("trash").join(id);
+    assert!(!ws.exists());
+    f.bad(&["plan", id]);
+    let items = f.json(&["trash", "list"]);
+    assert_eq!(items[0]["checkpoints"], 2);
+    assert!(items[0]["logical_bytes"].as_u64().unwrap() > 0);
+    f.bad(&["trash", "purge", id, "--confirm", &put]);
+    let other = f.ok(&["enroll", "demo", "--empty", "--yes"]);
+    f.bad(&["trash", "restore", id, "-n"]);
+    f.ok(&["rename", "sibling", "--id", &other]);
+    commit("restore", &review("restore"));
+    assert_eq!(f.json(&["checkpoint", "list", "--id", id]), before);
+    assert_eq!(
+        fs::read_to_string(ws.join("project/hello")).unwrap(),
+        "private"
+    );
+    f.bad(&["trash", "put", id, "--confirm", &put]);
+    commit("put", &review("put"));
+    let stale = review("purge");
+    std::os::unix::fs::symlink(&f.src, archived.join("project/host")).unwrap();
+    f.bad(&["trash", "purge", id, "--confirm", &stale]);
+    let purge = review("purge");
+    commit("purge", &purge);
+    commit("purge", &purge);
+    f.bad(&["trash", "restore", id, "-n"]);
+    assert_eq!(f.json(&["trash", "list"]), serde_json::json!([]));
+    let replacement = f.root.join("purging").join(id);
+    fs::create_dir(&replacement).unwrap();
+    fs::set_permissions(&replacement, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(replacement.join("untouched"), "independent").unwrap();
+    f.bad(&["trash", "purge", id, "--confirm", &purge]);
+    assert!(replacement.join("untouched").exists());
+    assert_eq!(fs::read_to_string(f.src.join("hello")).unwrap(), "original");
+    f.ok(&["plan", &other]);
+    f.ok(&["list"]);
+}
+
+#[test]
+fn trash_requires_explicit_withdrawal_and_keeps_removed_group_members_visible() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let plan = f.json(&["group", "create", "work", id, "-n"]);
+    f.ok(&[
+        "group",
+        "create",
+        "work",
+        id,
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    f.ok(&[
+        "policy",
+        "grant-model",
+        "local",
+        "--url",
+        "http://127.0.0.1:9000/v1/chat/completions",
+        "--model",
+        "demo",
+        "--ttl",
+        "5m",
+        "--id",
+        id,
+    ]);
+    f.bad(&["trash", "put", id, "-n"]);
+    f.ok(&["policy", "revoke", "--all", "--id", id]);
+    let plan = f.json(&["trash", "put", id, "-n"]);
+    f.ok(&[
+        "trash",
+        "put",
+        id,
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    let group = f.ok(&["group", "show", "work"]);
+    assert!(group.contains(id));
+    f.bad(&["group", "update", "work", id, "-n"]);
+}
+
+#[test]
+fn trash_refuses_running_or_unresolved_state() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    for marker in [
+        "scope",
+        "control.sock",
+        "migrating",
+        "updating",
+        "transfer.hold",
+        "machine.json",
+    ] {
+        fs::write(ws.join(marker), "held").unwrap();
+        f.bad(&["trash", "put", "demo", "-n"]);
+        fs::remove_file(ws.join(marker)).unwrap();
+    }
+    let locked = fs::File::open(&ws).unwrap();
+    rustix::fs::flock(
+        &locked,
+        rustix::fs::FlockOperation::NonBlockingLockExclusive,
+    )
+    .unwrap();
+    f.bad(&["trash", "put", "demo", "-n"]);
+    drop(locked);
+    f.ok(&["trash", "put", "demo", "-n"]);
+}
+
+#[test]
 fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
     let f = Fixture::new();
     let data = f._dir.path().join("notes");
@@ -808,6 +933,73 @@ fn reviewed_removal_preserves_shared_pins_and_rollback_requires_fresh_consent() 
     fs::write(&file, toml::to_string(&spec).unwrap()).unwrap();
     f.bad(&remove);
     assert_eq!(f.ok(&["recipe", "--id", "one"]), old);
+}
+
+#[test]
+fn quarantined_live_restore_rechecks_exclusive_host_ownership() {
+    let f = Fixture::new();
+    fs::set_permissions(&f.src, fs::Permissions::from_mode(0o700)).unwrap();
+    let enroll = |name| {
+        f.ok(&[
+            "enroll",
+            name,
+            "--from",
+            ".",
+            "--live",
+            "--quiesced",
+            "--network",
+            "off",
+            "--yes",
+        ])
+    };
+    let id = enroll("original");
+    let hash = f.json(&["trash", "put", &id, "-n"]);
+    f.ok(&[
+        "trash",
+        "put",
+        &id,
+        "--confirm",
+        hash["plan_id"].as_str().unwrap(),
+    ]);
+    f.ok(&["trash", "restore", &id, "-n"]);
+    let other = enroll("another");
+    f.bad(&["trash", "restore", &id, "-n"]);
+    f.ok(&["plan", &other]);
+    assert_eq!(fs::read_to_string(f.src.join("hello")).unwrap(), "original");
+}
+
+#[test]
+fn quarantined_tool_pins_hold_until_explicit_purge() {
+    let f = Fixture::new();
+    let exe = f._dir.path().join("executable");
+    fs::copy("/usr/bin/true", &exe).unwrap();
+    let id = f.ok(&[
+        "enroll",
+        "pinned",
+        "--empty",
+        "--network",
+        "off",
+        "--omp-binary",
+        exe.to_str().unwrap(),
+        "--yes",
+    ]);
+    let change = |action| {
+        let hash = f.json(&["trash", action, &id, "-n"]);
+        f.ok(&[
+            "trash",
+            action,
+            &id,
+            "--confirm",
+            hash["plan_id"].as_str().unwrap(),
+        ])
+    };
+    change("put");
+    let tools = f.json(&["tool", "list"]);
+    let (pin, info) = tools.as_object().unwrap().iter().next().unwrap();
+    assert_eq!(info["pins"][0], format!("trash/{id}/omp"));
+    f.bad(&["tool", "prune", pin, "-n"]);
+    change("purge");
+    f.ok(&["tool", "prune", pin, "-n"]);
 }
 
 #[test]

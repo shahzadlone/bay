@@ -8,6 +8,7 @@ mod dashboard;
 mod followers;
 mod fork;
 mod git;
+mod group;
 mod image;
 mod join;
 mod machine;
@@ -22,6 +23,7 @@ mod store;
 mod task;
 mod terminal;
 mod tools;
+mod trash;
 mod trial;
 mod upgrade;
 mod workspace;
@@ -37,6 +39,12 @@ use uuid::Uuid;
 const HELP: &str = "Bay · Rust Linux preview
   bay init | owner                       create or inspect a private registry
   bay registry backfill -n               review missing workspace markers
+  bay group create NAME MEMBER... -n     review a named selection of local Bays
+  bay group update GROUP MEMBER... -n    review complete replacement membership
+  bay group list | show GROUP            inspect identities and dependencies
+  bay transfer --key KEY --out NEW_ARCHIVE [--resume ID] [--max-chunks N] ARCHIVE
+  bay trash put NAME | list              quarantine a stopped Bay or inspect retained data
+  bay trash restore | purge UUID         preview recovery or permanent removal; --confirm PLAN
   bay enroll NAME --from DIR --quiesced [--live | --allow-exchange] [--yes]
   bay enroll NAME --empty --barrier container|gvisor --oci sha256:HEX
   bay enroll NAME --empty [--bind DIR] [--barrier process] [--network off|balanced]
@@ -159,7 +167,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
             return Ok(bay_msb::backup(&root, &args)?);
         }
         "combine" => return portable::combine(&store::root()?, &args),
-        "keygen" | "import" => return Ok(bay_transfer::run(&store::root()?, &args)?),
+        "keygen" | "import" | "transfer" => return Ok(bay_transfer::run(&store::root()?, &args)?),
         _ => (),
     }
     let root = store::root()?;
@@ -191,6 +199,8 @@ fn run(mut args: Vec<String>) -> Result<()> {
         }
         "trial" => trial::run(&root, &args),
         "tool" => tools::run(&root, &owner, &args[1..]),
+        "trash" => trash::run(&root, &args[1..]),
+        "group" => group::run(&root, &args[1..]),
         "default" => opening::run(&root, &owner, &args),
         "fork" => fork::run(&root, &args),
         "upgrade" => upgrade::run(&root, &args),

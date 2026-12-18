@@ -150,6 +150,18 @@ In `bay -i`, press **h**, select a checkpoint, then press **a** and type one exa
 
 For a stopped workspace, `bay checkpoint extract POINT --out NEW_DIRECTORY` writes a separate verified project tree without changing your current work. Append `--host` for a point that captured a host component. Use an absolute new path under a private directory outside the registry and original workspace. Never execute extracted code without review. This is not an export of the private home or conversation history.
 
+**Retire a local workspace without losing it.** Stop the Bay, withdraw broker grants, remove peer channels, resolve dependent Trials and back up anything irreplaceable first. Quarantine moves the private registration to `$BAY_HOME/trash/UUID` on the same filesystem. It does not delete or modify the original folder, free space, apply a Draft, revoke external grants or transfer ownership. History and tool pins remain. Never edit the trash directory directly.
+
+```sh
+bay trash put demo -n
+bay trash put demo --confirm PUT_PLAN
+bay trash list
+bay trash restore UUID -n
+bay trash restore UUID --confirm RESTORE_PLAN
+```
+
+Use the full UUID from the list. Resolve name collisions by renaming the active Bay first. Live restoration rechecks original folder identity and ownership. To **destroy the quarantined copy including protected checkpoints and pins**, review `bay trash purge UUID -n` separately, then `bay trash purge UUID --confirm PURGE_PLAN`. Never automatic. Byte counts sum entry lengths and allocated blocks, not guaranteed reclaimable space. Shared executable objects are collected separately. If cleanup was interrupted after the purge decision, `bay trash list` shows `purging` and the confirmation for retry; that decision cannot be undone.
+
 In `bay -i`, select a Bay and press **h** for History. Press **f** to see only the selected event type, such as `manual`, `stop` or `apply-matched`. **R** refreshes the filtered list; **f** again shows all points. If the last matching point expires, History shows all points and explains why. The selected stop shows its reason, including whether the operator explicitly requested a checkpoint. The CLI `--cause` filter matches the exact cause, not a label, and returns an empty array when none match.
 
 In History, press **p** on a stopped Bay to review Pin or Unpin. Check the expiring IDs before pressing **y**. Other keys cancel. The review ID matches `bay checkpoint pin POINT -n` or `bay checkpoint unpin POINT -n`. Pinning keeps the point outside rolling retention; it still counts toward storage.
@@ -297,6 +309,16 @@ bay import --key "$lab/key" --out "$lab/recovered" "$lab/demo.bay"
 ```
 
 Import produces inert files, not a running clone or fresh authorization. Review those files before using them. Do not expect credentials or active grants to transfer.
+
+**Resume a local copy of a full encrypted backup.** Use an absolute, new output path in a private directory. Each invocation verifies the source; only missing ciphertext is copied. Use the returned `transfer_id` to resume with the same source, key and destination.
+
+```sh
+bay transfer --key "$lab/key" --out "$lab/second.bay" --max-chunks 5 "$lab/demo.bay"
+bay transfer --key "$lab/key" --out "$lab/second.bay" --resume TRANSFER_ID "$lab/demo.bay"
+bay verify --key "$lab/key" "$lab/second.bay"
+```
+
+Only resume if `phase` is `paused`. The optional limit counts 1 MiB chunks. Keep `.bay-transfer-ID` beside the destination until completion. A committed destination is never overwritten. The transfer does not move a writer or copy the key. Incremental kits and owner-bound moves are unsupported. A second file on the same disk is **not** an independent backup.
 
 Stop OMP before export. Its leftover Unix sockets `~/.omp/run/daemon/{daemon,touch}.sock` are runtime endpoints, not recoverable conversations. Bay omits those two sockets, keeps regular files even at the same names and refuses unexpected sockets. Conversation files can contain sensitive text; protect the archive and key separately.
 
@@ -499,6 +521,23 @@ Without `--model`, the lifecycle drill stays offline. The [qualification driver]
 For the [linked host runner](../../tools/gents/README.md#exercise-gents-own-grader), add `--runner /path/to/patched/gents` with `--model`. This separate check uses Gents' own suite execution and scoring. The read-only rc8 canary passed one synthetic arithmetic case. No change to an installed Gents CLI is required.
 
 Restrict use to a trusted single-user lab. The helper exposes an ephemeral host loopback listener for the evaluator, not a remote service. It must be able to rename the two dedicated private directories into the Trial on the **same filesystem**. Keep the signing client separate. A missing cleanup receipt or unsafe output can leave data inside the private Trial. Stop work, inspect the reported Trial and both directory locations, and recover the store and project before confirming discard. Never point this at a personal home or an existing Gents account.
+
+## Inspect a workspace group
+
+A group names a selection, not a shared filesystem. Stop the proposed members before confirming membership. `update` replaces the **whole** selection. Names resolve to UUIDs, so renaming a member does not change the selection. Restoring a quarantined member makes that same ID visible again. Adding a new Bay with its old name does not.
+
+```sh
+bay group create backend api database -n
+bay group create backend api database --confirm PLAN
+bay group list
+bay group show backend
+bay group update backend database worker -n
+bay group update backend database worker --confirm NEW_PLAN
+```
+
+Review `previous`, `proposed` and `plan_id` before confirming. `show` reports a membership revision, unavailable UUIDs, approved barriers and dependency IDs without exposing raw host paths. A declared dependency is not proof that its bytes are available. External writers and mount aliases are unknown; group Move is unsupported.
+
+Host clients can require `group_inventory_v1` during `bay adapter` negotiation and call `Client::group_inventory` with a trusted registry owner, group UUID and exact membership revision. A stale selection returns no graph. The response is a read-only observation like `group show`, never permission to open a terminal, grant access or copy data.
 
 ## Rebuild a toolchain
 

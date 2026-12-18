@@ -1,5 +1,7 @@
 //! Private, host-side Bay protocol. A client must already own the registry.
 //! No process inside a workspace receives this transport.
+mod group;
+pub use group::{GROUP_INVENTORY, GroupInventory, GroupMember, Resource};
 mod pipes;
 mod transfer;
 pub use pipes::{Control, Output};
@@ -15,6 +17,8 @@ pub enum Error {
     Frame,
     #[error("incompatible execution protocol")]
     Unsupported,
+    #[error("group inventory unavailable: {0:?}")]
+    Group(State),
 }
 pub fn run(
     command: &mut std::process::Command,
@@ -47,6 +51,7 @@ pub const FEATURES: &[&str] = &[
     "trial_lifecycle",
     "trial_tools",
     "trial_model",
+    GROUP_INVENTORY,
 ];
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -97,6 +102,11 @@ pub struct Provision {
 #[derive(Deserialize, Serialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    GroupInventory {
+        owner: String,
+        group: Uuid,
+        revision: u64,
+    },
     Provision(Provision),
     Dispose {
         operation: Uuid,
