@@ -73,66 +73,18 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         fs::rename(recovered, &old)?;
         old
     };
-    // A portable lock intentionally excludes the owner and host authority.
-    #[derive(serde::Deserialize)]
-    struct Portable {
-        id: Uuid,
-        barrier: config::Barrier,
-        lifecycle: config::Lifecycle,
-        checkpoints: config::Checkpoints,
-    }
-    let prefs: Portable = toml::from_str(&store::read(&old.join("bay.lock"))?)?;
-    require!(prefs.id.to_string() == *source, "source identity changed");
-    require!(
-        inventory.group.is_none() || prefs.barrier.kind == "process",
-        "group member recovery requires a Process Draft"
-    );
-    let points = bay_history::list(&old)?;
-    bay_history::verify_protected(&old)?;
-    for point in &points {
-        bay_history::verify(&old, &point.id)?;
-    }
-    let mut barrier = prefs.barrier;
-    let expected = barrier.inventory.take();
-    let request = toml::toml! {
-        schema=1
-        profiles=[]
-        [workspace]
-        mode="copy"
-        seed="empty"
-        [entry]
-        kind="shell"
-        [network]
-        mode="off"
-    };
-    let mut request = request;
-    request.insert("id".into(), source.clone().into());
-    request.insert("name".into(), opts.name.clone().into());
-    request.insert("barrier".into(), toml::Value::try_from(barrier)?);
-    // Old locks omit preset-derived triggers and true allow_pinning. Seal
-    // their effective values, not unrelated defaults from the new host.
-    let mut triggers = prefs.checkpoints.effective();
-    // Preserve an explicit event list for normal validation, including any
-    // unsupported event from a newer version of Bay.
-    if let Some(events) = prefs.checkpoints.before_write {
-        triggers["before_write"] = json!(events);
-    }
-    request.insert("checkpoints".into(), toml::Value::try_from(triggers)?);
-    let mut lifecycle = prefs.lifecycle;
-    lifecycle.empty_grace_seconds = Some(lifecycle.grace());
-    lifecycle
-        .empty_preset
-        .get_or_insert_with(|| "standalone".into());
-    request.insert("lifecycle".into(), toml::Value::try_from(lifecycle)?);
-    let source_limit = bay_history::retention(&old)?.max_storage;
+    let prepared = prepare(
+        root,
+        &old,
+        source,
+        Some(&opts.name),
+        inventory.group.is_some(),
+    )?;
+    let cfg = &prepared.cfg;
+    let source_limit = prepared.source_limit;
     let limit = override_limit.unwrap_or(source_limit);
-    let mut cfg = config::resolve(root, &toml::to_string(&request)?, 1)?;
-    require!(
-        cfg.barrier.inventory == expected,
-        "reinstall the exact approved image before forking"
-    );
     let mut receipt = json!({
-        "source":source,"source_points":points.len(),"name":cfg.name,"owner":cfg.owner,
+        "source":source,"source_points":prepared.points,"name":cfg.name,"owner":cfg.owner,
         "archive_sha256":archive_sha256,
         "barrier":cfg.barrier,"checkpoint_policy":cfg.checkpoints.effective(),"lifecycle":cfg.lifecycle,
         "source_max_storage":source_limit,"max_storage":limit,
@@ -166,31 +118,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     workspace::unique(root, &opts.name, None)?;
     let new = Uuid::new_v4();
     let stage = scratch.path().join(new.to_string());
-    store::dir(&stage)?;
-    for name in ["project", "home"] {
-        fs::rename(old.join(name), stage.join(name))?;
-    }
-    let ancestor = stage.join("ancestry");
-    store::dir(&ancestor)?;
-    fs::rename(&old, ancestor.join(source))?;
-    File::open(&ancestor)?.sync_all()?;
-    request.insert("id".into(), new.to_string().into());
-    let text = toml::to_string_pretty(&request)?;
-    cfg.id = new;
-    cfg.digest = config::digest_source(&text);
-    cfg.validate()?;
-    store::put(&stage.join("bay.toml"), text.as_bytes())?;
-    store::put(
-        &stage.join("bay.lock"),
-        toml::to_string_pretty(&cfg)?.as_bytes(),
-    )?;
-    store::put(&stage.join("fork.json"), &serde_json::to_vec(&receipt)?)?;
-    bay_history::save(&stage, "origin", None, cfg.checkpoints.limit())?;
-    bay_history::verify_protected(&stage)?;
-    if let Some(bytes) = limit {
-        let budget = bay_history::review_budget(&stage, Some(bytes))?;
-        bay_history::set_budget(&stage, &budget)?;
-    }
+    prepared.install(&old, &stage, new, &receipt, limit)?;
     store::private(&base)?;
     let current = base.metadata()?;
     require!(
@@ -208,6 +136,130 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     store::remember(root, new)?;
     println!("{new}");
     Ok(())
+}
+
+pub(crate) struct Prepared {
+    pub cfg: config::Config,
+    pub source_limit: Option<u64>,
+    pub points: usize,
+    request: toml::Table,
+}
+
+pub(crate) fn prepare(
+    root: &Path,
+    old: &Path,
+    source: &str,
+    name: Option<&str>,
+    group: bool,
+) -> Result<Prepared> {
+    // A portable lock intentionally excludes the owner and host authority.
+    #[derive(serde::Deserialize)]
+    struct Portable {
+        id: Uuid,
+        name: String,
+        barrier: config::Barrier,
+        lifecycle: config::Lifecycle,
+        checkpoints: config::Checkpoints,
+    }
+    let prefs: Portable = toml::from_str(&store::read(&old.join("bay.lock"))?)?;
+    require!(prefs.id.to_string() == source, "source identity changed");
+    require!(
+        !group || prefs.barrier.kind == "process",
+        "group member recovery requires a Process Draft"
+    );
+    let points = bay_history::list(old)?;
+    bay_history::verify_protected(old)?;
+    for point in &points {
+        bay_history::verify(old, &point.id)?;
+    }
+    let mut barrier = prefs.barrier;
+    let expected = barrier.inventory.take();
+    let request = toml::toml! {
+        schema=1
+        profiles=[]
+        [workspace]
+        mode="copy"
+        seed="empty"
+        [entry]
+        kind="shell"
+        [network]
+        mode="off"
+    };
+    let mut request = request;
+    request.insert("id".into(), source.into());
+    request.insert("name".into(), name.unwrap_or(&prefs.name).into());
+    request.insert("barrier".into(), toml::Value::try_from(barrier)?);
+    // Old locks omit preset-derived triggers and true allow_pinning. Seal
+    // their effective values, not unrelated defaults from the new host.
+    let mut triggers = prefs.checkpoints.effective();
+    // Preserve an explicit event list for normal validation, including any
+    // unsupported event from a newer version of Bay.
+    if let Some(events) = prefs.checkpoints.before_write {
+        triggers["before_write"] = json!(events);
+    }
+    request.insert("checkpoints".into(), toml::Value::try_from(triggers)?);
+    let mut lifecycle = prefs.lifecycle;
+    lifecycle.empty_grace_seconds = Some(lifecycle.grace());
+    lifecycle
+        .empty_preset
+        .get_or_insert_with(|| "standalone".into());
+    request.insert("lifecycle".into(), toml::Value::try_from(lifecycle)?);
+    let source_limit = bay_history::retention(old)?.max_storage;
+    let cfg = config::resolve(root, &toml::to_string(&request)?, 1)?;
+    require!(
+        cfg.barrier.inventory == expected,
+        "reinstall the exact approved image before forking"
+    );
+    Ok(Prepared {
+        cfg,
+        source_limit,
+        points: points.len(),
+        request,
+    })
+}
+
+impl Prepared {
+    pub fn install(
+        self,
+        old: &Path,
+        stage: &Path,
+        new: Uuid,
+        receipt: &serde_json::Value,
+        limit: Option<u64>,
+    ) -> Result<()> {
+        let Self {
+            mut request,
+            mut cfg,
+            ..
+        } = self;
+        let source = cfg.id.to_string();
+        store::dir(stage)?;
+        for name in ["project", "home"] {
+            fs::rename(old.join(name), stage.join(name))?;
+        }
+        let ancestor = stage.join("ancestry");
+        store::dir(&ancestor)?;
+        fs::rename(old, ancestor.join(source))?;
+        File::open(&ancestor)?.sync_all()?;
+        request.insert("id".into(), new.to_string().into());
+        let text = toml::to_string_pretty(&request)?;
+        cfg.id = new;
+        cfg.digest = config::digest_source(&text);
+        cfg.validate()?;
+        store::put(&stage.join("bay.toml"), text.as_bytes())?;
+        store::put(
+            &stage.join("bay.lock"),
+            toml::to_string_pretty(&cfg)?.as_bytes(),
+        )?;
+        store::put(&stage.join("fork.json"), &serde_json::to_vec(receipt)?)?;
+        bay_history::save(stage, "origin", None, cfg.checkpoints.limit())?;
+        bay_history::verify_protected(stage)?;
+        if let Some(bytes) = limit {
+            let budget = bay_history::review_budget(stage, Some(bytes))?;
+            bay_history::set_budget(stage, &budget)?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn ancestor(ws: &Path) -> Result<PathBuf> {

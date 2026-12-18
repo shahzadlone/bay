@@ -729,6 +729,21 @@ One authenticated archive contains the reviewed membership and revision, portabl
 
 Keep both key and output outside every member's original and shortcut folders. Before publishing, Bay checks the reviewed members, key revision and output directory again. A changed review cancels publication. Store `backup_sha256` separately to distinguish this exact kit from a different valid backup of the same group. Use `--sha256` with `bay fork` as well when recovering a single member.
 
+### Recover the entire group as offline Drafts
+
+When all members are Process Drafts, recover the group into a **new, nonexistent registry**. The output's parent must already be private (0700). Use absolute paths and the digest from the trusted backup receipt. The original registry need not exist.
+
+```sh
+bay group fork --key "$keys/recovery" --sha256 "$backup_sha256" --out "$disk/new-registry" "$disk/backend.bay" -n
+bay group fork --key "$keys/recovery" --sha256 "$backup_sha256" --out "$disk/new-registry" "$disk/backend.bay" --confirm PLAN
+BAY_HOME="$disk/new-registry" bay group show backend
+BAY_HOME="$disk/new-registry" bay ancestry --id api
+```
+
+The preview authenticates and privately extracts the whole kit. Confirmation prepares all members before publishing the registry in one no-replace rename. Budget failures, unsupported barriers and collisions cannot publish a subset. Allow room for extracted files and each new Beginning. The group keeps its name and membership under new UUIDs. Each Bay starts offline with a shell, private files and separate ancestry. Reinstall tools and approve settings before use. If the reply is lost, inspect `group-fork.json` in the new registry for the old-to-new ID mapping. Never assume a failed reply means the output is absent.
+
+This is a fork, **not a move**. It does not revoke the old registry, authorize shared writers or transfer live terminals. Keep the old archive independently.
+
 ### Recover just one group member
 
 Use `bay verify` to find its UUID, even for a one-member kit. Pick a new name on the recovery host.

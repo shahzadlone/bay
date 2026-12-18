@@ -281,6 +281,27 @@ pub fn import_fork(
     Ok((inventory, format!("{:x}", wire.hash.finalize())))
 }
 
+/// Authenticate the entire group and the operator's receipt before exposing
+/// any member. The caller still owns installation into a new registry.
+pub fn import_group(
+    root: &Path,
+    key: &Path,
+    archive: &Path,
+    dest: &Path,
+    expected: &str,
+) -> Result<GroupKit> {
+    let mut wire = pinned_wire(archive, expected)?;
+    let reader = Reader::new(&mut wire, &*storage::key(key)?)?;
+    if reader.version != Version::Group {
+        return Err(Error::Unsupported);
+    }
+    let (output, stage, inventory) = stage_archive(root, reader, dest, None)?;
+    wire.check_digest(expected)?;
+    let group = inventory.group.ok_or(Error::Inventory)?;
+    output.install(stage)?;
+    Ok(group)
+}
+
 fn stage_archive(
     root: &Path,
     reader: Reader<'_>,

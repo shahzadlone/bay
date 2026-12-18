@@ -325,6 +325,104 @@ fn group_backup_refuses_bound_shortcuts_and_changed_key_revision() {
 }
 
 #[test]
+fn whole_group_fork_publishes_one_independent_offline_registry() {
+    use sha2::{Digest, Sha256};
+    let host = Host::new();
+    let left = host.enroll("left");
+    let right = host.enroll("right");
+    host.create(&left);
+    let change = host.group(&["update", "space", &left, &right, "-n"]);
+    let group = host.group(&[
+        "update",
+        "space",
+        &left,
+        &right,
+        "--confirm",
+        change["plan_id"].as_str().unwrap(),
+    ]);
+    for id in [&left, &right] {
+        let ws = host.root.join("workspaces").join(id);
+        fs::write(ws.join("home/note"), id).unwrap();
+        host.ok(&["checkpoint", "--id", id]);
+        fs::write(ws.join("project/work"), id).unwrap();
+    }
+    let base = host.dir.path();
+    host.ok(&["keygen", "key"]);
+    host.backup("key", "kit");
+    let digest = format!("{:x}", Sha256::digest(fs::read(base.join("kit")).unwrap()));
+    let old_owner = fs::read(host.root.join("owner")).unwrap();
+    fs::rename(&host.root, base.join("lost")).unwrap();
+    let key = base.join("key");
+    let output = base.join("fresh");
+    let args = [
+        "group",
+        "fork",
+        "--key",
+        key.to_str().unwrap(),
+        "--out",
+        output.to_str().unwrap(),
+        "kit",
+        "--sha256",
+        &digest,
+    ];
+    let preview =
+        || serde_json::from_str::<Value>(&host.ok(&[&args[..], &["-n"]].concat())).unwrap();
+    let plan = preview();
+    assert_eq!(plan["review"]["source_group"], group["id"]);
+    assert_eq!(plan["review"]["members"].as_array().unwrap().len(), 2);
+    assert!(!output.exists() && !host.root.exists());
+    let confirm = |review: &Value| {
+        host.run(
+            &[
+                &args[..],
+                &["--confirm", review["plan_id"].as_str().unwrap()],
+            ]
+            .concat(),
+        )
+    };
+    fs::rename(&key, base.join("original")).unwrap();
+    fs::copy(base.join("original"), &key).unwrap();
+    assert!(!confirm(&plan).status.success());
+    host.reject(&[&args[..8], &[&"0".repeat(64), "-n"]].concat());
+    assert!(!output.exists());
+    let review = preview();
+    let result = confirm(&review);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let receipt: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(receipt["writer_transfer"], false);
+    assert_ne!(receipt["group"], group["id"]);
+    assert_ne!(fs::read(output.join("owner")).unwrap(), old_owner);
+    assert!(!confirm(&review).status.success());
+    assert!(!host.root.exists());
+    let restored = Host {
+        root: output,
+        dir: host.dir,
+    };
+    let inventory = restored.group(&["show", "space"]);
+    assert_eq!(inventory["id"], receipt["group"]);
+    assert_eq!(inventory["members"].as_array().unwrap().len(), 2);
+    for item in receipt["members"].as_array().unwrap() {
+        let id = item["id"].as_str().unwrap();
+        let old = item["source"].as_str().unwrap();
+        assert_ne!(id, old);
+        let ws = restored.root.join("workspaces").join(id);
+        let plan: Value = serde_json::from_str(&restored.ok(&["plan", "--id", id])).unwrap();
+        assert_eq!(plan["network"], "off");
+        assert_eq!(plan["entry_kind"], "shell");
+        assert_eq!(fs::read_to_string(ws.join("home/note")).unwrap(), old);
+        assert_eq!(fs::read_to_string(ws.join("project/work")).unwrap(), old);
+        let ancestry: Value =
+            serde_json::from_str(&restored.ok(&["ancestry", "--id", id])).unwrap();
+        assert_eq!(ancestry["points"].as_array().unwrap().len(), 2);
+        restored.ok(&["checkpoint", "verify", "origin", "--id", id]);
+    }
+}
+
+#[test]
 fn group_rekey_retains_membership_and_private_state() {
     let h = Host::new();
     let base = h.dir.path();

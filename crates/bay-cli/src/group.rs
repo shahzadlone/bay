@@ -1,5 +1,7 @@
 //! Local membership only. A selection is never authority to start or move a writer.
 mod backup;
+mod recovery;
+pub(crate) use recovery::recover;
 mod inventory;
 mod registry;
 mod writers;

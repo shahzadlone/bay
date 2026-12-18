@@ -45,6 +45,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay group list | show GROUP            inspect identities and dependencies
   bay group writers GROUP                check overlaps with other approved host writers
   bay group backup GROUP --key KEY --out NEW_ARCHIVE -n
+  bay group fork --key KEY --sha256 DIGEST --out NEW_REGISTRY ARCHIVE [-n | --confirm PLAN]
   bay transfer --key KEY --out NEW_ARCHIVE [--begin ID | --resume ID [--inspect | --repair]] [--max-chunks N] [--bytes-per-second N] ARCHIVE
   bay trash put NAME | list              quarantine a stopped Bay or inspect retained data
   bay trash restore | purge UUID         preview recovery or permanent removal; --confirm PLAN
@@ -183,6 +184,9 @@ fn run(mut args: Vec<String>) -> Result<()> {
             let root = store::root()?;
             store::owner(&root)?;
             return Ok(bay_msb::backup(&root, &args)?);
+        }
+        "group" if args.get(1).is_some_and(|s| s == "fork") => {
+            return group::recover(&store::root()?, &args[1..]);
         }
         "combine" => return portable::combine(&store::root()?, &args),
         "keygen" | "import" | "transfer" | "rekey" => {
