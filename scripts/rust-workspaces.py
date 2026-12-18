@@ -370,6 +370,72 @@ def git_observations(run, terminal, state):
     print('Git observations: time, non-repo, dirty, local tracking, divergence and unavailable passed')
 
 
+def group_recovery(base, runsc):
+    """Do not recover by silently substituting the host toolchain."""
+    env = {'HOME': str(base), 'PATH': '/usr/bin:/bin', 'BAY_HOME': str(base / 'state')}
+    if runsc:
+        env['BAY_RUNSC'] = str(runsc.resolve(strict=True))
+
+    def run(*args, refused=False):
+        p = subprocess.run([BAY, *args], cwd=base, env=env, capture_output=True, text=True, timeout=30)
+        if (p.returncode == 0) == refused:
+            raise RuntimeError((args, p.returncode, p.stdout, p.stderr))
+        return p.stdout.strip()
+
+    def approve(*args):
+        review = json.loads(run(*args, '-n'))
+        return run(*args, '--confirm', review['plan_id'])
+
+    layout, key, kit, fresh = (base / name for name in ['oci', 'key', 'kit', 'fresh'])
+    digest = image(layout)
+    install = ['image', 'add', '--oci', layout, '--digest', digest]
+    run('init')
+    run(*install)
+    run('keygen', key)
+    ids = {}
+    for kind in ['process', 'container'] + (['gvisor'] if runsc else []):
+        flags = [] if kind == 'process' else ['--oci', digest]
+        ident = run('enroll', 'demo-' + kind, '--empty', '--network', 'off',
+                    '--barrier', kind, *flags, '--yes')
+        ids[kind] = ident
+        (base / 'state/workspaces' / ident / 'project/work').write_text(kind)
+    approve('group', 'create', 'mixed', *ids.values())
+    receipt = json.loads(approve('group', 'backup', 'mixed', '--key', key, '--out', kit))
+    common = ['--key', key, '--sha256', receipt['backup_sha256'], kit]
+    (base / 'state').rename(base / 'offline')
+    recover = ['group', 'fork', '--out', fresh, *common]
+    run(*recover, '-n', refused=True)
+    assert not fresh.exists()
+    recover.append('--defer-images')
+    review = json.loads(run(*recover, '-n'))
+    members = {m['barrier']['kind']: m for m in review['review']['members']}
+    assert members.keys() == ids.keys()
+    for kind, member in members.items():
+        assert member['requires_image_install'] == (kind != 'process')
+        if kind != 'process':
+            assert member['barrier']['image'] == digest
+    result = json.loads(run(*recover, '--confirm', review['plan_id']))
+    env['BAY_HOME'] = str(fresh)
+    try:
+        proof = run('group', 'receipt', '--plan-id', review['plan_id'], '--sha256', receipt['backup_sha256'])
+        assert json.loads(proof) == result
+        selected = ['fork', 'isolated', '--member', ids['container'], *common]
+        run(*selected, '-n', refused=True)
+        for kind in ids:
+            if kind != 'process':
+                run('exec', 'demo-' + kind, '--', '/bin/bash', '-c', 'echo wrong > fallback', refused=True)
+        assert not any(fresh.glob('workspaces/*/project/fallback'))
+        run(*install)
+        new = approve(*selected)
+        for kind, name in [(k, 'demo-' + k) for k in ids] + [('container', new)]:
+            assert json.loads(run('plan', '--id', name))['barrier'] == kind
+            assert run('exec', name, '--', '/bin/bash', '-c', 'cat work') == kind
+    finally:
+        if any(fresh.glob('workspaces/*/control.sock')):
+            run('emergency-stop', '--all')
+    print('Mixed group: missing images refused, exact pin reinstall and selected fork passed:', *ids)
+
+
 def exercise(base, runsc, pi, soak):
     state = base / 'state'
     cwd = base / 'original'
@@ -1370,6 +1436,7 @@ def exercise(base, runsc, pi, soak):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--runsc', type=Path, help='include the pinned gVisor runtime')
+    parser.add_argument('--group-recovery', action='store_true', help='only exercise mixed-barrier group recovery')
     parser.add_argument('--soak', action='store_true', help='measure detached CPU across a real one-minute idle expiry')
     parser.add_argument('--pi', type=Path, help='exercise a standalone Pi 1.9.1 executable')
     parser.add_argument('--bay', type=Path, default=BAY, help='test this built host executable')
@@ -1384,7 +1451,10 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-proof-') as temp:
         signal.signal(signal.SIGTERM, interrupted)
         try:
-            exercise(Path(temp), options.runsc, options.pi, options.soak)
+            if options.group_recovery:
+                group_recovery(Path(temp), options.runsc)
+            else:
+                exercise(Path(temp), options.runsc, options.pi, options.soak)
         finally:
             state = Path(temp) / 'state'
             if any(state.glob('workspaces/*/control.sock')):
