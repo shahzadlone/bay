@@ -227,6 +227,14 @@ pub fn verify(ws: &Path, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Read a single independent file from the saved workspace, never from the
+/// paired host component or a path resolved against the running checkout.
+pub fn saved_file(ws: &Path, id: &str, path: &str, limit: usize) -> Result<Vec<u8>> {
+    let store = Store::read(ws)?;
+    let snapshot = store.checked_manifest(id)?;
+    snapshot.tree.read_file(&store.objects, path, limit)
+}
+
 pub fn verify_protected(ws: &Path) -> Result<()> {
     let store = Store::read(ws)?;
     store.verified(&store.state.protected)?;

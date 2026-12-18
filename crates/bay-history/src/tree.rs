@@ -317,6 +317,25 @@ impl Tree {
             })
     }
 
+    pub(crate) fn read_file(&self, objects: &Path, path: &str, limit: usize) -> Result<Vec<u8>> {
+        validate(&self.entries)?;
+        let Some(Kind::File(content)) = self.entries.get(path).map(|entry| &entry.kind) else {
+            return Err(Error::Invalid("expected a saved regular file"));
+        };
+        check(
+            !git_admin(path)
+                && content.size <= limit as u64
+                && !self
+                    .entries
+                    .values()
+                    .any(|entry| matches!(&entry.kind, Kind::Hardlink(to) if to == path)),
+            "selected file is protected, linked or exceeds the limit",
+        )?;
+        let mut data = Vec::with_capacity(content.size as usize);
+        content.stream(objects, &mut data)?;
+        Ok(data)
+    }
+
     pub(crate) fn accept_file(&mut self, mut selected: Self, path: &str) -> Result<()> {
         let file = selected
             .entries

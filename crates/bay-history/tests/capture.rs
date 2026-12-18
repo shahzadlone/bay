@@ -38,6 +38,22 @@ fn extract_preserves_git_hardlinks_metadata_and_ignored_bytes_after_project_loss
         File::open(path)?.set_times(FileTimes::new().set_modified(stamp))?;
     }
     save(&ws, "origin", None, Some(3))?;
+    for name in [
+        ".git/index",
+        "bin/tool",
+        "tool",
+        "bin/link",
+        "bin",
+        "absent",
+        "../local",
+    ] {
+        assert!(bay_history::saved_file(&ws, "origin", name, 4096).is_err());
+    }
+    assert!(bay_history::saved_file(&ws, "origin", "local", 6).is_err());
+    assert_eq!(
+        bay_history::saved_file(&ws, "origin", "local", 7)?,
+        b"ignored"
+    );
     fs::remove_dir_all(&p)?;
     let dest = tmp.path().join("review");
     private(&dest)?;

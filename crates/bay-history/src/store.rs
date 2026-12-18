@@ -345,13 +345,18 @@ impl Store {
         Ok(&self.state.events[self.state.locate(id)?].digest)
     }
 
-    pub fn verified(&self, id: &str) -> Result<Manifest> {
+    pub fn checked_manifest(&self, id: &str) -> Result<Manifest> {
         let m = self.load(self.state.locate(id)?)?;
         check(
             m.tree.digest()? == m.tree_sha256
                 && m.host.as_ref().map(Tree::digest).transpose()? == m.host_sha256,
             "tree checksum mismatch",
         )?;
+        Ok(m)
+    }
+
+    pub fn verified(&self, id: &str) -> Result<Manifest> {
+        let m = self.checked_manifest(id)?;
         m.tree.verify(&self.objects)?;
         if let Some(host) = &m.host {
             host.verify(&self.objects)?;
