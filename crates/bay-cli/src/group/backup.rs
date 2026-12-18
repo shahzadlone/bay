@@ -56,8 +56,8 @@ fn inspect(root: &Path, ws: &Path, options: &Backup) -> Result<Value> {
         );
     }
     require!(
-        config::digest_source(&store::read(&ws.join("bay.toml"))?) == cfg.digest,
-        "review pending settings first"
+        !config::pending(root, ws, &cfg)?,
+        "review pending defaults, profiles or workspace settings before group backup"
     );
     bay_profiles::verify_pins(ws, &cfg.pins)?;
     bay_history::verify_all(ws)?;

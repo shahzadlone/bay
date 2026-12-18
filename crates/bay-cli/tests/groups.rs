@@ -321,6 +321,92 @@ fn group_check_reports_every_member_and_never_repairs_bad_history() {
 }
 
 #[test]
+fn inherited_drift_invalidates_the_entire_group_backup_without_installing_changes() {
+    let host = Host::new();
+    let base = host.dir.path();
+    let vim = base.join("vimrc");
+    let publish = |text: &str| {
+        fs::write(&vim, text).unwrap();
+        let diff = host.ok(&[
+            "profile",
+            "diff-file",
+            "--channel",
+            "editor",
+            "--mode",
+            "managed",
+            "--to",
+            ".vimrc",
+            vim.to_str().unwrap(),
+        ]);
+        host.ok(&[
+            "profile",
+            "publish",
+            "--channel",
+            "editor",
+            "--approve-scope",
+            diff.split_whitespace().last().unwrap(),
+        ]);
+    };
+    publish("set number\n");
+    let a = host.enroll("plain");
+    let b = host.ok(&[
+        "enroll",
+        "follow",
+        "--empty",
+        "--profile",
+        "editor",
+        "--yes",
+    ]);
+    let member = host.root.join("workspaces").join(&b);
+    let locked = fs::read(member.join("bay.lock")).unwrap();
+    let create = host.group(&["create", "space", &a, &b, "-n"]);
+    host.group(&[
+        "create",
+        "space",
+        &a,
+        &b,
+        "--confirm",
+        create["plan_id"].as_str().unwrap(),
+    ]);
+    host.ok(&["keygen", "key"]);
+    let key = base.join("key");
+    let kit = base.join("kit");
+    let args = [
+        "group",
+        "backup",
+        "space",
+        "--key",
+        key.to_str().unwrap(),
+        "--out",
+        kit.to_str().unwrap(),
+    ];
+    let preview = [&args[..], &["-n"]].concat();
+    let plan: Value = serde_json::from_str(&host.ok(&preview)).unwrap();
+    let confirm = [&args[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat();
+    let refused = || {
+        assert_eq!(host.group(&["check", "space"])["ok"], false);
+        host.reject(&preview);
+        host.reject(&confirm);
+        assert!(!kit.exists());
+        assert_eq!(fs::read(member.join("bay.lock")).unwrap(), locked);
+        assert_eq!(
+            fs::read_to_string(member.join("home/.vimrc")).unwrap(),
+            "set number\n"
+        );
+    };
+    let defaults = host.root.join("defaults.toml");
+    fs::write(&defaults, "[checkpoints]\non_open=true\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    refused();
+    fs::write(&defaults, "not valid toml").unwrap();
+    refused();
+    fs::remove_file(defaults).unwrap();
+    assert_eq!(host.group(&["check", "space"])["ok"], true);
+    publish("set nonumber\n");
+    refused();
+}
+
+#[test]
 fn group_backup_refuses_bound_shortcuts_and_changed_key_revision() {
     let host = Host::new();
     let id = host.enroll("one");
