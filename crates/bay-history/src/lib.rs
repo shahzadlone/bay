@@ -217,6 +217,19 @@ pub fn next_save(ws: &Path, retain: Option<usize>) -> Result<NextSave> {
     })
 }
 
+/// Committed index only. Not evidence that the saved objects still verify.
+pub struct IndexSummary {
+    pub latest: String,
+    pub protected: String,
+    pub retained: usize,
+    pub interrupted: bool,
+}
+
+/// Never wait for a running capture or perform recovery on behalf of a viewer.
+pub fn index_summary(ws: &Path) -> Result<IndexSummary> {
+    Store::summary(ws)
+}
+
 /// Newest first. Reads the committed index and sealed manifests, not file data.
 pub fn list(ws: &Path) -> Result<Vec<Point>> {
     Store::read(ws)?.points(&mut |_, _| Ok(()))

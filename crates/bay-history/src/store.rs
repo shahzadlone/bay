@@ -221,18 +221,12 @@ impl Store {
         })
     }
 
-    fn open(ws: &Path, write: bool) -> Result<Self> {
+    fn open(ws: &Path, mode: FlockOperation) -> Result<Self> {
+        let write = matches!(mode, FlockOperation::LockExclusive);
         let workspace = workspace_id(ws)?;
         let dir = ws.join("history");
         let lock = disk::private_dir(&dir)?;
-        flock(
-            &lock,
-            if write {
-                FlockOperation::LockExclusive
-            } else {
-                FlockOperation::LockShared
-            },
-        )?;
+        flock(&lock, mode)?;
         let mount = disk::mount(ws)?;
         let objects = dir.join("objects");
         let manifests = dir.join("manifests");
@@ -266,11 +260,28 @@ impl Store {
     }
 
     pub fn read(ws: &Path) -> Result<Self> {
-        Self::open(ws, false)
+        Self::open(ws, FlockOperation::LockShared)
     }
 
     pub fn write(ws: &Path) -> Result<Self> {
-        Self::open(ws, true)
+        Self::open(ws, FlockOperation::LockExclusive)
+    }
+
+    pub(crate) fn summary(ws: &Path) -> Result<crate::IndexSummary> {
+        let store = Self::open(ws, FlockOperation::NonBlockingLockShared)?;
+        let (last, _) = store
+            .retained()
+            .next_back()
+            .ok_or(Error::Invalid("empty history"))?;
+        let state = &store.state;
+        Ok(crate::IndexSummary {
+            latest: state.events[last].id.clone(),
+            protected: state.protected.clone(),
+            retained: state.rolling.len()
+                + state.pins.len()
+                + usize::from(!state.pins.contains(&state.protected)),
+            interrupted: store.dir.join("capture").try_exists()?,
+        })
     }
 
     // Mark an unfinished capture before creating immutable objects. Unreachable
