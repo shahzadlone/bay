@@ -24,6 +24,10 @@
 
 **Maintainer rule:** update this table and the next task when evidence changes. Add a dated, sanitized record with ID, source revision and candidate digest, platform and tools, command or linked protocol, observations and failure controls, recovery and cleanup, remaining exclusions and next owner. Link it from the corresponding row. A test file link is a starting point, not a run result. Reopen affected rows on regression or changed assumptions. [Status and continuation rules](planning/README.md#how-to-continue-without-losing-work).
 
+#### Whole-group offline fork
+
+**2026-12-18 · R1 · Partial · Linux x86-64 · `cc43da7bf`, [storage drill](../scripts/rust-storage.py) `533e8e824`.** Debug host SHA-256 `89e31a28bf917598d87b63610d79125b9987f1de4a55d7f923bb12b17bd13928`. After removing the disposable registry, a pinned group fork refused publication when the destination reached the 256 MiB recovery reserve. No registry or temporary entries remained. Releasing the allocation and retrying the same approval recovered both projects, homes and ancestral histories with matching modes and bytes. Both new Beginnings verified. The stored mapping matched stdout. Focused CLI, Draft, group and recovery tests (87), Clippy and code-shape checks passed. Covers private Process Drafts, not cross-machine writer fencing or power loss during publication.
+
 #### Group backup under disk pressure
 
 **2026-12-18 · R1 · Partial · Linux x86-64 · `cf2feacfb`, [storage drill](../scripts/rust-storage.py) `5e7feb3a9`.** Debug host SHA-256 `d61573b58e00e61b94a2ca0cba4d4e035a222c05c84b90949045e8c1628ca8fd`. With 18 free pages on a dedicated tmpfs, a two-member backup failed with ENOSPC. No partial output remained; both source inventories matched. After freeing space the reviewed retry produced a matching ciphertext digest. Removing the disposable registry and importing by digest recovered both projects, homes and histories without recreating the registry. Eleven group and fourteen transfer recovery tests, Clippy and code-shape checks passed. This is inert recovery, not ownership transfer.

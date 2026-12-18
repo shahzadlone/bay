@@ -547,7 +547,16 @@ bay group show backend
 bay group backup backend --key "$KEY" --out "$FILE" -n
 ```
 
-After confirming the backup, `bay verify --key "$KEY" "$FILE"` checks the complete encrypted archive. [Restore every member together](docs/reference/rust.md#inspect-a-workspace-group) as inactive directories, without starting any project code. To copy a large archive in batches, use [`bay transfer`](docs/reference/rust.md#recover-without-handing-over-permissions) and resume with the returned transfer ID.
+Keep `backup_sha256` from the confirmed backup separately. Choose **import** for inactive files or [fork the group](docs/reference/rust.md#recover-the-entire-group-as-offline-drafts) for independent Process Drafts in a new registry. Neither transfers ownership. Use an absolute output path in a private directory.
+
+```sh
+bay verify --key "$KEY" --sha256 "$backup_sha256" "$FILE"
+bay group fork --key "$KEY" --sha256 "$backup_sha256" --out "$NEW_REGISTRY" "$FILE" -n
+bay group fork --key "$KEY" --sha256 "$backup_sha256" --out "$NEW_REGISTRY" "$FILE" --confirm PLAN_ID
+BAY_HOME="$NEW_REGISTRY" bay group show backend
+```
+
+To copy a large archive in batches, use [`bay transfer`](docs/reference/rust.md#recover-without-handing-over-permissions) and resume with the returned transfer ID.
 
 For a stopped Bay, `bay trash put api -n` previews quarantine. Confirm separately. `bay trash list` shows retained bytes, checkpoints and IDs; `bay trash restore UUID -n` previews recovery. **Purge is permanent** and has its own review. The original host directory is never a purge target.
 
