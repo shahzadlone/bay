@@ -259,13 +259,19 @@ def check_markers(folders, markers):
                     tail = chunk[-overlap:]
 
 
-def recover(lab, ws, original, bay, markers):
+def recover(lab, ws, original, bay, markers, reset_session):
     key, wrong, archive, dest = [lab.root / name for name in ('key', 'wrong', 'backup', 'inert')]
     selected = ('project', 'history', 'home/.omp/agent/sessions', 'home/.omp/agent/blobs', 'home/private-note')
     expected = inventory(ws, selected)
     for path in (key, wrong):
         bay('keygen', path)
     bay('export', '--key', key, '--out', archive)
+    bay('verify', '--key', key, archive)
+    reset_session()
+    after_reset = inventory(ws, selected)
+    require(after_reset != expected, 'history was not replaced')
+    replacement = lab.root / 'after-reset'
+    bay('export', '--key', key, '--out', replacement)
     # Remove both disposable sources. Import must not recreate a missing registry.
     shutil.rmtree(original)
     shutil.rmtree(lab.root / 'private')
@@ -288,7 +294,11 @@ def recover(lab, ws, original, bay, markers):
     unpack(key, archive, True)
     require(inventory(dest, selected) == expected, 'source-free import inventory mismatch')
     check_markers([dest], markers)
-    print('Cold import: Git, private notes, transcripts and history matched; three invalid imports rejected')
+    dest = lab.root / 'inert-after-reset'
+    unpack(key, replacement, True)
+    require(inventory(dest, selected) == after_reset, 'post-reset archive mismatch')
+    check_markers([dest], markers)
+    print('Cold import: both generations matched without sources; three invalid imports rejected')
 
 
 class LocalModel(Endpoint):
@@ -1324,7 +1334,20 @@ def exercise(lab, omp, endpoint, qwen):
             local_turn(lab, bay, home, provider, ident)
         markers = (*git_markers, endpoint.marker, replacement)
         check_markers([registry / 'workspaces', lab.evidence, original, *lab.root.glob('review-*')], markers)
-        recover(lab, ws, original, bay, markers)
+        def reset_session():
+            trees = [inventory(root, ('.',)) for root in (original, project)]
+            approve_session('checkpoint', 'reset', '--include-session', '--quiesced')
+            beginning, = json.loads(bay('checkpoint', 'list'))
+            require(beginning['protected'] and beginning['coverage'] == 'paired' and beginning['session'],
+                    'missing paired session after reset')
+            fresh = json.loads(approve_session('restore', 'origin', '--session-only'))['imported']
+            require(fresh not in (selected, imported) and json.loads(bay('entry', 'status'))['omp'] == selected,
+                    'reset recovery replaced an existing session')
+            restored, = (home / 'sessions').rglob(f'*{fresh}*.jsonl')
+            verify_attachment(restored, endpoint.switched, home, selected_refs)
+            require(trees == [inventory(root, ('.',)) for root in (original, project)],
+                    'paired reset modified working files')
+        recover(lab, ws, original, bay, markers, reset_session)
         print('Private Herdr: OMP + worker confined, detach, warm/cold resume, crash, stale Apply, scoped Apply and Undo passed')
     except Exception:
         if lab.panes and not lab.guard_error:

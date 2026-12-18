@@ -478,7 +478,18 @@ def exercise(base, runsc, pi, soak):
             assert (private / '.bay/pi-active').read_text().strip() == fork
         finally:
             run('stop', agent)
-        print('Pi: exact history across two offline PTYs and a new native ID from encrypted History passed')
+        assert approve('checkpoint', 'reset', '--include-session', '--key', key, '--quiesced') == 'origin'
+        beginning, = json.loads(run('checkpoint', 'list', '--id', agent))
+        assert beginning['protected'] and beginning['session'] and beginning['coverage'] == 'workspace'
+        resumed = json.loads(approve('restore', 'origin', '--session-only', '--key', key))['imported']
+        assert resumed not in (chosen, fork) and json.loads(run('entry', 'status', '--id', agent))['pi'] == fork
+        run('entry', 'select', resumed, '--id', agent)
+        try:
+            terminal(['open', agent], b'qwen', b'\x1d', private / '.bay/pi-active')
+            assert (private / '.bay/pi-active').read_text().strip() == resumed
+        finally:
+            run('stop', agent)
+        print('Pi: offline PTYs, encrypted History and native resume after protected reset passed')
 
     run('init')
     enrollment_review(base, cwd, env)
