@@ -160,7 +160,17 @@ fn create<'root>(
             cleanup(ws, &record, &vm)?;
             require!(result?.2 == seed, "VM cold round trip changed the seed");
         }
-        Ok(_) => update(ws, &mut record, Phase::Active)?,
+        Ok(_) => {
+            // The cold tree still owns the data until Active. A missing image
+            // or rejected seed must not rotate history on every failed open.
+            if cfg.checkpoints.open() {
+                if let Err(error) = bay_history::save(ws, "open", None, cfg.checkpoints.limit()) {
+                    cleanup(ws, &record, &vm)?;
+                    return Err(error.into());
+                }
+            }
+            update(ws, &mut record, Phase::Active)?;
+        }
     }
     Ok(vm)
 }
@@ -345,9 +355,6 @@ pub(crate) fn handle(root: &Path, ws: &Path, args: &[String], review: Option<&st
         bay_history::reconcile(ws)?;
         bay_history::verify_protected(ws)?;
         bay_profiles::verify_pins(ws, &cfg.pins)?;
-        if cfg.checkpoints.open() {
-            bay_history::save(ws, "open", None, cfg.checkpoints.limit())?;
-        }
         create(root, ws, &cfg, &cfg.barrier, false)?
     };
     // Hold a separate lease for the shared terminal while releasing the
