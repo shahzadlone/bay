@@ -480,6 +480,14 @@ For Process Pi, use `bay enroll assistant --empty --bind . --network off --pi-bi
 
 Balanced is a broker, not open Internet. Every process in a run can use that run's routes. Grant Git fetch and push separately; push can affect any ref the upstream accepts. For an authenticated route, `--header Authorization --credential-ref ABS_PATH` references a private operator-owned tmpfs file containing the complete header value. Never put credentials in argv, the project or an export. The approved service must not echo credentials. New grants require a new run. `bay policy revoke local` interrupts outstanding access; it can't undo an operation already sent. Use `--network off` at enrollment for no broker.
 
+### What to keep for an independent OMP recovery
+
+- **Work:** make a stopped, encrypted full export. Verify it with the original unavailable, in a private test registry. A checkpoint alone, Git remote or settings file does not contain a restorable Bay. A full export can include sensitive native plaintext inside the encrypted archive.
+- **Keys:** keep the archive key under independent control, separate from the archive and the workload. If you also need a historical encrypted conversation, preserve that point and its **separate session key**. The archive key cannot open the inner component.
+- **Tools:** save `bay recipe --id NAME` outside the workspace, the exact approved standalone OMP artifact named by digest, and the trusted Bay installation with its prerequisites. Verify against an independently trusted pin. A recipe identifies bytes, it does not fetch or include them. See [Rebuild a toolchain](#rebuild-a-toolchain).
+- **Settings:** preserve the approved nonsecret profile sources, revisions and template files separately. Inspect private startup files before opening the fork. A recovered provider definition is not a grant. Re-establish any approved model endpoint and credential reference on the new host; never copy account databases.
+- **Resume:** the [fork](#recover-just-one-group-member) is a new offline identity with a shell. Reinstall tools, review the new entry and network settings, approve the minimum route, and select an existing native ID or [import a fresh one](#encrypted-conversation-checkpoints). Test it before retiring the source. A fork is not ownership transfer.
+
 ### Reproduce the private OMP pilot
 
 Use the [extracted host](#build-a-private-preview-kit), a trusted standalone OMP executable and a private copy of the [lab fixtures](../../tests/e2e/lab.py). The fixture root must contain `bin/herdr`; `--qwen` also needs `llama/llama-server`, its libraries and the pinned `cache/qwen-verified.gguf`. Use Linux x86-64 with `libseccomp.so.2`, Git, Python and the Process prerequisites above. Do **not** substitute your normal Herdr socket or agent home. The scope caps the entire experiment, not each Bay.
