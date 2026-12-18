@@ -270,7 +270,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     );
     if action == "restore" {
         workspace::unique(root, &cfg.name, None)?;
-        workspace::check_overlap(root, &cfg.workspace)?;
+        workspace::check_overlap(root, &cfg.workspace, None)?;
         if let Some(path) = cfg.workspace.original() {
             bay_history::original_directory(ws, path)?;
         }

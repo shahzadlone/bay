@@ -297,6 +297,24 @@ Linux Process only, offline. Use an ordinary operator-owned `0700` directory on 
 
 Stop from another host terminal with `bay stop direct`. Preview `bay restore --id direct origin -n` before confirming. Restore exchanges the entire original directory, not just tracked files. Reopen your editor and `cd` into the path again. A manually substituted folder is not an approved target even if the contents match.
 
+### Switch where edits land
+
+`bay mode` changes a stopped Process workspace, not its barrier or UUID. The approved source and folder binding must be the same private directory. Stop all other writers, withdraw grants, remove peer channels and finish pending transfers first. Supply a separate recovery key and new archive path outside the project and registry. Each switch verifies a full encrypted backup **before** any configured migration checkpoint can expire older saves.
+
+```sh
+bay mode draft --id direct --quiesced --allow-exchange --key "$keys/key" --out "$disk/live.bay" -n
+bay mode draft --id direct --quiesced --allow-exchange --key "$keys/key" --out "$disk/live.bay" --confirm PLAN
+```
+
+**Live Mode — Original Workspace → Draft Mode — Copy Workspace** copies the original once, including ignored files and Git administration. Allow space for a complete independent copy. Omit `--allow-exchange` to keep the new Draft private. Including it establishes a fresh comparison base; Apply and Absorb still require their own reviews.
+
+```sh
+bay mode live --id direct --quiesced --key "$keys/key" --out "$disk/draft.bay" -n
+bay mode live --id direct --quiesced --key "$keys/key" --out "$disk/draft.bay" --confirm PLAN --approve-live LIVE_ID
+```
+
+**Draft Mode — Copy Workspace → Live Mode — Original Workspace** requires matching content, links, permissions and Git metadata. Resolve differences first. The original keeps its own timestamps. Read the absolute path and `approve_live` ID: on the next open, the configured entry and its descendants can change the host folder immediately. The switch itself does not Apply. It retires the matching private project and archives prior exchange receipts. Subsequent in-place Restore affects the original. Both switches leave the Bay stopped, network off, with its private home and history. To reverse direction, repeat the other review with a fresh backup.
+
 ## Recover without handing over permissions
 
 For an encrypted archive, keep the key **away from** the archive and project. Test recovery outside the registry:

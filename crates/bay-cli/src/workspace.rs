@@ -178,12 +178,20 @@ struct Request<'a> {
     workspace: &'a Workspace,
 }
 
-pub(crate) fn check_overlap(root: &Path, workspace: &Workspace) -> Result<()> {
+pub(crate) fn check_overlap(
+    root: &Path,
+    workspace: &Workspace,
+    except: Option<Uuid>,
+) -> Result<()> {
     let Some(src) = workspace.source.as_deref() else {
         return Ok(());
     };
     for other in store::workspaces(root)? {
-        let existing = config::load(root, &other)?.workspace;
+        let cfg = config::load(root, &other)?;
+        if Some(cfg.id) == except {
+            continue;
+        }
+        let existing = cfg.workspace;
         if let Some(target) = existing.source.as_deref() {
             require!(
                 (workspace.original().is_none() && existing.original().is_none())
@@ -271,7 +279,7 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
         );
         bay_history::check_original(root, original)?;
     }
-    check_overlap(root, &workspace)?;
+    check_overlap(root, &workspace, None)?;
     let seed = if let Some(src) = &workspace.source {
         crate::portable::warn_project_inputs(src)?;
         let seed = bay_history::review_seed(src)?;
@@ -348,7 +356,7 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
         &ws.join("bay.lock"),
         toml::to_string_pretty(&locked)?.as_bytes(),
     )?;
-    check_overlap(root, &workspace)?;
+    check_overlap(root, &workspace, None)?;
     let _original_lock = workspace
         .original()
         .map(store::lock_directory)
@@ -359,13 +367,7 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
         bay_history::save(&ws, "origin", None, locked.checkpoints.limit())?;
     } else if let Some(src) = &workspace.source {
         require!(path(root, src)? == *src, "source changed during review");
-        let status = Command::new("/usr/bin/cp")
-            .env_clear()
-            .args(["--archive", "--one-file-system", "--reflink=auto", "--"])
-            .arg(src.join("."))
-            .arg(&project)
-            .status()?;
-        require!(status.success(), "could not make an independent copy");
+        copy_project(src, &project)?;
         bay_history::save_origin_copy(&ws, src, locked.checkpoints.limit())?;
     } else {
         bay_history::save(&ws, "origin", None, locked.checkpoints.limit())?;
@@ -396,6 +398,17 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
     store::remember(root, id)?;
     println!("{id}");
     Ok(Some(id))
+}
+
+pub(crate) fn copy_project(src: &Path, project: &Path) -> Result<()> {
+    let status = Command::new("/usr/bin/cp")
+        .env_clear()
+        .args(["--archive", "--one-file-system", "--reflink=auto", "--"])
+        .arg(src.join("."))
+        .arg(project)
+        .status()?;
+    require!(status.success(), "could not make an independent copy");
+    Ok(())
 }
 
 fn present(path: &Path) -> Result<bool> {

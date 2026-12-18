@@ -1,0 +1,396 @@
+//! Change which root the existing identity writes. Never copy *to* the host.
+use super::Intent;
+use crate::{
+    Error, Result, actions,
+    config::{self, Config},
+    store, workspace,
+};
+use clap::Parser;
+use rustix::fs::{CWD, RenameFlags, renameat_with};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::{
+    fs::{self, File},
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+
+#[derive(Parser)]
+#[command(name = "bay mode")]
+struct Options {
+    #[arg(value_parser=["live","draft"])]
+    target: String,
+    #[arg(long)]
+    key: PathBuf,
+    #[arg(long)]
+    out: PathBuf,
+    #[arg(long)]
+    quiesced: bool,
+    #[arg(long)]
+    allow_exchange: bool,
+    #[arg(short = 'n', long, conflicts_with = "confirm")]
+    dry_run: bool,
+    #[arg(long)]
+    confirm: Option<String>,
+    #[arg(long, requires = "confirm")]
+    approve_live: Option<String>,
+}
+
+type Stamp = (u64, u64);
+fn stamp(path: &Path) -> Result<Stamp> {
+    let meta = path.symlink_metadata()?;
+    require!(!meta.is_symlink(), "unexpected link in mode switch");
+    Ok((meta.dev(), meta.ino()))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Switch {
+    id: Uuid,
+    stage: Stamp,
+    live: bool,
+    old: Stamp,
+    new: Stamp,
+    exchange: Option<Stamp>,
+}
+
+fn relocate(source: &Path, target: &Path, approved: Stamp) -> Result<()> {
+    if source.try_exists()? {
+        require!(stamp(source)? == approved, "mode source replaced");
+        renameat_with(CWD, source, CWD, target, RenameFlags::NOREPLACE)?;
+        File::open(target.parent().unwrap())?.sync_all()?;
+        File::open(source.parent().unwrap())?.sync_all()?;
+    }
+    require!(stamp(target)? == approved, "mode target replaced");
+    Ok(())
+}
+
+fn sides(live: bool) -> (&'static str, &'static str) {
+    if live {
+        ("project", "original.json")
+    } else {
+        ("original.json", "project")
+    }
+}
+
+impl Switch {
+    pub(super) fn settle(&self, ws: &Path, committed: bool) -> Result<()> {
+        let dir = ws.join(format!(".mode-{}", self.id));
+        let (old, new) = sides(self.live);
+        if !dir.try_exists()? {
+            let (expected, identity) = if committed {
+                (new, self.new)
+            } else {
+                (old, self.old)
+            };
+            require!(
+                stamp(&ws.join(expected))? == identity,
+                "mode staging missing; inspect backup"
+            );
+            return Ok(());
+        }
+        store::private(&dir)?;
+        require!(stamp(&dir)? == self.stage, "mode stage replaced");
+        if committed {
+            // Cleanup itself can be interrupted after installing the new root.
+            if !ws.join(new).try_exists()? {
+                relocate(&ws.join(old), &dir.join("retired"), self.old)?;
+                relocate(&dir.join(new), &ws.join(new), self.new)?;
+            }
+            require!(
+                !ws.join(old).try_exists()? && stamp(&ws.join(new))? == self.new,
+                "ambiguous mode transition"
+            );
+            if let Some(identity) = self.exchange {
+                let current = ws.join("reconcile");
+                if self.live {
+                    let log = ws.join("migrations");
+                    store::dir(&log)?;
+                    relocate(
+                        &current,
+                        &log.join(format!("{}.exchange", self.id)),
+                        identity,
+                    )?;
+                } else {
+                    relocate(&dir.join("reconcile"), &current, identity)?;
+                }
+            }
+        } else {
+            require!(
+                stamp(&ws.join(old))? == self.old && !ws.join(new).try_exists()?,
+                "mode source changed during recovery"
+            );
+        }
+        fs::remove_dir_all(dir)?;
+        File::open(ws)?.sync_all()?;
+        Ok(())
+    }
+}
+
+fn snapshot(ws: &Path, host: &Path, cfg: &Config) -> Result<serde_json::Value> {
+    let (project, original) = if cfg.workspace.original().is_some() {
+        bay_history::original_directory(ws, host)?;
+        (None, bay_history::fingerprint(host)?)
+    } else {
+        let (copy, original) = bay_history::matching_roots(&ws.join("project"), host)?;
+        (Some(copy), original)
+    };
+    let points = bay_history::list(ws)?;
+    for point in &points {
+        bay_history::verify(ws, &point.id)?;
+    }
+    Ok(
+        json!({"host_identity":stamp(host)?,"host":original,"draft":project,
+        "history":config::digest(&(points,bay_history::receipts(ws)?,bay_history::retention(ws)?))?,
+        "home":bay_history::fingerprint(&ws.join("home"))?,"recipe":crate::recipe::current(ws,cfg)?}),
+    )
+}
+
+fn sync_copy(path: &Path) -> Result<()> {
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            sync_copy(&entry.path())?;
+        } else if kind.is_file() {
+            File::open(entry.path())?.sync_all()?;
+        }
+    }
+    File::open(path)?.sync_all()?;
+    Ok(())
+}
+
+fn stage(
+    ws: &Path,
+    host: &Path,
+    live: bool,
+    exchange: bool,
+) -> Result<(tempfile::TempDir, Switch)> {
+    let id = Uuid::new_v4();
+    let temp = tempfile::Builder::new()
+        .prefix(&format!(".mode-{id}"))
+        .rand_bytes(0)
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(ws)?;
+    let dir = temp.path();
+    let (old, new) = sides(live);
+    if live {
+        bay_history::bind_original(dir, host)?;
+    } else {
+        let copy = dir.join("project");
+        store::dir(&copy)?;
+        workspace::copy_project(host, &copy)?;
+        require!(
+            bay_history::fingerprint(host)? == bay_history::fingerprint(&copy)?,
+            "original changed while staging Draft"
+        );
+        if exchange {
+            bay_reconcile::stage_seed(ws, dir, host)?;
+        }
+        sync_copy(&copy)?;
+    }
+    let base = if live { ws } else { dir }.join("reconcile");
+    let switch = Switch {
+        id,
+        stage: stamp(dir)?,
+        live,
+        old: stamp(&ws.join(old))?,
+        new: stamp(&dir.join(new))?,
+        exchange: base.try_exists()?.then(|| stamp(&base)).transpose()?,
+    };
+    File::open(dir)?.sync_all()?;
+    Ok((temp, switch))
+}
+
+pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    let opt = Options::try_parse_from(args)?;
+    let live = opt.target == "live";
+    require!(
+        opt.quiesced,
+        "stop all host writers first, then pass --quiesced"
+    );
+    require!(
+        cfg.barrier.kind == "process" && live != cfg.workspace.original().is_some(),
+        "mode switch needs a stopped Process Bay in the other mode"
+    );
+    require!(
+        !live || !opt.allow_exchange,
+        "Live writes the original directly; --allow-exchange is for Draft only"
+    );
+    require!(
+        cfg.peers == bay_peers::Peers::default()
+            && !ws.join("updating").try_exists()?
+            && !ws.join("transfer.hold").try_exists()?,
+        "finish pending changes and withdraw peer channels first"
+    );
+    let host = cfg
+        .workspace
+        .source
+        .as_deref()
+        .ok_or_else(|| Error::Refused("mode switch needs an enrolled original".into()))?;
+    let _registry = store::lock(root)?;
+    require!(
+        workspace::path(root, host)? == host && cfg.workspace.binding.as_deref() == Some(host),
+        "bind the original directory before changing modes"
+    );
+    bay_history::check_original(root, host)?;
+    let _host = live.then(|| store::lock_directory(host)).transpose()?;
+    if ws.join("reconcile").try_exists()? {
+        bay_reconcile::ensure_ready(ws)?;
+    }
+    bay_broker::check_ungranted(ws)?;
+    bay_profiles::verify_pins(ws, &cfg.pins)?;
+    require!(
+        opt.key.is_absolute()
+            && opt.out.is_absolute()
+            && !opt.out.try_exists()?
+            && !opt.key.canonicalize()?.starts_with(host)
+            && !opt
+                .out
+                .parent()
+                .ok_or_else(|| Error::Refused("backup path required".into()))?
+                .canonicalize()?
+                .starts_with(host),
+        "choose an independent key and a new backup outside the project"
+    );
+    let prior = store::read(&ws.join("bay.toml"))?;
+    let old = store::read(&ws.join("bay.lock"))?;
+    require!(
+        config::digest_source(&prior) == cfg.digest,
+        "review pending settings first"
+    );
+    let mut updated = cfg.clone();
+    updated.generation += 1;
+    updated.workspace.mode = if live { "original" } else { "copy" }.into();
+    updated.workspace.seed = updated.workspace.mode.clone();
+    updated.workspace.exchange = opt.allow_exchange;
+    updated.network.mode = "off".into();
+    workspace::check_overlap(root, &updated.workspace, Some(cfg.id))?;
+    let mut prefs: toml::Table = toml::from_str(&prior)?;
+    prefs.insert(
+        "workspace".into(),
+        toml::Value::try_from(&updated.workspace)?,
+    );
+    prefs.insert("network".into(), toml::Value::try_from(&updated.network)?);
+    let next = toml::to_string_pretty(&prefs)?;
+    updated.digest = config::digest_source(&next);
+    updated.validate()?;
+    let lock = toml::to_string_pretty(&updated)?;
+    let state = snapshot(ws, host, cfg)?;
+    let approval = live
+        .then(|| config::digest(&("direct-host-writes", host, &old, &lock, &state)))
+        .transpose()?;
+    let receipt = json!({"workspace":cfg.id,"generation":updated.generation,"source":cfg.workspace.label(),"target":updated.workspace.label(),
+        "original":host,"network":"off","exchange":opt.allow_exchange,"backup":opt.out,"key_identity":stamp(&opt.key)?,"state":state,
+        "before_save":cfg.checkpoints.before("migrate"),"approve_live":approval,
+        "effect":if live {"Edits and in-place restores change the original immediately. The matching private project is retired; the host keeps its timestamps. Existing exchange receipts become archival."}else{"Copy the original once. Edits and restores stay private. No automatic Apply."}});
+    let plan = actions::review_id(cfg, "mode", (&receipt, &old, &lock))?;
+    let Some(confirm) = opt.confirm else {
+        return actions::output(&json!({"plan_id":plan,"transition":receipt}));
+    };
+    require!(
+        plan == confirm && approval == opt.approve_live,
+        "changed review or missing --approve-live ID; review again"
+    );
+    let _policy = bay_broker::require_ungranted(ws)?;
+    if live {
+        bay_transfer::export(ws, &opt.key, &opt.out)?;
+    } else {
+        bay_transfer::export_original(
+            ws,
+            &opt.key,
+            &opt.out,
+            host,
+            bay_history::original_directory(ws, host)?,
+        )?;
+    }
+    let kit = bay_transfer::verify(&opt.key, &opt.out)?;
+    require!(
+        kit.group.is_none() && kit.projects == [cfg.id.to_string()],
+        "mode backup did not verify"
+    );
+    let (mut temp, switch) = stage(ws, host, live, opt.allow_exchange)?;
+    require!(
+        snapshot(ws, host, cfg)? == state
+            && store::read(&ws.join("bay.lock"))? == old
+            && store::read(&ws.join("bay.toml"))? == prior,
+        "source changed; review again"
+    );
+    let intent = Intent {
+        before: config::digest_source(&old),
+        after: config::digest_source(&lock),
+        prior,
+        next,
+        receipt,
+        switch: Some(switch),
+    };
+    let bytes = serde_json::to_vec(&intent)?;
+    require!(bytes.len() <= 1 << 20, "mode journal exceeds 1 MiB");
+    if cfg.checkpoints.before("migrate") {
+        bay_history::save_once(ws, "migrate", Some("mode"), cfg.checkpoints.limit(), &plan)?;
+    }
+    store::put(&ws.join("migrating"), &bytes)?;
+    temp.disable_cleanup(true);
+    store::put(&ws.join("bay.lock"), lock.as_bytes())?;
+    super::recover(ws)?;
+    actions::output(&intent.receipt)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_root_switch_boundary_is_recoverable() -> Result<()> {
+        for live in [true, false] {
+            for cut in 0..=4 {
+                let temp = tempfile::tempdir()?;
+                let ws = temp.path();
+                let id = Uuid::new_v4();
+                let stage = ws.join(format!(".mode-{id}"));
+                store::dir(&stage)?;
+                let (old, new) = sides(live);
+                let source = ws.join(old);
+                let candidate = stage.join(new);
+                for path in [&source, &candidate] {
+                    if path.ends_with("project") {
+                        store::dir(path)?;
+                        fs::write(path.join("data"), "preserved")?;
+                    } else {
+                        store::put(path, b"binding")?;
+                    }
+                }
+                let state = if live { ws } else { &stage }.join("reconcile");
+                store::dir(&state)?;
+                let switch = Switch {
+                    id,
+                    stage: stamp(&stage)?,
+                    live,
+                    old: stamp(&source)?,
+                    new: stamp(&candidate)?,
+                    exchange: Some(stamp(&state)?),
+                };
+                if cut >= 2 {
+                    fs::rename(&source, stage.join("retired"))?;
+                }
+                if cut >= 3 {
+                    fs::rename(&candidate, ws.join(new))?;
+                }
+                if cut >= 4 {
+                    switch.settle(ws, true)?;
+                }
+                switch.settle(ws, cut > 0)?;
+                switch.settle(ws, cut > 0)?;
+                assert_eq!(source.exists(), cut == 0);
+                assert_eq!(ws.join(new).exists(), cut > 0);
+                assert_eq!(
+                    ws.join("reconcile").exists(),
+                    if cut == 0 { live } else { !live }
+                );
+                assert!(!stage.exists());
+            }
+        }
+        Ok(())
+    }
+}

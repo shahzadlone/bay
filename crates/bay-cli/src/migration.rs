@@ -6,6 +6,7 @@ use crate::{
     config::{self, Barrier, Config},
     image, store,
 };
+pub(crate) mod mode;
 use clap::Parser;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -37,6 +38,8 @@ struct Options {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Intent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    switch: Option<mode::Switch>,
     before: String,
     after: String,
     prior: String,
@@ -56,6 +59,13 @@ pub(crate) fn recover(ws: &Path) -> Result<()> {
         requested == intent.prior || requested == intent.next,
         "preferences edited while switching barriers; reconcile explicitly"
     );
+    require!(
+        active == intent.before || active == intent.after,
+        "unknown barrier generation; refusing to resume"
+    );
+    if let Some(switch) = &intent.switch {
+        switch.settle(ws, active == intent.after)?;
+    }
     let text = if active == intent.before {
         &intent.prior
     } else {
@@ -207,6 +217,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         "workspace changed during migration backup"
     );
     let intent = Intent {
+        switch: None,
         before: config::digest_source(&old_lock),
         after: config::digest_source(&lock),
         prior,
@@ -299,6 +310,7 @@ pub(crate) fn change_workspace(
         _ => return Err(Error::Refused(format!("invalid or stale {verb} review"))),
     }
     let intent = Intent {
+        switch: None,
         before: config::digest_source(&old),
         after: config::digest_source(&lock),
         prior,
@@ -323,6 +335,7 @@ mod tests {
         let prefs = ws.join("bay.toml");
         let log = ws.join("migrations");
         let intent = Intent {
+            switch: None,
             before: config::digest_source("first"),
             after: config::digest_source("second"),
             prior: "process".into(),
@@ -378,6 +391,7 @@ mod tests {
         let lock = ws.join("bay.lock");
         let prefs = ws.join("bay.toml");
         let switch = Intent {
+            switch: None,
             before: config::digest_source("old"),
             after: config::digest_source("new"),
             prior: "process".into(),

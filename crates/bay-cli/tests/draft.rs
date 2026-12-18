@@ -936,6 +936,107 @@ fn reviewed_removal_preserves_shared_pins_and_rollback_requires_fresh_consent() 
 }
 
 #[test]
+fn mode_switch_preserves_identity_without_applying_divergent_work() {
+    let f = Fixture::new();
+    let base = f._dir.path();
+    for dir in [base, &f.src] {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let key = base.join("key");
+    let key = key.to_str().unwrap();
+    f.ok(&["keygen", key]);
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    fs::write(ws.join("home/private"), "notes").unwrap();
+    f.ok(&["checkpoint", "--id", id]);
+    let history = f.json(&["checkpoint", "list", "--id", id]);
+    let backup = base.join("draft.bay");
+    let live = [
+        "mode",
+        "live",
+        "--id",
+        id,
+        "--quiesced",
+        "--key",
+        key,
+        "--out",
+        backup.to_str().unwrap(),
+    ];
+    let start = f.json(&live);
+    assert_eq!(start["transition"]["workspace"], id);
+    let approve = |review: &Value| {
+        let mut args = live.to_vec();
+        args.extend([
+            "--confirm",
+            review["plan_id"].as_str().unwrap(),
+            "--approve-live",
+            review["transition"]["approve_live"].as_str().unwrap(),
+        ]);
+        f.run(&args)
+    };
+    let mut no_auth = live.to_vec();
+    no_auth.extend(["--confirm", start["plan_id"].as_str().unwrap()]);
+    f.bad(&no_auth);
+    fs::write(ws.join("project/hello"), "private").unwrap();
+    f.bad(&live);
+    assert!(!approve(&start).status.success());
+    assert!(!backup.exists());
+    fs::write(ws.join("project/hello"), "original").unwrap();
+    fs::create_dir(ws.join("project/.git")).unwrap();
+    f.bad(&live);
+    fs::remove_dir(ws.join("project/.git")).unwrap();
+    assert!(!approve(&start).status.success());
+    let confirmed = approve(&f.json(&live));
+    assert!(
+        confirmed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&confirmed.stderr)
+    );
+    assert!(!ws.join("project").exists() && ws.join("original.json").is_file());
+    assert_eq!(f.json(&["checkpoint", "list", "--id", id]), history);
+    assert_eq!(fs::read_to_string(f.src.join("hello")).unwrap(), "original");
+    assert_eq!(
+        f.json(&["verify", "--key", key, backup.to_str().unwrap()])["projects"][0],
+        id
+    );
+    fs::write(f.src.join("hello"), "live edit").unwrap();
+    let out = base.join("live.bay");
+    let draft = [
+        "mode",
+        "draft",
+        "--id",
+        id,
+        "--quiesced",
+        "--allow-exchange",
+        "--key",
+        key,
+        "--out",
+        out.to_str().unwrap(),
+    ];
+    let review = f.json(&draft);
+    let mut args = draft.to_vec();
+    args.extend(["--confirm", review["plan_id"].as_str().unwrap()]);
+    f.ok(&args);
+    assert_eq!(
+        fs::read_to_string(ws.join("project/hello")).unwrap(),
+        "live edit"
+    );
+    assert_eq!(
+        fs::read_to_string(ws.join("home/private")).unwrap(),
+        "notes"
+    );
+    assert!(!ws.join("original.json").exists());
+    assert_eq!(f.json(&["checkpoint", "list", "--id", id]), history);
+    fs::write(ws.join("project/hello"), "next draft").unwrap();
+    assert_eq!(
+        fs::read_to_string(f.src.join("hello")).unwrap(),
+        "live edit"
+    );
+    f.ok(&["apply", "--id", id, "-n"]);
+    f.ok(&["checkpoint", "verify", "origin", "--id", id]);
+}
+
+#[test]
 fn quarantined_live_restore_rechecks_exclusive_host_ownership() {
     let f = Fixture::new();
     fs::set_permissions(&f.src, fs::Permissions::from_mode(0o700)).unwrap();
