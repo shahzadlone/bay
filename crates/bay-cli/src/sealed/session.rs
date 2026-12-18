@@ -61,6 +61,10 @@ struct Restore {
     session_only: bool,
     #[arg(long, requires = "session_only")]
     ancestry: bool,
+    #[arg(long, requires_all = ["session_only", "cwd"], value_parser = ["omp", "pi"])]
+    adapter: Option<String>,
+    #[arg(long, requires = "adapter")]
+    cwd: Option<String>,
     #[arg(long)]
     include_session: bool,
     #[command(flatten)]
@@ -275,13 +279,26 @@ impl Custody<'_> {
         struct Archived {
             entry: config::Entry,
         }
-        let archived;
-        let entry = if opts.ancestry {
-            archived = toml::from_str::<Archived>(&store::read(&source.join("bay.lock"))?)?;
-            &archived.entry
+        // A shell migration can retire the original adapter. Operator-supplied
+        // hints must authenticate against the saved context, never change it.
+        let saved;
+        let entry = if let (Some(kind), Some(cwd)) = (&opts.adapter, &opts.cwd) {
+            saved = config::Entry {
+                kind: kind.clone(),
+                cwd: cwd.clone(),
+                argv: Vec::new(),
+            };
+            &saved
+        } else if opts.ancestry {
+            saved = toml::from_str::<Archived>(&store::read(&source.join("bay.lock"))?)?.entry;
+            &saved
         } else {
             &cfg.entry
         };
+        require!(
+            matches!(entry.kind.as_str(), "omp" | "pi"),
+            "supply the original --adapter omp|pi and --cwd project:/PATH with --session-only"
+        );
         let kind = &entry.kind;
         let cwd = entry.path()?;
         let point = bay_history::list(source)?

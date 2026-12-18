@@ -2371,6 +2371,63 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     .concat());
     assert_eq!(fs::read_dir(&history).unwrap().count(), 5);
     assert_eq!(f.json(&["entry", "status"])["pi"], recovered);
+
+    // Save a new archive after retiring the Pi entry. Neither the source
+    // nor the fork can infer the old adapter from their current lock.
+    let settings = ws.join("bay.toml");
+    let mut prefs = read(&settings).parse::<toml::Table>().unwrap();
+    prefs.insert(
+        "entry".into(),
+        toml::Value::Table("kind='shell'".parse().unwrap()),
+    );
+    fs::write(settings, toml::to_string(&prefs).unwrap()).unwrap();
+    let refresh = f.ok(&["config", "refresh", "-n"]);
+    let approval = refresh
+        .split_once("Review ID: ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap();
+    f.ok(&["config", "refresh", "--confirm", approval]);
+    f.bad(&recover);
+    for hints in [
+        &["--adapter", "pi"][..],
+        &["--cwd", "project:/"],
+        &["--adapter", "omp", "--cwd", "project:/"],
+        &["--adapter", "pi", "--cwd", "project:/other"],
+        &["--adapter", "pi", "--cwd", "project:/../other"],
+    ] {
+        f.bad(&[&recover[..], hints].concat());
+    }
+    let explicit = [&recover[..], &["--adapter", "pi", "--cwd", "project:/"]].concat();
+    let review = f.json(&explicit);
+    assert_eq!(review["adapter"], "pi");
+    assert_eq!(review["cwd"], "/work/repo");
+    assert_eq!(fs::read_dir(&history).unwrap().count(), 5);
+    f.ok(&["export", "--key", wrong, "--out", "../retired.bay"]);
+    let fork = ["fork", "retired", "--key", wrong, "../retired.bay"];
+    let approval = f.json(&fork);
+    let new_id = f.ok(&[
+        &fork[..],
+        &["--confirm", approval["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let ancestry = ["--ancestry", "--id", &new_id];
+    f.bad(&[&recover[..], &ancestry].concat());
+    let args = [&explicit[..], &ancestry].concat();
+    let review = f.json(&args);
+    let imported = f.json(
+        &[
+            &args[..],
+            &["--confirm", review["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert_eq!(imported["imported"], review["new_id"]);
+    let status = f.json(&["entry", "status", "--id", &new_id]);
+    assert_eq!(status["entry"]["kind"], "shell");
+    assert!(status["pi"].is_null());
 }
 
 #[test]

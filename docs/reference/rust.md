@@ -232,7 +232,15 @@ bay entry select NEW_ID   # optional, after inspecting the recovered conversatio
 
 Use the same workspace, native adapter and working directory. Restore writes a new plaintext conversation into the private home. It does not overwrite, select or start it. The preview names the new ID. After a lost response check that ID rather than assuming the import failed. The key is not installed in the workspace.
 
-After `bay fork`, use `bay ancestry --id recovered` to find the source point. Preview `bay restore POINT --id recovered --session-only --ancestry --key "$keys/session" -n` and confirm with its own `--confirm PLAN_ID`. The archived entry must still describe the native adapter and working directory that saved the conversation. This copies only a new conversation into the fork's private home; the offline shell remains the default. Reinstall and approve the harness separately. There is no combined file restore from ancestry.
+After `bay fork`, use `bay ancestry --id recovered` to find the source point. Preview `bay restore POINT --id recovered --session-only --ancestry --key "$keys/session" -n` and confirm with its own `--confirm PLAN_ID`. This copies only a new conversation into the fork's private home; the offline shell remains the default. Reinstall and approve the harness separately. There is no combined file restore from ancestry.
+
+**Changed the default to a shell or moved to another subfolder?** Save the original adapter and project-relative directory alongside the checkpoint ID. Normally Bay uses the current entry or the fork's archived entry. If that changed, provide both original values on preview and confirmation. For example, for Pi started at the project root:
+
+```sh
+bay restore POINT --session-only --adapter pi --cwd project:/ --key "$keys/session" -n
+```
+
+Use `--adapter omp --cwd project:/backend` for OMP started under `backend`. Add `--ancestry` for a source checkpoint in a fork. The values must match the encrypted checkpoint exactly; they cannot move the conversation to a new directory, launch a harness or change the entry. These options apply only to session-only recovery.
 
 **Files only** is the default, even for a point with a conversation. For **files and conversation**, replace `--session-only` with `--include-session` on both restore commands. Review all file changes. For Live this replaces the original folder; stop external writers first. For a paired point it restores the Draft, not the host. This is ordered recovery, not an atomic transaction across both directories: the new conversation is imported first and remains available if file restore fails. Re-preview files alone to finish. File Undo does not erase the recovered conversation. An encrypted checkpoint is not a full backup.
 

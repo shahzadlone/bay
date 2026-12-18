@@ -74,7 +74,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint reset [--include-session --key KEY --quiesced] [-n | --confirm PLAN]
   bay checkpoint budget BYTES|10GiB|unlimited [-n | --confirm PLAN]
   bay restore POINT [--path RELATIVE] [-n | --confirm PLAN]
-  bay restore POINT --session-only [--ancestry] --key KEY [-n | --confirm PLAN]
+  bay restore POINT --session-only [--ancestry] [--adapter omp|pi --cwd project:/PATH] --key KEY [-n | --confirm PLAN]
   bay restore POINT --include-session --key KEY [-n | --confirm PLAN]
   bay restore --undo RECEIPT [-n | --confirm PLAN]
   bay entry status|reset|select UUID      manage native conversation or exec receipt
