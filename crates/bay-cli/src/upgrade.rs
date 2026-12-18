@@ -58,6 +58,13 @@ fn publish(root: &Path, stage: &Path, intent: &Intent) -> Result<()> {
     let base = root.join("workspaces");
     let ws = stage.join(intent.id.to_string());
     let target = base.join(intent.id.to_string());
+    require!(
+        !root
+            .join("registrations")
+            .join(intent.id.to_string())
+            .try_exists()?,
+        "upgrade UUID already registered; check bay trash list"
+    );
     let cfg = config::load(root, &ws)?;
     require!(
         cfg.name == intent.name

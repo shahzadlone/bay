@@ -163,7 +163,9 @@ pub(crate) fn check_inventory(root: &Path, paths: &[PathBuf]) -> Result<()> {
         private(&entry.path())?;
         let expected = base.join(entry.file_name());
         require!(
-            paths.binary_search(&expected).is_ok(),
+            paths.binary_search(&expected).is_ok()
+                || crate::trash::archived(root, &entry.file_name().to_string_lossy())?
+                || crate::trash::purged(root, &entry.file_name().to_string_lossy())?,
             "registered workspace unavailable: {expected:?}; restore the original storage before automatic selection"
         );
     }

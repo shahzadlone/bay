@@ -106,10 +106,16 @@ fn lock(ws: &Path) -> Result<File> {
 /// withheld grants must be explicitly withdrawn before migration.
 pub fn require_ungranted(ws: &Path) -> Result<File> {
     let guard = lock(ws)?;
+    check_ungranted(ws)?;
+    Ok(guard)
+}
+
+/// Read-only preflight. Publication must still hold `require_ungranted`.
+pub fn check_ungranted(ws: &Path) -> Result<()> {
     if Config::read(ws)?.is_some_and(|record| !record.config.grants.is_empty()) {
         return Err(Error::Granted);
     }
-    Ok(guard)
+    Ok(())
 }
 
 fn drain(file: &File) -> Result<()> {

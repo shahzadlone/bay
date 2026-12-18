@@ -182,7 +182,7 @@ fn resolved(ws: &Path, root: &File, path: &str) -> Result<Option<(File, Option<S
     let pin: Pin = serde_json::from_reader(descriptor.take(513)).map_err(|_| Error::StagedTool)?;
     let base = ws
         .parent()
-        .filter(|p| p.ends_with("workspaces") || p.ends_with("trials"))
+        .filter(|p| p.ends_with("workspaces") || p.ends_with("trials") || p.ends_with("trash"))
         .and_then(Path::parent)
         .ok_or(Error::StagedTool)?;
     if !valid(&pin.sha256) {

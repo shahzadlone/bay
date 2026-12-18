@@ -34,6 +34,14 @@ impl Inventory {
         for ws in store::workspaces(root)? {
             inventory.record(root, &ws, false)?;
         }
+        let trash = root.join("trash");
+        if present(&trash)? {
+            for item in fs::read_dir(trash)? {
+                let path = item?.path();
+                store::private(&path)?;
+                inventory.record(root, &path, false)?;
+            }
+        }
         let trials = root.join("trials");
         if present(&trials)? {
             for item in fs::read_dir(trials)? {
@@ -63,7 +71,13 @@ impl Inventory {
                 .into_string()
                 .map_err(|_| Error::Refused("unknown tool pin".into()))?;
             if let Some(pin) = bay_sandbox::tools::shared_digest(ws, &name)? {
-                let kind = if attempt { "trial" } else { "workspace" };
+                let kind = if attempt {
+                    "trial"
+                } else if ws.parent().is_some_and(|p| p.ends_with("trash")) {
+                    "trash"
+                } else {
+                    "workspace"
+                };
                 self.pins
                     .entry(pin)
                     .or_default()

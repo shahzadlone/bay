@@ -178,7 +178,7 @@ struct Request<'a> {
     workspace: &'a Workspace,
 }
 
-fn check_overlap(root: &Path, workspace: &Workspace) -> Result<()> {
+pub(crate) fn check_overlap(root: &Path, workspace: &Workspace) -> Result<()> {
     let Some(src) = workspace.source.as_deref() else {
         return Ok(());
     };
@@ -426,6 +426,14 @@ pub(crate) fn select(
         let records = root.join("registrations");
         if present(&records)? {
             store::private(&records)?;
+            require!(
+                !crate::trash::archived(root, key)?,
+                "workspace in trash; review bay trash restore {key} -n"
+            );
+            require!(
+                !crate::trash::purged(root, key)?,
+                "workspace permanently purged"
+            );
             require!(
                 !present(&records.join(key))?,
                 "registered workspace unavailable: {ws:?}; restore the original storage"
