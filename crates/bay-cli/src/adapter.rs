@@ -16,7 +16,21 @@ use std::{
 };
 use uuid::Uuid;
 
-pub(crate) fn serve(root: &Path, owner: String) -> Result<()> {
+pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
+    let observer = match args {
+        [] => None,
+        [cmd, ..] if cmd == "transfer" => Some(bay_transfer::TransferObserver::bind(args)?),
+        _ => {
+            return Err(crate::Error::Refused(
+                "expected adapter or adapter transfer".into(),
+            ));
+        }
+    };
+    let features: &[&str] = if observer.is_some() {
+        &[api::TRANSFER_INSPECT]
+    } else {
+        api::FEATURES
+    };
     let mut reader = io::stdin().lock();
     let mut writer = io::stdout().lock();
     let hello: Hello = api::read_json(&mut reader)?;
@@ -25,15 +39,15 @@ pub(crate) fn serve(root: &Path, owner: String) -> Result<()> {
             && hello
                 .required
                 .iter()
-                .all(|f| api::FEATURES.contains(&f.as_str())),
+                .all(|f| features.contains(&f.as_str())),
         "unsupported protocol or required capability"
     );
     api::write_json(
         &mut writer,
         &Welcome {
             major: 1,
-            features: api::FEATURES.iter().map(|s| s.to_string()).collect(),
-            owner,
+            features: features.iter().map(|s| s.to_string()).collect(),
+            owner: owner.clone(),
             max_data: api::MAX_DATA,
             max_ms: api::MAX_MS,
         },
@@ -43,7 +57,25 @@ pub(crate) fn serve(root: &Path, owner: String) -> Result<()> {
         let req: Request = api::read_json(&mut reader)?;
         let bytes = Kind::Input.read(&mut reader)?;
         let mut response = Response::new(req.request);
-        if dispatch(root, req.action, &bytes, &mut response).is_err() {
+        if let Some(bound) = &observer {
+            response.meta.state = match req.action {
+                Action::TransferInspect {
+                    owner: expected,
+                    transfer,
+                } if bytes.is_empty() => {
+                    if !bound.matches(transfer) || owner != expected || store::owner(root)? != owner
+                    {
+                        State::Stale
+                    } else if let Ok(progress) = bound.inspect(root) {
+                        response.out = progress;
+                        State::Ready
+                    } else {
+                        State::SetupFailed
+                    }
+                }
+                _ => State::PolicyDenied,
+            };
+        } else if dispatch(root, req.action, &bytes, &mut response).is_err() {
             response = Response::new(req.request);
         }
         api::write_json(&mut writer, &response.meta)?;
@@ -148,6 +180,10 @@ pub(crate) fn trial_exec(root: &Path, id: Uuid, argv: Vec<String>) -> Result<()>
 }
 fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) -> Result<()> {
     let id = match action {
+        Action::TransferInspect { .. } => {
+            response.meta.state = State::Unsupported;
+            return Ok(());
+        }
         Action::GroupInventory {
             owner,
             group,

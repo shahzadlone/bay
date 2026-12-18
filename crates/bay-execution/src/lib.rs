@@ -2,6 +2,8 @@
 //! No process inside a workspace receives this transport.
 mod group;
 pub use group::{GROUP_INVENTORY, GroupInventory, GroupMember, Resource};
+mod progress;
+pub use progress::{TRANSFER_INSPECT, TransferPhase, TransferProgress};
 mod pipes;
 mod transfer;
 pub use pipes::{Control, Output};
@@ -19,6 +21,8 @@ pub enum Error {
     Unsupported,
     #[error("group inventory unavailable: {0:?}")]
     Group(State),
+    #[error("transfer inspection unavailable: {0:?}")]
+    Transfer(State),
 }
 pub fn run(
     command: &mut std::process::Command,
@@ -102,6 +106,10 @@ pub struct Provision {
 #[derive(Deserialize, Serialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    TransferInspect {
+        owner: String,
+        transfer: Uuid,
+    },
     GroupInventory {
         owner: String,
         group: Uuid,

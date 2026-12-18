@@ -61,6 +61,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay emergency-stop --all               stop owned terminals, batches and Trials (not VMs)
   bay exec ID -- COMMAND ...             batch command on stopped workspace
   bay adapter                            private framed host stdio (v1)
+  bay adapter transfer --resume ID --key KEY --out DEST ARCHIVE    read-only observation pipe
   bay trial create | list | inspect | exec | import | promote | discard
   bay checkpoint [--save-anyway] [--label TEXT]   save a recovery point
   bay checkpoint create --scope paired --quiesced [--name TEXT] [-n | --confirm PLAN]
@@ -193,7 +194,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
         "registry" if args.get(1).is_some_and(|verb| verb == "backfill") => {
             store::backfill(&root, &owner, &args[2..])
         }
-        "adapter" if args.len() == 1 => adapter::serve(&root, owner),
+        "adapter" => adapter::serve(&root, owner, &args[1..]),
         "owner" if args.len() == 1 => {
             println!("{owner}");
             Ok(())

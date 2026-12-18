@@ -51,9 +51,13 @@ impl Host {
         host
     }
     fn connect(&self) -> Pipe {
+        self.pipe(&[], "batch")
+    }
+    fn pipe(&self, args: &[&str], feature: &str) -> Pipe {
         let mut child = self
             .command()
             .arg("adapter")
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -61,7 +65,7 @@ impl Host {
         let client = Client::connect(
             child.stdout.take().unwrap(),
             child.stdin.take().unwrap(),
-            vec!["batch".into()],
+            vec![feature.into()],
         )
         .unwrap();
         Pipe { child, client }
@@ -143,6 +147,95 @@ fn group_graph_requires_owner_and_revision_but_never_starts_the_member() {
     );
     assert!(!h.workspace().join("scope").exists());
     assert!(!h.workspace().join("control.sock").exists());
+}
+
+#[test]
+fn transfer_pipe_can_only_observe_one_preselected_copy() {
+    use bay_execution::{TRANSFER_INSPECT, TransferPhase};
+    use std::os::unix::fs::PermissionsExt;
+    let h = Host::new();
+    let dir = h.dir.path();
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let owner = h.cli(&["owner"]);
+    let key = dir.join("key");
+    let key = key.to_str().unwrap();
+    let out = dir.join("copy");
+    let to = out.to_str().unwrap();
+    let source = dir.join("archive");
+    let from = source.to_str().unwrap();
+    fs::write(h.workspace().join("project/payload"), vec![42u8; 2 << 20]).unwrap();
+    h.cli(&["keygen", key]);
+    h.cli(&["export", "--id", "trial", "--key", key, "--out", from]);
+    let start: serde_json::Value = serde_json::from_str(&h.cli(&[
+        "transfer",
+        "--key",
+        key,
+        "--out",
+        to,
+        "--max-chunks",
+        "1",
+        from,
+    ]))
+    .unwrap();
+    let id = start["transfer_id"].as_str().unwrap();
+    let transfer = id.parse().unwrap();
+    let args = ["transfer", "--key", key, "--out", to, "--resume", id, from];
+    let mut pipe = h.pipe(&args, TRANSFER_INSPECT);
+    assert_eq!(pipe.client.welcome.features, [TRANSFER_INSPECT]);
+    let progress = pipe.client.inspect_transfer(&owner, transfer).unwrap();
+    assert_eq!(progress.phase, TransferPhase::Paused);
+    assert_eq!(progress.verified_bytes, 1 << 20);
+    assert_eq!(progress.missing_bytes, start["missing_bytes"]);
+    assert!(
+        pipe.client
+            .inspect_transfer(&owner, Uuid::new_v4())
+            .is_err()
+    );
+    assert!(
+        h.connect()
+            .client
+            .inspect_transfer(&owner, transfer)
+            .is_err()
+    );
+    for (action, data, expected) in [
+        (
+            Action::TransferInspect {
+                owner: "other".into(),
+                transfer,
+            },
+            &[][..],
+            State::Stale,
+        ),
+        (
+            Action::TransferInspect {
+                owner: owner.clone(),
+                transfer,
+            },
+            &b"resume"[..],
+            State::PolicyDenied,
+        ),
+        (
+            Action::Inspect { workspace: h.id },
+            &[][..],
+            State::PolicyDenied,
+        ),
+    ] {
+        let (reply, out, err) = pipe.call(action, data);
+        assert_eq!(reply.state, expected);
+        assert!(out.is_empty() && err.is_empty());
+    }
+    assert!(!out.exists());
+    h.cli(&args);
+    assert_eq!(
+        pipe.client
+            .inspect_transfer(&owner, transfer)
+            .unwrap()
+            .phase,
+        TransferPhase::Complete
+    );
+    fs::write(&out, "changed").unwrap();
+    assert!(pipe.client.inspect_transfer(&owner, transfer).is_err());
+    assert_eq!(fs::read(out).unwrap(), b"changed");
 }
 
 fn exec(target: &Target, operation: Uuid, cmd: &str, ms: u64) -> Action {

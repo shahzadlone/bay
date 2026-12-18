@@ -343,6 +343,8 @@ bay verify --key "$lab/key" "$lab/second.bay"
 
 `--inspect` requires an existing transfer ID and no copy limits. Use it between invocations, not while another process holds the transfer lock. It authenticates the manifest and rechecks completed chunks without appending, repairing or publishing. `paused` excludes any incomplete tail from verified bytes. `staged` means all bytes verified but the destination has not been published; resume without `--inspect` to finish. `complete` means the published file verified, not that ownership moved.
 
+For a trusted host UI, launch `bay adapter transfer --resume TRANSFER_ID --key KEY --out DEST ARCHIVE` over private framed stdio. Require `transfer_inspect_v1` and call `Client::inspect_transfer` with the trusted registry owner and transfer UUID. Only the launcher chooses paths; the client cannot supply new paths, resume the copy or run workspace actions on this pipe. The regular `bay adapter` does not offer this capability. A failed observation is not evidence of zero progress or permission to start over.
+
 If `phase` is `paused` **or the final reply was lost**, retry with `--resume` and the same inputs. Keep the private `.bay-transfer-ID` directory beside the archive. Its sealed manifest lets Bay verify the completed destination and return `complete` with zero additional bytes copied. Removing the receipt after completion disables replay but not standalone Verify or Import. Changing the original, substituting another destination or losing the receipt requires independent inspection. A committed destination is never overwritten.
 
 Transfer does not move a writer or copy the key. Incremental kits and owner-bound moves are unsupported. A second file on the same disk is **not** an independent backup.

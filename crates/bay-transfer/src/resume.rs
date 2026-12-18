@@ -86,6 +86,45 @@ impl Progress {
     }
 }
 
+/// Operator-selected host paths stay on the host. The observer cannot create
+/// a transfer, resume it or select another receipt from a client request.
+pub struct TransferObserver(Args);
+
+impl TransferObserver {
+    pub fn bind(args: &[String]) -> Result<Self> {
+        use clap::Parser;
+        #[derive(Parser)]
+        #[command(name = "bay adapter transfer")]
+        struct Binding {
+            #[arg(long)]
+            key: PathBuf,
+            #[arg(long)]
+            out: PathBuf,
+            #[arg(long)]
+            resume: Uuid,
+            archive: PathBuf,
+        }
+        let host = Binding::try_parse_from(args)?;
+        Ok(Self(Args {
+            key: host.key,
+            out: host.out,
+            archive: host.archive,
+            resume: Some(host.resume),
+            inspect: true,
+            bytes_per_second: None,
+            max_chunks: None,
+        }))
+    }
+
+    pub fn matches(&self, id: Uuid) -> bool {
+        self.0.resume == Some(id)
+    }
+
+    pub fn inspect(&self, root: &Path) -> Result<Vec<u8>> {
+        Ok(serde_json::to_vec(&transfer(root, &self.0)?)?)
+    }
+}
+
 struct Plan {
     id: Uuid,
     source: File,

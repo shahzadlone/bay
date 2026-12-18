@@ -7,6 +7,7 @@ pub use group::{GroupKit, export_group};
 mod incremental;
 mod legacy;
 mod resume;
+pub use resume::TransferObserver;
 mod storage;
 mod stream;
 mod workspace;
