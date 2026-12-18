@@ -14,7 +14,9 @@ use std::{
 
 const HELP: &str = "j/k or arrows   Select a workspace. Home/End jump to the first/last match.
 /   Search names, IDs and entry types. Enter keeps the filter. Esc cancels editing.
-Esc   Clear an accepted filter. R refreshes local observations without fetching.
+f   Cycle running, detached, stopped, attention, retired and all.
+m   Cycle Draft, Live and all. v cycles barriers. Filters combine with search.
+Esc   Clear all accepted filters. R refreshes local observations without fetching.
 p   Inspect the next open. A preview never authorizes an action.
 Enter   Review opening or rejoining the selected workspace.
 s   Start without entering. w requests an output-only view.

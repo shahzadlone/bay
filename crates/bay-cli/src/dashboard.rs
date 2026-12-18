@@ -263,14 +263,78 @@ struct PriorSearch {
 }
 
 #[derive(Default)]
+struct Filters {
+    phase: usize,
+    mode: usize,
+    barrier: usize,
+}
+
+impl Filters {
+    const PHASES: [&str; 6] = [
+        "all",
+        "running",
+        "detached",
+        "stopped",
+        "attention",
+        "retired",
+    ];
+    const MODES: [&str; 3] = ["all", "copy", "original"];
+    const BARRIERS: [&str; 6] = ["all", "process", "container", "gvisor", "microvm", "fullvm"];
+
+    fn matches(&self, row: &Value) -> bool {
+        let phase = match Self::PHASES[self.phase] {
+            "all" => true,
+            "attention" => {
+                matches!(text(row, "phase"), "unknown" | "failed" | "maintenance")
+                    || matches!(text(row, "settings_review"), "pending" | "unavailable")
+            }
+            status => row["phase"] == status,
+        };
+        let barrier = if row["version"] == 2 {
+            text(row, "barrier")
+        } else {
+            "microvm"
+        };
+        phase
+            && (self.mode == 0 || row["mode"] == Self::MODES[self.mode])
+            && (self.barrier == 0 || barrier == Self::BARRIERS[self.barrier])
+    }
+
+    fn cycle(&mut self, key: char) {
+        match key {
+            'f' => self.phase = (self.phase + 1) % Self::PHASES.len(),
+            'm' => self.mode = (self.mode + 1) % Self::MODES.len(),
+            'v' => self.barrier = (self.barrier + 1) % Self::BARRIERS.len(),
+            _ => unreachable!(),
+        }
+    }
+
+    fn header(&self) -> String {
+        if self.phase == 0 && self.mode == 0 && self.barrier == 0 {
+            return String::new();
+        }
+        format!(
+            "  f:{} m:{} v:{}",
+            Self::PHASES[self.phase],
+            ["all", "Draft", "Live"][self.mode],
+            Self::BARRIERS[self.barrier]
+        )
+    }
+}
+
+#[derive(Default)]
 struct Selection {
     index: Option<usize>,
+    filters: Filters,
     query: String,
     save_review: Option<String>,
 }
 
 impl Selection {
     fn matches(&self, row: &Value) -> bool {
+        if !self.filters.matches(row) {
+            return false;
+        }
         self.query.is_empty()
             || name(row).to_ascii_lowercase().contains(self.query.as_str())
             || text(row, "id").contains(self.query.as_str())
@@ -526,15 +590,16 @@ fn choose(
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
         writeln!(
             out,
-            " BAY   Workspaces  {}/{}  /{}\r\n\r",
+            " BAY   Workspaces  {}/{}  /{}{}\r\n\r",
             filtered.len(),
             items.len(),
-            selection.query
+            selection.query,
+            selection.filters.header()
         )?;
         if items.is_empty() {
             writeln!(out, " No workspaces · bay enroll --help\r")?;
         } else if filtered.is_empty() {
-            writeln!(out, " No matches · Esc cancels or clears search\r")?;
+            writeln!(out, " No matches · Esc cancels search or clears filters\r")?;
         }
         let mut clipped_git = None;
         for (i, (index, row)) in filtered
@@ -650,7 +715,7 @@ fn choose(
         } else {
             writeln!(
                 out,
-                " Enter open  p plan  s start  S stop  w watch  c save  C save+stop  h history  a Apply  b Absorb  / find  R refresh  ? keys  q quit\r"
+                " Enter open  p plan  s/S start/stop  w watch  c/C save/+stop  h history  a/b Apply/Absorb  / find  f/m/v filters  R refresh  ? keys  q quit\r"
             )?;
         }
         write!(out, " {notice}")?;
@@ -729,7 +794,14 @@ fn choose(
                     identity,
                 });
             }
-            KeyCode::Esc => selection.query.clear(),
+            KeyCode::Esc => {
+                selection.query.clear();
+                selection.filters = Filters::default();
+            }
+            KeyCode::Char(c @ ('f' | 'm' | 'v')) if key.modifiers.is_empty() => {
+                selection.filters.cycle(c);
+                selection.filter(items);
+            }
             _ if filtered.is_empty() => (),
             KeyCode::Home => selection.index = Some(filtered[0].0),
             KeyCode::End => selection.index = Some(filtered[filtered.len() - 1].0),
