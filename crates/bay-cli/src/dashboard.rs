@@ -13,12 +13,12 @@ use serde_json::{Value, json};
 use std::{
     io::{self, IsTerminal, Write},
     path::Path,
-    sync::mpsc,
     thread,
-    time::Duration,
 };
 
 mod history;
+mod refresh;
+use refresh::{Inventory, Monitor};
 
 fn local(ws: &Path, cfg: &Config, live: bool) -> Value {
     let phase = if live {
@@ -39,6 +39,7 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     value["settings_pending"] = (review != "current").into();
     value["settings_review"] = review.into();
     value["checkpoints"] = cfg.checkpoints.effective();
+    value["lifecycle"] = cfg.lifecycle.summary();
     value["entry_argv"] =
         if cfg.barrier.private_kernel() && cfg.entry.kind == "shell" && cfg.entry.argv.is_empty() {
             json!(["/bin/sh"])
@@ -103,6 +104,7 @@ fn rows(root: &Path, live: bool, git: bool, interactive: bool) -> Result<Vec<Val
         let mut value = local(&ws, &cfg, live);
         if interactive {
             value["settings_review"] = preference_state(root, &ws, &cfg).into();
+            value["owner"] = cfg.owner.into();
         }
         if git {
             value["git"] = git_label(root, &value).into();
@@ -172,7 +174,12 @@ pub(crate) fn list(root: &Path, args: &[String]) -> Result<()> {
 struct Screen;
 impl Drop for Screen {
     fn drop(&mut self) {
-        let _ = execute!(io::stdout(), cursor::Show, terminal::LeaveAlternateScreen);
+        let _ = execute!(
+            io::stdout(),
+            event::DisableFocusChange,
+            cursor::Show,
+            terminal::LeaveAlternateScreen
+        );
         let _ = terminal::disable_raw_mode();
     }
 }
@@ -182,7 +189,9 @@ fn current(root: &Path, row: &Value) -> Result<Config> {
     store::private(&ws)?;
     let cfg = config::load(root, &ws)?;
     require!(
-        row["generation"] == cfg.generation && row["name"] == cfg.name,
+        row["generation"] == cfg.generation
+            && row["name"] == cfg.name
+            && row.get("owner").is_none_or(|owner| owner == &cfg.owner),
         "Workspace changed; review the refreshed row"
     );
     Ok(cfg)
@@ -206,39 +215,46 @@ fn observe(root: &Path, row: &Value) -> Result<String> {
 
 #[derive(Default)]
 struct Selection {
-    index: usize,
+    index: Option<usize>,
     query: String,
     save_review: Option<String>,
 }
 
+impl Selection {
+    fn matches(&self, row: &Value) -> bool {
+        self.query.is_empty() || name(row).to_lowercase().contains(self.query.as_str())
+    }
+
+    // Only an operator edit (not a reload) may move to the first search result.
+    fn filter(&mut self, items: &[Value]) {
+        if self.index.is_none_or(|i| !self.matches(&items[i])) {
+            self.index = items.iter().position(|row| self.matches(row));
+        }
+    }
+}
+
 fn snapshot(
     root: &Path,
-    items: &[Value],
+    inventory: &mut Inventory,
     selection: &mut Selection,
     notice: &mut String,
 ) -> Result<&'static str> {
-    let trials = crate::trial::rows(root);
     terminal::enable_raw_mode()?;
     let _screen = Screen;
-    execute!(io::stdout(), terminal::EnterAlternateScreen, cursor::Hide)?;
+    execute!(
+        io::stdout(),
+        terminal::EnterAlternateScreen,
+        cursor::Hide,
+        event::EnableFocusChange
+    )?;
     let action = thread::scope(|scope| {
-        let (tx, rx) = mpsc::channel();
-        scope.spawn(move || {
-            for (index, row) in items.iter().enumerate() {
-                if row["version"] == 2 {
-                    let label = git_label(root, row);
-                    if tx.send((index, label)).is_err() {
-                        break;
-                    }
-                }
-            }
-        });
-        choose(root, items, selection, notice, rx, trials.as_deref().ok())
+        let mut monitor = Monitor::new(scope, root);
+        choose(root, inventory, selection, notice, &mut monitor)
     })?;
     // Join the Git observer before opening any writer lock. A concurrently
     // spawned helper can inherit a flock until exec, even with CLOEXEC.
     if matches!(action, "apply" | "absorb") {
-        let row = &items[selection.index];
+        let row = &inventory.items[selection.index.unwrap()];
         let ws = root.join("workspaces").join(text(row, "id"));
         let source = if action == "apply" {
             bay_reconcile::Source::Draft
@@ -249,7 +265,7 @@ fn snapshot(
             .unwrap_or_else(|e| format!("{action} failed: {}", e.to_string().escape_debug()));
     }
     if action == "history" {
-        *notice = match history::show(root, &items[selection.index]) {
+        *notice = match history::show(root, &inventory.items[selection.index.unwrap()]) {
             Ok(()) => String::new(),
             Err(e) => format!("History unavailable: {}", e.to_string().escape_debug()),
         };
@@ -265,11 +281,15 @@ fn invoke(root: &Path, row: &Value, action: &str, review: Option<&str>) -> Resul
     };
     if row["version"] == 2 {
         let cfg = current(root, row)?;
+        let ws = root.join("workspaces").join(text(row, "id"));
+        require!(
+            row["phase"] != "unknown" && row["phase"] == runtime::state(&ws),
+            "Workspace state changed or unknown; review the refreshed row"
+        );
         if matches!(action, "checkpoint" | "stop" | "checkpoint-stop") {
             let hash = review.ok_or_else(|| {
                 crate::Error::Refused("Checkpoint impact unknown; inspect History first".into())
             })?;
-            let ws = root.join("workspaces").join(text(row, "id"));
             if action == "checkpoint" {
                 return actions::manual_save(root, &ws, &cfg, &args, false, Some(hash));
             }
@@ -278,6 +298,16 @@ fn invoke(root: &Path, row: &Value, action: &str, review: Option<&str>) -> Resul
             }
             return runtime::client(&ws, &cfg, &format!("reviewed {hash} {action}"));
         }
+    } else {
+        let project = bay_core::resolve(root, Some(text(row, "id")))?;
+        require!(
+            row["owner"] == project.owner
+                && row["generation"] == project.generation
+                && row["vm"] == project.vm
+                && row["phase"] == project.phase,
+            "Workspace changed; review the refreshed row"
+        );
+        return crate::vm(root, args, &project.id);
     }
     args.extend(["--id".into(), text(row, "id").into()]);
     crate::dispatch(root, args, false)
@@ -288,38 +318,31 @@ pub(crate) fn browse(root: &Path) -> Result<()> {
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "bay -i needs a terminal; use bay list"
     );
-    let mut selection = Selection::default();
+    let mut inventory = Inventory::read(root)?;
+    let mut selection = Selection {
+        index: (!inventory.items.is_empty()).then_some(0),
+        ..Selection::default()
+    };
     let mut notice = String::new();
-    let mut items = rows(root, true, false, true)?;
     loop {
-        let action = snapshot(root, &items, &mut selection, &mut notice)?;
-        let selected = selection.index;
+        let action = snapshot(root, &mut inventory, &mut selection, &mut notice)?;
         if action == "quit" {
             return Ok(());
         }
-        let id = items.get(selected).map(|r| text(r, "id").to_owned());
-        let reviewed = matches!(action, "history" | "apply" | "absorb");
-        if !reviewed {
+        if !matches!(action, "history" | "apply" | "absorb") {
             notice.clear();
-        }
-        if let Some(row) = items.get(selected) {
-            if !reviewed && action != "refresh" {
-                if let Err(e) = invoke(root, row, action, selection.save_review.as_deref()) {
-                    let reason = e.to_string();
-                    let summary = match action {
-                        "stop" | "checkpoint-stop" => "Stop failed · check status before retrying",
-                        "checkpoint" => "Save failed · check history before retrying",
-                        _ => "Action failed",
-                    };
-                    notice = format!("{summary}: {}", reason.escape_debug());
-                }
+            let row = &inventory.items[selection.index.unwrap()];
+            if let Err(e) = invoke(root, row, action, selection.save_review.as_deref()) {
+                let reason = e.to_string();
+                let summary = match action {
+                    "stop" | "checkpoint-stop" => "Stop failed · check status before retrying",
+                    "checkpoint" => "Save failed · check history before retrying",
+                    _ => "Action failed",
+                };
+                notice = format!("{summary}: {}", reason.escape_debug());
             }
         }
-        items = rows(root, true, false, true)?;
-        selection.index = items
-            .iter()
-            .position(|r| Some(text(r, "id")) == id.as_deref())
-            .unwrap_or(0);
+        inventory.replace(Inventory::read(root), &mut selection, true);
     }
 }
 
@@ -351,49 +374,37 @@ fn save_effect(root: &Path, row: &Value, op: &str) -> Result<(String, String)> {
 
 fn choose(
     root: &Path,
-    items: &[Value],
+    inventory: &mut Inventory,
     selection: &mut Selection,
-    notice: &str,
-    updates: mpsc::Receiver<(usize, String)>,
-    trials: Option<&[Value]>,
+    notice: &mut String,
+    monitor: &mut Monitor<'_, '_>,
 ) -> Result<&'static str> {
-    let mut git = vec![None; items.len()];
-    let mut outstanding = items.iter().filter(|row| row["version"] == 2).count();
     let mut out = io::stdout();
     let mut pending = None;
     let mut effect = String::new();
-    let Selection {
-        index: selected,
-        query,
-        save_review,
-    } = selection;
     let mut searching = false;
-    'draw: loop {
-        for (index, label) in updates.try_iter() {
-            git[index] = Some(label);
-            outstanding -= 1;
+    loop {
+        if pending.is_none() {
+            monitor.advance(inventory, selection)?;
         }
+        let items = &inventory.items;
         let (width, height) = terminal::size()?;
         let lines = usize::from(height.saturating_sub(13)).max(1);
         let filtered: Vec<_> = items
             .iter()
             .enumerate()
-            .filter(|(_, v)| query.is_empty() || name(v).to_lowercase().contains(query.as_str()))
+            .filter(|(_, v)| selection.matches(v))
             .collect();
         let pos = filtered
             .iter()
-            .position(|(index, _)| index == selected)
-            .unwrap_or(0);
-        if let Some((index, _)) = filtered.get(pos) {
-            *selected = *index;
-        }
+            .position(|(index, _)| Some(*index) == selection.index);
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
         writeln!(
             out,
             " BAY   Workspaces  {}/{}  /{}\r\n\r",
             filtered.len(),
             items.len(),
-            query
+            selection.query
         )?;
         if items.is_empty() {
             writeln!(out, " No workspaces · bay enroll --help\r")?;
@@ -404,24 +415,22 @@ fn choose(
         for (i, (index, row)) in filtered
             .iter()
             .enumerate()
-            .skip((pos / lines) * lines)
+            .skip((pos.unwrap_or(0) / lines) * lines)
             .take(lines)
         {
-            let label = row["git"]
-                .as_str()
-                .or(git[*index].as_deref())
-                .unwrap_or("checking…");
+            let label = inventory.label(*index);
             let content = line_with_git(row, label);
             let cut = content
                 .chars()
                 .take(width.saturating_sub(4).into())
                 .collect::<String>();
-            if i == pos && cut.len() != content.len() {
+            if Some(i) == pos && cut.len() != content.len() {
                 clipped_git = Some(label);
             }
-            writeln!(out, " {} {cut}\r", if i == pos { ">" } else { " " })?;
+            writeln!(out, " {} {cut}\r", if Some(i) == pos { ">" } else { " " })?;
         }
-        if let Some((_, row)) = filtered.get(pos) {
+        let selected = pos.map(|p| filtered[p].1);
+        if let Some(row) = selected {
             writeln!(
                 out,
                 "\r\n {} · {} · Preferences: {}\r",
@@ -432,7 +441,7 @@ fn choose(
             if let Some(label) = clipped_git {
                 writeln!(out, " Repository: {label}\r")?;
             }
-            if let Some(all) = trials {
+            if let Some(all) = inventory.trials.as_deref() {
                 let mut count = 0;
                 let mut expired = 0;
                 for trial in all.iter().filter(|v| v["trial"]["parent"] == row["id"]) {
@@ -486,6 +495,13 @@ fn choose(
                 writeln!(out, " {effect}\r")?;
             }
             writeln!(out, " Confirm {op}? y to continue, Esc to cancel\r")?;
+        } else if let Some(warning) = inventory.warning() {
+            writeln!(out, " {warning} · q quit\r")?;
+        } else if pos.is_none() && !filtered.is_empty() {
+            writeln!(
+                out,
+                " No selection · j/k select a workspace · / find · R refresh · q quit\r"
+            )?;
         } else {
             writeln!(
                 out,
@@ -494,14 +510,7 @@ fn choose(
         }
         write!(out, " {notice}")?;
         out.flush()?;
-        while outstanding > 0 && !event::poll(Duration::from_millis(60))? {
-            if let Ok((index, label)) = updates.try_recv() {
-                git[index] = Some(label);
-                outstanding -= 1;
-                continue 'draw;
-            }
-        }
-        let Event::Key(key) = event::read()? else {
+        let Some(Event::Key(key)) = monitor.read(inventory, pending.is_some())? else {
             continue;
         };
         if key.kind != KeyEventKind::Press {
@@ -509,6 +518,12 @@ fn choose(
         }
         if key.modifiers.contains(event::KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             return Ok("quit");
+        }
+        if !monitor.visible() {
+            if !searching && pending.is_none() && key.code == KeyCode::Char('q') {
+                return Ok("quit");
+            }
+            continue;
         }
         if let Some(op) = pending.take() {
             if key.code == KeyCode::Char('y') {
@@ -519,52 +534,63 @@ fn choose(
         if searching {
             match key.code {
                 KeyCode::Esc => {
-                    query.clear();
-                    searching = false
+                    selection.query.clear();
+                    searching = false;
                 }
-                KeyCode::Enter => searching = false,
+                KeyCode::Enter => {
+                    searching = false;
+                    continue;
+                }
                 KeyCode::Backspace => {
-                    query.pop();
+                    selection.query.pop();
                 }
-                KeyCode::Char(c) if !c.is_control() => query.push(c.to_ascii_lowercase()),
-                _ => (),
+                KeyCode::Char(c) if !c.is_control() => selection.query.push(c.to_ascii_lowercase()),
+                _ => continue,
             }
+            selection.filter(items);
             continue;
         }
+        let rust = selected.is_some_and(|row| row["version"] == 2);
         match key.code {
             KeyCode::Char('q') => return Ok("quit"),
-            KeyCode::Char('R') => return Ok("refresh"),
-            KeyCode::Char('/') => {
-                query.clear();
-                searching = true;
+            KeyCode::Char('R') => {
+                notice.clear();
+                monitor.reload(inventory, selection)?;
+                continue;
             }
-            KeyCode::Esc => query.clear(),
+            KeyCode::Char('/') | KeyCode::Esc => {
+                selection.query.clear();
+                searching = key.code == KeyCode::Char('/');
+            }
             _ if filtered.is_empty() => (),
-            KeyCode::Up | KeyCode::Char('k') => *selected = filtered[pos.saturating_sub(1)].0,
-            KeyCode::Down | KeyCode::Char('j') => {
-                *selected = filtered[(pos + 1).min(filtered.len() - 1)].0
+            KeyCode::Up | KeyCode::Char('k') => {
+                let index = pos.map_or(filtered.len() - 1, |p| p.saturating_sub(1));
+                selection.index = Some(filtered[index].0);
             }
+            KeyCode::Down | KeyCode::Char('j') => {
+                let index = pos.map_or(0, |p| (p + 1).min(filtered.len() - 1));
+                selection.index = Some(filtered[index].0);
+            }
+            _ if inventory.warning().is_some() || pos.is_none() => (),
             KeyCode::Enter => pending = Some("open"),
             KeyCode::Char('s') => pending = Some("start"),
             KeyCode::Char('S') => pending = Some("stop"),
             KeyCode::Char('c') => pending = Some("checkpoint"),
-            KeyCode::Char('C') if filtered[pos].1["version"] == 2 => {
-                pending = Some("checkpoint-stop")
-            }
+            KeyCode::Char('C') if rust => pending = Some("checkpoint-stop"),
             KeyCode::Char('w') => pending = Some("watch"),
             KeyCode::Char('h') => return Ok("history"),
-            KeyCode::Char('a') if filtered[pos].1["version"] == 2 => return Ok("apply"),
-            KeyCode::Char('b') if filtered[pos].1["version"] == 2 => return Ok("absorb"),
+            KeyCode::Char('a') if rust => return Ok("apply"),
+            KeyCode::Char('b') if rust => return Ok("absorb"),
             _ => (),
         }
         effect.clear();
-        *save_review = None;
+        selection.save_review = None;
         if let Some(op @ ("stop" | "checkpoint-stop" | "checkpoint")) = pending {
-            let row = filtered[pos].1;
+            let row = selected.unwrap();
             if row["version"] == 2 {
                 match save_effect(root, row, op) {
                     Ok((hash, summary)) => {
-                        *save_review = Some(hash);
+                        selection.save_review = Some(hash);
                         effect = summary;
                     }
                     Err(_) => return Ok(op),

@@ -1,0 +1,168 @@
+#!/usr/bin/env -S python3 -I
+"""Exercise Rust console refresh with stopped disposable Drafts and a real PTY."""
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import pty
+import select
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+
+
+FOCUS_OUT = b'\x1b[O'
+FOCUS_IN = b'\x1b[I'
+CLEAR = b'\x1b[2J'
+
+
+def exercise(bay, base):
+    state = base / 'state'
+    env = {'HOME': str(base), 'BAY_HOME': str(state), 'PATH': '/usr/bin:/bin', 'TERM': 'xterm-256color'}
+
+    def run(*args):
+        result = subprocess.run([bay, *args], env=env, cwd=base, timeout=12, check=True,
+                                text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return result.stdout.strip()
+
+    run('init')
+    ids = sorted(run('enroll', name, '--empty', '--network', 'off', '--yes')
+                 for name in ('atlas', 'atlas-other'))
+    first, target = ids
+    run('rename', 'atlas-one', '--id', first)
+    run('rename', 'atlas-two', '--id', target)
+    before = [run('checkpoint', 'list', '--id', ident) for ident in ids]
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 35, 132, 0, 0))
+    initial = termios.tcgetattr(slave)
+    process = subprocess.Popen([bay, '-i'], stdin=slave, stdout=slave, stderr=slave, env=env, cwd=base)
+    captured = bytearray()
+
+    def send(keys):
+        captured.clear()
+        os.write(master, keys)
+
+    def read_until(deadline):
+        left = deadline - time.monotonic()
+        if left <= 0 or not select.select([master], [], [], left)[0]:
+            return False
+        captured.extend(os.read(master, 65536))
+        return True
+
+    def expect(*tokens, timeout=3):
+        deadline = time.monotonic() + timeout
+        while True:
+            frame = captured.rsplit(CLEAR, 1)[-1]
+            if all(token in frame for token in tokens):
+                return frame
+            if not read_until(deadline):
+                raise AssertionError((tokens, captured[-1200:]))
+
+    def unchanged(token, seconds):
+        deadline = time.monotonic() + seconds
+        while read_until(deadline):
+            assert token not in captured, captured[-1200:]
+
+    try:
+        expect(b'2/2  /', b'> atlas-one', b'q quit')
+        assert b'\x1b[?1004h' in captured
+        send(b'/atlas\rj')
+        expect(b'2/2  /atlas', b'> atlas-two', target.encode(), b'q quit')
+
+        # Hidden terminals don't poll. Regaining focus must beat the next tick.
+        send(FOCUS_OUT)
+        run('rename', 'atlas-hidden', '--id', target)
+        unchanged(b'atlas-hidden', 5.4)
+        send(FOCUS_IN)
+        expect(b'2/2  /atlas', b'> atlas-hidden', target.encode(), b'q quit')
+
+        # Change the row number without changing the selected ID. Simulate an
+        # older library without a registration marker for the withheld Draft.
+        first_ws = state / 'workspaces' / first
+        first_marker = state / 'registrations' / first
+        first_marker.rename(base / 'marker')
+        first_ws.rename(base / 'held')
+        send(FOCUS_IN)
+        expect(b'1/1  /atlas', b'> atlas-hidden', target.encode(), b'q quit')
+        (base / 'held').rename(first_ws)
+        (base / 'marker').rename(first_marker)
+        send(b'/atl')
+        expect(b'/atl', target.encode())
+        run('rename', 'atlas-timed', '--id', target)
+        expect(b'2/2  /atl', b'> atlas-timed', target.encode(), b'q quit', timeout=7)
+        send(b'as\rc')
+        expect(b'2/2  /atlas', target.encode(), b'Confirm checkpoint?')
+
+        # Neither focus events nor the timer may replace the reviewed row.
+        run('rename', 'atlas-changed', '--id', target)
+        send(FOCUS_OUT + FOCUS_IN)
+        unchanged(b'atlas-changed', 5.4)
+        send(b'y')
+        expect(b'Workspace changed', b'> atlas-changed', b'2/2  /atlas', target.encode())
+        assert [run('checkpoint', 'list', '--id', ident) for ident in ids] == before
+
+        # If only the other row matches, it must not inherit a shortcut.
+        run('rename', 'different', '--id', target)
+        send(FOCUS_IN)
+        expect(b'1/2  /atlas', b'No selection')
+        send(b'c')
+        expect(b'No selection')
+        assert b'Confirm' not in captured
+        send(b'jc')
+        expect(b'> atlas-one', first.encode(), b'Confirm checkpoint?')
+        send(b'n')
+        expect(b'1/2  /atlas', first.encode(), b'q quit')
+
+        # A missing registered workspace fails inventory validation. Keep the
+        # old list read-only across two missed observations, then recover in place.
+        first_ws.rename(base / 'missing')
+        send(FOCUS_IN)
+        expect(b'Inventory unavailable', b'actions paused')
+        send(b'c')
+        expect(b'actions paused')
+        assert b'Confirm' not in captured
+        expect(b'Inventory stale', first.encode(), timeout=12)
+        (base / 'missing').rename(first_ws)
+        send(b'R')
+        expect(b'1/2  /atlas', b'> atlas-one', first.encode(), b'Enter open')
+        # Even if the original filesystem reappears, a removed selection is
+        # disarmed until deliberate navigation. Do not implicitly select by name.
+        send(b'\x1b')
+        expect(b'2/2  /', first.encode(), b'q quit')
+        first_marker.rename(base / 'marker')
+        first_ws.rename(base / 'held')
+        send(FOCUS_IN)
+        expect(b'1/1  /', b'No selection')
+        (base / 'held').rename(first_ws)
+        (base / 'marker').rename(first_marker)
+        send(b'R')
+        expect(b'2/2  /', b'No selection')
+        send(b'\r')
+        expect(b'No selection')
+        assert b'Confirm' not in captured
+        send(b'q')
+        assert process.wait(timeout=5) == 0
+        expect(b'\x1b[?1004l', b'\x1b[?1049l')
+        assert termios.tcgetattr(slave) == initial
+        assert [run('checkpoint', 'list', '--id', ident) for ident in ids] == before
+        assert not any(state.glob('workspaces/*/control.sock'))
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        os.close(master)
+        os.close(slave)
+    print('Console: focus, idle refresh, identity, search, frozen review, stale refusal and recovery passed')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bay', type=Path, default=Path(__file__).resolve().parents[1] / 'target/debug/bay')
+    args = parser.parse_args()
+    if not __debug__ or os.getuid() == 0:
+        raise SystemExit('use unprivileged Python without -O')
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-console-') as tmp:
+        exercise(args.bay.resolve(strict=True), Path(tmp))

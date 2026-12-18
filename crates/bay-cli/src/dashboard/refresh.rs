@@ -1,0 +1,259 @@
+use super::{Selection, git_label, rows, text};
+use crate::{Error, Result};
+use crossterm::event::{self, Event};
+use serde_json::Value;
+use std::{
+    path::Path,
+    sync::Arc,
+    thread::{Scope, ScopedJoinHandle},
+    time::{Duration, Instant},
+};
+
+const INTERVAL: Duration = Duration::from_secs(5);
+
+pub(super) struct Inventory {
+    pub items: Arc<Vec<Value>>,
+    pub trials: Option<Vec<Value>>,
+    git: Vec<Option<GitObservation>>,
+    observed: Instant,
+    failed: bool,
+}
+
+struct GitObservation {
+    label: String,
+    previous: bool,
+}
+
+// Both inventories are ID-ordered, with legacy projects before Rust workspaces.
+fn key(row: &Value) -> (Option<u64>, &str) {
+    (row["version"].as_u64(), text(row, "id"))
+}
+
+impl Inventory {
+    pub fn read(root: &Path) -> Result<Self> {
+        let observed = Instant::now();
+        let items = rows(root, true, false, true)?;
+        Ok(Self {
+            git: (0..items.len()).map(|_| None).collect(),
+            items: Arc::new(items),
+            trials: crate::trial::rows(root).ok(),
+            observed,
+            failed: false,
+        })
+    }
+
+    pub fn replace(&mut self, result: Result<Self>, selection: &mut Selection, sweep: bool) {
+        let Ok(mut next) = result else {
+            self.failed = true;
+            return;
+        };
+        let selected = selection.index.and_then(|i| self.items.get(i));
+        selection.index = selected.and_then(|old| {
+            next.items.iter().position(|row| {
+                key(row) == key(old) && row["owner"] == old["owner"] && selection.matches(row)
+            })
+        });
+        if !sweep {
+            for (index, row) in next.items.iter().enumerate() {
+                if row["version"] != 2 || Some(index) == selection.index {
+                    continue;
+                }
+                let Ok(i) = self.items.binary_search_by_key(&key(row), key) else {
+                    continue;
+                };
+                let old = &self.items[i];
+                if ["owner", "generation", "phase"]
+                    .iter()
+                    .all(|k| old[*k] == row[*k])
+                {
+                    if let Some(mut git) = self.git[i].take() {
+                        if !git.previous {
+                            git.label.insert_str(0, "last: ");
+                            git.previous = true;
+                        }
+                        next.git[index] = Some(git);
+                    }
+                }
+            }
+        }
+        *self = next;
+    }
+
+    pub fn label(&self, index: usize) -> &str {
+        self.items[index]["git"]
+            .as_str()
+            .or_else(|| self.git[index].as_ref().map(|git| git.label.as_str()))
+            .unwrap_or("unknown")
+    }
+
+    fn stale(&self) -> bool {
+        self.observed.elapsed() >= 2 * INTERVAL
+    }
+
+    pub fn warning(&self) -> Option<&'static str> {
+        if self.stale() {
+            Some("Inventory stale · actions paused · R retry")
+        } else if self.failed {
+            Some("Inventory unavailable · actions paused · R retry")
+        } else {
+            None
+        }
+    }
+}
+
+enum Update {
+    Inventory(Result<Inventory>),
+    Git(usize, String),
+}
+
+// One outstanding read, never a backlog of ticks or focus events. Joining the
+// scope also fences an in-flight observer before any action or terminal handoff.
+pub(super) struct Monitor<'scope, 'env> {
+    scope: &'scope Scope<'scope, 'env>,
+    root: &'scope Path,
+    task: Option<ScopedJoinHandle<'scope, Update>>,
+    visible: bool,
+    next: Option<Instant>,
+    sweep: Option<usize>,
+}
+
+impl<'scope, 'env> Monitor<'scope, 'env> {
+    pub fn new(scope: &'scope Scope<'scope, 'env>, root: &'scope Path) -> Self {
+        Self {
+            scope,
+            root,
+            task: None,
+            visible: true,
+            next: Some(Instant::now() + INTERVAL),
+            sweep: Some(0),
+        }
+    }
+
+    fn finish(&mut self) -> Result<Update> {
+        self.task
+            .take()
+            .unwrap()
+            .join()
+            .map_err(|_| Error::Refused("Dashboard observer failed".into()))
+    }
+
+    // An explicit R is a barrier: a following keystroke belongs to the new
+    // screen, not to the previous selection or its old Trial counts.
+    pub fn reload(&mut self, inventory: &mut Inventory, selection: &mut Selection) -> Result<()> {
+        if self.task.is_some() {
+            self.finish()?;
+        }
+        inventory.replace(Inventory::read(self.root), selection, true);
+        self.sweep = Some(0);
+        self.next = Some(Instant::now() + INTERVAL);
+        Ok(())
+    }
+
+    pub fn visible(&self) -> bool {
+        self.visible
+    }
+
+    pub fn advance(&mut self, inventory: &mut Inventory, selection: &mut Selection) -> Result<()> {
+        if !self.visible {
+            return Ok(());
+        }
+        if let Some(task) = &self.task {
+            if !task.is_finished() {
+                return Ok(());
+            }
+            match self.finish()? {
+                Update::Git(i, label) => {
+                    inventory.git[i] = Some(GitObservation {
+                        label,
+                        previous: false,
+                    });
+                }
+                Update::Inventory(result) => {
+                    // A read started before losing focus can't satisfy the return.
+                    if self.next.is_none() {
+                        inventory.replace(result, selection, false);
+                        if self.sweep.is_some() {
+                            self.sweep = Some(0);
+                        }
+                        let now = Instant::now();
+                        let due = inventory.observed + INTERVAL;
+                        self.next = Some(if inventory.failed || due <= now {
+                            now + INTERVAL
+                        } else {
+                            due
+                        });
+                    }
+                }
+            }
+        }
+        let root = self.root;
+        if self.next.is_some_and(|at| at <= Instant::now()) {
+            self.next = None;
+            self.task = Some(
+                self.scope
+                    .spawn(move || Update::Inventory(Inventory::read(root))),
+            );
+        } else if !inventory.failed {
+            // Keep the entry / explicit R sweep. Automatic updates only probe the
+            // selected checkout; a registry refresh is not a fleet-wide Git scan.
+            let index = selection
+                .index
+                .filter(|&i| {
+                    inventory.items[i]["version"] == 2
+                        && inventory.git[i].as_ref().is_none_or(|git| git.previous)
+                })
+                .or_else(|| {
+                    let start = self.sweep?;
+                    let i = (start..inventory.items.len()).find(|&i| {
+                        inventory.items[i]["version"] == 2 && inventory.git[i].is_none()
+                    });
+                    self.sweep = i.map(|i| i + 1);
+                    i
+                });
+            if let Some(i) = index {
+                let items = Arc::clone(&inventory.items);
+                self.task = Some(
+                    self.scope
+                        .spawn(move || Update::Git(i, git_label(root, &items[i]))),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub fn read(&mut self, inventory: &Inventory, confirming: bool) -> Result<Option<Event>> {
+        let stale = inventory.stale();
+        if !confirming && self.visible {
+            loop {
+                let mut wait = if let Some(task) = &self.task {
+                    if task.is_finished() {
+                        return Ok(None);
+                    }
+                    Duration::from_millis(60)
+                } else {
+                    self.next.unwrap().saturating_duration_since(Instant::now())
+                };
+                if !stale {
+                    wait = wait.min((2 * INTERVAL).saturating_sub(inventory.observed.elapsed()));
+                }
+                if wait.is_zero() {
+                    return Ok(None);
+                }
+                if event::poll(wait)? {
+                    break;
+                }
+            }
+        }
+        match event::read()? {
+            Event::FocusLost => self.visible = false,
+            Event::FocusGained => {
+                if !self.visible || self.next.is_some() {
+                    self.next = Some(Instant::now());
+                }
+                self.visible = true;
+            }
+            event => return Ok(Some(event)),
+        }
+        Ok(None)
+    }
+}
