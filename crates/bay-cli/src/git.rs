@@ -9,10 +9,6 @@ use std::{
 
 // Never interpret checkout configuration on the host. Report only fixed labels
 // and numbers; branch names, paths and remote URL text are untrusted.
-pub(crate) fn status(ws: &Path, original: Option<&Path>) -> Result<String> {
-    observe(ws, original).map(|report| report.label())
-}
-
 pub(crate) fn remote_status(ws: &Path) -> bay_peers::Status {
     match observe(ws, None)
         .ok()
@@ -24,7 +20,7 @@ pub(crate) fn remote_status(ws: &Path) -> bay_peers::Status {
     }
 }
 
-fn observe(ws: &Path, original: Option<&Path>) -> Result<bay_core::git::Report> {
+pub(crate) fn observe(ws: &Path, original: Option<&Path>) -> Result<bay_core::git::Report> {
     let words: Vec<_> = bay_core::git::COMMAND
         .iter()
         .map(|s| s.to_string())

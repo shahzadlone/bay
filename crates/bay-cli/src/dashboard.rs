@@ -32,7 +32,8 @@ fn local(ws: &Path, cfg: &Config, live: bool) -> Value {
 pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bool) -> Result<()> {
     let mut value = local(ws, cfg, true);
     if git {
-        value["git"] = git_label(root, &value).into();
+        let observation = git_observation(root, &value);
+        annotate_git(&mut value, observation);
     }
     let review = preference_state(root, ws, cfg);
     let notices = bay_profiles::source_notices(root, &cfg.profiles);
@@ -75,6 +76,9 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     }
     if git {
         println!("Git: {}", text(&value, "git"));
+        if let Some(at) = value["git_observed_at"].as_str() {
+            println!("Git observed: {at} · local only");
+        }
     }
     Ok(())
 }
@@ -92,10 +96,10 @@ fn rows(root: &Path, live: bool, git: bool, interactive: bool) -> Result<Vec<Val
     for record in bay_core::list(root)? {
         let mut value = serde_json::to_value(&record)?;
         if git || interactive {
-            value["git"] = Value::String(
-                bay_core::git::last_label(root, &record)
-                    .unwrap_or_else(|_| "Git status unknown".into()),
-            );
+            let observation = bay_core::git::last_report(root, &record)
+                .map(bay_core::git::Report::into_observation)
+                .unwrap_or_else(|_| ("Git status unknown".into(), None));
+            annotate_git(&mut value, observation);
         }
         items.push(value);
     }
@@ -107,7 +111,8 @@ fn rows(root: &Path, live: bool, git: bool, interactive: bool) -> Result<Vec<Val
             value["owner"] = cfg.owner.into();
         }
         if git {
-            value["git"] = git_label(root, &value).into();
+            let observation = git_observation(root, &value);
+            annotate_git(&mut value, observation);
         }
         items.push(value);
     }
@@ -197,20 +202,27 @@ fn current(root: &Path, row: &Value) -> Result<Config> {
     Ok(cfg)
 }
 
-fn git_label(root: &Path, row: &Value) -> String {
-    observe(root, row).unwrap_or_else(|_| "unknown".into())
+type Observation = (String, Option<String>);
+
+fn annotate_git(row: &mut Value, (label, at): Observation) {
+    row["git"] = label.into();
+    row["git_observed_at"] = at.into();
 }
 
-fn observe(root: &Path, row: &Value) -> Result<String> {
+fn git_observation(root: &Path, row: &Value) -> Observation {
+    observe(root, row).unwrap_or_else(|_| ("unknown".into(), None))
+}
+
+fn observe(root: &Path, row: &Value) -> Result<Observation> {
     let cfg = current(root, row)?;
     let ws = root.join("workspaces").join(text(row, "id"));
     if ws.join("machine.json").try_exists()? {
-        return Ok("guest holds latest files · stop to inspect".into());
+        return Ok(("guest holds latest files · stop to inspect".into(), None));
     }
-    let label = crate::git::status(&ws, cfg.workspace.original())?;
+    let report = crate::git::observe(&ws, cfg.workspace.original())?;
     current(root, row)?;
     require!(!ws.join("machine.json").try_exists()?, "guest started");
-    Ok(label)
+    Ok(report.into_observation())
 }
 
 #[derive(Default)]
@@ -440,6 +452,9 @@ fn choose(
             )?;
             if let Some(label) = clipped_git {
                 writeln!(out, " Repository: {label}\r")?;
+            }
+            if let Some(at) = selection.index.and_then(|i| inventory.git_time(i)) {
+                writeln!(out, " Git observed: {at} · local only\r")?;
             }
             if let Some(all) = inventory.trials.as_deref() {
                 let mut count = 0;

@@ -580,6 +580,7 @@ def exercise(lab, scenario, legacy):
             'missing or stale stopped VM Git observation: ' + repr(git))
     row = json.loads(lab.bay('list', '--git', '--json').stdout)[0]
     require('last: Git · 2 dirty' in row['git'], 'stopped VM missing from Git dashboard')
+    require(row['git_observed_at'] == git['observed_at'], 'cached status was retimestamped')
     registration = src / 'projects' / (alpha + '.json')
     original = digest(registration)
     lab.bay(*export)

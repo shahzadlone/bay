@@ -87,7 +87,18 @@ fn status_never_attributes_cached_git_to_a_replaced_or_missing_vm() -> Result<()
         serde_json::to_value(status(root, &registry, &project, "missing"))?["git"]["kind"],
         "unknown"
     );
+    let (_, at) = status(root, &registry, &project, "stopped")
+        .git
+        .into_observation();
+    assert_eq!(at.as_deref(), Some("2025-01-01T10:00:00Z"));
     project.generation += 1;
+    assert_eq!(
+        status(root, &registry, &project, "stopped")
+            .git
+            .into_observation()
+            .1,
+        None
+    );
     assert_eq!(
         serde_json::to_value(status(root, &registry, &project, "stopped"))?["git"]["kind"],
         "unknown"

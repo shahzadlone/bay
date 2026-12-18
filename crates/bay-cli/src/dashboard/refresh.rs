@@ -1,4 +1,4 @@
-use super::{Selection, git_label, rows, text};
+use super::{Observation, Selection, git_observation, rows, text};
 use crate::{Error, Result};
 use crossterm::event::{self, Event};
 use serde_json::Value;
@@ -21,6 +21,7 @@ pub(super) struct Inventory {
 
 struct GitObservation {
     label: String,
+    at: Option<String>,
     previous: bool,
 }
 
@@ -83,7 +84,13 @@ impl Inventory {
         self.items[index]["git"]
             .as_str()
             .or_else(|| self.git[index].as_ref().map(|git| git.label.as_str()))
-            .unwrap_or("unknown")
+            .unwrap_or("checking Git…")
+    }
+
+    pub fn git_time(&self, index: usize) -> Option<&str> {
+        self.items[index]["git_observed_at"]
+            .as_str()
+            .or_else(|| self.git[index].as_ref()?.at.as_deref())
     }
 
     fn stale(&self) -> bool {
@@ -103,7 +110,7 @@ impl Inventory {
 
 enum Update {
     Inventory(Result<Inventory>),
-    Git(usize, String),
+    Git(usize, Observation),
 }
 
 // One outstanding read, never a backlog of ticks or focus events. Joining the
@@ -162,9 +169,10 @@ impl<'scope, 'env> Monitor<'scope, 'env> {
                 return Ok(());
             }
             match self.finish()? {
-                Update::Git(i, label) => {
+                Update::Git(i, (label, at)) => {
                     inventory.git[i] = Some(GitObservation {
                         label,
+                        at,
                         previous: false,
                     });
                 }
@@ -214,7 +222,7 @@ impl<'scope, 'env> Monitor<'scope, 'env> {
                 let items = Arc::clone(&inventory.items);
                 self.task = Some(
                     self.scope
-                        .spawn(move || Update::Git(i, git_label(root, &items[i]))),
+                        .spawn(move || Update::Git(i, git_observation(root, &items[i]))),
                 );
             }
         }

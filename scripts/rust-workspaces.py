@@ -310,6 +310,66 @@ def enrollment_review(base, cwd, env):
     print('Enrollment: stale Draft, Live, executable, preferences and storage rejected before publication')
 
 
+def git_observations(run, terminal, state):
+    """Local refs only. Give the remote an intentionally unreachable name."""
+    name = 'git-observation'
+    ident = run('enroll', name, '--empty', '--network', 'off', '--yes')
+    ws = state / 'workspaces' / ident
+
+    def check(label, command=None):
+        if command:
+            run('exec', ident, '--', '/bin/sh', '-ec', command)
+        row = json.loads(run('status', ident, '--git', '--json'))
+        assert row['git'] == label, row
+        if label == 'unknown':
+            assert row['git_observed_at'] is None
+        else:
+            assert re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z', row['git_observed_at']), row
+
+        def display(fd, wait, screen):
+            screen.clear()
+            os.write(fd, b'/git-observation\r')
+            wait(ident.encode())
+            if label == 'unknown':
+                wait(b'off        unknown')
+                frame = screen.rsplit(b'\x1b[2J', 1)[-1]
+                assert b'Git observed:' not in frame and b'clean' not in frame
+            else:
+                wait(label.encode())
+                wait(b'Git observed: ')
+                wait(b'local only')
+        terminal(['-i'], b'Workspaces', display)
+        assert not (ws / 'control.sock').exists()
+
+    check('Not Git')
+    check('Git · clean · no upstream', '''
+        git init -q -b main
+        git config user.email tester@example.invalid
+        git config user.name Test
+        echo base >a; git add a; git commit -qm base
+    ''')
+    check('Git · clean · in sync (local ref)', '''
+        git remote add origin https://example.invalid/no-network
+        git update-ref refs/remotes/origin/main HEAD
+        git branch -u origin/main
+    ''')
+    check('Git · 1 dirty · in sync (local ref)', 'echo staged >a; git add a')
+    check('Git · 2 dirty · in sync (local ref)', 'echo edited >a; echo untracked >b')
+    check('Git · clean · 1 ahead, 0 behind', 'git add a b; git commit -qm local')
+    check('Git · clean · 1 ahead, 1 behind', '''
+        other=$(git commit-tree HEAD^^{tree} -p HEAD^ -m other)
+        git update-ref refs/remotes/origin/main "$other"
+    ''')
+    check('Git · clean · 0 ahead, 1 behind', '''
+        later=$(git commit-tree HEAD^{tree} -p HEAD -m later)
+        git update-ref refs/remotes/origin/main "$later"
+    ''')
+    # The observer cannot invoke repository-configured content filters.
+    check('unknown', 'git config filter.blocked.clean false')
+    check('Git · clean · 0 ahead, 1 behind', 'git config --unset filter.blocked.clean')
+    print('Git observations: time, non-repo, dirty, local tracking, divergence and unavailable passed')
+
+
 def exercise(base, runsc, pi, soak):
     state = base / 'state'
     cwd = base / 'original'
@@ -870,6 +930,8 @@ def exercise(base, runsc, pi, soak):
         screen.clear()
         os.write(fd, b'/trial\r')
         wait('Repository: GitHub · 1 dirty · 1 ahead, 0 behind'.encode())
+        wait(b'Git observed: ')
+        wait(b'local only')
     terminal(['-i'], b'Workspaces', compact_git)
     row = next(item for item in json.loads(run('list', '--git', '--json')) if item['id'] == ident)
     assert row['git'] == 'GitHub · 1 dirty · 1 ahead, 0 behind', row
@@ -877,6 +939,10 @@ def exercise(base, runsc, pi, soak):
     assert json.loads(run('status', 'trial', '--json', '--git'))['git'] == row['git']
     assert json.loads(run('plan', '--git', '--id', ident))['git'] == row['git']
     assert 'git' not in json.loads(run('plan'))
+    assert row['git_observed_at'].endswith('Z')
+    assert 'Git observed: ' in run('status', '--git')
+    assert json.loads(run('plan', '--git'))['git_observed_at'].endswith('Z')
+    assert 'git_observed_at' not in json.loads(run('plan'))
     assert not (ws / 'control.sock').exists()
     print('GitHub: uncommitted and unpushed work visible from the terminal dashboard')
     layout = base / 'image'
@@ -1116,6 +1182,7 @@ def exercise(base, runsc, pi, soak):
         print('Opening default: UUID after rename, nested and explicit selection, stale review and ambiguous mutations passed')
     finally:
         cwd = previous
+    git_observations(run, terminal, state)
     if soak:
         adopt(settings_text + '\n[lifecycle]\non_empty="keep"\nidle_shutdown_minutes=1\n')
         timer_boundary(run, terminal, ws)

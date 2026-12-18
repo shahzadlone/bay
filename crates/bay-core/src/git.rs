@@ -65,6 +65,13 @@ impl Report {
         format!("{prefix}{label} · {work} · {track}")
     }
 
+    /// Keep the probe's timestamp, not the time a cached report was displayed.
+    pub fn into_observation(self) -> (String, Option<String>) {
+        let label = self.label();
+        let time = (!self.observed_at.is_empty()).then_some(self.observed_at);
+        (label, time)
+    }
+
     fn valid(&self) -> bool {
         let no_counts = self.ahead == 0 && self.behind == 0;
         match self.kind.as_str() {
@@ -122,13 +129,13 @@ pub fn remember(root: &Path, p: &Project, mut git: Report) -> crate::Result<()> 
     Ok(())
 }
 
-pub fn last_label(root: &Path, p: &Project) -> crate::Result<String> {
+pub fn last_report(root: &Path, p: &Project) -> crate::Result<Report> {
     let registry = Registry::open(root)?;
     let _guard = registry.project_lock(&p.id)?;
     if registry.load(&p.id)? != *p {
         return Err(crate::Error::InvalidRecord("project changed"));
     }
-    Ok(status(&registry.projects, p, "stopped").label())
+    Ok(status(&registry.projects, p, "stopped"))
 }
 
 // A host binding is a shortcut, never a checkout. Live Git status would
