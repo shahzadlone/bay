@@ -24,6 +24,24 @@
 
 **Maintainer rule:** update this table and the next task when evidence changes. Add a dated, sanitized record with ID, source revision and candidate digest, platform and tools, command or linked protocol, observations and failure controls, recovery and cleanup, remaining exclusions and next owner. Link it from the corresponding row. A test file link is a starting point, not a run result. Reopen affected rows on regression or changed assumptions. [Status and continuation rules](planning/README.md#how-to-continue-without-losing-work).
 
+#### Maintainer checklist · 758f2d205 only
+
+**Decision pending.** Scope: one supervised Linux Process **Draft**, local Qwen3, standalone OMP, private Herdr. [Kit and host SHA-256](#selected-entry-candidate) · [tool and fixture pins](#model-invoked-coding-child) · [operator boundary](operator-boundaries.md) · [full test card](planning/daily-agent.md). A newer `main` is not this kit.
+
+**Reproducible checks and exceptions**
+
+- [ ] **D0/D1:** verify the unsigned archive and extracted host against independently trusted build records. Match Linux, bubblewrap, seccomp and delegated cgroup prerequisites. Repeat admission and child cleanup on the target. Source tests on this candidate passed: 7 registry, 8 confinement (no unsupported-host skip), 12 broker and 9 exchange. These complement, not replace, the extracted-host runs. Missing pre-registration data is not discoverable.
+- [ ] **D2/D5:** verify an independent restore before valuable work. Keep the previous host (`8175813ad1da3c53017e8df530d3fce7cea0f985c7e467893c03d02836e126f6` in the drill), untouched registry, pre-upgrade encrypted export, separate keys and [tool recipe/artifacts](reference/rust.md#what-to-keep-for-an-independent-omp-recovery). [Rollback](reference/rust.md#rehearse-an-upgrade-and-rollback) never opens newer state with an old binary. QEMU abrupt loss was after sync; no unsynced guarantee. Exchange tests used synthetic data, not permission to enable Apply.
+- [ ] **D3/D4:** reproduce the [four guarded paths](../scripts/rust-daily.py) separately: broad, `--continuation-only`, `--delegation-only`, `--tracked-edit-only`. Match [reviewed seeds](../scripts/rust_delegation.py), private template and synthetic provider. Only `inference/qwen` through the private loopback broker to the lab model, five-minute grant in the coding cases. No inherited login, push or general Internet. Verify denial, revocation and cleanup. Each pressure abort remains a failed attempt; do not lower the gate.
+- [ ] **D6:** compare measured costs and interruptions with the target workload. Confirm no skipped safety controls, unresolved scope, unreviewed binary change or stale evidence. Record the exact tested hashes, exceptions, date and verdict. A failed or unverified required check keeps the verdict evaluation-only.
+
+**Human decisions automation cannot take**
+
+- [ ] Independent maintainer: establish build provenance, review the above evidence and decide whether this precise path qualifies for a supervised pilot. A digest, a model review or a passing run is not a signature or sign-off.
+- [ ] Operator: segregate unrestricted agents, choose a low-value project, inspect ignored files, hooks and approved nonsecret settings, and decide whether to authorize the exact route. Start without exchange or push. On mismatch stop the owned Bay, revoke routes, preserve all state and follow rollback. No automated enrollment.
+
+**Live is a different decision:** offline file and recovery tests only. No brokered Live, personal subscription or unattended rollout is authorized by this checklist.
+
 #### Selected entry candidate
 
 **2026-12-18 · D0–D6 · Partial · `758f2d205`, runner `9f12f0cfa` · Linux x86-64 `7.3.8-1-cachyos`.** Unsigned `make rust-package` archive `309bfcfdf29cfb0fe4d7d511186df87fc422edc1dd08be48f9fef0a36de7285a`, extracted host `9fd1b9b969cf158a3b3f199764a58cdb55a144b03bd8aa579a82a13d90f41657`. Same OMP and local weights as [coding continuation](#coding-continuation). Use its guarded command with `taskset -c 0,2,4,6` before `python3` on this host, once with `--continuation-only` and separately without. Earlier attempts hit the memory pressure gate; both modes passed separately with those four CPUs. No guard changes or general hardware recommendation.
