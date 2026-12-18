@@ -720,11 +720,14 @@ Host clients can require `group_inventory_v1` during `bay adapter` negotiation a
 ```sh
 bay group backup backend --key "$keys/recovery" --out "$disk/backend.bay" -n
 bay group backup backend --key "$keys/recovery" --out "$disk/backend.bay" --confirm PLAN
-bay verify --key "$keys/recovery" "$disk/backend.bay"
-bay import --key "$keys/recovery" --out "$disk/inspect" "$disk/backend.bay"
+# Use backup_sha256 from the successful backup receipt, kept separately.
+bay verify --key "$keys/recovery" --sha256 "$backup_sha256" "$disk/backend.bay"
+bay import --key "$keys/recovery" --sha256 "$backup_sha256" --out "$disk/inspect" "$disk/backend.bay"
 ```
 
 One authenticated archive contains the reviewed membership and revision, portable settings, each project, private home with the usual exclusions and retained local history. Bay holds all member locks and verifies the encrypted kit before publishing. It adds no checkpoint and does not prune history. Import publishes `group.json` and one inert directory per UUID together, never a partial group or active registry. A group kit is not a single-Bay fork. It does not include host originals, shared tool binaries, image layers, external volumes, live memory, credentials from the broker or access grants. Keep the toolchain and independent recovery material separately. A different filesystem alone does not prove a different failure domain.
+
+Keep both key and output outside every member's original and shortcut folders. Before publishing, Bay checks the reviewed members, key revision and output directory again. A changed review cancels publication. Store `backup_sha256` separately to distinguish this exact kit from a different valid backup of the same group. Use `--sha256` with `bay fork` as well when recovering a single member.
 
 ### Recover just one group member
 

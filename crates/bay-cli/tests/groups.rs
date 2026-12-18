@@ -194,6 +194,12 @@ fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
     ]);
     assert_eq!(result["verified"]["group"]["id"], group["id"]);
     assert_eq!(result["verified"]["projects"].as_array().unwrap().len(), 2);
+    use sha2::{Digest, Sha256};
+    let pin = result["backup_sha256"].as_str().unwrap();
+    assert_eq!(
+        pin,
+        format!("{:x}", Sha256::digest(fs::read(&archive).unwrap()))
+    );
     assert_eq!(host.ok(&["checkpoint", "list", "--id", &left]), history);
     fs::rename(&host.root, base.join("unavailable")).unwrap();
     let recovered = base.join("recovery");
@@ -218,7 +224,20 @@ fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
     let verified: Value =
         serde_json::from_str(&host.ok(&["verify", "--key", secret, file])).unwrap();
     assert_eq!(verified, result["verified"]);
-    host.ok(&["import", "--key", secret, "--out", dest, file]);
+    host.reject(&[
+        "import",
+        "--key",
+        secret,
+        "--sha256",
+        &"0".repeat(64),
+        "--out",
+        dest,
+        file,
+    ]);
+    assert!(!recovered.exists());
+    host.ok(&[
+        "import", "--key", secret, "--sha256", pin, "--out", dest, file,
+    ]);
     host.reject(&["import", "--key", secret, "--out", dest, file]);
     assert_eq!(
         serde_json::from_slice::<Value>(&fs::read(recovered.join("group.json")).unwrap()).unwrap(),
@@ -246,6 +265,63 @@ fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
         bay_history::verify(&first, &p.id).unwrap();
     }
     assert!(!host.root.exists());
+}
+
+#[test]
+fn group_backup_refuses_bound_shortcuts_and_changed_key_revision() {
+    let host = Host::new();
+    let id = host.enroll("one");
+    host.create(&id);
+    let base = host.dir.path();
+    let shortcut = base.join("shortcut");
+    fs::create_dir(&shortcut).unwrap();
+    fs::set_permissions(&shortcut, fs::Permissions::from_mode(0o700)).unwrap();
+    let remap = ["remap", "--id", &id, shortcut.to_str().unwrap()];
+    let preview: Value = serde_json::from_str(&host.ok(&[&remap[..], &["-n"]].concat())).unwrap();
+    host.ok(&[
+        &remap[..],
+        &["--confirm", preview["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    host.ok(&["keygen", "key"]);
+    host.ok(&["keygen", "shortcut/key"]);
+    let key = base.join("key");
+    let archive = base.join("kit");
+    for (secret, path) in [
+        (shortcut.join("key"), archive.clone()),
+        (key.clone(), shortcut.join("kit")),
+    ] {
+        host.reject(&[
+            "group",
+            "backup",
+            "space",
+            "--key",
+            secret.to_str().unwrap(),
+            "--out",
+            path.to_str().unwrap(),
+            "-n",
+        ]);
+        assert!(!path.exists());
+    }
+    let args = [
+        "backup",
+        "space",
+        "--key",
+        key.to_str().unwrap(),
+        "--out",
+        archive.to_str().unwrap(),
+    ];
+    let plan = host.group(&[&args[..], &["-n"]].concat());
+    fs::rename(shortcut.join("key"), &key).unwrap();
+    host.reject(
+        &[
+            &["group"][..],
+            &args,
+            &["--confirm", plan["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert!(!archive.exists());
 }
 
 #[test]

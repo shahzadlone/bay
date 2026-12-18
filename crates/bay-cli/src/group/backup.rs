@@ -44,10 +44,10 @@ fn inspect(root: &Path, ws: &Path, options: &Backup) -> Result<Value> {
         cfg.workspace.original().is_none(),
         "group backup requires private Drafts; use a separate Live export"
     );
-    if let Some(path) = cfg.workspace.source.as_ref() {
+    for path in cfg.workspace.source.iter().chain(&cfg.workspace.binding) {
         require!(
             !options.key.starts_with(path) && !options.out.starts_with(path),
-            "keep the key and group kit outside host sources"
+            "keep the key and group kit outside host sources and shortcut folders"
         );
     }
     require!(
@@ -65,7 +65,12 @@ fn inspect(root: &Path, ws: &Path, options: &Backup) -> Result<Value> {
     )
 }
 
-pub(super) fn run(root: &Path, group: &Group, options: Backup) -> Result<()> {
+fn review_backup(
+    root: &Path,
+    group: &Group,
+    options: &Backup,
+    locks: &[fs::File],
+) -> Result<(String, Value)> {
     require!(
         options.key.is_absolute() && options.out.is_absolute(),
         "use absolute --key and --out paths"
@@ -95,14 +100,16 @@ pub(super) fn run(root: &Path, group: &Group, options: Backup) -> Result<()> {
             && matches!(options.out.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound),
         "choose a new archive in a private directory outside BAY_HOME"
     );
-    let _locks = inventory::lock_members(root, &group.members)?;
     let mut members = Vec::with_capacity(group.members.len());
-    for id in &group.members {
-        members.push(inspect(
-            root,
-            &root.join("workspaces").join(id.to_string()),
-            &options,
-        )?);
+    for (id, lock) in group.members.iter().zip(locks) {
+        let ws = root.join("workspaces").join(id.to_string());
+        let held = lock.metadata()?;
+        let current = ws.symlink_metadata()?;
+        require!(
+            current.is_dir() && current.dev() == held.dev() && current.ino() == held.ino(),
+            "group member changed during backup"
+        );
+        members.push(inspect(root, &ws, options)?);
     }
     let review = json!({"action":"group_backup","group":group,"members":members,"output":options.out,
         "coverage":["project","private home with login exclusions","history","portable configuration"],
@@ -119,11 +126,17 @@ pub(super) fn run(root: &Path, group: &Group, options: Backup) -> Result<()> {
         key.ctime(),
         key.ctime_nsec(),
     ))?;
-    let Some(approval) = options.confirm else {
+    Ok((plan, review))
+}
+
+pub(super) fn run(root: &Path, group: &Group, options: Backup) -> Result<()> {
+    let locks = inventory::lock_members(root, &group.members)?;
+    let (plan, review) = review_backup(root, group, &options, &locks)?;
+    let Some(approval) = &options.confirm else {
         return actions::output(&json!({"plan_id":plan,"review":review}));
     };
     require!(
-        approval == plan,
+        approval == &plan,
         "group, recovery key, destination or member changed; preview again"
     );
     let kit = bay_transfer::GroupKit {
@@ -132,8 +145,16 @@ pub(super) fn run(root: &Path, group: &Group, options: Backup) -> Result<()> {
         revision: group.revision,
         members: group.members.clone(),
     };
-    let verified = bay_transfer::export_group(root, &kit, &options.key, &options.out)?;
+    let stage = bay_transfer::stage_group(root, &kit, &options.key, &options.out)?;
+    let registry = super::Registry::load(root)?;
+    let current = &registry.groups[registry.find(&options.group)?];
+    require!(
+        current.members == group.members
+            && review_backup(root, current, &options, &locks)?.0 == plan,
+        "group backup changed during capture; preview again"
+    );
+    let (verified, digest) = stage.publish()?;
     actions::output(
-        &json!({"plan_id":plan,"verified":verified,"output":options.out,"writer_transfer":false}),
+        &json!({"plan_id":plan,"verified":verified,"backup_sha256":digest,"output":options.out,"writer_transfer":false}),
     )
 }

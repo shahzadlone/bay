@@ -120,6 +120,27 @@ fn cutover_refuses_changed_or_missing_published_archive() -> Result<()> {
 }
 
 #[test]
+fn group_stage_is_private_cancellable_and_never_clobbers() -> Result<()> {
+    let f = Fixture::new()?;
+    let kit = bay_transfer::GroupKit {
+        id: uuid::Uuid::new_v4(),
+        name: "team".into(),
+        revision: 1,
+        members: vec![uuid::Uuid::parse_str(ID).unwrap()],
+    };
+    let stage = || bay_transfer::stage_group(&f.root, &kit, &f.key, &f.archive);
+    let pending = stage()?;
+    assert!(!f.archive.exists());
+    drop(pending);
+    assert_eq!(fs::read_dir(f._temp.path())?.count(), 2);
+    let pending = stage()?;
+    put(&f.archive, b"other writer")?;
+    assert!(pending.publish().is_err());
+    assert_eq!(fs::read(&f.archive)?, b"other writer");
+    Ok(())
+}
+
+#[test]
 fn receipt_pins_authenticated_input_before_recovery_publication() -> Result<()> {
     use sha2::{Digest, Sha256};
     let f = Fixture::new()?;

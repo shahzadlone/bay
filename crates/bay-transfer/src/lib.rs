@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod group;
-pub use group::{GroupKit, export_group};
+pub use group::{GroupKit, StagedGroup, stage_group};
 mod incremental;
 mod legacy;
 mod resume;

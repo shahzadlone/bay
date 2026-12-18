@@ -44,9 +44,27 @@ impl GroupKit {
     }
 }
 
+/// An authenticated private stage. Dropping it cancels publication.
+pub struct StagedGroup {
+    output: Output,
+    file: tempfile::NamedTempFile,
+    verified: Inventory,
+    digest: String,
+    pinned: crate::PublishedBackup,
+}
+
+impl StagedGroup {
+    /// Publish only after rechecking the whole selection under the same locks.
+    pub fn publish(self) -> Result<(Inventory, String)> {
+        self.pinned.check_path(self.file.path())?;
+        self.output.publish(self.file)?;
+        Ok((self.verified, self.digest))
+    }
+}
+
 /// Caller holds all member locks in UUID order and has checked quiescence,
 /// pending configuration, tool requirements, history integrity and review ID.
-pub fn export_group(root: &Path, group: &GroupKit, key: &Path, dest: &Path) -> Result<Inventory> {
+pub fn stage_group(root: &Path, group: &GroupKit, key: &Path, dest: &Path) -> Result<StagedGroup> {
     group.validate()?;
     let members = root.join("workspaces");
     if key.canonicalize()?.starts_with(root) || members.canonicalize()? != members {
@@ -68,12 +86,26 @@ pub fn export_group(root: &Path, group: &GroupKit, key: &Path, dest: &Path) -> R
     }
     writer.finish()?;
     file.as_file().sync_all()?;
-    let verified = crate::verify_stream(&mut file.reopen()?, &key)?;
+    let revision = file.as_file().metadata()?;
+    let mut wire = crate::Wire {
+        file: file.reopen()?,
+        hash: sha2::Sha256::default(),
+    };
+    let verified = crate::verify_stream(&mut wire, &key)?;
     if verified.group.as_ref() != Some(group) {
         return Err(Error::Inventory);
     }
-    output.publish(file)?;
-    Ok(verified)
+    use sha2::Digest;
+    Ok(StagedGroup {
+        output,
+        file,
+        verified,
+        digest: format!("{:x}", wire.hash.finalize()),
+        pinned: crate::PublishedBackup {
+            file: wire.file,
+            revision,
+        },
+    })
 }
 
 pub(super) fn receive(
