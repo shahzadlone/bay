@@ -80,7 +80,10 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         Command::Receipt { plan_id, sha256 } => {
             receipt::inspect(root, &registry, &plan_id, &sha256)
         }
-        Command::Check { group } => check::run(root, &registry.groups[registry.find(&group)?]),
+        Command::Check { group } => actions::output(&check::inspect(
+            root,
+            &registry.groups[registry.find(&group)?],
+        )?),
         Command::Backup(opts) => {
             let selected = &registry.groups[registry.find(&opts.group)?];
             backup::run(root, selected, opts)
@@ -117,6 +120,7 @@ pub(crate) fn observation(
     owner: &str,
     group: Uuid,
     revision: u64,
+    check: bool,
 ) -> Result<Option<Vec<u8>>> {
     let _registry = store::lock(root)?;
     let registry = Registry::load(root)?;
@@ -130,9 +134,12 @@ pub(crate) fn observation(
     else {
         return Ok(None);
     };
-    Ok(Some(serde_json::to_vec(&Inventory::inspect(
-        root, selected,
-    )?)?))
+    let report = if check {
+        serde_json::to_vec(&check::inspect(root, selected)?)?
+    } else {
+        serde_json::to_vec(&Inventory::inspect(root, selected)?)?
+    };
+    Ok(Some(report))
 }
 
 fn resolve(root: &Path, queries: &[String]) -> Result<BTreeSet<Uuid>> {

@@ -1,7 +1,9 @@
 //! Private, host-side Bay protocol. A client must already own the registry.
 //! No process inside a workspace receives this transport.
 mod group;
-pub use group::{GROUP_INVENTORY, GroupInventory, GroupMember, Resource};
+pub use group::{
+    GROUP_CHECK, GROUP_INVENTORY, GroupCheck, GroupInventory, GroupMember, MemberCheck, Resource,
+};
 mod progress;
 pub use progress::{TRANSFER_INSPECT, TransferPhase, TransferProgress};
 mod pipes;
@@ -56,6 +58,7 @@ pub const FEATURES: &[&str] = &[
     "trial_tools",
     "trial_model",
     GROUP_INVENTORY,
+    GROUP_CHECK,
 ];
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -111,6 +114,11 @@ pub enum Action {
         transfer: Uuid,
     },
     GroupInventory {
+        owner: String,
+        group: Uuid,
+        revision: u64,
+    },
+    GroupCheck {
         owner: String,
         group: Uuid,
         revision: u64,

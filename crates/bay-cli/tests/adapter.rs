@@ -114,6 +114,35 @@ fn group_graph_requires_owner_and_revision_but_never_starts_the_member() {
     let id = graph["id"].as_str().unwrap().parse().unwrap();
     let mut pipe = h.connect();
     let inventory = pipe.client.group_inventory(&owner, id, 1).unwrap();
+    let checked = pipe.client.group_check(&owner, &inventory).unwrap();
+    assert!(checked.ok && !checked.runtime_probed && !checked.writer_transfer);
+    assert!(matches!(
+        checked.members[0],
+        bay_execution::MemberCheck::Checked {
+            verified_points: Some(1),
+            image_verified: None,
+            ..
+        }
+    ));
+    let hold = h.workspace().join("transfer.hold");
+    fs::write(&hold, "sensitive reason").unwrap();
+    let blocked = pipe.client.group_check(&owner, &inventory).unwrap();
+    assert!(!blocked.ok);
+    assert!(
+        matches!(&blocked.members[0], bay_execution::MemberCheck::Blocked {
+        blocked, .. } if blocked == "stop_or_recover")
+    );
+    fs::remove_file(hold).unwrap();
+    let mut stale = pipe.client.group_inventory(&owner, id, 1).unwrap();
+    if let bay_execution::GroupMember::Registered {
+        config_generation, ..
+    } = &mut stale.members[0]
+    {
+        *config_generation += 1;
+    }
+    assert!(pipe.client.group_check(&owner, &stale).is_err());
+    stale.members.clear();
+    assert!(pipe.client.group_check(&owner, &stale).is_err());
     assert_eq!(inventory.members[0].id(), h.id);
     assert!(!inventory.move_supported);
     for (expected, revision, state, data) in [
@@ -121,6 +150,16 @@ fn group_graph_requires_owner_and_revision_but_never_starts_the_member() {
         (owner.as_str(), 2, State::Stale, &[][..]),
         (owner.as_str(), 1, State::PolicyDenied, &b"unexpected"[..]),
     ] {
+        let (reply, out, err) = pipe.call(
+            Action::GroupCheck {
+                owner: expected.into(),
+                group: id,
+                revision,
+            },
+            data,
+        );
+        assert_eq!(reply.state, state);
+        assert!(out.is_empty() && err.is_empty());
         let (reply, out, err) = pipe.call(
             Action::GroupInventory {
                 owner: expected.into(),

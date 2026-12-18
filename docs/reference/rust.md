@@ -729,6 +729,8 @@ Use `bay group check backend` after recovery or before a backup. It reads each s
 
 Host clients can require `group_inventory_v1` during `bay adapter` negotiation and call `Client::group_inventory` with a trusted registry owner, group UUID and exact membership revision. A stale selection returns no graph. The response is a read-only observation like `group show`, never permission to open a terminal, grant access or copy data.
 
+For the deeper check negotiate `group_check_v1` as well. Pass the trusted owner and that inventory to `Client::group_check`. The client compares the exact ordered IDs, approved generations and barriers of inspected members. A changed generation requires refreshing the inventory. A blocked member can still be reported without opening it. A report with missing members, inconsistent totals, a claimed runtime probe or a writer transfer is rejected.
+
 **Back up the entire selection.** Stop every member, finish pending updates and keep outside writers stopped. Use private, absolute paths outside the registry and original folders. Keep the key separately from the backup. This requires private Drafts; one Live, unavailable, busy or inconsistent member blocks the group.
 
 ```sh

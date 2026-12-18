@@ -1,6 +1,6 @@
 //! Per-member observations, not a simultaneous snapshot or an activation grant.
 use super::{Group, backup};
-use crate::{Result, actions, config, fork, image, store};
+use crate::{Result, config, fork, image, store};
 use serde_json::{Value, json};
 use std::path::Path;
 use uuid::Uuid;
@@ -66,7 +66,7 @@ fn member(root: &Path, base: &Path, id: Uuid) -> Value {
         "image_verified":cfg.barrier.image.as_ref().map(|_|image)})
 }
 
-pub(super) fn run(root: &Path, group: &Group) -> Result<()> {
+pub(super) fn inspect(root: &Path, group: &Group) -> Result<Value> {
     let base = root.join("workspaces");
     store::private(&base)?;
     let members: Vec<_> = group
@@ -75,8 +75,8 @@ pub(super) fn run(root: &Path, group: &Group) -> Result<()> {
         .map(|&id| member(root, &base, id))
         .collect();
     let ok = members.iter().all(|m| m["ok"] == true);
-    actions::output(
-        &json!({"schema":"bay.group.check.v1","id":group.id,"revision":group.revision,
+    Ok(
+        json!({"schema":"bay.group.check.v1","id":group.id,"revision":group.revision,
         "ok":ok,"members":members,"runtime_probed":false,"writer_transfer":false}),
     )
 }

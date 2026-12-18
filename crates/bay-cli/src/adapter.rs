@@ -179,6 +179,7 @@ pub(crate) fn trial_exec(root: &Path, id: Uuid, argv: Vec<String>) -> Result<()>
     }
 }
 fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) -> Result<()> {
+    let check_group = matches!(action, Action::GroupCheck { .. });
     let id = match action {
         Action::TransferInspect { .. } => {
             response.meta.state = State::Unsupported;
@@ -188,10 +189,17 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
             owner,
             group,
             revision,
+        }
+        | Action::GroupCheck {
+            owner,
+            group,
+            revision,
         } => {
             if !input.is_empty() {
                 response.meta.state = State::PolicyDenied;
-            } else if let Some(graph) = crate::group::observation(root, &owner, group, revision)? {
+            } else if let Some(graph) =
+                crate::group::observation(root, &owner, group, revision, check_group)?
+            {
                 if graph.len() > api::MAX_DATA {
                     response.meta.state = State::Capacity;
                 } else {
