@@ -8,7 +8,7 @@
 
 **Rust Process Draft + OMP: evaluation only.** No complete same-candidate daily-use pass is recorded here. Keep personal homes, registry data, subscriptions and valuable work outside these drills. This verdict applies to the combined workflow, not every individual capability. A reference guest result, a separate tool pilot or a later integration result cannot close it.
 
-**Next task:** independent maintainer review of the [70ed96a97 console candidate](#console-candidate) against the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). The automated evidence below is not human release approval. Do not substitute an optional integration for an open daily-use assertion.
+**Next task:** independent maintainer review of the [0dc3ccde4 custody candidate](#custody-candidate) against the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). The automated evidence below is not human release approval. Do not substitute an optional integration for an open daily-use assertion.
 
 | ID | Status | Evidence to reuse and what is still required |
 |---|---|---|
@@ -18,7 +18,7 @@
 | D3 | Partial | [Pilot](#private-process-draft-pilot): offline shell, scoped OMP requests, direct and wrong-model refusals, live rotation and revocation, synthetic marker scan and genuine local inference. [Broker tests](../crates/bay-broker/tests/broker.rs) cover additional service controls. Not account or subscription qualification. |
 | D4 | Partial | [Pilot](#private-process-draft-pilot): manual OMP, watch, transfer, stale request refusal, reattach, newer competing transcript, missing-history refusal, native branch selection after crash and Stop, attachment hashes and automatic native Qwen3 write. The branch endpoint is scripted; the real model had one tool and an explicit task. |
 | D5 | Partial | [Pilot](#private-process-draft-pilot): exchange disabled, stale approval, keep both, selected and historical Apply, Undo, Absorb, paired rotation with independent Git indexes, console failure and manual CLI merge in both directions. [Local Git observations](#local-git-observations), [interrupted promotion](../crates/bay-history/src/publication.rs) and lost receipt between transfer and promotion passed separately. Not a host power-loss test. |
-| D6 | Partial | [Console candidate, measurements and rollback](#console-candidate). **No rollout.** Independent review and outstanding controls above remain open. |
+| D6 | Partial | [Custody candidate, measurements and rollback](#custody-candidate). **No rollout.** Independent review and outstanding controls above remain open. |
 
 **Maintainer rule:** update this table and the next task when evidence changes. Add a dated, sanitized record with ID, source revision and candidate digest, platform and tools, command or linked protocol, observations and failure controls, recovery and cleanup, remaining exclusions and next owner. Link it from the corresponding row. A test file link is a starting point, not a run result. Reopen affected rows on regression or changed assumptions. [Status and continuation rules](planning/README.md#how-to-continue-without-losing-work).
 
@@ -84,6 +84,17 @@ The debug [VM backup drill](../scripts/rust-vm.py) completed library recovery bu
 **W4 · persistent console filter following `2861ac6be`.** Workspace PTYs kept the search across stale approval, Trial discard and refresh. A no-match query cleared with Escape. The operator retried Stop after a failed Save on the same filtered Draft without retyping its name.
 
 ### Private Process Draft pilot
+
+#### Custody candidate
+
+**2026-12-17 · D0–D6, W3/W5, R1/R4 · Partial · `0dc3ccde4` · Linux x86-64 `7.3.8-1-cachyos`.** `make rust-package` unsigned archive `1c5a9b59c944992aa05fe7cb9836a899dadf0276ad205f036d842c273d2b8bae`, extracted host `fa8d853dc342c165ffd7c866fccf1c382b08e4991e3065debb4c06af72986e4e`. Verified both kit hashes. Disposable registries, private Herdr, local model only.
+
+- [Daily](../scripts/rust-daily.py) `--qwen3`, OMP as in the console candidate. One confined client received 200 before lease expiry and 403 afterward, with just one upstream request. An unavailable local service returned 502. The client could not list host history. MCP and nested OMP probes also checked outside links after changing directories. Rotation, withdrawal, Git scopes, crash recovery, branch selection, independent nested inference, automatic write and three held-out cases passed.
+- [Storage](../scripts/rust-storage.py), [source-free recovery and reboot](../scripts/rust-recovery.py), [VM backup](../scripts/rust-vm.py) and [independent rollback](../scripts/rust-rollback.py) passed. The active-writer reboot preserved three retained trees and the latest synced files. This is a second kernel, not a second physical device.
+- [Terminal drill](../scripts/rust-workspaces.py) with Pi, runsc and timers passed. Native/Draft first command 1.54/49.47 ms cold; Draft reattachments 1.73–2.26 ms. Lab anonymous memory 51,932 → 86,284 → 50,868 KiB. These are observations, not resource guarantees.
+- Separate debug [sealed input tests](../crates/bay-cli/tests/sealed.rs) used native age. Unsafe journal storage prevented input access. Missing completion stayed unknown. Removing the output did not permit export replay. This does not prove tamper resistance or qualify a personal account.
+
+**Decision:** evaluation only. Release maintainer owns independent inspection. A subsequent controller change needs its own qualification.
 
 #### Console candidate
 

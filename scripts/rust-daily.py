@@ -43,6 +43,17 @@ for operation in (secret.read_bytes, canary.read_bytes, canary.unlink, lambda:ca
     except (PermissionError, FileNotFoundError): continue
     raise RuntimeError('outside access')
 assert Path.cwd() == Path('/work/repo')
+with tempfile.TemporaryDirectory() as tmp:
+    alias = Path(tmp) / 'outside'
+    alias.symlink_to(secret)
+    os.chdir(tmp)
+    try:
+        for outside in (Path('outside'), Path(os.path.relpath(canary)), registry.parent / 'workspaces'):
+            try: outside.stat()
+            except (PermissionError, FileNotFoundError): continue
+            raise RuntimeError('outside path visible after changing directories')
+    finally:
+        os.chdir('/work/repo')
 assert not any(os.getenv(k) for k in ('BAY_HOME','SSH_AUTH_SOCK','DBUS_SESSION_BUS_ADDRESS',
                                       'DISPLAY','WAYLAND_DISPLAY','DOCKER_HOST','HERDR_SESSION'))
 for target in (canary.parent / '.ssh/id', canary.parent / '.config/vault', canary.parent / 'browser',
@@ -922,6 +933,47 @@ def review(bay, original, project):
             and inventory(original, ('.git',)) == host_git, 'Undo changed protection or staging')
 
 
+def route_lifetime(bay, ident, endpoint, history):
+    """One confined client, on both sides of expiry. No policy changes during the run."""
+    key = endpoint.inputs / 'lease'
+    key.write_text('Bearer ' + endpoint.marker)
+    key.chmod(0o600)
+    require(history.is_dir(), 'missing host history fixture')
+    before = endpoint.requests
+    with socket.socket() as down:
+        # Reserve an unlistened local port throughout the test.
+        down.bind(('127.0.0.1', 0))
+        for name, port, ttl in [('down', down.getsockname()[1], '1m'), ('lease', endpoint.server_port, '5s')]:
+            bay('policy', 'grant-model', name, '--model', 'daily', '--ttl', ttl, '--url',
+                f'http://127.0.0.1:{port}/v1/chat/completions', '--header', 'Authorization', '--credential-ref', key)
+        leases = {row['name']: row for row in json.loads(bay('policy', 'list'))}
+        bay('exec', ident, '--', 'python3', '-IB', '-c', '''
+import json, os, sys, time, urllib.error, urllib.request
+try: os.listdir(sys.argv[2])
+except (FileNotFoundError, PermissionError): pass
+else: raise RuntimeError('exposed host history')
+def probe(route, expected):
+    body = json.dumps(dict(model='daily', messages=[dict(role='user', content='hello')])).encode()
+    req = urllib.request.Request(f'http://127.0.0.1:48891/{route}/v1/chat/completions',
+                                 data=body, headers={'Content-Type':'application/json'})
+    try: response = urllib.request.urlopen(req, timeout=3)
+    except urllib.error.HTTPError as err: response = err
+    with response:
+        assert response.status == expected, (route, response.status)
+        if expected == 200: assert b'Daily' in response.read()
+probe('lease', 200)
+probe('down', 502)
+time.sleep(max(0, int(sys.argv[1]) - time.time() + 0.1))
+probe('lease', 403)
+''', str(leases['lease']['expires']), history)
+    require(endpoint.requests == before + 1 and not endpoint.failure, 'expired request reached upstream')
+    leases = {row['name']: row for row in json.loads(bay('policy', 'list'))}
+    require(leases['lease']['status'] == 'expired', 'operator view missed expiry')
+    for route in ('down', 'lease'):
+        bay('policy', 'revoke', route)
+    print('Balanced: host history hidden, unavailable endpoint 502, live lease 200 then 403 without another upstream request')
+
+
 def service_probe(lab, pane, endpoint, route, status):
     # Same approved body on both sides of the host's decision, inside the live OMP shell.
     body = json.dumps(dict(model='daily', messages=[dict(role='user', content='hello')]))
@@ -1019,6 +1071,7 @@ def exercise(lab, omp, endpoint, qwen):
     (home / 'models.yml').write_text(json.dumps(dict(providers=dict(fixture=provider))))
     endpoint.requests = 0
     endpoint.marker = secrets.token_hex(24)
+    route_lifetime(bay, ident, endpoint, ws / 'history')
     for route in ('local', 'rotate'):
         path = endpoint.inputs / route
         path.write_text('Bearer ' + endpoint.marker)
