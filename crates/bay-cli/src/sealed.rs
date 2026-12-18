@@ -1,5 +1,6 @@
 //! Host custody only: neither a workspace input binding nor a release path.
 mod age;
+mod audit;
 mod export;
 mod source;
 
@@ -220,8 +221,14 @@ fn capture(root: &Path, registry: &File, cfg: &config::Config, opts: Capture) ->
     let Some(approval) = &opts.confirm else {
         return actions::output(&json!({"plan_id":plan,"review":review}));
     };
-    require!(approval == &plan, "sealed review changed; preview again");
     let revision = Uuid::new_v4();
+    if approval != &plan {
+        audit::Intent::denied(root, cfg, revision, audit::Operation::Capture)?;
+        return Err(Error::Refused(
+            "sealed review changed; preview again".into(),
+        ));
+    }
+    let intent = audit::Intent::begin(root, cfg, revision, audit::Operation::Capture)?;
     let header = json!({"version":1,"workspace":cfg.id,"slot":opts.slot,
         "revision":revision,"length":input.stamp.len,"portable":opts.portable});
     let (encrypted, ciphertext_sha256) = age::encrypt(helper, &opts.recipient, &input, &header)?;
@@ -242,6 +249,7 @@ fn capture(root: &Path, registry: &File, cfg: &config::Config, opts: Capture) ->
         portable: opts.portable,
     };
     publish(&base, &cfg.owner, &row, encrypted)?;
+    intent.complete()?;
     actions::output(&row)
 }
 
@@ -251,6 +259,7 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let cfg = config::load(root, ws)?;
     match args.get(1).map(String::as_str) {
         Some("list") if args.len() == 2 => actions::output(&receipts(root, cfg.id)?),
+        Some("audit") if args.len() == 2 => actions::output(&audit::list(root, cfg.id)?),
         Some("export") => export::run(root, &registry, &cfg, &args[1..]),
         Some("withdraw") => export::withdraw(root, &cfg, &args[1..]),
         Some("capture") => {
@@ -261,7 +270,7 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
             capture(root, &registry, &cfg, opts)
         }
         _ => Err(Error::Refused(
-            "expected sealed capture, list, export or withdraw".into(),
+            "expected sealed capture, list, audit, export or withdraw".into(),
         )),
     }
 }

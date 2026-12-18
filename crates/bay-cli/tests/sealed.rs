@@ -81,6 +81,16 @@ impl Lab {
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
 
+    fn audit(&self) -> Vec<Value> {
+        let raw = self.ok(&["sealed", "audit", "--id", &self.id]);
+        assert!(
+            !raw.contains("schema")
+                && !raw.contains("backup.age")
+                && !raw.contains(text(self.dir.path()))
+        );
+        serde_json::from_str(&raw).unwrap()
+    }
+
     fn list(&self) -> Vec<Value> {
         serde_json::from_str(&self.ok(&["sealed", "list", "--id", &self.id])).unwrap()
     }
@@ -147,6 +157,30 @@ fn previews_never_open_input_and_reject_changed_sources_before_reading() {
     );
     fs::read(&lab.input).unwrap();
     assert!(rustix::io::read(&watcher, &mut buf[..]).is_ok());
+    assert!(lab.list().is_empty());
+}
+
+#[test]
+fn audit_intent_is_required_before_input_access_and_never_implies_success() {
+    let lab = Lab::new("/usr/bin/false".into());
+    let review = lab.plan();
+    let audit = lab.root.join("sealed-audit");
+    assert!(lab.audit().is_empty() && !audit.exists());
+    let watcher =
+        inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC).unwrap();
+    inotify::add_watch(&watcher, &lab.input, inotify::WatchFlags::ACCESS).unwrap();
+    symlink(lab.dir.path(), &audit).unwrap();
+    lab.refuse(&lab.input, Some(&review));
+    assert_eq!(
+        rustix::io::read(&watcher, &mut [0; 128][..]),
+        Err(rustix::io::Errno::AGAIN)
+    );
+    fs::remove_file(audit).unwrap();
+    lab.refuse(&lab.input, Some(&review));
+    let events = lab.audit();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["operation"], "capture");
+    assert_eq!(events[0]["outcome"], "unknown");
     assert!(lab.list().is_empty());
 }
 
@@ -321,6 +355,25 @@ fn native_age_verifies_binary_binding_history_and_tamper_refusal() {
         assert!(!lab.run(&redirected).status.success() && !alternate.exists());
         lab.ok(&confirm);
         assert!(!lab.run(&confirm).status.success());
+        fs::rename(&output, &alternate).unwrap();
+        assert!(!lab.run(&confirm).status.success());
+        assert!(!output.exists());
+        fs::rename(&alternate, &output).unwrap();
+        let events = lab.audit();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e["operation"] == "export"
+                    && e["outcome"] == "completed"
+                    && e["revision"] == revision)
+                .count(),
+            1
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| e["operation"] == "export" && e["outcome"] == "denied")
+        );
         assert_eq!(
             format!("{:x}", Sha256::digest(fs::read(&output).unwrap())),
             row["ciphertext_sha256"]
@@ -353,6 +406,15 @@ fn native_age_verifies_binary_binding_history_and_tamper_refusal() {
         .concat();
         let result = lab.ok(&revoke);
         assert_eq!(lab.ok(&revoke), result);
+        assert_eq!(
+            lab.audit()
+                .iter()
+                .filter(|e| e["operation"] == "withdraw"
+                    && e["outcome"] == "completed"
+                    && e["revision"] == revision)
+                .count(),
+            1
+        );
         let retired: Value = serde_json::from_str(&result).unwrap();
         assert!(retired["export_withdrawn_unix"].is_u64());
         assert_eq!(retired["ciphertext_sha256"], row["ciphertext_sha256"]);

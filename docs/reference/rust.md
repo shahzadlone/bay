@@ -616,6 +616,10 @@ bay sealed list --id api
 
 `portable` records the original choice. `export_withdrawn_unix` means export is now blocked, including previously previewed exports. Repeating the same confirmation after a lost reply returns the recorded withdrawal if the approved configuration still matches. The ciphertext stays in the local inventory. No undo: capture a new revision for future exports. This is local policy, not cryptographic erasure. It cannot recall an earlier export, invalidate a recipient key or prevent an operator from restoring a pre-withdrawal registry. Older controllers may refuse to inspect withdrawn revisions.
 
+**Check disclosure history.** `bay sealed audit --id api` reads local decisions, separately from `sealed list` (retained revisions). Preview does not create an event. Bay records a durable intent before reading an approved input or staging an export. `completed` means the local operation finished, `denied` records a stale confirmation, and `unknown` means Bay has no completion record. Inspect the inventory and destination before requesting a fresh preview. Export approval is single-use once an attempt begins, even if someone later removes the output. A failed prerequisite or malformed command may be refused before the decision stage.
+
+The private `$BAY_HOME/sealed-audit/UUID` records identify operator UID, workspace, generation, policy digest, time, operation, revision and correlation ID. They exclude filenames, keys, approval tokens and content. They stay on the host; they are not an external tamper-proof log. An administrator rolling back or deleting registry state can also roll back this protection.
+
 ## Inspect a workspace group
 
 A group names a selection, not a shared filesystem. Stop the proposed members before confirming membership. `update` replaces the **whole** selection. Names resolve to UUIDs, so renaming a member does not change the selection. Restoring a quarantined member makes that same ID visible again. Adding a new Bay with its old name does not.

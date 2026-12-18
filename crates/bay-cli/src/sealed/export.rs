@@ -1,5 +1,9 @@
 //! A separate host decision, never a workspace backup side effect.
-use super::{Revision, receipts, source};
+use super::{
+    Revision,
+    audit::{self, Intent, Operation},
+    receipts, source,
+};
 use crate::{Error, Result, actions, config, store};
 use clap::Parser;
 use serde_json::json;
@@ -73,7 +77,10 @@ pub(super) fn withdraw(root: &Path, cfg: &config::Config, args: &[String]) -> Re
         );
         return actions::output(&json!({"plan_id":plan,"review":review}));
     };
-    require!(approval == plan, "withdrawal review expired");
+    if approval != plan {
+        Intent::denied(root, cfg, opts.revision, Operation::Withdraw)?;
+        return Err(Error::Refused("withdrawal review expired".into()));
+    }
     let parent = File::open(root.join("sealed").join(cfg.id.to_string()))?;
     if revision.export_withdrawn_unix.is_none() {
         let active = revision.name(&cfg.owner)?;
@@ -83,6 +90,7 @@ pub(super) fn withdraw(root: &Path, cfg: &config::Config, args: &[String]) -> Re
             .as_secs();
         revision.export_withdrawn_unix = Some(at);
         let retired = revision.name(&cfg.owner)?;
+        let intent = Intent::begin(root, cfg, opts.revision, Operation::Withdraw)?;
         rustix::fs::renameat_with(
             &parent,
             active,
@@ -90,8 +98,11 @@ pub(super) fn withdraw(root: &Path, cfg: &config::Config, args: &[String]) -> Re
             retired,
             rustix::fs::RenameFlags::NOREPLACE,
         )?;
+        parent.sync_all()?;
+        intent.complete()?;
+    } else {
+        parent.sync_all()?;
     }
-    parent.sync_all()?;
     actions::output(&revision)
 }
 
@@ -129,11 +140,16 @@ pub(super) fn run(
     let info = dir.metadata()?;
     let review = json!({"action":"sealed_export","workspace":cfg.id,"revision":row.revision,"recipient_sha256":row.recipient_sha256,
         "ciphertext_sha256":row.ciphertext_sha256,"out":opts.out,"effect":"One age ciphertext. Anyone with the recipient identity can decrypt it independently of Bay."});
-    let plan = config::digest(&(cfg, &review, info.dev(), info.ino()))?;
+    let cursor = audit::cursor(root, cfg.id, opts.revision)?;
+    let plan = config::digest(&(cfg, &review, info.dev(), info.ino(), cursor))?;
     let Some(approval) = opts.confirm else {
         return actions::output(&json!({"plan_id":plan,"review":review}));
     };
-    require!(plan == approval, "sealed export review expired");
+    if plan != approval {
+        Intent::denied(root, cfg, opts.revision, Operation::Export)?;
+        return Err(Error::Refused("sealed export review expired".into()));
+    }
+    let intent = Intent::begin(root, cfg, opts.revision, Operation::Export)?;
     let path = root
         .join("sealed")
         .join(cfg.id.to_string())
@@ -159,5 +175,6 @@ pub(super) fn run(
     temp.persist_noclobber(parent.join(opts.out.file_name().unwrap()))
         .map_err(|e| e.error)?;
     dir.sync_all()?;
+    intent.complete()?;
     actions::output(&review)
 }

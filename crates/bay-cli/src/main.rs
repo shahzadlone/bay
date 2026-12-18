@@ -109,6 +109,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay sealed list | sealed capture SLOT --from FILE --recipient PUBLIC --age BIN --age-sha256 HEX [--portable] -n
   bay sealed export REVISION --out NEW_FILE -n    ciphertext only; separate approval
   bay sealed withdraw REVISION -n         block future local exports, not existing copies
+  bay sealed audit                        private decisions and incomplete attempts
   bay observe | catalog query            record or display private observations
   bay keygen FILE | verify --key KEY ARCHIVE
   bay rekey --key OLD --new-key NEW --out NEW_ARCHIVE ARCHIVE
