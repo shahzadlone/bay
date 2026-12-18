@@ -24,6 +24,14 @@
 
 **Maintainer rule:** update this table and the next task when evidence changes. Add a dated, sanitized record with ID, source revision and candidate digest, platform and tools, command or linked protocol, observations and failure controls, recovery and cleanup, remaining exclusions and next owner. Link it from the corresponding row. A test file link is a starting point, not a run result. Reopen affected rows on regression or changed assumptions. [Status and continuation rules](planning/README.md#how-to-continue-without-losing-work).
 
+#### Protected reset with a selected conversation
+
+**2026-12-18 · W5/D2 · Partial · Linux x86-64 · Rust `c4b9049a6`, drills `5ef1e49c0`.** Unsigned preview archive SHA-256 `e6a5d8fd4fba278b82181e7e8a00fa89efad50bc5525b34cefab7f7c51e136a0`, extracted host `507b9157037462acf4cc5a35961c7bb9e983261e16b98c42687530a6112c5145`. Distinct from the daily candidate below.
+
+- [History](../crates/bay-history/tests/session.rs) and [publication cuts](../crates/bay-history/src/publication.rs): mixed legacy and separate object addresses, expiry, identical project bytes unable to replace missing ciphertext, and process death at staging, rename and publication. Recovery yielded either the prior history or one protected paired Beginning with its encrypted component. History and CLI Draft/binary tests: 91 passed; Clippy and code-shape checks passed.
+- [Pi PTYs](../scripts/rust-workspaces.py) with `--pi`: selected an imported conversation, reset, recovered `origin` under another fresh ID and opened it in Pi. [Private Herdr](../scripts/rust-daily.py) with `--omp` and the lab endpoint: recovered OMP attachments and branch after paired reset, unchanged original and Draft, no automatic selection. After removing the source and registry, both independent encrypted exports matched their respective inventories. A wrong key, corruption and truncation were refused.
+- [Storage](../scripts/rust-storage.py) and [rollback](../scripts/rust-rollback.py) also passed on this kit, including four disk-exhaustion cases. These were separate drills, not disk exhaustion during an encrypted reset. No personal settings, human sign-off or permission to downgrade a registry in place. See [reset instructions](reference/rust.md#encrypted-conversation-checkpoints).
+
 #### Maintainer checklist · 758f2d205 only
 
 **Decision pending.** Scope: one supervised Linux Process **Draft**, local Qwen3, standalone OMP, private Herdr. [Kit and host SHA-256](#selected-entry-candidate) · [tool and fixture pins](#model-invoked-coding-child) · [operator boundary](operator-boundaries.md) · [full test card](planning/daily-agent.md). A newer `main` is not this kit.
