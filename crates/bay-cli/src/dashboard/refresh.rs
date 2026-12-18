@@ -208,12 +208,15 @@ impl<'scope, 'env> Monitor<'scope, 'env> {
                 .index
                 .filter(|&i| {
                     inventory.items[i]["version"] == 2
+                        && inventory.items[i]["unavailable"] != true
                         && inventory.git[i].as_ref().is_none_or(|git| git.previous)
                 })
                 .or_else(|| {
                     let start = self.sweep?;
                     let i = (start..inventory.items.len()).find(|&i| {
-                        inventory.items[i]["version"] == 2 && inventory.git[i].is_none()
+                        inventory.items[i]["version"] == 2
+                            && inventory.items[i]["unavailable"] != true
+                            && inventory.git[i].is_none()
                     });
                     self.sweep = i.map(|i| i + 1);
                     i

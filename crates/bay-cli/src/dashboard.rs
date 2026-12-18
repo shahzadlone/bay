@@ -108,7 +108,21 @@ fn rows(root: &Path, live: bool, git: bool, interactive: bool) -> Result<Vec<Val
         items.push(value);
     }
     for ws in store::workspaces(root)? {
-        let cfg = config::load(root, &ws)?;
+        let cfg = match config::load(root, &ws) {
+            Ok(cfg) => cfg,
+            Err(_) if interactive => {
+                // Only the validated directory UUID is available. Do not infer a
+                // name, binding, owner, runtime or Git root from a broken lock.
+                store::owner(root)?;
+                items.push(
+                    json!({"version":2,"id":ws.file_name().unwrap().to_str().unwrap(),
+                    "unavailable":true,"phase":"unknown","settings_review":"unavailable",
+                    "git":"not inspected"}),
+                );
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         let mut value = local(&ws, &cfg, live);
         if interactive {
             value["settings_review"] = preference_state(root, &ws, &cfg).into();
@@ -132,6 +146,9 @@ fn line(row: &Value) -> String {
     line_with_git(row, "—")
 }
 fn line_with_git(row: &Value, fallback: &str) -> String {
+    if row["unavailable"] == true {
+        return format!("Unavailable · {} · check bay.lock", text(row, "id"));
+    }
     let mode = if row["mode"] == "original" {
         "Process · Live"
     } else if row["barrier"] == "fullvm" {
@@ -319,6 +336,7 @@ fn snapshot(
 }
 
 fn invoke(root: &Path, row: &Value, action: &str, review: Option<&str>) -> Result<()> {
+    require!(row["unavailable"] != true, "Workspace settings unavailable");
     let mut args = if action == "checkpoint-stop" {
         vec!["stop".into(), "--checkpoint".into()]
     } else {
@@ -359,6 +377,15 @@ fn invoke(root: &Path, row: &Value, action: &str, review: Option<&str>) -> Resul
 }
 
 fn initial(items: &[Value], explicit: Option<&str>) -> Result<Option<usize>> {
+    // An unreadable registration could own a closer binding or the same name.
+    // Only a deliberate UUID or row choice is unambiguous.
+    if items.iter().any(|row| row["unavailable"] == true) {
+        let Some(id) = explicit else { return Ok(None) };
+        require!(
+            items.iter().any(|row| row["id"] == id),
+            "Incomplete inventory; use a full workspace UUID"
+        );
+    }
     if let Some(id) = explicit {
         let mut matches = items
             .iter()
@@ -558,7 +585,12 @@ fn choose(
             } else {
                 writeln!(out, " Trial status unavailable · bay trial list\r")?;
             }
-            if row["mode"] == "original" {
+            if row["unavailable"] == true {
+                writeln!(
+                    out,
+                    " Cannot read approved settings · check bay.lock and ownership\r"
+                )?;
+            } else if row["mode"] == "original" {
                 writeln!(
                     out,
                     " Live Mode — Original Workspace · Edits immediately change {}\r",
@@ -605,6 +637,11 @@ fn choose(
             writeln!(out, " Confirm {op}? y to continue, Esc to cancel\r")?;
         } else if let Some(warning) = inventory.warning() {
             writeln!(out, " {warning} · q quit\r")?;
+        } else if selected.is_some_and(|row| row["unavailable"] == true) {
+            writeln!(
+                out,
+                " Read only · j/k select a workspace · R retry · q quit\r"
+            )?;
         } else if pos.is_none() && !filtered.is_empty() {
             writeln!(
                 out,
@@ -705,6 +742,7 @@ fn choose(
                 selection.index = Some(filtered[index].0);
             }
             _ if inventory.warning().is_some() || pos.is_none() => (),
+            _ if selected.is_some_and(|row| row["unavailable"] == true) => (),
             KeyCode::Char('p') => return Ok("plan"),
             _ if compact => (),
             KeyCode::Enter => pending = Some("open"),

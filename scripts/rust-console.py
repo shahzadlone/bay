@@ -91,13 +91,19 @@ def exercise(bay, base):
         send(b'/atl')
         expect(b'/atl', target.encode())
         run('rename', 'atlas-timed', '--id', target)
-        expect(b'2/2  /atl', b'> atlas-timed', target.encode(), b'q quit', timeout=7)
+        expect(b'2/2  /atl', b'> atlas-timed', target.encode(), b'Enter keep', b'Esc cancel', timeout=7)
         send(b'as\rc')
         expect(b'2/2  /atlas', target.encode(), b'Confirm checkpoint?')
 
-        # Neither focus events nor the timer may replace the reviewed row.
+        # Losing focus cancels approval. The timer alone must not replace
+        # the row during a fresh review, even after an external rename.
+        run('rename', 'atlas-refocused', '--id', target)
+        send(FOCUS_OUT + FOCUS_IN + b'y')
+        expect(b'> atlas-refocused', target.encode(), b'Enter open')
+        assert [run('checkpoint', 'list', '--id', ident) for ident in ids] == before
+        send(b'c')
+        expect(b'> atlas-refocused', b'Confirm checkpoint?')
         run('rename', 'atlas-changed', '--id', target)
-        send(FOCUS_OUT + FOCUS_IN)
         unchanged(b'atlas-changed', 5.4)
         send(b'y')
         expect(b'Workspace changed', b'> atlas-changed', b'2/2  /atlas', target.encode())
@@ -140,6 +146,57 @@ def exercise(bay, base):
         send(b'R')
         expect(b'2/2  /', b'No selection')
         send(b'\r')
+        expect(b'No selection')
+        assert b'Confirm' not in captured
+        # A broken lock is not a missing registration. Avoid displaying its
+        # contents, never select a replacement and keep the healthy row usable.
+        lock = first_ws / 'bay.lock'
+        lock.rename(base / 'saved-lock')
+        lock.write_text('name = "private-fake-label"\n')
+        for args, token in [([], b'No selection'), (['--id', first], b'Cannot read approved settings'),
+                            (['--id', target], b'Enter open'), (['--id', 'different'], b'Incomplete inventory')]:
+            reader, writer = pty.openpty()
+            try:
+                fcntl.ioctl(writer, termios.TIOCSWINSZ, struct.pack('HHHH', 35, 132, 0, 0))
+                with subprocess.Popen([bay, '-i', *args], stdin=writer, stdout=writer, stderr=writer,
+                                      cwd=base, env=env) as child:
+                    try:
+                        frame = bytearray()
+                        deadline = time.monotonic() + 5
+                        while token not in frame:
+                            left = deadline - time.monotonic()
+                            assert left > 0 and select.select([reader], [], [], left)[0], frame[-800:]
+                            frame.extend(os.read(reader, 65536))
+                        assert b'private-fake-label' not in frame
+                        if token == b'Incomplete inventory':
+                            assert child.wait(3) != 0
+                        else:
+                            os.write(reader, b'q')
+                            assert child.wait(3) == 0
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+            finally:
+                os.close(reader)
+                os.close(writer)
+        send(b'R')
+        frame = expect(b'Unavailable', first.encode(), b'No selection', b'different')
+        assert b'private-fake-label' not in frame
+        send(b'j')
+        expect(b'Cannot read approved settings', first.encode(), b'Read only')
+        send(b'cspabh\r')
+        expect(b'Read only')
+        assert b'Confirm' not in captured and b'Next open' not in captured
+        send(b'jp')
+        expect(b'BAY / Next open', target.encode())
+        send(b'q')
+        expect(b'Enter open', target.encode())
+        send(b'k')
+        expect(b'Cannot read approved settings')
+        (base / 'saved-lock').replace(lock)
+        send(b'R')
+        expect(b'No selection', b'atlas-one')
+        send(b'c')
         expect(b'No selection')
         assert b'Confirm' not in captured
         send(b'q')
