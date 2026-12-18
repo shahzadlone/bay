@@ -332,6 +332,9 @@ class LocalModel(Endpoint):
 
 
     def native(self, body):
+        observer = getattr(self.server, 'observe_context', None)
+        if observer is not None:
+            observer(body['messages'])
         # Forward the complete SSE response in both modes. Only the required
         # mode constrains generation; auto rejects a forced choice upstream.
         if self.server.auto_tools:

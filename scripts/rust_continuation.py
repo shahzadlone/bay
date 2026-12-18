@@ -1,11 +1,45 @@
-"""D4: one manual OMP lineage across a stopped Draft and independent recovery."""
+"""D4: one OMP lineage across a stopped Draft and independent recovery."""
 import json
+import secrets
 import shlex
 import shutil
 import uuid
 
-from lab import digest, require
+from lab import digest, eventually, require
 from rust_routes import inventory
+
+
+def branch(journal, values):
+    # Two sibling reminders after the real assistant. The next request must
+    # use the last sibling, not the inactive one or the latest other journal.
+    rows = [json.loads(line) for line in journal.read_bytes().splitlines()]
+    parent = next(row['id'] for row in reversed(rows) if row.get('message', {}).get('role') == 'assistant')
+    example = next(row for row in rows if row.get('message', {}).get('role') == 'user')
+    with journal.open('a') as output:
+        for factor in values:
+            marker = secrets.token_hex(4)
+            row = dict(example, id=marker, parentId=parent, message=dict(role='user',
+                content=[dict(type='text', text=f'Remember: the project multiplier is {factor}.')],
+                timestamp=example['message']['timestamp']))
+            output.write(json.dumps(row) + '\n')
+    return marker, parent, values[-1]
+
+
+def complete(path, size):
+    if path.stat().st_size <= size:
+        return False
+    with path.open('rb') as stream:
+        stream.seek(size)
+        lines = stream.read().splitlines(keepends=True)
+    for line in reversed(lines):
+        if not line.endswith(b'\n'):
+            continue
+        message = json.loads(line).get('message', {})
+        if message.get('role') == 'assistant':
+            reason = message.get('stopReason')
+            require(reason not in ('error', 'aborted'), f'assistant stopped: {reason}')
+            return reason == 'stop'
+    return False
 
 
 def exercise(lab, bridge, backend, probe, generations):
@@ -29,9 +63,12 @@ def exercise(lab, bridge, backend, probe, generations):
         run('policy', 'grant-model', 'inference', '--id', ident, '--model', 'qwen', '--ttl', '5m',
             '--url', f'http://127.0.0.1:{bridge.server_port}/v1/chat/completions')
 
+    preset = ['omp', '--model', 'inference/qwen', '--thinking', 'off', '--no-context-files',
+              '--no-skills', '--no-rules', '--no-extensions', '--auto-approve', '--tools', 'write',
+              '--system-prompt-template', '/home/dev/.omp/agent/coding.md']
     run('init')
     ident = run('enroll', 'coding', '--from', source, '--quiesced', '--network', 'balanced',
-                '--omp-binary', lab.image, '--entry', 'omp', '--yes')
+                '--omp-binary', lab.image, '--entry', 'omp', '--yes', '--', *preset)
     ws = lab.stores[dest] / 'workspaces' / ident
     home = ws / 'home/.omp/agent'
     home.mkdir(parents=True, exist_ok=True)
@@ -57,9 +94,23 @@ def exercise(lab, bridge, backend, probe, generations):
     guest = '/home/dev/.omp/agent/'
     journal = None
     log = lab.evidence / 'model.log'
-    for index, (name, factor) in enumerate([('triple', 3), ('double', 2), ('quadruple', 4)]):
+    factors = secrets.SystemRandom().sample(range(101, 999), 4)
+    for index, name in enumerate(['triple', 'scale', 'convert']):
+        if index:
+            grant()
+            marker, prior_tip, factor = branch(home / journal, factors[2 * index - 2:2 * index])
+            decoy = str(uuid.uuid4())
+            run('exec', ident, '--', *base, '--no-extensions', '--no-tools', '--session-id', decoy,
+                '--system-prompt-template', guest + 'child.md', '-p', 'What is 7 times 8?')
+            other, = (home / 'sessions').rglob(f'*{decoy}*.jsonl')
+            require(other.stat().st_mtime_ns > (home / journal).stat().st_mtime_ns, 'decoy must be newer')
+            decoy_bytes = other.read_bytes()
+            decoy_path = other.relative_to(home)
+        else:
+            factor = 3
         if index == 2:
             # No original registry, tool store, model grants or project at replay.
+            run('policy', 'revoke', 'inference', '--id', ident)
             run('keygen', key)
             run('export', '--id', ident, '--key', key, '--out', archive)
             expected = inventory(ws, ('project', 'home/.omp/agent/sessions'))
@@ -79,30 +130,57 @@ def exercise(lab, bridge, backend, probe, generations):
             shutil.copyfile(lab.image, binaries / digest(lab.image))
             approve('recipe', '--id', ident, '--install', recipe, '--artifacts', binaries)
             settings = ws / 'bay.toml'
-            settings.write_text(settings.read_text().replace('mode = "off"', 'mode = "balanced"'))
+            settings.write_text(settings.read_text().replace('mode = "off"', 'mode = "balanced"')
+                                .replace('kind = "shell"', 'kind = "omp"\nargv = ' + json.dumps(preset)))
             change = ['config', 'refresh', '--id', ident]
             plan = run(*change, '-n').split('Review ID: ')[1].splitlines()[0]
             run(*change, '--confirm', plan)
+            run('entry', 'select', sid, '--id', ident)
             grant()
         project = ws / 'project'
         before = inventory(project, ('.',))
         pane = lab.pane('real-' + name, attach=False)
-        command = ['env', 'BAY_HOME=' + str(lab.stores[dest]), str(lab.bin), 'shell', ident]
-        lab.cmd([*lab.herd, 'pane', 'run', pane, shlex.join(command)])
-        lab.screen(pane, name + '-shell', 'Ctrl-]', 12)
-        if journal is None:
-            resume = ['--session-id', sid, '-e', guest + 'child.mjs']
-            previous = b''
-        else:
-            previous = (home / journal).read_bytes()
-            resume = ['--resume', guest + str(journal), '--no-extensions']
-        prompt = (f'Use the write tool to create {name}.py with a Python function {name}(n) '
-                  f'returning {factor} times its integer argument. After the tool succeeds, reply done.')
-        args = [*base, '--tools', 'write', '--system-prompt-template', guest + 'coding.md', *resume, '-p', prompt]
+        command = ['env', 'BAY_HOME=' + str(lab.stores[dest]), str(lab.bin)]
         mark = log.stat().st_size
-        lab.send(pane, shlex.join(args) + ' && echo coding-"returned"')
-        lab.screen(pane, name + '-done', 'coding-returned', 110)
-        if not index:
+        if index:
+            previous = (home / journal).read_bytes()
+            require(json.loads(run('entry', 'status', '--id', ident))['omp'] == sid, 'lost native selection')
+            launch = ('cd ' + shlex.quote(str(source)) + ' && ' + shlex.join(command)
+                      if index == 1 else shlex.join([*command, 'open', ident]))
+            lab.cmd([*lab.herd, 'pane', 'run', pane, launch])
+            lab.screen(pane, name + '-agent', 'Qwen', 25)
+            prompt = (f'Use write to create {name}.py with a Python function {name}(n) returning n times '
+                      'the project multiplier I just told you. Use its literal integer value. Then reply done.')
+            observed = []
+            def observe(messages):
+                text = json.dumps(messages)
+                if name + '.py' in text:
+                    observed.append((f'project multiplier is {factor}.' in text,
+                                     f'project multiplier is {factors[2 * index - 2]}.' in text))
+            bridge.observe_context = observe
+            try:
+                lab.send(pane, prompt)
+                eventually(lambda: complete(home / journal, len(previous)), 90, 'new native assistant reply')
+                require(observed and all(active and not sibling for active, sibling in observed),
+                        f'wrong branch in upstream context: {observed}')
+            except Exception:
+                if not lab.guard_error:
+                    recent = lab.cmd([*lab.herd, 'pane', 'read', pane, '--source', 'visible',
+                                      '--format', 'text'], expect=False).stdout
+                    print('Private model pane:', recent[-900:])
+                raise
+            finally:
+                bridge.observe_context = None
+        else:
+            previous = b''
+            lab.cmd([*lab.herd, 'pane', 'run', pane, shlex.join([*command, 'shell', ident])])
+            lab.screen(pane, name + '-shell', 'Ctrl-]', 12)
+            prompt = ('Use the write tool to create triple.py with a Python function triple(n) '
+                      'returning 3 times its integer argument. After the tool succeeds, reply done.')
+            args = [*base, '--tools', 'write', '--system-prompt-template', guest + 'coding.md',
+                    '--session-id', sid, '-e', guest + 'child.mjs', '-p', prompt]
+            lab.send(pane, shlex.join(args) + ' && echo coding-"returned"')
+            lab.screen(pane, name + '-done', 'coding-returned', 110)
             lab.screen(pane, 'child-proof', 'nested-confined:33', 5)
         run('stop', ident)
         require(not (ws / 'scope').exists() and generations(log, mark) >= (2 if index else 3),
@@ -116,13 +194,15 @@ def exercise(lab, bridge, backend, probe, generations):
         rows = [json.loads(line) for line in data[len(previous):].splitlines()]
         if previous:
             prior = [json.loads(line) for line in previous.splitlines()]
-            past = {row['id'] for row in prior if row['type'] == 'message' and row['message']['role'] == 'assistant'}
+            require((home / decoy_path).read_bytes() == decoy_bytes,
+                    'newer conversation was modified')
             parents = {row['id']: row.get('parentId') for row in prior + rows if 'id' in row}
             cursor = next(row['id'] for row in reversed(rows)
                           if row['type'] == 'message' and row['message']['role'] == 'assistant')
-            while cursor and cursor not in past:
+            while cursor and cursor != marker:
                 cursor = parents.pop(cursor)
-            require(cursor in past, 'new assistant turn has no ancestor in prior model work')
+            require(cursor == marker and parents[marker] == prior_tip,
+                    'new assistant turn was not descended from the exact selected tip')
         messages = [row['message'] for row in rows if row['type'] == 'message']
         calls = [part for msg in messages if msg['role'] == 'assistant' for part in msg['content']
                  if part['type'] == 'toolCall' and part['name'] == 'write']
@@ -143,6 +223,4 @@ def exercise(lab, bridge, backend, probe, generations):
         answer = run('exec', ident, '--', 'python3', '-IB', '-c', test)
         require(answer == str([-7 * factor, 0, 13 * factor]) and not bridge.unapproved,
                 'confined held-out tests failed for ' + name)
-        if not index:
-            grant()
         print('Herdr Qwen3:', name, 'passed; stable session, scoped write, model revoked before test')
