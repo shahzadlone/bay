@@ -130,18 +130,27 @@ pub(crate) fn leave(ws: &Path, lease: Uuid, on_detach: bool) -> Result<bool> {
         )
     };
     let mut output = io::stdout();
+    let size = crossterm::terminal::size()?;
+    let cols = usize::from(size.0.saturating_sub(1)).max(1);
+    let fits = cols >= 32 && usize::from(size.1) >= 2 + question.chars().count().div_ceil(cols);
     execute!(
         output,
         EnterAlternateScreen,
         Clear(ClearType::All),
         cursor::MoveTo(0, 0)
     )?;
-    write!(output, "Bay · Host review\r\n{question}\r\n")?;
+    if fits {
+        write!(output, "Bay · Host review\r\n{question}\r\n")?;
+    } else {
+        write!(output, "Resize and retry. Any key cancels.")?;
+    }
     output.flush()?;
     let key = event::read();
     execute!(output, LeaveAlternateScreen)?;
-    let approve =
-        matches!(key?,Event::Key(k) if k.kind==KeyEventKind::Press&&k.code==KeyCode::Char('y'));
+    let approve = matches!(key?, Event::Key(k) if k.kind == KeyEventKind::Press
+        && k.code == KeyCode::Char('y') && k.modifiers.is_empty())
+        && fits
+        && crossterm::terminal::size()? == size;
     if reply == "last" && !approve {
         return Ok(false);
     }

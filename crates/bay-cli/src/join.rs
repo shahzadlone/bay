@@ -32,6 +32,8 @@ impl Drop for Screen {
         let _ = execute!(
             io::stdout(),
             event::DisableMouseCapture,
+            event::DisableBracketedPaste,
+            event::DisableFocusChange,
             cursor::Show,
             terminal::LeaveAlternateScreen
         );
@@ -77,8 +79,11 @@ pub(crate) fn choose(
         out,
         terminal::EnterAlternateScreen,
         cursor::Hide,
+        event::EnableBracketedPaste,
+        event::EnableFocusChange,
         event::EnableMouseCapture
     )?;
+    let mut visible = true;
     let mut focus = 3;
     let mut hover = None;
     loop {
@@ -143,7 +148,9 @@ pub(crate) fn choose(
         }
         out.flush()?;
         match event::read()? {
-            Event::Key(k) if k.kind == KeyEventKind::Press => {
+            Event::FocusLost => visible = false,
+            Event::FocusGained => visible = true,
+            Event::Key(k) if visible && k.kind == KeyEventKind::Press => {
                 match k.code {
                     KeyCode::PageUp => {
                         scroll = scroll.saturating_sub(page);
@@ -164,14 +171,19 @@ pub(crate) fn choose(
                     KeyCode::Up | KeyCode::BackTab | KeyCode::Char('k') => focus = (focus + 3) % 4,
                     KeyCode::Down | KeyCode::Tab | KeyCode::Char('j') => focus = (focus + 1) % 4,
                     KeyCode::Enter
-                        if fits && rows <= page && !mismatch && blocked[focus].is_none() =>
+                        if fits
+                            && rows <= page
+                            && !mismatch
+                            && blocked[focus].is_none()
+                            && k.modifiers.is_empty()
+                            && terminal::size()? == (width, height) =>
                     {
                         return Ok([Some("watch"), Some("request"), Some("separate"), None][focus]);
                     }
                     _ => (),
                 }
             }
-            Event::Mouse(m) if fits => {
+            Event::Mouse(m) if visible && fits => {
                 let row = m.row.checked_sub(3).map(usize::from).filter(|i| *i < 4);
                 match m.kind {
                     MouseEventKind::Moved if hover != row => {

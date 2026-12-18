@@ -110,6 +110,8 @@ Press **h** on a Rust workspace to browse its saved checkpoints. **j/k** or the 
 
 Hover previews the full consequence without selecting it. Click to focus, then Enter to act. If the pointer previews another row, the first Enter only restores keyboard help. Control and separate-shell help identify the actual writable workspace. Unavailable options explain why. Page Up/Down scroll long help; resize before activating a choice whose explanation cannot fit. Escape cancels.
 
+A connection menu ignores input while the terminal reports it is unfocused. To approve a handoff or the last writer's `on_detach = "stop"` prompt, the current writer must press plain **y** with the complete question visible. If the window is too small or changes size during review, the writer keeps control. Resize and retry with Ctrl-]. A declined handoff needs a new request.
+
 ## Save and bring back work
 
 In `bay -i`, select a stopped Draft with approved host exchange. Press **a** to Apply a current Draft file to the original folder or **b** to Absorb a host file into the private Draft. Enter a project-relative path. Compare the base, host and Draft hashes, sizes and modes, including any `absent` side. Only uppercase **A** confirms Apply; only uppercase **B** confirms Absorb. The other direction's key cancels. A conflicting file stays untouched: review with `bay resolve` instead. A changed configuration or file invalidates the review. Use `bay undo RECEIPT -n` to review a reversal. **h → a** instead selects the saved version from History.

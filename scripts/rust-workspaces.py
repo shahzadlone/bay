@@ -481,6 +481,8 @@ def exercise(base, runsc, pi, soak):
             assert str(cwd).encode() in screen.replace(b'\r', b'').replace(b'\n', b'')
             step(b'\x1b[<35;6;7M', b'Return to the calling terminal')
             step(b'\r', b'Start a new prompt')
+            step(b'\x1b[O\r\x1b[I\x1b[200~\r\x1b[201~k', b'Ask the writer')
+            step(b'j', b'Start a new prompt')
             fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 14, 60, 0, 0))
             step(b'k', b'Resize to select')
             step(b'\r', b'Resize to select')
@@ -1228,6 +1230,35 @@ def exercise(base, runsc, pi, soak):
         if (config.parent / 'control.sock').exists():
             run('emergency-stop', source)
     print('Dashboard: concurrent saves cancelled stale Save, Stop and Save + Stop; fresh Save passed')
+    last = run('enroll', 'last-writer', '--empty', '--yes')
+    policy = state / 'workspaces' / last / 'bay.toml'
+    policy.write_text(policy.read_text() + '\n[lifecycle]\non_detach="stop"\n')
+    plan = run('config', 'refresh', '--id', last, '-n').split('Review ID: ')[1].splitlines()[0]
+    run('config', 'refresh', '--id', last, '--confirm', plan)
+    def last_detach(fd, wait, screen):
+        def resize(height, width):
+            fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', height, width, 0, 0))
+        for case in ('small', 'changed', 'modified', 'approved'):
+            screen.clear()
+            resize(3, 30) if case == 'small' else resize(35, 132)
+            os.write(fd, b'\x1d')
+            wait(b'Resize and retry' if case == 'small' else b'End this run?')
+            if case == 'changed':
+                resize(20, 98)
+            os.write(fd, b'\x1by' if case == 'modified' else b'y')
+            wait(b'\x1b[?1049l')
+            if case != 'approved':
+                os.write(fd, b'echo writer-"retained"\r')
+                wait(b'writer-retained')
+                assert json.loads(run('terminals', '--id', last))['writer']
+    try:
+        terminal(['open', last], b'Ctrl-]', last_detach)
+        assert json.loads(run('plan', last))['phase'] == 'stopped'
+        assert [p['cause'] for p in json.loads(run('checkpoint', 'list', '--id', last))].count('stop') == 1
+    finally:
+        if (policy.parent / 'control.sock').exists():
+            run('emergency-stop', last)
+    print('Last writer: compact, resized and modified-key reviews retained control; explicit Stop saved once')
     shared = base / 'shared-shortcut'
     shared.mkdir()
     previous = cwd
