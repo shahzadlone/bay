@@ -180,12 +180,23 @@ pub(crate) fn list(root: &Path, args: &[String]) -> Result<()> {
     Ok(())
 }
 
+// Modal views read directly, outside Monitor. Do not pass background input
+// back to the next screen or let a review survive losing focus.
+fn modal_event() -> Result<Event> {
+    let event = event::read()?;
+    if event == Event::FocusLost {
+        while event::read()? != Event::FocusGained {}
+    }
+    Ok(event)
+}
+
 struct Screen;
 impl Drop for Screen {
     fn drop(&mut self) {
         let _ = execute!(
             io::stdout(),
             event::DisableFocusChange,
+            event::DisableBracketedPaste,
             cursor::Show,
             terminal::LeaveAlternateScreen
         );
@@ -271,6 +282,7 @@ fn snapshot(
         io::stdout(),
         terminal::EnterAlternateScreen,
         cursor::Hide,
+        event::EnableBracketedPaste,
         event::EnableFocusChange
     )?;
     let action = thread::scope(|scope| {
@@ -607,7 +619,9 @@ fn choose(
         write!(out, " {notice}")?;
         out.flush()?;
         let event = monitor.read(inventory, pending.is_some())?;
-        if pending.is_some() && (!monitor.visible() || matches!(event, Some(Event::Resize(..)))) {
+        if pending.is_some()
+            && (!monitor.visible() || matches!(event, Some(Event::Resize(..) | Event::Paste(_))))
+        {
             pending = None;
             selection.save_review = None;
             continue;
@@ -629,6 +643,7 @@ fn choose(
         }
         if let Some(op) = pending.take() {
             if key.code == KeyCode::Char('y')
+                && key.modifiers.is_empty()
                 && terminal::size()? == (width, height)
                 && inventory.warning().is_none()
             {

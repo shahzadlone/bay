@@ -1,4 +1,4 @@
-use super::{Event, KeyCode, KeyEventKind, current, event, terminal};
+use super::{KeyCode, current, review_key, terminal};
 use crate::{Result, actions, runtime};
 use bay_history::{Point, Preview};
 use crossterm::{
@@ -94,17 +94,9 @@ fn display(
         };
         writeln!(out, " {prompt}\r")?;
         out.flush()?;
-        loop {
-            match event::read()? {
-                Event::Key(key) if key.kind == KeyEventKind::Press => {
-                    if more && key.code == KeyCode::Char(' ') {
-                        break;
-                    }
-                    return Ok(approval.is_some() && !more && key.code == KeyCode::Char('Y'));
-                }
-                Event::Resize(..) => return Ok(false),
-                _ => (),
-            }
+        let key = review_key((width, height))?;
+        if !more || key != Some(KeyCode::Char(' ')) {
+            return Ok(approval.is_some() && !more && key == Some(KeyCode::Char('Y')));
         }
     }
 }
@@ -120,7 +112,6 @@ pub(super) fn compare(ws: &Path, point: &Point) -> Result<()> {
 }
 
 pub(super) fn choose_path(title: &str, effect: &str) -> Result<Option<String>> {
-    use crossterm::event::KeyModifiers;
     let (width, height) = terminal::size()?;
     require!(
         width >= 79 && height >= 6,
@@ -138,16 +129,14 @@ pub(super) fn choose_path(title: &str, effect: &str) -> Result<Option<String>> {
         )?;
         write!(out, " > {}", path.escape_default())?;
         out.flush()?;
-        match event::read()? {
-            Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {
+        match review_key((width, height))? {
+            Some(code) => match code {
                 KeyCode::Enter if !path.is_empty() => return Ok(Some(path)),
                 KeyCode::Esc | KeyCode::Enter => return Ok(None),
                 KeyCode::Backspace => {
                     path.pop();
                 }
-                KeyCode::Char(c)
-                    if !c.is_control() && (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
-                {
+                KeyCode::Char(c) if !c.is_control() => {
                     path.push(c);
                     require!(
                         path.escape_default().count() + 4 < usize::from(width),
@@ -156,8 +145,7 @@ pub(super) fn choose_path(title: &str, effect: &str) -> Result<Option<String>> {
                 }
                 _ => return Ok(None),
             },
-            Event::Resize(..) | Event::Paste(_) => return Ok(None),
-            _ => (),
+            None => return Ok(None),
         }
     }
 }

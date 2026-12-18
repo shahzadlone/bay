@@ -1,11 +1,11 @@
 pub(super) mod apply;
 mod recovery;
-use super::{current, name, text};
+use super::{current, modal_event, name, text};
 use crate::Result;
 use bay_history::Point;
 use crossterm::{
     cursor,
-    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
+    event::{Event, KeyCode, KeyEventKind, KeyModifiers},
     execute,
     terminal::{self, Clear, ClearType},
 };
@@ -14,6 +14,19 @@ use std::{
     io::{self, Write},
     path::Path,
 };
+
+fn review_key(size: (u16, u16)) -> Result<Option<KeyCode>> {
+    loop {
+        match modal_event()? {
+            Event::Key(key) if key.kind == KeyEventKind::Press => {
+                let plain = (key.modifiers - KeyModifiers::SHIFT).is_empty();
+                return Ok((plain && terminal::size()? == size).then_some(key.code));
+            }
+            Event::Resize(..) | Event::Paste(_) | Event::FocusLost => return Ok(None),
+            _ => (),
+        }
+    }
+}
 
 fn change_pin(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<String> {
     let (hash, expired) = {
@@ -57,17 +70,8 @@ fn change_pin(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<Stri
     )?;
     out.flush()?;
     drop(out);
-    loop {
-        match event::read()? {
-            Event::Key(key) if key.kind == KeyEventKind::Press => {
-                if key.code != KeyCode::Char('y') {
-                    return Ok(" Cancelled".into());
-                }
-                break;
-            }
-            Event::Resize(..) => return Ok(" Resized; review again".into()),
-            _ => (),
-        }
+    if review_key((width, height))? != Some(KeyCode::Char('y')) {
+        return Ok(" Cancelled".into());
     }
     crate::actions::stopped(
         root,
@@ -122,7 +126,7 @@ fn storage(ws: &Path) -> Result<()> {
         " Shared blocks may not be freed by deletion. Any key returns.\r"
     )?;
     out.flush()?;
-    while !matches!(event::read()?, Event::Key(k) if k.kind == KeyEventKind::Press) {}
+    while !matches!(modal_event()?, Event::Key(k) if k.kind == KeyEventKind::Press) {}
     Ok(())
 }
 
@@ -215,7 +219,7 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
     let mut filtered = false;
     loop {
         let page = draw(row, &points, at, filtered, &message)?;
-        let Event::Key(key) = event::read()? else {
+        let Event::Key(key) = modal_event()? else {
             continue;
         };
         if key.kind != KeyEventKind::Press {

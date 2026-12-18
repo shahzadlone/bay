@@ -613,8 +613,10 @@ def exercise(base, runsc, pi, soak):
             expect(b'y confirm')
             screen.clear()
             os.write(master, decision)
-        review_pin('pin', b'n')
-        expect(b'Cancelled')
+        for cancel in (b'n', b'\x1b[Oy\x1b[I', b'\x1b[200~y\x1b[201~', b'\x1by'):
+            review_pin('pin', cancel)
+            expect(b'Cancelled')
+            assert not json.loads(run('checkpoint', 'list', '--id', ident))[0]['pinned']
         review_pin('pin', b'y')
         expect(b'Saved: pin')
         assert json.loads(run('checkpoint', 'list', '--id', ident))[0]['pinned']
@@ -642,6 +644,15 @@ def exercise(base, runsc, pi, soak):
         os.write(fd, b'Y')
         wait(b'Cancelled')
         assert (project / 'example').read_text() == 'private'
+        for cancel in (b'\x1b[OY\x1b[I', b'\x1b[200~Y\x1b[201~'):
+            screen.clear()
+            os.write(fd, b'r')
+            wait(b'Space next page')
+            os.write(fd, b' ')
+            wait(b'Y confirm restore')
+            os.write(fd, cancel)
+            wait(b'Cancelled')
+            assert (project / 'example').read_text() == 'private'
         for stale in (True, False):
             screen.clear()
             plan = json.loads(run('restore', latest_id, '--id', ident, '-n'))
@@ -742,6 +753,9 @@ def exercise(base, runsc, pi, soak):
         step(b'/shell\r\x1b[F', rows[-1]['id'].encode())
         step(b'\x1b[H', rows[0]['id'].encode())
         step(b'/direct\rp', b'Edits immediately change the original folder.')
+        step(b'q', b'/direct')
+        step(b'\r', b'Confirm open?')
+        step(b'\x1b[200~y\x1b[201~y?', b'BAY / Keys')
         step(b'q', b'/direct')
         step(b'\r', b'Confirm open?')
         step(b'\x1b[O\x1b[Iy?', b'BAY / Keys')
@@ -1139,6 +1153,13 @@ def exercise(base, runsc, pi, soak):
             for label, file in ((b'Host', target), (b'Draft', private)):
                 digest = hashlib.sha256(file.read_bytes()).hexdigest().encode()
                 assert re.search(label + rb': [^\r\n]+' + digest, screen)
+        def interrupt_review(key, prompt, answer, host_text):
+            for start, end in ((b'\x1b[O', b'\x1b[I'), (b'\x1b[200~', b'\x1b[201~')):
+                preview(key, prompt)
+                os.write(fd, start + answer + end)
+                wait(b'Cancelled')
+                assert target.read_text() == host_text and private.read_text() == 'newer'
+        interrupt_review(b'a', b'A confirm Apply to HOST', b'A', 'approved')
         for confirm in (b'B', b'A'):
             preview(b'a', b'A confirm Apply to HOST')
             os.write(fd, confirm)
@@ -1146,6 +1167,7 @@ def exercise(base, runsc, pi, soak):
             assert target.read_text() == ('approved' if confirm == b'B' else 'newer')
             assert private.read_text() == 'newer'
         target.write_text('upstream')
+        interrupt_review(b'b', b'B confirm Absorb into DRAFT', b'B', 'upstream')
         for step in ('wrong key', 'rename', 'accept'):
             preview(b'b', b'B confirm Absorb into DRAFT')
             if step == 'rename':

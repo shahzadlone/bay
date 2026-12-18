@@ -3,7 +3,7 @@ use crate::{Error, Result, actions, runtime};
 use bay_reconcile::Source;
 use crossterm::{
     cursor,
-    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
+    event::KeyCode,
     execute,
     terminal::{self, Clear, ClearType},
 };
@@ -40,17 +40,8 @@ fn approve(lines: &[String], executable: bool, absorb: bool) -> Result<bool> {
         )?;
     }
     out.flush()?;
-    loop {
-        match event::read()? {
-            Event::Key(key) if key.kind == KeyEventKind::Press => {
-                return Ok(executable
-                    && key.code == KeyCode::Char(if absorb { 'B' } else { 'A' })
-                    && (key.modifiers - KeyModifiers::SHIFT).is_empty());
-            }
-            Event::Resize(..) | Event::Paste(_) => return Ok(false),
-            _ => (),
-        }
-    }
+    let key = super::review_key((width, height))?;
+    Ok(executable && key == Some(KeyCode::Char(if absorb { 'B' } else { 'A' })))
 }
 
 pub(in crate::dashboard) fn review(

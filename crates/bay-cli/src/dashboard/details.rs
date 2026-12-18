@@ -2,7 +2,7 @@ use super::{current, decision, preference_state, text};
 use crate::{Result, runtime};
 use crossterm::{
     cursor,
-    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
+    event::{Event, KeyCode, KeyEventKind, KeyModifiers},
     execute,
     terminal::{self, Clear, ClearType},
 };
@@ -169,7 +169,7 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, help: bool) -> Result<
         }
         out.flush()?;
         drop(out);
-        let Event::Key(key) = event::read()? else {
+        let Event::Key(key) = super::modal_event()? else {
             continue;
         };
         if key.kind != KeyEventKind::Press {

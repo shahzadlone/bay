@@ -293,6 +293,8 @@ Minimal saves before normal stop. Manual disables that automatic trigger. Balanc
 
 `bay -i` refreshes the local inventory on focus and every five seconds. It keeps your search and selection by ID, freezes confirmation details during review and blocks actions on stale or missing selections. Use **R** to refresh manually.
 
+In the dashboard and History, a reported focus loss, resize or bracketed paste cancels a pending confirmation. Return to the terminal and review again. Bay also rechecks the terminal size when you press the confirmation key. Terminals that don't report focus changes or mark pasted text cannot distinguish those events from ordinary typing.
+
 Before lowering `retain`, review `bay config refresh -n` or choose **review** on cold open. Bay lists the rolling IDs that would expire on the next ordinary save, not on adoption. Cancel and pin any you need. If that list or the byte budget changes, review again. A byte budget may remove additional rolling points once the size of the new save is known.
 
 From the host, use `bay stop --checkpoint` or **C** in `bay -i` to request one stop checkpoint even under Manual. A successful explicit save appears as `cause: stop`, `reason: operator`, `explicit_stop: true`. It never adds a second manual point. A failed capture does not silently become a successful Stop. Repair unsupported files and retry. For a stopped Bay use `bay checkpoint` instead. Independent legacy VM registrations do not support this flag.
