@@ -1,4 +1,4 @@
-//! Host-only transport for an already encrypted backup. The append-only
+//! Host-only transport for an already encrypted backup. The verified
 //! ciphertext prefix is the progress record; no counter can get ahead of it.
 //! Publication moves that exact inode, leaving the sealed manifest as a receipt.
 mod manifest;
@@ -27,6 +27,12 @@ pub(super) struct Args {
     key: PathBuf,
     #[arg(long, value_name = "NEW_ARCHIVE")]
     out: PathBuf,
+    /// Pick a UUID before the first call. Repeating Begin only inspects.
+    #[arg(long, value_name = "ID", conflicts_with = "resume")]
+    begin: Option<Uuid>,
+    /// Refetch damaged staging chunks; never patch a published destination.
+    #[arg(long, requires = "resume", conflicts_with_all = ["inspect","max_chunks"])]
+    repair: bool,
     /// Continue or reverify a completed copy with the same source and destination.
     #[arg(long, value_name = "ID")]
     resume: Option<Uuid>,
@@ -50,6 +56,10 @@ pub(super) struct Progress {
     total_bytes: u64,
     reused_bytes: u64,
     copied_bytes: u64,
+    #[serde(skip_serializing_if = "zero")]
+    repaired_bytes: u64,
+    #[serde(skip_serializing_if = "zero")]
+    reused_tail_bytes: u64,
     verified_bytes: u64,
     missing_bytes: u64,
     total_chunks: u64,
@@ -57,6 +67,10 @@ pub(super) struct Progress {
     copied_chunks: u64,
     verified_chunks: u64,
     missing_chunks: u64,
+}
+
+fn zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Progress {
@@ -75,6 +89,8 @@ impl Progress {
             total_bytes: total,
             reused_bytes: reused,
             copied_bytes: verified - reused,
+            repaired_bytes: 0,
+            reused_tail_bytes: 0,
             verified_bytes: verified,
             missing_bytes: total - verified,
             total_chunks,
@@ -110,6 +126,8 @@ impl TransferObserver {
             out: host.out,
             archive: host.archive,
             resume: Some(host.resume),
+            begin: None,
+            repair: false,
             inspect: true,
             bytes_per_second: None,
             max_chunks: None,
@@ -136,16 +154,22 @@ struct Plan {
 
 impl Plan {
     fn new(root: &Path, args: &Args) -> Result<Self> {
-        let id = args.resume.unwrap_or_else(Uuid::new_v4);
+        let id = args.resume.or(args.begin).unwrap_or_else(Uuid::new_v4);
+        if id.is_nil() {
+            return Err(Error::Transfer);
+        }
         let source = storage::archive(&args.archive)?;
         let meta = source.metadata()?;
-        let out = if args.resume.is_some() {
+        let out = if args.resume.is_some() || args.begin.is_some() {
             storage::Output::resume_target(root, &args.out)?
         } else {
             storage::Output::new(root, &args.out, false)?
         };
         let binding = manifest::binding(id, &args.archive, &meta, out.path())?;
         let stage = out.path().with_file_name(format!(".bay-transfer-{id}"));
+        if stage == out.path() {
+            return Err(Error::Output);
+        }
         Ok(Self {
             id,
             source,
@@ -207,6 +231,7 @@ struct Stage {
 
 impl Stage {
     fn begin(root: &Path, args: &Args, plan: &Plan, key: &[u8; 32]) -> Result<Self> {
+        plan.out.require_new()?;
         let chunks = manifest::scan(&plan.source, key, plan.size)?;
         plan.recheck(args)?;
         plan.out.check_space(plan.size)?;
@@ -214,7 +239,7 @@ impl Stage {
         let temp = journal.stage()?;
         let dir = lock(temp.dir.path())?;
         let create = OFlags::CREATE | OFlags::EXCL;
-        let payload = member(&dir, PAYLOAD, create | OFlags::RDWR | OFlags::APPEND)?;
+        let payload = member(&dir, PAYLOAD, create | OFlags::RDWR)?;
         payload.sync_all()?;
         let mut file = member(&dir, MANIFEST, create | OFlags::WRONLY)?;
         manifest::seal(&mut file, key, plan.binding, &payload, &chunks)?;
@@ -236,7 +261,7 @@ impl Stage {
         let access = if inspect {
             OFlags::RDONLY
         } else {
-            OFlags::RDWR | OFlags::APPEND
+            OFlags::RDWR
         };
         let (payload, published) = match member(&dir, PAYLOAD, access) {
             Ok(payload) => {
@@ -266,16 +291,16 @@ impl Stage {
         Ok(())
     }
 
-    // A crash can leave part of the next chunk. Request that chunk again,
-    // reject a bad prefix, and append only the suffix; never overwrite bytes.
-    fn append(
-        &mut self,
+    // Never write a source range until its full chunk has authenticated.
+    // A cut during repair is still detectable against the original manifest.
+    fn fetch(
+        &self,
         source: &File,
         offset: u64,
         partial: usize,
         buf: &mut [u8],
-        rate: Option<NonZeroU64>,
-    ) -> Result<()> {
+        args: &Args,
+    ) -> Result<usize> {
         let digest = self.chunks[(offset / CHUNK) as usize];
         let prior = if partial > 0 {
             self.payload.read_exact_at(&mut buf[..partial], offset)?;
@@ -284,26 +309,35 @@ impl Stage {
             None
         };
         source.read_exact_at(buf, offset)?;
-        if Hash::from(Sha256::digest(&*buf)) != digest
-            || prior.is_some_and(|hash| Sha256::digest(&buf[..partial]) != hash)
-        {
+        if Hash::from(Sha256::digest(&*buf)) != digest {
             return Err(Error::Chunk);
         }
-        let suffix = &buf[partial..];
-        if let Some(rate) = rate {
+        let keep = if prior.is_some_and(|hash| Sha256::digest(&buf[..partial]) != hash) {
+            if !args.repair {
+                return Err(Error::Chunk);
+            }
+            0
+        } else {
+            partial
+        };
+        let suffix = &buf[keep..];
+        let mut pos = offset + keep as u64;
+        if let Some(rate) = args.bytes_per_second {
             // Never accumulate credit while verifying old chunks or waiting
             // for storage. Bound a single write to 100 ms or 64 KiB of credit.
             let burst = (rate.get() / 10).clamp(1, 64 << 10) as usize;
             for bytes in suffix.chunks(burst) {
                 let ns = (bytes.len() as u64 * 1_000_000_000).div_ceil(rate.get());
                 std::thread::sleep(std::time::Duration::from_nanos(ns));
-                self.payload.write_all(bytes)?;
+                self.payload.write_all_at(bytes, pos)?;
+                pos += bytes.len() as u64;
             }
         } else {
-            self.payload.write_all(suffix)?;
+            self.payload.write_all_at(suffix, pos)?;
         }
         self.payload.sync_data()?;
-        self.check(offset, buf, &digest)
+        self.check(offset, buf, &digest)?;
+        Ok(keep)
     }
 
     fn copy(&mut self, plan: &Plan, args: &Args) -> Result<Progress> {
@@ -315,22 +349,26 @@ impl Stage {
         let mut buf = vec![0; CHUNK.min(plan.size) as usize];
         let mut reused = 0;
         let mut verified = 0;
+        let mut repaired = 0;
+        let mut tail = 0;
         let mut remaining = args.max_chunks.map_or(u64::MAX, NonZeroU64::get);
         while verified < plan.size {
             let n = CHUNK.min(plan.size - verified);
             let bytes = &mut buf[..n as usize];
             if verified + n <= present {
-                self.check(verified, bytes, &self.chunks[(verified / CHUNK) as usize])?;
-                reused += n;
+                match self.check(verified, bytes, &self.chunks[(verified / CHUNK) as usize]) {
+                    Ok(()) => reused += n,
+                    Err(Error::Chunk) if args.repair => {
+                        self.fetch(&plan.source, verified, 0, bytes, args)?;
+                        repaired += n;
+                    }
+                    Err(err) => return Err(err),
+                }
             } else if remaining > 0 {
                 let partial = present.saturating_sub(verified) as usize;
-                self.append(
-                    &plan.source,
-                    verified,
-                    partial,
-                    bytes,
-                    args.bytes_per_second,
-                )?;
+                let kept = self.fetch(&plan.source, verified, partial, bytes, args)? as u64;
+                tail += kept;
+                repaired += partial as u64 - kept;
                 remaining -= 1;
             } else {
                 break;
@@ -341,7 +379,12 @@ impl Stage {
         if self.payload.metadata()?.len() != verified {
             return Err(Error::Chunk);
         }
-        Ok(Progress::new(plan.id, plan.size, reused, verified))
+        let mut status = Progress::new(plan.id, plan.size, reused, verified);
+        status.repaired_bytes = repaired;
+        status.reused_tail_bytes = tail;
+        status.copied_bytes -= tail;
+        status.reused_bytes += tail;
+        Ok(status)
     }
 
     fn inspect(mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Progress> {
@@ -425,6 +468,9 @@ impl Stage {
 pub(super) fn transfer(root: &Path, args: &Args) -> Result<Progress> {
     let key = storage::key(&args.key)?;
     let plan = Plan::new(root, args)?;
+    if args.begin.is_some() && plan.stage.try_exists()? {
+        return Stage::resume(&plan, &key, true)?.inspect(&plan, args, &key);
+    }
     let mut stage = if args.resume.is_some() {
         Stage::resume(&plan, &key, args.inspect)?
     } else {

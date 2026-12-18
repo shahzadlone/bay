@@ -44,42 +44,30 @@ impl Fixture {
     // Parse a fresh command on every invocation. The only continuation token
     // is the ID reported to the operator; no descriptors survive this call.
     fn copy(&self, resume: Option<&str>, limit: &str) -> Result<Value> {
-        let mut words = vec![
+        match resume {
+            Some(id) => self.options(&["--max-chunks", limit, "--resume", id]),
+            None => self.options(&["--max-chunks", limit]),
+        }
+    }
+
+    fn options(&self, extra: &[&str]) -> Result<Value> {
+        let mut args = vec![
             "transfer",
             "--key",
             self.key.to_str().unwrap(),
             "--out",
             self.out.to_str().unwrap(),
-            "--max-chunks",
-            limit,
             self.source.to_str().unwrap(),
         ];
-        if let Some(id) = resume {
-            words.extend(["--resume", id]);
-        }
-        let Command::Transfer(args) = Args::try_parse_from(words)?.command else {
+        args.extend(extra);
+        let Command::Transfer(args) = Args::try_parse_from(args)?.command else {
             unreachable!()
         };
         Ok(serde_json::to_value(resume::transfer(&self.root, &args)?)?)
     }
 
     fn inspect(&self, id: &str) -> Result<Value> {
-        let Command::Transfer(args) = Args::try_parse_from([
-            "transfer",
-            "--key",
-            self.key.to_str().unwrap(),
-            "--out",
-            self.out.to_str().unwrap(),
-            "--resume",
-            id,
-            "--inspect",
-            self.source.to_str().unwrap(),
-        ])?
-        .command
-        else {
-            unreachable!()
-        };
-        Ok(serde_json::to_value(resume::transfer(&self.root, &args)?)?)
+        self.options(&["--resume", id, "--inspect"])
     }
 
     fn stage(&self, id: &str) -> PathBuf {
@@ -371,9 +359,64 @@ fn transfer_rechecks_chunks_and_resumes_a_torn_append() -> Result<()> {
     file.write_all_at(&wire[MIB..MIB + 17], MIB as u64)?;
     drop(file);
     let done = f.copy(Some(id), "1")?;
+    assert_eq!(done["reused_tail_bytes"], 17);
+    assert_eq!(done["copied_bytes"], wire.len() - MIB - 17);
+    assert_eq!(done["reused_bytes"], MIB + 17);
     assert_eq!(done["reused_chunks"], 1);
     assert_eq!(done["copied_chunks"], 1);
     assert_eq!(fs::read(&f.out)?, wire);
+    Ok(())
+}
+
+#[test]
+fn repeated_begin_observes_without_progress_and_refuses_another_target() -> Result<()> {
+    let mut f = Fixture::new(MIB)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let begin = ["--begin", &id, "--max-chunks", "1"];
+    assert_eq!(f.options(&begin)?["transfer_id"], id);
+    let retried = f.options(&begin)?;
+    assert_eq!(retried["phase"], "paused");
+    assert_eq!(retried["copied_bytes"], 0);
+    assert!(!f.out.exists());
+    let original = f.out.clone();
+    f.out = f.dir.path().join("other");
+    assert!(matches!(f.options(&begin), Err(Error::Transfer)));
+    assert!(!f.out.exists());
+    f.out = original;
+    f.copy(Some(&id), "1")?;
+    assert_eq!(f.options(&begin)?["phase"], "complete");
+    assert_eq!(f.options(&begin)?["copied_bytes"], 0);
+    Ok(())
+}
+
+#[test]
+fn explicit_repair_refetches_bad_staging_ranges_but_not_published_bytes() -> Result<()> {
+    let f = Fixture::new(3 * MIB)?;
+    let paused = f.copy(None, "2")?;
+    let id = paused["transfer_id"].as_str().unwrap();
+    let payload = f.stage(id).join("payload");
+    let wire = fs::read(&f.source)?;
+    let file = File::options().write(true).open(&payload)?;
+    file.write_all_at(&[wire[0] ^ 1], 0)?;
+    file.write_all_at(&[wire[2 * MIB] ^ 1], (2 * MIB) as u64)?;
+    assert!(matches!(f.copy(Some(id), "1"), Err(Error::Chunk)));
+    let repair = ["--resume", id, "--repair"];
+    assert!(
+        f.options(&["--resume", id, "--repair", "--inspect"])
+            .is_err()
+    );
+    assert!(
+        f.options(&["--resume", id, "--repair", "--max-chunks", "1"])
+            .is_err()
+    );
+    let done = f.options(&repair)?;
+    assert_eq!(done["repaired_bytes"], MIB + 1);
+    assert_eq!(done["reused_bytes"], MIB);
+    assert_eq!(done["copied_bytes"], wire.len() - MIB);
+    assert_eq!(fs::read(&f.out)?, wire);
+    file.write_all_at(&[wire[0] ^ 1], 0)?;
+    assert!(f.options(&repair).is_err());
+    assert_eq!(fs::read(&f.out)?[0], wire[0] ^ 1);
     Ok(())
 }
 
