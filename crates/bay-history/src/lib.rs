@@ -245,7 +245,9 @@ pub fn verify(ws: &Path, id: &str) -> Result<()> {
 pub fn saved_file(ws: &Path, id: &str, path: &str, limit: usize) -> Result<Vec<u8>> {
     let store = Store::read(ws)?;
     let snapshot = store.checked_manifest(id)?;
-    snapshot.tree.read_file(&store.objects, path, limit)
+    snapshot
+        .workspace_tree()?
+        .read_file(&store.objects, path, limit)
 }
 
 pub fn verify_protected(ws: &Path) -> Result<()> {
@@ -279,7 +281,7 @@ impl SeedReview {
     pub fn verify_beginning(&self, ws: &Path) -> Result<()> {
         let store = Store::read(ws)?;
         let origin = store.verified("origin")?;
-        let source = origin.host.as_ref().unwrap_or(&origin.tree);
+        let source = origin.host.as_ref().unwrap_or(origin.workspace_tree()?);
         check(
             store.state.protected == "origin"
                 && self.root == source.root
@@ -311,7 +313,7 @@ pub fn verify_seed(ws: &Path, host: &Path) -> Result<()> {
     store.check_host(host)?;
     let origin = store.verified("origin")?;
     check(
-        Tree::scan(host, None)?.digest()? == origin.tree.digest()?,
+        Tree::scan(host, None)?.digest()? == origin.workspace_tree()?.digest()?,
         "copy differs from approved host seed",
     )
 }
@@ -323,7 +325,7 @@ pub fn materialize(ws: &Path, id: &str, dest: &Path) -> Result<String> {
     let store = extraction_store(ws, dest)?;
     store
         .verified(id)?
-        .tree
+        .workspace_tree()?
         .extract(&store.objects, dest, true)?;
     Ok(store.manifest_digest(id)?.to_owned())
 }
@@ -404,7 +406,7 @@ pub fn pin(
 #[derive(serde::Serialize)]
 pub struct CaptureReview {
     history: String,
-    project: String,
+    project: Option<String>,
     host: Option<String>,
 }
 
@@ -434,20 +436,27 @@ pub fn review_reset(ws: &Path, host: Option<&Path>) -> Result<CaptureReview> {
 fn review_capture(ws: &Path, store: &Store, host: Option<&Path>) -> Result<CaptureReview> {
     Ok(CaptureReview {
         history: disk::digest(&store.state)?,
-        project: fingerprint(&original::project(ws)?)?,
+        project: Some(fingerprint(&original::project(ws)?)?),
         host: host.map(fingerprint).transpose()?,
     })
 }
 
-pub fn review_pair(ws: &Path, host: &Path) -> Result<CaptureReview> {
+pub fn review_host(ws: &Path, host: &Path, paired: bool) -> Result<CaptureReview> {
     let store = Store::read(ws)?;
     store.check_host(host)?;
-    review_capture(ws, &store, Some(host))
+    if paired {
+        return review_capture(ws, &store, Some(host));
+    }
+    Ok(CaptureReview {
+        history: disk::digest(&store.state)?,
+        project: None,
+        host: Some(fingerprint(host)?),
+    })
 }
 
 /// The caller holds both writer locks. Divergence is allowed; this never
 /// promotes protection or modifies the exchange baseline.
-pub fn save_pair(
+pub fn save_host(
     ws: &Path,
     host: &Path,
     review: &CaptureReview,
@@ -459,7 +468,7 @@ pub fn save_pair(
     let mut store = Store::write(ws)?;
     check(
         disk::digest(&store.state)? == review.history,
-        "history changed since paired review",
+        "history changed since host capture review",
     )?;
     store.append_checked(
         Capture {

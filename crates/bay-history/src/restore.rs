@@ -64,14 +64,14 @@ pub fn reconcile(ws: &Path) -> Result<()> {
 
 pub fn preview(ws: &Path, id: &str) -> Result<Preview> {
     let store = Store::read(ws)?;
-    let source = store.verified(id)?;
+    let source = store.verified(id)?.into_workspace()?;
     let current = Tree::scan(&original::project(ws)?, None)?;
-    let mut changes = current.changes(&source.tree);
+    let mut changes = current.changes(&source);
     changes.before_sha256 = current.digest()?;
-    changes.after_sha256 = source.tree.digest()?;
+    changes.after_sha256 = source.digest()?;
     changes.manifest_sha256 = store.manifest_digest(id)?.to_owned();
     changes.history_id = store.state.history_id;
-    changes.logical_bytes = source.tree.bytes()?;
+    changes.logical_bytes = source.bytes()?;
     Ok(changes)
 }
 
@@ -84,12 +84,12 @@ pub fn saved_diff(ws: &Path, from: &str, to: Option<&str>, host: bool) -> Result
     let before = if host || to.is_none() {
         left.host.as_ref().ok_or_else(missing)?
     } else {
-        &left.tree
+        left.workspace_tree()?
     };
     let after = match &right {
         Some(point) if host => point.host.as_ref().ok_or_else(missing)?,
-        Some(point) => &point.tree,
-        None => &left.tree,
+        Some(point) => point.workspace_tree()?,
+        None => left.workspace_tree()?,
     };
     let mut changes = before.changes(after);
     changes.before_sha256 = before.digest()?;
@@ -109,22 +109,22 @@ pub fn restore(ws: &Path, id: &str, dry_run: bool, retain: Option<usize>) -> Res
         return Ok(());
     }
     let mut store = Store::write(ws)?;
-    let source = store.verified(id)?;
-    store.replace(id, &source.tree, None, BeforeRestore::Skip)
+    let source = store.verified(id)?.into_workspace()?;
+    store.replace(id, &source, None, BeforeRestore::Skip)
 }
 
 /// The caller must also bind its approval to the reviewed checkpoint and
 /// history ID. The live Draft is compared again while exclusively fenced.
 pub fn restore_reviewed(ws: &Path, id: &str, plan: &Preview, policy: BeforeRestore) -> Result<()> {
     let mut store = Store::write(ws)?;
-    let source = store.verified(id)?;
+    let source = store.verified(id)?.into_workspace()?;
     check(
         store.manifest_digest(id)? == plan.manifest_sha256
             && store.state.history_id == plan.history_id
-            && source.tree.digest()? == plan.after_sha256,
+            && source.digest()? == plan.after_sha256,
         "restore source changed since review",
     )?;
-    store.replace(id, &source.tree, Some(&plan.before_sha256), policy)
+    store.replace(id, &source, Some(&plan.before_sha256), policy)
 }
 
 /// A partial restore still stages an atomic whole-tree exchange. Bind both
@@ -140,10 +140,10 @@ pub fn selected_restore(
     } else {
         Store::read(ws)?
     };
-    let saved = store.verified(id)?;
+    let saved = store.verified(id)?.into_workspace()?;
     let mut current = Tree::scan(&original::project(ws)?, None)?;
     let before = current.digest()?;
-    let mut plan = current.select(saved.tree, scope)?;
+    let mut plan = current.select(saved, scope)?;
     plan.before_sha256 = before;
     plan.after_sha256 = current.digest()?;
     plan.manifest_sha256 = store.manifest_digest(id)?.to_owned();
@@ -422,7 +422,7 @@ mod tests {
         store.begin_capture()?;
         assert!(store.prepare(
             &selected,
-            &source.tree,
+            source.workspace_tree()?,
             None,
             BeforeRestore::Save { retain: Some(1) }
         )?);
@@ -458,7 +458,10 @@ mod tests {
         let points = crate::list(&ws)?;
         assert_eq!(points.len(), 2);
         assert_eq!(points[0].cause, "restore");
-        assert_eq!(points[0].tree_sha256, receipts[0].before_sha256);
+        assert_eq!(
+            points[0].tree_sha256.as_ref(),
+            Some(&receipts[0].before_sha256)
+        );
         assert!(!points[0].pinned);
         crate::verify(&ws, &points[0].id)?;
         undo_restore(&ws, &receipts[0].id, BeforeRestore::Skip)?;
@@ -488,7 +491,7 @@ mod tests {
                 let source = store.verified("origin")?;
                 assert!(store.prepare(
                     "origin",
-                    &source.tree,
+                    source.workspace_tree()?,
                     None,
                     BeforeRestore::Save { retain: Some(1) }
                 )?);

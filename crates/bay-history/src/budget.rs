@@ -72,11 +72,11 @@ impl Store {
         for (index, digest) in self.retained() {
             let manifest = self.load(index)?;
             let bytes = stored_bytes(&self.manifests, digest)?;
-            let mut logical = manifest.tree.bytes()?;
-            let mut objects: HashSet<_> = manifest.tree.objects().map(str::to_owned).collect();
-            if let Some(host) = manifest.host {
-                logical = plus(logical, host.bytes()?)?;
-                objects.extend(host.objects().map(str::to_owned));
+            let mut logical = 0;
+            let mut objects = HashSet::new();
+            for tree in manifest.trees() {
+                logical = plus(logical, tree.bytes()?)?;
+                objects.extend(tree.objects().map(str::to_owned));
             }
             usage.charged_bytes = plus(usage.charged_bytes, bytes)?;
             usage.logical_bytes = plus(usage.logical_bytes, logical)?;
@@ -199,7 +199,7 @@ pub fn reset_impact(ws: &Path, host: Option<&Path>) -> Result<ResetImpact> {
     let original = host.map(|root| Tree::scan(root, None)).transpose()?;
     let review = crate::CaptureReview {
         history: disk::digest(&store.state)?,
-        project: project.digest()?,
+        project: Some(project.digest()?),
         host: original.as_ref().map(Tree::digest).transpose()?,
     };
     let mut keep = HashSet::new();
@@ -212,9 +212,11 @@ pub fn reset_impact(ws: &Path, host: Option<&Path>) -> Result<ResetImpact> {
     let mut retiring_bytes = 0;
     let mut changes = None;
     let points = store.points(&mut |manifest, digest| {
-        changes.get_or_insert_with(|| manifest.tree.changes(&project));
+        if let Some(tree) = &manifest.tree {
+            changes.get_or_insert_with(|| tree.changes(&project));
+        }
         retiring_bytes = plus(retiring_bytes, stored_bytes(&store.manifests, digest)?)?;
-        for tree in std::iter::once(&manifest.tree).chain(manifest.host.iter()) {
+        for tree in manifest.trees() {
             for key in tree.objects() {
                 if !keep.contains(key) {
                     retiring_bytes = plus(retiring_bytes, stored_bytes(&store.objects, key)?)?;

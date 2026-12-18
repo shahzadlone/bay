@@ -125,7 +125,7 @@ fn reset_rechecks_captured_bytes_and_retention_before_publication() -> Result<()
     );
     assert_eq!(
         points[0].tree_sha256,
-        bay_history::fingerprint(&ws.join("project"))?
+        Some(bay_history::fingerprint(&ws.join("project"))?)
     );
     assert!(points[0].protected);
     Ok(())
@@ -278,7 +278,7 @@ fn insufficient_restore_budget_keeps_the_selected_point_and_current_files() -> R
     bay_history::set_budget(&ws, &bay_history::review_budget(&ws, None)?)?;
     bay_history::restore_reviewed(&ws, &source, &plan, policy)?;
     assert_eq!(fs::read(&file)?, b"start");
-    assert_eq!(list(&ws)?[0].tree_sha256, plan.before_sha256);
+    assert_eq!(list(&ws)?[0].tree_sha256, Some(plan.before_sha256));
     Ok(())
 }
 

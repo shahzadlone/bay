@@ -27,7 +27,7 @@ pub struct Point {
     pub coverage: &'static str,
     pub consistency: &'static str,
     pub logical_bytes: u64,
-    pub tree_sha256: String,
+    pub tree_sha256: Option<String>,
     pub host_sha256: Option<String>,
     pub manifest_sha256: String,
     pub protected: bool,
@@ -58,10 +58,27 @@ pub(crate) struct Manifest {
     label: Option<String>,
     created_at: u64,
     operation: Option<String>,
-    tree_sha256: String,
+    tree_sha256: Option<String>,
     host_sha256: Option<String>,
-    pub tree: Tree,
+    pub tree: Option<Tree>,
     pub host: Option<Tree>,
+}
+
+impl Manifest {
+    pub fn workspace_tree(&self) -> Result<&Tree> {
+        self.tree
+            .as_ref()
+            .ok_or(Error::Invalid("checkpoint has no workspace component"))
+    }
+
+    pub fn into_workspace(self) -> Result<Tree> {
+        self.tree
+            .ok_or(Error::Invalid("checkpoint has no workspace component"))
+    }
+
+    pub fn trees(&self) -> impl Iterator<Item = &Tree> {
+        self.tree.iter().chain(self.host.iter())
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -337,7 +354,18 @@ impl Store {
         let event = &self.state.events[index];
         let m: Manifest = disk::unseal(&self.manifests, &event.digest)?;
         check(
-            m.version == 1
+            (match m.version {
+                1 => m.tree.is_some(),
+                2 => {
+                    m.tree.is_none()
+                        && m.host.is_some()
+                        && m.cause == "manual"
+                        && index > 0
+                        && m.id != self.state.protected
+                }
+                _ => false,
+            }) && m.tree.is_some() == m.tree_sha256.is_some()
+                && m.host.is_some() == m.host_sha256.is_some()
                 && m.workspace == self.state.workspace
                 && m.history_id == self.state.history_id
                 && m.id == event.id
@@ -359,7 +387,7 @@ impl Store {
     pub fn checked_manifest(&self, id: &str) -> Result<Manifest> {
         let m = self.load(self.state.locate(id)?)?;
         check(
-            m.tree.digest()? == m.tree_sha256
+            m.tree.as_ref().map(Tree::digest).transpose()? == m.tree_sha256
                 && m.host.as_ref().map(Tree::digest).transpose()? == m.host_sha256,
             "tree checksum mismatch",
         )?;
@@ -368,9 +396,8 @@ impl Store {
 
     pub fn verified(&self, id: &str) -> Result<Manifest> {
         let m = self.checked_manifest(id)?;
-        m.tree.verify(&self.objects)?;
-        if let Some(host) = &m.host {
-            host.verify(&self.objects)?;
+        for tree in m.trees() {
+            tree.verify(&self.objects)?;
         }
         Ok(m)
     }
@@ -380,11 +407,10 @@ impl Store {
         for (index, digest) in self.retained().rev() {
             let m = self.load(index)?;
             inspect(&m, digest)?;
-            let logical_bytes = m
-                .tree
-                .bytes()?
-                .checked_add(m.host.as_ref().map(Tree::bytes).transpose()?.unwrap_or(0))
-                .ok_or(Error::Invalid("checkpoint size overflow"))?;
+            let logical_bytes = m.trees().try_fold(0u64, |sum, tree| {
+                sum.checked_add(tree.bytes()?)
+                    .ok_or(Error::Invalid("checkpoint size overflow"))
+            })?;
             result.push(Point {
                 protected: m.id == self.state.protected,
                 pinned: self.state.pins.contains(&m.id),
@@ -399,7 +425,9 @@ impl Store {
                 explicit_stop: m.explicit_stop,
                 operation: m.operation,
                 created_at: m.created_at,
-                coverage: if m.host.is_some() {
+                coverage: if m.tree.is_none() {
+                    "host"
+                } else if m.host.is_some() {
                     "paired"
                 } else {
                     "workspace"
@@ -475,29 +503,30 @@ impl Store {
         if !self.state.events.is_empty() {
             self.verified(&self.state.protected)?;
         }
-        let project = crate::original::project(&self.ws)?;
+        let host_only = review.is_some_and(|r| r.project.is_none());
         check(
-            disk::mount(&project)? == disk::mount(&self.ws)?,
-            "project is an unaccounted mount",
+            !host_only || (cause == "manual" && host.is_some()),
+            "invalid host-only capture",
         )?;
         self.begin_capture()?;
-        let tree = Tree::scan(&project, Some(&self.objects))?;
-        if project != self.ws.join("project") {
-            let current = Tree::scan(&crate::original::project(&self.ws)?, None)?;
-            check(
-                tree.root == current.root && tree.digest()? == current.digest()?,
-                "original changed during checkpoint",
-            )?;
-        }
-        let tree_sha256 = tree.digest()?;
+        let tree = if host_only {
+            None
+        } else {
+            Some(self.scan_workspace()?)
+        };
+        let tree_sha256 = tree.as_ref().map(Tree::digest).transpose()?;
         if cause == "timer" {
-            if let Some((index, _)) = self.retained().next_back() {
+            for (index, _) in self.retained().rev() {
                 let last = self.load(index)?;
+                if last.tree.is_none() {
+                    continue;
+                }
                 if last.tree_sha256 == tree_sha256 {
                     let id = self.verified(&last.id)?.id;
                     self.finish_capture()?;
                     return Ok(id);
                 }
+                break;
             }
         }
         let paired = host
@@ -510,7 +539,7 @@ impl Store {
                 "workspace or host changed since capture review",
             )?;
         }
-        if let Some(other) = &paired {
+        if let (Some(tree), Some(other)) = (&tree, &paired) {
             check(tree.root != other.root, "paired roots alias one another")?;
             if cause == "apply-matched" {
                 check(
@@ -519,7 +548,7 @@ impl Store {
                 )?;
             } else if !reset && cause != "manual" {
                 check(
-                    host_sha256.as_ref() == Some(&tree_sha256),
+                    host_sha256 == tree_sha256,
                     "copy differs from approved host seed",
                 )?;
             }
@@ -530,7 +559,7 @@ impl Store {
             Uuid::new_v4().to_string()
         };
         let manifest = Manifest {
-            version: 1,
+            version: if host_only { 2 } else { 1 },
             workspace: self.state.workspace.clone(),
             history_id: self.state.history_id.clone(),
             sequence: self.state.events.len() as u64 + 1,
@@ -579,6 +608,23 @@ impl Store {
         Ok(id)
     }
 
+    fn scan_workspace(&self) -> Result<Tree> {
+        let project = crate::original::project(&self.ws)?;
+        check(
+            disk::mount(&project)? == disk::mount(&self.ws)?,
+            "project is an unaccounted mount",
+        )?;
+        let tree = Tree::scan(&project, Some(&self.objects))?;
+        if project != self.ws.join("project") {
+            let current = Tree::scan(&crate::original::project(&self.ws)?, None)?;
+            check(
+                tree.root == current.root && tree.digest()? == current.digest()?,
+                "original changed during checkpoint",
+            )?;
+        }
+        Ok(tree)
+    }
+
     pub fn stage_restore(
         &mut self,
         tree: Tree,
@@ -601,9 +647,9 @@ impl Store {
             explicit_stop: false,
             label: None,
             operation: None,
-            tree_sha256: digest.to_owned(),
+            tree_sha256: Some(digest.to_owned()),
             host_sha256: None,
-            tree,
+            tree: Some(tree),
             host: None,
         };
         let digest = disk::seal(&self.manifests, &manifest)?;
@@ -644,7 +690,7 @@ impl Store {
         self.state.validate(&self.state.workspace)?;
         let saved = self.verified(&id)?;
         check(
-            saved.cause == "restore" && saved.tree_sha256 == expected,
+            saved.cause == "restore" && saved.tree_sha256.as_deref() == Some(expected),
             "invalid pre-restore save",
         )?;
         self.state.rolling.drain(..point.expire);
@@ -680,9 +726,8 @@ impl Store {
         for (index, digest) in self.retained() {
             let m = self.load(index)?;
             manifests.insert(digest);
-            objects.extend(m.tree.objects().map(str::to_owned));
-            if let Some(host) = m.host {
-                objects.extend(host.objects().map(str::to_owned));
+            for tree in m.trees() {
+                objects.extend(tree.objects().map(str::to_owned));
             }
         }
         for receipt in &self.state.receipts {

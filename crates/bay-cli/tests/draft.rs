@@ -1390,6 +1390,13 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     let ws = f.enroll();
     fs::write(f.src.join("hello"), "old host").unwrap();
     fs::write(ws.join("project/hello"), "old draft").unwrap();
+    let original = ["checkpoint", "create", "--scope", "host", "--quiesced"];
+    let review = f.json(&original);
+    let host_id = f.ok(&[
+        &original[..],
+        &["--confirm", review["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
     let pair = ["checkpoint", "create", "--scope", "paired", "--quiesced"];
     let plan = f.json(&pair);
     let id = f.ok(&[&pair[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
@@ -1414,6 +1421,19 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
         f.json(&["ancestry", "--id", "recovered"])["points"][0]["id"],
         id
     );
+    let recovered_host = base.join("host-only");
+    fs::create_dir(&recovered_host).unwrap();
+    fs::set_permissions(&recovered_host, fs::Permissions::from_mode(0o700)).unwrap();
+    f.ok(&[
+        "ancestry",
+        "--id",
+        "recovered",
+        &host_id,
+        "--out",
+        recovered_host.to_str().unwrap(),
+        "--host",
+    ]);
+    assert_eq!(read(&recovered_host.join("hello")), "old host");
     for (name, expected) in [("original", "old host"), ("private", "old draft")] {
         let destination = base.join(name);
         fs::create_dir(&destination).unwrap();
@@ -2161,9 +2181,92 @@ fn paired_capture_keeps_divergent_trees_without_moving_protection() {
 }
 
 #[test]
+fn host_capture_never_substitutes_the_host_for_a_missing_draft() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let args = ["checkpoint", "create", "--scope", "host", "--quiesced"];
+    let preview = || f.json(&[&args[..], &["-n"]].concat());
+    let stale = preview();
+    assert!(stale["capture"]["project"].is_null());
+    fs::write(f.src.join("hello"), "host snapshot").unwrap();
+    f.bad(
+        &[
+            &args[..],
+            &["--confirm", stale["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    let plan = preview();
+    let draft = ws.join("project");
+    fs::write(draft.join("hello"), "private later").unwrap();
+    // A FIFO makes a scan of this Draft fail without depending on socket path limits.
+    let pipe = draft.join("private-pipe");
+    rustix::fs::mkfifoat(rustix::fs::CWD, &pipe, rustix::fs::Mode::RUSR).unwrap();
+    f.bad(&[
+        "checkpoint",
+        "create",
+        "--scope",
+        "paired",
+        "--quiesced",
+        "-n",
+    ]);
+    let id = f.ok(&[&args[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
+    fs::remove_file(pipe).unwrap();
+    let points = f.json(&["checkpoint", "list"]);
+    assert_eq!(points[0]["coverage"], "host");
+    assert!(points[0]["tree_sha256"].is_null());
+    assert_eq!(points[0]["host_sha256"], plan["capture"]["host"]);
+    assert_eq!(points[1]["protected"], true);
+    f.ok(&["checkpoint", "verify", &id]);
+    f.ok(&["checkpoint", "usage"]);
+    f.ok(&["checkpoint", "reset", "-n"]);
+    f.ok(&["checkpoint", "diff", "origin", &id, "--host"]);
+    f.bad(&["checkpoint", "diff", &id, "--paired"]);
+    f.bad(&["checkpoint", "diff", &id]);
+    f.bad(&["restore", &id, "-n"]);
+    f.bad(&["restore", &id, "--path", "hello", "-n"]);
+    f.bad(&["apply", "--from", &id, "--path", "hello", "-n"]);
+    assert!(bay_history::saved_file(&ws, &id, "hello", 128).is_err());
+    let out = f._dir.path().join("extracted");
+    fs::set_permissions(f._dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let extract = ["checkpoint", "extract", &id, "--out", out.to_str().unwrap()];
+    f.bad(&extract);
+    assert!(!out.exists());
+    fs::write(f.src.join("hello"), "host later").unwrap();
+    f.ok(&[&extract[..], &["--host"]].concat());
+    assert_eq!(read(&out.join("hello")), "host snapshot");
+    assert_eq!(read(&draft.join("hello")), "private later");
+    assert_eq!(read(&f.src.join("hello")), "host later");
+    let last = f.ok(&["checkpoint"]);
+    let later = preview();
+    f.ok(&[
+        &args[..],
+        &["--confirm", later["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    assert_eq!(
+        bay_history::save(&ws, "timer", None, Some(3)).unwrap(),
+        last
+    );
+    for _ in 0..3 {
+        f.ok(&["checkpoint"]);
+    }
+    f.bad(&["checkpoint", "verify", &id]);
+    f.ok(&["checkpoint", "verify", "origin"]);
+}
+
+#[test]
 fn paired_capture_requires_an_approved_host_pair() {
     let f = Fixture::new();
     f.ok(&["enroll", "private", "--from", ".", "--quiesced", "--yes"]);
+    f.bad(&[
+        "checkpoint",
+        "create",
+        "--scope",
+        "host",
+        "--quiesced",
+        "-n",
+    ]);
     f.bad(&[
         "checkpoint",
         "create",

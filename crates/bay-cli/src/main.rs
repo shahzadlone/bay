@@ -65,7 +65,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter transfer --resume ID --key KEY --out DEST ARCHIVE    read-only observation pipe
   bay trial create | list | inspect | exec | import | promote | discard
   bay checkpoint [--save-anyway] [--label TEXT]   save a recovery point
-  bay checkpoint create --scope paired --quiesced [--name TEXT] [-n | --confirm PLAN]
+  bay checkpoint create --scope host|paired --quiesced [--name TEXT] [-n | --confirm PLAN]
   bay checkpoint extract ID --out NEW_DIRECTORY [--host | --receipt]   recover files separately
   bay checkpoint list [--cause CAUSE]    filter saved points by event
   bay checkpoint diff ID [--paired | TO [--host]]   compare current or saved files

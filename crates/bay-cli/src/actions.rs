@@ -206,10 +206,10 @@ fn extract(ws: &Path, cfg: &Config, id: &str, dest: &Path, options: &[String]) -
     Ok(())
 }
 
-fn paired(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+fn capture_host(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     #[derive(clap::Parser)]
     struct Options {
-        #[arg(long, value_parser = ["paired"])]
+        #[arg(long, value_parser = ["host", "paired"])]
         scope: String,
         #[arg(long)]
         name: Option<String>,
@@ -224,11 +224,11 @@ fn paired(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let opts = Options::try_parse_from(args).map_err(|e| Error::Refused(e.to_string()))?;
     require!(
         opts.quiesced,
-        "stop external writers and pass --quiesced before capturing both trees"
+        "stop external writers and pass --quiesced before capturing the host"
     );
     require!(
         cfg.workspace.exchange && cfg.workspace.original().is_none(),
-        "paired capture requires an exchange-enabled Draft"
+        "host capture requires an exchange-enabled Draft"
     );
     let host = cfg
         .workspace
@@ -236,22 +236,30 @@ fn paired(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         .as_deref()
         .ok_or_else(|| Error::Refused("no host source".into()))?;
     let (_guard, generation, base) = bay_reconcile::comparison_base(ws, host)?;
-    let review = bay_history::review_pair(ws, host)?;
+    let paired = opts.scope == "paired";
+    let review = bay_history::review_host(ws, host, paired)?;
     let hash = review_id(
         cfg,
-        "paired",
+        &opts.scope,
         (host, generation, &base, &review, &opts.name),
     )?;
     let Some(approval) = opts.confirm else {
         return output(&serde_json::json!({
             "plan_id":hash, "scope":opts.scope, "name":opts.name, "host":host,
             "comparison_generation":generation, "base_sha256":base, "capture":review,
-            "effect":"Save both complete project trees including ignored files and Git metadata. Retention applies. No private home, transfer or change of protection."
+            "effect":if paired {
+                "Save both complete project trees including ignored files and Git metadata. Retention applies. No private home, transfer or change of protection."
+            } else {
+                "Save only the original host project including ignored files and Git metadata. Retention applies. No Draft, private home, transfer or change of protection."
+            }
         }));
     };
-    require!(approval == hash, "paired review changed; preview again");
-    let operation = format!("paired:{generation}:{base}:{hash}");
-    let id = bay_history::save_pair(
+    require!(
+        approval == hash,
+        "host capture review changed; preview again"
+    );
+    let operation = format!("{}:{generation}:{base}:{hash}", opts.scope);
+    let id = bay_history::save_host(
         ws,
         host,
         &review,
@@ -490,7 +498,7 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let retain = cfg.checkpoints.limit();
     match args {
         []=>println!("{}",bay_history::save(ws,"manual",None,retain)?),
-        [cmd,..] if cmd=="create"=>return paired(ws,cfg,args),
+        [cmd,..] if cmd=="create"=>return capture_host(ws,cfg,args),
         [flag,label] if flag=="--label"=>println!("{}",bay_history::save(ws,"manual",Some(label),retain)?),
         [cmd] if cmd=="list"=>return output(&bay_history::list(ws)?),
         [cmd,flag,cause] if cmd=="list" && flag=="--cause"=>{

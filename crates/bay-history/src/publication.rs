@@ -60,7 +60,7 @@ fn interrupted_paired_reset_never_mixes_generations() -> Result<()> {
             assert_ne!(beginning.history_id, original);
             assert_eq!(beginning.reason.as_deref(), Some("reset"));
             assert_eq!(beginning.host_sha256, Some(crate::fingerprint(&host)?));
-            assert_eq!(beginning.tree_sha256, crate::fingerprint(&project)?);
+            assert_eq!(beginning.tree_sha256, Some(crate::fingerprint(&project)?));
         }
         assert_eq!(fs::read(project.join("note"))?, b"private");
         assert_eq!(fs::read(host.join("note"))?, b"public");
@@ -116,7 +116,7 @@ fn interrupted_promotion_keeps_exactly_one_verified_pair_on_retry() -> Result<()
         assert_eq!(points[0].id, id);
         assert_eq!(points[0].operation.as_deref(), Some("approved"));
         assert_eq!(points[0].host_sha256, Some(crate::fingerprint(&host)?));
-        assert_eq!(points[0].tree_sha256, crate::fingerprint(&project)?);
+        assert_eq!(points[0].tree_sha256, Some(crate::fingerprint(&project)?));
         verify(&ws, "origin")?;
         verify(&ws, &id)?;
     }

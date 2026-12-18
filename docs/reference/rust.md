@@ -203,6 +203,17 @@ bay checkpoint diff A B --host      # saved host A -> saved host B
 
 Only the first form compares current content. A missing host component is an error, never a request to read the current host instead.
 
+**Save only the original.** Stop the exchange-enabled Draft and external writers. To preserve the authorized host project without capturing the private copy, review the path and use the plan ID from the first command:
+
+```sh
+bay checkpoint create --scope host --quiesced --name before-import -n
+bay checkpoint create --scope host --quiesced --name before-import --confirm PLAN_ID
+bay checkpoint diff origin POINT --host
+bay checkpoint extract POINT --out NEW_DIRECTORY --host
+```
+
+This is one rolling manual point, including ignored files and Git metadata. It never changes protection, transfers files or captures the private home. `coverage: "host"` has a host digest and a null workspace digest. Workspace Restore, Apply from this point, file sharing, paired comparison and extraction without `--host` refuse rather than substitute one side for the other. Use an earlier paired or host point for comparison when Beginning lacks a host component. Host-only points require the newer history reader; keep a verified independent backup before upgrading.
+
 **Save both sides without merging.** Stop the exchange-enabled Draft and all external writers. `--quiesced` confirms they are stopped; Bay cannot pause unrelated host editors. Review the host path before confirming. Both complete project trees include Git data, ignored files and any secrets in them. Neither includes the private home.
 
 ```sh
