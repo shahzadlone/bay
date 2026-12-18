@@ -66,12 +66,15 @@ const HELP: &str = "Bay · Rust Linux preview
   bay trial create | list | inspect | exec | import | promote | discard
   bay checkpoint [--save-anyway] [--label TEXT]   save a recovery point
   bay checkpoint create --scope host|paired --quiesced [--name TEXT] [-n | --confirm PLAN]
+  bay checkpoint create --include-session --key KEY [--scope workspace|paired] [--quiesced] [-n | --confirm PLAN]
   bay checkpoint extract ID --out NEW_DIRECTORY [--host | --receipt]   recover files separately
   bay checkpoint list [--cause CAUSE]    filter saved points by event
   bay checkpoint diff ID [--paired | TO [--host]]   compare current or saved files
   bay checkpoint receipts|usage|verify ID|pin ID|unpin ID|reset
   bay checkpoint budget BYTES|10GiB|unlimited [-n | --confirm PLAN]
   bay restore POINT [--path RELATIVE] [-n | --confirm PLAN]
+  bay restore POINT --session-only [--ancestry] --key KEY [-n | --confirm PLAN]
+  bay restore POINT --include-session --key KEY [-n | --confirm PLAN]
   bay restore --undo RECEIPT [-n | --confirm PLAN]
   bay entry status|reset|select UUID      manage native conversation or exec receipt
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
@@ -373,6 +376,19 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             task::project(root, &ws, &rest[1..])
         }
         "sealed" => sealed::run(root, &ws, &args),
+        "checkpoint"
+            if rest.first().is_some_and(|s| s == "create")
+                && rest.iter().any(|s| s == "--include-session") =>
+        {
+            sealed::session::run(root, &ws, &args)
+        }
+        "restore"
+            if rest
+                .iter()
+                .any(|s| matches!(s.as_str(), "--session-only" | "--include-session")) =>
+        {
+            sealed::session::run(root, &ws, &args)
+        }
         "peer" => Ok(bay_peers::run(root, &ws, &args)?),
         "attach" if rest.len() == 1 => {
             require!(

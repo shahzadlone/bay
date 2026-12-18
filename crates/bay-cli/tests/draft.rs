@@ -14,7 +14,10 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        Self::in_dir(tempfile::tempdir().unwrap())
+    }
+
+    fn in_dir(dir: TempDir) -> Self {
         let root = dir.path().join("state");
         let src = dir.path().join("source");
         fs::create_dir(&src).unwrap();
@@ -2092,6 +2095,158 @@ fn apply_releases_host_lock_for_full_comparison() {
 }
 fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap()
+}
+
+#[test]
+fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selection() {
+    // Key custody rejects aliased filesystems, including some home-backed TMPDIRs.
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let root = f._dir.path();
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+    let exe = root.join("program");
+    fs::copy("/usr/bin/true", &exe).unwrap();
+    let uuid = f.ok(&[
+        "enroll",
+        "demo",
+        "--from",
+        ".",
+        "--quiesced",
+        "--allow-exchange",
+        "--entry",
+        "pi",
+        "--pi-binary",
+        exe.to_str().unwrap(),
+        "--yes",
+    ]);
+    let ws = f.root.join("workspaces").join(uuid);
+    let history = ws.join("home/.pi/agent/sessions");
+    fs::create_dir_all(&history).unwrap();
+    let selected = "00000000-0000-4000-8000-000000000001";
+    let other = "00000000-0000-4000-8000-000000000002";
+    let transcript = |id: &str, text: &str| {
+        let path = history.join(format!("2026-01-01T00-00-00-000Z_{id}.jsonl"));
+        let header = serde_json::json!({"type":"session","id":id,"version":3,"cwd":"/work/repo","timestamp":"2026-01-01T00:00:00.000Z"});
+        let msg = serde_json::json!({"type":"message","id":"a","parentId":null,"message":{"role":"user","content":text}});
+        fs::write(&path, format!("{header}\n{msg}\n")).unwrap();
+        path
+    };
+    let first = transcript(selected, "private-text-canary");
+    transcript(other, "other-text-canary");
+    let key = root.join("key");
+    let wrong = root.join("wrong");
+    let key = key.to_str().unwrap();
+    let wrong = wrong.to_str().unwrap();
+    f.ok(&["keygen", key]);
+    f.ok(&["keygen", wrong]);
+    let save = ["checkpoint", "create", "--include-session", "--key", key];
+    f.bad(&save);
+    f.ok(&["entry", "select", selected]);
+    f.bad(&[&save[..], &["--scope", "host", "--quiesced"]].concat());
+    f.bad(&[&save[..], &["--scope", "paired"]].concat());
+    let preview = f.json(&save);
+    assert_eq!(preview["session"]["id"], selected);
+    assert!(!preview.to_string().contains("canary"));
+    let confirm = [
+        &save[..],
+        &["--confirm", preview["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    transcript(selected, "private-updated");
+    f.bad(&confirm);
+    assert_eq!(f.json(&["checkpoint", "list"]).as_array().unwrap().len(), 1);
+    let pair = [&save[..], &["--scope", "paired", "--quiesced"]].concat();
+    let plan = f.json(&pair);
+    let point = f.ok(&[&pair[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
+    let list = f.json(&["checkpoint", "list"]);
+    assert_eq!(list[0]["session"], true);
+    assert_eq!(list[0]["coverage"], "paired");
+    assert!(!list.to_string().contains(selected));
+    let data = bay_history::session_bytes(&ws, &point).unwrap();
+    assert!(!String::from_utf8_lossy(&data).contains("private-updated"));
+    let hello = ws.join("project/hello");
+    fs::write(&hello, "newer draft").unwrap();
+    transcript(selected, "newer conversation");
+    let restore = ["restore", &point, "--session-only", "--key", key];
+    f.bad(&["restore", &point, "--session-only", "--key", wrong]);
+    f.bad(&["restore", "origin", "--session-only", "--key", key]);
+    let plan = f.json(&restore);
+    let args = [
+        &restore[..],
+        &["--confirm", plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    let imported = f.json(&args);
+    assert_eq!(imported["selected"], selected);
+    assert_eq!(imported["imported"], plan["new_id"]);
+    f.bad(&args);
+    assert_eq!(read(&hello), "newer draft");
+    assert!(read(&first).contains("newer conversation"));
+    let recovered = imported["imported"].as_str().unwrap();
+    let raw = read(
+        &fs::read_dir(&history)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.to_string_lossy().contains(recovered))
+            .unwrap(),
+    );
+    assert!(raw.contains("private-updated") && !raw.contains("other-text-canary"));
+    f.ok(&["entry", "select", recovered]);
+    let both = ["restore", &point, "--include-session", "--key", key];
+    let plan = f.json(&both);
+    fs::write(&hello, "changed again").unwrap();
+    f.bad(&[&both[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
+    assert_eq!(fs::read_dir(&history).unwrap().count(), 3);
+    let plan = f.json(&both);
+    f.ok(&[&both[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
+    assert_eq!(read(&hello), "original");
+    assert_eq!(f.json(&["entry", "status"])["pi"], recovered);
+    assert_eq!(fs::read_dir(&history).unwrap().count(), 4);
+    let receipt = f.json(&["checkpoint", "receipts"])[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let undo = ["restore", "--undo", &receipt];
+    let plan = f.json(&undo);
+    f.ok(&[&undo[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
+    assert_eq!(read(&hello), "changed again");
+    f.ok(&["export", "--key", wrong, "--out", "../archive"]);
+    let fork = ["fork", "offline", "--key", wrong, "../archive"];
+    let approval = f.json(&fork);
+    let new_ws = f.ok(&[
+        &fork[..],
+        &["--confirm", approval["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let ancestor = [&restore[..], &["--ancestry", "--id", &new_ws]].concat();
+    let prior = f.json(&ancestor);
+    assert_eq!(prior["source"], list[0]["workspace"]);
+    assert_eq!(prior["workspace"], new_ws);
+    f.bad(&[&both[..], &["--ancestry", "--id", &new_ws]].concat());
+    let done = f.json(
+        &[
+            &ancestor[..],
+            &["--confirm", prior["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert_eq!(done["imported"], prior["new_id"]);
+    let fork_status = f.json(&["entry", "status", "--id", &new_ws]);
+    assert_eq!(fork_status["entry"]["kind"], "shell");
+    assert!(fork_status["pi"].is_null());
+    let next = f.json(&save);
+    fs::copy(wrong, key).unwrap();
+    f.bad(&[&save[..], &["--confirm", next["plan_id"].as_str().unwrap()]].concat());
+    f.bad(&restore);
+    let plain = f.json(&["restore", &point, "-n"]);
+    f.ok(&[
+        "restore",
+        &point,
+        "--confirm",
+        plain["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(read(&hello), "original");
+    assert_eq!(fs::read_dir(&history).unwrap().count(), 4);
 }
 
 #[test]

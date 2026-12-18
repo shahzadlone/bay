@@ -178,8 +178,13 @@ fn draw(row: &Value, points: &[Point], at: usize, filtered: bool, message: &str)
         let marker = if index == at { '>' } else { ' ' };
         let protected = if p.protected { " Protected" } else { "" };
         let pinned = if p.pinned { " Pinned" } else { "" };
+        let session = if p.session {
+            " + encrypted session"
+        } else {
+            ""
+        };
         line(&format!(
-            " {marker} #{}  {}{protected}{pinned}  {}  {}",
+            " {marker} #{}  {}{protected}{pinned}  {}{session}  {}",
             p.sequence,
             p.cause,
             p.coverage,

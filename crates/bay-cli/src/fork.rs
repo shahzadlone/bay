@@ -196,7 +196,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn ancestry(ws: &Path, args: &[String]) -> Result<()> {
+pub(crate) fn ancestor(ws: &Path) -> Result<PathBuf> {
     let receipt: serde_json::Value = serde_json::from_str(&store::read(&ws.join("fork.json"))?)?;
     let source = receipt["source"]
         .as_str()
@@ -205,7 +205,16 @@ pub(crate) fn ancestry(ws: &Path, args: &[String]) -> Result<()> {
         Uuid::try_parse(source).is_ok_and(|id| id.to_string() == source),
         "invalid ancestor UUID"
     );
-    let old = ws.join("ancestry").join(source);
+    let ancestry = ws.join("ancestry");
+    store::private(&ancestry)?;
+    let old = ancestry.join(source);
+    store::private(&old)?;
+    Ok(old)
+}
+
+pub(crate) fn ancestry(ws: &Path, args: &[String]) -> Result<()> {
+    let old = ancestor(ws)?;
+    let source = old.file_name().unwrap().to_str().unwrap();
     match args {
         [] => actions::output(&json!({"source":source,"points":bay_history::list(&old)?})),
         [flag] if flag == "--receipts" => actions::output(&bay_history::receipts(&old)?),

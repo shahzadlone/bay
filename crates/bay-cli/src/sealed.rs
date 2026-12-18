@@ -2,6 +2,7 @@
 mod age;
 mod audit;
 mod export;
+pub(crate) mod session;
 mod source;
 
 use crate::{Error, Result, actions, config, store};

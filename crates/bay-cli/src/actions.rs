@@ -114,18 +114,22 @@ impl RestoreReview {
     }
 }
 
-fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
-    let target=cfg.workspace.original().map_or_else(||"private Draft".to_owned(), |p|format!("Live Mode — Original Workspace · replace host directory {p:?}; stop external writers and reopen the folder afterwards"));
-    let (id, options) = args
-        .split_first()
-        .ok_or_else(|| Error::Refused("restore CHECKPOINT [-n | --confirm PLAN]".into()))?;
-    let policy = if cfg.checkpoints.before("restore") {
+pub(crate) fn restore_policy(cfg: &Config) -> bay_history::BeforeRestore {
+    if cfg.checkpoints.before("restore") {
         bay_history::BeforeRestore::Save {
             retain: cfg.checkpoints.limit(),
         }
     } else {
         bay_history::BeforeRestore::Skip
-    };
+    }
+}
+
+fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    let target=cfg.workspace.original().map_or_else(||"private Draft".to_owned(), |p|format!("Live Mode — Original Workspace · replace host directory {p:?}; stop external writers and reopen the folder afterwards"));
+    let (id, options) = args
+        .split_first()
+        .ok_or_else(|| Error::Refused("restore CHECKPOINT [-n | --confirm PLAN]".into()))?;
+    let policy = restore_policy(cfg);
     if id == "--undo" {
         let (receipt, options) = options
             .split_first()
@@ -333,7 +337,7 @@ pub(crate) fn check_save(ws: &Path, cfg: &Config, op: &str, review: &str) -> Res
     Ok(())
 }
 
-fn warn_space(path: &Path, space: bay_history::Capacity) {
+pub(crate) fn warn_space(path: &Path, space: bay_history::Capacity) {
     let inodes = space
         .available_inodes
         .map_or_else(|| "unknown".into(), |n| n.to_string());
@@ -343,7 +347,7 @@ fn warn_space(path: &Path, space: bay_history::Capacity) {
     );
 }
 
-fn after_save(path: &Path) {
+pub(crate) fn after_save(path: &Path) {
     match bay_history::capacity(path) {
         Ok(after) if after.low() => warn_space(path, after),
         Err(e) => eprintln!("Checkpoint saved; available storage unknown: {e}"),
@@ -472,8 +476,13 @@ fn reset_summary(
     println!("Retiring history {}:", impact.points[0].history_id);
     for p in &impact.points {
         let protection = if p.protected { " protected" } else { "" };
+        let session = if p.session {
+            " + encrypted session"
+        } else {
+            ""
+        };
         println!(
-            "  #{} {} {} {}{protection} {:?} ({} logical bytes)",
+            "  #{} {} {} {}{session}{protection} {:?} ({} logical bytes)",
             p.sequence,
             p.id,
             p.cause,
