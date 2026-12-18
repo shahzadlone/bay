@@ -832,6 +832,24 @@ bay peer --id "$receiver" receive "$sender" "$exchange" --confirm "$receiver_pla
 
 The first review produces an exchange ID and release plan. The receiver independently reviews the staged note. Receipt does not write a project file or execute text. The default is local custody with no external service.
 
+### Transform a note before review
+
+To share just a projection, install the [data-only worker](#run-a-data-only-task). Append the following subtable to **both** matching `note.v1` channel definitions. Replace the example values with independently verified SHA-256 pins. Review and approve both configs.
+
+```toml
+[peers.channels.transform]
+module_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+engine_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+```
+
+```sh
+bay peer --id "$sender" transform "$receiver" build ./summary.wasm < report.txt
+```
+
+Only the host operator selects the module file. Bay checks both pins before running `transform-v1` on up to 64 KiB of explicit UTF-8. It checks both approvals again, applies the tighter channel limit to the encoded note and shows the escaped result before release. The worker does not get the workspace. The raw `note` command is disabled for this channel. A missing helper, failed transform, empty result or mismatched pin never sends the original as a fallback.
+
+Inspect the entire result: a module can echo its input. Use the same **release** and **receive** reviews as above. Neither review reruns the worker. Cancelling a pending projection affects only the note, not the input file.
+
 Instead of receiving, the recipient can run `bay peer --id "$receiver" reject "$sender" "$exchange"` without opening the note. Rejection discards the sealed note and invalidates pending Receive approvals. Only the recipient sees `rejected`; the sender's list still shows `staged`, just as after acceptance. The sender alone can run `bay peer --id "$sender" cancel "$receiver" "$exchange"` before a decision. Neither operation recalls a previously displayed preview. Earlier controllers that don't recognize `rejected` cannot read that journal while the record remains; upgrade before using Reject.
 
 ## Pair two stopped Drafts for Git status

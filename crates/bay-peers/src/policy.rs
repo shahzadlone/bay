@@ -43,6 +43,26 @@ enum Review {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct Transform {
+    pub module_sha256: String,
+    pub engine_sha256: String,
+}
+
+impl Transform {
+    fn valid(&self) -> bool {
+        [&self.module_sha256, &self.engine_sha256]
+            .iter()
+            .all(|pin| {
+                pin.len() == 64
+                    && pin
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            })
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 struct Channel {
     #[serde(deserialize_with = "canonical_id")]
     peer: Uuid,
@@ -59,6 +79,8 @@ struct Channel {
     direct: Option<crate::device::Direct>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bridge: Option<crate::bridge::Bridge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transform: Option<Transform>,
 }
 
 /// A ceiling and explicit per-peer grants. Neither implies the other.
@@ -99,6 +121,10 @@ impl Peers {
                 || !(1..=MAX_BYTES).contains(&row.max_bytes)
                 || !(1..=MAX_TTL).contains(&row.ttl_seconds)
                 || row.bridge.as_ref().is_some_and(|b| !b.valid())
+                || row
+                    .transform
+                    .as_ref()
+                    .is_some_and(|t| !t.valid() || row.kind != Kind::Note)
                 || !match (&row.kind, &row.review, &row.peer_key) {
                     (Kind::Note, Review::Each, None) => row.direct.is_none(),
                     (Kind::Status, Review::Automatic, Some(key)) => {
@@ -263,10 +289,19 @@ impl Endpoint {
             .as_ref())
     }
 
+    pub fn transform(&self, target: &Self, channel: &str) -> Result<Option<&Transform>> {
+        self.authorize(target, channel, 0)?;
+        Ok(self
+            .peers
+            .grant(target.revision.id, channel, true)?
+            .transform
+            .as_ref())
+    }
+
     pub fn authorize(&self, target: &Self, channel: &str, length: usize) -> Result<u64> {
         let send = self.peers.grant(target.revision.id, channel, true)?;
         let receive = target.peers.grant(self.revision.id, channel, false)?;
-        if send.bridge != receive.bridge {
+        if send.bridge != receive.bridge || send.transform != receive.transform {
             return Err(Error::Denied);
         }
         if length > send.max_bytes.min(receive.max_bytes) {

@@ -4,6 +4,8 @@ pub use device::{Status, device};
 mod bridge;
 mod exchange;
 mod policy;
+mod projection;
+pub use projection::{Projection, projection};
 mod store;
 #[cfg(test)]
 mod tests;
@@ -85,6 +87,10 @@ fn uuid(text: &str) -> Result<Uuid> {
 enum Action<'a> {
     Note {
         channel: &'a str,
+        text: Zeroizing<String>,
+    },
+    Projected {
+        permit: &'a Projection,
         text: Zeroizing<String>,
     },
     Release(Uuid, Option<&'a str>),
@@ -190,6 +196,12 @@ impl<'a> Host<'a> {
             match &action {
                 Action::Note { channel, text } => {
                     actor.authorize(&peer, channel, text.len())?;
+                    if actor.transform(&peer, channel)?.is_some() {
+                        return Err(Error::Denied);
+                    }
+                }
+                Action::Projected { permit, text } => {
+                    permit.check(&actor, &peer, text.len())?;
                 }
                 Action::List => return Ok(Value::Array(Vec::new())),
                 _ => return Err(Error::Replay),

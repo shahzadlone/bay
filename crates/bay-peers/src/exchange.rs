@@ -285,7 +285,16 @@ impl Store {
         let a = actor.revision.id;
         let b = peer.revision.id;
         match action {
-            Action::Note { channel, text } => self.prepare(actor, peer, channel, &text),
+            Action::Note { channel, text } => {
+                if actor.transform(peer, channel)?.is_some() {
+                    return Err(Error::Denied);
+                }
+                self.prepare(actor, peer, channel, &text)
+            }
+            Action::Projected { permit, text } => {
+                permit.check(actor, peer, text.len())?;
+                self.prepare(actor, peer, &permit.channel, &text)
+            }
             Action::Release(id, plan) => self.review(actor, peer, id, true, plan),
             Action::Receive(id, plan) => self.review(peer, actor, id, false, plan),
             Action::Cancel(id) | Action::Reject(id) => {

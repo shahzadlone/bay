@@ -74,6 +74,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
   bay policy list|grant-model|grant-git|revoke
   bay peer note|release|receive|list|cancel|reject
+  bay peer transform PEER_UUID CHANNEL MODULE < TEXT    review a pinned Wasm projection
   bay peer identity | request|answer|accept|receipt PEER_UUID CHANNEL
   bay peer poll|serve-status PEER_UUID CHANNEL  one direct PINC exchange
   bay image add --oci LAYOUT --digest sha256:HEX
@@ -343,6 +344,9 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             ) =>
         {
             Ok(bay_peers::device(root, &ws, rest, git::remote_status)?)
+        }
+        "peer" if rest.first().is_some_and(|v| v == "transform") => {
+            task::project(root, &ws, &rest[1..])
         }
         "peer" => Ok(bay_peers::run(root, &ws, &args)?),
         "attach" if rest.len() == 1 => {

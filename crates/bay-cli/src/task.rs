@@ -82,6 +82,25 @@ fn request(root: &Path, call: &Call) -> Result<(File, String)> {
     Ok((input, format!("{:x}", Sha256::digest(data.as_bytes()))))
 }
 
+pub(crate) fn project(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+    let [peer, channel, module] = args else {
+        return Err(Error::Refused(
+            "expected peer transform PEER_UUID CHANNEL MODULE < TEXT".into(),
+        ));
+    };
+    let permit = bay_peers::projection(root, ws, peer, channel)?;
+    let call = Call {
+        operation: "transform-v1".into(),
+        module: module.into(),
+        module_sha256: permit.module_sha256().into(),
+        engine_sha256: permit.engine_sha256().into(),
+    };
+    let binary = engine(root, &call.engine_sha256)?;
+    let (input, _) = request(root, &call)?;
+    let text = execute(root, binary, input, &call.operation)?;
+    actions::output(&permit.prepare(root, ws, text)?)
+}
+
 pub(crate) fn run(root: &Path, cfg: &crate::config::Config, args: &[String]) -> Result<()> {
     let call = Call::try_parse_from(args)?;
     let binary = engine(root, &call.engine_sha256)?;
@@ -96,10 +115,26 @@ pub(crate) fn run(root: &Path, cfg: &crate::config::Config, args: &[String]) -> 
         &call.engine_sha256,
         input_sha256,
     ))?;
+    let text = execute(root, binary, input, &call.operation)?;
+    let value = if call.operation == "task-v1" {
+        let n = text
+            .parse::<i64>()
+            .map_err(|_| Error::Refused("invalid task integer".into()))?;
+        require!(n.to_string() == text, "noncanonical task response");
+        serde_json::Value::from(n)
+    } else {
+        serde_json::Value::String(text)
+    };
+    actions::output(
+        &serde_json::json!({"type":call.operation,"request":request_id,"module_sha256":call.module_sha256,"result":value}),
+    )
+}
+
+fn execute(root: &Path, binary: File, input: File, operation: &str) -> Result<String> {
     let _lease = store::lock_directory(&root.join("helpers"))?;
     let mut output = tempfile::tempfile_in(root)?;
     let mut child = Command::new(format!("/proc/self/fd/{}", binary.as_raw_fd()))
-        .arg(&call.operation)
+        .arg(operation)
         .env_clear()
         .current_dir("/")
         .stdin(input)
@@ -126,16 +161,5 @@ pub(crate) fn run(root: &Path, cfg: &crate::config::Config, args: &[String]) -> 
     let mut text = String::new();
     output.take(65537).read_to_string(&mut text)?;
     require!(text.len() <= 65536, "invalid Wasm response");
-    let value = if call.operation == "task-v1" {
-        let n = text
-            .parse::<i64>()
-            .map_err(|_| Error::Refused("invalid task integer".into()))?;
-        require!(n.to_string() == text, "noncanonical task response");
-        serde_json::Value::from(n)
-    } else {
-        serde_json::Value::String(text)
-    };
-    actions::output(
-        &serde_json::json!({"type":call.operation,"request":request_id,"module_sha256":call.module_sha256,"result":value}),
-    )
+    Ok(text)
 }

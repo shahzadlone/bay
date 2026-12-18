@@ -167,6 +167,60 @@ fn refuses_untyped_or_ambiguous_channel_permissions() {
 }
 
 #[test]
+fn projection_requires_reciprocal_pins_and_current_approvals() {
+    let p = Pair::new();
+    let root = p.root.path();
+    let ws = p.ws(p.a);
+    let permit = || projection(root, &ws, &p.b.to_string(), "review");
+    let pins = format!(
+        "[peers.channels.transform]\nmodule_sha256=\"{}\"\nengine_sha256=\"{}\"\n",
+        "a".repeat(64),
+        "b".repeat(64)
+    );
+    let from = policy(p.b, "out", "out", 1024, 120) + &pins;
+    let to = policy(p.a, "in", "in", 64, 60) + &pins;
+    assert!(matches!(permit(), Err(Error::Denied)));
+    p.configure(p.a, 2, &from);
+    assert!(matches!(permit(), Err(Error::Denied)));
+    p.configure(p.b, 2, &to.replace(&"b".repeat(64), &"c".repeat(64)));
+    assert!(matches!(permit(), Err(Error::Denied)));
+    p.configure(p.b, 3, &to);
+    assert!(matches!(p.note("original"), Err(Error::Denied)));
+    assert!(!root.join("peers").exists());
+    let old = permit().unwrap();
+    assert_eq!(old.module_sha256(), "a".repeat(64));
+    p.configure(p.b, 4, &to);
+    assert!(matches!(
+        old.prepare(root, &ws, "ok".into()),
+        Err(Error::Approval)
+    ));
+    assert!(matches!(
+        permit().unwrap().prepare(root, &ws, String::new()),
+        Err(Error::Text)
+    ));
+    assert!(matches!(
+        permit().unwrap().prepare(root, &ws, "\n".repeat(32)),
+        Err(Error::Quota)
+    ));
+    let review = permit().unwrap().prepare(root, &ws, "ok".into()).unwrap();
+    assert_eq!(review["escaped_text"], "ok");
+    assert_eq!(review["state"], "pending-local");
+    assert!(matches!(
+        Host::lock(root, &ws, p.b).unwrap().execute(
+            Action::Note {
+                channel: "review",
+                text: Zeroizing::new("raw".into())
+            },
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+        ),
+        Err(Error::Denied)
+    ));
+}
+
+#[test]
 fn bridge_requires_matching_pins_and_never_falls_back() {
     let pair = Pair::new();
     let pins = format!(
