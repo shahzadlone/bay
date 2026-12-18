@@ -8,7 +8,7 @@
 
 **Rust Process Draft + OMP: evaluation only.** No complete same-candidate daily-use pass is recorded here. Keep personal homes, registry data, subscriptions and valuable work outside these drills. This verdict applies to the combined workflow, not every individual capability. A reference guest result, a separate tool pilot or a later integration result cannot close it.
 
-**Next task:** independent maintainer review of the [e8f145f4a recovery candidate](#recovery-candidate) against the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). The automated evidence below is not human release approval. [Git timestamps](#local-git-observations) were qualified separately after that build. Repeat on the next packaged candidate rather than attributing later results to it. Do not substitute an optional integration for an open daily-use assertion.
+**Next task:** independent maintainer review of the [70ed96a97 console candidate](#console-candidate) against the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). The automated evidence below is not human release approval. Do not substitute an optional integration for an open daily-use assertion.
 
 | ID | Status | Evidence to reuse and what is still required |
 |---|---|---|
@@ -18,7 +18,7 @@
 | D3 | Partial | [Pilot](#private-process-draft-pilot): offline shell, scoped OMP requests, direct and wrong-model refusals, live rotation and revocation, synthetic marker scan and genuine local inference. [Broker tests](../crates/bay-broker/tests/broker.rs) cover additional service controls. Not account or subscription qualification. |
 | D4 | Partial | [Pilot](#private-process-draft-pilot): manual OMP, watch, transfer, stale request refusal, reattach, newer competing transcript, missing-history refusal, native branch selection after crash and Stop, attachment hashes and automatic native Qwen3 write. The branch endpoint is scripted; the real model had one tool and an explicit task. |
 | D5 | Partial | [Pilot](#private-process-draft-pilot): exchange disabled, stale approval, keep both, selected and historical Apply, Undo, Absorb, paired rotation with independent Git indexes, console failure and manual CLI merge in both directions. [Local Git observations](#local-git-observations), [interrupted promotion](../crates/bay-history/src/publication.rs) and lost receipt between transfer and promotion passed separately. Not a host power-loss test. |
-| D6 | Partial | [Recovery candidate, measurements and rollback](#recovery-candidate). **No rollout.** Independent review and outstanding controls above remain open. |
+| D6 | Partial | [Console candidate, measurements and rollback](#console-candidate). **No rollout.** Independent review and outstanding controls above remain open. |
 
 **Maintainer rule:** update this table and the next task when evidence changes. Add a dated, sanitized record with ID, source revision and candidate digest, platform and tools, command or linked protocol, observations and failure controls, recovery and cleanup, remaining exclusions and next owner. Link it from the corresponding row. A test file link is a starting point, not a run result. Reopen affected rows on regression or changed assumptions. [Status and continuation rules](planning/README.md#how-to-continue-without-losing-work).
 
@@ -78,6 +78,19 @@ The debug [VM backup drill](../scripts/rust-vm.py) completed library recovery bu
 **W4 · persistent console filter following `2861ac6be`.** Workspace PTYs kept the search across stale approval, Trial discard and refresh. A no-match query cleared with Escape. The operator retried Stop after a failed Save on the same filtered Draft without retyping its name.
 
 ### Private Process Draft pilot
+
+#### Console candidate
+
+**2026-12-17 · D0–D6, W4, R1/R4 · Partial · `70ed96a97` · Linux x86-64 `7.3.8-1-cachyos`.** `make rust-package` unsigned archive `9805f1e1556b12b48d158f43bbe7f6824253312d19dede8a83a67c72d0513362`, extracted host `92a05713dc001be2817391c5097bb57e4d1db88f832dab049bc3b6de57f2246b`. Both kit hashes verified. Disposable inputs only.
+
+- [Console](../scripts/rust-workspaces.py) with `--soak`, runsc and Pi: binding ambiguity, explicit selection, keyboard search, compact mode, focus loss, stale approval, local Git times and branch states passed. Preview distinguished a controlled primary with four extra shells from a detached job, reported busy history without waiting and left an interrupted capture untouched. [Native guest backup](../scripts/rust-vm.py) `--case backup` retained the cached Git timestamp and passed recovery and teardown.
+- [Private Herdr](../scripts/rust-daily.py), same OMP digest as the [recovery candidate](#recovery-candidate), `--qwen3`: manual and automatic entry, branch recovery, controller loss, scoped Git operations, stale Apply, manual merge, Undo, and independent import passed. Scripted branch replies are separate from the real nested generation and parent edit of only `triple.py` with three held-out cases.
+- [Full-disk injection](../scripts/rust-storage.py), [paired recovery and active-writer QEMU reboot](../scripts/rust-recovery.py) passed. All three retained trees and latest synced state survived the abrupt guest cut. [Cold rollback](../scripts/rust-rollback.py) using the same previous host as the recovery candidate recovered both archives in separate registries. Not a physical power-loss test.
+- First command native/Draft 1.63/44.47 ms cold; three reattachments 1.73–1.97 ms. Two active Drafts: lab anonymous memory 51,728 → 87,624 → 50,676 KiB. Idle expiry 60.06 seconds, controller 0.00165% of a core. [Three paired samples](../scripts/rust-cost.py): median Git 2.56.1 8.07/7.62 ms and incremental Rust 1.85.1 17.47/15.54 ms inside the workloads. [Tool lifecycle](../scripts/rust-tool-cost.py) passed upgrade, rollback, Trial pin, prune and independent reinstall. Small local samples, not a speedup or fleet-capacity claim.
+
+**Separate W3 result · `b36b00cd5`.** Debug `739f3dda8a76335462dadd68ad23be3d2457ab6c9d9233ffccddcf6129b60656` passed [native age 1.4.0](../crates/bay-cli/tests/sealed.rs), group and Draft cases. Rename invalidated withdrawal approval. Confirmed withdrawal survived a lost-response retry, blocked both fresh and preapproved exports, and left previously exported bytes decryptable. Not key revocation, reader isolation or protection against a registry rollback. Requalify on the next kit.
+
+**Decision:** evaluation only. Release maintainer owns independent inspection and recovery review. No adoption of a real project or personal account.
 
 #### Recovery candidate
 
