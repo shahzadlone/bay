@@ -346,14 +346,62 @@ fn invoke(root: &Path, row: &Value, action: &str, review: Option<&str>) -> Resul
     crate::dispatch(root, args, false)
 }
 
-pub(crate) fn browse(root: &Path) -> Result<()> {
+fn initial(items: &[Value], explicit: Option<&str>) -> Result<Option<usize>> {
+    if let Some(id) = explicit {
+        let mut matches = items
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row["id"] == id || name(row) == id);
+        let first = matches
+            .next()
+            .ok_or_else(|| crate::Error::Refused("No such workspace".into()))?;
+        require!(
+            matches.next().is_none(),
+            "Ambiguous selection; specify a unique ID"
+        );
+        return Ok(Some(first.0));
+    }
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    let mut closest = None;
+    let mut depth = 0;
+    let mut fallback = None;
+    for (i, row) in items.iter().enumerate() {
+        if fallback.is_none_or(|old: usize| {
+            name(row)
+                .bytes()
+                .map(|b| b.to_ascii_lowercase())
+                .cmp(name(&items[old]).bytes().map(|b| b.to_ascii_lowercase()))
+                .is_lt()
+        }) {
+            fallback = Some(i);
+        }
+        let Some(binding) = row["binding"].as_str().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if row["phase"] == "retired" || !cwd.starts_with(binding) {
+            continue;
+        }
+        let count = Path::new(binding).components().count();
+        match count.cmp(&depth) {
+            std::cmp::Ordering::Greater => {
+                closest = Some(i);
+                depth = count;
+            }
+            std::cmp::Ordering::Equal => closest = None,
+            std::cmp::Ordering::Less => (),
+        }
+    }
+    Ok(if depth == 0 { fallback } else { closest })
+}
+
+pub(crate) fn browse(root: &Path, explicit: Option<&str>) -> Result<()> {
     require!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "bay -i needs a terminal; use bay list"
     );
     let mut inventory = Inventory::read(root)?;
     let mut selection = Selection {
-        index: (!inventory.items.is_empty()).then_some(0),
+        index: initial(&inventory.items, explicit)?,
         ..Selection::default()
     };
     let mut notice = String::new();
@@ -423,6 +471,11 @@ fn choose(
         let items = &inventory.items;
         let (width, height) = terminal::size()?;
         let lines = usize::from(height.saturating_sub(13)).max(1);
+        let compact = width < 60 || height < 12;
+        if compact {
+            pending = None;
+            selection.save_review = None;
+        }
         let filtered: Vec<_> = items
             .iter()
             .enumerate()
@@ -511,6 +564,8 @@ fn choose(
                 out,
                 " Find by name, ID or entry · Enter keep · Esc cancel\r"
             )?;
+        } else if compact {
+            writeln!(out, " Read only · enlarge for actions · ? keys · q quit\r")?;
         } else if let Some(op) = pending {
             let detail = match op {
                 "open" => {
@@ -551,7 +606,13 @@ fn choose(
         }
         write!(out, " {notice}")?;
         out.flush()?;
-        let Some(Event::Key(key)) = monitor.read(inventory, pending.is_some())? else {
+        let event = monitor.read(inventory, pending.is_some())?;
+        if pending.is_some() && (!monitor.visible() || matches!(event, Some(Event::Resize(..)))) {
+            pending = None;
+            selection.save_review = None;
+            continue;
+        }
+        let Some(Event::Key(key)) = event else {
             continue;
         };
         if key.kind != KeyEventKind::Press {
@@ -567,7 +628,10 @@ fn choose(
             continue;
         }
         if let Some(op) = pending.take() {
-            if key.code == KeyCode::Char('y') {
+            if key.code == KeyCode::Char('y')
+                && terminal::size()? == (width, height)
+                && inventory.warning().is_none()
+            {
                 return Ok(op);
             }
             continue;
@@ -627,6 +691,7 @@ fn choose(
             }
             _ if inventory.warning().is_some() || pos.is_none() => (),
             KeyCode::Char('p') => return Ok("plan"),
+            _ if compact => (),
             KeyCode::Enter => pending = Some("open"),
             KeyCode::Char('s') => pending = Some("start"),
             KeyCode::Char('S') => pending = Some("stop"),

@@ -412,7 +412,7 @@ def exercise(base, runsc, pi, soak):
             if callable(action):
                 action(master, expect, screen)
                 if process.poll() is None:
-                    os.write(master, b'q' if args == ['-i'] else b'\x1d')
+                    os.write(master, b'q' if args[:1] in (['-i'], ['--interactive']) else b'\x1d')
             elif action == b'\x1d':
                 os.write(master, action)
             elif action:
@@ -508,6 +508,16 @@ def exercise(base, runsc, pi, soak):
                 os.write(fd, b'q')
                 wait(b'\x1b[?1049l')
             terminal([], b'What would you like to do?', full)
+            def view_only(fd, wait, buf):
+                os.write(fd, b'p')
+                wait(b'Terminal: controlled')
+                wait(b'Viewers: 0')
+                wait(b'Extra shells: 4')
+                wait(b'Protected: origin')
+                os.write(fd, b'q')
+                wait(b'Enter open')
+            terminal(['-i'], b'Workspaces', view_only)
+            assert json.loads(run('terminals'))['writer']
             os.write(master, b'echo changed > work; echo proof=$((9*9))\r')
             expect(b'proof=81')
         terminal([], b'Ctrl-]', writer)
@@ -714,6 +724,9 @@ def exercise(base, runsc, pi, soak):
         expect(b'Network: balanced')
         expect(b'Preferences: pending')
         expect(b'Arguments hidden')
+        expect(b'Latest: origin')
+        expect(b'Protected: origin')
+        expect(b'Terminal: stopped')
         step(b'q', b'/trial')
         step(b'/no-match-here', b'No matches')
         step(b'\x1b', b'/trial')
@@ -730,8 +743,14 @@ def exercise(base, runsc, pi, soak):
         step(b'\x1b[H', rows[0]['id'].encode())
         step(b'/direct\rp', b'Edits immediately change the original folder.')
         step(b'q', b'/direct')
+        step(b'\r', b'Confirm open?')
+        step(b'\x1b[O\x1b[Iy?', b'BAY / Keys')
+        step(b'q', b'/direct')
+        step(b'\r', b'Confirm open?')
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 10, 48, 0, 0))
-        step(b'p', b'BAY / Next open')
+        step(b'y', b'Read only')
+        step(b'\ryp', b'BAY / Next open')
+        assert b'Confirm open?' not in screen
         step(b'\x1b[F', b'Snapshot only.')
         step(b'\x1b[H', b'BAY / Next open')
         step(b'q', b'Workspaces')
@@ -756,6 +775,7 @@ def exercise(base, runsc, pi, soak):
     def running_preview(fd, wait, screen):
         os.write(fd, b'/trial\rp')
         wait(b'Rejoin the terminal if present')
+        wait(b'Terminal: detached')
         screen.clear()
         os.write(fd, b'q')
         wait(b'/trial')
@@ -850,6 +870,14 @@ def exercise(base, runsc, pi, soak):
         terminal([], b'Ctrl-]', b'echo frozen > note; echo session > ~/memo; '
                  b'dd if=/dev/zero of=bulk bs=1M count=8 status=none && sync && echo proof=$((9*9))\r')
         interrupt(ws, stop_phase='capture')
+        assert (ws / 'history/capture').is_file()
+        def interrupted_preview(fd, wait, screen):
+            os.write(fd, b'p')
+            wait(b'Interrupted capture')
+            wait(b'Index only')
+            os.write(fd, b'q')
+            wait(b'Enter open')
+        terminal(['-i', '--id', ident], ident.encode(), interrupted_preview)
         assert (ws / 'history/capture').is_file()
         assert json.loads(run('checkpoint', 'list')) == original
         assert not (ws / 'history/capture').exists()
@@ -1192,6 +1220,9 @@ def exercise(base, runsc, pi, soak):
             result = subprocess.run([BAY], cwd=cwd, env=env, capture_output=True, text=True, timeout=10)
             assert result.returncode > 0 and reason in result.stderr, result.stderr
         refuses_open('ambiguous binding')
+        terminal(['-i'], b'No selection', None)
+        terminal(['-i', '--id', first], first.encode(), None)
+        terminal(['--interactive', '--id', 'beta'], second.encode(), None)
         set_default('--id', 'beta')
         run('rename', 'renamed-beta', '--id', second)
         run('checkpoint', refused=True)
@@ -1208,6 +1239,20 @@ def exercise(base, runsc, pi, soak):
         nested = run('enroll', 'child-draft', '--empty', '--bind', child, '--yes')
         cwd = child
         opens(nested, [])
+        terminal(['-i'], nested.encode(), None)
+        terminal(['-i', '--id', first], first.encode(), None)
+        fd = os.open(state / 'workspaces' / first / 'history', os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            def busy_preview(master, wait, screen):
+                os.write(master, b'p')
+                wait(b'History busy or unavailable')
+                assert b'Latest:' not in screen
+                os.write(master, b'q')
+                wait(b'Enter open')
+            terminal(['-i', '--id', first], first.encode(), busy_preview)
+        finally:
+            os.close(fd)
         run('default', '--id', 'alpha', '-n', refused=True)
         cwd = shared
         shared.rename(base / 'prior-directory')

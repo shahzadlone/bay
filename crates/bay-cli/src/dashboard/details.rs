@@ -26,6 +26,58 @@ b   Review Absorb from the host into the private Draft.
 Rust workspace history and transfer actions do not apply to legacy VMs.
 q   Leave the library. Quitting does not stop a workspace.";
 
+fn occupancy(ws: &Path, phase: &str) -> Result<String> {
+    match phase {
+        "stopped" => return Ok("Terminal: stopped".into()),
+        "detached" | "running" => (),
+        _ => return Ok("Terminal: unknown".into()),
+    }
+    #[derive(serde::Deserialize)]
+    struct Status {
+        primary: bool,
+        writer: bool,
+        viewers: usize,
+        shells: Vec<serde::de::IgnoredAny>,
+        request_pending: bool,
+        error: Option<serde::de::IgnoredAny>,
+    }
+    let reply = runtime::request(&mut runtime::connect(ws)?, "terminals")?;
+    let status: Status = serde_json::from_str(&reply)?;
+    let primary = match (status.primary, status.writer) {
+        (true, true) => "controlled",
+        (true, false) => "detached",
+        (false, false) => "no primary",
+        (false, true) => return Ok("Terminal: unknown".into()),
+    };
+    let mut summary = format!(
+        "Terminal: {primary} · Viewers: {} · Extra shells: {}",
+        status.viewers,
+        status.shells.len()
+    );
+    if status.request_pending {
+        summary.push_str(" · Control requested");
+    }
+    if status.error.is_some() {
+        summary.push_str("\nSupervisor needs attention · inspect bay terminals");
+    }
+    Ok(summary)
+}
+
+fn history(ws: &Path) -> String {
+    let Ok(index) = bay_history::index_summary(ws) else {
+        return "History busy or unavailable · try h again".into();
+    };
+    let warning = if index.interrupted {
+        "\nInterrupted capture · check history before relying on it"
+    } else {
+        ""
+    };
+    format!(
+        "Retained: {} · Index only, not verified\nLatest: {}\nProtected: {}{warning}",
+        index.retained, index.latest, index.protected
+    )
+}
+
 fn plan(root: &Path, row: &Value) -> Result<String> {
     require!(
         row["version"] == 2,
@@ -47,6 +99,9 @@ fn plan(root: &Path, row: &Value) -> Result<String> {
         _ => "Reconcile runtime state before opening.",
     };
     let review = preference_state(root, &ws, &cfg);
+    let terminal = occupancy(&ws, &phase).unwrap_or_else(|_| "Terminal: unknown".into());
+    let history = history(&ws);
+    current(root, row)?;
     let policy = &cfg.lifecycle;
     let empty = if policy.on_empty == "stop" {
         format!("stop after {} s", policy.grace())
@@ -63,7 +118,7 @@ fn plan(root: &Path, row: &Value) -> Result<String> {
         "Edits stay in this copy until Apply."
     };
     Ok(format!(
-        "{} / {}\nState: {phase} · {next}\n{}\n{impact}\nBarrier: {} · Network: {}\nApproved generation: {} · Preferences: {review}\nEntry: {} · Arguments hidden\n{}\nDetach: {} · Empty: {empty} · Idle shutdown: {idle}\nSnapshot only. Open checks current state again.",
+        "{} / {}\nState: {phase} · {next}\n{terminal}\n{}\n{impact}\nBarrier: {} · Network: {}\nApproved generation: {} · Preferences: {review}\nEntry: {} · Arguments hidden\n{history}\n{}\nDetach: {} · Empty: {empty} · Idle shutdown: {idle}\nSnapshot only. Open checks current state again.",
         cfg.name,
         cfg.id,
         cfg.workspace.label(),

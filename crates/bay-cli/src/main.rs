@@ -53,7 +53,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay enroll NAME --empty [--bind DIR] [--barrier process] [--network off|balanced]
   bay enroll NAME --empty --pi-binary FILE --entry pi [-- pi OPTIONS]
   bay                                    open from a binding or offer creation
-  bay -i | --interactive                 browse workspaces and Git observations
+  bay -i | --interactive [--id ID]       browse workspaces and Git observations
   bay list [--json] [--git]              registry only unless Git is requested
   bay status | plan [ID] [--json] [--git]  inspect; --git probes a Rust workspace locally
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
@@ -258,7 +258,11 @@ fn run(mut args: Vec<String>) -> Result<()> {
         }
         "enroll" => workspace::enroll(&root, &args).map(|_| ()),
         "list" => dashboard::list(&root, &args[1..]),
-        "-i" | "--interactive" if args.len() == 1 => dashboard::browse(&root),
+        "-i" | "--interactive" => match &args[1..] {
+            [] => dashboard::browse(&root, None),
+            [flag, id] if flag == "--id" => dashboard::browse(&root, Some(id)),
+            _ => Err(Error::Refused("usage: bay -i [--id ID]".into())),
+        },
         _ => dispatch(&root, args, bare),
     }
 }
