@@ -235,18 +235,35 @@ fn capture_host(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         .source
         .as_deref()
         .ok_or_else(|| Error::Refused("no host source".into()))?;
+    let path = ws.join("history");
     let (_guard, generation, base) = bay_reconcile::comparison_base(ws, host)?;
     let paired = opts.scope == "paired";
     let review = bay_history::review_host(ws, host, paired)?;
+    let retention = bay_history::next_save(ws, cfg.checkpoints.limit())?;
+    let space = bay_history::capacity(&path)?;
+    space.check_write(1)?;
+    // A warning changes the decision. Ordinary filesystem activity must not.
     let hash = review_id(
         cfg,
         &opts.scope,
-        (host, generation, &base, &review, &opts.name),
+        (
+            host,
+            generation,
+            &base,
+            &review,
+            &opts.name,
+            &retention,
+            space.low(),
+        ),
     )?;
     let Some(approval) = opts.confirm else {
         return output(&serde_json::json!({
             "plan_id":hash, "scope":opts.scope, "name":opts.name, "host":host,
             "comparison_generation":generation, "base_sha256":base, "capture":review,
+            "retention":retention,
+            "storage":{"path":path, "available_bytes":space.available_bytes,
+                "available_inodes":space.available_inodes, "low":space.low(),
+                "warning":space.low().then_some("Low checkpoint space. Confirm only to save anyway. The hard reserve still applies.")},
             "effect":if paired {
                 "Save both complete project trees including ignored files and Git metadata. Retention applies. No private home, transfer or change of protection."
             } else {
@@ -258,6 +275,9 @@ fn capture_host(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         approval == hash,
         "host capture review changed; preview again"
     );
+    if space.low() {
+        warn_space(&path, space);
+    }
     let operation = format!("{}:{generation}:{base}:{hash}", opts.scope);
     let id = bay_history::save_host(
         ws,
@@ -268,6 +288,7 @@ fn capture_host(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         cfg.checkpoints.limit(),
     )?;
     println!("{id}");
+    after_save(&path);
     Ok(())
 }
 
@@ -312,6 +333,24 @@ pub(crate) fn check_save(ws: &Path, cfg: &Config, op: &str, review: &str) -> Res
     Ok(())
 }
 
+fn warn_space(path: &Path, space: bay_history::Capacity) {
+    let inodes = space
+        .available_inodes
+        .map_or_else(|| "unknown".into(), |n| n.to_string());
+    eprintln!(
+        "Low checkpoint space at {path:?}: {} bytes, {inodes} inodes available.",
+        space.available_bytes
+    );
+}
+
+fn after_save(path: &Path) {
+    match bay_history::capacity(path) {
+        Ok(after) if after.low() => warn_space(path, after),
+        Err(e) => eprintln!("Checkpoint saved; available storage unknown: {e}"),
+        _ => (),
+    }
+}
+
 pub(crate) fn manual_save(
     root: &Path,
     ws: &Path,
@@ -322,19 +361,10 @@ pub(crate) fn manual_save(
 ) -> Result<()> {
     use std::io::{self, IsTerminal, Write};
     let path = ws.join("history");
-    let warn = |space: bay_history::Capacity| {
-        let inodes = space
-            .available_inodes
-            .map_or_else(|| "unknown".into(), |n| n.to_string());
-        eprintln!(
-            "Low checkpoint space at {path:?}: {} bytes, {inodes} inodes available.",
-            space.available_bytes
-        );
-    };
     let space = bay_history::capacity(&path)?;
     space.check_write(1)?;
     if space.low() {
-        warn(space);
+        warn_space(&path, space);
         if !approved {
             require!(
                 io::stdin().is_terminal() && io::stderr().is_terminal(),
@@ -364,11 +394,7 @@ pub(crate) fn manual_save(
     } else {
         stopped(root, ws, args)?;
     }
-    match bay_history::capacity(&path) {
-        Ok(after) if after.low() => warn(after),
-        Err(e) => eprintln!("Checkpoint saved; available storage unknown: {e}"),
-        _ => (),
-    }
+    after_save(&path);
     Ok(())
 }
 

@@ -15,6 +15,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 
 
@@ -125,6 +126,27 @@ def save_pressure(ws):
             and any(p['id'] == 'origin' and p['protected'] for p in retained), 'wrong expiry on retry')
     bay('checkpoint', 'verify', retry)
     (ws / 'project/pressure').unlink()
+    for scope, oldest in zip(('host', 'paired'), rolling[1:], strict=True):
+        args = ['checkpoint', 'create', '--scope', scope, '--quiesced']
+        prior = bay('checkpoint', 'list')
+        review = json.loads(bay(*args, '-n'))
+        space = review['storage']
+        require(space['low'] and space['warning'] and 0 < space['available_bytes'] <= LIMIT
+                and Path(space['path']) == ws / 'history', space)
+        victims = review['retention']['expiring']
+        require(victims == [oldest], victims)
+        confirm = ['/bay', *args, '--confirm', review['plan_id']]
+        with exhaust(256):
+            blocked = subprocess.run(confirm, capture_output=True, timeout=10)
+            require(blocked.returncode and b'1 MiB reserve' in blocked.stderr and not blocked.stdout, blocked)
+        require(bay('checkpoint', 'list') == prior, 'failed scoped save expired history')
+        saved = subprocess.run(confirm, capture_output=True, timeout=10)
+        require(not saved.returncode and saved.stderr.count(b'Low checkpoint space') == 2, saved)
+        point = saved.stdout.decode().strip()
+        bay('checkpoint', 'verify', point)
+        ids = {p['id'] for p in json.loads(bay('checkpoint', 'list'))}
+        require(ids == ({p['id'] for p in json.loads(prior)} - set(victims)) | {point}, ids)
+    print('Host and paired: low-space review, reserve refusal, retry and exact rolling expiry passed', flush=True)
     print('Checkpoint: low-space refusal, PTY cancel/save, reserve and interrupted capture passed', flush=True)
 
 
@@ -222,9 +244,35 @@ def exercise(stage, blocks):
     print(f'{stage}: ENOSPC with {blocks} free pages; recovered once, cold backup and history intact', flush=True)
 
 
+def warning_boundary():
+    root = Path('/restore')
+    source = root / 'threshold-source'
+    source.mkdir()
+    os.chdir(source)
+    os.environ['BAY_HOME'] = str(root / 'threshold-registry')
+    bay('init')
+    bay('enroll', 'threshold', '--from', '.', '--quiesced', '--allow-exchange', '--yes')
+    args = ['checkpoint', 'create', '--scope', 'host', '--quiesced']
+    initial = bay('checkpoint', 'list')
+    clear = json.loads(bay(*args, '-n'))
+    require(not clear['storage']['low'], 'expected healthy history volume')
+    with tempfile.TemporaryFile(dir=root) as hold:
+        os.posix_fallocate(hold.fileno(), 0, 9 << 20)
+        low = json.loads(bay(*args, '-n'))
+        require(low['storage']['low'] and low['plan_id'] != clear['plan_id'], low)
+        stale = subprocess.run(['/bay', *args, '--confirm', clear['plan_id']], capture_output=True, timeout=10)
+        require(stale.returncode and b'review changed' in stale.stderr, stale)
+        require(bay('checkpoint', 'list') == initial, 'new warning silently accepted')
+    os.chdir(VOLUME)
+    shutil.rmtree(root / 'threshold-registry')
+    source.rmdir()
+    print('Host: crossing the free-space warning threshold invalidated approval', flush=True)
+
+
 def trial():
     os.umask(0o077)
     Path('/restore').chmod(0o700)
+    warning_boundary()
     for stage, blocks in [('backup', 2), ('journal', 0), ('lock', 1), ('receipt', 2)]:
         exercise(stage, blocks)
 
