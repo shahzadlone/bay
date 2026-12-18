@@ -24,6 +24,12 @@
 
 **Maintainer rule:** update this table and the next task when evidence changes. Add a dated, sanitized record with ID, source revision and candidate digest, platform and tools, command or linked protocol, observations and failure controls, recovery and cleanup, remaining exclusions and next owner. Link it from the corresponding row. A test file link is a starting point, not a run result. Reopen affected rows on regression or changed assumptions. [Status and continuation rules](planning/README.md#how-to-continue-without-losing-work).
 
+#### Rollback archive identity and reset pressure
+
+**2026-12-18 · R3/W5 · Partial · Linux x86-64 · `e57be9815`, debug host `b8925bd21209cb30301d308897fc2e35021012e1a16d115bcc902232cd74aa6e`.** [Transfer](../crates/bay-transfer/tests/recovery.rs), Draft and CLI binary tests passed (72), including another valid archive for the same UUID, hard links, truncation, disappearance, and Draft → Live → Draft receipt hashes. Clippy and code-shape checks passed. The [workspace PTY drill](../scripts/rust-workspaces.py) independently hashed each rollback archive and compared the durable and returned receipts on Process → Container → Process. This is not a five-provider qualification.
+
+[Storage drill `827884640`](../scripts/rust-storage.py) passed on this debug host and the extracted `c4b9049a6` host below. With a dedicated 8 MiB tmpfs, leave zero through three pages above the reserve during a paired encrypted reset. All four attempts refused, reconciled to the exact original inventory and retained the prior encrypted save. After freeing space the reviewed retry created one protected pair and recovered a separate conversation without changing selection. This used a synthetic Pi journal, not a running harness.
+
 #### Protected reset with a selected conversation
 
 **2026-12-18 · W5/D2 · Partial · Linux x86-64 · Rust `c4b9049a6`, drills `5ef1e49c0`.** Unsigned preview archive SHA-256 `e6a5d8fd4fba278b82181e7e8a00fa89efad50bc5525b34cefab7f7c51e136a0`, extracted host `507b9157037462acf4cc5a35961c7bb9e983261e16b98c42687530a6112c5145`. Distinct from the daily candidate below.
