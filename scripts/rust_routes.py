@@ -96,6 +96,48 @@ def replay_publications(lab, ws, old_lock, prior, receipt):
              boundaries=['journal', 'lock', 'receipt', 'preferences'])
 
 
+def retired_session(lab, ws):
+    """Carry only an encrypted synthetic journal. No guest needs a harness."""
+    key = lab.root / 'session.key'
+    lab.bay('keygen', key)
+    sid = '00000000-0000-4000-8000-000000000001'
+    folder = ws / 'home/.pi/agent/sessions'
+    folder.mkdir(parents=True)
+    journal = folder / f'2026-01-01T00-00-00-000Z_{sid}.jsonl'
+    text = 'private-route-' + os.urandom(16).hex()
+    header = dict(type='session', version=3, id=sid, cwd='/work/repo', timestamp='2026-01-01T00:00:00.000Z')
+    message = dict(type='message', id='a', parentId=None, message=dict(role='user', content=text))
+    journal.write_text(json.dumps(header) + '\n' + json.dumps(message) + '\n')
+    lab.bay('entry', 'select', sid, '--id', ws.name)
+    def approve(*args):
+        review = json.loads(lab.bay(*args, '--id', ws.name, '-n').stdout)
+        return lab.bay(*args, '--id', ws.name, '--confirm', review['plan_id']).stdout.strip()
+    point = approve('checkpoint', 'create', '--include-session', '--key', key)
+    approve('checkpoint', 'pin', point)
+    lab.bay('entry', 'reset', '--id', ws.name)
+    journal.unlink()
+    prefs = ws / 'bay.toml'
+    before = prefs.read_text()
+    require(before.count('kind = "pi"') == 1, 'unexpected Pi enrollment')
+    prefs.write_text(before.replace('kind = "pi"', 'kind = "shell"'))
+    refresh = ['config', 'refresh', '--id', ws.name]
+    token = lab.bay(*refresh, '-n').stdout.split('Review ID: ')[1].split()[0]
+    lab.bay(*refresh, '--confirm', token)
+    def recover():
+        require(not any(folder.rglob('*.jsonl')), 'source journal returned during migration')
+        result = json.loads(approve('restore', point, '--session-only', '--key', key,
+                                    '--adapter', 'pi', '--cwd', 'project:/'))
+        restored, = folder.rglob('*.jsonl')
+        records = [json.loads(line) for line in restored.read_text().splitlines()]
+        require(result['imported'] != sid and records[0]['id'] == result['imported']
+                and records[1]['message']['content'] == text, 'lost conversation after migration')
+        status = json.loads(lab.bay('entry', 'status', '--id', ws.name).stdout)
+        require(status['entry']['kind'] == 'shell' and status['pi'] is None,
+                'migration recovery activated retired entry')
+        print('Pinned encrypted session survived all routes without the source journal', flush=True)
+    return point, recover
+
+
 def routes(lab, key, micro, full):
     lab.env['BAY_RUNSC'] = str(Path(os.environ['BAY_RUNSC']).resolve(strict=True))
     layout = lab.root / 'oci'
@@ -107,8 +149,10 @@ def routes(lab, key, micro, full):
             'fullvm': ['--image', full], 'microvm': ['--image', micro]}
     lab.note('route-pins', providers=pins, runsc=digest(Path(lab.env['BAY_RUNSC'])),
              msb=digest(Path(lab.env['BAY_MSB'])), architecture=os.uname().machine)
-    ident = lab.bay('enroll', lab.prefix + '-draft', '--empty', '--network', 'off', '--yes').stdout.strip()
+    ident = lab.bay('enroll', lab.prefix + '-draft', '--empty', '--network', 'off',
+                    '--entry', 'pi', '--yes').stdout.strip()
     ws = lab.stores['s'] / 'workspaces' / ident
+    conversation, recover = retired_session(lab, ws)
     canary = lab.root / 'unrelated'
     canary.write_text('untouched')
     lab.bay('exec', ident, '--', '/bin/sh', '-ec', '''git init -q -b main
@@ -186,5 +230,9 @@ printf saved > ~/private; printf first > marker''')
         require(any(p['protected'] for p in points) and any(p['id']==saved and p['pinned'] for p in points),
                 'protected or pinned history missing')
         lab.bay('checkpoint', 'verify', saved, '--id', ident)
+        require(any(p['id'] == conversation and p['pinned'] and p['session'] for p in points),
+                'lost pinned conversation')
+        lab.bay('checkpoint', 'verify', conversation, '--id', ident)
         lab.note('route', source=source, target=target, index=current['project/.git/index'][1], marker=marker)
         print(f'{source} -> {target}: {marker}', flush=True)
+    recover()
