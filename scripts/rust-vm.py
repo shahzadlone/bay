@@ -516,6 +516,34 @@ def draft_entry(lab, key, image, agent):
     lab.note('draft-native-cold-open', agent=agent, project=ident)
 
 
+def refuse_open_checkpoint(lab, ident, kind):
+    """A provisioned disk cannot take custody until on-open capture commits."""
+    ws = lab.stores['d'] / 'workspaces' / ident
+
+    def budget(value):
+        args = ['checkpoint', 'budget', value, '--id', ident]
+        plan = json.loads(lab.bay(*args, '-n', dest='d').stdout)
+        require(not plan['usage']['expiring'], 'fixture budget would expire prior history')
+        lab.bay(*args, '--confirm', plan['plan_id'], dest='d')
+
+    lab.admit()
+    budget('1MiB')
+    before = lab.bay('checkpoint', 'list', '--id', ident, dest='d').stdout
+    pad = ws / 'project/pending'
+    pad.write_bytes(os.urandom(1536 * 1024))
+    pin = digest(pad)
+    failed = lab.bay('exec', ident, '--', '/bin/sh', '-c', 'echo wrong > fallback',
+                     dest='d', expect=False)
+    require(failed.returncode and 'checkpoint budget' in failed.stderr, failed.stderr)
+    require(not (ws / 'machine.json').exists() and not (ws / 'project/fallback').exists()
+            and digest(pad) == pin and (ws / 'project/work').read_text() == kind
+            and (ws / 'home/note').read_text() == 'home', 'failed capture lost cold state')
+    require(lab.bay('checkpoint', 'list', '--id', ident, dest='d').stdout == before,
+            'rejected on-open save rotated history')
+    budget('unlimited')
+    return pin
+
+
 def private_group(lab, key, micro, full, boot):
     """Use distinct cold disks. An offline fork never owns its parent's runtime."""
     (lab.stores['s'] / 'defaults.toml').write_text('[checkpoints]\non_open=true\non_stop=false\n')
@@ -564,18 +592,21 @@ def private_group(lab, key, micro, full, boot):
         kind = members[old]
         require(new not in members and json.loads(lab.bay('plan', new, dest='d').stdout)['barrier'] == kind,
                 'group fork reused an ID or changed barrier')
+        pin = refuse_open_checkpoint(lab, new, kind)
         for marker in [kind, 'new']:
             lab.admit()
             lab.guest(new, '/bin/sh', '-ec', 'test "$(cat work)" = "$1"; test "$(cat ~/note)" = home; '
                       'printf new > work', 'check', marker, dest='d')
             lab.stop(new, dest='d')
+            require(digest(lab.stores['d'] / 'workspaces' / new / 'project/pending') == pin,
+                    'pending write changed after retry')
         points = json.loads(lab.bay('checkpoint', 'list', '--id', new, dest='d').stdout)
         require(sum(p['cause'] == 'open' for p in points) == 2, 'cold checkpoint count mismatch')
         source = lab.stores['s'] / 'workspaces' / old
         require((source / 'project/work').read_text() == kind and not (source / 'machine.json').exists(),
                 'fork changed original state')
         lab.note('private-group-fork', barrier=kind, cold_reopens=1, source_unchanged=True)
-        print(kind + ': missing image refused; independent write and cold reopen passed', flush=True)
+        print(kind + ': missing image and over-budget open refused; retry and cold reopen passed', flush=True)
 
 
 def exercise(lab, scenario, legacy):
