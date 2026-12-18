@@ -139,7 +139,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     let mut updated = cfg.clone();
     updated.barrier = target(root, &opt)?;
     require!(
-        updated.barrier != cfg.barrier,
+        updated.barrier.kind != cfg.barrier.kind || updated.barrier.image != cfg.barrier.image,
         "already using this barrier and image"
     );
     updated.generation += 1;
@@ -159,7 +159,18 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     let old_lock = store::read(&ws.join("bay.lock"))?;
     let lock = toml::to_string_pretty(&updated)?;
     let tree = crate::portable::manifest(ws, cfg)?;
-    let startup = crate::portable::startup(ws, &cfg.barrier.kind, &updated.barrier.kind, &tree)?;
+    let mut startup =
+        crate::portable::startup(ws, &cfg.barrier.kind, &updated.barrier.kind, &tree)?;
+    if let Some(review) = &mut startup {
+        // Different images of one provider may run different autoloaders.
+        // Never carry startup consent across two such previews.
+        let id = config::digest(&(
+            "migration.startup.v1",
+            &review["review_id"],
+            &updated.barrier,
+        ))?;
+        review["review_id"] = id.into();
+    }
     let receipt = serde_json::json!({
         "workspace":cfg.id,"generation":updated.generation,"source":cfg.barrier,
         "target":updated.barrier,"network":"off","exchange":false,"mode":"copy",
