@@ -123,6 +123,51 @@ fn interrupted_promotion_keeps_exactly_one_verified_pair_on_retry() -> Result<()
     Ok(())
 }
 
+#[test]
+fn interrupted_session_keeps_files_and_ciphertext_together() -> Result<()> {
+    if let Some(path) = env::var_os("BAY_TEST_SESSION_WORKSPACE") {
+        let ws = Path::new(&path);
+        let review = crate::review_session(ws, None)?;
+        crate::save_session(ws, None, &review, "new", None, Some(1), &[0xaa])?;
+        panic!("session publication stage not reached");
+    }
+    for stage in ["staged", "renamed", "published"] {
+        let tmp = tempfile::tempdir()?;
+        let ws = tmp.path().join(Uuid::new_v4().to_string());
+        crate::disk::mkdir(&ws)?;
+        crate::disk::mkdir(&ws.join("project"))?;
+        save(&ws, "origin", None, None)?;
+        let file = ws.join("project/note");
+        fs::write(&file, "previous")?;
+        let review = crate::review_session(&ws, None)?;
+        crate::save_session(&ws, None, &review, "old", None, Some(1), &[0xbb])?;
+        fs::write(&file, "latest")?;
+        let status = Command::new(env::current_exe()?)
+            .args([
+                "--exact",
+                "publication::interrupted_session_keeps_files_and_ciphertext_together",
+            ])
+            .env("BAY_TEST_INDEX_STAGE", stage)
+            .env("BAY_TEST_SESSION_WORKSPACE", &ws)
+            .status()?;
+        assert_eq!(status.signal(), Some(libc::SIGKILL));
+        crate::reconcile(&ws)?;
+        let points = list(&ws)?;
+        assert_eq!(points.len(), 2);
+        let id = &points[0].id;
+        let (expected, session) = if stage == "staged" {
+            ("previous", 0xbb)
+        } else {
+            ("latest", 0xaa)
+        };
+        assert_eq!(crate::saved_file(&ws, id, "note", 8)?, expected.as_bytes());
+        assert_eq!(crate::session_bytes(&ws, id)?, [session]);
+        assert_eq!(fs::read_dir(ws.join("history/objects"))?.count(), 2);
+        assert_eq!(fs::read(&file)?, b"latest");
+    }
+    Ok(())
+}
+
 fn stop(ws: &Path) -> Result<String> {
     save_once(ws, "on_stop", None, Some(1), "stop-2")
 }

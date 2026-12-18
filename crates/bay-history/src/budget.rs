@@ -72,12 +72,8 @@ impl Store {
         for (index, digest) in self.retained() {
             let manifest = self.load(index)?;
             let bytes = stored_bytes(&self.manifests, digest)?;
-            let mut logical = 0;
-            let mut objects = HashSet::new();
-            for tree in manifest.trees() {
-                logical = plus(logical, tree.bytes()?)?;
-                objects.extend(tree.objects().map(str::to_owned));
-            }
+            let logical = manifest.logical_bytes()?;
+            let objects: HashSet<_> = manifest.objects().map(str::to_owned).collect();
             usage.charged_bytes = plus(usage.charged_bytes, bytes)?;
             usage.logical_bytes = plus(usage.logical_bytes, logical)?;
             for key in &objects {
@@ -216,12 +212,10 @@ pub fn reset_impact(ws: &Path, host: Option<&Path>) -> Result<ResetImpact> {
             changes.get_or_insert_with(|| tree.changes(&project));
         }
         retiring_bytes = plus(retiring_bytes, stored_bytes(&store.manifests, digest)?)?;
-        for tree in manifest.trees() {
-            for key in tree.objects() {
-                if !keep.contains(key) {
-                    retiring_bytes = plus(retiring_bytes, stored_bytes(&store.objects, key)?)?;
-                    keep.insert(key.to_owned());
-                }
+        for key in manifest.objects() {
+            if !keep.contains(key) {
+                retiring_bytes = plus(retiring_bytes, stored_bytes(&store.objects, key)?)?;
+                keep.insert(key.to_owned());
             }
         }
         Ok(())

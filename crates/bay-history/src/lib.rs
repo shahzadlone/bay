@@ -31,6 +31,8 @@ use tree::Tree;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+const MAX_SESSION_BYTES: usize = 17 << 20;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("checkpoint I/O: {0}")]
@@ -89,6 +91,7 @@ fn beginning(
             label,
             host,
             operation: None,
+            session: None,
         },
         retain,
     )?;
@@ -151,6 +154,7 @@ fn save_event(
             label,
             host: None,
             operation,
+            session: None,
         },
         retain,
     )
@@ -171,6 +175,7 @@ pub fn promote_matched(
             label: None,
             host: Some(host),
             operation: Some(receipt),
+            session: None,
         },
         retain,
     )
@@ -248,6 +253,19 @@ pub fn saved_file(ws: &Path, id: &str, path: &str, limit: usize) -> Result<Vec<u
     snapshot
         .workspace_tree()?
         .read_file(&store.objects, path, limit)
+}
+
+/// Read and verify the encrypted component only. The caller authenticates the
+/// envelope and its workspace binding before using any application state.
+pub fn session_bytes(ws: &Path, id: &str) -> Result<Vec<u8>> {
+    let store = Store::read(ws)?;
+    let session = store
+        .checked_manifest(id)?
+        .session
+        .ok_or(Error::Invalid("checkpoint has no session component"))?;
+    let mut bytes = Vec::with_capacity(session.size as usize);
+    session.stream(&store.objects, &mut bytes)?;
+    Ok(bytes)
 }
 
 pub fn verify_protected(ws: &Path) -> Result<()> {
@@ -441,6 +459,16 @@ fn review_capture(ws: &Path, store: &Store, host: Option<&Path>) -> Result<Captu
     })
 }
 
+/// Bind a manual workspace or paired save to the reviewed trees and history.
+/// The caller separately reviews the selected application state.
+pub fn review_session(ws: &Path, host: Option<&Path>) -> Result<CaptureReview> {
+    let store = Store::read(ws)?;
+    if let Some(host) = host {
+        store.check_host(host)?;
+    }
+    review_capture(ws, &store, host)
+}
+
 pub fn review_host(ws: &Path, host: &Path, paired: bool) -> Result<CaptureReview> {
     let store = Store::read(ws)?;
     store.check_host(host)?;
@@ -464,22 +492,66 @@ pub fn save_host(
     label: Option<&str>,
     retain: Option<usize>,
 ) -> Result<String> {
-    validate_retain(retain)?;
-    let mut store = Store::write(ws)?;
-    check(
-        disk::digest(&store.state)? == review.history,
-        "history changed since host capture review",
-    )?;
-    store.append_checked(
+    save_manual(
+        ws,
+        review,
+        retain,
         Capture {
             cause: "manual",
             label,
             host: Some(host),
             operation: Some(operation),
+            session: None,
         },
-        retain,
-        Some(review),
     )
+}
+
+/// The caller must stop all writers and supply an authenticated encrypted
+/// envelope. No plaintext or keys are accepted as separate history metadata.
+pub fn save_session(
+    ws: &Path,
+    host: Option<&Path>,
+    review: &CaptureReview,
+    operation: &str,
+    label: Option<&str>,
+    retain: Option<usize>,
+    ciphertext: &[u8],
+) -> Result<String> {
+    check(
+        review.project.is_some() && host.is_some() == review.host.is_some(),
+        "session requires a reviewed workspace or paired capture",
+    )?;
+    check(
+        (1..=MAX_SESSION_BYTES).contains(&ciphertext.len()),
+        "empty or oversized encrypted session",
+    )?;
+    save_manual(
+        ws,
+        review,
+        retain,
+        Capture {
+            cause: "manual",
+            label,
+            host,
+            operation: Some(operation),
+            session: Some(ciphertext),
+        },
+    )
+}
+
+fn save_manual(
+    ws: &Path,
+    review: &CaptureReview,
+    retain: Option<usize>,
+    capture: Capture<'_>,
+) -> Result<String> {
+    validate_retain(retain)?;
+    let mut store = Store::write(ws)?;
+    check(
+        disk::digest(&store.state)? == review.history,
+        "history changed since capture review",
+    )?;
+    store.append_checked(capture, retain, Some(review))
 }
 
 pub fn reset(ws: &Path, host: Option<&Path>, review: &CaptureReview) -> Result<()> {
@@ -496,6 +568,7 @@ pub fn reset(ws: &Path, host: Option<&Path>, review: &CaptureReview) -> Result<(
             label: None,
             host,
             operation: None,
+            session: None,
         },
         None,
         Some(review),

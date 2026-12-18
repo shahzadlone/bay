@@ -1,3 +1,4 @@
+use crate::object::Content;
 use crate::restore::{Pending, Receipt};
 use crate::tree::Tree;
 use crate::{Error, Result, check, disk};
@@ -25,6 +26,8 @@ pub struct Point {
     pub operation: Option<String>,
     pub created_at: u64,
     pub coverage: &'static str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub session: bool,
     pub consistency: &'static str,
     pub logical_bytes: u64,
     pub tree_sha256: Option<String>,
@@ -39,6 +42,7 @@ pub(crate) struct Capture<'request> {
     pub label: Option<&'request str>,
     pub host: Option<&'request Path>,
     pub operation: Option<&'request str>,
+    pub session: Option<&'request [u8]>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -62,6 +66,8 @@ pub(crate) struct Manifest {
     host_sha256: Option<String>,
     pub tree: Option<Tree>,
     pub host: Option<Tree>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<Content>,
 }
 
 impl Manifest {
@@ -76,8 +82,25 @@ impl Manifest {
             .ok_or(Error::Invalid("checkpoint has no workspace component"))
     }
 
-    pub fn trees(&self) -> impl Iterator<Item = &Tree> {
+    fn trees(&self) -> impl Iterator<Item = &Tree> {
         self.tree.iter().chain(self.host.iter())
+    }
+
+    pub fn objects(&self) -> impl Iterator<Item = &str> {
+        self.trees().flat_map(Tree::objects).chain(
+            self.session
+                .iter()
+                .flat_map(|session| &session.chunks)
+                .map(|chunk| chunk.sha256.as_str()),
+        )
+    }
+
+    pub fn logical_bytes(&self) -> Result<u64> {
+        let bytes = self.session.as_ref().map_or(0, |session| session.size);
+        self.trees().try_fold(bytes, |sum, tree| {
+            sum.checked_add(tree.bytes()?)
+                .ok_or(Error::Invalid("checkpoint size overflow"))
+        })
     }
 }
 
@@ -135,7 +158,7 @@ impl State {
 
     fn validate(&self, workspace: &str) -> Result<()> {
         check(
-            self.version == 1
+            matches!(self.version, 1 | 2)
                 && self.workspace == workspace
                 && Uuid::parse_str(&self.history_id).is_ok(),
             "wrong history version or workspace identity",
@@ -354,14 +377,23 @@ impl Store {
         let event = &self.state.events[index];
         let m: Manifest = disk::unseal(&self.manifests, &event.digest)?;
         check(
-            (match m.version {
-                1 => m.tree.is_some(),
-                2 => {
+            (match (m.version, &m.session) {
+                (1, None) => m.tree.is_some(),
+                (2, None) => {
                     m.tree.is_none()
                         && m.host.is_some()
                         && m.cause == "manual"
                         && index > 0
                         && m.id != self.state.protected
+                }
+                (3, Some(session)) => {
+                    self.state.version == 2
+                        && m.tree.is_some()
+                        && m.cause == "manual"
+                        && m.operation.is_some()
+                        && index > 0
+                        && m.id != self.state.protected
+                        && (1..=crate::MAX_SESSION_BYTES as u64).contains(&session.size)
                 }
                 _ => false,
             }) && m.tree.is_some() == m.tree_sha256.is_some()
@@ -399,6 +431,9 @@ impl Store {
         for tree in m.trees() {
             tree.verify(&self.objects)?;
         }
+        if let Some(session) = &m.session {
+            session.stream(&self.objects, std::io::sink())?;
+        }
         Ok(m)
     }
 
@@ -407,10 +442,7 @@ impl Store {
         for (index, digest) in self.retained().rev() {
             let m = self.load(index)?;
             inspect(&m, digest)?;
-            let logical_bytes = m.trees().try_fold(0u64, |sum, tree| {
-                sum.checked_add(tree.bytes()?)
-                    .ok_or(Error::Invalid("checkpoint size overflow"))
-            })?;
+            let logical_bytes = m.logical_bytes()?;
             result.push(Point {
                 protected: m.id == self.state.protected,
                 pinned: self.state.pins.contains(&m.id),
@@ -432,6 +464,7 @@ impl Store {
                 } else {
                     "workspace"
                 },
+                session: m.session.is_some(),
                 consistency: "cold",
                 logical_bytes,
                 tree_sha256: m.tree_sha256,
@@ -457,7 +490,9 @@ impl Store {
             label,
             host,
             operation,
+            session,
         } = capture;
+        let host_only = review.is_some_and(|r| r.project.is_none());
         let reset = cause == "reset";
         let explicit_stop = cause == "explicit_stop";
         let cause = if explicit_stop { "stop" } else { cause };
@@ -491,7 +526,14 @@ impl Store {
                 check(
                     m.cause == cause
                         && m.label.as_deref() == label
-                        && m.explicit_stop == explicit_stop,
+                        && m.explicit_stop == explicit_stop
+                        && m.tree.is_none() == host_only
+                        && m.host.is_some() == host.is_some()
+                        && m.session.as_ref().map(|s| s.sha256.as_str())
+                            == session.map(disk::hash).as_deref()
+                        && review.is_none_or(|r| {
+                            m.tree_sha256 == r.project && m.host_sha256 == r.host
+                        }),
                     "operation ID already used by another checkpoint",
                 )?;
                 return Ok(m.id);
@@ -503,7 +545,6 @@ impl Store {
         if !self.state.events.is_empty() {
             self.verified(&self.state.protected)?;
         }
-        let host_only = review.is_some_and(|r| r.project.is_none());
         check(
             !host_only || (cause == "manual" && host.is_some()),
             "invalid host-only capture",
@@ -558,8 +599,21 @@ impl Store {
         } else {
             Uuid::new_v4().to_string()
         };
+        let session = session
+            .map(|bytes| Content::capture_ciphertext(&self.objects, bytes))
+            .transpose()?;
+        let version = if session.is_some() {
+            // Older controllers must refuse even index-only operations such
+            // as expiry, not merely reject the new manifest when reading it.
+            self.state.version = 2;
+            3
+        } else if host_only {
+            2
+        } else {
+            1
+        };
         let manifest = Manifest {
-            version: if host_only { 2 } else { 1 },
+            version,
             workspace: self.state.workspace.clone(),
             history_id: self.state.history_id.clone(),
             sequence: self.state.events.len() as u64 + 1,
@@ -575,6 +629,7 @@ impl Store {
             host_sha256,
             tree,
             host: paired,
+            session,
         };
         let digest = disk::seal(&self.manifests, &manifest)?;
         drop(manifest);
@@ -651,6 +706,7 @@ impl Store {
             host_sha256: None,
             tree: Some(tree),
             host: None,
+            session: None,
         };
         let digest = disk::seal(&self.manifests, &manifest)?;
         drop(manifest);
@@ -726,9 +782,7 @@ impl Store {
         for (index, digest) in self.retained() {
             let m = self.load(index)?;
             manifests.insert(digest);
-            for tree in m.trees() {
-                objects.extend(tree.objects().map(str::to_owned));
-            }
+            objects.extend(m.objects().map(str::to_owned));
         }
         for receipt in &self.state.receipts {
             let tree = self.undo_tree(receipt)?;

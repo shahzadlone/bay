@@ -47,7 +47,7 @@ impl<'store> Writer<'store> {
         if size <= MAX as u64 {
             self.small.resize(size as usize, 0);
             file.read_exact(&mut self.small)?;
-            let chunk = store(self.directory, &mut self.encoder, &self.small)?;
+            let chunk = store(self.directory, &mut self.encoder, &self.small, true)?;
             return Ok(Content {
                 size,
                 sha256: chunk.sha256.clone(),
@@ -61,7 +61,7 @@ impl<'store> Writer<'store> {
             let data = chunk?.data;
             total += data.len() as u64;
             hash.update(&data);
-            chunks.push(store(self.directory, &mut self.encoder, &data)?);
+            chunks.push(store(self.directory, &mut self.encoder, &data, true)?);
         }
         check(total == size, "file size changed during capture")?;
         Ok(Content {
@@ -76,6 +76,7 @@ fn store(
     dir: Option<&Path>,
     encoder: &mut Option<zstd::bulk::Compressor<'static>>,
     raw: &[u8],
+    compress: bool,
 ) -> Result<Chunk> {
     let chunk = Chunk {
         sha256: disk::hash(raw),
@@ -90,7 +91,8 @@ fn store(
     let mut codec = RAW;
     let mut data = raw;
     let compressed;
-    if raw.len() > 48
+    if compress
+        && raw.len() > 48
         && ![
             b"PK\x03\x04".as_slice(),
             b"\x1f\x8b",
@@ -158,6 +160,25 @@ impl Chunk {
 }
 
 impl Content {
+    // Ciphertext has no useful compression or content-defined boundaries.
+    // Borrow fixed-size slices and use the same addressed objects as files.
+    pub fn capture_ciphertext(dir: &Path, bytes: &[u8]) -> Result<Self> {
+        let chunks = bytes
+            .chunks(MAX as usize)
+            .map(|raw| store(Some(dir), &mut None, raw, false))
+            .collect::<Result<Vec<_>>>()?;
+        disk::private_dir(dir)?.sync_all()?;
+        let sha256 = match chunks.as_slice() {
+            [chunk] => chunk.sha256.clone(),
+            _ => disk::hash(bytes),
+        };
+        Ok(Self {
+            size: bytes.len() as u64,
+            sha256,
+            chunks,
+        })
+    }
+
     pub fn stream<W>(&self, dir: &Path, mut out: W) -> Result<()>
     where
         W: Write,
