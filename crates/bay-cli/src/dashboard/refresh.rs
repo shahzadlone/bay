@@ -25,15 +25,31 @@ struct GitObservation {
     previous: bool,
 }
 
-// Both inventories are ID-ordered, with legacy projects before Rust workspaces.
+// The registry format distinguishes native and legacy IDs.
 fn key(row: &Value) -> (Option<u64>, &str) {
     (row["version"].as_u64(), text(row, "id"))
+}
+
+// Sort only at inventory creation. Git updates cannot reorder rows, and a
+// rename may move the selection but never change its identity.
+fn order(a: &Value, b: &Value) -> std::cmp::Ordering {
+    let folded = |byte: u8| byte.to_ascii_lowercase();
+    (a["unavailable"] != true)
+        .cmp(&(b["unavailable"] != true))
+        .then_with(|| {
+            super::name(a)
+                .bytes()
+                .map(folded)
+                .cmp(super::name(b).bytes().map(folded))
+        })
+        .then_with(|| key(a).cmp(&key(b)))
 }
 
 impl Inventory {
     pub fn read(root: &Path) -> Result<Self> {
         let observed = Instant::now();
-        let items = rows(root, true, false, true)?;
+        let mut items = rows(root, true, false, true)?;
+        items.sort_unstable_by(order);
         Ok(Self {
             git: (0..items.len()).map(|_| None).collect(),
             items: Arc::new(items),
@@ -59,7 +75,7 @@ impl Inventory {
                 if row["version"] != 2 || Some(index) == selection.index {
                     continue;
                 }
-                let Ok(i) = self.items.binary_search_by_key(&key(row), key) else {
+                let Ok(i) = self.items.binary_search_by(|previous| order(previous, row)) else {
                     continue;
                 };
                 let old = &self.items[i];

@@ -467,17 +467,7 @@ fn initial(items: &[Value], explicit: Option<&str>) -> Result<Option<usize>> {
     let cwd = std::env::current_dir()?.canonicalize()?;
     let mut closest = None;
     let mut depth = 0;
-    let mut fallback = None;
     for (i, row) in items.iter().enumerate() {
-        if fallback.is_none_or(|old: usize| {
-            name(row)
-                .bytes()
-                .map(|b| b.to_ascii_lowercase())
-                .cmp(name(&items[old]).bytes().map(|b| b.to_ascii_lowercase()))
-                .is_lt()
-        }) {
-            fallback = Some(i);
-        }
         let Some(binding) = row["binding"].as_str().filter(|s| !s.is_empty()) else {
             continue;
         };
@@ -494,7 +484,11 @@ fn initial(items: &[Value], explicit: Option<&str>) -> Result<Option<usize>> {
             std::cmp::Ordering::Less => (),
         }
     }
-    Ok(if depth == 0 { fallback } else { closest })
+    Ok(if depth == 0 {
+        (!items.is_empty()).then_some(0)
+    } else {
+        closest
+    })
 }
 
 pub(crate) fn browse(root: &Path, explicit: Option<&str>) -> Result<()> {

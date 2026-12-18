@@ -101,6 +101,17 @@ def exercise(bay, base):
         unchanged(b'atlas-hidden', 5.4)
         send(FOCUS_IN)
         expect(b'2/2  /atlas', b'> atlas-hidden', target.encode(), b'q quit')
+        run('rename', 'atlas-ahead', '--id', target)
+        send(b'R')
+        frame = expect(b'> atlas-ahead', b'atlas-one', target.encode(), b'q quit')
+        assert frame.index(b'atlas-ahead') < frame.index(b'atlas-one')
+        send(b'j')
+        expect(b'> atlas-one', first.encode())
+        send(b'k')
+        expect(b'> atlas-ahead', target.encode())
+        run('rename', 'atlas-hidden', '--id', target)
+        send(b'R')
+        expect(b'> atlas-hidden', target.encode())
 
         # Change the row number without changing the selected ID. Simulate an
         # older library without a registration marker for the withheld Draft.

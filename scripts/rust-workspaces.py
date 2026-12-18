@@ -871,6 +871,7 @@ def exercise(base, runsc, pi, soak):
         expect(ident.encode())
         step(b'q', b'Workspaces')
         rows = [row for row in json.loads(run('list', '--json')) if row['entry_kind'] == 'shell']
+        rows.sort(key=lambda row: (row['name'].lower(), row['id']))
         assert len(rows) > 1
         step(b'/shell\r\x1b[F', rows[-1]['id'].encode())
         step(b'\x1b[H', rows[0]['id'].encode())
