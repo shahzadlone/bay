@@ -2,6 +2,7 @@
 mod backup;
 mod inventory;
 mod registry;
+mod writers;
 
 use crate::{Error, Result, actions, config, store, workspace};
 use clap::Parser;
@@ -18,6 +19,7 @@ enum Command {
     Backup(backup::Backup),
     Update(Change),
     Show { group: String },
+    Writers { group: String },
     List,
 }
 
@@ -61,6 +63,10 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         Command::Update(change) => {
             let index = registry.find(&change.group)?;
             apply(root, &mut registry, change, Some(index))
+        }
+        Command::Writers { group } => {
+            let selected = &registry.groups[registry.find(&group)?];
+            actions::output(&writers::inspect(root, selected)?)
         }
         Command::Show { group } => {
             let selected = &registry.groups[registry.find(&group)?];

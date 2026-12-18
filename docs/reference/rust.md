@@ -587,11 +587,14 @@ bay group create backend api database -n
 bay group create backend api database --confirm PLAN
 bay group list
 bay group show backend
+bay group writers backend
 bay group update backend database worker -n
 bay group update backend database worker --confirm NEW_PLAN
 ```
 
 Review `previous`, `proposed` and `plan_id` before confirming. `show` reports a membership revision, unavailable UUIDs, approved barriers and dependency IDs without exposing raw host paths. A declared dependency is not proof that its bytes are available. External writers and mount aliases are unknown; group Move is unsupported.
+
+`writers` checks the approved Live and exchange-enabled original folders against the registered Bays. It detects identical or nested paths and matching directory identities. It lists only selected UUIDs; an overlapping Bay outside the selection contributes a count, not its name or path. A private Draft without exchange is not a writer of its seed directory. `root_observed` means the configured directory was found, not that it is still the one mounted. Missing roots, aliases and external programs prevent a claim of exclusive access. A zero outside count is **not** a clearance to move; the report never stops a writer or expands the group.
 
 Host clients can require `group_inventory_v1` during `bay adapter` negotiation and call `Client::group_inventory` with a trusted registry owner, group UUID and exact membership revision. A stale selection returns no graph. The response is a read-only observation like `group show`, never permission to open a terminal, grant access or copy data.
 

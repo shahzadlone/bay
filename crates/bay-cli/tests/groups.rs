@@ -69,7 +69,11 @@ impl Host {
         ];
         let review = self.group(&[&args[..], &["-n"]].concat());
         self.group(
-            &[&args[..], &["--confirm", review["plan_id"].as_str().unwrap()]].concat(),
+            &[
+                &args[..],
+                &["--confirm", review["plan_id"].as_str().unwrap()],
+            ]
+            .concat(),
         );
     }
 
@@ -321,7 +325,13 @@ fn group_fork_binds_the_whole_kit_but_restores_only_the_selected_draft() {
     fs::write(base.join("damaged"), damaged).unwrap();
 
     let args = [
-        "fork", "recovered", "--key", "key", "--member", selected, "kit",
+        "fork",
+        "recovered",
+        "--key",
+        "key",
+        "--member",
+        selected,
+        "kit",
     ];
     let review: Value = serde_json::from_str(&host.ok(&[&args[..], &["-n"]].concat())).unwrap();
     let receipt = &review["fork"];
@@ -344,7 +354,15 @@ fn group_fork_binds_the_whole_kit_but_restores_only_the_selected_draft() {
         ("key", selected, "damaged"),
     ] {
         host.reject(&[
-            "fork", "recovered", "--key", secret, "--member", id, file, "--confirm", plan,
+            "fork",
+            "recovered",
+            "--key",
+            secret,
+            "--member",
+            id,
+            file,
+            "--confirm",
+            plan,
         ]);
     }
     assert_eq!(host.ok(&["list", "--json"]), "[]");
@@ -513,6 +531,75 @@ fn shared_exchange_references_are_redacted_and_not_a_writer_census() {
         edge["resource_id"].as_str().unwrap()
     };
     assert_eq!(original(0), original(1));
+}
+
+#[test]
+fn writer_review_distinguishes_nested_targets_from_private_copies() {
+    let h = Host::new();
+    let parent = h.dir.path().join("private-root");
+    let sub = parent.join("nested");
+    let sibling = h.dir.path().join("private-root-2");
+    fs::create_dir_all(&sub).unwrap();
+    fs::create_dir(&sibling).unwrap();
+    let enroll = |name, path: &std::path::Path| {
+        h.ok(&[
+            "enroll",
+            name,
+            "--from",
+            path.to_str().unwrap(),
+            "--quiesced",
+            "--allow-exchange",
+            "--yes",
+        ])
+    };
+    let first = enroll("one", &parent);
+    let second = enroll("external-writer", &sub);
+    enroll("unrelated", &sibling);
+    h.ok(&[
+        "enroll",
+        "private",
+        "--from",
+        parent.to_str().unwrap(),
+        "--quiesced",
+        "--yes",
+    ]);
+    h.create(&first);
+    let single = h.group(&["writers", "space"]);
+    assert_eq!(single["writers"][0]["outside_selection"], 1);
+    assert_eq!(single["writer_closure"], "outside_selection");
+    assert_eq!(single["writers"][0]["root_observed"], true);
+    let raw = single.to_string();
+    for forbidden in [&second[..], "external-writer", "private-root", "unrelated"] {
+        assert!(!raw.contains(forbidden));
+    }
+    let review = h.group(&["update", "space", &first, &second, "-n"]);
+    h.group(&[
+        "update",
+        "space",
+        &first,
+        &second,
+        "--confirm",
+        review["plan_id"].as_str().unwrap(),
+    ]);
+    let both = h.group(&["writers", "space"]);
+    assert_eq!(both["revision"], 2);
+    assert_eq!(both["writer_closure"], "unknown");
+    assert_eq!(both["move_supported"], false);
+    for i in 0..2 {
+        assert_eq!(
+            both["writers"][i]["shared_with"][0],
+            both["writers"][1 - i]["member"]
+        );
+        assert_eq!(both["writers"][i]["outside_selection"], 0);
+    }
+    fs::rename(&sub, parent.join("missing")).unwrap();
+    assert_eq!(h.group(&["writers", "space"])["roots_complete"], false);
+    fs::write(
+        h.root.join("workspaces").join(&second).join("bay.lock"),
+        "not a lock",
+    )
+    .unwrap();
+    h.reject(&["group", "writers", "space"]);
 }
 
 #[test]
