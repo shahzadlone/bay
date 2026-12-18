@@ -34,6 +34,19 @@ A **Bay** keeps the checkout, tools, private home and saved conversations togeth
 - **Live Mode — Original Workspace:** edit the same files as your host editor. Changes and mistakes are immediate.
 - **Draft Mode — Copy Workspace:** work in a persistent copy. Review changes before they reach the original.
 
+<details>
+<summary>Switch modes without starting over · Rust preview</summary>
+
+Stop the Process Bay and all outside writers first. From the bound folder, preview an independent copy with separately reviewed Apply and Absorb:
+
+```sh
+bay mode draft --quiesced --allow-exchange --key "$KEY" --out "$BACKUP" -n
+```
+
+Repeat with `--confirm PLAN_ID` instead of `-n`. The switch verifies a cold backup and keeps the same UUID, history and private home. The next open writes the copy. To go back, reconcile first and preview `bay mode live` with a **new** backup path. Bay requires a matching tree including Git metadata and a separate `--approve-live` decision before granting direct writes. [Full walkthrough](docs/reference/rust.md#switch-where-edits-land)
+
+</details>
+
 **Task boundary — what can one tool do?** The [Rust task preview](docs/reference/rust.md#run-a-data-only-task) passes explicit bytes to a pinned WebAssembly worker. In the [broader design](docs/design/portable-workspaces.md#bounded-tasks), an analyzer could receive only two approved files and return a typed result. It does not replace the Linux environment running OMP or inherit the agent's account.
 
 **Trial — what if I only want to try an idea?** Start from selected files in a checkpoint, with a fresh home and no network by default. Review a result before bringing it back, keep the experiment as its own Draft, or discard it. Your original workspace stays put.
@@ -519,6 +532,24 @@ DefraDB can index approved records and receipts; PINC can connect paired nodes. 
 </details>
 
 ### Back up or move
+
+<details>
+<summary>Group several Drafts · resume an interrupted backup · recover a deleted Bay</summary>
+
+In the Rust preview, name a selection once and review the exact members by UUID. These operations are separate: saving the group does not create a backup, copying a backup does not move ownership, and quarantine does not free disk space.
+
+```sh
+bay group create backend api database -n
+bay group create backend api database --confirm PLAN_ID
+bay group show backend
+bay group backup backend --key "$KEY" --out "$FILE" -n
+```
+
+After confirming the backup, `bay verify --key "$KEY" "$FILE"` checks the complete encrypted archive. [Restore every member together](docs/reference/rust.md#inspect-a-workspace-group) as inactive directories, without starting any project code. To copy a large archive in batches, use [`bay transfer`](docs/reference/rust.md#recover-without-handing-over-permissions) and resume with the returned transfer ID.
+
+For a stopped Bay, `bay trash put api -n` previews quarantine. Confirm separately. `bay trash list` shows retained bytes, checkpoints and IDs; `bay trash restore UUID -n` previews recovery. **Purge is permanent** and has its own review. The original host directory is never a purge target.
+
+</details>
 
 <details>
 <summary>recipe · keygen · export · verify · import · recover an independent copy</summary>
