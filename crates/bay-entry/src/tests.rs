@@ -220,6 +220,44 @@ fn refuses_links_at_home_bucket_transcript_and_breadcrumb() -> Result<()> {
 }
 
 #[test]
+fn minimal_omp_preset_keeps_selection_and_refuses_conflicting_controls() -> Result<()> {
+    let dir = tempdir()?;
+    let args = argv(&[
+        "omp",
+        "--tools",
+        "read,write",
+        "--no-extensions",
+        "--no-skills",
+        "--no-context-files",
+        "--no-rules",
+        "--system-prompt-template=/home/dev/.omp/agent/coding.md",
+    ]);
+    let launch = prepare(dir.path(), "omp", &args, CWD)?;
+    assert_eq!(&launch[..args.len()], args);
+    assert_eq!(launch[args.len()], "--session-id");
+    assert_eq!(
+        selected(dir.path(), "omp")?.unwrap(),
+        launch[args.len() + 1]
+    );
+    assert!(guest_options("omp", &args).is_err());
+    assert!(validate("pi", &argv(&["pi", "--tools=read"]), CWD).is_err());
+    for invalid in [
+        "--tools=read,read",
+        "--tools=write,",
+        "--tools=--resume",
+        "--tools=worker",
+        "--no-extensions=false",
+        "--system-prompt-template=/home/dev/.omp/agent/../bad.md",
+        "--system-prompt-template=/work/repo/rules.md",
+        "--system-prompt-template=/home/dev/.omp/agent/.md",
+    ] {
+        assert!(validate("omp", &argv(&["omp", invalid]), CWD).is_err());
+    }
+    assert!(validate("omp", &argv(&["omp", "--no-tools", "--tools=write"]), CWD).is_err());
+    Ok(())
+}
+
+#[test]
 fn rejects_session_overrides_and_bad_options_before_persisting() -> Result<()> {
     let dir = tempdir()?;
     for option in [

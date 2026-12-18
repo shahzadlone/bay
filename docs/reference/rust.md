@@ -466,6 +466,16 @@ bay policy list
 
 Configure the private OMP provider with the sandbox base URL `http://127.0.0.1:48891/local/v1` and model `demo` before opening. The example assumes a trusted compatible host service on port 8080. Your host subscriptions, login databases and home are **not inherited**. `bay entry status` inspects the selection. Bay supplies the session ID or exact resume path; don't add `--continue` to that preset. `bay entry select UUID` chooses existing history; `bay entry reset` forgets the selection, not the transcript.
 
+For a small model, an operator can narrow the native OMP preset while leaving Bay in charge of resume. For example, use this entry in the workspace preferences, review `bay config refresh -n` and confirm before the next cold open:
+
+```toml
+[entry]
+kind = "omp"
+argv = ["omp", "--model", "inference/qwen", "--thinking", "off", "--tools", "write", "--no-extensions", "--no-context-files", "--no-skills", "--no-rules", "--system-prompt-template", "/home/dev/.omp/agent/coding.md"]
+```
+
+Supply the reviewed Markdown template in the private OMP home first. This option accepts a single simple `.md` filename there, not a project path. The `--no-*` switches deliberately omit context, including project rules; do not use them if that context matters. Choose `--no-tools` or one comma-separated list from `read,write,edit,bash,grep,find,ls`, without duplicates. These are harness preferences, **not** security boundaries. They do not grant network access or change the sandbox. A writable private template is not a trusted policy.
+
 For Process Pi, use `bay enroll assistant --empty --bind . --network off --pi-binary /path/to/pi --entry pi --yes`. Supply a trusted standalone Linux x86-64 executable, not a Node launcher. Bay stages the executable and mounts the Pi session extension read-only. The private Pi home and selection are separate from OMP. The offline terminal drill uses Pi 1.9.1 with synthetic histories; this does not qualify a subscription.
 
 Balanced is a broker, not open Internet. Every process in a run can use that run's routes. Grant Git fetch and push separately; push can affect any ref the upstream accepts. For an authenticated route, `--header Authorization --credential-ref ABS_PATH` references a private operator-owned tmpfs file containing the complete header value. Never put credentials in argv, the project or an export. The approved service must not echo credentials. New grants require a new run. `bay policy revoke local` interrupts outstanding access; it can't undo an operation already sent. Use `--network off` at enrollment for no broker.

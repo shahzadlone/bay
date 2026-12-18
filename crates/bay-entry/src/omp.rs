@@ -24,6 +24,50 @@ pub(super) fn options(mode: &str, root: &str, argv: &[String]) -> Result<()> {
             "--offline" if inline.is_none() => 1,
             "--auto-approve" if mode == "omp" && inline.is_none() => 2,
             "--approve" if mode == "pi" && inline.is_none() => 2,
+            _ if mode == "omp"
+                && root == "/opt/bay/bin/"
+                && name.starts_with("--no-")
+                && inline.is_none() =>
+            {
+                match name {
+                    "--no-extensions" => 32,
+                    "--no-context-files" => 64,
+                    "--no-skills" => 128,
+                    "--no-rules" => 256,
+                    "--no-tools" => 512,
+                    _ => return Err(Error::Options),
+                }
+            }
+            "--tools" | "--system-prompt-template" if mode == "omp" && root == "/opt/bay/bin/" => {
+                let value = inline.or_else(|| args.next()).ok_or(Error::Options)?;
+                if name == "--tools" {
+                    let mut tools = std::collections::BTreeSet::new();
+                    for tool in value.split(',') {
+                        if !matches!(
+                            tool,
+                            "read" | "write" | "edit" | "bash" | "grep" | "find" | "ls"
+                        ) || !tools.insert(tool)
+                        {
+                            return Err(Error::Options);
+                        }
+                    }
+                    512
+                } else {
+                    let file = value
+                        .strip_prefix("/home/dev/.omp/agent/")
+                        .ok_or(Error::Options)?;
+                    if file.len() > 255
+                        || file.starts_with('.')
+                        || !file.ends_with(".md")
+                        || !file
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                    {
+                        return Err(Error::Options);
+                    }
+                    1024
+                }
+            }
             "--model" | "--provider" | "--thinking" => {
                 let value = inline.or_else(|| args.next()).ok_or(Error::Options)?;
                 if value.trim().is_empty()
