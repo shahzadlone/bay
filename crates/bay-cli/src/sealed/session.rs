@@ -28,6 +28,17 @@ struct Create {
     review: Review,
 }
 
+#[derive(Parser)]
+#[command(name = "bay checkpoint reset")]
+struct Reset {
+    #[arg(long, required = true)]
+    include_session: bool,
+    #[arg(long, required = true)]
+    quiesced: bool,
+    #[command(flatten)]
+    review: Review,
+}
+
 #[derive(clap::Args)]
 struct Review {
     #[arg(long)]
@@ -86,8 +97,19 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         })
     };
     if args[0] == "checkpoint" {
-        let opts = Create::try_parse_from(&args[1..])?;
-        open(&opts.review)?.create(&opts)
+        if args[1] == "reset" {
+            let opts = Reset::try_parse_from(&args[1..])?;
+            let paired = cfg.workspace.source.is_some() && cfg.workspace.original().is_none();
+            open(&opts.review)?.capture(&opts.review, paired, None, true)
+        } else {
+            let opts = Create::try_parse_from(&args[1..])?;
+            let paired = opts.scope == "paired";
+            require!(
+                opts.quiesced || (!paired && cfg.workspace.original().is_none()),
+                "stop external writers and pass --quiesced for host reads"
+            );
+            open(&opts.review)?.capture(&opts.review, paired, opts.name.as_deref(), false)
+        }
     } else {
         let opts = Restore::try_parse_from(args)?;
         open(&opts.review)?.restore(&opts)
@@ -110,14 +132,15 @@ impl Custody<'_> {
         self.key.check(&review.key)
     }
 
-    fn create(&self, opts: &Create) -> Result<()> {
+    fn capture(
+        &self,
+        request: &Review,
+        paired: bool,
+        name: Option<&str>,
+        reset: bool,
+    ) -> Result<()> {
         let cfg = self.cfg;
         let ws = self.ws;
-        let paired = opts.scope == "paired";
-        require!(
-            opts.quiesced || (!paired && cfg.workspace.original().is_none()),
-            "stop external writers and pass --quiesced for host reads"
-        );
         let host = if paired {
             require!(
                 cfg.workspace.exchange && cfg.workspace.original().is_none(),
@@ -144,20 +167,37 @@ impl Custody<'_> {
             Error::Refused("select a saved conversation with bay entry select first".into())
         })?;
         let data = bay_entry::snapshot(ws, kind, &id, &cwd)?;
-        let review = bay_history::review_session(ws, host)?;
-        let retention = bay_history::next_save(ws, cfg.checkpoints.limit())?;
+        let (review, retention, retiring) = if reset && request.confirm.is_some() {
+            (bay_history::review_reset(ws, host)?, None, None)
+        } else if reset {
+            let impact = bay_history::reset_impact(ws, host)?;
+            let retiring = json!({"points":impact.points,"changes":impact.changes,
+                "host_matches":impact.host_matches,"retiring_bytes":impact.retiring_bytes,
+                "preserved_receipts":impact.receipts});
+            (impact.review, None, Some(retiring))
+        } else {
+            (
+                bay_history::review_session(ws, host)?,
+                Some(bay_history::next_save(ws, cfg.checkpoints.limit())?),
+                None,
+            )
+        };
         let folder = ws.join("history");
         let space = bay_history::capacity(&folder)?;
         space.check_write(data.len() as u64)?;
         let checksum: [u8; 32] = Sha256::digest(&data).into();
         let hash = actions::review_id(
             cfg,
-            "session-save-v1",
+            if reset {
+                "session-reset-v1"
+            } else {
+                "session-save-v1"
+            },
             (
                 &review,
                 base,
                 host,
-                &opts.name,
+                name,
                 &id,
                 checksum,
                 &self.key.stamp,
@@ -165,13 +205,19 @@ impl Custody<'_> {
                 space.low(),
             ),
         )?;
-        self.check(&opts.review)?;
-        let Some(approval) = &opts.review.confirm else {
+        self.check(request)?;
+        let Some(approval) = &request.confirm else {
+            let scope = if paired { "paired" } else { "workspace" };
+            let effect = if reset {
+                "Discard ALL retained checkpoints, including previous encrypted sessions and the protected point. Back up first. Replace them with one protected Beginning from current files and the selected conversation. Only the conversation is encrypted. Keep the key separately. Confirming accepts any low-space warning."
+            } else {
+                "Save project files plus the selected private conversation. Transcripts can contain secrets. Only the conversation component is encrypted. Keep the key separately. Confirming accepts any low-space warning."
+            };
             return actions::output(
-                &json!({"plan_id":hash,"workspace":cfg.id,"scope":opts.scope,"name":opts.name,"host":host,"comparison":base,"capture":review,"retention":retention,
+                &json!({"plan_id":hash,"workspace":cfg.id,"scope":scope,"name":name,"host":host,"comparison":base,"capture":review,"retention":retention,"reset":retiring,
                 "session":{"adapter":kind,"id":id,"bytes":data.len(),"cwd":cwd,"inventory":bay_entry::snapshot_summary(&data)?},
                 "storage":{"low":space.low(),"available_bytes":space.available_bytes,"available_inodes":space.available_inodes},
-                "effect":"Save project files plus the selected private conversation. Transcripts can contain secrets. Only the conversation component is encrypted. Keep the key separately. Confirming accepts any low-space warning."}),
+                "effect":effect}),
             );
         };
         require!(
@@ -183,29 +229,34 @@ impl Custody<'_> {
             None => format!("session:workspace:{hash}"),
         };
         let context = Self::context(&cfg.id.to_string(), kind, &cwd, &operation)?;
-        let encrypted = bay_transfer::seal_session(&opts.review.key, &context, &data)?;
+        let encrypted = bay_transfer::seal_session(&request.key, &context, &data)?;
         require!(
-            bay_transfer::open_session(&opts.review.key, &context, &encrypted)? == data,
+            bay_transfer::open_session(&request.key, &context, &encrypted)? == data,
             "encrypted session verification failed"
         );
         require!(
             bay_entry::snapshot(ws, kind, &id, &cwd)? == data,
             "conversation changed during capture"
         );
-        self.check(&opts.review)?;
+        self.check(request)?;
         if space.low() {
             actions::warn_space(&folder, space);
         }
-        let point = bay_history::save_session(
-            ws,
-            host,
-            &review,
-            &operation,
-            opts.name.as_deref(),
-            cfg.checkpoints.limit(),
-            &encrypted,
-        )?;
-        println!("{point}");
+        if reset {
+            bay_history::reset_with_session(ws, host, &review, &operation, &encrypted)?;
+            println!("origin");
+        } else {
+            let point = bay_history::save_session(
+                ws,
+                host,
+                &review,
+                &operation,
+                name,
+                cfg.checkpoints.limit(),
+                &encrypted,
+            )?;
+            println!("{point}");
+        }
         actions::after_save(&folder);
         Ok(())
     }

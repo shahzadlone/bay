@@ -2247,6 +2247,56 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     ]);
     assert_eq!(read(&hello), "original");
     assert_eq!(fs::read_dir(&history).unwrap().count(), 4);
+
+    let reset = [
+        "checkpoint",
+        "reset",
+        "--include-session",
+        "--key",
+        key,
+        "--quiesced",
+    ];
+    f.bad(&reset[..5]);
+    let before = f.json(&reset);
+    assert_eq!(before["scope"], "paired");
+    assert!(!before["reset"]["points"].as_array().unwrap().is_empty());
+    f.bad(
+        &[
+            &pair[..],
+            &["--confirm", before["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    fs::write(&hello, "new beginning").unwrap();
+    f.bad(
+        &[
+            &reset[..],
+            &["--confirm", before["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    let latest = f.json(&reset);
+    let approve = [
+        &reset[..],
+        &["--confirm", latest["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    assert_eq!(f.ok(&approve), "origin");
+    f.bad(&approve);
+    let points = f.json(&["checkpoint", "list"]);
+    assert_eq!(points.as_array().unwrap().len(), 1);
+    assert_eq!(points[0]["protected"], true);
+    assert_eq!(points[0]["session"], true);
+    assert_eq!(read(&hello), "new beginning");
+    let recover = ["restore", "origin", "--session-only", "--key", key];
+    let review = f.json(&recover);
+    f.ok(&[
+        &recover[..],
+        &["--confirm", review["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    assert_eq!(fs::read_dir(&history).unwrap().count(), 5);
+    assert_eq!(f.json(&["entry", "status"])["pi"], recovered);
 }
 
 #[test]

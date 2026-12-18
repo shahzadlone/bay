@@ -450,10 +450,12 @@ impl Store {
                 (3 | 4, Some(session)) => {
                     self.state.version >= m.version - 1
                         && m.tree.is_some()
-                        && m.cause == "manual"
                         && m.operation.is_some()
-                        && index > 0
-                        && m.id != self.state.protected
+                        && ((index > 0 && m.cause == "manual" && m.id != self.state.protected)
+                            || (index == 0
+                                && m.version == 4
+                                && m.cause == "beginning"
+                                && m.reason.as_deref() == Some("reset")))
                         && (1..=crate::MAX_SESSION_BYTES as u64).contains(&session.size)
                 }
                 _ => false,

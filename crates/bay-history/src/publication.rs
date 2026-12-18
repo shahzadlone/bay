@@ -16,7 +16,7 @@ fn interrupted_paired_reset_never_mixes_generations() -> Result<()> {
         let ws = Path::new(&path);
         let host = ws.parent().unwrap().join("host");
         let review = crate::review_reset(ws, Some(&host))?;
-        crate::reset(ws, Some(&host), &review)?;
+        crate::reset_with_session(ws, Some(&host), &review, "reset-session", b"sealed")?;
         panic!("reset publication stage not reached");
     }
     for stage in ["staged", "renamed", "published"] {
@@ -55,10 +55,13 @@ fn interrupted_paired_reset_never_mixes_generations() -> Result<()> {
             assert_eq!(beginning.history_id, original);
             verify(&ws, &previous)?;
             assert!(beginning.host_sha256.is_none());
+            assert!(!beginning.session);
+            assert!(crate::session_bytes(&ws, "origin").is_err());
         } else {
             assert_eq!(points.len(), 1);
             assert_ne!(beginning.history_id, original);
             assert_eq!(beginning.reason.as_deref(), Some("reset"));
+            assert_eq!(crate::session_bytes(&ws, "origin")?, b"sealed");
             assert_eq!(beginning.host_sha256, Some(crate::fingerprint(&host)?));
             assert_eq!(beginning.tree_sha256, Some(crate::fingerprint(&project)?));
         }

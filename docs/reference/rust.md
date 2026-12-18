@@ -264,6 +264,16 @@ One rolling checkpoint records both trees and the comparison baseline's generati
 
 Use `bay export` first to keep a backup. `bay checkpoint reset` in a terminal asks you to type `reset`; Enter cancels. Without a terminal it only previews. `bay checkpoint reset --confirm REVIEW_ID` executes the reviewed replacement. Bay protects current files, not the last checkpoint. Host and Draft may differ: neither overwrites the other. Changed history or changed contents on either side invalidate approval.
 
+**Keep a conversation through reset.** Check `bay entry status`, then review the retiring checkpoints and selected conversation. The encrypted variant always requires a separate confirmation.
+
+```sh
+bay checkpoint reset --include-session --key "$keys/session" --quiesced -n
+bay checkpoint reset --include-session --key "$keys/session" --quiesced --confirm PLAN_ID
+bay restore origin --session-only --key "$keys/session" -n
+```
+
+The protected Beginning contains current files and the selected OMP or Pi conversation. A bound Draft needs authorized paired capture. Only the conversation component is encrypted. Without `--include-session`, reset keeps active conversations on disk but discards their historical copies.
+
 **Recover files from a retired history.** Reset preserves restore receipts, not every old checkpoint. `bay checkpoint receipts` lists their IDs. `bay checkpoint extract RECEIPT_ID --out NEW_DIRECTORY --receipt` extracts the complete workspace as it was immediately before that restore, including Git metadata. Use an absolute new path under a private directory outside Bay and the original. Review the files separately: the old receipt cannot authorize in-place Undo in the new history.
 
 The host-owned `$BAY_HOME/workspaces/UUID/bay.toml` is the candidate, not the approved lock. Edit existing sections rather than duplicating tables. Review with `bay config refresh -n`, then use `bay config refresh --confirm REVIEW_ID`. Changing the candidate invalidates an earlier review.

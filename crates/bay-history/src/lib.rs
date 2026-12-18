@@ -556,6 +556,29 @@ fn save_manual(
 }
 
 pub fn reset(ws: &Path, host: Option<&Path>, review: &CaptureReview) -> Result<()> {
+    replace_history(ws, host, review, None)
+}
+
+pub fn reset_with_session(
+    ws: &Path,
+    host: Option<&Path>,
+    review: &CaptureReview,
+    operation: &str,
+    ciphertext: &[u8],
+) -> Result<()> {
+    check(
+        (1..=MAX_SESSION_BYTES).contains(&ciphertext.len()),
+        "empty or oversized encrypted session",
+    )?;
+    replace_history(ws, host, review, Some((operation, ciphertext)))
+}
+
+fn replace_history(
+    ws: &Path,
+    host: Option<&Path>,
+    review: &CaptureReview,
+    session: Option<(&str, &[u8])>,
+) -> Result<()> {
     let mut store = Store::write(ws)?;
     reset_allowed(&store, host)?;
     check(
@@ -568,8 +591,8 @@ pub fn reset(ws: &Path, host: Option<&Path>, review: &CaptureReview) -> Result<(
             cause: "reset",
             label: None,
             host,
-            operation: None,
-            session: None,
+            operation: session.map(|(operation, _)| operation),
+            session: session.map(|(_, bytes)| bytes),
         },
         None,
         Some(review),
