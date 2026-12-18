@@ -353,9 +353,37 @@ def group_pressure():
     require([inventory(restored / ident) for ident in ids] == initial, 'incomplete group recovery')
     require(not (root / 'state').exists(), 'group import created a registry')
     shutil.rmtree(restored)
+    recovery = Path('/restore/forks')
+    recovery.mkdir(mode=0o700)
+    fresh = recovery / 'fresh'
+    fork = ['group', 'fork', '--key', key, '--sha256', pin, '--out', fresh, kit]
+    plan = json.loads(bay(*fork, '-n'))['plan_id']
+    execute = [*fork, '--confirm', plan]
+    with (recovery / 'reserve').open('xb') as reserve:
+        os.posix_fallocate(reserve.fileno(), 0, LIMIT)
+        refused = subprocess.run(['/bay', *execute], capture_output=True, timeout=15)
+        require(refused.returncode > 0 and b'256 MiB reserve' in refused.stderr and not refused.stdout,
+                ('expected restore reserve refusal', refused))
+    (recovery / 'reserve').unlink()
+    require(not any(recovery.iterdir()), 'group fork published partial state or leaked staging')
+    result = json.loads(bay(*execute))
+    require(result == json.loads((fresh / 'group-fork.json').read_bytes()), 'lost group fork receipt')
+    os.environ['BAY_HOME'] = str(fresh)
+    require({m['source'] for m in result['members']} == set(ids), 'incomplete member mapping')
+    for member in result['members']:
+        old, new = member['source'], member['id']
+        ws = fresh / 'workspaces' / new
+        expected = initial[ids.index(old)]
+        for path, (mode, data) in expected.items():
+            parent = ws / 'ancestry' / old if path.parts[0] == 'history' else ws
+            item = parent / path
+            require(item.stat().st_mode == mode and (data is None or item.read_bytes() == data),
+                    ('recovery mismatch', path))
+        bay('checkpoint', 'verify', 'origin', '--id', new)
     os.chdir(VOLUME)
     shutil.rmtree(root)
-    print('Group: interrupted backup, clean retry and source-free receipt recovery passed', flush=True)
+    shutil.rmtree(recovery)
+    print('Group: backup ENOSPC, fork reserve refusal, clean retries and source-free receipt recovery passed', flush=True)
 
 
 def trial():
