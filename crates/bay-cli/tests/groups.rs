@@ -402,6 +402,30 @@ fn whole_group_fork_publishes_one_independent_offline_registry() {
         root: output,
         dir: host.dir,
     };
+    let proof = [
+        "receipt",
+        "--plan-id",
+        review["plan_id"].as_str().unwrap(),
+        "--sha256",
+        &digest,
+    ];
+    assert_eq!(restored.group(&proof), receipt);
+    restored.reject(&[
+        "group",
+        "receipt",
+        "--plan-id",
+        proof[2],
+        "--sha256",
+        &"0".repeat(64),
+    ]);
+    restored.reject(&[
+        "group",
+        "receipt",
+        "--plan-id",
+        plan["plan_id"].as_str().unwrap(),
+        "--sha256",
+        &digest,
+    ]);
     let inventory = restored.group(&["show", "space"]);
     assert_eq!(inventory["id"], receipt["group"]);
     assert_eq!(inventory["members"].as_array().unwrap().len(), 2);
@@ -420,6 +444,24 @@ fn whole_group_fork_publishes_one_independent_offline_registry() {
         assert_eq!(ancestry["points"].as_array().unwrap().len(), 2);
         restored.ok(&["checkpoint", "verify", "origin", "--id", id]);
     }
+    let first = receipt["members"][0]["id"].as_str().unwrap();
+    let second = receipt["members"][1]["id"].as_str().unwrap();
+    let member_file = |id: &str| restored.root.join("workspaces").join(id).join("fork.json");
+    let original = fs::read(member_file(first)).unwrap();
+    fs::copy(member_file(second), member_file(first)).unwrap();
+    let reject = || restored.reject(&[&["group"][..], &proof].concat());
+    reject();
+    fs::write(member_file(first), original).unwrap();
+    assert_eq!(restored.group(&proof), receipt);
+    let update = restored.group(&["update", "space", first, "-n"]);
+    restored.group(&[
+        "update",
+        "space",
+        first,
+        "--confirm",
+        update["plan_id"].as_str().unwrap(),
+    ]);
+    reject();
 }
 
 #[test]

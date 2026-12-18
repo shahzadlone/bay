@@ -744,6 +744,14 @@ The preview authenticates and privately extracts the whole kit. Confirmation pre
 
 This is a fork, **not a move**. It does not revoke the old registry, authorize shared writers or transfer live terminals. Keep the old archive independently.
 
+If confirmation was interrupted, check the destination **before retrying**. Supply the plan ID you approved and the separately saved digest, not values copied from the destination:
+
+```sh
+BAY_HOME="$disk/new-registry" bay group receipt --plan-id PLAN --sha256 "$backup_sha256"
+```
+
+This read-only check compares the saved mapping with the initial group revision, current UUIDs, owner, per-member receipts and protected ancestral checkpoints. It returns the original mapping, not current names or a guarantee that today's working files still match. A changed selection or missing member fails the check. Inspect the registry and independent archive instead of overwriting it. This is local consistency evidence, not a signature or a transfer of authority.
+
 ### Recover just one group member
 
 Use `bay verify` to find its UUID, even for a one-member kit. Pick a new name on the recovery host.

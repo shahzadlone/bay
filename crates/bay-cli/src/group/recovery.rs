@@ -2,7 +2,7 @@
 //! partial enrollment or merge into a live registry is implied by a fork.
 use super::{Group, Registry};
 use crate::{Error, Result, actions, config, fork, store};
-use clap::Parser;
+use clap::Args;
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde_json::json;
 use std::{
@@ -13,9 +13,8 @@ use std::{
 };
 use uuid::Uuid;
 
-#[derive(Parser)]
-#[command(name = "bay group fork")]
-struct Options {
+#[derive(Args)]
+pub(super) struct Options {
     #[arg(long)]
     key: PathBuf,
     #[arg(long)]
@@ -57,8 +56,7 @@ fn binding(root: &Path, opts: &Options, parent: &Path) -> Result<String> {
     ))
 }
 
-pub(crate) fn recover(root: &Path, args: &[String]) -> Result<()> {
-    let opts = Options::try_parse_from(args)?;
+pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
     let parent = opts
         .out
         .parent()

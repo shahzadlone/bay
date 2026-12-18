@@ -1,0 +1,78 @@
+//! Reconcile a lost reply against local evidence, never against a peer projection.
+use super::{Registry, inventory};
+use crate::{Result, actions, config, fork, store};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Member {
+    source: Uuid,
+    id: Uuid,
+    name: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt {
+    plan_id: String,
+    archive_sha256: String,
+    source_group: Uuid,
+    group: Uuid,
+    registry: PathBuf,
+    members: Vec<Member>,
+    writer_transfer: bool,
+}
+
+pub(super) fn inspect(root: &Path, registry: &Registry, plan: &str, digest: &str) -> Result<()> {
+    let receipt: Receipt = serde_json::from_str(&store::read(&root.join("group-fork.json"))?)?;
+    require!(
+        bay_core::valid_digest(plan)
+            && bay_core::valid_digest(digest)
+            && receipt.plan_id == plan
+            && receipt.archive_sha256 == digest
+            && receipt.registry == root
+            && !receipt.writer_transfer
+            && !receipt.source_group.is_nil()
+            && receipt.source_group != receipt.group,
+        "group fork receipt does not match this registry, plan or backup"
+    );
+    let group = &registry.groups[registry.find(&receipt.group.to_string())?];
+    let members: BTreeSet<_> = receipt.members.iter().map(|m| m.id).collect();
+    require!(
+        group.revision == 1
+            && members.len() == receipt.members.len()
+            && members.iter().eq(&group.members)
+            && receipt
+                .members
+                .windows(2)
+                .all(|pair| pair[0].source < pair[1].source),
+        "group selection changed since recovery"
+    );
+    let _locks = inventory::lock_members(root, &group.members)?;
+    let mut revision = None;
+    for member in &receipt.members {
+        let ws = root.join("workspaces").join(member.id.to_string());
+        config::load(root, &ws)?;
+        let record: serde_json::Value = serde_json::from_str(&store::read(&ws.join("fork.json"))?)?;
+        let source_revision = record["group"]["revision"].as_u64();
+        require!(
+            !members.contains(&member.source)
+                && record["source"] == member.source.to_string()
+                && record["owner"] == registry.owner
+                && record["archive_sha256"] == digest
+                && record["group"]["id"] == receipt.source_group.to_string()
+                && source_revision.is_some_and(|r| r > 0)
+                && (revision.is_none() || revision == source_revision)
+                && record["writer_transfer"] == false,
+            "member fork evidence differs from group receipt"
+        );
+        revision = source_revision;
+        bay_history::verify_protected(&fork::ancestor(&ws)?)?;
+    }
+    actions::output(&receipt)
+}

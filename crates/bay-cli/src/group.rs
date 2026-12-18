@@ -1,8 +1,8 @@
 //! Local membership only. A selection is never authority to start or move a writer.
 mod backup;
-mod recovery;
-pub(crate) use recovery::recover;
 mod inventory;
+mod receipt;
+mod recovery;
 mod registry;
 mod writers;
 
@@ -19,9 +19,22 @@ use uuid::Uuid;
 enum Command {
     Create(Change),
     Backup(backup::Backup),
+    /// Rebuild independent offline Drafts in a fresh registry.
+    Fork(recovery::Options),
+    /// Match a published fork against its reviewed plan and backup digest.
+    Receipt {
+        #[arg(long)]
+        plan_id: String,
+        #[arg(long)]
+        sha256: String,
+    },
     Update(Change),
-    Show { group: String },
-    Writers { group: String },
+    Show {
+        group: String,
+    },
+    Writers {
+        group: String,
+    },
     List,
 }
 
@@ -51,9 +64,17 @@ struct Review<'a> {
 
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let command = Command::try_parse_from(args)?;
-    let _registry = store::lock(root)?;
+    if let Command::Fork(opts) = command {
+        return recovery::recover(root, opts);
+    }
+    store::private(root)?;
+    let _registry = store::lock_directory(root)?;
     let mut registry = Registry::load(root)?;
     match command {
+        Command::Fork(_) => unreachable!(),
+        Command::Receipt { plan_id, sha256 } => {
+            receipt::inspect(root, &registry, &plan_id, &sha256)
+        }
         Command::Backup(opts) => {
             let selected = &registry.groups[registry.find(&opts.group)?];
             backup::run(root, selected, opts)
