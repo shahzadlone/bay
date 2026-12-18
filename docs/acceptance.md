@@ -24,6 +24,10 @@
 
 **Maintainer rule:** update this table and the next task when evidence changes. Add a dated, sanitized record with ID, source revision and candidate digest, platform and tools, command or linked protocol, observations and failure controls, recovery and cleanup, remaining exclusions and next owner. Link it from the corresponding row. A test file link is a starting point, not a run result. Reopen affected rows on regression or changed assumptions. [Status and continuation rules](planning/README.md#how-to-continue-without-losing-work).
 
+#### Group backup under disk pressure
+
+**2026-12-18 · R1 · Partial · Linux x86-64 · `cf2feacfb`, [storage drill](../scripts/rust-storage.py) `5e7feb3a9`.** Debug host SHA-256 `d61573b58e00e61b94a2ca0cba4d4e035a222c05c84b90949045e8c1628ca8fd`. With 18 free pages on a dedicated tmpfs, a two-member backup failed with ENOSPC. No partial output remained; both source inventories matched. After freeing space the reviewed retry produced a matching ciphertext digest. Removing the disposable registry and importing by digest recovered both projects, homes and histories without recreating the registry. Eleven group and fourteen transfer recovery tests, Clippy and code-shape checks passed. This is inert recovery, not ownership transfer.
+
 #### Retired conversation across all barriers
 
 **2026-12-18 · R3/W5 · Partial · Linux x86-64 · `b96a890f2`, [route runner](../scripts/rust_routes.py) `d23d59a6b`.** Unsigned kit SHA-256 `4e41c57449084e0924cf012b164ce11c3282509901195caff82e95ab09f75c5d`, extracted host `db08b2adf103b41536000bd375f076c6fab9f337d904d8c1d8b02cebc549c49c`. `scripts/rust-vm.py --case routes` pinned an encrypted synthetic Pi checkpoint, cleared selection, removed the source journal and changed entry to shell before the first transition. All 20 directed migrations and five reopens preserved the pin and passed verification. Back on Process, explicit `--adapter pi --cwd project:/` recovered the original random message with a fresh ID, shell still selected. This tests cold data continuity, not Pi execution inside each guest. A malformed JSONL fixture was rejected before the corrected run.
