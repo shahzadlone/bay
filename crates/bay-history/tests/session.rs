@@ -141,9 +141,52 @@ fn budget_and_reset_track_shared_ciphertext_until_last_reference() -> Result<()>
     let impact = bay_history::reset_impact(&ws, None)?;
     assert_eq!(impact.retiring_bytes, usage(&ws)?.charged_bytes);
     bay_history::reset(&ws, None, &impact.review)?;
-    assert!(matches!(session_bytes(&ws, &second), Err(Error::Missing(_))));
+    assert!(matches!(
+        session_bytes(&ws, &second),
+        Err(Error::Missing(_))
+    ));
     assert!(fs::read_dir(ws.join("history/objects"))?.next().is_none());
     assert!(!list(&ws)?[0].session);
+    Ok(())
+}
+
+#[test]
+fn matching_project_bytes_cannot_substitute_for_an_encrypted_component() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let bytes = b"identical bytes in two protection domains";
+    fs::write(ws.join("project/note"), bytes)?;
+    let point = save_session(
+        &ws,
+        None,
+        &review_session(&ws, None)?,
+        "one",
+        None,
+        Some(1),
+        bytes,
+    )?;
+    let dir = ws.join("history/objects");
+    let protected = fs::read_dir(&dir)?
+        .filter_map(|entry| entry.ok())
+        .find(|entry| {
+            entry
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(b"session-")
+        })
+        .unwrap()
+        .path();
+    let charge = usage(&ws)?.charged_bytes;
+    let saved = ws.join("held");
+    fs::rename(&protected, &saved)?;
+    assert!(session_bytes(&ws, &point).is_err());
+    assert!(verify(&ws, &point).is_err());
+    assert!(usage(&ws).is_err());
+    fs::rename(&saved, &protected)?;
+    assert_eq!(session_bytes(&ws, &point)?, bytes);
+    let next = save(&ws, "manual", None, Some(1))?;
+    assert!(!protected.exists());
+    assert!(usage(&ws)?.charged_bytes < charge);
+    assert_eq!(bay_history::saved_file(&ws, &next, "note", 128)?, bytes);
     Ok(())
 }
 

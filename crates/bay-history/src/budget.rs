@@ -39,7 +39,7 @@ struct Charge {
 }
 
 fn stored_bytes(dir: &Path, key: &str) -> Result<u64> {
-    check(disk::valid_hash(key), "invalid content address")?;
+    check(crate::object::valid_object(key), "invalid content address")?;
     let meta = dir.join(key).symlink_metadata()?;
     check(meta.is_file(), "missing or unsafe content file")?;
     Ok(meta.len())
@@ -73,7 +73,10 @@ impl Store {
             let manifest = self.load(index)?;
             let bytes = stored_bytes(&self.manifests, digest)?;
             let logical = manifest.logical_bytes()?;
-            let objects: HashSet<_> = manifest.objects().map(str::to_owned).collect();
+            let objects: HashSet<_> = manifest
+                .objects()
+                .map(std::borrow::Cow::into_owned)
+                .collect();
             usage.charged_bytes = plus(usage.charged_bytes, bytes)?;
             usage.logical_bytes = plus(usage.logical_bytes, logical)?;
             for key in &objects {
@@ -213,9 +216,9 @@ pub fn reset_impact(ws: &Path, host: Option<&Path>) -> Result<ResetImpact> {
         }
         retiring_bytes = plus(retiring_bytes, stored_bytes(&store.manifests, digest)?)?;
         for key in manifest.objects() {
-            if !keep.contains(key) {
-                retiring_bytes = plus(retiring_bytes, stored_bytes(&store.objects, key)?)?;
-                keep.insert(key.to_owned());
+            if !keep.contains(key.as_ref()) {
+                retiring_bytes = plus(retiring_bytes, stored_bytes(&store.objects, &key)?)?;
+                keep.insert(key.into_owned());
             }
         }
         Ok(())

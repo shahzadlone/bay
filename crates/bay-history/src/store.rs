@@ -1,4 +1,4 @@
-use crate::object::Content;
+use crate::object::{Content, Space, valid_object};
 use crate::restore::{Pending, Receipt};
 use crate::tree::Tree;
 use crate::{Error, Result, check, disk};
@@ -11,6 +11,54 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 type InspectPoint<'callback> = dyn FnMut(&Manifest, &str) -> Result<()> + 'callback;
+
+#[cfg(test)]
+#[test]
+fn legacy_and_separated_sessions_coexist_through_expiry() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let ws = tmp.path().join(Uuid::new_v4().to_string());
+    disk::mkdir(&ws)?;
+    disk::mkdir(&ws.join("project"))?;
+    crate::save(&ws, "origin", None, None)?;
+    let capture = |op| {
+        crate::save_session(
+            &ws,
+            None,
+            &crate::review_session(&ws, None)?,
+            op,
+            None,
+            Some(2),
+            b"sealed",
+        )
+    };
+    let old = capture("old")?;
+    {
+        // Reconstruct the original address/manifest/index tuple.
+        let mut store = Store::write(&ws)?;
+        let mut manifest = store.verified(&old)?;
+        let hash = disk::hash(b"sealed");
+        fs::rename(
+            store.objects.join(format!("session-{hash}")),
+            store.objects.join(hash),
+        )?;
+        manifest.version = 3;
+        store.state.version = 2;
+        store.state.events[1].digest = disk::seal(&store.manifests, &manifest)?;
+        store.publish(true)?;
+    }
+    assert_eq!(crate::session_bytes(&ws, &old)?, b"sealed");
+    let new = capture("new")?;
+    assert_eq!(crate::session_bytes(&ws, &old)?, b"sealed");
+    assert_eq!(crate::session_bytes(&ws, &new)?, b"sealed");
+    crate::save(&ws, "manual", None, Some(2))?;
+    assert!(matches!(
+        crate::session_bytes(&ws, &old),
+        Err(Error::Expired(_))
+    ));
+    assert_eq!(crate::session_bytes(&ws, &new)?, b"sealed");
+    assert_eq!(fs::read_dir(ws.join("history/objects"))?.count(), 1);
+    Ok(())
+}
 
 #[derive(Debug, Serialize)]
 pub struct Point {
@@ -86,13 +134,26 @@ impl Manifest {
         self.tree.iter().chain(self.host.iter())
     }
 
-    pub fn objects(&self) -> impl Iterator<Item = &str> {
-        self.trees().flat_map(Tree::objects).chain(
-            self.session
-                .iter()
-                .flat_map(|session| &session.chunks)
-                .map(|chunk| chunk.sha256.as_str()),
-        )
+    pub fn session_space(&self) -> Space {
+        // V3 checkpoints were sealed before namespace separation. Never
+        // probe the other namespace if an object is missing or damaged.
+        if self.version == 3 {
+            Space::Files
+        } else {
+            Space::Sessions
+        }
+    }
+
+    pub fn objects(&self) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
+        self.trees()
+            .flat_map(Tree::objects)
+            .map(std::borrow::Cow::Borrowed)
+            .chain(
+                self.session
+                    .iter()
+                    .flat_map(|session| &session.chunks)
+                    .map(|chunk| self.session_space().key(&chunk.sha256)),
+            )
     }
 
     pub fn logical_bytes(&self) -> Result<u64> {
@@ -158,7 +219,7 @@ impl State {
 
     fn validate(&self, workspace: &str) -> Result<()> {
         check(
-            matches!(self.version, 1 | 2)
+            matches!(self.version, 1..=3)
                 && self.workspace == workspace
                 && Uuid::parse_str(&self.history_id).is_ok(),
             "wrong history version or workspace identity",
@@ -386,8 +447,8 @@ impl Store {
                         && index > 0
                         && m.id != self.state.protected
                 }
-                (3, Some(session)) => {
-                    self.state.version == 2
+                (3 | 4, Some(session)) => {
+                    self.state.version >= m.version - 1
                         && m.tree.is_some()
                         && m.cause == "manual"
                         && m.operation.is_some()
@@ -432,7 +493,7 @@ impl Store {
             tree.verify(&self.objects)?;
         }
         if let Some(session) = &m.session {
-            session.stream(&self.objects, std::io::sink())?;
+            session.stream_from(&self.objects, m.session_space(), std::io::sink())?;
         }
         Ok(m)
     }
@@ -531,9 +592,8 @@ impl Store {
                         && m.host.is_some() == host.is_some()
                         && m.session.as_ref().map(|s| s.sha256.as_str())
                             == session.map(disk::hash).as_deref()
-                        && review.is_none_or(|r| {
-                            m.tree_sha256 == r.project && m.host_sha256 == r.host
-                        }),
+                        && review
+                            .is_none_or(|r| m.tree_sha256 == r.project && m.host_sha256 == r.host),
                     "operation ID already used by another checkpoint",
                 )?;
                 return Ok(m.id);
@@ -605,8 +665,8 @@ impl Store {
         let version = if session.is_some() {
             // Older controllers must refuse even index-only operations such
             // as expiry, not merely reject the new manifest when reading it.
-            self.state.version = 2;
-            3
+            self.state.version = 3;
+            4
         } else if host_only {
             2
         } else {
@@ -782,7 +842,7 @@ impl Store {
         for (index, digest) in self.retained() {
             let m = self.load(index)?;
             manifests.insert(digest);
-            objects.extend(m.objects().map(str::to_owned));
+            objects.extend(m.objects().map(std::borrow::Cow::into_owned));
         }
         for receipt in &self.state.receipts {
             let tree = self.undo_tree(receipt)?;
@@ -793,10 +853,11 @@ impl Store {
             for entry in fs::read_dir(dir)? {
                 let entry = entry?;
                 let name = entry.file_name();
-                let Some(key) = name
-                    .to_str()
-                    .filter(|key| disk::valid_hash(key) || key.starts_with(".tmp"))
-                else {
+                let Some(key) = name.to_str().filter(|key| {
+                    disk::valid_hash(key)
+                        || dir == &self.objects && valid_object(key)
+                        || key.starts_with(".tmp")
+                }) else {
                     continue;
                 };
                 let keep = if dir == &self.manifests {

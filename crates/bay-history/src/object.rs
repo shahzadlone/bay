@@ -2,6 +2,7 @@ use crate::{Result, check, disk};
 use fastcdc::v2020::StreamCDC;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -12,6 +13,27 @@ const MAX: u32 = 1 << 20;
 const HEADER: usize = 13;
 const RAW: u8 = 0;
 const ZSTD: u8 = 1;
+
+// File and encrypted-session chunks share a private directory, never an
+// address. Keep the digest itself canonical in manifests and on verification.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Space {
+    Files,
+    Sessions,
+}
+
+impl Space {
+    pub fn key(self, hash: &str) -> Cow<'_, str> {
+        match self {
+            Self::Files => Cow::Borrowed(hash),
+            Self::Sessions => Cow::Owned(format!("session-{hash}")),
+        }
+    }
+}
+
+pub(crate) fn valid_object(key: &str) -> bool {
+    disk::valid_hash(key.strip_prefix("session-").unwrap_or(key))
+}
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -47,7 +69,7 @@ impl<'store> Writer<'store> {
         if size <= MAX as u64 {
             self.small.resize(size as usize, 0);
             file.read_exact(&mut self.small)?;
-            let chunk = store(self.directory, &mut self.encoder, &self.small, true)?;
+            let chunk = store(self.directory, &mut self.encoder, &self.small, Space::Files)?;
             return Ok(Content {
                 size,
                 sha256: chunk.sha256.clone(),
@@ -61,7 +83,12 @@ impl<'store> Writer<'store> {
             let data = chunk?.data;
             total += data.len() as u64;
             hash.update(&data);
-            chunks.push(store(self.directory, &mut self.encoder, &data, true)?);
+            chunks.push(store(
+                self.directory,
+                &mut self.encoder,
+                &data,
+                Space::Files,
+            )?);
         }
         check(total == size, "file size changed during capture")?;
         Ok(Content {
@@ -76,14 +103,14 @@ fn store(
     dir: Option<&Path>,
     encoder: &mut Option<zstd::bulk::Compressor<'static>>,
     raw: &[u8],
-    compress: bool,
+    space: Space,
 ) -> Result<Chunk> {
     let chunk = Chunk {
         sha256: disk::hash(raw),
         len: raw.len() as u32,
     };
     let Some(dir) = dir else { return Ok(chunk) };
-    let path = dir.join(&chunk.sha256);
+    let path = dir.join(space.key(&chunk.sha256).as_ref());
     // Reused objects are checked by the same read-back pass as new ones.
     if path.try_exists()? {
         return Ok(chunk);
@@ -91,7 +118,7 @@ fn store(
     let mut codec = RAW;
     let mut data = raw;
     let compressed;
-    if compress
+    if space == Space::Files
         && raw.len() > 48
         && ![
             b"PK\x03\x04".as_slice(),
@@ -123,12 +150,15 @@ fn store(
 }
 
 impl Chunk {
-    fn read(&self, dir: &Path) -> Result<Vec<u8>> {
+    fn read(&self, dir: &Path, space: Space) -> Result<Vec<u8>> {
         check(
             disk::valid_hash(&self.sha256) && self.len <= MAX,
             "invalid chunk address or length",
         )?;
-        let bytes = disk::read_file(&dir.join(&self.sha256), HEADER + self.len as usize)?;
+        let bytes = disk::read_file(
+            &dir.join(space.key(&self.sha256).as_ref()),
+            HEADER + self.len as usize,
+        )?;
         check(
             bytes.len() >= HEADER
                 && &bytes[..4] == b"BAY1"
@@ -161,11 +191,11 @@ impl Chunk {
 
 impl Content {
     // Ciphertext has no useful compression or content-defined boundaries.
-    // Borrow fixed-size slices and use the same addressed objects as files.
+    // Borrow fixed-size slices in the session-only namespace.
     pub fn capture_ciphertext(dir: &Path, bytes: &[u8]) -> Result<Self> {
         let chunks = bytes
             .chunks(MAX as usize)
-            .map(|raw| store(Some(dir), &mut None, raw, false))
+            .map(|raw| store(Some(dir), &mut None, raw, Space::Sessions))
             .collect::<Result<Vec<_>>>()?;
         disk::private_dir(dir)?.sync_all()?;
         let sha256 = match chunks.as_slice() {
@@ -179,7 +209,14 @@ impl Content {
         })
     }
 
-    pub fn stream<W>(&self, dir: &Path, mut out: W) -> Result<()>
+    pub fn stream<W>(&self, dir: &Path, out: W) -> Result<()>
+    where
+        W: Write,
+    {
+        self.stream_from(dir, Space::Files, out)
+    }
+
+    pub fn stream_from<W>(&self, dir: &Path, space: Space, mut out: W) -> Result<()>
     where
         W: Write,
     {
@@ -192,7 +229,7 @@ impl Content {
                     && chunk.len as u64 <= remaining,
                 "invalid chunk lengths",
             )?;
-            let bytes = chunk.read(dir)?;
+            let bytes = chunk.read(dir, space)?;
             let raw = &bytes[bytes.len() - chunk.len as usize..];
             if self.chunks.len() > 1 {
                 hash.update(raw);

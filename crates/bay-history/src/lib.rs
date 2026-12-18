@@ -259,12 +259,13 @@ pub fn saved_file(ws: &Path, id: &str, path: &str, limit: usize) -> Result<Vec<u
 /// envelope and its workspace binding before using any application state.
 pub fn session_bytes(ws: &Path, id: &str) -> Result<Vec<u8>> {
     let store = Store::read(ws)?;
-    let session = store
-        .checked_manifest(id)?
+    let manifest = store.checked_manifest(id)?;
+    let session = manifest
         .session
+        .as_ref()
         .ok_or(Error::Invalid("checkpoint has no session component"))?;
     let mut bytes = Vec::with_capacity(session.size as usize);
-    session.stream(&store.objects, &mut bytes)?;
+    session.stream_from(&store.objects, manifest.session_space(), &mut bytes)?;
     Ok(bytes)
 }
 

@@ -209,6 +209,8 @@ Only the first form compares current content. A missing host component is an err
 
 ### Encrypted conversation checkpoints
 
+New session saves use a separate object namespace: identical project bytes cannot substitute for a missing encrypted component. Older session points remain readable at their original addresses. Once a new session point is saved, earlier builds cannot manage that history. Keep a verified pre-upgrade export and the matching installation; never downgrade in place.
+
 Stop the Bay. Use `bay entry status` to check which native OMP or Pi conversation is selected. Use `bay entry select UUID` first if necessary. The selected conversation is included only on explicit request. A shell-only entry, a VM guest, a missing transcript or an unsupported format is not a partial success.
 
 ```sh
