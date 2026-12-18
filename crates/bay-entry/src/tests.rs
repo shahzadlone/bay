@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use tempfile::tempdir;
 
 mod pi;
+mod snapshot;
 
 const CWD: &str = "/work/repo/sub";
 const OTHER: &str = "01a27c2c-600b-769a-839c-e76589791e83";

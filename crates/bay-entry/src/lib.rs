@@ -4,6 +4,7 @@
 mod history;
 mod omp;
 mod pi;
+mod snapshot;
 #[cfg(test)]
 mod tests;
 
@@ -14,6 +15,8 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 use uuid::Uuid;
+
+pub use snapshot::{import_snapshot, inspect_snapshot, snapshot, snapshot_summary};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -51,6 +54,16 @@ pub enum Error {
     UnsafeFile,
     #[error("native history exceeds the bounded search limit")]
     HistoryLimit,
+    #[error("invalid or incompatible native session snapshot")]
+    Snapshot,
+    #[error("native conversation exceeds the 16 MiB snapshot limit")]
+    SnapshotLimit,
+    #[error("unsupported or incomplete native conversation history or replay state")]
+    UnsupportedHistory,
+    #[error("missing, unsafe, unsupported or corrupt native attachment or sidecar")]
+    Attachment,
+    #[error("import requires a fresh, unselected native conversation ID")]
+    Collision,
     #[error("entry I/O: {0}")]
     Io(#[from] io::Error),
     #[error("entry file operation: {0}")]

@@ -245,6 +245,19 @@ pub(super) fn selected(ws: &File) -> Result<Option<String>> {
     Ok(Selection::load(ws)?.map(|s| s.id))
 }
 
+// An unresolved switch can reserve a second ID. Import must not make
+// that switch succeed merely by materializing the missing conversation.
+pub(super) fn reserved(ws: &File, id: &str) -> Result<bool> {
+    let Some(mut selection) = Selection::load(ws)? else {
+        return Ok(false);
+    };
+    if selection.id == id {
+        return Ok(true);
+    }
+    selection.pointer(ws)?;
+    Ok(selection.id == id)
+}
+
 pub(super) fn select(ws: &File, id: &str, cwd: &str) -> Result<()> {
     let path = history::find(ws, Omp, id, cwd)?.ok_or(Error::Missing)?;
     Selection::new(id.to_owned(), cwd, Some(path)).save(ws)

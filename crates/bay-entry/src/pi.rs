@@ -73,6 +73,21 @@ pub(super) fn selected(ws: &File) -> Result<Option<String>> {
     Ok(Selection::load(ws)?.map(|s| s.id))
 }
 
+pub(super) fn reserved(ws: &File, id: &str) -> Result<bool> {
+    let Some(mut selection) = Selection::load(ws)? else {
+        return Ok(false);
+    };
+    if selection.id == id {
+        return Ok(true);
+    }
+    if selection.observing {
+        if let Some(bytes) = history::small(ws, "home/.bay/pi-active", 37)? {
+            selection.observe(&bytes)?;
+        }
+    }
+    Ok(selection.id == id)
+}
+
 pub(super) fn select(ws: &File, id: &str, cwd: &str) -> Result<()> {
     let mut selection = Selection {
         version: 1,

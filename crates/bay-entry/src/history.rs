@@ -18,7 +18,7 @@ pub(super) enum Sessions {
 }
 
 impl Sessions {
-    fn root(self) -> &'static str {
+    pub(super) fn root(self) -> &'static str {
         match self {
             Self::Omp => "home/.omp/agent/sessions",
             Self::Pi => "home/.pi/agent/sessions",
@@ -33,8 +33,8 @@ impl Sessions {
     }
 }
 
-const DIRECTORY: OFlags = OFlags::RDONLY.union(OFlags::DIRECTORY);
-const MAX_ENTRIES: usize = 100_000;
+pub(super) const DIRECTORY: OFlags = OFlags::RDONLY.union(OFlags::DIRECTORY);
+pub(super) const MAX_ENTRIES: usize = 100_000;
 
 pub(super) fn workspace(ws: &Path) -> Result<File> {
     Ok(openat2(
@@ -47,7 +47,7 @@ pub(super) fn workspace(ws: &Path) -> Result<File> {
     .into())
 }
 
-fn below(dir: &File, path: &Path, flags: OFlags) -> Result<Option<File>> {
+pub(super) fn below(dir: &File, path: &Path, flags: OFlags) -> Result<Option<File>> {
     match openat2(
         dir,
         path,
@@ -74,6 +74,7 @@ pub(super) fn private_dir(ws: &File, path: &str) -> Result<File> {
         &dir
     };
     mkdirat(parent, leaf, Mode::RWXU)?;
+    parent.sync_all()?;
     below(parent, Path::new(leaf), DIRECTORY)?.ok_or(Error::UnsafeFile)
 }
 
@@ -100,14 +101,15 @@ fn pin_regular(dir: &File, path: &Path) -> Result<Option<File>> {
     Ok(Some(handle))
 }
 
-fn regular(dir: &File, path: &Path) -> Result<Option<File>> {
+pub(super) fn regular(dir: &File, path: &Path) -> Result<Option<File>> {
     let Some(handle) = pin_regular(dir, path)? else {
         return Ok(None);
     };
-    Ok(Some(File::open(format!(
-        "/proc/self/fd/{}",
-        handle.as_raw_fd()
-    ))?))
+    Ok(Some(reopen(&handle)?))
+}
+
+pub(super) fn reopen(handle: &File) -> Result<File> {
+    Ok(File::open(format!("/proc/self/fd/{}", handle.as_raw_fd()))?)
 }
 
 // Pi's --session-id first opens *every* .jsonl in this directory looking
@@ -259,6 +261,24 @@ impl Search<'_> {
 }
 
 pub(super) fn find(ws: &File, sessions: Sessions, id: &str, cwd: &str) -> Result<Option<String>> {
+    search(ws, sessions, id, cwd, MAX_ENTRIES)
+}
+
+pub(super) fn require_unused(ws: &File, sessions: Sessions, id: &str, cwd: &str) -> Result<()> {
+    // Keep the resulting history discoverable after adding one journal.
+    if search(ws, sessions, id, cwd, MAX_ENTRIES - 1)?.is_some() {
+        return Err(Error::Collision);
+    }
+    Ok(())
+}
+
+fn search(
+    ws: &File,
+    sessions: Sessions,
+    id: &str,
+    cwd: &str,
+    remaining: usize,
+) -> Result<Option<String>> {
     let Some(root) = below(ws, Path::new(sessions.root()), DIRECTORY)? else {
         return Ok(None);
     };
@@ -267,7 +287,7 @@ pub(super) fn find(ws: &File, sessions: Sessions, id: &str, cwd: &str) -> Result
         id,
         cwd,
         suffix: format!("{id}.jsonl"),
-        remaining: MAX_ENTRIES,
+        remaining,
         found: None,
     };
     search.visit(&root, &mut PathBuf::from(sessions.guest()), 0)?;
