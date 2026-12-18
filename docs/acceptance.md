@@ -18,7 +18,7 @@
 | D1 | Partial | [Pilot](#private-process-draft-pilot): actual OMP read and Bash tools, nested OMP extension, MCP startup, outside denials and prerequisite refusals. Registry sweep covers Rust terminals, CLI batches, adapter jobs and Trials; VM custody requires individual action. |
 | D2 | Partial | [Pilot](#private-process-draft-pilot): durable edits and selected session survived controller loss; all retained trees at review and source-free encrypted import matched. Library publication cuts, supervisor death during frozen capture and lost Stop reply passed. Further [crash matrix](#draft-lifecycle-and-crash-recovery) cases include reboot and machine loss. |
 | D3 | Partial | [Pilot](#private-process-draft-pilot): offline shell, scoped OMP requests, direct and wrong-model refusals, live rotation and revocation, synthetic marker scan and genuine local inference. [Broker tests](../crates/bay-broker/tests/broker.rs) cover additional service controls. Not account or subscription qualification. |
-| D4 | Partial | [Selected entry](#selected-entry-candidate): real cold OMP recall and writes with a newer competing journal. Synthetic branch reminders, separate scripted attachment case, extension-started arithmetic child, no autonomous delegation claim. |
+| D4 | Partial | [Selected entry](#selected-entry-candidate): real cold OMP recall and writes with a newer competing journal. Synthetic branch reminders, separate scripted attachment case. [Coding child](#model-invoked-coding-child): model invoked an explicit worker command; no autonomous task planning claim. |
 | D5 | Partial | [Pilot](#private-process-draft-pilot): exchange disabled, stale approval, keep both, selected and historical Apply, Undo, Absorb, paired rotation with independent Git indexes, console failure and manual CLI merge in both directions. [Local Git observations](#local-git-observations), [interrupted promotion](../crates/bay-history/src/publication.rs) and lost receipt between transfer and promotion passed separately. Not a host power-loss test. |
 | D6 | Partial | [Selected entry, measurements and rollback](#selected-entry-candidate). **No rollout.** Independent review and outstanding controls above remain open. |
 
@@ -34,6 +34,38 @@
 - **Cost.** Native/Draft first command 1.80/46.96 ms; Draft reattachments 1.98–2.26 ms. Two Drafts: lab anonymous memory 52,132 → 88,008 → 51,064 KiB. Idle expiry 60.059 seconds. [Three paired samples](../scripts/rust-cost.py), median native/Draft ms: Git 9.34/8.39, incremental Rust build 18.25/18.67, hash 4.61/4.38. These small samples do not establish a speed advantage.
 
 **Next:** independent D0–D6 review, including provenance, pressure interruptions and the intended nonsecret profile. These were synthetic settings, explicit tool restrictions and local inference, not approval to import a personal home, reuse a subscription, enable brokered Live or start an unattended workload.
+
+#### Model-invoked coding child
+
+**2026-12-18 · D1/D3/D4 · Partial · [same packaged Process Draft host](#selected-entry-candidate), runner `bc3256458`.** Use the guarded command below with `--delegation-only` instead of `--continuation-only` and the same CPU affinity as the selected entry test. The [delegation drill](../scripts/rust_delegation.py) uses a smaller prefill microbatch (128), the same 8,192-token window and default safety gates. Allow a quiet minute first. No private account, agent registry, host checkout or personal profile.
+
+1. Create a disposable Git project containing a C header, failing fallback, Makefile and tests. Publish synthetic Vim settings, OMP defaults and two prompts via `profile diff-file` and exact scope approval. Compare each private seed with its reviewed text. The provider slot is separate: profile publication rejected the API-key field, including the dummy value. Never publish login data.
+2. Confirm `make check` compiles and fails its assertion. Grant only the local model route. Open bare Bay in private Herdr. The parent was told the delegation command and chose the actual Bash tool call. One successful receipt ran `sh delegate.sh`. The script checked outside denials and launched another OMP with its own ID and `write` only. No startup extension or scripted model response. Both agents shared the same barrier, not separate Trials.
+3. One successful child write created `src/clamp.c`. The parent remained selected. Both native transcripts, tool receipts and local generation log matched. Compare the output with the child call and verify everything else, including Git state and original host tree, is unchanged. Stop and revoke the grant before a separate confined `make check`. The rebuild passed **288 cases**, including equal bounds, negative values and integer extremes.
+
+Earlier attempts timed out, made multiple calls or stopped on host pressure. The passing run created a new implementation, not an edit to an existing file. The runner checks every tool result and every write target, not just the final file. This is a requested delegation via an operator-provided script, not autonomous decomposition or proof of a specific harness task API. The synthetic profile is not approval of a personal one. Keep the [independent recovery inputs](reference/rust.md#what-to-keep-for-an-independent-omp-recovery) separately.
+
+<details>
+<summary>Reproduction pins (SHA-256)</summary>
+
+Compare before use. These identify the observed executable files and static fixture, not a signature or a fully pinned host distribution. The runner revision fixes the script templates; temporary paths, IDs and ports are fresh each run.
+
+```text
+9b6386f4ee4981c806f1523bee00956a34e6d04d2349b752d49f9e3e03ee9887  fixture and prompts
+9fd1b9b969cf158a3b3f199764a58cdb55a144b03bd8aa579a82a13d90f41657  bay
+1089af270361ddbd299e1a0720dc5c428cf237529cc991af968eb3c83f930f1d  omp
+14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  herdr
+b2a258d5aa30eb78174382fce65f3b7eb7248b3f5e5a68458a96b948818978e8  llama-server
+061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a  Qwen3-1.7B-Q8_0.gguf
+50881f5e214fbcc3a96f869efb1bf8a2626c88d058a5a968a34d68f9f4608b20  cc
+6f36064c643168dbe57adddebc60c63702f7b5cdf23739705d23c87fe5e8dce3  make
+3fb0340259cfa27b52d785f79e698314e0981d66046b8dd7c4b4a0da2379bde6  git
+a7adb079800910ff28fc05c7e1dd2441ff87fb09b369dbb7e82bcededdab079b  bwrap
+11a51287d0930b391d86f710f948ae42897db00aeb844df166dcb494cf9bd398  python3
+8b295dd95baa7ea00cb69f93badc00ff50d73d16932fdf47089618ee597355d7  sh
+```
+
+</details>
 
 #### Coding continuation
 
