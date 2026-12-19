@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""Interrupt only disposable, debugger-launched debug Bay exchange commands."""
+"""Interrupt only disposable, debugger-launched Bay exchange commands."""
 import argparse
 import fcntl
 import json
@@ -58,7 +58,7 @@ def inspect_exchange(bay, env, host, plan, *, recovered=False):
         os.close(master)
 
 
-def exercise(bay, base, direction, completed, reversing):
+def exercise(bay, base, direction, completed, reversing, syscall):
     host = base / 'original'
     host.mkdir()
     env = dict(HOME=str(base), BAY_HOME=str(base / 'registry'), PATH='/usr/bin:/bin',
@@ -71,17 +71,24 @@ def exercise(bay, base, direction, completed, reversing):
         return result.stdout.strip()
 
     def interrupt(command, plan, count):
-        # Entry to install N+1 means N complete replacements; verify runs
-        # after the final one, before commitment. No production fault hooks.
-        function = 'verify' if count == 2 else 'install'
         invocation = ['gdb', '-nx', '-batch', '-iex', 'set auto-load off',
-                      '-ex', 'set confirm off', '-ex', 'set disable-randomization off',
-                      '-ex', 'break bay_reconcile::transaction::' + function]
-        if count == 1:
-            invocation += ['-ex', 'ignore 1 1']
+                      '-ex', 'set confirm off', '-ex', 'set disable-randomization off']
+        if syscall:
+            # Linux x86-64: argument five is RENAME_EXCHANGE. Trap before
+            # the first replacement or on return from replacement N.
+            invocation += ['-ex', 'catch syscall renameat2', '-ex', 'condition 1 $r8 == 2']
+            skip = max(0, 2 * count - 1)
+            marker = 'Catchpoint 1 ('
+        else:
+            function = 'verify' if count == 2 else 'install'
+            invocation += ['-ex', 'break bay_reconcile::transaction::' + function]
+            skip = int(count == 1)
+            marker = 'Breakpoint 1,'
+        if skip:
+            invocation += ['-ex', f'ignore 1 {skip}']
         invocation += ['-ex', 'run', '-ex', 'kill', '--args', bay, command, '--confirm', plan]
         result = subprocess.run(invocation, cwd=host, env=env, capture_output=True, text=True, timeout=30)
-        if result.returncode or 'Breakpoint 1,' not in result.stdout or 'killed' not in result.stdout:
+        if result.returncode or marker not in result.stdout or 'killed' not in result.stdout:
             raise RuntimeError((result.stdout, result.stderr))
 
     names = ('first', 'second')
@@ -99,6 +106,13 @@ def exercise(bay, base, direction, completed, reversing):
     if reversing:
         run(direction, '--confirm', plan)
         original = run('checkpoint', 'list')
+        undo = json.loads(run('undo', plan, '-n', '--json'))['plan_id']
+        current = dst / 'first'
+        current.rename(dst / 'held')
+        current.write_text('unreviewed')
+        run('undo', '--confirm', undo, refused=True)
+        assert current.read_text() == 'unreviewed' and (dst / 'second').read_text() == 'after'
+        (dst / 'held').replace(current)
         plan = json.loads(run('undo', plan, '-n', '--json'))['plan_id']
     operation = 'undo' if reversing else direction
     before, after = ('after', 'before') if reversing else ('before', 'after')
@@ -150,13 +164,16 @@ def exercise(bay, base, direction, completed, reversing):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, default=Path('target/debug/bay'))
+    parser.add_argument('--syscall', action='store_true', help='test stripped Linux x86-64 hosts at renameat2 boundaries')
     options = parser.parse_args()
     if not __debug__ or os.getuid() == 0:
         raise SystemExit('use unprivileged Python without -O')
+    if options.syscall and os.uname().machine != 'x86_64':
+        parser.error('syscall mode requires Linux x86-64')
     os.umask(0o077)
     binary = options.bay.resolve(strict=True)
     for verb in ('apply', 'absorb'):
         for cut in range(3):
             for reversing in (False, True):
                 with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-exchange-') as tmp:
-                    exercise(binary, Path(tmp), verb, cut, reversing)
+                    exercise(binary, Path(tmp), verb, cut, reversing, options.syscall)
