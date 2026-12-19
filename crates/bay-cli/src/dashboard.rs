@@ -496,6 +496,20 @@ fn initial(items: &[Value], explicit: Option<&str>) -> Result<Option<usize>> {
     })
 }
 
+fn create_draft(root: &Path) -> Result<Option<uuid::Uuid>> {
+    require!(
+        crate::workspace::select(root, None, false)?.is_none(),
+        "This folder already has a binding. Use bay enroll for a separate workspace."
+    );
+    match bay_core::resolve(root, None) {
+        Err(bay_core::Error::Unbound) => crate::workspace::guided_draft(root),
+        Ok(_) => Err(crate::Error::Refused(
+            "This folder already has a VM binding".into(),
+        )),
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub(crate) fn browse(root: &Path, explicit: Option<&str>) -> Result<()> {
     require!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
@@ -511,6 +525,23 @@ pub(crate) fn browse(root: &Path, explicit: Option<&str>) -> Result<()> {
         let action = snapshot(root, &mut inventory, &mut selection, &mut notice)?;
         if action == "quit" {
             return Ok(());
+        }
+        if action == "new" {
+            let created = create_draft(root);
+            inventory.replace(Inventory::read(root), &mut selection, true);
+            notice = match created {
+                Ok(Some(id)) => {
+                    let id = id.to_string();
+                    selection = Selection {
+                        index: inventory.items.iter().position(|row| row["id"] == id),
+                        ..Selection::default()
+                    };
+                    format!("Created {id} · not started")
+                }
+                Ok(None) => "Creation cancelled".into(),
+                Err(e) => format!("Cannot create: {}", e.to_string().escape_debug()),
+            };
+            continue;
         }
         if !matches!(action, "plan" | "help" | "history" | "apply" | "absorb") {
             notice.clear();
@@ -709,6 +740,11 @@ fn choose(
             writeln!(out, " Read only · enlarge for actions · ? keys · q quit\r")?;
         } else if let Some(warning) = inventory.warning() {
             writeln!(out, " {warning} · q quit\r")?;
+        } else if items.is_empty() {
+            writeln!(
+                out,
+                " n create Draft from current folder · ? keys · q quit\r"
+            )?;
         } else if selected.is_some_and(|row| row["unavailable"] == true) {
             writeln!(
                 out,
@@ -722,7 +758,7 @@ fn choose(
         } else {
             writeln!(
                 out,
-                " Enter open  p plan  s/S start/stop  w watch  c/C save/+stop  h history  a/b Apply/Absorb  / find  f/m/v filters  R refresh  ? keys  q quit\r"
+                " Enter open  n new  p plan  s/S start/stop  w watch  c/C save/+stop  h history  a/b Apply/Absorb  / find  f/m/v filters  R refresh  ? keys  q quit\r"
             )?;
         }
         write!(out, " {notice}")?;
@@ -791,6 +827,11 @@ fn choose(
             KeyCode::Char(c @ ('f' | 'm' | 'v')) if key.modifiers.is_empty() => {
                 selection.filters.cycle(c);
                 selection.filter(items);
+            }
+            KeyCode::Char('n')
+                if !compact && key.modifiers.is_empty() && inventory.warning().is_none() =>
+            {
+                return Ok("new");
             }
             _ if filtered.is_empty() => (),
             KeyCode::Home => selection.index = Some(filtered[0].0),

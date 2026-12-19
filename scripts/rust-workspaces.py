@@ -579,6 +579,64 @@ def exercise(base, runsc, pi, soak):
         print('Pi: offline PTYs, encrypted History and native resume after protected reset passed')
 
     run('init')
+    # Separate library so later coverage can still start with an empty registry.
+    env['BAY_HOME'] = str(base / 'creation')
+    run('init')
+    def guided(fd, wait, screen):
+        def step(keys, marker):
+            screen.clear()
+            os.write(fd, keys)
+            wait(marker)
+        step(b'n', b'Name:')
+        step(b'\r', b'Creation cancelled')
+        assert json.loads(run('list', '--json')) == []
+        step(b'n', b'Name:')
+        step(b'cancelled\r', b'Type copy:')
+        step(b'copy\r', b'Type create')
+        step(b'no\r', b'Creation cancelled')
+        assert json.loads(run('list', '--json')) == []
+        step(b'/nomatch\rn', b'Name:')
+        step(b'guided\r', b'Type copy:')
+        step(b'copy\r', b'Type create')
+        step(b'create\r', b'not started')
+        wait(b'> guided')
+        created, = json.loads(run('list', '--json'))
+        assert json.loads(run('plan', created['id']))['phase'] == 'stopped'
+        assert (base / 'creation/workspaces' / created['id'] / 'project/work').read_text() == 'before'
+        step(b'n', b'already has a binding')
+    terminal(['-i'], b'n create Draft', guided)
+    elsewhere = cwd
+    cwd = base / 'unbound'
+    cwd.mkdir()
+    def competing(fd, wait, screen):
+        os.write(fd, b'n')
+        wait(b'Name:')
+        os.write(fd, b'stale\r')
+        wait(b'Type copy:')
+        os.write(fd, b'copy\r')
+        wait(b'Type create')
+        run('enroll', 'winner', '--from', '.', '--quiesced', '--yes')
+        os.write(fd, b'create\r')
+        wait(b'binding changed during setup')
+        assert {v['name'] for v in json.loads(run('list', '--json'))} == {'guided', 'winner'}
+    terminal(['-i'], b'Workspaces', competing)
+    cwd = base / 'bare'
+    cwd.mkdir()
+    def bare(fd, wait, screen):
+        os.write(fd, b'bare\r')
+        wait(b'Type copy:')
+        os.write(fd, b'copy\r')
+        wait(b'Type create')
+        os.write(fd, b'create\r')
+        wait(b'Ctrl-]')
+    try:
+        terminal([], b'Name:', bare)
+        assert json.loads(run('plan'))['phase'] == 'detached'
+    finally:
+        run('stop')
+    cwd = elsewhere
+    env['BAY_HOME'] = str(state)
+    print('Console enrollment: cancellation, stopped copy, existing binding and competing creator passed')
     enrollment_review(base, cwd, env)
     run('enroll', 'direct', '--from', '.', '--live', '--quiesced', '--yes')
     terminal(['-i'], b'Live Mode', None)

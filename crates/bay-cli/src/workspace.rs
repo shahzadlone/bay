@@ -88,21 +88,37 @@ pub(crate) fn prompt(label: &str) -> Result<String> {
 }
 
 pub(crate) fn wizard(root: &Path) -> Result<()> {
+    let Some(id) = guided_draft(root)? else {
+        return Ok(());
+    };
+    crate::dispatch(
+        root,
+        vec!["open".into(), "--id".into(), id.to_string()],
+        false,
+    )
+}
+
+/// Review and register only. The console must not launch the configured
+/// command merely because an operator approved copying a folder.
+pub(crate) fn guided_draft(root: &Path) -> Result<Option<Uuid>> {
     require!(
         root.join("workspaces").try_exists()?,
         "workspace storage unavailable; check the registry before creating a Draft"
     );
-    let name = prompt("Unbound folder · create a process Draft (blank cancels)\nName: ")?;
+    let folder = std::env::current_dir()?;
+    let name = prompt(&format!(
+        "Unbound folder {folder:?} · create a process Draft (blank cancels)\nName: "
+    ))?;
     if name.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     if prompt(
         "Copy this folder including .git, ignored and untracked files? Stop all external writers first. Type copy: ",
     )? != "copy"
     {
-        return Ok(());
+        return Ok(None);
     }
-    let Some(id) = create(
+    create(
         root,
         Enroll::try_parse_from([
             "enroll".into(),
@@ -112,14 +128,6 @@ pub(crate) fn wizard(root: &Path) -> Result<()> {
             "--quiesced".into(),
         ])?,
         true,
-    )?
-    else {
-        return Ok(());
-    };
-    crate::dispatch(
-        root,
-        vec!["open".into(), "--id".into(), id.to_string()],
-        false,
     )
 }
 
