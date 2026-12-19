@@ -19,6 +19,7 @@ import signal
 import socket
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 import termios
@@ -443,6 +444,113 @@ def group_recovery(base, runsc):
         if any(fresh.glob('workspaces/*/control.sock')):
             run('emergency-stop', '--all')
     print('Mixed group: missing images refused, exact pin reinstall and selected fork passed:', *ids)
+
+
+def retained_drafts(base, state, run, terminal):
+    """Compare each retained point to an external inventory, not another Bay digest."""
+    root = Path(__file__).resolve().parents[1]
+    sys.path[:0] = [str(root / 'scripts'), str(root / 'tests/e2e')]
+    from rust_routes import inventory
+
+    def tree(path):
+        return inventory(path, ('.',))
+
+    for folderless in (False, True):
+        name = 'unbound-git' if folderless else 'plain-draft'
+        source = base / name
+        if folderless:
+            seed = ['--empty']
+        else:
+            source.mkdir()
+            (source / 'original').write_bytes(b'host only')
+            seed = ['--from', source, '--quiesced']
+        ident = run('enroll', name, *seed, '--network', 'off', '--yes')
+        ws = state / 'workspaces' / ident
+        project = ws / 'project'
+        if folderless:
+            config = ws / 'bay.toml'
+            with config.open('a') as file:
+                file.write('\n[checkpoints]\nretain="all"\n')
+            refresh = ['config', 'refresh', '--id', ident]
+            token = run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0]
+            run(*refresh, '--confirm', token)
+            assert not json.loads(run('plan', ident)).get('binding')
+
+        def points():
+            return json.loads(run('checkpoint', 'list', '--id', ident))
+
+        def check_all():
+            assert points() == retained
+            for point in retained:
+                key = point['id']
+                run('checkpoint', 'verify', key, '--id', ident)
+                with tempfile.TemporaryDirectory(dir=base) as tmp:
+                    out = Path(tmp) / 'extracted'
+                    run('checkpoint', 'extract', key, '--id', ident, '--out', out)
+                    assert tree(out) == expected[key], (name, key)
+
+        def record(cause, snapshot):
+            latest = points()[0]
+            assert latest['cause'] == cause and latest['id'] not in expected, latest
+            assert latest['sequence'] == retained[0]['sequence'] + 1
+            assert latest['parent'] == retained[0]['id']
+            expected[latest['id']] = snapshot
+            retained.insert(0, latest)
+            if not folderless and len(retained) > 4:
+                retained.pop(-2)
+            assert points() == retained
+
+        retained = points()
+        origin, = retained
+        assert origin['protected'] and origin['id'] == 'origin'
+        expected = {'origin': tree(project)}
+        setup = 'mkdir empty && echo seed > tracked && echo remove > deleted && echo move > old && ln -s tracked link'
+        if folderless:
+            setup += (' && git init -q --template= && echo ignored > .gitignore && git add .'
+                      ' && git -c user.name=Lab -c user.email=lab@example.invalid commit -qm base'
+                      ' && echo staged > tracked && git add tracked && echo unstaged > tracked')
+        try:
+            terminal(['open', ident], b'Ctrl-]', (setup + ' && echo proof=$((9*9))\r').encode())
+            # History is locked while active. The exact Stop sequence and
+            # parent below also rule out an extra checkpoint on Minimal open.
+            prepared = tree(project)
+            run('stop', ident)
+            record('stop', prepared)
+        finally:
+            if (ws / 'control.sock').exists():
+                run('emergency-stop', ident)
+        for _ in range(2):
+            snapshot = tree(project)
+            run('checkpoint', '--label', 'same', '--id', ident)
+            record('manual', snapshot)
+        assert retained[0]['tree_sha256'] == retained[1]['tree_sha256']
+        if not folderless:
+            (source / 'original').write_text('independent host change')
+        for cycle in range(4):
+            try:
+                actions = ('mv old moved && unlink deleted && ' if cycle == 0 else '')
+                actions += (f'echo {cycle} > tracked && echo new-{cycle} > untracked && '
+                            f'echo note-{cycle} > ~/private-note && printf "x\\\\000{cycle}" > ignored')
+                terminal(['open', ident], b'Ctrl-]', (actions + ' && sync -f . && sync -f ~ && echo proof=$((9*9))\r').encode())
+                assert (project / 'ignored').read_bytes() == b'x\0' + str(cycle).encode()
+                snapshot = tree(project)
+                if cycle in (0, 3):
+                    interrupt(ws)
+                    check_all()
+                    assert tree(project) == snapshot
+                    resume = f'[[ $(<tracked) = {cycle} && $(<~/private-note) = note-{cycle} ]] && echo proof=$((9*9))\r'
+                    terminal(['open', ident], b'Ctrl-]', resume.encode())
+                    assert tree(project) == snapshot
+                run('stop', ident)
+                record('stop', snapshot)
+                check_all()
+            finally:
+                if (ws / 'control.sock').exists():
+                    run('emergency-stop', ident)
+        if not folderless:
+            assert (source / 'original').read_text() == 'independent host change'
+            assert list(source.iterdir()) == [source / 'original']
+        print(f'{name}: two controller losses, setup Stop plus four cycles and {len(retained)} independently extracted points passed')
 
 
 def exercise(base, runsc, pi, soak):
@@ -1707,6 +1815,7 @@ def exercise(base, runsc, pi, soak):
     finally:
         cwd = previous
     git_observations(run, terminal, state)
+    retained_drafts(base, state, run, terminal)
     if soak:
         adopt(settings_text + '\n[lifecycle]\non_empty="keep"\nidle_shutdown_minutes=1\n')
         timer_boundary(run, terminal, ws)
