@@ -1,6 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """Interrupt only disposable, debugger-launched Bay exchange commands."""
 import argparse
+from collections import Counter
 import fcntl
 import json
 import os
@@ -58,7 +59,15 @@ def inspect_exchange(bay, env, host, plan, *, recovered=False):
         os.close(master)
 
 
-def exercise(bay, base, direction, completed, reversing, syscall):
+def summarize(counts):
+    expected = Counter(forward_cuts=6, undo_cuts=6, recovery_cuts=4,
+                       stale_undo_refusals=6, stale_recovery_refusals=4)
+    if counts != expected:
+        raise RuntimeError(f'incomplete exchange evidence: {counts!r}')
+    return 'Verified totals: ' + ' '.join(f'{key}={counts[key]}' for key in expected)
+
+
+def exercise(bay, base, direction, completed, reversing, syscall, counts):
     host = base / 'original'
     host.mkdir()
     env = dict(HOME=str(base), BAY_HOME=str(base / 'registry'), PATH='/usr/bin:/bin',
@@ -112,6 +121,7 @@ def exercise(bay, base, direction, completed, reversing, syscall):
         current.write_text('unreviewed')
         run('undo', '--confirm', undo, refused=True)
         assert current.read_text() == 'unreviewed' and (dst / 'second').read_text() == 'after'
+        counts['stale_undo_refusals'] += 1
         (dst / 'held').replace(current)
         plan = json.loads(run('undo', plan, '-n', '--json'))['plan_id']
     operation = 'undo' if reversing else direction
@@ -120,6 +130,7 @@ def exercise(bay, base, direction, completed, reversing, syscall):
     record = json.loads(run('exchange', 'receipts'))[0]
     assert record['pending'] and record['id'] == plan and record['direction'] == direction
     assert [(dst / name).read_text() for name in names] == [after] * completed + [before] * (2 - completed)
+    counts['undo_cuts' if reversing else 'forward_cuts'] += 1
     status = json.loads(run('plan'))
     assert status['decision'] == 'reconcile_before_open' and plan in status['exchange_block']
     assert 'Open blocked' in run('status')
@@ -143,9 +154,11 @@ def exercise(bay, base, direction, completed, reversing, syscall):
         interrupt('undo', review['plan_id'], 1)
         assert json.loads(run('exchange', 'receipts', plan))['pending']
         assert (dst / 'first').read_text() == before
+        counts['recovery_cuts'] += 1
         run('undo', '--confirm', review['plan_id'], refused=True)
         review = preview()
         assert review['writes'] == 1
+        counts['stale_recovery_refusals'] += 1
     result = run('undo', '--confirm', review['plan_id'])
     assert 'Recovery complete' in result and 'Review reversal' not in result
     inspect_exchange(bay, env, host, plan, recovered=True)
@@ -172,8 +185,10 @@ if __name__ == '__main__':
         parser.error('syscall mode requires Linux x86-64')
     os.umask(0o077)
     binary = options.bay.resolve(strict=True)
+    counts = Counter()
     for verb in ('apply', 'absorb'):
         for cut in range(3):
             for reversing in (False, True):
                 with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-exchange-') as tmp:
-                    exercise(binary, Path(tmp), verb, cut, reversing, options.syscall)
+                    exercise(binary, Path(tmp), verb, cut, reversing, options.syscall, counts)
+    print(summarize(counts))
