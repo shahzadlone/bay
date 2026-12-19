@@ -66,12 +66,19 @@ bay init
 mkdir "$lab/example"
 cd "$lab/example"
 printf 'original\n' > hello
-bay enroll demo --from . --quiesced --allow-exchange --yes
+bay enroll demo --from . --quiesced --allow-exchange -n --inventory
+# Inspect the paths and settings, then paste the Enrollment review value:
+read -r review
+bay enroll demo --from . --quiesced --allow-exchange --confirm "$review"
 bay plan
 bay
 ```
 
 `--quiesced` means **you stopped other writers**. Enrollment copies the source, including ignored files and Git metadata. Remove sensitive inputs first. `--allow-exchange` opts into reviewed host changes; omit it for a private experiment. `--empty` starts without a copy. Keep the registry outside the source. The name can change; the UUID identifies the workspace. Use `--id demo` outside the binding or when ambiguous.
+
+`--inventory` with `-n` lists every source path on stdout, including empty directories, hidden files and Git administration. Columns are kind, octal mode, logical bytes and escaped relative path. Only regular files count toward bytes; links do not duplicate their targets. No content or link targets are printed. Names and configuration can still be private. Keep any saved output outside the project. This is not secret detection.
+
+The `Enrollment review:` value on stderr binds the proposed UUID, registry storage, source root and digest, resolved settings and imported executable paths and digests. Repeat the same arguments, replacing `-n --inventory` with `--confirm VALUE`. Changes require another review. After a lost reply, check the UUID before the colon with `bay status --id UUID`; the approval cannot recreate a quarantined or purged registration. `--yes` skips review and does **not** bind an earlier preview.
 
 **Multiple Drafts in one folder.** Run `bay default --id demo -n` in the exact bound directory. Review the UUID and other bindings, then `bay default --id demo --confirm "$plan_id"`. Bare `bay` and `bay open` now select that Draft by UUID, even after a rename. An explicit selection wins, and a deeper binding wins in a subdirectory. Replacing the bound directory requires a fresh review. Use `bay default --clear -n` and confirm separately to remove the preference. This host-only choice never resolves an ambiguous Stop, checkpoint, Apply, Trial or other operation. Supply `--id` for those.
 

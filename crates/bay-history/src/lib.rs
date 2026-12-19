@@ -293,6 +293,7 @@ pub fn verify_protected(ws: &Path) -> Result<()> {
 
 /// The content digest deliberately excludes directory identity for portable
 /// copies. Enrollment also needs the identity of the reviewed host root.
+#[derive(serde::Serialize)]
 pub struct SeedReview {
     root: tree::Identity,
     pub digest: String,
@@ -300,8 +301,11 @@ pub struct SeedReview {
     pub bytes: u64,
 }
 
-pub fn review_seed(path: &Path) -> Result<SeedReview> {
+pub fn review_seed(path: &Path, inventory: Option<&mut dyn std::io::Write>) -> Result<SeedReview> {
     let seed = Tree::scan(path, None)?;
+    if let Some(out) = inventory {
+        seed.write_inventory(out)?;
+    }
     Ok(SeedReview {
         root: seed.root,
         digest: seed.digest()?,

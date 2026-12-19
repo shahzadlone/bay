@@ -54,8 +54,13 @@ struct Enroll {
     gents_binary: Option<PathBuf>,
     #[arg(long)]
     yes: bool,
-    #[arg(short = 'n', long)]
+    #[arg(short = 'n', long, conflicts_with = "yes")]
     dry_run: bool,
+    #[arg(long, requires_all = ["from", "dry_run"], conflicts_with_all = ["yes", "confirm", "empty"],
+        help = "List escaped source paths, types, modes and sizes on stdout during preview")]
+    inventory: bool,
+    #[arg(long, conflicts_with_all = ["dry_run", "yes"], help = "Create only the reviewed enrollment; repeat all source and settings flags")]
+    confirm: Option<String>,
     #[arg(last = true, requires = "entry")]
     argv: Vec<String>,
 }
@@ -215,6 +220,33 @@ pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
     create(root, Enroll::try_parse_from(args)?, false)
 }
 
+fn enrollment_id(confirmation: Option<&str>) -> Result<Uuid> {
+    let Some(value) = confirmation else {
+        return Ok(Uuid::new_v4());
+    };
+    let id = value
+        .split_once(':')
+        .and_then(|(id, _)| Uuid::parse_str(id).ok())
+        .ok_or_else(|| crate::Error::Refused("invalid enrollment review; run -n again".into()))?;
+    require!(id.get_version_num() == 4, "invalid enrollment identity");
+    Ok(id)
+}
+
+fn enrollment_review(
+    locked: &Config,
+    storage: &File,
+    seed: Option<&bay_history::SeedReview>,
+    tools: &[ReviewedTool],
+) -> Result<String> {
+    let meta = storage.metadata()?;
+    let binaries: Vec<_> = tools
+        .iter()
+        .map(|tool| (tool.name, &tool.path, &tool.digest))
+        .collect();
+    let hash = config::digest(&("enroll-v1", meta.dev(), meta.ino(), locked, seed, binaries))?;
+    Ok(format!("{}:{hash}", locked.id))
+}
+
 fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
     let base = root.join("workspaces");
     store::private(&base)?;
@@ -247,7 +279,7 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
         barrier.as_deref().is_some_and(|kind| kind != "process") == opt.oci.is_some(),
         "container and gvisor require --oci; process takes no image"
     );
-    let id = Uuid::new_v4();
+    let id = enrollment_id(opt.confirm.as_deref())?;
     let text = toml::to_string_pretty(&Request {
         schema: 1,
         id,
@@ -290,7 +322,11 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
     check_overlap(root, &workspace, None)?;
     let seed = if let Some(src) = &workspace.source {
         crate::portable::warn_project_inputs(src)?;
-        let seed = bay_history::review_seed(src)?;
+        let seed = if opt.inventory {
+            bay_history::review_seed(src, Some(&mut io::BufWriter::new(io::stdout().lock())))?
+        } else {
+            bay_history::review_seed(src, None)?
+        };
         eprintln!(
             "{} files/links · {} logical file bytes · includes ignored files and Git metadata\nSource SHA-256: {}",
             seed.files, seed.bytes, seed.digest
@@ -317,7 +353,19 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
             });
         }
     }
-    if opt.dry_run || (!opt.yes && prompt("Type create to approve: ")? != "create") {
+    if opt.dry_run {
+        eprintln!(
+            "Enrollment review: {}",
+            enrollment_review(&locked, &storage, seed.as_ref(), &tools)?
+        );
+        return Ok(None);
+    }
+    if let Some(token) = &opt.confirm {
+        require!(
+            *token == enrollment_review(&locked, &storage, seed.as_ref(), &tools)?,
+            "enrollment changed; run -n and review again"
+        );
+    } else if !opt.yes && prompt("Type create to approve: ")? != "create" {
         return Ok(None);
     }
     let registry = store::lock(root)?;
@@ -349,6 +397,10 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
         );
     }
     unique(root, &locked.name, None)?;
+    require!(
+        !present(&root.join("registrations").join(id.to_string()))?,
+        "enrollment already used; inspect the original UUID"
+    );
     let staging = tempfile::Builder::new()
         .prefix(".enroll-")
         .tempdir_in(root)?;

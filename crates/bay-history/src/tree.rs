@@ -295,6 +295,28 @@ impl Tree {
         })
     }
 
+    /// One line per reviewed path. Do not print content, link targets or
+    /// per-file digests. Escape even printable Unicode to avoid bidi controls.
+    pub(crate) fn write_inventory(&self, out: &mut dyn io::Write) -> Result<()> {
+        for (name, entry) in &self.entries {
+            let (kind, size) = match &entry.kind {
+                Kind::Directory => ("directory", 0),
+                Kind::File(content) => ("file", content.size),
+                Kind::Symlink(_) => ("symlink", 0),
+                Kind::Hardlink(_) => ("hardlink", 0),
+            };
+            let path = if name.is_empty() { "." } else { name };
+            writeln!(
+                out,
+                "{kind}\t{:04o}\t{size}\t{}",
+                entry.mode,
+                path.escape_default()
+            )?;
+        }
+        out.flush()?;
+        Ok(())
+    }
+
     pub fn file_count(&self) -> usize {
         self.entries
             .values()

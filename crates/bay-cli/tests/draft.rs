@@ -2801,6 +2801,126 @@ fn older_workspace_markers_need_explicit_inventory_bound_approval() {
     f.bad(&["registry", "backfill", "-n"]);
 }
 
+fn enrollment_review(f: &Fixture, args: &[&str]) -> (String, String) {
+    let preview = f.run(&[args, &["-n"]].concat());
+    let report = String::from_utf8(preview.stderr).unwrap();
+    assert!(preview.status.success(), "{report}");
+    let token = report
+        .lines()
+        .find_map(|line| line.strip_prefix("Enrollment review: "))
+        .unwrap();
+    (token.to_owned(), String::from_utf8(preview.stdout).unwrap())
+}
+
+#[test]
+fn inventory_includes_ignored_files_without_disclosing_contents_or_control_sequences() {
+    let f = Fixture::new();
+    fs::create_dir(f.src.join(".git")).unwrap();
+    fs::write(f.src.join(".git/config"), "private-value").unwrap();
+    fs::write(f.src.join(".gitignore"), ".env").unwrap();
+    fs::write(f.src.join(".env"), "hidden-value").unwrap();
+    fs::create_dir(f.src.join("empty")).unwrap();
+    fs::hard_link(f.src.join("hello"), f.src.join("second")).unwrap();
+    std::os::unix::fs::symlink("hello", f.src.join("link")).unwrap();
+    fs::write(f.src.join("unsafe\n\x1b[2J"), "not shown").unwrap();
+    let args = ["enroll", "demo", "--from", ".", "--quiesced"];
+    let (token, output) = enrollment_review(&f, &[&args[..], &["--inventory"]].concat());
+    for (kind, path) in [
+        ("file", ".env"),
+        ("file", ".git/config"),
+        ("directory", "empty"),
+        ("symlink", "link"),
+        ("hardlink", "second"),
+        ("file", r"unsafe\n\u{1b}[2J"),
+    ] {
+        assert!(
+            output
+                .lines()
+                .any(|line| line.starts_with(kind) && line.ends_with(&format!("\t{path}"))),
+            "{output}"
+        );
+    }
+    assert!(
+        !output.contains("private-value")
+            && !output.contains("hidden-value")
+            && !output.contains('\x1b')
+    );
+    assert_eq!(f.json(&["list", "--json"]), serde_json::json!([]));
+    f.bad(&[&args[..], &["--inventory", "--yes"]].concat());
+    f.bad(&[&args[..], &["--inventory", "--confirm", &token]].concat());
+    f.bad(&["enroll", "demo", "--empty", "--inventory", "-n"]);
+    f.bad(&[&args[..], &["--inventory"]].concat());
+    fs::write(f.src.join(".env"), "new content").unwrap();
+    f.bad(&[&args[..], &["--confirm", &token]].concat());
+    assert_eq!(f.json(&["list", "--json"]), serde_json::json!([]));
+}
+
+#[test]
+fn enrollment_confirmation_fences_configuration_storage_tools_and_retired_ids() {
+    let f = Fixture::new();
+    let args = ["enroll", "demo", "--from", ".", "--quiesced"];
+    let (token, stdout) = enrollment_review(&f, &args);
+    assert!(stdout.is_empty());
+    let confirm = [&args[..], &["--confirm", &token]].concat();
+    f.bad(&[&confirm[..], &["--live"]].concat());
+    f.bad(&[&confirm[..], &["--yes"]].concat());
+    f.bad(&[&confirm[..], &["-n"]].concat());
+    fs::write(f.root.join("defaults.toml"), "[network]\nmode='off'\n").unwrap();
+    f.bad(&confirm);
+    fs::remove_file(f.root.join("defaults.toml")).unwrap();
+    let storage = f.root.join("workspaces");
+    fs::rename(&storage, f.root.join("old-storage")).unwrap();
+    fs::create_dir(&storage).unwrap();
+    fs::set_permissions(&storage, fs::Permissions::from_mode(0o700)).unwrap();
+    f.bad(&confirm);
+    let tool = f._dir.path().join("tool");
+    fs::copy("/usr/bin/true", &tool).unwrap();
+    let tool_args = [&args[..], &["--omp-binary", tool.to_str().unwrap()]].concat();
+    let (review, _) = enrollment_review(&f, &tool_args);
+    fs::copy("/usr/bin/false", &tool).unwrap();
+    f.bad(&[&tool_args[..], &["--confirm", &review]].concat());
+    assert_eq!(f.json(&["list", "--json"]), serde_json::json!([]));
+    let (latest, _) = enrollment_review(&f, &args);
+    let create = [&args[..], &["--confirm", &latest]].concat();
+    let id = f.ok(&create);
+    assert_eq!(latest.split_once(':').unwrap().0, id);
+    f.ok(&["checkpoint", "verify", "origin"]);
+    f.bad(&create);
+    for op in ["put", "purge"] {
+        let review = f.json(&["trash", op, &id, "-n"]);
+        f.ok(&[
+            "trash",
+            op,
+            &id,
+            "--confirm",
+            review["plan_id"].as_str().unwrap(),
+        ]);
+        f.bad(&create);
+    }
+}
+
+#[test]
+fn enrollment_confirmation_rejects_a_replaced_seed_even_with_matching_bytes() {
+    let f = Fixture::new();
+    let args = ["enroll", "direct", "--from", ".", "--quiesced", "--live"];
+    let (token, _) = enrollment_review(&f, &args);
+    let prior = f._dir.path().join("old");
+    fs::rename(&f.src, &prior).unwrap();
+    assert!(
+        Command::new("/usr/bin/cp")
+            .arg("-a")
+            .arg(prior)
+            .arg(&f.src)
+            .status()
+            .unwrap()
+            .success()
+    );
+    f.bad(&[&args[..], &["--confirm", &token]].concat());
+    let (review, _) = enrollment_review(&f, &args);
+    f.ok(&[&args[..], &["--confirm", &review]].concat());
+    assert_eq!(f.json(&["plan"])["mode"], "original");
+}
+
 #[test]
 fn project_preferences_and_hooks_are_data_not_host_authority() {
     let f = Fixture::new();
