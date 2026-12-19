@@ -71,6 +71,8 @@ R1 adds [verified missing-object transfer](../design/workspace-groups.md#resumab
 
 Use [the eight approved decisions](../design/workspace-interoperability.md) and [implementation gates](../design/workspace-interoperability.md#implementation-order-and-handoff). Their P0–P3 label **integration depth**, not first-release precedence. First qualify local execution, then expand scope. Preserve prior work; do not repeat research as implementation.
 
+**Reuse before duplicating.** Consult the [twelve ecosystem reuse experiments](../design/ecosystem-reuse.md) before extending managed execution, installation, retrieval or peer transport. Prefer a public interface, then a thin adapter or a general upstream improvement. Keep native operations independent. Document any material mismatch in permissions, supported targets, licensing, performance or recovery before proposing a fork. Neither adoption nor a new dependency is implied by a successful lab run.
+
 | ID | Deliverable and contract owner | Additional release proof |
 |---|---|---|
 | I1 | Execution adapters · confined Gents first, optional Burn, [Harbor before native evaluation changes](../design/execution-and-trials.md#harbor-before-native-evaluation-changes). Use existing task/Trial transport and separate grader. | Compare a pinned known solution and no-op, missing evidence, timeouts, grader separation, actual Gents-scored case, native vs Trial with same model, refusal and cleanup. Report case counts, revisions, costs and limitations; a single score does not qualify generality. |
