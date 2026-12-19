@@ -34,13 +34,44 @@ Run in order. For every row record reviewer, date, artifact, fixture revisions, 
 | D1 · Isolation | Private daily shell, worker, MCP and nested OMP probes; emergency batch cleanup. | Repeat prerequisite failures and descendant canaries on the target. Inspect survivors, unrelated-scope isolation and cleanup. Do not import older confinement-suite results. |
 | D2 · Recovery | Repeated Draft losses, extracted history, storage exhaustion, rollback, source-free fork and QEMU restart after sync. | Compare independently held inventories and keys; inspect interruption boundaries and outstanding [crash cases](#draft-lifecycle-and-crash-recovery). No unsynced-write or physical-device guarantee. |
 | D3 · Access | Offline shell, synthetic Git fetch versus push, denied routes, expiry, revocation and local inference. | Verify marker absence through logs, exports and restored state, grant scope and withdrawal. No account or subscription qualification. |
-| D4 · Continuation | All four guarded model paths passed separately, including the four-turn native session, competing journals, delegated C and offline tracked rebuild. | Inspect native lineage and tool receipts, distinguish synthetic reminders and scripted attachment coverage from model work, review pressure aborts and rerun with the intended nonsecret fixture. |
-| D5 · Host review | Paired moves, binary deletion, stale destination refusal, merge, scoped Apply, Absorb and Undo with independent indexes. | Check disabled exchange, exact destinations, stale Undo and protection after interruption. Earlier debugger cuts are not cuts on this artifact. |
-| D6 · Decision | Three-sample cost comparison, detached idle soak, tool lifecycle and cold rollback. | Reconcile all prior rows, resource headroom, trusted installation and rollback. Record an independent verdict and exceptions. No automated adoption. |
+| D4 · Continuation | Qwen3 generated four native-session coding turns, with competing journals and **injected sibling reminders**. Separate real inference covered delegation and tracked edits. **Scripted provider:** native `/tree`, sibling selection, attachment retention and restore under a fresh ID. | Inspect lineage and tool receipts. No evidence of model interpretation of an attachment or model-authored sibling branches. |
+| D5 · Host review | Paired moves, binary deletion, stale destination refusal, merge, scoped Apply, Absorb and Undo with independent indexes. [Same-kit cuts](#same-kit-supplement) include stale and interrupted Undo. | Independently inspect destinations, disabled exchange, protection and journal recovery. Replacement cuts do not cover every filesystem operation. |
+| D6 · Decision | Three-sample cost comparison, detached idle soak, tool lifecycle and cold rollback. [Separate measurements](#same-kit-supplement) cover interactive response, allocation and two simultaneous Drafts with a nested worker. | Reconcile prior rows, headroom, trusted installation and rollback. No concurrent inference benchmark or automated adoption. |
 
 **Reproduction boundary:** use the frozen `scripts/rust-workspaces.py`, `rust-storage.py`, `rust-recovery.py` (cold and `--reboot --active-writer`), `rust-rollback.py`, `rust-cost.py` and `rust-tool-cost.py` under their documented guards. For `rust-daily.py`, supply `--bay`, `--omp`, `--qwen3` in four separate guarded scopes: no scenario flag, `--continuation-only`, `--delegation-only`, `--tracked-edit-only`. The lab used `taskset -c 0,2,4,6`; do not relax admission to finish a run. Stop owned workloads and verify cleanup after failures. Keep old registries untouched and [recover into independent storage](reference/rust.md#rehearse-an-upgrade-and-rollback).
 
 **Excluded:** `ae6182a3d` interactive inventory and `dd5555dbd` name suggestions postdate the kit. The `555f4467f` root-clone probe exercised the same host with a later runner; it is supplemental, not part of the frozen card. Earlier records below retain their own scope. The independent maintainer owns the next decision; the [operator boundary](operator-boundaries.md) remains in force.
+
+#### Same-kit supplement
+
+2026-12-19 · D0/D1/D2/D4/D5/D6 · operator evidence, **evaluation only**. Same host, extracted `4ff72ba4a` binary and fixture hashes above. Only the test drivers changed. Private receipts retain checksums, outcomes and measurements, not pane contents or project files. Independent review remains open.
+
+- **D0/D1:** frozen daily runner, no Qwen flag. Missing registry stayed absent; missing storage refused; competing creation produced one winner. Invalid active lock, withheld staged tool and unavailable user namespace blocked execution. Dirty Git seed matched. Worker, MCP, private Herdr and emergency cleanup passed. D4 attachment evidence in this run was scripted.
+- **D2:** before each save, independently hash a sorted inventory of relative paths, modes, file digests and link targets. Kill the disposable supervisor after syncing late staged, unstaged, ignored, moved, deleted, untracked and private-home changes. Latest tree and private note survived; no fabricated save. Reopen and Stop, verify and extract protected Beginning, two same-label manual points and Stop. All four matched their separate inventories; Original unchanged. Not an independent human witness, unsynced-write test or full home restore.
+- **D5:** release host under GDB, `renameat2(RENAME_EXCHANGE)` entry before write one and return after one or two replacements. Apply and Absorb, forward and Undo: 12 cases plus four interrupted recoveries. Stale Undo confirmation after a destination edit refused without touching either file; stale recovery approval refused after partial recovery. Fresh review recovered exact contents and unchanged checkpoint list. Debug-symbol mode passed separately, excluded from kit evidence.
+- **D6:** first executed command in ms (native / Draft): cold 1.74 / 58.87; reattach 1.69 / 2.79, 2.09 / 2.29, 1.71 / 2.59. Lab anonymous bytes: 32,055,296 before, 75,001,856 with both shells and a 32 MiB allocation, 227,794,944 while the other shell ran OMP → offline OMP blocked on a FIFO, 36,065,280 after release, recovery and Stop. Separate same-name writes verified. Samples, not peaks or model latency. Allocated bytes (`st_blocks × 512`): Original 69,632; changed Draft project 81,920, private home 171,347,968, history 151,552; registry tool store 332,595,200 separately. Not exclusive physical usage or a per-project forecast.
+
+Reproduce from the repository root with an independently verified absolute `KIT` directory, `OMP` executable and `BAY_E2E_FIXTURES` directory. Use supplement drivers at `6b9f4228b`, not a rebuilt host. Run sequentially on an admitted quiet host. One development attempt stopped at full pressure 1.08; incomplete worker-startup trials and pressure stops do not count. The final guarded run completed cleanup. Reject partial receipts or a missing final success record.
+
+```sh
+set -eu
+umask 077
+proof=$(mktemp -d "$PWD/.build/review.XXXXXXXX")
+mkdir "$proof/card"
+git archive 4ff72ba4a11c3cab8b298ff55bd4c7c38f29c585 scripts tests/e2e > "$proof/card.tar"
+tar -xf "$proof/card.tar" -C "$proof/card"
+export BAY_E2E_FIXTURES
+guarded() {
+  systemd-run --user --quiet --scope -p MemoryMax=5G -p MemorySwapMax=0 \
+    -p TasksMax=512 -p CPUQuota=400% python3 -IB "$@"
+}
+host=6d12735132a680ccbb19f1caccb2803e674d0b2c81adc04414b7bada1f9331be
+test "$(sha256sum "$KIT/bay" | cut -d' ' -f1)" = "$host"
+guarded "$proof/card/scripts/rust-daily.py" --bay "$KIT/bay" --omp "$OMP"
+guarded scripts/rust-review.py --card "$proof/card" --bay "$KIT/bay" \
+  --sha256 "$host" --omp "$OMP" --out "$proof/summary.jsonl"
+guarded scripts/rust-exchange-crash.py --bay "$KIT/bay" --syscall > "$proof/cuts.txt"
+```
 
 **Maintainer rule:** update this table and the next task when evidence changes. Add a dated, sanitized record with ID, source revision and candidate digest, platform and tools, command or linked protocol, observations and failure controls, recovery and cleanup, remaining exclusions and next owner. Link it from the corresponding row. A test file link is a starting point, not a run result. Reopen affected rows on regression or changed assumptions. [Status and continuation rules](planning/README.md#how-to-continue-without-losing-work).
 
