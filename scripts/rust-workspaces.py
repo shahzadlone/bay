@@ -700,6 +700,7 @@ def exercise(base, runsc, pi, soak):
             os.write(fd, keys)
             wait(marker)
         step(b'n', b'Name:')
+        assert b'Type . for original,' in screen
         step(b'\r', b'Creation cancelled')
         assert json.loads(run('list', '--json')) == []
         step(b'n', b'Name:')
@@ -747,20 +748,27 @@ def exercise(base, runsc, pi, soak):
         wait(b'binding changed during setup')
         assert {v['name'] for v in json.loads(run('list', '--json'))} == {'guided', 'winner'}
     terminal(['-i'], b'Workspaces', competing)
-    cwd = base / 'bare'
-    cwd.mkdir()
-    def bare(fd, wait, screen):
-        os.write(fd, b'bare\r')
-        wait(b'Type copy:')
-        os.write(fd, b'copy\r')
-        wait(b'Type create')
-        os.write(fd, b'create\r')
-        wait(b'Ctrl-]')
-    try:
-        terminal([], b'Name:', bare)
-        assert json.loads(run('plan'))['phase'] == 'detached'
-    finally:
-        run('stop')
+    for leaf, suggested in [('7 Demo.rs', 'project-7-demo.rs'), ('...', 'project'),
+                            ('abcdefff-1234-4234-8234-123456789abc', 'project-abcdefff-1234-4234-8234-123456789abc'),
+                            ('Guided', 'guided-2'), ('A' * 80, 'a' * 64), ('a' * 81, 'a' * 62 + '-2')]:
+        cwd = base / leaf
+        cwd.mkdir()
+        def bare(fd, wait, screen):
+            assert f'Type . for {suggested},'.encode() in screen, screen[-400:]
+            os.write(fd, b'.\r')
+            wait(b'Type copy:')
+            os.write(fd, b'copy\r')
+            wait(b'Type create')
+            assert f'name = "{suggested}"'.encode() in screen
+            os.write(fd, b'create\r')
+            wait(b'Ctrl-]')
+        try:
+            terminal([], b'Name:', bare)
+            plan = json.loads(run('plan'))
+            assert plan['phase'] == 'detached' and plan['id'] == json.loads(run('plan', suggested))['id']
+        finally:
+            run('stop')
+    print('Naming: explicit suggestion, duplicate, UUID-like, numeric, empty slug and length limits passed')
     cwd = elsewhere
     env['BAY_HOME'] = str(state)
     print('Console enrollment: cancellation, stopped copy, existing binding and competing creator passed')

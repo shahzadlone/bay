@@ -92,6 +92,47 @@ pub(crate) fn prompt(label: &str) -> Result<String> {
     Ok(line.trim().to_owned())
 }
 
+fn folder_label(folder: &Path) -> String {
+    let mut name = String::new();
+    for byte in folder.file_name().unwrap_or_default().as_encoded_bytes() {
+        let c = byte.to_ascii_lowercase();
+        if c.is_ascii_alphanumeric() || b"._-".contains(&c) {
+            name.push(char::from(c));
+        } else if !name.ends_with('-') {
+            name.push('-');
+        }
+    }
+    let stem = name.trim_matches(['.', '-', '_']);
+    let mut label = if stem.is_empty() {
+        "project".to_owned()
+    } else if stem.as_bytes()[0].is_ascii_digit() || Uuid::parse_str(stem).is_ok() {
+        format!("project-{stem}")
+    } else {
+        stem.to_owned()
+    };
+    label.truncate(64);
+    label
+}
+
+fn suggested_name(root: &Path, folder: &Path) -> Result<String> {
+    let mut used = std::collections::HashSet::new();
+    for ws in store::workspaces(root)? {
+        used.insert(config::load(root, &ws)?.name);
+    }
+    let projects = root.join("projects");
+    let stem = folder_label(folder);
+    let mut label = stem.clone();
+    let mut next = 2u64;
+    while used.contains(&label) || projects.join(format!("{label}.json")).try_exists()? {
+        let suffix = format!("-{next}");
+        label.clear();
+        label.push_str(&stem[..stem.len().min(64 - suffix.len())]);
+        label.push_str(&suffix);
+        next += 1;
+    }
+    Ok(label)
+}
+
 pub(crate) fn wizard(root: &Path) -> Result<()> {
     let Some(id) = guided_draft(root)? else {
         return Ok(());
@@ -111,12 +152,14 @@ pub(crate) fn guided_draft(root: &Path) -> Result<Option<Uuid>> {
         "workspace storage unavailable; check the registry before creating a Draft"
     );
     let folder = std::env::current_dir()?;
+    let suggestion = suggested_name(root, &folder)?;
     let name = prompt(&format!(
-        "Unbound folder {folder:?} · review a new Draft (blank cancels)\nName: "
+        "Unbound folder {folder:?} · review a new Draft\nType . for {suggestion}, or enter a name (blank cancels)\nName: "
     ))?;
     if name.is_empty() {
         return Ok(None);
     }
+    let name = if name == "." { suggestion } else { name };
     if prompt(
         "Copy this folder including .git, ignored and untracked files? Stop all external writers first. Type copy: ",
     )? != "copy"
