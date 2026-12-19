@@ -67,14 +67,16 @@ flowchart TD
 
 The timings above compare different operating paths. They are not a reason to replace an OS sandbox with a managed engine, or benchmark scores to use for capacity planning. See each lab for setup costs and exclusions.
 
-## Follow-up proposals, in order
+## Approved upstream proposals, in order
+
+[Cross-repository tracking issue text and acceptance criteria](upstream-improvements.md). Pursue general improvements with the maintainers before considering a fork. These are Bay decisions, not commitments by upstream maintainers.
 
 1. **Gents source owner:** expose an authenticated consistent snapshot, conditional mutation using a content revision, and retrieval of the exact sealed artifact by receipt. Membership alone misses existing-file edits. The BWF rebuild in experiment 12 and the metadata change in experiment 5 used different build paths; do not promise reproducibility across them.
 2. **Afterburner:** provide an explicit command input contract and equivalent resource-limit reporting in the CLI and embedded path. Qualify both against the same archive and inputs. Until then, no automatic substitution between runners.
 3. **Gents evaluation:** add a general provider factory that knows guest and capture paths before provisioning, returns the existing lifecycle control and accounts for disposal on every exit. No Bay-specific grading logic.
 4. **DefraDB and PINC:** keep the [existing two-ended approval rule](peer-channels.md). Show the exact revision set, not just a document name. Never opt a working document into replication to deliver a reviewed tip. If a future operation requests history, preview the complete ancestry and require separate approval. The local replay control includes ancestors by design; it is not a single-revision share. Revalidate source and tests together after every merge. Do not treat a replication predicate as ACP.
 
-These are proposed interface changes and adoption conditions, not upstream commitments. No fork is warranted by these results. The distribution question below should be resolved before promising a bundled runtime.
+No fork is warranted by these results. The approved sharing default is the selected revision alone. Specified ancestors and complete approved workspace history require separate, explicit review. Conversations, credentials, private drafts and unrelated checkpoints are never implicit.
 
 ## Before bundling or maintaining a fork
 
@@ -82,4 +84,4 @@ Prefer the public API, then an adapter. Where a reusable interface is missing, d
 
 The [Gents rc8 pack manifest](https://github.com/gents-ai/gents/blob/56699e38c91eed831fa471f03804641462c07bdf/crates/gents-pack/Cargo.toml#L68-L74) selects Afterburner `3b05159f` with `afb-run-slim` and TypeScript. Bay targets Rust 1.85; the [pinned runtime workspace](https://github.com/afterburner-sh/afterburner/blob/3b05159f6945331919cc90e026759225fbb6d44e/Cargo.toml) targets 1.99. Isolate integration dependencies until toolchain and distribution choices are explicit.
 
-The pinned [engine license](https://github.com/afterburner-sh/afterburner/blob/3b05159f6945331919cc90e026759225fbb6d44e/LICENSE) allows internal evaluation and describes specific personal and noncommercial use. It restricts certain hosted, commercial embedding and competing uses. The license names ten years; [the guide](https://github.com/afterburner-sh/afterburner/blob/3b05159f6945331919cc90e026759225fbb6d44e/LICENSING.md) describes four. The [Apache-2.0 archive crate](https://github.com/afterburner-sh/afterburner/blob/3b05159f6945331919cc90e026759225fbb6d44e/crates/afterburner-afb/Cargo.toml) depends on [workspace-licensed core](https://github.com/afterburner-sh/afterburner/blob/3b05159f6945331919cc90e026759225fbb6d44e/crates/afterburner-core/Cargo.toml). Ask the licensor for written clarification covering the intended distribution, including indirect embedding. This is an engineering dependency gate, not legal advice. Neither an external process nor a fork resolves it automatically. No paid service is required for the standalone path.
+**Afterburner permission resolved for Bay.** The project owner confirmed the team built Afterburner and has the permissions needed for Bay, including embedding and distribution. No further licensing decision is pending for this integration. This does not change the [published terms for other users](https://github.com/afterburner-sh/afterburner/blob/3b05159f6945331919cc90e026759225fbb6d44e/LICENSE) or third-party dependency notices. Keep target compatibility, capability limits and packaging checks independent of permission. No paid service is required for the standalone path.
