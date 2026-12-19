@@ -8,19 +8,39 @@
 
 **Rust Process Draft + OMP: evaluation only.** No complete same-candidate daily-use pass is recorded here. Keep personal homes, registry data, subscriptions and valuable work outside these drills. This verdict applies to the combined workflow, not every individual capability. A reference guest result, a separate tool pilot or a later integration result cannot close it.
 
-**Next task:** independent maintainer review of the [758f2d205 selected-entry candidate](#selected-entry-candidate) against the [ordered test card](planning/daily-agent.md#ordered-proof-for-the-same-candidate). The automated evidence below is not human release approval. Do not substitute an optional integration for an open daily-use assertion.
+**Sole nomination for independent review: [4ff72ba4a](#ordered-proof-card).** `758f2d205` is superseded, not rejected. No earlier or later binary inherits this nomination. No release, enrollment of personal projects or access to user data is authorized.
 
 **Process Live: offline evaluation only.** The packaged Live drill writes directly to the original, checks a sibling canary and restores files. It does not qualify brokered OMP in Live. Do not transfer the Draft verdict to Live.
 
-| ID | Status | Evidence to reuse and what is still required |
+### Ordered proof card
+
+**Scope:** one supervised Linux x86-64 Process Draft, standalone OMP, private Herdr, synthetic projects and a brokered local Qwen3 model only. [Frozen source and runners](https://github.com/shahzadlone/bay/tree/4ff72ba4a11c3cab8b298ff55bd4c7c38f29c585) · [run results, interruptions and costs](#storage-and-settings-candidate) · [full acceptance criteria](planning/daily-agent.md#ordered-proof-for-the-same-candidate). This card is the review queue, not a pass list.
+
+**Before D0:** independently establish provenance for `4ff72ba4a11c3cab8b298ff55bd4c7c38f29c585`. Compare all three SHA-256 values below with trusted records. An unsigned archive and checksums from the same source do not establish authenticity. Stop on mismatch; do not substitute `main`. Test host: `7.3.8-1-cachyos`, Bubblewrap `0.13.1`, delegated cgroup v2. Use the [isolated fixture requirements](planning/daily-agent.md#qualification-boundary), never a personal home, account, project or running session.
+
+| Artifact | SHA-256 |
+|---|---|
+| Unsigned preview archive | `09a767965c6131694e7f2d9a5c70a89fc2e047ef0460629463409b386e5c022d` |
+| Extracted `bay` | `6d12735132a680ccbb19f1caccb2803e674d0b2c81adc04414b7bada1f9331be` |
+| Extracted `shell.tar` | `49eab0ac4fcf0148fe574347dd7fa768a39e79a056bbfbace12755f18666796c` |
+
+**External fixture pins (SHA-256):** OMP `1089af270361ddbd299e1a0720dc5c428cf237529cc991af968eb3c83f930f1d`, Herdr `14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d`, llama-server `b2a258d5aa30eb78174382fce65f3b7eb7248b3f5e5a68458a96b948818978e8`, Qwen3-1.7B Q8_0 `061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a`.
+
+Run in order. For every row record reviewer, date, artifact, fixture revisions, failures, skips, cleanup and disposition. Use the same extracted host throughout. Each row remains **Partial** until independently checked. A skipped safety control is an open gap.
+
+| ID | Evidence on this host | Independent check still owed |
 |---|---|---|
-| D0 | Partial | [Pilot](#private-process-draft-pilot): guided cancellation and competing approvals, missing store and marked child, dirty Git seed, Beginning, nested binding, ID and rename passed. [Inventory and pinned approval](#reviewed-enrollment-and-paired-moves) rejected ignored-file drift. [Storage and settings](#storage-and-settings-candidate) cover reserve refusal and policy origins. No discovery of previously lost unmarked folders. |
-| D1 | Partial | [Pilot](#private-process-draft-pilot): actual OMP read and Bash tools, nested OMP extension, MCP startup, outside denials and prerequisite refusals. Registry sweep covers Rust terminals, CLI batches, adapter jobs and Trials; VM custody requires individual action. |
-| D2 | Partial | [Pilot](#private-process-draft-pilot): durable edits and selected session survived controller loss. [Repeated recovery](#repeated-draft-recovery) covers default and unlimited history. [Tracked edit](#tracked-source-recovery): independent offline rebuild with Git and native history. Library publication cuts, supervisor death during frozen capture and lost Stop reply passed. Further [crash matrix](#draft-lifecycle-and-crash-recovery) cases include reboot and machine loss. |
-| D3 | Partial | [Pilot](#private-process-draft-pilot): offline shell, scoped OMP requests, direct and wrong-model refusals, live rotation and revocation, synthetic marker scan and genuine local inference. [Broker tests](../crates/bay-broker/tests/broker.rs) cover additional service controls. Not account or subscription qualification. |
-| D4 | Partial | [Selected entry](#selected-entry-candidate) and [console recovery](#console-recovery-after-source-loss): real cold OMP recall and writes with a newer competing journal. [Reviewed creation and one-shot outcomes](#console-creation-review-and-entry-outcomes). Synthetic branch reminders, separate scripted attachment case. [Coding child](#model-invoked-coding-child): model invoked an explicit worker command; no autonomous task planning claim. |
-| D5 | Partial | [Pilot](#private-process-draft-pilot): exchange disabled, stale approval, keep both, selected and historical Apply, Undo, Absorb, paired rotation with independent Git indexes, console failure and manual CLI merge in both directions. [Paired moves and deletions](#reviewed-enrollment-and-paired-moves), [exchange interruptions](#interrupted-exchange-and-reversal), [local Git observations](#local-git-observations), [interrupted promotion](../crates/bay-history/src/publication.rs) and lost receipt between transfer and promotion passed separately. Not a host power-loss test. |
-| D6 | Partial | [Selected entry](#selected-entry-candidate) and separate [conversation preview measurements](#conversation-preview-and-cold-recovery). **No rollout.** Independent review and outstanding controls above remain open. |
+| D0 · Admission | Workspace PTYs: guided cancellation and competing creation. Daily: ignored-byte drift refused, fresh UUID approved, dirty Beginning extracted. Storage: warning transition and reserve refusal. | Verify ownership, missing registry and binding behavior, startup inputs, settings provenance and effective mounts. No inference about lost unmarked registrations. |
+| D1 · Isolation | Private daily shell, worker, MCP and nested OMP probes; emergency batch cleanup. | Repeat prerequisite failures and descendant canaries on the target. Inspect survivors, unrelated-scope isolation and cleanup. Do not import older confinement-suite results. |
+| D2 · Recovery | Repeated Draft losses, extracted history, storage exhaustion, rollback, source-free fork and QEMU restart after sync. | Compare independently held inventories and keys; inspect interruption boundaries and outstanding [crash cases](#draft-lifecycle-and-crash-recovery). No unsynced-write or physical-device guarantee. |
+| D3 · Access | Offline shell, synthetic Git fetch versus push, denied routes, expiry, revocation and local inference. | Verify marker absence through logs, exports and restored state, grant scope and withdrawal. No account or subscription qualification. |
+| D4 · Continuation | All four guarded model paths passed separately, including the four-turn native session, competing journals, delegated C and offline tracked rebuild. | Inspect native lineage and tool receipts, distinguish synthetic reminders and scripted attachment coverage from model work, review pressure aborts and rerun with the intended nonsecret fixture. |
+| D5 · Host review | Paired moves, binary deletion, stale destination refusal, merge, scoped Apply, Absorb and Undo with independent indexes. | Check disabled exchange, exact destinations, stale Undo and protection after interruption. Earlier debugger cuts are not cuts on this artifact. |
+| D6 · Decision | Three-sample cost comparison, detached idle soak, tool lifecycle and cold rollback. | Reconcile all prior rows, resource headroom, trusted installation and rollback. Record an independent verdict and exceptions. No automated adoption. |
+
+**Reproduction boundary:** use the frozen `scripts/rust-workspaces.py`, `rust-storage.py`, `rust-recovery.py` (cold and `--reboot --active-writer`), `rust-rollback.py`, `rust-cost.py` and `rust-tool-cost.py` under their documented guards. For `rust-daily.py`, supply `--bay`, `--omp`, `--qwen3` in four separate guarded scopes: no scenario flag, `--continuation-only`, `--delegation-only`, `--tracked-edit-only`. The lab used `taskset -c 0,2,4,6`; do not relax admission to finish a run. Stop owned workloads and verify cleanup after failures. Keep old registries untouched and [recover into independent storage](reference/rust.md#rehearse-an-upgrade-and-rollback).
+
+**Excluded:** `ae6182a3d` interactive inventory and `dd5555dbd` name suggestions postdate the kit. The `555f4467f` root-clone probe exercised the same host with a later runner; it is supplemental, not part of the frozen card. Earlier records below retain their own scope. The independent maintainer owns the next decision; the [operator boundary](operator-boundaries.md) remains in force.
 
 **Maintainer rule:** update this table and the next task when evidence changes. Add a dated, sanitized record with ID, source revision and candidate digest, platform and tools, command or linked protocol, observations and failure controls, recovery and cleanup, remaining exclusions and next owner. Link it from the corresponding row. A test file link is a starting point, not a run result. Reopen affected rows on regression or changed assumptions. [Status and continuation rules](planning/README.md#how-to-continue-without-losing-work).
 
@@ -72,7 +92,7 @@ Separate Qwen3 runs stopped under host pressure, first during route testing and 
 
 #### Conversation preview and cold recovery
 
-**2026-12-18 · D0–D6 · Partial · Linux x86-64 · source and runners `08fe0311e`.** Unsigned archive SHA-256 `5cecd94ad9550473454dbb500d1fdf174b3b5dd1faf82b985ce3160f7b2460a1`, extracted host `4578790748e4e1119cad33b8c18a0f472723ecd11c630f23dd9b9cd1b6e50394`. Separate evidence; the [maintainer checklist](#maintainer-checklist--758f2d205-only) still names the earlier build.
+**2026-12-18 · D0–D6 · Partial · Linux x86-64 · source and runners `08fe0311e`.** Unsigned archive SHA-256 `5cecd94ad9550473454dbb500d1fdf174b3b5dd1faf82b985ce3160f7b2460a1`, extracted host `4578790748e4e1119cad33b8c18a0f472723ecd11c630f23dd9b9cd1b6e50394`. Historical evidence only; see the [current review card](#ordered-proof-card).
 
 - Ran the four [private Herdr paths](../scripts/rust-daily.py) separately under the same cap and affinity as [console recovery](#console-recovery-after-source-loss). Native OMP preview identified the correct journal after source loss; cancellation, four real coding turns, competing histories, separate scripted attachment recovery, model-initiated delegation, tracked edit and offline rebuild passed. Same two coding fixture hashes. [Pi PTYs](../scripts/rust-workspaces.py) reported missing history rather than a competing ID, then previewed the restored choice. No model account.
 - The same host passed the workspace drill with `--pi`, `--runsc` and `--soak`, [tool lifecycle](../scripts/rust-tool-cost.py), [storage pressure](../scripts/rust-storage.py), [cold rollback](../scripts/rust-rollback.py) and both [offline and active-writer reboot](../scripts/rust-recovery.py) cases. Synced writes only for abrupt QEMU loss. Disposable registries and guests. Registry, confinement, broker, Draft, capture, lifecycle, exchange and transfer source tests passed separately.
@@ -135,21 +155,7 @@ CLI and Draft tests (61), Clippy and code-shape checks passed. A separate debug 
 
 #### Maintainer checklist · 758f2d205 only
 
-**Decision pending.** Scope: one supervised Linux Process **Draft**, local Qwen3, standalone OMP, private Herdr. [Kit and host SHA-256](#selected-entry-candidate) · [tool and fixture pins](#model-invoked-coding-child) · [operator boundary](operator-boundaries.md) · [full test card](planning/daily-agent.md). A newer `main` is not this kit.
-
-**Reproducible checks and exceptions**
-
-- [ ] **D0/D1:** verify the unsigned archive and extracted host against independently trusted build records. Match Linux, bubblewrap, seccomp and delegated cgroup prerequisites. Repeat admission and child cleanup on the target. Source tests on this candidate passed: 7 registry, 8 confinement (no unsupported-host skip), 12 broker and 9 exchange. These complement, not replace, the extracted-host runs. Missing pre-registration data is not discoverable.
-- [ ] **D2/D5:** verify an independent restore before valuable work. Keep the previous host (`8175813ad1da3c53017e8df530d3fce7cea0f985c7e467893c03d02836e126f6` in the drill), untouched registry, pre-upgrade encrypted export, separate keys and [tool recipe/artifacts](reference/rust.md#what-to-keep-for-an-independent-omp-recovery). [Rollback](reference/rust.md#rehearse-an-upgrade-and-rollback) never opens newer state with an old binary. QEMU abrupt loss was after sync; no unsynced guarantee. Exchange tests used synthetic data, not permission to enable Apply.
-- [ ] **D3/D4:** reproduce the [four guarded paths](../scripts/rust-daily.py) separately: broad, `--continuation-only`, `--delegation-only`, `--tracked-edit-only`. Match [reviewed seeds](../scripts/rust_delegation.py), private template and synthetic provider. Only `inference/qwen` through the private loopback broker to the lab model, five-minute grant in the coding cases. No inherited login, push or general Internet. Verify denial, revocation and cleanup. Each pressure abort remains a failed attempt; do not lower the gate.
-- [ ] **D6:** compare measured costs and interruptions with the target workload. Confirm no skipped safety controls, unresolved scope, unreviewed binary change or stale evidence. Record the exact tested hashes, exceptions, date and verdict. A failed or unverified required check keeps the verdict evaluation-only.
-
-**Human decisions automation cannot take**
-
-- [ ] Independent maintainer: establish build provenance, review the above evidence and decide whether this precise path qualifies for a supervised pilot. A digest, a model review or a passing run is not a signature or sign-off.
-- [ ] Operator: segregate unrestricted agents, choose a low-value project, inspect ignored files, hooks and approved nonsecret settings, and decide whether to authorize the exact route. Start without exchange or push. On mismatch stop the owned Bay, revoke routes, preserve all state and follow rollback. No automated enrollment.
-
-**Live is a different decision:** offline file and recovery tests only. No brokered Live, personal subscription or unattended rollout is authorized by this checklist.
+**Historical reference only.** The [ordered proof card](#ordered-proof-card) supersedes this nomination. The earlier source tests (7 registry, 8 confinement, 12 broker and 9 exchange) and rollback reference `8175813ad1da3c53017e8df530d3fce7cea0f985c7e467893c03d02836e126f6` belong only to this earlier record. They do not qualify the nominated host.
 
 #### Selected entry candidate
 
@@ -160,7 +166,7 @@ CLI and Draft tests (61), Clippy and code-shape checks passed. A separate debug 
 - **Durability.** [Storage](../scripts/rust-storage.py) refused stale low-space approval, preserved rolling history at reserve and recovered after backup, journal, lock and receipt exhaustion. [Offline recovery](../scripts/rust-recovery.py) verified the preimage, Beginning, divergent pair, independent host tree and retained private state without exchange authority. `--reboot --active-writer` passed orderly shutdown and abrupt QEMU loss **after sync**, not unsynced loss or a physical power cut. Guests stopped. [Workspace PTYs](../scripts/rust-workspaces.py) passed offline Live, frozen supervisor loss, lost Stop reply, timers and Pi encrypted recovery. [Tools](../scripts/rust-tool-cost.py) passed upgrade, rollback, Trial pin, prune and independent reinstall. [Cold rollback](../scripts/rust-rollback.py) covered the common format only.
 - **Cost.** Native/Draft first command 1.80/46.96 ms; Draft reattachments 1.98–2.26 ms. Two Drafts: lab anonymous memory 52,132 → 88,008 → 51,064 KiB. Idle expiry 60.059 seconds. [Three paired samples](../scripts/rust-cost.py), median native/Draft ms: Git 9.34/8.39, incremental Rust build 18.25/18.67, hash 4.61/4.38. These small samples do not establish a speed advantage.
 
-**Next:** independent D0–D6 review, including provenance, pressure interruptions and the intended nonsecret profile. These were synthetic settings, explicit tool restrictions and local inference, not approval to import a personal home, reuse a subscription, enable brokered Live or start an unattended workload.
+**Historical scope:** synthetic settings, explicit tool restrictions and local inference only. This build is no longer nominated for independent review.
 
 #### Tracked source recovery
 
