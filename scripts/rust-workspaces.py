@@ -1393,6 +1393,7 @@ def exercise(base, runsc, pi, soak):
     target.write_text('host conflict')
     private.write_text('draft conflict')
     def keep_both(fd, wait, screen):
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
         for key, direction, confirm, dest, incoming in (
             (b'a', b'HOST', b'A', host, 'draft conflict'),
             (b'b', b'DRAFT', b'B', private.parent, 'host conflict'),
@@ -1402,6 +1403,12 @@ def exercise(base, runsc, pi, soak):
                 screen.clear()
                 os.write(fd, key + b'example\r')
                 wait(b'k Keep both')
+                frame = screen.rsplit(b'\x1b[2J', 1)[-1]
+                assert b'Draft ID: ' + source.encode() in frame
+                assert b'HOST: ' + bytes(host) in frame
+                for original in (target, private):
+                    assert hashlib.sha256(original.read_bytes()).hexdigest().encode() in frame
+                assert len(frame.splitlines()) < 24
                 os.write(fd, b'k')
                 wait(b'Unused project-relative sibling path')
             def alternate():
@@ -1409,6 +1416,9 @@ def exercise(base, runsc, pi, soak):
                 os.write(fd, b'alternate\r')
                 wait(b'Add incoming file to ' + direction + b': alternate')
                 wait(confirm + b' confirm')
+                frame = screen.rsplit(b'\x1b[2J', 1)[-1]
+                assert b'Draft ID: ' + source.encode() in frame
+                assert len(frame.splitlines()) < 24
             choose()
             os.write(fd, b'\x1b')
             wait(b'Cancelled')

@@ -22,14 +22,33 @@ enum Decision {
 fn approve(lines: &[String], plan: &bay_reconcile::FileReview, absorb: bool) -> Result<Decision> {
     let (width, height) = terminal::size()?;
     require!(
-        usize::from(height) > lines.len() + 2
-            && width >= 79
-            && lines.iter().all(|line| line.len() + 1 < usize::from(width)),
+        width >= 79,
+        "Enlarge terminal for complete review, or use the CLI"
+    );
+    let cols = usize::from(width - 2);
+    // Values are escaped to ASCII. Keep each digest intact on a continuation
+    // line and count physical rows before exposing the confirmation key.
+    let mut rows = Vec::with_capacity(lines.len());
+    for line in lines {
+        require!(line.is_ascii(), "Cannot render transfer review safely");
+        let mut rest = line.as_str();
+        while rest.len() > cols {
+            let at = rest
+                .find(" sha256:")
+                .filter(|&n| n > 0 && n <= cols)
+                .unwrap_or(cols);
+            rows.push(&rest[..at]);
+            rest = &rest[at..];
+        }
+        rows.push(rest);
+    }
+    require!(
+        usize::from(height) > rows.len() + 2,
         "Enlarge terminal for complete review, or use the CLI"
     );
     let mut out = io::stdout().lock();
     execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
-    for line in lines {
+    for line in rows {
         writeln!(out, " {line}\r")?;
     }
     if plan.plan_id.is_some() {
@@ -110,7 +129,7 @@ pub(in crate::dashboard) fn review(
         )?)
     };
     let mut plan = preview(None)?;
-    let mut lines = details(source, host, &path, &plan);
+    let mut lines = details(cfg.id, source, host, &path, &plan);
     if plan.plan_id.is_none() {
         if !matches!(approve(&lines, &plan, absorb)?, Decision::ChooseSibling) {
             return Ok(" No changes applied".into());
@@ -131,7 +150,7 @@ pub(in crate::dashboard) fn review(
             "Conflict changed; preview again"
         );
         plan = next;
-        lines = details(source, host, &path, &plan);
+        lines = details(cfg.id, source, host, &path, &plan);
         let side = if absorb { "DRAFT" } else { "HOST" };
         lines.push(format!(
             "Keep original. Add incoming file to {side}: {}",
@@ -166,6 +185,7 @@ pub(in crate::dashboard) fn review(
 }
 
 fn details(
+    workspace: uuid::Uuid,
     source: Source<'_>,
     host: &Path,
     path: &str,
@@ -178,6 +198,7 @@ fn details(
     };
     let mut lines = vec![
         format!("BAY / {title}"),
+        format!("Draft ID: {workspace}"),
         format!(
             "HOST: {}",
             host.as_os_str().as_encoded_bytes().escape_ascii()
