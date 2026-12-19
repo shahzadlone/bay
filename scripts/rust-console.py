@@ -68,6 +68,27 @@ def exercise(bay, base):
     try:
         expect(b'2/2  /', b'> atlas-one', b'q quit')
         assert b'\x1b[?1004h' in captured
+        # A label longer than a line cannot push the identity off the screen
+        # or turn its trailing letters into shortcuts. Approval needs all pages.
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 12, 80, 0, 0))
+        send(b'R')
+        expect(b'Workspaces', first.encode())
+        long_name = b'preflight-' + b'x' * 166 + b'-checkpoint-escape'
+        send(b'l' + long_name + b'\r')
+        frame = expect(b'Page Down to review more', first.encode(), b'Workspace: atlas-one')
+        assert b'Confirm checkpoint?' not in frame
+        send(b'y')
+        expect(b'Enter open')
+        assert run('checkpoint', 'list', '--id', first) == before[0]
+        send(b'l' + long_name + b'\r')
+        expect(b'Page Down to review more')
+        send(b'\x1b[6~')
+        expect(first.encode(), b'checkpoint-escape', b'Confirm checkpoint?')
+        send(b'\x1b[5~')
+        expect(b'Page Down to review more', first.encode())
+        send(b'n')
+        expect(b'Enter open')
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 35, 132, 0, 0))
         send(b'fmv')
         expect(b'0/2', b'f:running m:Draft v:process', b'No matches')
         send(b'ff')
@@ -128,7 +149,7 @@ def exercise(bay, base):
         run('rename', 'atlas-timed', '--id', target)
         expect(b'2/2  /atl', b'> atlas-timed', target.encode(), b'Enter keep', b'Esc cancel', timeout=7)
         send(b'as\rc')
-        expect(b'2/2  /atlas', target.encode(), b'Confirm checkpoint?')
+        expect(b'BAY / Review', target.encode(), b'Confirm checkpoint?')
 
         # Losing focus cancels approval. The timer alone must not replace
         # the row during a fresh review, even after an external rename.
@@ -137,7 +158,7 @@ def exercise(bay, base):
         expect(b'> atlas-refocused', target.encode(), b'Enter open')
         assert [run('checkpoint', 'list', '--id', ident) for ident in ids] == before
         send(b'c')
-        expect(b'> atlas-refocused', b'Confirm checkpoint?')
+        expect(b'Workspace: atlas-refocused', target.encode(), b'Confirm checkpoint?')
         run('rename', 'atlas-changed', '--id', target)
         unchanged(b'atlas-changed', 5.4)
         send(b'y')
@@ -152,7 +173,7 @@ def exercise(bay, base):
         expect(b'No selection')
         assert b'Confirm' not in captured
         send(b'jc')
-        expect(b'> atlas-one', first.encode(), b'Confirm checkpoint?')
+        expect(b'Workspace: atlas-one', first.encode(), b'Confirm checkpoint?')
         send(b'n')
         expect(b'1/2  /atlas', first.encode(), b'q quit')
 

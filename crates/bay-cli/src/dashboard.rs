@@ -16,6 +16,7 @@ use std::{
     thread,
 };
 
+mod confirmation;
 mod details;
 mod history;
 mod refresh;
@@ -579,7 +580,7 @@ fn choose(
     monitor: &mut Monitor<'_, '_>,
 ) -> Result<&'static str> {
     let mut out = io::stdout();
-    let mut pending = None;
+    let mut pending: Option<&'static str> = None;
     let mut effect = String::new();
     let mut prior_search: Option<PriorSearch> = None;
     loop {
@@ -602,6 +603,22 @@ fn choose(
         let pos = filtered
             .iter()
             .position(|(index, _)| Some(*index) == selection.index);
+        if let Some(op) = pending.take() {
+            let row = filtered[pos.unwrap()].1;
+            if confirmation::review(
+                row,
+                op,
+                selection.label.as_deref(),
+                &effect,
+                inventory,
+                monitor,
+            )? {
+                return Ok(op);
+            }
+            selection.save_review = None;
+            selection.label = None;
+            continue;
+        }
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
         writeln!(
             out,
@@ -690,34 +707,6 @@ fn choose(
             )?;
         } else if compact {
             writeln!(out, " Read only · enlarge for actions · ? keys · q quit\r")?;
-        } else if let Some(op) = pending {
-            let detail = match op {
-                "open" => {
-                    "Resume the current terminal, or start the configured entry if none is running."
-                }
-                "start" => "Start the provider without opening an agent or terminal.",
-                "watch" => {
-                    "View terminal output only. Ctrl-] leaves the writer and the job running."
-                }
-                "stop" => {
-                    "End this run, including unsaved process memory. Durable workspace files remain."
-                }
-                "checkpoint-stop" => {
-                    "Save one stop checkpoint even under Manual. Stop only if capture succeeds. Unsaved process memory will be lost."
-                }
-                "checkpoint" => {
-                    "Pause Bay writers and save workspace files, not terminal memory or private home."
-                }
-                _ => unreachable!(),
-            };
-            writeln!(out, " {detail}\r")?;
-            if let Some(label) = &selection.label {
-                writeln!(out, " Label: \"{}\"\r", label.escape_default())?;
-            }
-            if !effect.is_empty() {
-                writeln!(out, " {effect}\r")?;
-            }
-            writeln!(out, " Confirm {op}? y to continue, Esc to cancel\r")?;
         } else if let Some(warning) = inventory.warning() {
             writeln!(out, " {warning} · q quit\r")?;
         } else if selected.is_some_and(|row| row["unavailable"] == true) {
@@ -738,15 +727,7 @@ fn choose(
         }
         write!(out, " {notice}")?;
         out.flush()?;
-        let event = monitor.read(inventory, pending.is_some())?;
-        if pending.is_some()
-            && (!monitor.visible() || matches!(event, Some(Event::Resize(..) | Event::Paste(_))))
-        {
-            pending = None;
-            selection.save_review = None;
-            continue;
-        }
-        let Some(Event::Key(key)) = event else {
+        let Some(Event::Key(key)) = monitor.read(inventory, false)? else {
             continue;
         };
         if key.kind != KeyEventKind::Press {
@@ -756,18 +737,8 @@ fn choose(
             return Ok("quit");
         }
         if !monitor.visible() {
-            if prior_search.is_none() && pending.is_none() && key.code == KeyCode::Char('q') {
+            if prior_search.is_none() && key.code == KeyCode::Char('q') {
                 return Ok("quit");
-            }
-            continue;
-        }
-        if let Some(op) = pending.take() {
-            if key.code == KeyCode::Char('y')
-                && key.modifiers.is_empty()
-                && terminal::size()? == (width, height)
-                && inventory.warning().is_none()
-            {
-                return Ok(op);
             }
             continue;
         }
@@ -841,10 +812,7 @@ fn choose(
             KeyCode::Char('S') => pending = Some("stop"),
             KeyCode::Char('c') => pending = Some("checkpoint"),
             KeyCode::Char('l') if rust && key.modifiers.is_empty() => match history::label() {
-                Ok(Some(label))
-                    if label.len() <= 512
-                        && label.escape_default().count() + 12 < usize::from(width) =>
-                {
+                Ok(Some(label)) if label.len() <= 512 => {
                     selection.label = Some(label);
                     pending = Some("checkpoint");
                 }

@@ -125,28 +125,42 @@ pub(in crate::dashboard) fn prompt(
         width >= 79 && height >= 6,
         "Enlarge terminal for text entry"
     );
-    let mut path = String::new();
+    let mut input = String::new();
+    let mut overflow = false;
     let mut out = io::stdout().lock();
     loop {
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
         writeln!(out, " BAY / {title}\r")?;
         writeln!(out, " {effect}\r")?;
         writeln!(out, " {field}. Enter previews / Esc cancels\r")?;
-        write!(out, " > {}", path.escape_default())?;
+        // Keep consuming text inside this modal. An overflow must never turn
+        // the tail of a path or label into library shortcuts.
+        let room = usize::from(width - 8);
+        let escaped = input.escape_default();
+        let skip = escaped.clone().count().saturating_sub(room);
+        if overflow {
+            write!(out, " Input too long. Esc or Enter cancels.")?;
+        } else if skip > 0 {
+            write!(out, " > ...")?;
+            for ch in escaped.skip(skip) {
+                write!(out, "{ch}")?;
+            }
+        } else {
+            write!(out, " > {escaped}")?;
+        }
         out.flush()?;
         match review_key((width, height))? {
             Some(code) => match code {
-                KeyCode::Enter if !path.is_empty() => return Ok(Some(path)),
+                KeyCode::Enter if !overflow && !input.is_empty() => return Ok(Some(input)),
                 KeyCode::Esc | KeyCode::Enter => return Ok(None),
                 KeyCode::Backspace => {
-                    path.pop();
+                    input.pop();
                 }
                 KeyCode::Char(c) if !c.is_control() => {
-                    path.push(c);
-                    require!(
-                        path.escape_default().count() + 4 < usize::from(width),
-                        "Text too long for terminal; use the CLI"
-                    );
+                    overflow |= input.len() + c.len_utf8() > 4096;
+                    if !overflow {
+                        input.push(c);
+                    }
                 }
                 _ => return Ok(None),
             },
