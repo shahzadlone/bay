@@ -3,6 +3,66 @@
 use crate::{Error, Result, Store};
 use std::path::Path;
 
+pub struct UndoReview {
+    pub id: String,
+    pub direction: &'static str,
+    pub recovery: bool,
+    pub changes: Vec<String>,
+}
+
+/// Use the same reversal and interrupted-transfer rules as `bay undo -n`.
+/// Never infer the write destination from a user-supplied verb.
+pub fn review_undo(ws: &Path, host: &Path, receipt: &str) -> Result<UndoReview> {
+    use crate::{
+        Pair, cli,
+        review::{Plan, Request},
+    };
+    let (store, state) = Store::load(ws)?;
+    if state.host != host {
+        return Err(Error::Unsafe("unapproved host path"));
+    }
+    let pair = Pair::open(ws, host)?;
+    pair.revalidate(&state)?;
+    let direction = store.plan(receipt)?.request.direction;
+    let request = Request {
+        direction,
+        from: None,
+        paths: Vec::new(),
+        choice: None,
+        save_as: None,
+        merge_dir: None,
+        undo: Some(receipt.to_owned()),
+    };
+    let plan = Plan::build(&pair, &state, &store, request, cli::now()?)?;
+    if !plan.executable() {
+        return Err(Error::Unsafe("no writes to undo"));
+    }
+    let changes = plan
+        .entries
+        .iter()
+        .map(|entry| {
+            let warning = if entry.automation_or_executable {
+                " [automation/executable]"
+            } else {
+                ""
+            };
+            format!(
+                "{:?} {}{warning}\nCurrent: {}\nAfter: {}",
+                entry.action,
+                entry.path.escape_default(),
+                cli::describe(entry.before.as_ref()),
+                cli::describe(entry.source.as_ref())
+            )
+        })
+        .collect();
+    Ok(UndoReview {
+        id: store.remember(&plan)?,
+        direction: direction.command(),
+        recovery: plan.recovery,
+        changes,
+    })
+}
+
 #[derive(serde::Serialize)]
 pub struct Receipt {
     pub id: String,

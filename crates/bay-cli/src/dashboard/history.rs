@@ -23,7 +23,7 @@ use std::{
     path::Path,
 };
 
-fn review_key(size: (u16, u16)) -> Result<Option<KeyCode>> {
+pub(super) fn review_key(size: (u16, u16)) -> Result<Option<KeyCode>> {
     loop {
         match modal_event()? {
             Event::Key(key) if key.kind == KeyEventKind::Press => {

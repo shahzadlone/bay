@@ -25,23 +25,7 @@ fn approve(lines: &[String], plan: &bay_reconcile::FileReview, absorb: bool) -> 
         width >= 79,
         "Enlarge terminal for complete review, or use the CLI"
     );
-    let cols = usize::from(width - 2);
-    // Values are escaped to ASCII. Keep each digest intact on a continuation
-    // line and count physical rows before exposing the confirmation key.
-    let mut rows = Vec::with_capacity(lines.len());
-    for line in lines {
-        require!(line.is_ascii(), "Cannot render transfer review safely");
-        let mut rest = line.as_str();
-        while rest.len() > cols {
-            let at = rest
-                .find(" sha256:")
-                .filter(|&n| n > 0 && n <= cols)
-                .unwrap_or(cols);
-            rows.push(&rest[..at]);
-            rest = &rest[at..];
-        }
-        rows.push(rest);
-    }
+    let rows = super::super::exchange::wrap(lines.iter().map(String::as_str), width)?;
     require!(
         usize::from(height) > rows.len() + 2,
         "Enlarge terminal for complete review, or use the CLI"

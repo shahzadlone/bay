@@ -1441,21 +1441,70 @@ def exercise(base, runsc, pi, soak):
             receipt = re.search(rb'Review: ([0-9a-f]{64})', screen)[1].decode()
             assert copy.read_text() == incoming
             assert target.read_text() == 'host conflict' and private.read_text() == 'draft conflict'
-            undo = json.loads(run('undo', receipt, '--id', source, '-n', '--json'))
-            run('undo', '--id', source, '--confirm', undo['plan_id'])
+            def reversal():
+                screen.clear()
+                os.write(fd, b'e')
+                wait(b'Exchange receipts')
+                wait(receipt.encode())
+                os.write(fd, b'u')
+                wait(b'U confirm Undo')
+                wait(b'Delete alternate')
+                wait(b'Destination: ' + direction)
+                wait(hashlib.sha256(incoming.encode()).hexdigest().encode())
+            reversal()
+            os.write(fd, confirm)
+            wait(b'Cancelled')
+            assert copy.read_text() == incoming
+            reversal()
+            copy.rename(dest / 'held')
+            copy.write_text('later edit')
+            os.write(fd, b'U')
+            wait(b'Exchange review failed:')
+            assert copy.read_text() == 'later edit'
+            (dest / 'held').replace(copy)
+            reversal()
+            os.write(fd, b'U')
+            wait(b'Undo committed')
             assert not copy.exists()
+            records = json.loads(run('exchange', 'receipts', '--id', source))
+            assert records[0]['undo_of'] == receipt
             screen.clear()
             os.write(fd, b'e')
             wait(b'Exchange receipts')
             wait(b'Undo of: ' + receipt.encode())
-            wait(b'Reversed by:')
-            wait(undo['plan_id'][-16:].encode())
-            assert b'Reversed by: ' + undo['plan_id'].encode() in screen.replace(b'\r\n ', b'')
+            os.write(fd, b'j')
+            wait(b'Reversed by: ' + records[0]['id'].encode())
             assert b'host conflict' not in screen and b'draft conflict' not in screen
             os.write(fd, b'q')
             wait(b'Enter open')
     terminal(['-i', '--id', source], b'Workspaces', keep_both)
     print('Keep both: saved and current Apply, Absorb, collision, stale approval and Undo passed')
+    for i in range(8):
+        (private.parent / f'batch{i}').write_text('approved')
+    paths = [arg for i in range(8) for arg in ('--path', f'batch{i}')]
+    batch = json.loads(run('apply', '--id', source, *paths, '-n', '--json'))['plan_id']
+    run('apply', '--id', source, '--confirm', batch)
+    def undo_pages(fd, wait, screen):
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
+        for answer in (b'U', b'\x1b[200~U\x1b[201~', b'\x1b[O' + b'U' + b'\x1b[I'):
+            screen.clear()
+            os.write(fd, b'eu')
+            wait(b'Page Down to review more')
+            assert b'U confirm Undo' not in screen
+            os.write(fd, answer)
+            wait(b'Cancelled')
+            assert all((host / f'batch{i}').read_text() == 'approved' for i in range(8))
+        screen.clear()
+        os.write(fd, b'eu')
+        wait(b'Delete batch0')
+        wait(b'Page Down to review more')
+        os.write(fd, b'\x1b[6~')
+        wait(b'Delete batch7')
+        wait(b'U confirm Undo')
+        os.write(fd, b'U')
+        wait(b'Undo committed')
+        assert all(not (host / f'batch{i}').exists() for i in range(8))
+    terminal(['-i', '--id', source], b'Workspaces', undo_pages)
     config = private.parent.parent / 'bay.toml'
     config.write_text(config.read_text() + '\n[checkpoints]\nallow_pinning=false\n')
     approval = run('config', 'refresh', '--id', source, '-n').split('Review ID: ')[1].splitlines()[0]

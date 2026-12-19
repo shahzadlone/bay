@@ -18,6 +18,7 @@ use std::{
 
 mod confirmation;
 mod details;
+mod exchange;
 mod history;
 mod refresh;
 use refresh::{Inventory, Monitor};
@@ -374,9 +375,15 @@ fn snapshot(
     })?;
     // Join the Git observer before opening any writer lock. A concurrently
     // spawned helper can inherit a flock until exec, even with CLOEXEC.
-    if matches!(action, "plan" | "help" | "receipts") {
+    if action == "receipts" {
+        *notice =
+            exchange::show(root, &inventory.items[selection.index.unwrap()]).unwrap_or_else(|e| {
+                format!("Exchange review failed: {}", e.to_string().escape_debug())
+            });
+    }
+    if matches!(action, "plan" | "help") {
         let selected = selection.index.map(|index| &inventory.items[index]);
-        *notice = match details::show(root, selected, action) {
+        *notice = match details::show(root, selected, action == "help") {
             Ok(()) => String::new(),
             Err(e) => format!("Preview unavailable: {}", e.to_string().escape_debug()),
         };

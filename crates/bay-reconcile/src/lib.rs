@@ -4,7 +4,7 @@
 mod cli;
 mod merge;
 mod receipts;
-pub use receipts::{Receipt, receipts};
+pub use receipts::{Receipt, UndoReview, receipts, review_undo};
 mod review;
 mod store;
 mod transaction;
