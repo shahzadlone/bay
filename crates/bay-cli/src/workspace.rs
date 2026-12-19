@@ -112,7 +112,7 @@ pub(crate) fn guided_draft(root: &Path) -> Result<Option<Uuid>> {
     );
     let folder = std::env::current_dir()?;
     let name = prompt(&format!(
-        "Unbound folder {folder:?} · create a process Draft (blank cancels)\nName: "
+        "Unbound folder {folder:?} · review a new Draft (blank cancels)\nName: "
     ))?;
     if name.is_empty() {
         return Ok(None);
@@ -267,6 +267,28 @@ fn review_source(src: &Path, inventory: bool) -> Result<bay_history::SeedReview>
         );
     }
     Ok(seed)
+}
+
+fn approve_source(source: Option<(&Path, &bay_history::SeedReview)>) -> Result<bool> {
+    if source.is_some() {
+        eprintln!("Type files to list all paths before approval. Blank cancels.");
+    }
+    loop {
+        let answer = prompt("Type create to approve: ")?;
+        match (answer.as_str(), source) {
+            ("files", Some((path, reviewed))) => {
+                eprintln!("Kind · mode · logical bytes · escaped path");
+                let mut output = io::BufWriter::new(io::stderr().lock());
+                let listed = bay_history::review_seed(path, Some(&mut output), &mut |_| {})?;
+                require!(
+                    &listed == reviewed,
+                    "source changed during enrollment; review again"
+                );
+            }
+            ("create", _) => return Ok(true),
+            _ => return Ok(false),
+        }
+    }
 }
 
 fn enrollment_id(confirmation: Option<&str>) -> Result<Uuid> {
@@ -437,7 +459,7 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
             *token == enrollment_review(&locked, &storage, seed.as_ref(), &tools, low)?,
             "enrollment changed; run -n and review again"
         );
-    } else if !opt.yes && prompt("Type create to approve: ")? != "create" {
+    } else if !opt.yes && !approve_source(workspace.source.as_deref().zip(seed.as_ref()))? {
         return Ok(None);
     }
     let registry = store::lock(root)?;

@@ -706,13 +706,25 @@ def exercise(base, runsc, pi, soak):
         step(b'cancelled\r', b'Type copy:')
         step(b'copy\r', b'Type create')
         assert b'Check possible private input: .env.local' in screen
-        assert b'synthetic-private-value' not in screen
+        assert b'Type files' in screen and b'synthetic-private-value' not in screen
+        step(b'files\r', b'Type create')
+        assert b'\t.env.local' in screen and b'\twork' in screen and b'synthetic-private-value' not in screen
+        assert json.loads(run('list', '--json')) == []
         step(b'no\r', b'Creation cancelled')
         (cwd / '.env.local').unlink()
         assert json.loads(run('list', '--json')) == []
+        step(b'n', b'Name:')
+        step(b'drift\r', b'Type copy:')
+        step(b'copy\r', b'Type create')
+        (cwd / 'work').write_text('changed')
+        step(b'files\r', b'source changed during enrollment')
+        assert json.loads(run('list', '--json')) == []
+        (cwd / 'work').write_text('before')
         step(b'/nomatch\rn', b'Name:')
         step(b'guided\r', b'Type copy:')
         step(b'copy\r', b'Type create')
+        step(b'files\r', b'Type create')
+        assert b'\twork' in screen
         step(b'create\r', b'not started')
         wait(b'> guided')
         created, = json.loads(run('list', '--json'))

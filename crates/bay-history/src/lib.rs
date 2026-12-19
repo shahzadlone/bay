@@ -293,7 +293,7 @@ pub fn verify_protected(ws: &Path) -> Result<()> {
 
 /// The content digest deliberately excludes directory identity for portable
 /// copies. Enrollment also needs the identity of the reviewed host root.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, PartialEq, Eq)]
 pub struct SeedReview {
     root: tree::Identity,
     pub digest: String,
