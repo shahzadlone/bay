@@ -2856,6 +2856,35 @@ fn inventory_includes_ignored_files_without_disclosing_contents_or_control_seque
 }
 
 #[test]
+fn enrollment_bounds_nested_private_input_warnings_and_escapes_names() {
+    let f = Fixture::new();
+    let dir = f.src.join("nested\nfolder");
+    fs::create_dir(&dir).unwrap();
+    for name in [
+        ".env",
+        ".env.local",
+        ".netrc",
+        ".npmrc",
+        "auth.json",
+        "credentials.json",
+        "id_ed25519",
+        "private.key",
+        "test.pem",
+        ".git-credentials",
+    ] {
+        fs::write(dir.join(name), "synthetic-private-value").unwrap();
+    }
+    let result = f.run(&["enroll", "demo", "--from", ".", "--quiesced", "-n"]);
+    assert!(result.status.success());
+    let report = String::from_utf8(result.stderr).unwrap();
+    assert!(report.contains(r"Check possible private input: nested\nfolder/.env.local"));
+    assert!(report.contains("2 more possible private inputs"));
+    assert_eq!(report.matches("Check possible private input:").count(), 8);
+    assert!(!report.contains("synthetic-private-value"));
+    assert!(f.json(&["list", "--json"]).as_array().unwrap().is_empty());
+}
+
+#[test]
 fn enrollment_confirmation_fences_configuration_storage_tools_and_retired_ids() {
     let f = Fixture::new();
     let args = ["enroll", "demo", "--from", ".", "--quiesced"];

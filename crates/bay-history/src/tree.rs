@@ -295,6 +295,13 @@ impl Tree {
         })
     }
 
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
+        self.entries
+            .keys()
+            .map(String::as_str)
+            .filter(|p| !p.is_empty())
+    }
+
     /// One line per reviewed path. Do not print content, link targets or
     /// per-file digests. Escape even printable Unicode to avoid bidi controls.
     pub(crate) fn write_inventory(&self, out: &mut dyn io::Write) -> Result<()> {

@@ -220,6 +220,55 @@ pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
     create(root, Enroll::try_parse_from(args)?, false)
 }
 
+fn review_source(src: &Path, inventory: bool) -> Result<bay_history::SeedReview> {
+    const LIMIT: usize = 8;
+    let mut count = 0;
+    let mut list = inventory.then(|| io::BufWriter::new(io::stdout().lock()));
+    let seed = bay_history::review_seed(
+        src,
+        list.as_mut().map(|out| out as &mut dyn Write),
+        &mut |path| {
+            let leaf = path.rsplit('/').next().unwrap();
+            if matches!(
+                leaf,
+                ".env"
+                    | ".netrc"
+                    | ".npmrc"
+                    | ".pypirc"
+                    | ".git-credentials"
+                    | ".ssh"
+                    | ".aws"
+                    | ".gnupg"
+                    | ".kube"
+                    | "id_rsa"
+                    | "id_ed25519"
+                    | "credentials.json"
+                    | "auth.json"
+            ) || leaf.starts_with(".env.")
+                || leaf.ends_with(".pem")
+                || leaf.ends_with(".key")
+            {
+                count += 1;
+                if count <= LIMIT {
+                    eprintln!("Check possible private input: {}", path.escape_default());
+                }
+            }
+        },
+    )?;
+    if count > LIMIT {
+        eprintln!(
+            "{} more possible private inputs. Review with -n --inventory.",
+            count - LIMIT
+        );
+    }
+    if count > 0 {
+        eprintln!(
+            "These names are hints only. Remove private data first: workspace files are visible to the agent and retained in Beginning."
+        );
+    }
+    Ok(seed)
+}
+
 fn enrollment_id(confirmation: Option<&str>) -> Result<Uuid> {
     let Some(value) = confirmation else {
         return Ok(Uuid::new_v4());
@@ -322,11 +371,7 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
     check_overlap(root, &workspace, None)?;
     let seed = if let Some(src) = &workspace.source {
         crate::portable::warn_project_inputs(src)?;
-        let seed = if opt.inventory {
-            bay_history::review_seed(src, Some(&mut io::BufWriter::new(io::stdout().lock())))?
-        } else {
-            bay_history::review_seed(src, None)?
-        };
+        let seed = review_source(src, opt.inventory)?;
         eprintln!(
             "{} files/links · {} logical file bytes · includes ignored files and Git metadata\nSource SHA-256: {}",
             seed.files, seed.bytes, seed.digest

@@ -582,6 +582,7 @@ def exercise(base, runsc, pi, soak):
     # Separate library so later coverage can still start with an empty registry.
     env['BAY_HOME'] = str(base / 'creation')
     run('init')
+    (cwd / '.env.local').write_text('synthetic-private-value')
     def guided(fd, wait, screen):
         def step(keys, marker):
             screen.clear()
@@ -593,7 +594,10 @@ def exercise(base, runsc, pi, soak):
         step(b'n', b'Name:')
         step(b'cancelled\r', b'Type copy:')
         step(b'copy\r', b'Type create')
+        assert b'Check possible private input: .env.local' in screen
+        assert b'synthetic-private-value' not in screen
         step(b'no\r', b'Creation cancelled')
+        (cwd / '.env.local').unlink()
         assert json.loads(run('list', '--json')) == []
         step(b'/nomatch\rn', b'Name:')
         step(b'guided\r', b'Type copy:')

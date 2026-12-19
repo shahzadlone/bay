@@ -301,8 +301,15 @@ pub struct SeedReview {
     pub bytes: u64,
 }
 
-pub fn review_seed(path: &Path, inventory: Option<&mut dyn std::io::Write>) -> Result<SeedReview> {
+pub type SeedVisitor<'review> = dyn FnMut(&str) + 'review;
+
+pub fn review_seed(
+    path: &Path,
+    inventory: Option<&mut dyn std::io::Write>,
+    inspect: &mut SeedVisitor<'_>,
+) -> Result<SeedReview> {
     let seed = Tree::scan(path, None)?;
+    seed.paths().for_each(inspect);
     if let Some(out) = inventory {
         seed.write_inventory(out)?;
     }
