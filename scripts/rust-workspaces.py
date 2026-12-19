@@ -459,7 +459,7 @@ def exercise(base, runsc, pi, soak):
             raise RuntimeError((args, p.returncode, p.stdout, p.stderr))
         return p.stdout.strip()
 
-    def terminal(args, marker, action, pointer=None, proof=b'proof=81'):
+    def terminal(args, marker, action, pointer=None, proof=b'proof=81', *, detach=True):
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 35, 132, 0, 0))
         process = subprocess.Popen([BAY, *args], cwd=cwd, env=env, stdin=slave, stdout=slave, stderr=slave)
@@ -483,7 +483,7 @@ def exercise(base, runsc, pi, soak):
             expect(marker)
             if callable(action):
                 action(master, expect, screen)
-                if process.poll() is None:
+                if detach and process.poll() is None:
                     os.write(master, b'q' if args[:1] in (['-i'], ['--interactive']) else b'\x1d')
             elif action == b'\x1d':
                 os.write(master, action)
@@ -1409,6 +1409,50 @@ def exercise(base, runsc, pi, soak):
         if (policy.parent / 'control.sock').exists():
             run('emergency-stop', last)
     print('Last writer: compact, resized and modified-key reviews retained control; explicit Stop saved once')
+    task = run('enroll', 'one-shot', '--empty', '--entry', 'exec', '--network', 'off',
+               '--yes', '--', '/bin/bash', '-c', 'echo ran >> proof; echo ready; read -r answer; exit 23')
+    job = state / 'workspaces' / task
+    # Keep the supervisor available between exit and explicit Stop. The
+    # standalone empty policy would otherwise race the operator's Stop.
+    policy = job / 'bay.toml'
+    policy.write_text(policy.read_text() + '\n[lifecycle]\non_empty="keep"\n')
+    refresh = ['config', 'refresh', '--id', task]
+    revision = run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0]
+    run(*refresh, '--confirm', revision)
+    def receipt():
+        return json.loads(run('entry', 'status', '--id', task))['one_shot']
+    def preview_task(expected):
+        def inspect(fd, wait, screen):
+            os.write(fd, b'p')
+            wait(expected)
+            assert b'echo ran' not in screen
+            os.write(fd, b'q')
+            wait(b'Enter open')
+        terminal(['-i', '--id', task], b'Workspaces', inspect)
+    try:
+        preview_task(b'One-shot: Unclaimed')
+        assert receipt() == {'state': 'unclaimed'} and not (job / 'project/proof').exists()
+        def finish(fd, wait, screen):
+            os.write(fd, b'exit 0\r')
+        terminal(['open', task], b'ready', finish, detach=False)
+        preview_task(b'One-shot: Exited 23')
+        run('stop', task)
+        assert receipt() == {'state': 'exited', 'code': 23}
+        terminal(['shell', task], b'Ctrl-]', finish, detach=False)
+        run('stop', task)
+        assert receipt() == {'state': 'exited', 'code': 23}
+        run('entry', 'reset', '--id', task)
+        terminal(['open', task], b'ready', b'\x1d')
+        interrupt(job)
+        run('start', task)
+        run('stop', task)
+        preview_task(b'One-shot: Claimed')
+        assert receipt() == {'state': 'claimed'}
+        assert (job / 'project/proof').read_text() == 'ran\nran\n'
+    finally:
+        if (job / 'control.sock').exists():
+            run('emergency-stop', task)
+    print('One-shot: no preview side effects, exact exit, manual shell, reset and supervisor loss passed')
     shared = base / 'shared-shortcut'
     shared.mkdir()
     previous = cwd

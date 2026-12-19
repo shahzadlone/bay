@@ -388,6 +388,7 @@ struct Run<'a> {
     scope: Scope,
     broker: Option<bay_broker::Broker>,
     job: Option<(File, Child)>,
+    one_shot: bool,
     writer: Option<UnixStream>,
     watchers: Vec<UnixStream>,
     tail: std::collections::VecDeque<u8>,
@@ -415,6 +416,7 @@ impl Run<'_> {
         require!(!argv.is_empty(), "no automatic entry; use bay shell");
         let kind = if shell { "shell" } else { &self.cfg.entry.kind };
         self.job = Some(self.spawn_terminal(kind, &argv, true)?);
+        self.one_shot = kind == "exec";
         self.empty.busy();
         Ok(())
     }
@@ -599,7 +601,13 @@ impl Run<'_> {
                 self.writer = None;
             }
         }
-        if child.try_wait()?.is_some() {
+        if let Some(exit) = child.try_wait()? {
+            if self.one_shot {
+                let entry = &self.cfg.entry;
+                if let Err(e) = bay_entry::record_exit(self.ws, &entry.argv, &entry.path()?, exit) {
+                    self.problem = Some(format!("Could not record one-shot exit: {e}"));
+                }
+            }
             self.tail.clear();
             self.job = None;
             self.writer = None;
@@ -708,6 +716,7 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         writer: None,
         watchers: vec![],
         job: None,
+        one_shot: false,
         tail: Default::default(),
         lease: Uuid::new_v4(),
         pending: None,

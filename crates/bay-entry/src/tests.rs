@@ -294,6 +294,45 @@ fn rejects_session_overrides_and_bad_options_before_persisting() -> Result<()> {
 }
 
 #[test]
+fn one_shot_exit_requires_an_unfinished_claim_and_never_enables_replay() -> Result<()> {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+    let dir = tempdir()?;
+    let ws = dir.path();
+    let cmd = argv(&["tool", "private argument"]);
+    let status = || one_shot(ws, &cmd, CWD);
+    let exit = |raw| record_exit(ws, &cmd, CWD, ExitStatus::from_raw(raw));
+    assert_eq!(status()?, OneShot::Unclaimed);
+    assert!(exit(0).is_err());
+    prepare(ws, "exec", &cmd, CWD)?;
+    assert_eq!(status()?, OneShot::Claimed);
+    assert_eq!(one_shot(ws, &cmd, "/work/repo")?, OneShot::Unclaimed);
+    exit(23 << 8)?;
+    assert!(exit(0).is_err());
+    assert_eq!(status()?, OneShot::Exited { code: 23 });
+    assert!(matches!(
+        prepare(ws, "exec", &cmd, CWD),
+        Err(Error::Claimed)
+    ));
+    reset(ws, "exec", &cmd, CWD)?;
+    prepare(ws, "exec", &cmd, CWD)?;
+    exit(15)?;
+    assert_eq!(status()?, OneShot::Signaled { signal: 15 });
+    let file = ws.join(receipt(&cmd, CWD));
+    assert!(!fs::read_to_string(&file)?.contains("private argument"));
+    fs::write(&file, r#"{"state":"unclaimed"}"#)?;
+    assert!(matches!(status(), Err(Error::Record)));
+    assert!(matches!(
+        prepare(ws, "exec", &cmd, CWD),
+        Err(Error::Claimed)
+    ));
+    fs::remove_file(&file)?;
+    symlink("missing", file)?;
+    assert!(status().is_err());
+    Ok(())
+}
+
+#[test]
 fn one_shot_claim_survives_reconfiguration_and_resets_only_exact_argv_and_cwd() -> Result<()> {
     let dir = tempdir()?;
     let ws = dir.path();

@@ -131,6 +131,61 @@ fn claim(ws: &File, argv: &[String], cwd: &str) -> Result<()> {
     Ok(())
 }
 
+/// A claim precedes spawn. Only a reaped, admitted primary can supply a
+/// terminal status. Neither a claim nor an exit proves application effects.
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum OneShot {
+    Unclaimed,
+    Claimed,
+    Exited { code: u8 },
+    Signaled { signal: u8 },
+}
+
+fn read_claim(root: &File, name: &str) -> Result<OneShot> {
+    let Some(data) = history::small(root, name, 128)? else {
+        return Ok(OneShot::Unclaimed);
+    };
+    // Empty files are also the on-disk format from before exit reporting.
+    if data.is_empty() {
+        return Ok(OneShot::Claimed);
+    }
+    match serde_json::from_slice(&data) {
+        Ok(status @ (OneShot::Exited { .. } | OneShot::Signaled { signal: 1..=64 })) => Ok(status),
+        _ => Err(Error::Record),
+    }
+}
+
+pub fn one_shot(ws: &Path, argv: &[String], cwd: &str) -> Result<OneShot> {
+    validate("exec", argv, cwd)?;
+    read_claim(&history::workspace(ws)?, &receipt(argv, cwd))
+}
+
+/// Under the supervisor's exclusive lock, replace the empty claim atomically.
+/// A failed publication leaves the command ineligible for replay.
+pub fn record_exit(
+    ws: &Path,
+    argv: &[String],
+    cwd: &str,
+    exit: std::process::ExitStatus,
+) -> Result<()> {
+    use std::os::unix::process::ExitStatusExt;
+    validate("exec", argv, cwd)?;
+    let root = history::workspace(ws)?;
+    let name = receipt(argv, cwd);
+    if read_claim(&root, &name)? != OneShot::Claimed {
+        return Err(Error::Record);
+    }
+    let result = match (exit.code(), exit.signal()) {
+        (Some(code @ 0..=255), _) => OneShot::Exited { code: code as u8 },
+        (_, Some(signal @ 1..=64)) => OneShot::Signaled {
+            signal: signal as u8,
+        },
+        _ => return Err(Error::Record),
+    };
+    history::save(&root, &name, &result)
+}
+
 /// Claim a one-shot entry or pin the native session *before* spawning. An
 /// interrupted launch never grants permission to repeat the command.
 pub fn prepare(ws: &Path, kind: &str, argv: &[String], cwd: &str) -> Result<Vec<String>> {

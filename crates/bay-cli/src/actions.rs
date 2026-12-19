@@ -637,9 +637,19 @@ pub(crate) fn stopped_at(
         }
         "entry" => match rest {
             [op] if op == "status" => {
-                return output(
-                    &serde_json::json!({"entry":cfg.entry,"omp":bay_entry::selected(ws, "omp")?,"pi":bay_entry::selected(ws, "pi")?}),
-                );
+                let mut status = serde_json::json!({
+                    "entry":cfg.entry,
+                    "omp":bay_entry::selected(ws, "omp")?,
+                    "pi":bay_entry::selected(ws, "pi")?
+                });
+                if cfg.entry.kind == "exec" {
+                    status["one_shot"] = serde_json::to_value(bay_entry::one_shot(
+                        ws,
+                        &cfg.entry.argv,
+                        &cfg.entry.path()?,
+                    )?)?;
+                }
+                return output(&status);
             }
             [op] if op == "reset" => bay_entry::reset(
                 ws,

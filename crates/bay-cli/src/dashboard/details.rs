@@ -81,7 +81,17 @@ fn history(ws: &Path) -> String {
 }
 
 fn conversation(ws: &Path, cfg: &crate::config::Config, phase: &str) -> Result<String> {
-    use bay_entry::Conversation;
+    use bay_entry::{Conversation, OneShot};
+    if cfg.entry.kind == "exec" && !cfg.barrier.private_kernel() {
+        let result = match bay_entry::one_shot(ws, &cfg.entry.argv, &cfg.entry.path()?) {
+            Ok(OneShot::Unclaimed) => "Unclaimed - eligible on next entry launch".into(),
+            Ok(OneShot::Claimed) => "Claimed - no exit observed; no automatic replay".into(),
+            Ok(OneShot::Exited { code }) => format!("Exited {code} - no automatic replay"),
+            Ok(OneShot::Signaled { signal }) => format!("Signal {signal} - no automatic replay"),
+            Err(_) => "Cannot verify claim - inspect before opening".into(),
+        };
+        return Ok(format!("\nOne-shot: {result}"));
+    }
     if !matches!(cfg.entry.kind.as_str(), "omp" | "pi") {
         return Ok(String::new());
     }
