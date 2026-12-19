@@ -713,6 +713,9 @@ pub(crate) fn stopped_at(
         }
         "config" | "profile" => match rest {
             [verb] if verb == "explain" => println!("{}", toml::to_string_pretty(&cfg)?),
+            [verb, flag] if verb == "explain" && flag == "--sources" => {
+                return output(&config::explain_sources(root, ws, &cfg)?);
+            }
             [verb] if verb == "status" || verb == "refresh" => {
                 return workspace::review(root, ws, &cfg, None);
             }
@@ -724,7 +727,7 @@ pub(crate) fn stopped_at(
             }
             _ => {
                 return Err(Error::Refused(
-                    "config explain | config refresh [-n | --confirm PLAN]".into(),
+                    "config explain [--sources] | config refresh [-n | --confirm PLAN]".into(),
                 ));
             }
         },

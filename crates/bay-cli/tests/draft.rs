@@ -316,6 +316,83 @@ fn trash_refuses_running_or_unresolved_state() {
 }
 
 #[test]
+fn explain_attributes_current_inputs_without_rewriting_the_approved_lock() {
+    let f = Fixture::new();
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "[entry]\nkind='exec'\nargv=['old']\n[checkpoints]\nretain=8\n[lifecycle]\non_empty='keep'\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let path = f._dir.path().join("daily.toml");
+    fs::write(&path, "schema=1\n[settings.entry]\nkind='shell'\n[settings.checkpoints]\nfrequency='frequent'\nretain=6\n").unwrap();
+    let diff = f.ok(&[
+        "profile",
+        "diff",
+        "--channel",
+        "daily",
+        path.to_str().unwrap(),
+    ]);
+    let pin = diff.split_whitespace().last().unwrap();
+    f.ok(&[
+        "profile",
+        "publish",
+        "--channel",
+        "daily",
+        "--approve-scope",
+        pin,
+    ]);
+    let id = f.ok(&[
+        "enroll",
+        "explain",
+        "--from",
+        ".",
+        "--quiesced",
+        "--profile",
+        "daily",
+        "--yes",
+    ]);
+    let ws = f.root.join("workspaces").join(id);
+    let lock = read(&ws.join("bay.lock"));
+    let explain = ["config", "explain", "--sources"];
+    let before = f.json(&explain);
+    assert_eq!(before["pending"], false);
+    assert_eq!(
+        before["candidate_sources"]["entry.kind"],
+        before["candidate"]["pins"][0]
+    );
+    assert_eq!(before["candidate_sources"]["entry.argv"], "built-in");
+    assert_eq!(before["candidate"]["entry"]["argv"], serde_json::json!([]));
+    assert_eq!(
+        before["candidate_sources"]["lifecycle.on_empty"],
+        "defaults.toml"
+    );
+    assert_eq!(
+        before["candidate_sources"]["checkpoints.on_open"],
+        "checkpoints.frequency"
+    );
+    assert_eq!(before["active"]["checkpoints"]["on_open"], true);
+    let local = ws.join("bay.toml");
+    fs::write(
+        &local,
+        format!("{}\n[checkpoints]\nretain=2\non_open=false\n", read(&local)),
+    )
+    .unwrap();
+    fs::write(f.src.join("bay.toml"), "[network]\nmode='off'\n").unwrap();
+    let after = f.json(&explain);
+    assert_eq!(after["pending"], true);
+    assert_eq!(after["active"], before["active"]);
+    assert_eq!(after["candidate"]["checkpoints"]["retain"], 2);
+    assert_eq!(after["active"]["checkpoints"]["retain"], 6);
+    assert_eq!(
+        after["candidate_sources"]["checkpoints.on_open"],
+        "bay.toml"
+    );
+    assert_eq!(after["candidate_sources"]["network.mode"], "built-in");
+    fs::write(local, "invalid = [").unwrap();
+    f.bad(&explain);
+    assert_eq!(f.ok(&["config", "explain"]), lock.trim());
+    assert_eq!(read(&ws.join("bay.lock")), lock);
+}
+
+#[test]
 fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
     let f = Fixture::new();
     let data = f._dir.path().join("notes");

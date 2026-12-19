@@ -377,11 +377,15 @@ impl Config {
     }
 }
 
+fn replaces_section(key: &str, value: &toml::Value) -> bool {
+    key == "entry" || key == "barrier" && value.get("kind").is_some()
+}
+
 fn merge(base: &mut toml::Table, overlay: toml::Table) {
     for (key, value) in overlay {
         // Provider and image form one selection. Never carry an unrelated
         // image into a Process override or a recovered workspace.
-        if !(key == "entry" || key == "barrier" && value.get("kind").is_some()) {
+        if !replaces_section(&key, &value) {
             if let (Some(toml::Value::Table(existing)), toml::Value::Table(new)) =
                 (base.get_mut(&key), &value)
             {
@@ -438,8 +442,42 @@ pub(crate) fn resolve(root: &Path, text: &str, generation: u64) -> Result<Config
 }
 
 fn preferences(root: &Path, text: &str, generation: u64) -> Result<Config> {
+    read_preferences(root, text, generation, None)
+}
+
+type Sources = std::collections::BTreeMap<String, String>;
+
+fn note_sources(sources: &mut Sources, name: &str, layer: &toml::Table) {
+    for (section, value) in layer {
+        if !matches!(
+            section.as_str(),
+            "entry" | "barrier" | "network" | "checkpoints" | "lifecycle" | "updates"
+        ) {
+            continue;
+        }
+        let prefix = format!("{section}.");
+        if replaces_section(section, value) || !value.is_table() {
+            sources.retain(|key, _| !key.starts_with(&prefix));
+        }
+        if let Some(fields) = value.as_table() {
+            for field in fields.keys() {
+                sources.insert(format!("{prefix}{field}"), name.to_owned());
+            }
+        }
+    }
+}
+
+fn read_preferences(
+    root: &Path,
+    text: &str,
+    generation: u64,
+    mut trace: Option<&mut Sources>,
+) -> Result<Config> {
     let local: toml::Table = toml::from_str(text)?;
     let mut table: toml::Table = toml::from_str(BASE)?;
+    if let Some(sources) = trace.as_deref_mut() {
+        note_sources(sources, "built-in", &table);
+    }
     let defaults = root.join("defaults.toml");
     if defaults.try_exists()? {
         let overlay: toml::Table = toml::from_str(&store::read(&defaults)?)?;
@@ -462,6 +500,9 @@ fn preferences(root: &Path, text: &str, generation: u64) -> Result<Config> {
                 .is_none_or(|v| v.as_integer() == Some(1)),
             "unsupported defaults schema"
         );
+        if let Some(sources) = trace.as_deref_mut() {
+            note_sources(sources, "defaults.toml", &overlay);
+        }
         merge(&mut table, overlay);
     }
     let names: Vec<String> = local
@@ -482,6 +523,9 @@ fn preferences(root: &Path, text: &str, generation: u64) -> Result<Config> {
             )),
             "profile cannot set workspace identity or access"
         );
+        if let Some(sources) = trace.as_deref_mut() {
+            note_sources(sources, &pin, &settings);
+        }
         merge(&mut table, settings);
         pins.push(pin);
     }
@@ -491,6 +535,9 @@ fn preferences(root: &Path, text: &str, generation: u64) -> Result<Config> {
             .any(|k| local.contains_key(*k)),
         "lock fields in workspace preferences"
     );
+    if let Some(sources) = trace {
+        note_sources(sources, "bay.toml", &local);
+    }
     merge(&mut table, local);
     table.insert("profiles".into(), toml::Value::try_from(names)?);
     table.insert("pins".into(), toml::Value::try_from(pins)?);
@@ -518,16 +565,61 @@ pub(crate) fn offline_lock(root: &Path, text: &str, barrier: &Barrier) -> Result
     Ok(cfg)
 }
 
+fn settings(config: &Config) -> serde_json::Value {
+    serde_json::json!({
+        "barrier": {"kind": config.barrier.kind, "image": config.barrier.image},
+        "entry": config.entry, "network": config.network, "checkpoints": config.checkpoints.effective(),
+        "lifecycle": config.lifecycle, "updates": config.updates, "profiles": config.profiles, "pins": config.pins,
+    })
+}
+
+/// Attribute today's candidate, not the historical inputs to the approved lock.
+pub(crate) fn explain_sources(
+    root: &Path,
+    ws: &Path,
+    active: &Config,
+) -> Result<serde_json::Value> {
+    let mut sources = Sources::new();
+    let candidate = candidate_settings(root, ws, active, Some(&mut sources))?;
+    let proposed = settings(&candidate);
+    for section in ["entry", "lifecycle", "checkpoints"] {
+        for field in proposed[section].as_object().unwrap().keys() {
+            let fallback = match (section, field.as_str()) {
+                ("checkpoints", "on_open" | "on_stop" | "on_handoff" | "before_write") => {
+                    "checkpoints.frequency"
+                }
+                _ => "built-in",
+            };
+            sources
+                .entry(format!("{section}.{field}"))
+                .or_insert_with(|| fallback.into());
+        }
+    }
+    Ok(serde_json::json!({
+        "id": active.id, "generation": active.generation, "pending": candidate != *active,
+        "active": settings(active), "candidate": proposed, "candidate_sources": sources,
+    }))
+}
+
 /// Compare policy inputs without opening a runtime image or installing files.
 pub(crate) fn pending(root: &Path, ws: &Path, active: &Config) -> Result<bool> {
+    Ok(candidate_settings(root, ws, active, None)? != *active)
+}
+
+fn candidate_settings(
+    root: &Path,
+    ws: &Path,
+    active: &Config,
+    trace: Option<&mut Sources>,
+) -> Result<Config> {
     let text = store::read(&ws.join("bay.toml"))?;
-    let mut candidate = preferences(root, &text, active.generation)?;
+    let mut candidate = read_preferences(root, &text, active.generation, trace)?;
     candidate
         .barrier
         .inventory
         .clone_from(&active.barrier.inventory);
     candidate.validate()?;
-    Ok(candidate != *active)
+    Ok(candidate)
 }
 
 pub(crate) fn resolve_source(
