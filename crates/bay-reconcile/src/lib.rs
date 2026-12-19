@@ -3,6 +3,8 @@
 
 mod cli;
 mod merge;
+mod receipts;
+pub use receipts::{Receipt, receipts};
 mod review;
 mod store;
 mod transaction;

@@ -25,6 +25,7 @@ S   Review Stop. Durable files remain. Unsaved process memory is lost.
 c   Review a workspace save. l names a save. C requests a checkpoint before Stop.
 h   Browse history, compare, verify, pin or review recovery.
 a   Review Apply from the private Draft to the host.
+e   Inspect exchange receipts and interrupted transfers without writing.
 b   Review Absorb from the host into the private Draft.
 Rust workspace history and transfer actions do not apply to legacy VMs.
 q   Leave the library. Quitting does not stop a workspace.";
@@ -169,14 +170,62 @@ fn plan(root: &Path, row: &Value) -> Result<String> {
     ))
 }
 
-pub(super) fn show(root: &Path, selected: Option<&Value>, help: bool) -> Result<()> {
+fn exchanges(root: &Path, row: &Value) -> Result<String> {
+    use std::fmt::Write as _;
+    let cfg = current(root, row)?;
+    let ws = root.join("workspaces").join(text(row, "id"));
+    let records = crate::actions::exchange_receipts(root, &ws, &cfg, None)?;
+    let mut summary = format!(
+        "{} / {}\nLocal records only. No file comparison or write.\n",
+        cfg.name, cfg.id
+    );
+    if records.is_empty() {
+        summary.push_str("No committed or pending exchanges.");
+    }
+    for record in records {
+        let label = if record.pending {
+            "Interrupted - review recovery"
+        } else if record.recovery {
+            "Recovery committed"
+        } else if record.reversed_by.is_some() {
+            "Reversed"
+        } else {
+            "Committed"
+        };
+        let _ = writeln!(
+            summary,
+            "\n{label} / {} / {} planned writes\n{}",
+            record.direction, record.writes, record.id
+        );
+        if let Some(id) = record.undo_of {
+            let _ = writeln!(summary, "Undo of: {id}");
+        }
+        if let Some(id) = record.reversed_by {
+            let _ = writeln!(summary, "Reversed by: {id}");
+        } else if cfg.workspace.exchange {
+            let _ = writeln!(summary, "Review: bay undo {} --id {} -n", record.id, cfg.id);
+        }
+    }
+    if !cfg.workspace.exchange {
+        summary.push_str("\nExchange disabled. No Undo authorized.");
+    }
+    Ok(summary)
+}
+
+pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Result<()> {
     let summary;
-    let (title, content) = if help {
+    let (title, content) = if action == "help" {
         ("Keys", HELP)
     } else {
         let Some(row) = selected else { return Ok(()) };
-        summary = plan(root, row)?;
-        ("Next open", summary.as_str())
+        let title = if action == "receipts" {
+            summary = exchanges(root, row)?;
+            "Exchange receipts"
+        } else {
+            summary = plan(root, row)?;
+            "Next open"
+        };
+        (title, summary.as_str())
     };
     let mut offset = 0usize;
     loop {

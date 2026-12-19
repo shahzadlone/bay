@@ -1444,6 +1444,16 @@ def exercise(base, runsc, pi, soak):
             undo = json.loads(run('undo', receipt, '--id', source, '-n', '--json'))
             run('undo', '--id', source, '--confirm', undo['plan_id'])
             assert not copy.exists()
+            screen.clear()
+            os.write(fd, b'e')
+            wait(b'Exchange receipts')
+            wait(b'Undo of: ' + receipt.encode())
+            wait(b'Reversed by:')
+            wait(undo['plan_id'][-16:].encode())
+            assert b'Reversed by: ' + undo['plan_id'].encode() in screen.replace(b'\r\n ', b'')
+            assert b'host conflict' not in screen and b'draft conflict' not in screen
+            os.write(fd, b'q')
+            wait(b'Enter open')
     terminal(['-i', '--id', source], b'Workspaces', keep_both)
     print('Keep both: saved and current Apply, Absorb, collision, stale approval and Undo passed')
     config = private.parent.parent / 'bay.toml'

@@ -40,6 +40,9 @@ fn interruption_rolls_back_only_known_postimages_and_blocks_on_a_third_value() -
     store.save(&state)?;
     transaction::install(&dir, "0", &pair.host, &apply.entries[0])?;
     assert!(matches!(ensure_ready(&ws), Err(Error::Pending(_))));
+    let pending = crate::receipts(&ws, Some(&id))?;
+    assert!(pending[0].pending);
+    assert_eq!(pending[0].writes, 2);
     assert_eq!(fs::read(host.join("first"))?, b"after");
     assert_eq!(fs::read(host.join("second"))?, b"before");
     let recovery = Request {
@@ -60,6 +63,11 @@ fn interruption_rolls_back_only_known_postimages_and_blocks_on_a_third_value() -
     let receipt = store.remember(&rollback)?;
     transaction::execute(&pair, &mut state, &store, &receipt, &rollback)?;
     ensure_ready(&ws)?;
+    let history = crate::receipts(&ws, None)?;
+    assert_eq!(history.len(), 1);
+    assert!(history[0].recovery && !history[0].pending);
+    assert_eq!(history[0].id, receipt);
+    assert_eq!(history[0].undo_of, rollback.request.undo);
     assert_eq!(fs::read(host.join("first"))?, b"before");
     assert_eq!(fs::read(host.join("second"))?, b"before");
     assert_eq!(fs::read(project.join("first"))?, b"after");

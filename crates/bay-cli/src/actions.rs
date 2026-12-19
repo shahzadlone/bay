@@ -596,6 +596,28 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Do not use offline(): inspecting a lost reply must not run recovery or
+/// require that the host destination is still mounted.
+pub(crate) fn exchange_receipts(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    selected: Option<&str>,
+) -> Result<Vec<bay_reconcile::Receipt>> {
+    let _lock = store::lock(ws)?;
+    require!(
+        config::load(root, ws)? == *cfg,
+        "Workspace changed; refresh first"
+    );
+    require!(
+        cfg.workspace.mode == "copy"
+            && !ws.join("machine.json").try_exists()?
+            && ws.join("reconcile").try_exists()?,
+        "Requires a stopped Draft with exchange history"
+    );
+    Ok(bay_reconcile::receipts(ws, selected)?)
+}
+
 pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     stopped_at(root, ws, args, None)
 }

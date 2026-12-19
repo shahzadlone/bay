@@ -374,9 +374,9 @@ fn snapshot(
     })?;
     // Join the Git observer before opening any writer lock. A concurrently
     // spawned helper can inherit a flock until exec, even with CLOEXEC.
-    if matches!(action, "plan" | "help") {
+    if matches!(action, "plan" | "help" | "receipts") {
         let selected = selection.index.map(|index| &inventory.items[index]);
-        *notice = match details::show(root, selected, action == "help") {
+        *notice = match details::show(root, selected, action) {
             Ok(()) => String::new(),
             Err(e) => format!("Preview unavailable: {}", e.to_string().escape_debug()),
         };
@@ -543,7 +543,10 @@ pub(crate) fn browse(root: &Path, explicit: Option<&str>) -> Result<()> {
             };
             continue;
         }
-        if !matches!(action, "plan" | "help" | "history" | "apply" | "absorb") {
+        if !matches!(
+            action,
+            "plan" | "help" | "history" | "apply" | "absorb" | "receipts"
+        ) {
             notice.clear();
             let row = &inventory.items[selection.index.unwrap()];
             if let Err(e) = invoke(root, row, action, &selection) {
@@ -847,6 +850,7 @@ fn choose(
             _ if inventory.warning().is_some() || pos.is_none() => (),
             _ if selected.is_some_and(|row| row["unavailable"] == true) => (),
             KeyCode::Char('p') => return Ok("plan"),
+            KeyCode::Char('e') if rust && key.modifiers.is_empty() => return Ok("receipts"),
             _ if compact => (),
             KeyCode::Enter => pending = Some("open"),
             KeyCode::Char('s') => pending = Some("start"),

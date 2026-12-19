@@ -101,6 +101,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay apply [--from current|POINT] [--path FILE] [-n | --confirm PLAN]
   bay absorb | resolve | undo            review before writing
   bay exchange enable|disable [-n | --confirm PLAN]
+  bay exchange receipts [PLAN_ID]         inspect local Apply, Absorb and Undo outcomes
   bay config explain | refresh           inspect settings or review changes
   bay profile list|diff|publish|resolve|status|refresh
   bay profile track --channel NAME --to DEST ABSOLUTE_FILE {-n | --confirm REVIEW_ID}
@@ -379,6 +380,19 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         }
         "peer" if rest.first().is_some_and(|v| v == "transform") => {
             task::project(root, &ws, &rest[1..])
+        }
+        "exchange" if rest.first().is_some_and(|s| s == "receipts") => {
+            let selected = match &rest[1..] {
+                [] => None,
+                [id] => Some(id.as_str()),
+                _ => return Err(Error::Refused("exchange receipts [PLAN_ID]".into())),
+            };
+            let records = actions::exchange_receipts(root, &ws, &cfg, selected)?;
+            if selected.is_some() {
+                actions::output(&records[0])
+            } else {
+                actions::output(&records)
+            }
         }
         "sealed" => sealed::run(root, &ws, &args),
         "checkpoint"

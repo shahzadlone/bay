@@ -2029,6 +2029,11 @@ fn lost_receipt(changed: bool) {
     let plan = f.json(&["apply", "--path", "hello", "-n", "--json"]);
     let id = plan["plan_id"].as_str().unwrap();
     let apply = ["apply", "--confirm", id, "--json"];
+    let receipts = ["exchange", "receipts"];
+    let inspect = ["exchange", "receipts", id];
+    assert_eq!(f.json(&receipts), serde_json::json!([]));
+    f.bad(&inspect);
+    assert_eq!(read(&host), "original");
     // Fail delivery of the receipt after the transfer has durably committed.
     let failed = Command::new(env!("CARGO_BIN_EXE_bay"))
         .env_clear()
@@ -2047,6 +2052,14 @@ fn lost_receipt(changed: bool) {
             fs::write(path, "newer").unwrap();
         }
     }
+    let record = f.json(&inspect);
+    assert_eq!(record["id"], id);
+    assert_eq!(record["pending"], false);
+    assert_eq!(record["direction"], "apply");
+    assert_eq!(record["writes"], 1);
+    assert!(!record.to_string().contains("hello"));
+    assert_eq!(f.json(&receipts)[0], record);
+    assert_eq!(f.json(&["checkpoint", "list"]), history);
     let replay = f.json(&apply);
     assert_eq!(replay["receipt"], id);
     assert_eq!(replay["already_committed"], true);
@@ -2060,6 +2073,25 @@ fn lost_receipt(changed: bool) {
     f.ok(&["undo", "--confirm", undo["plan_id"].as_str().unwrap()]);
     assert_eq!(read(&host), "original");
     assert_eq!(read(&draft), "approved");
+    let records = f.json(&receipts);
+    assert_eq!(records[0]["undo_of"], id);
+    assert_eq!(records[1]["reversed_by"], records[0]["id"]);
+    f.bad(&["exchange", "receipts", "--confirm", id]);
+    let disable = f.json(&["exchange", "disable", "-n"]);
+    f.ok(&[
+        "exchange",
+        "disable",
+        "--confirm",
+        disable["plan_id"].as_str().unwrap(),
+    ]);
+    fs::remove_file(&host).unwrap();
+    assert_eq!(f.json(&receipts), records);
+    f.bad(&["apply", "-n"]);
+    assert!(!host.exists());
+    let file = ws.join(format!("reconcile/plan-{id}.json"));
+    fs::write(file, "{}").unwrap();
+    f.bad(&inspect);
+    f.bad(&receipts);
     f.ok(&["checkpoint", "verify", "origin"]);
 }
 
