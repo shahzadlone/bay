@@ -533,6 +533,29 @@ Fork writes the source’s effective checkpoint triggers and lifecycle settings 
 
 For a Go v1 **VM backup**, use `bay import --vm --key KEY --out NEW_DIR ARCHIVE`. The private directory contains `manifest.json` and `object-000`, `object-001`, … in manifest order (I: image, S: snapshot, P: profile). Treat these as sensitive plaintext. Bay checks the authenticated end and every object before publishing the directory. It refuses owner-bound moves. Extraction neither boots nor registers the VM.
 
+## Clone without a host checkout
+
+In a disposable registry, start with an empty **Process Draft** and a trusted Git smart-HTTP service. This example assumes a test service on the host at `127.0.0.1:8080` serving `/team/project.git`. It does not use host Git credentials. Run these commands on the host:
+
+```sh
+bay enroll project --empty --barrier process --network balanced --entry shell
+bay policy grant-git readgit --id project --operation fetch --ttl 5m \
+  --url http://127.0.0.1:8080/team/project.git
+bay exec project -- git clone --template= http://127.0.0.1:48891/readgit/team/project.git .
+bay policy revoke readgit --id project
+bay status project --git
+point=$(bay checkpoint --id project --label cloned)
+bay checkpoint pin "$point" --id project -n
+# Review the point, then enter the displayed plan_id:
+read -r pin_review
+bay checkpoint pin "$point" --id project --confirm "$pin_review"
+bay open project
+```
+
+The final `.` puts `.git` at the private project root, where `bay -i` can observe changes. **Beginning is empty** in this flow. Pin the clone before working; an ordinary rolling save can expire. If cloning fails, revoke the grant and inspect the private tree before retrying. A fetch grant permits reading that repository, not publishing. While active it is available to every process in this Bay.
+
+After Stop, use `bay restore "$point" --id project -n` to review returning to the clone. Restoring local Git state neither rewinds a remote branch nor revives a revoked grant. To publish deliberately, separately grant `--operation push` under another route name and use its broker URL explicitly. A push grant is not branch-scoped. Local ahead/behind counts cannot prove remote publication. Keep a verified independent backup for private files and conversations.
+
 ## OMP and network access
 
 The default shell lets you start tools yourself. To stage an approved OMP executable and have Bay select a conversation, enroll a **new** project:

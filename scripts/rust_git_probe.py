@@ -1,5 +1,6 @@
 """Private smart-HTTP fixture for the daily Process Draft pilot."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import secrets
 import subprocess
 import threading
@@ -81,20 +82,47 @@ def exercise_git(lab, inputs):
             return result.stdout.strip()
         try:
             grant('readgit', 'fetch', 'upload')
-            inside('clone', '-q', fetch, 'repo')
-            require(inside('-C', 'repo', 'rev-parse', 'HEAD') == original, 'wrong fetched revision')
-            inside('-C', 'repo', 'push', fetch, 'HEAD:review', denied=True)
+            inside('clone', '--template=', '-q', fetch, '.')
+            require(inside('rev-parse', 'HEAD') == original, 'wrong fetched revision')
+            def status(expected):
+                before = len(server.requests)
+                row = json.loads(lab.bay('status', ident, '--git', '--json').stdout)
+                require(row['git'] == expected and row['git_observed_at'] and len(server.requests) == before,
+                        'wrong local observation: ' + str(row['git']))
+            def approve(*args):
+                token = json.loads(lab.bay(*args, '-n').stdout)['plan_id']
+                lab.bay(*args, '--confirm', token)
+            status('Git · clean · in sync (local ref)')
+            point = lab.bay('checkpoint', '--id', ident, '--label', 'cloned').stdout.strip()
+            approve('checkpoint', 'pin', point, '--id', ident)
+            inside('rm', '-q', 'file')
+            status('Git · 1 dirty · in sync (local ref)')
+            inside('-c', 'user.name=Bot', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'change')
+            changed = inside('rev-parse', 'HEAD')
+            require(changed != original, 'no private commit')
+            status('Git · clean · 1 ahead, 0 behind')
+            inside('push', fetch, 'HEAD:review', denied=True)
             inside('ls-remote', fetch.replace('project.git', 'other.git'), denied=True)
             inside('ls-remote', url, denied=True)
             require(git('branch', '--list', 'review', cwd=upstream) == '', 'fetch published a branch')
             grant('writegit', 'push', 'receive')
             inside('ls-remote', push, denied=True)
-            inside('-C', 'repo', 'push', push, 'HEAD:review')
-            require(git('rev-parse', 'refs/heads/review', cwd=upstream) == original, 'missing push')
+            inside('push', push, 'HEAD:review')
+            require(git('rev-parse', 'refs/heads/review', cwd=upstream) == changed, 'missing push')
             for name in ('readgit', 'writegit'):
                 lab.bay('policy', 'revoke', name, '--id', ident)
             inside('ls-remote', fetch, denied=True)
-            inside('-C', 'repo', 'push', push, 'HEAD:revoked', denied=True)
+            inside('push', push, 'HEAD:revoked', denied=True)
+            before = len(server.requests)
+            approve('restore', point, '--id', ident)
+            require(inside('rev-parse', 'HEAD') == original and inside('show', 'HEAD:file') == 'seed',
+                    'folderless restore lost the clone')
+            status('Git · clean · in sync (local ref)')
+            inside('ls-remote', 'origin', denied=True)
+            require(len(server.requests) == before and git('rev-parse', 'refs/heads/review', cwd=upstream) == changed
+                    and git('rev-parse', 'refs/heads/main', cwd=upstream) == original,
+                    'local recovery reactivated access or changed published work')
+            print('Folderless Git: local status, private commit, pinned recovery and no remote rollback passed')
             for rpc in ('upload', 'receive'):
                 require(('POST', f'/team/project.git/git-{rpc}-pack') in server.requests,
                         f'no real {rpc}-pack exchange')
