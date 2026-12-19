@@ -74,6 +74,10 @@ fn interruption_rolls_back_only_known_postimages_and_blocks_on_a_third_value() -
     assert!(history[0].recovery && !history[0].pending);
     assert_eq!(history[0].id, receipt);
     assert_eq!(history[0].undo_of, rollback.request.undo);
+    let interrupted = rollback.request.undo.as_deref().unwrap();
+    assert_eq!(crate::receipts(&ws, Some(interrupted))?[0].id, receipt);
+    fs::write(ws.join(format!("reconcile/plan-{interrupted}.json")), b"{}")?;
+    assert!(crate::receipts(&ws, Some(interrupted)).is_err());
     assert_eq!(fs::read(host.join("first"))?, b"before");
     assert_eq!(fs::read(host.join("second"))?, b"before");
     assert_eq!(fs::read(project.join("first"))?, b"after");

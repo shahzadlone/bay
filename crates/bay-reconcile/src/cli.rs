@@ -248,10 +248,15 @@ fn receipt(id: &str, plan: &Plan, already_committed: bool, json: bool) -> Result
         } else {
             "Committed"
         };
-        writeln!(
-            out,
-            "{status}. Receipt: {id}\nReview reversal: bay undo {id} --dry-run"
-        )?;
+        writeln!(out, "{status}. Receipt: {id}")?;
+        if plan.recovery {
+            writeln!(
+                out,
+                "Recovery complete. Review a fresh transfer before retrying."
+            )?;
+        } else {
+            writeln!(out, "Review reversal: bay undo {id} --dry-run")?;
+        }
     }
     Ok(())
 }

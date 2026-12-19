@@ -14,7 +14,7 @@ import termios
 import time
 
 
-def inspect_pending(bay, env, host, plan):
+def inspect_exchange(bay, env, host, plan, *, recovered=False):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 32, 160, 0, 0))
     process = subprocess.Popen([bay, '-i'], cwd=host, env=env, stdin=slave, stdout=slave, stderr=slave)
@@ -34,6 +34,13 @@ def inspect_pending(bay, env, host, plan):
 
     try:
         step(b'', b'Enter open')
+        if recovered:
+            step(b'e', b'Recovery complete; review a fresh transfer')
+            assert b'Undo of: ' + plan.encode() in screen and b'u review Undo' not in screen
+            step(b'uq', b'Enter open')
+            os.write(master, b'q')
+            assert process.wait(5) == 0
+            return
         step(b'p', b'Esc back')
         assert b'Open blocked' in screen and plan.encode() in screen
         step(b'q', b'Enter open')
@@ -102,7 +109,7 @@ def exercise(bay, base, direction, completed, reversing):
     status = json.loads(run('plan'))
     assert status['decision'] == 'reconcile_before_open' and plan in status['exchange_block']
     assert 'Open blocked' in run('status')
-    inspect_pending(bay, env, host, plan)
+    inspect_exchange(bay, env, host, plan)
     assert json.loads(run('exchange', 'receipts', plan)) == record
     assert not (ws / 'control.sock').exists()
     run('checkpoint', '--label', 'blocked', refused=True)
@@ -125,9 +132,13 @@ def exercise(bay, base, direction, completed, reversing):
         run('undo', '--confirm', review['plan_id'], refused=True)
         review = preview()
         assert review['writes'] == 1
-    run('undo', '--confirm', review['plan_id'])
+    result = run('undo', '--confirm', review['plan_id'])
+    assert 'Recovery complete' in result and 'Review reversal' not in result
+    inspect_exchange(bay, env, host, plan, recovered=True)
     recovery = json.loads(run('exchange', 'receipts'))[0]
     assert recovery['recovery'] and not recovery['pending'] and recovery['undo_of'] == plan
+    assert json.loads(run('exchange', 'receipts', plan)) == recovery
+    run('undo', recovery['id'], '-n', refused=True)
     assert json.loads(run('plan'))['decision'] == 'verify_before_cold_open'
     run(operation, '--confirm', plan, refused=True)
     assert all((src / name).read_text() == 'after' and (dst / name).read_text() == before for name in names)

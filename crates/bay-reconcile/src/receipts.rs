@@ -75,7 +75,8 @@ pub struct Receipt {
     pub reversed_by: Option<String>,
 }
 
-/// Newest first. With an exact ID, return only that record or an error.
+/// Newest first. An interrupted plan is never marked committed; looking it
+/// up after rollback returns its verified recovery receipt instead.
 /// Hold the local workspace lock; no access to either file tree is needed.
 pub fn receipts(ws: &Path, selected: Option<&str>) -> Result<Vec<Receipt>> {
     let (store, state) = Store::load(ws)?;
@@ -108,7 +109,30 @@ pub fn receipts(ws: &Path, selected: Option<&str>) -> Result<Vec<Receipt>> {
         })
     };
     if let Some(id) = selected {
-        return Ok(vec![read(id)?]);
+        if state.pending.as_deref() == Some(id) || state.receipts.contains_key(id) {
+            return Ok(vec![read(id)?]);
+        }
+        // Only a recovery plan links to an interrupted operation. Check both
+        // immutable records rather than inferring success from a missing ID.
+        let original = store.plan(id)?;
+        if original.workspace != state.workspace
+            || original.host_identity != state.host_identity
+            || original.host != state.host
+            || original.generation >= state.generation
+        {
+            return Err(Error::Unsafe("no exchange outcome for this plan"));
+        }
+        for key in state.receipts.keys() {
+            let candidate = read(key)?;
+            if candidate.recovery
+                && candidate.undo_of.as_deref() == Some(id)
+                && candidate.generation == original.generation
+                && candidate.direction == original.request.direction.command()
+            {
+                return Ok(vec![candidate]);
+            }
+        }
+        return Err(Error::Unsafe("no exchange outcome for this plan"));
     }
     let mut records = state
         .pending

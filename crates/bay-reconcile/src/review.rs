@@ -286,6 +286,13 @@ impl Plan {
     }
 
     fn reverse(&mut self, state: &State, dest: &File, old: Plan) -> Result<()> {
+        // Reversing a completed recovery would reinstall only the subset
+        // that happened to land before interruption, not the reviewed batch.
+        if old.recovery && !self.recovery {
+            return Err(Error::Unsafe(
+                "recovery is complete; review a fresh transfer instead",
+            ));
+        }
         if old.request.direction != self.request.direction
             || old.host_identity != self.host_identity
             || old.workspace != self.workspace

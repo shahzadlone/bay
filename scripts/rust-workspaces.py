@@ -459,9 +459,9 @@ def exercise(base, runsc, pi, soak):
             raise RuntimeError((args, p.returncode, p.stdout, p.stderr))
         return p.stdout.strip()
 
-    def terminal(args, marker, action, pointer=None, proof=b'proof=81', *, detach=True):
+    def terminal(args, marker, action, pointer=None, proof=b'proof=81', *, detach=True, size=(35, 132)):
         master, slave = pty.openpty()
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 35, 132, 0, 0))
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', *size, 0, 0))
         process = subprocess.Popen([BAY, *args], cwd=cwd, env=env, stdin=slave, stdout=slave, stderr=slave)
         os.close(slave)
         screen = bytearray()
@@ -1393,7 +1393,6 @@ def exercise(base, runsc, pi, soak):
     target.write_text('host conflict')
     private.write_text('draft conflict')
     def keep_both(fd, wait, screen):
-        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
         for key, direction, confirm, dest, incoming in (
             (b'a', b'HOST', b'A', host, 'draft conflict'),
             (b'b', b'DRAFT', b'B', private.parent, 'host conflict'),
@@ -1477,7 +1476,7 @@ def exercise(base, runsc, pi, soak):
             assert b'host conflict' not in screen and b'draft conflict' not in screen
             os.write(fd, b'q')
             wait(b'Enter open')
-    terminal(['-i', '--id', source], b'Workspaces', keep_both)
+    terminal(['-i', '--id', source], b'Enter open', keep_both, size=(24, 80))
     print('Keep both: saved and current Apply, Absorb, collision, stale approval and Undo passed')
     for i in range(8):
         (private.parent / f'batch{i}').write_text('approved')
@@ -1485,7 +1484,6 @@ def exercise(base, runsc, pi, soak):
     batch = json.loads(run('apply', '--id', source, *paths, '-n', '--json'))['plan_id']
     run('apply', '--id', source, '--confirm', batch)
     def undo_pages(fd, wait, screen):
-        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
         for answer in (b'U', b'\x1b[200~U\x1b[201~', b'\x1b[O' + b'U' + b'\x1b[I'):
             screen.clear()
             os.write(fd, b'eu')
@@ -1504,7 +1502,7 @@ def exercise(base, runsc, pi, soak):
         os.write(fd, b'U')
         wait(b'Undo committed')
         assert all(not (host / f'batch{i}').exists() for i in range(8))
-    terminal(['-i', '--id', source], b'Workspaces', undo_pages)
+    terminal(['-i', '--id', source], b'Enter open', undo_pages, size=(24, 80))
     config = private.parent.parent / 'bay.toml'
     config.write_text(config.read_text() + '\n[checkpoints]\nallow_pinning=false\n')
     approval = run('config', 'refresh', '--id', source, '-n').split('Review ID: ')[1].splitlines()[0]

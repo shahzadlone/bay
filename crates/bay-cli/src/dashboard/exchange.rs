@@ -29,6 +29,7 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<String> {
         );
         let record = &records[index];
         let blocked = !cfg.workspace.exchange
+            || record.recovery
             || record.reversed_by.is_some()
             || (records[0].pending && index != 0);
         let mut out = io::stdout().lock();
@@ -64,6 +65,8 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<String> {
         }
         let hint = if !cfg.workspace.exchange {
             "Exchange disabled"
+        } else if record.recovery {
+            "Recovery complete; review a fresh transfer"
         } else if record.reversed_by.is_some() {
             "Already reversed"
         } else if blocked {
