@@ -445,7 +445,12 @@ fn preferences(root: &Path, text: &str, generation: u64) -> Result<Config> {
     read_preferences(root, text, generation, None)
 }
 
-type Sources = std::collections::BTreeMap<String, String>;
+#[derive(Default)]
+struct Sources {
+    winners: std::collections::BTreeMap<String, String>,
+    field: Option<String>,
+    layers: Vec<serde_json::Value>,
+}
 
 fn note_sources(sources: &mut Sources, name: &str, layer: &toml::Table) {
     for (section, value) in layer {
@@ -457,11 +462,24 @@ fn note_sources(sources: &mut Sources, name: &str, layer: &toml::Table) {
         }
         let prefix = format!("{section}.");
         if replaces_section(section, value) || !value.is_table() {
-            sources.retain(|key, _| !key.starts_with(&prefix));
+            sources.winners.retain(|key, _| !key.starts_with(&prefix));
+            if sources
+                .field
+                .as_ref()
+                .is_some_and(|key| key.starts_with(&prefix))
+            {
+                sources.layers.clear();
+            }
         }
         if let Some(fields) = value.as_table() {
             for field in fields.keys() {
-                sources.insert(format!("{prefix}{field}"), name.to_owned());
+                let key = format!("{prefix}{field}");
+                if sources.field.as_ref() == Some(&key) {
+                    sources
+                        .layers
+                        .push(serde_json::json!({"source":name,"value":fields[field]}));
+                }
+                sources.winners.insert(key, name.to_owned());
             }
         }
     }
@@ -578,8 +596,12 @@ pub(crate) fn explain_sources(
     root: &Path,
     ws: &Path,
     active: &Config,
+    field: Option<&str>,
 ) -> Result<serde_json::Value> {
-    let mut sources = Sources::new();
+    let mut sources = Sources {
+        field: field.map(str::to_owned),
+        ..Sources::default()
+    };
     let candidate = candidate_settings(root, ws, active, Some(&mut sources))?;
     let proposed = settings(&candidate);
     for section in ["entry", "lifecycle", "checkpoints"] {
@@ -591,13 +613,46 @@ pub(crate) fn explain_sources(
                 _ => "built-in",
             };
             sources
+                .winners
                 .entry(format!("{section}.{field}"))
                 .or_insert_with(|| fallback.into());
         }
     }
+    if let Some(key) = field {
+        let (section, name) = key.split_once('.').ok_or_else(|| {
+            Error::Refused("use section.field, for example checkpoints.retain".into())
+        })?;
+        let source = sources.winners.get(key).ok_or_else(|| {
+            Error::Refused("unknown or unset policy field; see config explain --sources".into())
+        })?;
+        let approved = settings(active);
+        let mut without_override = serde_json::Value::Null;
+        if source == "bay.toml" && !matches!(section, "entry" | "barrier") {
+            if let Some(previous) = sources.layers.iter().rev().nth(1) {
+                without_override = previous.clone();
+            } else if section == "checkpoints" {
+                let mut inherited = candidate.checkpoints.clone();
+                match name {
+                    "on_stop" => inherited.on_stop = None,
+                    "on_open" => inherited.on_open = None,
+                    "on_handoff" => inherited.on_handoff = None,
+                    "before_write" => inherited.before_write = None,
+                    _ => (),
+                }
+                if matches!(name, "on_stop" | "on_open" | "on_handoff" | "before_write") {
+                    without_override = serde_json::json!({"source":"checkpoints.frequency","value":inherited.effective()[name]});
+                }
+            }
+        }
+        return Ok(serde_json::json!({
+            "id": active.id, "generation": active.generation, "pending": candidate != *active,
+            "field": key, "active": approved[section][name], "candidate": proposed[section][name],
+            "source": source, "layers": sources.layers, "without_override": without_override,
+        }));
+    }
     Ok(serde_json::json!({
         "id": active.id, "generation": active.generation, "pending": candidate != *active,
-        "active": settings(active), "candidate": proposed, "candidate_sources": sources,
+        "active": settings(active), "candidate": proposed, "candidate_sources": sources.winners,
     }))
 }
 

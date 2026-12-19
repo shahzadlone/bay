@@ -386,6 +386,30 @@ fn explain_attributes_current_inputs_without_rewriting_the_approved_lock() {
         "bay.toml"
     );
     assert_eq!(after["candidate_sources"]["network.mode"], "built-in");
+    let retention = f.json(&["config", "explain", "checkpoints.retain"]);
+    assert_eq!(retention["active"], 6);
+    assert_eq!(retention["candidate"], 2);
+    assert_eq!(
+        retention["layers"],
+        serde_json::json!([
+            {"source":"built-in","value":3},
+            {"source":"defaults.toml","value":8},
+            {"source":before["candidate"]["pins"][0],"value":6},
+            {"source":"bay.toml","value":2}
+        ])
+    );
+    assert_eq!(retention["without_override"], retention["layers"][2]);
+    let open = f.json(&["config", "explain", "checkpoints.on_open"]);
+    assert_eq!(open["candidate"], false);
+    assert_eq!(
+        open["without_override"],
+        serde_json::json!({"source":"checkpoints.frequency","value":true})
+    );
+    let command = f.json(&["config", "explain", "entry.argv"]);
+    assert_eq!(command["layers"], serde_json::json!([]));
+    assert_eq!(command["candidate"], serde_json::json!([]));
+    f.bad(&["config", "explain", "checkpoints.missing"]);
+    f.bad(&["config", "explain", "owner"]);
     fs::write(local, "invalid = [").unwrap();
     f.bad(&explain);
     assert_eq!(f.ok(&["config", "explain"]), lock.trim());
