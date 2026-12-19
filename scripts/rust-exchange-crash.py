@@ -1,14 +1,57 @@
 #!/usr/bin/env -S python3 -I
 """Interrupt only disposable, debugger-launched debug Bay exchange commands."""
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
+import pty
+import select
+import struct
 import subprocess
 import tempfile
+import termios
+import time
 
 
-def exercise(bay, base, direction, completed):
+def inspect_pending(bay, env, host, plan):
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 32, 160, 0, 0))
+    process = subprocess.Popen([bay, '-i'], cwd=host, env=env, stdin=slave, stdout=slave, stderr=slave)
+    os.close(slave)
+    screen = bytearray()
+
+    def step(keys, marker):
+        screen.clear()
+        if keys:
+            os.write(master, keys)
+        deadline = time.monotonic() + 5
+        while marker not in screen:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([master], [], [], left)[0]:
+                raise RuntimeError((marker, screen[-900:]))
+            screen.extend(os.read(master, 16384))
+
+    try:
+        step(b'', b'Enter open')
+        step(b'p', b'Esc back')
+        assert b'Open blocked' in screen and plan.encode() in screen
+        step(b'q', b'Enter open')
+        step(b'e', b'u review Undo')
+        assert b'Interrupted' in screen and plan.encode() in screen
+        step(b'u', b'U confirm Undo')
+        assert b'Recover interrupted transfer' in screen
+        step(b'n', b'Cancelled')
+        os.write(master, b'q')
+        assert process.wait(5) == 0
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        os.close(master)
+
+
+def exercise(bay, base, direction, completed, reversing):
     host = base / 'original'
     host.mkdir()
     env = dict(HOME=str(base), BAY_HOME=str(base / 'registry'), PATH='/usr/bin:/bin',
@@ -46,12 +89,24 @@ def exercise(bay, base, direction, completed):
         (src / name).write_text('after')
     original = run('checkpoint', 'list')
     plan = json.loads(run(direction, '-n', '--json'))['plan_id']
-    interrupt(direction, plan, completed)
-    record, = json.loads(run('exchange', 'receipts'))
+    if reversing:
+        run(direction, '--confirm', plan)
+        original = run('checkpoint', 'list')
+        plan = json.loads(run('undo', plan, '-n', '--json'))['plan_id']
+    operation = 'undo' if reversing else direction
+    before, after = ('after', 'before') if reversing else ('before', 'after')
+    interrupt(operation, plan, completed)
+    record = json.loads(run('exchange', 'receipts'))[0]
     assert record['pending'] and record['id'] == plan and record['direction'] == direction
-    assert [(dst / name).read_text() for name in names] == ['after'] * completed + ['before'] * (2 - completed)
+    assert [(dst / name).read_text() for name in names] == [after] * completed + [before] * (2 - completed)
+    status = json.loads(run('plan'))
+    assert status['decision'] == 'reconcile_before_open' and plan in status['exchange_block']
+    assert 'Open blocked' in run('status')
+    inspect_pending(bay, env, host, plan)
+    assert json.loads(run('exchange', 'receipts', plan)) == record
+    assert not (ws / 'control.sock').exists()
     run('checkpoint', '--label', 'blocked', refused=True)
-    run(direction, '--confirm', plan, refused=True)
+    run(operation, '--confirm', plan, refused=True)
     if completed:
         current = dst / 'first'
         current.rename(dst / 'held')
@@ -66,18 +121,19 @@ def exercise(bay, base, direction, completed):
     if completed == 2:
         interrupt('undo', review['plan_id'], 1)
         assert json.loads(run('exchange', 'receipts', plan))['pending']
-        assert (dst / 'first').read_text() == 'before'
+        assert (dst / 'first').read_text() == before
         run('undo', '--confirm', review['plan_id'], refused=True)
         review = preview()
         assert review['writes'] == 1
     run('undo', '--confirm', review['plan_id'])
-    recovery, = json.loads(run('exchange', 'receipts'))
+    recovery = json.loads(run('exchange', 'receipts'))[0]
     assert recovery['recovery'] and not recovery['pending'] and recovery['undo_of'] == plan
-    run(direction, '--confirm', plan, refused=True)
-    assert all((src / name).read_text() == 'after' and (dst / name).read_text() == 'before' for name in names)
+    assert json.loads(run('plan'))['decision'] == 'verify_before_cold_open'
+    run(operation, '--confirm', plan, refused=True)
+    assert all((src / name).read_text() == 'after' and (dst / name).read_text() == before for name in names)
     assert run('checkpoint', 'list') == original
     run('checkpoint', 'verify', 'origin')
-    print(f'{direction}: interrupted after {completed}/2 writes, recovered, stale approval refused')
+    print(f'{direction} / {operation}: interrupted after {completed}/2 writes, recovered, stale approval refused')
 
 
 if __name__ == '__main__':
@@ -90,5 +146,6 @@ if __name__ == '__main__':
     binary = options.bay.resolve(strict=True)
     for verb in ('apply', 'absorb'):
         for cut in range(3):
-            with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-exchange-') as tmp:
-                exercise(binary, Path(tmp), verb, cut)
+            for reversing in (False, True):
+                with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-exchange-') as tmp:
+                    exercise(binary, Path(tmp), verb, cut, reversing)

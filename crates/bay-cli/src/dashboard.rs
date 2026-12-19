@@ -51,7 +51,17 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
             json!(cfg.entry.command()?)
         };
     value["cwd"] = cfg.entry.path()?.into();
-    value["decision"] = decision(text(&value, "phase")).into();
+    let phase = text(&value, "phase");
+    let block = exchange_block(ws, cfg, phase);
+    value["decision"] = if block.is_some() {
+        "reconcile_before_open"
+    } else {
+        decision(phase)
+    }
+    .into();
+    if let Some(message) = &block {
+        value["exchange_block"] = message.as_str().into();
+    }
     if json {
         value["source_notices"] = notices.into();
         return actions::output(&value);
@@ -68,6 +78,9 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
         text(&value, "settings_review")
     );
     println!("{}", cfg.checkpoints);
+    if let Some(message) = block {
+        println!("{message}");
+    }
     for notice in notices {
         println!("{notice}");
     }
@@ -78,6 +91,24 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
         }
     }
     Ok(())
+}
+
+// Explicit inspections only. Do not decode every workspace's reconciliation
+// base on each background library refresh.
+fn exchange_block(ws: &Path, cfg: &Config, phase: &str) -> Option<String> {
+    if !cfg.workspace.exchange || phase != "stopped" {
+        return None;
+    }
+    match bay_reconcile::ensure_ready(ws) {
+        Ok(()) => None,
+        Err(bay_reconcile::Error::Pending(id)) => Some(format!(
+            "Exchange interrupted. Open blocked. Review: bay undo {id} --id {} -n",
+            cfg.id
+        )),
+        Err(_) => {
+            Some("Exchange journal unavailable. Open blocked. Check bay exchange receipts.".into())
+        }
+    }
 }
 
 fn decision(phase: &str) -> &'static str {

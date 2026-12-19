@@ -128,7 +128,9 @@ fn plan(root: &Path, row: &Value) -> Result<String> {
         row["phase"] == phase,
         "Run changed; refresh before previewing"
     );
+    let block = super::exchange_block(&ws, &cfg, &phase);
     let next = match decision(&phase) {
+        _ if block.is_some() => "Press e in the library to inspect exchange receipts.",
         "verify_before_cold_open" => "Verify before a cold open.",
         "attach_or_start_entry" => {
             "Rejoin the terminal if present; otherwise use the configured entry."
@@ -136,6 +138,7 @@ fn plan(root: &Path, row: &Value) -> Result<String> {
         "verify_guest_before_reentry" => "Verify guest custody before re-entry.",
         _ => "Reconcile runtime state before opening.",
     };
+    let next = block.map_or_else(|| next.to_owned(), |reason| format!("{next}\n{reason}"));
     let review = preference_state(root, &ws, &cfg);
     let terminal = occupancy(&ws, &phase).unwrap_or_else(|_| "Terminal: unknown".into());
     let history = history(&ws);
