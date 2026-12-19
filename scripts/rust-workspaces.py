@@ -1304,6 +1304,19 @@ def exercise(base, runsc, pi, soak):
                 wait(b'No write.')
                 os.write(fd, b'A')
                 wait(b'No changes applied')
+                screen.clear()
+                os.write(fd, b'aexample\r')
+                wait(b'k Keep both')
+                os.write(fd, b'kpreserved\r')
+                wait(b'Add incoming file to HOST: preserved')
+                os.write(fd, b'A')
+                wait(b'Applied to host. Receipt:')
+                assert (host / 'preserved').read_text() == 'approved'
+                receipt = re.search(rb'Review: ([0-9a-f]{64})', screen)[1].decode()
+                undo = json.loads(run('undo', receipt, '--id', source, '-n', '--json'))
+                run('undo', '--id', source, '--confirm', undo['plan_id'])
+                assert not (host / 'preserved').exists()
+                assert private.read_text() == 'newer'
                 assert target.read_text() == 'concurrent edit'
                 target.write_text('original')
                 continue
@@ -1377,6 +1390,52 @@ def exercise(base, runsc, pi, soak):
                 wait(b'/renamed')
     terminal(['-i'], b'Workspaces', exchange)
     print('Dashboard: current Apply and Absorb, exact destination, cross-key and stale generation checks passed')
+    target.write_text('host conflict')
+    private.write_text('draft conflict')
+    def keep_both(fd, wait, screen):
+        for key, direction, confirm, dest, incoming in (
+            (b'a', b'HOST', b'A', host, 'draft conflict'),
+            (b'b', b'DRAFT', b'B', private.parent, 'host conflict'),
+        ):
+            copy = dest / 'alternate'
+            def choose():
+                screen.clear()
+                os.write(fd, key + b'example\r')
+                wait(b'k Keep both')
+                os.write(fd, b'k')
+                wait(b'Unused project-relative sibling path')
+            def alternate():
+                choose()
+                os.write(fd, b'alternate\r')
+                wait(b'Add incoming file to ' + direction + b': alternate')
+                wait(confirm + b' confirm')
+            choose()
+            os.write(fd, b'\x1b')
+            wait(b'Cancelled')
+            alternate()
+            os.write(fd, b'B' if key == b'a' else b'A')
+            wait(b'Cancelled')
+            assert not copy.exists()
+            alternate()
+            copy.write_text('occupied')
+            os.write(fd, confirm)
+            wait(b'failed:')
+            assert copy.read_text() == 'occupied'
+            choose()
+            os.write(fd, b'alternate\r')
+            wait(b'unused sibling name')
+            copy.unlink()
+            alternate()
+            os.write(fd, confirm)
+            wait(b'Receipt:')
+            receipt = re.search(rb'Review: ([0-9a-f]{64})', screen)[1].decode()
+            assert copy.read_text() == incoming
+            assert target.read_text() == 'host conflict' and private.read_text() == 'draft conflict'
+            undo = json.loads(run('undo', receipt, '--id', source, '-n', '--json'))
+            run('undo', '--id', source, '--confirm', undo['plan_id'])
+            assert not copy.exists()
+    terminal(['-i', '--id', source], b'Workspaces', keep_both)
+    print('Keep both: saved and current Apply, Absorb, collision, stale approval and Undo passed')
     config = private.parent.parent / 'bay.toml'
     config.write_text(config.read_text() + '\n[checkpoints]\nallow_pinning=false\n')
     approval = run('config', 'refresh', '--id', source, '-n').split('Review ID: ')[1].splitlines()[0]

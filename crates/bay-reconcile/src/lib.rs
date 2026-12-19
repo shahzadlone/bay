@@ -212,6 +212,7 @@ pub enum Source<'a> {
 pub struct FileReview {
     pub plan_id: Option<String>,
     pub action: String,
+    pub can_keep_both: bool,
     pub sensitive: bool,
     pub base: String,
     pub incoming: String,
@@ -223,6 +224,7 @@ pub fn review_file(
     host: &Path,
     source: Source<'_>,
     path: String,
+    sibling: Option<&str>,
     policy: &dyn BeforeWrite,
 ) -> Result<FileReview> {
     tree::validate(&path)?;
@@ -245,8 +247,8 @@ pub fn review_file(
         direction,
         from,
         paths: vec![path],
-        choice: None,
-        save_as: None,
+        choice: sibling.map(|_| review::Choice::Both),
+        save_as: sibling.map(str::to_owned),
         merge_dir: None,
         undo: None,
     };
@@ -255,16 +257,28 @@ pub fn review_file(
     if plan.checkpoint_sha256.as_deref() != digest {
         return Err(Error::Stale);
     }
-    let [entry] = plan.entries.as_slice() else {
-        return Err(Error::Unsafe("No file changes to review"));
+    use review::Action;
+    let (entry, action) = match (sibling, plan.entries.as_slice()) {
+        (None, [entry]) => (entry, entry.action),
+        (Some(name), [copy, original])
+            if copy.path == name
+                && copy.action == Action::KeepBoth
+                && original.action == Action::KeepDestination =>
+        {
+            (original, Action::KeepBoth)
+        }
+        _ => return Err(Error::Unsafe("No file changes to review")),
     };
     Ok(FileReview {
         plan_id: plan
             .executable()
             .then(|| store.remember(&plan))
             .transpose()?,
-        action: format!("{:?}", entry.action),
-        sensitive: entry.automation_or_executable,
+        action: format!("{action:?}"),
+        can_keep_both: matches!(action, Action::Conflict | Action::DestinationOnly)
+            && entry.before.is_some()
+            && entry.source.is_some(),
+        sensitive: plan.entries.iter().any(|e| e.automation_or_executable),
         base: cli::describe(entry.base.as_ref()),
         incoming: cli::describe(entry.source.as_ref()),
         destination: cli::describe(entry.before.as_ref()),

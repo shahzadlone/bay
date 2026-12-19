@@ -13,7 +13,13 @@ use std::{
     path::Path,
 };
 
-fn approve(lines: &[String], executable: bool, absorb: bool) -> Result<bool> {
+enum Decision {
+    Confirm,
+    ChooseSibling,
+    Cancel,
+}
+
+fn approve(lines: &[String], plan: &bay_reconcile::FileReview, absorb: bool) -> Result<Decision> {
     let (width, height) = terminal::size()?;
     require!(
         usize::from(height) > lines.len() + 2
@@ -26,13 +32,18 @@ fn approve(lines: &[String], executable: bool, absorb: bool) -> Result<bool> {
     for line in lines {
         writeln!(out, " {line}\r")?;
     }
-    if executable {
+    if plan.plan_id.is_some() {
         let prompt = if absorb {
             "B confirm Absorb into DRAFT"
         } else {
             "A confirm Apply to HOST"
         };
         writeln!(out, " {prompt} / any other key cancels\r")?;
+    } else if plan.can_keep_both {
+        writeln!(
+            out,
+            " No write. k Keep both under a new name / any other key returns.\r"
+        )?;
     } else {
         writeln!(
             out,
@@ -41,7 +52,13 @@ fn approve(lines: &[String], executable: bool, absorb: bool) -> Result<bool> {
     }
     out.flush()?;
     let key = super::review_key((width, height))?;
-    Ok(executable && key == Some(KeyCode::Char(if absorb { 'B' } else { 'A' })))
+    Ok(if plan.can_keep_both && key == Some(KeyCode::Char('k')) {
+        Decision::ChooseSibling
+    } else if plan.plan_id.is_some() && key == Some(KeyCode::Char(if absorb { 'B' } else { 'A' })) {
+        Decision::Confirm
+    } else {
+        Decision::Cancel
+    })
 }
 
 pub(in crate::dashboard) fn review(
@@ -80,29 +97,58 @@ pub(in crate::dashboard) fn review(
     let Some(path) = recovery::choose_path(title, effect)? else {
         return Ok(" Cancelled".into());
     };
-    let plan = {
+    let preview = |sibling: Option<&str>| -> Result<bay_reconcile::FileReview> {
         let _guard = runtime::offline(ws)?;
         current(root, row)?;
-        bay_reconcile::review_file(
+        Ok(bay_reconcile::review_file(
             ws,
             host,
             source,
             path.clone(),
+            sibling,
             &actions::BeforeWrite { ws, cfg: &cfg },
-        )?
+        )?)
     };
+    let mut plan = preview(None)?;
     let mut lines = details(source, host, &path, &plan);
+    if plan.plan_id.is_none() {
+        if !matches!(approve(&lines, &plan, absorb)?, Decision::ChooseSibling) {
+            return Ok(" No changes applied".into());
+        }
+        let Some(sibling) = recovery::prompt(
+            "Keep both - leave the original unchanged",
+            effect,
+            "Unused project-relative sibling path",
+        )?
+        else {
+            return Ok(" Cancelled".into());
+        };
+        let next = preview(Some(&sibling))?;
+        require!(
+            next.incoming == plan.incoming
+                && next.destination == plan.destination
+                && next.base == plan.base,
+            "Conflict changed; preview again"
+        );
+        plan = next;
+        lines = details(source, host, &path, &plan);
+        let side = if absorb { "DRAFT" } else { "HOST" };
+        lines.push(format!(
+            "Keep original. Add incoming file to {side}: {}",
+            sibling.escape_default()
+        ));
+    }
     if cfg.checkpoints.before(op) {
         lines.push(format!(
             "Pre-{op} save enabled. Rolling checkpoints may expire."
         ));
     }
-    let Some(id) = plan.plan_id else {
-        approve(&lines, false, absorb)?;
-        return Ok(" No changes applied".into());
-    };
+    let id = plan
+        .plan_id
+        .as_ref()
+        .ok_or_else(|| Error::Refused("No executable change".into()))?;
     lines.push(format!("Review: {id}"));
-    if !approve(&lines, true, absorb)? {
+    if !matches!(approve(&lines, &plan, absorb)?, Decision::Confirm) {
         return Ok(" Cancelled".into());
     }
     actions::stopped_at(
