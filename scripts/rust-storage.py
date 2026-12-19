@@ -208,6 +208,15 @@ def exercise(stage, blocks):
     original = os.urandom(65536)
     (source / 'marker').write_bytes(original)
     bay('init')
+    if stage == 'backup':
+        with exhaust(256):
+            refused = subprocess.run(['/bay', 'enroll', 'trial', '--from', '.', '--quiesced', '--yes'],
+                                     capture_output=True, timeout=10)
+            require(refused.returncode and b'1 MiB reserve' in refused.stderr, refused)
+            require(not list((root / 'state/workspaces').iterdir()) and not list((root / 'state').glob('.enroll-*')),
+                    'enrollment left data below reserve')
+        require((source / 'marker').read_bytes() == original, 'enrollment changed original')
+        print('Enrollment: new warning invalidated approval; reserve blocked staging and preserved source', flush=True)
     ident = bay('enroll', 'trial', '--from', '.', '--quiesced', '--allow-exchange', '--network', 'off', '--yes')
     registry = root / 'state/workspaces'
     ws = registry / ident
@@ -298,7 +307,16 @@ def warning_boundary():
     os.chdir(source)
     os.environ['BAY_HOME'] = str(root / 'threshold-registry')
     bay('init')
-    bay('enroll', 'threshold', '--from', '.', '--quiesced', '--allow-exchange', '--yes')
+    enroll = ['/bay', 'enroll', 'threshold', '--from', '.', '--quiesced', '--allow-exchange']
+    preview = subprocess.run([*enroll, '-n'], capture_output=True, text=True, check=True, timeout=10)
+    token, = (line.split()[-1] for line in preview.stderr.splitlines() if line.startswith('Enrollment review: '))
+    require('not an independent backup' in preview.stderr and 'Low checkpoint space' not in preview.stderr, preview)
+    with tempfile.TemporaryFile(dir=root) as hold:
+        os.posix_fallocate(hold.fileno(), 0, 9 << 20)
+        stale = subprocess.run([*enroll, '--confirm', token], capture_output=True, timeout=10)
+        require(stale.returncode and b'Low checkpoint space' in stale.stderr and b'enrollment changed' in stale.stderr, stale)
+        require(json.loads(bay('list', '--json')) == [], 'low-space enrollment published')
+    bay(*enroll[1:], '--confirm', token)
     args = ['checkpoint', 'create', '--scope', 'host', '--quiesced']
     initial = bay('checkpoint', 'list')
     clear = json.loads(bay(*args, '-n'))

@@ -286,13 +286,22 @@ fn enrollment_review(
     storage: &File,
     seed: Option<&bay_history::SeedReview>,
     tools: &[ReviewedTool],
+    low: bool,
 ) -> Result<String> {
     let meta = storage.metadata()?;
     let binaries: Vec<_> = tools
         .iter()
         .map(|tool| (tool.name, &tool.path, &tool.digest))
         .collect();
-    let hash = config::digest(&("enroll-v1", meta.dev(), meta.ino(), locked, seed, binaries))?;
+    let hash = config::digest(&(
+        "enroll-v2",
+        meta.dev(),
+        meta.ino(),
+        locked,
+        seed,
+        binaries,
+        low,
+    ))?;
     Ok(format!("{}:{hash}", locked.id))
 }
 
@@ -380,6 +389,24 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
     } else {
         None
     };
+    let capacity = bay_history::capacity(&base)?;
+    let low = capacity.low();
+    let working = if opt.live {
+        0
+    } else {
+        seed.as_ref().map_or(0, |review| review.bytes)
+    };
+    eprintln!(
+        "Registry {base:?}: {} bytes available. New working copy: {working} logical bytes before sharing.",
+        capacity.available_bytes
+    );
+    eprintln!(
+        "Beginning is a local checkpoint, not an independent backup. History, tools and metadata need additional space."
+    );
+    if low {
+        crate::actions::warn_space(&base, capacity);
+    }
+    capacity.check_write(1)?;
     let binaries = [
         ("omp", opt.omp_binary),
         ("pi", opt.pi_binary),
@@ -401,13 +428,13 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
     if opt.dry_run {
         eprintln!(
             "Enrollment review: {}",
-            enrollment_review(&locked, &storage, seed.as_ref(), &tools)?
+            enrollment_review(&locked, &storage, seed.as_ref(), &tools, low)?
         );
         return Ok(None);
     }
     if let Some(token) = &opt.confirm {
         require!(
-            *token == enrollment_review(&locked, &storage, seed.as_ref(), &tools)?,
+            *token == enrollment_review(&locked, &storage, seed.as_ref(), &tools, low)?,
             "enrollment changed; run -n and review again"
         );
     } else if !opt.yes && prompt("Type create to approve: ")? != "create" {
@@ -420,6 +447,12 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
     require!(
         prior.dev() == current.dev() && prior.ino() == current.ino(),
         "workspace storage changed during enrollment; review again"
+    );
+    let available = bay_history::capacity(&base)?;
+    available.check_write(1)?;
+    require!(
+        available.low() == low,
+        "storage warning changed during enrollment; review again"
     );
     if !opt.yes {
         require!(

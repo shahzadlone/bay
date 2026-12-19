@@ -278,6 +278,9 @@ def enrollment_review(base, cwd, env):
         try:
             wait(b'Type create to approve:')
             assert b'Source SHA-256:' in screen
+            expected = 0 if case == 'live' else sum(p.stat().st_size for p in cwd.rglob('*') if p.is_file() and not p.is_symlink())
+            assert f'New working copy: {expected} logical bytes'.encode() in screen, screen[-800:]
+            assert b'not an independent backup' in screen
             if case in ('draft', 'live'):
                 (cwd / 'work').write_text('after!' if case == 'draft' else 'before')
             elif case == 'tool':
