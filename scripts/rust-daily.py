@@ -978,6 +978,31 @@ def review(bay, original, project):
     require(protected()['id'] == matched['id'] and note.read_text() == 'before'
             and inventory(original, ('.git',)) == host_git, 'Undo changed protection or staging')
 
+    for direction, source, target in [('apply', project, original), ('absorb', original, project)]:
+        old, new, deleted = (f'{direction}-{suffix}' for suffix in ('old', 'new', 'removed'))
+        prior = inventory(target, ('.',))
+        (source / old).rename(source / new)
+        (source / deleted).unlink()
+        submitted = inventory(source, ('.',))
+        args = (direction, '--path', old, '--path', new, '--path', deleted)
+        stale = preview(*args)
+        (target / new).write_bytes(b'unrelated')
+        collision = inventory(target, ('.',))
+        bay(direction, '--confirm', stale, refuse=True)
+        require(inventory(target, ('.',)) == collision, 'stale rename partially changed destination')
+        (target / new).unlink()
+        receipt = confirm(direction, preview(*args))
+        require(not (target / old).exists() and not (target / deleted).exists()
+                and (target / new).read_bytes() == (source / new).read_bytes()
+                and (target / new).stat().st_mode == (source / new).stat().st_mode,
+                'selected rename or deletion was not applied')
+        require(inventory(original, ('.git',)) == host_git and inventory(project, ('.git',)) == draft_git,
+                'rename overwrote Git metadata')
+        confirm('undo', preview('undo', receipt))
+        require(inventory(target, ('.',)) == prior and inventory(source, ('.',)) == submitted
+                and protected()['id'] == matched['id'], 'rename Undo changed unrelated files or protection')
+    print('Apply and Absorb: stale rename collision, executable move, binary deletion and exact Undo passed')
+
 
 def route_lifetime(lab, endpoint, history):
     """One confined client, on both sides of expiry. No policy changes during the run."""
@@ -1061,6 +1086,11 @@ def exercise(lab, omp, endpoint, qwen):
         path.parent.mkdir(exist_ok=True)
         path.write_text('not a credential')
     (original / 'double.py').write_text('def double(value): return value')
+    for direction in ('apply', 'absorb'):
+        executable = original / f'{direction}-old'
+        executable.write_bytes(b'#!/bin/sh\nexit 0\n')
+        executable.chmod(0o755)
+        (original / f'{direction}-removed').write_bytes(b'payload\x00\xff')
     (original / 'check.py').write_text('from double import double\nassert double(21) == 42 and double(-3) == -6')
     lab.cmd(['/bin/sh', '-ec', '''git init -q -b main --template=
         echo committed > tracked; touch deleted old; echo ignored > .gitignore
@@ -1093,8 +1123,27 @@ def exercise(lab, omp, endpoint, qwen):
     eventually(lab.sock.is_socket, 10, 'private Herdr server')
     other = offline(lab, endpoint)
     git_markers = exercise_git(lab, endpoint.inputs)
-    ident = bay('enroll', 'daily', '--from', '.', '--quiesced', '--network', 'balanced', '--allow-exchange', '--yes',
-                '--omp-binary', omp, '--entry', 'omp', '--', 'omp', '--auto-approve', '--model', 'fixture/daily')
+    enroll = ('enroll', 'daily', '--from', '.', '--quiesced', '--network', 'balanced', '--allow-exchange',
+              '--omp-binary', omp, '--entry', 'omp')
+    command = ('--', 'omp', '--auto-approve', '--model', 'fixture/daily')
+    def admission():
+        result = lab.bay(*enroll, '-n', '--inventory', *command, cwd=original, timeout=30)
+        paths = {line.split('\t')[-1] for line in result.stdout.splitlines()}
+        require({'.git/index', 'ignored', '.mcp.json', 'link', 'moved', 'nested'} <= paths,
+                'incomplete enrollment inventory')
+        token, = (line.removeprefix('Enrollment review: ') for line in result.stderr.splitlines()
+                  if line.startswith('Enrollment review: '))
+        return token
+    stale = admission()
+    before = bay('list', '--json')
+    (original / 'ignored').write_bytes(b'a\x00c')
+    bay(*enroll, '--confirm', stale, *command, refuse=True)
+    require(bay('list', '--json') == before, 'stale enrollment published a workspace')
+    (original / 'ignored').write_bytes(b'a\x00b')
+    reviewed_id = admission()
+    ident = bay(*enroll, '--confirm', reviewed_id, *command)
+    require(ident == reviewed_id.split(':')[0], 'reviewed workspace identity changed')
+    print('Daily enrollment: exact inventory, ignored-file drift refusal and fresh approval passed')
     require(str(uuid.UUID(ident)) == ident, 'invalid enrollment identity')
     require(str(uuid.UUID(other)) == other and other != ident, 'invalid sibling identity')
     ws = registry / 'workspaces' / ident
