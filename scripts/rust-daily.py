@@ -365,6 +365,53 @@ def recover(lab, ws, original, bay, markers, reset_session):
     require(inventory(dest, selected) == after_reset, 'post-reset archive mismatch')
     check_markers([dest], markers)
     print('Cold import: both generations matched without sources; three invalid imports rejected')
+    return key, replacement
+
+
+def recover_conversation(lab, backup, session_key, source, selected, tip, refs):
+    """Recover from ciphertext, not the journal or attachment cache in the backup."""
+    key, archive = backup
+    registry = lab.root / 'restored-registry'
+    lab.stores['replay'] = registry
+
+    def run(*args, refuse=False):
+        result = lab.bay(*args, dest='replay', expect=not refuse)
+        if refuse:
+            require(result.returncode > 0 and not result.stdout, 'unexpected partial recovery result')
+        return result.stdout.strip()
+
+    run('init')
+    fork = ['fork', 'offline', '--key', key, '--sha256', digest(archive), archive]
+    preview = json.loads(run(*fork, '-n'))
+    require(preview['fork']['source'] == source, 'wrong archived workspace')
+    ident = run(*fork, '--confirm', preview['plan_id'])
+    plan = json.loads(run('plan', ident))
+    require(ident != source and plan['network'] == 'off' and plan['entry_kind'] == 'shell'
+            and not plan['binding'] and not json.loads(run('policy', 'list', '--id', ident)),
+            'offline recovery inherited authority')
+    ws = registry / 'workspaces' / ident
+    home = ws / 'home/.omp/agent'
+    for name in ('sessions', 'blobs'):
+        (home / name).rename(lab.root / ('withheld-' + name))
+    before = inventory(ws)
+    target = ['--ancestry', '--id', ident]
+    verify = ['checkpoint', 'verify', '--all', *target, '--key']
+    run(*verify, key, refuse=True)
+    report = json.loads(run(*verify, session_key))
+    require(report == dict(workspace=ident, source=source, verified_sessions=1, verified_points=1)
+            and inventory(ws) == before, 'wrong inherited history or side effects during verification')
+    restore = ['restore', 'origin', '--session-only', *target, '--key', session_key]
+    review = json.loads(run(*restore, '-n'))
+    require(review['conversation'] == selected and review['source'] == source, 'wrong conversation in backup')
+    confirm = [*restore, '--confirm', review['plan_id']]
+    imported = json.loads(run(*confirm))['imported']
+    require(imported == review['new_id'] and imported != selected, 'recovery did not assign a fresh ID')
+    run(*confirm, refuse=True)
+    journal, = (home / 'sessions').rglob('*.jsonl')
+    verify_attachment(journal, tip, home, refs)
+    require(imported in journal.name and json.loads(run('entry', 'status', '--id', ident)).get('omp') is None
+            and not lab.stores['daily'].exists(), 'recovery selected a conversation or reopened the source')
+    print('Cold fork: verified inherited session, rejected archive key and replay, restored branch and blobs without cache')
 
 
 class LocalModel(Endpoint):
@@ -1630,7 +1677,9 @@ def exercise(lab, omp, endpoint, qwen):
             verify_attachment(restored, endpoint.switched, home, selected_refs)
             require(trees == [inventory(root, ('.',)) for root in (original, project)],
                     'paired reset modified working files')
-        recover(lab, ws, original, bay, markers, reset_session)
+        backup = recover(lab, ws, original, bay, markers, reset_session)
+        if lab.daily_v2:
+            recover_conversation(lab, backup, session_key, ident, selected, endpoint.switched, selected_refs)
         print('Broker: ungranted sibling denied; operator reports, descendant environments and restored trees checked')
         print('Private Herdr: OMP + worker confined, detach, warm/cold resume, crash, stale Apply, scoped Apply and Undo passed')
     except Exception:
