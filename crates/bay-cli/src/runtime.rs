@@ -256,10 +256,10 @@ fn launch(ws: &Path, cfg: &Config) -> Result<UnixStream> {
 
 /// Never launch or signal a PID discovered in a file. The live supervisor
 /// checks the registry and workspace identity on the same request as Stop.
-pub(crate) fn emergency_all(root: &Path, owner: &str) -> Result<()> {
+pub(crate) fn emergency_all(root: &Path, owner: &str, revoke: bool) -> Result<()> {
     let mut incomplete = false;
     for kind in ["workspaces", "trials"] {
-        if let Err(error) = sweep(root, owner, kind) {
+        if let Err(error) = sweep(root, owner, kind, revoke && kind == "workspaces") {
             eprintln!("{kind}: {error}");
             incomplete = true;
         }
@@ -268,7 +268,7 @@ pub(crate) fn emergency_all(root: &Path, owner: &str) -> Result<()> {
     Ok(())
 }
 
-fn sweep(root: &Path, owner: &str, kind: &str) -> Result<()> {
+fn sweep(root: &Path, owner: &str, kind: &str, revoke: bool) -> Result<()> {
     let base = root.join(kind);
     if kind == "trials" && !base.try_exists()? {
         return Ok(());
@@ -295,12 +295,47 @@ fn sweep(root: &Path, owner: &str, kind: &str) -> Result<()> {
         }
         paths.push(ws);
     }
+    // Stop reachable workloads before waiting for any broker to drain.
+    // A broken supervisor must not prevent withdrawal on a verified Bay.
+    if revoke {
+        for ws in &paths {
+            if let Err(error) = config::load(root, ws).and_then(|cfg| withdraw(ws, &cfg)) {
+                incomplete = true;
+                eprintln!(
+                    "{:?}: route withdrawal unverified: {error}",
+                    ws.file_name().unwrap()
+                );
+            }
+        }
+    }
     if kind == "workspaces" {
         paths.sort();
         store::check_inventory(root, &paths)?;
     }
     require!(!incomplete, "some workspaces require operator attention");
     Ok(())
+}
+
+fn withdraw(ws: &Path, cfg: &Config) -> Result<()> {
+    if cfg.barrier.kind == "process" {
+        bay_broker::revoke_all(ws)?;
+        println!("{}: saved routes revoked", cfg.id);
+    }
+    Ok(())
+}
+
+pub(crate) fn stop_and_revoke(ws: &Path, cfg: &Config) -> Result<()> {
+    require!(
+        cfg.barrier.kind == "process",
+        "--revoke requires a Process workspace"
+    );
+    let stopped = emergency_one(ws, &cfg.owner, &cfg.id.to_string());
+    match &stopped {
+        Ok(status) => println!("{status}"),
+        Err(error) => eprintln!("shutdown unverified: {error}"),
+    }
+    withdraw(ws, cfg)?;
+    stopped.map(|_| ())
 }
 
 fn emergency_one(ws: &Path, owner: &str, id: &str) -> Result<&'static str> {

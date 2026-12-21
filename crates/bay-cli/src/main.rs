@@ -63,6 +63,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay start | stop | emergency-stop ID   supervise or end a run
   bay stop [ID] --checkpoint             save once before stopping, even under Manual
   bay emergency-stop --all               stop owned terminals, batches and Trials (not VMs)
+  bay emergency-stop ID|--all --revoke   also withdraw saved Process routes, even if inactive
   bay exec ID -- COMMAND ...             batch command on stopped workspace
   bay adapter                            private framed host stdio (v1)
   bay adapter transfer --resume ID --key KEY --out DEST ARCHIVE    read-only observation pipe
@@ -207,9 +208,15 @@ fn run(mut args: Vec<String>) -> Result<()> {
     }
     let owner = store::owner(&root)?;
     match cmd {
-        "emergency-stop" if args.get(1).is_some_and(|arg| arg == "--all") => {
-            require!(args.len() == 2, "usage: bay emergency-stop --all");
-            runtime::emergency_all(&root, &owner)
+        "emergency-stop" if args[1..].iter().any(|arg| arg == "--all") => {
+            let flags = &args[1..];
+            require!(
+                flags == ["--all"]
+                    || flags == ["--all", "--revoke"]
+                    || flags == ["--revoke", "--all"],
+                "usage: bay emergency-stop --all [--revoke]"
+            );
+            runtime::emergency_all(&root, &owner, flags.len() == 2)
         }
         "registry" if args.get(1).is_some_and(|verb| verb == "backfill") => {
             store::backfill(&root, &owner, &args[2..])
@@ -441,6 +448,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             )
         }
         "stop" if rest == ["--checkpoint"] => runtime::client(&ws, &cfg, "checkpoint-stop"),
+        "emergency-stop" if rest == ["--revoke"] => runtime::stop_and_revoke(&ws, &cfg),
         "open" | "watch" | "shell" | "start" | "stop" | "emergency-stop" => {
             require!(rest.is_empty(), "unexpected arguments");
             if matches!(cmd, "watch" | "shell" | "open") {

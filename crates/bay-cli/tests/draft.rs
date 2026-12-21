@@ -3496,6 +3496,65 @@ fn project_preferences_and_hooks_are_data_not_host_authority() {
 }
 
 #[test]
+fn emergency_withdrawal_is_explicit_scoped_and_independent_of_shutdown() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let a = ws.file_name().unwrap().to_str().unwrap();
+    let b = f.ok(&["enroll", "second", "--empty", "--yes"]);
+    let grant = |id| {
+        f.ok(&[
+            "policy",
+            "grant-model",
+            "local",
+            "--url",
+            "http://127.0.0.1:9090/v1/chat/completions",
+            "--model",
+            "demo",
+            "--ttl",
+            "5m",
+            "--id",
+            id,
+        ]);
+    };
+    let routes = |id| {
+        f.json(&["policy", "list", "--id", id])
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    let before = f.json(&["checkpoint", "list", "--id", a]);
+    grant(a);
+    grant(&b);
+    f.bad(&["emergency-stop", "--all", "--revoke", "--id", a]);
+    f.ok(&["start", a]);
+    f.ok(&["emergency-stop", a]);
+    assert_eq!((routes(a), routes(&b)), (1, 1));
+    f.ok(&["start", a]);
+    f.ok(&["emergency-stop", a, "--revoke"]);
+    assert!(!ws.join("scope").exists());
+    assert_eq!((routes(a), routes(&b)), (0, 1));
+    f.ok(&["emergency-stop", "--revoke", "--id", a]);
+    grant(a);
+    let scope = ws.join("scope");
+    fs::write(&scope, "invalid scope").unwrap();
+    f.bad(&["emergency-stop", "--all", "--revoke"]);
+    assert_eq!((routes(a), routes(&b)), (0, 0));
+    assert_eq!(read(&scope), "invalid scope");
+    fs::remove_file(scope).unwrap();
+    grant(a);
+    grant(&b);
+    let lock = ws.join("bay.lock");
+    let prior = fs::read(&lock).unwrap();
+    fs::write(&lock, "unverified").unwrap();
+    f.bad(&["emergency-stop", "--revoke", "--all"]);
+    fs::write(lock, prior).unwrap();
+    assert_eq!((routes(a), routes(&b)), (1, 0));
+    f.ok(&["emergency-stop", "--all", "--revoke"]);
+    assert_eq!(routes(a), 0);
+    assert_eq!(f.json(&["checkpoint", "list", "--id", a]), before);
+}
+
+#[test]
 fn emergency_retires_only_verified_abandoned_scope_records() {
     let f = Fixture::new();
     let ws = f.enroll();

@@ -253,6 +253,11 @@ fn list(ws: &Path) -> Result<Value> {
     ))
 }
 
+/// Withdraw all saved routes, including approvals for an inactive workspace.
+pub fn revoke_all(ws: &Path) -> Result<()> {
+    revoke(ws, None, &lock(ws)?)
+}
+
 fn revoke(ws: &Path, name: Option<&str>, guard: &File) -> Result<()> {
     let Record {
         mut config, source, ..
