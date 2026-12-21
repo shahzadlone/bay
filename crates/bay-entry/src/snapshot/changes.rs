@@ -2,13 +2,47 @@
 //! inputs. Only self-contained changes with no external base blob are portable.
 use super::{Error, Result, history, pinned};
 use rustix::fs::{CWD, Dir, RenameFlags, renameat_with};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 const LOG: &str = "changes.jsonl";
+
+type Delta = Vec<(u32, u32, Vec<String>)>;
+
+// Native null starts from an absent file. An omitted base instead requires
+// the previous record for this exact path. Never treat the two as equivalent.
+fn explicit_base<'de, D>(de: D) -> Result<bool, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    <()>::deserialize(de)?;
+    Ok(true)
+}
+
+// The coordinates refer to the input, not intermediate splice positions.
+// Track only line counts: no path reads or repeated reconstruction of text.
+fn apply(lines: u32, delta: &Delta) -> Result<u32> {
+    let mut end = 0;
+    let mut result = lines;
+    for (start, removed, added) in delta {
+        if *start < end
+            || *start > lines
+            || *removed > lines - start
+            || (*removed == 0 && added.is_empty())
+            || added.iter().any(|line| line.contains(['\0', '\n']))
+        {
+            return Err(Error::Attachment);
+        }
+        end = start + removed;
+        // Each added line occupies bytes within the bounded package.
+        result = result - removed + added.len() as u32;
+    }
+    Ok(result)
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,9 +54,11 @@ struct Change {
     agent: String,
     tool: String,
     path: String,
-    #[serde(rename = "base")]
-    _base: (),
-    edit: Vec<(u32, u32, Vec<String>)>,
+    #[serde(default, deserialize_with = "explicit_base")]
+    base: bool,
+    #[serde(default)]
+    gap: Delta,
+    edit: Delta,
     sum: String,
 }
 
@@ -30,6 +66,7 @@ pub(super) fn validate(bytes: &[u8]) -> Result<()> {
     if !bytes.ends_with(b"\n") {
         return Err(Error::Attachment);
     }
+    let mut tips = HashMap::new();
     for (index, line) in bytes.split_inclusive(|b| *b == b'\n').enumerate() {
         if index >= history::MAX_ENTRIES || line.len() > 1 << 20 {
             return Err(Error::SnapshotLimit);
@@ -41,10 +78,8 @@ pub(super) fn validate(bytes: &[u8]) -> Result<()> {
             .ok_or(Error::Attachment)?;
         if row.kind != "change"
             || row.agent != "Main"
-            || row.tool != "write"
-            || row.sum.is_empty()
-            || row.sum.len() > 64
-            || !row.sum.bytes().all(|b| b.is_ascii_alphanumeric())
+            || !matches!(row.tool.as_str(), "write" | "edit" | "ast_edit")
+            || (row.base && !row.gap.is_empty())
             || row.path.len() > 4096
             || path.chars().any(char::is_control)
             || path.split('/').any(|part| matches!(part, "" | "." | ".."))
@@ -52,6 +87,25 @@ pub(super) fn validate(bytes: &[u8]) -> Result<()> {
         {
             return Err(Error::Attachment);
         }
+        let before = if row.base {
+            0
+        } else {
+            let tip = tips.get(&row.path).ok_or(Error::Attachment)?;
+            apply(*tip, &row.gap)?
+        };
+        let after = apply(before, &row.edit)?;
+        if (after == 0 && row.sum != "-")
+            || (after != 0
+                && (row.sum.is_empty()
+                    || !row
+                        .sum
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
+                    || u64::from_str_radix(&row.sum, 36).is_err()))
+        {
+            return Err(Error::Attachment);
+        }
+        tips.insert(row.path, after);
     }
     Ok(())
 }

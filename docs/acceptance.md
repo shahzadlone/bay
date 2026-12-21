@@ -14,6 +14,12 @@
 
 ### Post-candidate admission checks
 
+#### Per-file OMP edit history · 2026-12-21 · D2/D4 Partial
+
+Linux x86-64 · archive `5fe496845d7ac862c966d51d86f33ad3997746e3f6c94307a25b89685d4f4a82`, host `f4fd7633068437cec843705c3f80a90bc8ee09e27f4d05b8ed9f4215882eb3ae`, unchanged shell `f93b0142460930fa076017cb6d073719d735ebbbb7c8d17ad90f56aa81167b3b`. `make rust-package` PTYs and extraction pins passed. On that kit the guarded `--session-continuation-only` protocol below passed all four real coding turns with one verified write per preset turn. Running without `--qwen3` refused.
+
+`cargo test --locked --offline -p bay-entry --lib -p bay-cli --test draft --bin bay` passed 95 tests. Clippy and Defra code shape passed. The [adapter fixture](../crates/bay-entry/src/tests/snapshot.rs) separately restored interleaved writes, an intervening change, multi-range edit, deletion and recreation byte-for-byte. It rejected missing or wrong-file predecessors, overlapping and out-of-range edits, external deltas, malformed inserted lines and inconsistent deletion markers. These were synthetic records, **not** model-generated `edit` or `ast_edit` calls. The entry adapter still needs independent coverage for existing-file base blobs; it refuses them, and does not certify OMP’s native text checksum.
+
 #### Encrypted OMP coding continuation · 2026-12-21 · D2/D4 Partial
 
 Linux x86-64 · `make rust-package` and the extracted PTY checks passed. SHA-256 archive `20bf07dfda64f966bb377374e9084ce921216e286e21936dc621413173e34227`, host `0a056f493712ba4499e5f58dc14d223ec7b0eed814bce8fd29de194473d3eb51`, shell `f93b0142460930fa076017cb6d073719d735ebbbb7c8d17ad90f56aa81167b3b`. All three pins matched. No change to the sole nominee.

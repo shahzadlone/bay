@@ -251,6 +251,62 @@ fn write_history_is_preserved_without_applying_edits_or_adopting_orphans() -> Re
 }
 
 #[test]
+fn omp_inline_changes_follow_each_file_across_gaps_deletion_and_restart() -> Result<()> {
+    let dir = tempdir()?;
+    let ws = dir.path();
+    let file = journal(ws, BUCKET, message(json!("edit")))?;
+    let side = file.with_extension("");
+    fs::create_dir_all(side.join("blobs"))?;
+    let log = side.join("changes.jsonl");
+    let first = json!({"type":"change","at":1,"tool":"write","agent":"Main",
+        "path":"/work/repo/a","base":null,"edit":[[0,0,["one","two"]]],"sum":"12ab"});
+    let mut other = first.clone();
+    other["path"] = json!("/work/repo/b");
+    other["edit"] = json!([[0, 0, ["one"]]]);
+    let edit = json!({"type":"change","at":2,"tool":"edit","agent":"Main",
+        "path":"/work/repo/a","gap":[[2,0,["three"]]],
+        "edit":[[0,1,["new","line"]],[2,1,[]]],"sum":"42"});
+    let delete = json!({"type":"change","at":3,"tool":"ast_edit","agent":"Main",
+        "path":"/work/repo/a","edit":[[0,3,[]]],"sum":"-"});
+    let source = format!("{first}\n{other}\n{edit}\n{delete}\n{first}\n");
+    fs::write(&log, &source)?;
+    let data = snapshot(ws, "omp", OTHER, CWD)?;
+    let dest = tempdir()?;
+    import_snapshot(dest.path(), &data, "omp", CWD, NEW)?;
+    let restored = dest
+        .path()
+        .join(BUCKET)
+        .join(format!("2026-12-16T00-06-52-683Z_{NEW}/changes.jsonl"));
+    assert_eq!(fs::read_to_string(restored)?, source);
+
+    for bad in [
+        format!("{edit}\n"),
+        format!("{other}\n{edit}\n"),
+        format!("{first}\n{delete}\n"),
+    ] {
+        fs::write(&log, bad)?;
+        assert!(snapshot(ws, "omp", OTHER, CWD).is_err());
+    }
+    for (field, value) in [
+        ("gap", json!([[3, 0, ["beyond end"]]])),
+        ("base", Value::Null),
+        ("gap", json!("external")),
+        ("edit", json!([[0, 2, []], [1, 1, []]])),
+        ("edit", json!([[1, 4294967295_u32, []]])),
+        ("edit", json!([[0, 0, ["embedded\nnewline"]]])),
+        ("edit", json!([[0, 0, []]])),
+        ("edit", json!([[0, 3, []]])),
+        ("sum", json!("-")),
+    ] {
+        let mut invalid = edit.clone();
+        invalid[field] = value;
+        fs::write(&log, format!("{first}\n{invalid}\n"))?;
+        assert!(snapshot(ws, "omp", OTHER, CWD).is_err(), "{field}");
+    }
+    Ok(())
+}
+
+#[test]
 fn omp_only_omits_verified_media_mirrors() -> Result<()> {
     let dir = tempdir()?;
     let ws = dir.path();
