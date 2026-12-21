@@ -14,6 +14,36 @@
 
 ### Post-candidate admission checks
 
+#### Durable Stop package · D0–D6 Partial
+
+One unsigned Linux x86-64 preview from `fc7ccdacb`, kernel `7.3.8-1-cachyos`, Rust 1.85.1. `make rust-package` passed the workspace PTYs. [Kit verification](../scripts/rust-verify-kit.py) matched the three pins below. The OMP executable **changed** from the [ordered proof card](#ordered-proof-card); the private Herdr, llama-server and local Qwen3 pins still matched. This is a separate worker result, not independent reproduction or approval to use personal data.
+
+| Input | SHA-256 |
+|---|---|
+| Archive | `cf6c1a6092a815658b28abe8074d77e2a92a0615d98226ffbfd4d58ae67c4b02` |
+| Host | `81ff59bbf283e74081e78bcf9b9ebe0b2f0837b0ccabd7ce305b3cda2a9d4e3e` |
+| Shell image | `8ff1e0d46838ff53b88fde6987b105cc61cd2974c8648299f5b0cb2f75865d4e` |
+| OMP | `a6a53f1c4f9df12cb8d0b26ab323add15ac4e8fb8e1f1f35edfeb81c00d5608b` |
+
+Use the [same-kit guards](#same-kit-supplement) and these inputs with the drivers at this revision. Only synthetic projects, isolated registries and lab-owned processes were used.
+
+- **D0–D2:** `rust-review.py` passed setup refusals, simultaneous Drafts, supervisor loss, four independent extractions and cleanup. `rust-storage.py` passed low-space and exhaustion cases; `rust-rollback.py` recovered both generations using the previous nominee. All six [reboot cases](#power-cut-after-manual-stop--d2-partial) passed on the extracted host, including the adverse unsynced-byte result.
+- **D3–D4:** `rust-daily.py` without a model, then `--change-history-only` separately, passed. With `--qwen3 "$gguf"` run four separate cases: `--daily-v2` returned 42 in one generation, ran a nested agent and passed three held-out coding checks; `--session-continuation-only --recovery-boot "$BAY_QEMU_BOOT"` passed four coding turns and recovered the first pair in a diskless guest; `--delegation-only` passed the offline C rebuild and 288 assertions; `--tracked-edit-only` recovered and rebuilt without the source.
+- **D5:** `rust-exchange-crash.py --syscall` verified six forward and six Undo cuts, four interrupted recoveries, six stale Undo and four stale recovery refusals. The combined run also exercised stale Apply, manual merge, binary deletion and Undo.
+- **D6:** anonymous bytes before, with allocation, during nested offline OMP and after release: 33,169,408 / 77,234,176 / 246,022,144 / 36,106,240. Samples, not peaks. The larger startup cost matters for short commands. No claim that the small steady-state differences below are significant.
+
+| Wall time, ms | Native | Process Draft |
+|---|---:|---:|
+| Cold first terminal command, one `--daily-v2` run | 1.83 | 53.51 |
+| Reattach, median of three | 1.69 | 2.15 |
+| Batch with Stop, median of three | 0.471 | 61.942 |
+| Git inside session | 9.132 | 8.153 |
+| Hash inside session | 4.001 | 4.353 |
+| Incremental Rust build | 20.773 | 20.521 |
+| Watch replacement | 0.067 | 0.065 |
+
+Batch and inside-session medians: [cost driver](../scripts/rust-cost.py) with `--samples 3 --sysroot "$(rustc --print sysroot)"`. Still outstanding: independent verification of this exact combination, application-level crash recovery beyond the shell writer, independent backup custody and operator review.
+
 #### Power cut after Manual Stop · D2 Partial
 
 Linux x86-64 debug CLI `aab1938f9cdf18b07a7c4ab02f845e62f48415f872ccf25772ded9526f76bb42`. In the [recovery fixture](../scripts/rust-recovery.py) with the paired boot kit, run `--bay "$BAY" --reboot --after-stop`. The guest enrolled a Manual Process Draft on disposable ext4. A trusted fixture replaced an existing byte in each of the project and private home after Start, with no further fixture sync. The host killed QEMU on Stop acknowledgment. After reboot, before reconciliation, both ownership records were absent and the Draft read stopped. Both new bytes, complete inventories and all three retained trees matched. A sandboxed command read both bytes. No Stop checkpoint was added.
