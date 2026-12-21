@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager
 import fcntl
+import hashlib
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -188,6 +189,27 @@ class Endpoint(BaseHTTPRequestHandler):
             chunk = dict(id='daily', object='chat.completion.chunk', created=int(time.time()), model=model,
                          choices=[dict(index=0, delta=delta, finish_reason=reason)])
             self.wfile.write(b'data: ' + json.dumps(chunk).encode() + b'\n\n')
+        self.wfile.write(b'data: [DONE]\n\n')
+
+
+class NumericStream(Endpoint):
+    """No model here. Split a synthetic sequence across SSE content events."""
+    def do_POST(self):
+        size = int(self.headers.get('Content-Length', 0))
+        if self.path != '/v1/chat/completions' or not 0 < size <= 2 << 20:
+            return self.send_error(403)
+        body = json.loads(self.rfile.read(size))
+        if body.get('model') != 'qwen' or body.get('tools') or body.get('stream') is not True:
+            return self.send_error(403)
+        self.server.received.append(body)
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream')
+        self.end_headers()
+        for delta, stop in [({'role': 'assistant'}, None), ({'content': '1'}, None),
+                            ({'content': '42'}, None), ({}, 'stop')]:
+            event = dict(id='split', object='chat.completion.chunk', created=1, model='qwen',
+                         choices=[dict(index=0, delta=delta, finish_reason=stop)])
+            self.wfile.write(b'data: ' + json.dumps(event).encode() + b'\n\n')
         self.wfile.write(b'data: [DONE]\n\n')
 
 
@@ -503,6 +525,66 @@ def coding_turn(lab, bay, ident, home, log, bridge):
     print(f'Local OMP write ({mode}): generations={count}, only triple.py changed; three held-out inputs passed')
 
 
+def transport_control(lab, omp):
+    registry = lab.root / 'private'
+    lab.stores['daily'] = registry
+    lab.registry = 'daily'
+    lab.env['BAY_HOME'] = str(registry)
+    original = lab.root / 'original'
+    original.mkdir()
+
+    def bay(*args):
+        return lab.bay(*args, cwd=original).stdout.strip()
+
+    bay('init')
+    ident = bay('enroll', 'daily', '--from', '.', '--quiesced', '--network', 'balanced',
+                '--omp-binary', omp, '--entry', 'omp', '--yes')
+    home, provider = configure_daily(registry / 'workspaces' / ident)
+    with ThreadingHTTPServer(('127.0.0.1', 0), NumericStream) as upstream:
+        upstream.received = []
+        lab.port = upstream.server_port
+        threading.Thread(target=upstream.serve_forever, daemon=True).start()
+        try:
+            with local_bridge(lab) as bridge:
+                evaluate(lab, bay, home, provider, ident, bridge)
+                require(len(upstream.received) == 1 and not bridge.unapproved,
+                        'unexpected request count or model during transport control')
+        finally:
+            upstream.shutdown()
+    body, = upstream.received
+    messages = json.dumps(body['messages'], sort_keys=True).encode()
+    print('Transport only: SSE fragments matched stdout and journal; messages SHA256:',
+          hashlib.sha256(messages).hexdigest(), 'dates:', re.findall(rb'\d{4}-\d\d-\d\d', messages))
+    if lab.qwen3:
+        diagnose_context(lab, body)
+
+
+def diagnose_context(lab, body):
+    """Replay synthetic requests directly, outside the model acceptance path."""
+    lab.start_model(greedy=True, qwen3=lab.qwen3)
+    raw = json.dumps(body)
+    dates = set(re.findall(r'\d{4}-\d\d-\d\d', raw))
+    cases = [('unaltered', raw)]
+    if len(dates) == 1:
+        date, = dates
+        cases.append(('date-only', raw.replace(date, '2026-12-19')))
+    cases.append(('unaltered-again', raw))
+    for label, payload in cases:
+        lab.admit()
+        conn = HTTPConnection('127.0.0.1', lab.port, timeout=45)
+        try:
+            conn.request('POST', '/v1/chat/completions', payload, {'Content-Type': 'application/json'})
+            response = conn.getresponse()
+            require(response.status == 200, 'direct model probe refused')
+            data = [line[6:].strip() for line in response if line.startswith(b'data: ')]
+            require(data and data.pop() == b'[DONE]', 'incomplete SSE replay')
+            answer = ''.join(choice['delta'].get('content') or ''
+                             for event in data for choice in json.loads(event)['choices'])
+            print('Diagnostic only:', label, 'upstream:', repr(answer[:80]))
+        finally:
+            conn.close()
+
+
 def local_turn(lab, bay, home, provider, ident):
     with inference(lab) as bridge:
         evaluate(lab, bay, home, provider, ident, bridge)
@@ -511,6 +593,12 @@ def local_turn(lab, bay, home, provider, ident):
 @contextmanager
 def inference(lab):
     lab.start_model(greedy=True, qwen3=lab.qwen3)
+    with local_bridge(lab) as bridge:
+        yield bridge
+
+
+@contextmanager
+def local_bridge(lab):
     with ThreadingHTTPServer(('127.0.0.1', 0), LocalModel) as bridge:
         bridge.native_tools = lab.native_tools
         bridge.auto_tools = lab.auto_tools
@@ -530,20 +618,28 @@ def evaluate(lab, bay, home, provider, ident, bridge):
     previous = config.read_bytes()
     backend = dict(provider, baseUrl='http://127.0.0.1:48891/inference/v1',
                    models=[dict(provider['models'][0], id='qwen', name='Qwen',
-                                contextWindow=8192 if lab.qwen3 else 32768)])
+                                contextWindow=8192 if lab.qwen3 or lab.transport else 32768)])
     config.write_text(json.dumps(dict(providers=dict(fixture=provider, inference=backend))))
     bay('policy', 'grant-model', 'inference', '--model', 'qwen', '--ttl', '5m', '--url',
         f'http://127.0.0.1:{bridge.server_port}/v1/chat/completions')
     log = lab.evidence / 'model.log'
-    mark = log.stat().st_size
+    mark = None if lab.transport else log.stat().st_size
     start = time.monotonic()
+    sid = str(uuid.uuid4())
     try:
         question = ('21 * 2 = ? Output one integer. No words, formatting, or punctuation.'
                     if bridge.auto_tools else 'What is 21 times 2? Answer with digits only.')
         result = lab.bay('exec', ident, '--', 'omp', '--model', 'inference/qwen', '--no-tools',
                          *prompt_args(home, bridge, 'Respond only with the requested number.'), '--thinking', 'off',
-                         '--session-id', str(uuid.uuid4()), '-p', question,
+                         '--session-id', sid, '-p', question,
                          timeout=120)
+        if lab.transport:
+            transcript, = (home / 'sessions').rglob(f'*{sid}*.jsonl')
+            replies = [json.loads(line).get('message', {}) for line in transcript.read_text().splitlines()]
+            reply, = [msg for msg in replies if msg.get('role') == 'assistant']
+            text = ''.join(p['text'] for p in reply['content'] if p.get('type') == 'text')
+            require(text == result.stdout.strip() == '142', 'split SSE changed in transit')
+            return
         generations = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since'](log, mark)
         require(result.stdout.strip() == '42', 'wrong local model answer: ' + result.stdout[-200:])
         print(f'OMP + local Qwen: 42, generations={generations}, {time.monotonic() - start:.2f}s')
@@ -1105,6 +1201,18 @@ def service_probe(lab, pane, endpoint, route, status):
     require(endpoint.requests == before + int(status == 200), 'unexpected upstream count')
 
 
+def configure_daily(ws):
+    home = ws / 'home/.omp/agent'
+    home.mkdir(parents=True, exist_ok=True)
+    (home / 'config.yml').write_text('startup: {setupWizard: false, changelogMode: hidden}\n'
+        'modelRoles: {default: fixture/daily, smol: fixture/daily, slow: fixture/daily}\ndefaultThinkingLevel: off\n')
+    model = dict(id='daily', name='BayDaily', contextWindow=131072, maxTokens=512, reasoning=False, input=['text'])
+    provider = dict(api='openai-completions', baseUrl='http://127.0.0.1:48891/local/v1',
+                    apiKey='synthetic-only', models=[model])
+    (home / 'models.yml').write_text(json.dumps(dict(providers=dict(fixture=provider))))
+    return home, provider
+
+
 def exercise(lab, omp, endpoint, qwen):
     original = lab.root / 'original'
     original.mkdir()
@@ -1203,14 +1311,7 @@ def exercise(lab, omp, endpoint, qwen):
     refused_launches(lab, ws, ident)
     broken = lab.bay('exec', ident, '--', 'python3', '-B', 'check.py', expect=False)
     require(broken.returncode and 'AssertionError' in broken.stderr + broken.stdout, 'expected broken doubling')
-    home = ws / 'home/.omp/agent'
-    home.mkdir(parents=True, exist_ok=True)
-    (home / 'config.yml').write_text('startup: {setupWizard: false, changelogMode: hidden}\n'
-        'modelRoles: {default: fixture/daily, smol: fixture/daily, slow: fixture/daily}\ndefaultThinkingLevel: off\n')
-    model = dict(id='daily', name='BayDaily', contextWindow=131072, maxTokens=512, reasoning=False, input=['text'])
-    provider = dict(api='openai-completions', baseUrl='http://127.0.0.1:48891/local/v1',
-                    apiKey='synthetic-only', models=[model])
-    (home / 'models.yml').write_text(json.dumps(dict(providers=dict(fixture=provider))))
+    home, provider = configure_daily(ws)
     endpoint.requests = 0
     suffix = secrets.token_hex(24)
     endpoint.marker = 'bay-header-fixture-' + suffix
@@ -1516,6 +1617,8 @@ def main():
     choice.add_argument('--qwen3', type=lambda p: Path(p).resolve(strict=True),
                         help='use pinned Qwen3-1.7B Q8_0 with automatic tool choice')
     scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument('--transport-only', action='store_true',
+                          help='split SSE control, not inference acceptance; add --qwen3 for direct context diagnostics')
     scenario.add_argument('--continuation-only', action='store_true',
                           help='only the real Herdr coding, stopped resume and independent fork drill (requires --qwen3)')
     scenario.add_argument('--delegation-only', action='store_true',
@@ -1524,6 +1627,8 @@ def main():
                           help='only tracked source editing and a source-free offline rebuild (requires --qwen3)')
     args = parser.parse_args()
     isolated = args.continuation_only or args.delegation_only or args.tracked_edit_only
+    if args.transport_only and (args.qwen or args.native_tools or args.auto_tools):
+        parser.error('transport control is separate from model acceptance')
     if isolated and not args.qwen3:
         parser.error('isolated coding drills require --qwen3')
     require(__debug__ and os.getuid() != 0, 'run unprivileged without -O')
@@ -1536,7 +1641,8 @@ def main():
         os.environ['BAY_E2E_RUN_ROOT'] = root
         lab = Lab(args)
         lab.qwen3 = args.qwen3
-        lab.auto_tools = args.auto_tools or args.qwen3 is not None
+        lab.transport = args.transport_only
+        lab.auto_tools = lab.transport or args.auto_tools or args.qwen3 is not None
         lab.native_tools = args.native_tools or lab.auto_tools
         args.qwen |= lab.native_tools
         lab.fleet = True
@@ -1549,6 +1655,8 @@ def main():
                 gentle_gate(lab)
             lab.begin_guard()
             print('OMP SHA256:', digest(args.omp))
+            if lab.transport:
+                return transport_control(lab, args.omp)
             if isolated:
                 return continuation(lab, args)
             with tempfile.TemporaryDirectory(dir='/dev/shm', prefix='bay-proof-') as inputs:
