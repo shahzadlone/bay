@@ -24,7 +24,7 @@ if [ "$(id -u)" = 0 ]; then
     if test -f /reboot.sh; then
         mount -t ext4 /dev/vda /scratch
         chmod 0700 /scratch
-        if grep -qw baywriter=1 /proc/cmdline; then
+        if test -x /usr/bin/bwrap; then
             # Keep the Alpine guest's musl library in /lib. The sandbox
             # mounts /usr/lib, where Bash needs the glibc build instead.
             mv /usr/lib/libncursesw.so.6* /lib/

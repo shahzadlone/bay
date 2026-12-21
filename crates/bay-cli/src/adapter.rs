@@ -524,14 +524,15 @@ impl Job<'_> {
         let admitted = io::Read::read(&mut ready, &mut [0u8; 1])? == 1;
         scope.account(&mut record.usage);
         drop(scope);
+        runtime::retired(self.ws)?;
         record.code = output.status.code();
         record.signal = output.status.signal();
         record.stdout_truncated = output.stdout_truncated;
         record.stderr_truncated = output.stderr_truncated;
         response.out = output.stdout;
         response.err = output.stderr;
-        if policy.stop() && !emergency.get() {
-            record.checkpoint = Some(bay_history::save(self.ws, "on_stop", None, policy.limit())?);
+        if !emergency.get() {
+            record.checkpoint = runtime::finish(self.ws, self.cfg, false, None)?;
         }
         record.state = if output.cancelled {
             State::Cancelled

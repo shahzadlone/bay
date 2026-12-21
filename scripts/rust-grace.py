@@ -111,7 +111,22 @@ def exercise(bay, base):
         assert run('exec', delayed.name, '--', '/usr/bin/cat', 'marker') == 'saved'
         assert terminals(active)['primary'] and terminals(active)['shutdown']['epoch'] == default['epoch']
         assert terminals(keep)['shutdown']['remaining_seconds'] is None
-        for ws in [active, keep, held]:
+        # A failed private-home flush must not commit a Stop point, kill the
+        # shell, or leave its cgroup frozen. Never follow symlinks or read FIFOs.
+        blocked = active / 'home/blocked'
+        blocked.write_text('retain')
+        blocked.chmod(0)
+        (active / 'home/link').symlink_to('/nonexistent/target')
+        os.mkfifo(active / 'home/pipe')
+        run('stop', active.name, refused=True)
+        assert terminals(active)['primary']
+        assert not (active / 'history/capture').exists()
+        blocked.chmod(0o600)
+        terminal(active, b'printf thawed > ~/resumed; exit\r')
+        run('stop', active.name)
+        assert (active / 'home/resumed').read_text() == 'thawed'
+        assert [p['cause'] for p in wait_stopped(active, 4)] == ['stop', 'beginning']
+        for ws in [keep, held]:
             run('stop', ws.name)
         print('Grace: start-only, detached shell, zero, keep, new job, hold, save failure, one Stop, reopen and sibling passed')
     finally:

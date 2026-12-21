@@ -1,5 +1,7 @@
 pub(crate) mod batch;
 mod control;
+mod durability;
+pub(crate) use durability::{finish, retired};
 mod empty;
 pub(crate) const MAX_VIEWERS: usize = 16;
 pub(crate) const MAX_SHELLS: usize = 4;
@@ -202,9 +204,9 @@ pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
     let stop = batch::Stop::bind(ws, cfg)?;
     let status = stop.stream(cmd.spawn()?, &scope)?;
     drop(broker);
-    if cfg.checkpoints.stop() {
-        bay_history::save(ws, "on_stop", None, cfg.checkpoints.limit())?;
-    }
+    drop(scope);
+    retired(ws)?;
+    finish(ws, cfg, false, None)?;
     if !status.success() {
         return Err(Error::Exit(status.code().unwrap_or(1) as u8));
     }
@@ -363,20 +365,21 @@ fn emergency_one(ws: &Path, owner: &str, id: &str) -> Result<&'static str> {
         );
     }
     wait_for_shutdown(ws)?;
-    require!(!ws.join("scope").try_exists()?, "scope remains");
     Ok("stopped without checkpoint")
 }
 
 fn wait_for_shutdown(ws: &Path) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(5);
-    while store::lock(ws).is_err() {
+    loop {
+        if let Ok(_lock) = store::lock(ws) {
+            return retired(ws);
+        }
         require!(
             Instant::now() < deadline,
             "shutdown acknowledged; workspace still busy"
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    Ok(())
 }
 
 fn reviewed(op: &str) -> Option<(&str, &str)> {
@@ -501,13 +504,19 @@ impl Run<'_> {
         }
         Ok((master, child))
     }
-    fn capture(&self, cause: &str, label: Option<&str>, stop: bool) -> Result<String> {
+    fn capture(&self, cause: &str, label: Option<&str>) -> Result<String> {
         self.scope.freeze()?;
         let result = bay_history::save(self.ws, cause, label, self.cfg.checkpoints.limit());
-        if !stop || result.is_err() {
+        self.scope.thaw()?;
+        Ok(result?)
+    }
+    fn prepare_stop(&self, explicit: bool, reason: Option<&str>) -> Result<Option<String>> {
+        self.scope.freeze()?;
+        let result = finish(self.ws, &self.cfg, explicit, reason);
+        if result.is_err() {
             self.scope.thaw()?;
         }
-        Ok(result?)
+        result
     }
     fn handle(&mut self, s: &mut UnixStream, op: &str) -> Result<bool> {
         let op = if let Some((hash, action)) = reviewed(op) {
@@ -537,12 +546,10 @@ impl Run<'_> {
             )?,
             "start" => writeln!(s, "running")?,
             "stop" | "checkpoint-stop" | "emergency-stop" => {
-                let point = if op == "checkpoint-stop" {
-                    Some(self.capture("explicit_stop", None, true)?)
-                } else if op == "stop" && self.cfg.checkpoints.stop() {
-                    Some(self.capture("on_stop", None, true)?)
-                } else {
+                let point = if op == "emergency-stop" {
                     None
+                } else {
+                    self.prepare_stop(op == "checkpoint-stop", None)?
                 };
                 self.broker.take();
                 self.scope.clear()?;
@@ -579,17 +586,17 @@ impl Run<'_> {
                         return Ok(false);
                     }
                     if self.cfg.checkpoints.open() {
-                        self.capture("open", None, false)?;
+                        self.capture("open", None)?;
                     }
                     self.entry(op == "shell")?;
                 } else if self.cfg.checkpoints.open() {
-                    self.capture("reattach", None, false)?;
+                    self.capture("reattach", None)?;
                 }
                 self.writer(s)?;
             }
             _ if op.starts_with("checkpoint ") => {
                 let label = &op["checkpoint ".len()..];
-                let point = self.capture("manual", (!label.is_empty()).then_some(label), false)?;
+                let point = self.capture("manual", (!label.is_empty()).then_some(label))?;
                 self.problem = None;
                 writeln!(s, "{point}")?;
             }
@@ -763,5 +770,6 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
     let result = run.serve(listener);
     drop(run);
     fs::remove_file(sock)?;
+    lock.workspace.sync_all()?;
     result
 }

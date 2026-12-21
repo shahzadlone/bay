@@ -4,6 +4,9 @@ case "$phase" in
     seed)
         test ! -e "$BAY_HOME"
         bay init > owner
+        if grep -qw baystop=1 /proc/cmdline; then
+            printf '[checkpoints]\nfrequency="manual"\n' > "$BAY_HOME/defaults.toml"
+        fi
         mkdir original
         (
             cd original
@@ -46,6 +49,9 @@ state() {
 case "$phase" in
     cut) state seed;;
     resume)
+        if grep -qw baystop=1 /proc/cmdline; then
+            test ! -e "$ws/scope" && test ! -e "$ws/control.sock" || exit 1
+        fi
         if grep -qw baywriter=1 /proc/cmdline; then
             test -f "$ws/scope"
             prior=$(inventory "$ws")
@@ -60,6 +66,11 @@ case "$phase" in
             test "$(cat "$ws/home/active")" = private-writer
         fi
         state cut
+        if grep -qw baystop=1 /proc/cmdline; then
+            test "$(cat "$project/active")" = B
+            test "$(cat "$ws/home/active")" = B
+            bay exec "$id" -- /usr/bin/bash -ec 'test "$(<active)" = B && test "$(<"$HOME"/active)" = B'
+        fi
         if grep -qw baywriter=1 /proc/cmdline; then
             bay exec "$id" -- /usr/bin/bash -ec 'test "$(<active)" = newer-than-checkpoint && test "$(<"$HOME"/active)" = private-writer'
         fi
@@ -77,7 +88,19 @@ echo "note-$phase" > "$ws/home/note"
 state "$phase"
 sync
 if test "$phase" = cut; then
-    if grep -qw baywriter=1 /proc/cmdline; then
+    if grep -qw baystop=1 /proc/cmdline; then
+        printf A > "$project/active"
+        printf A > "$ws/home/active"
+        sync
+        bay start "$id" >/dev/null
+        # Dirty both existing files without extending them or calling sync.
+        # The operator's Stop is the only requested durability boundary.
+        printf B 1<>"$project/active"
+        printf B 1<>"$ws/home/active"
+        report active-project inventory "$project"
+        report active-home inventory "$ws/home"
+        bay stop "$id" | grep -q 'no new checkpoint'
+    elif grep -qw baywriter=1 /proc/cmdline; then
         inflight=0
         if grep -qw bayinflight=1 /proc/cmdline; then
             inflight=1

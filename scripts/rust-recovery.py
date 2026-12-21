@@ -193,7 +193,7 @@ def assemble(lab, args, archive):
         binaries['ldconfig'] = Path('/usr/bin/ldconfig')
         for name in ('libacl.so.1', 'libattr.so.1'):
             binaries['lab/' + name] = Path('/usr/lib') / name
-    if args.active_writer:
+    if args.active_writer or (args.reboot and args.after_stop):
         for name in ('bwrap', 'bash', 'true', 'sleep', 'sync'):
             binaries['usr/bin/' + name] = Path('/usr/bin') / name
         binaries['usr/lib64/libncursesw.so.6'] = Path('/usr/lib/libncursesw.so.6')
@@ -205,7 +205,7 @@ def assemble(lab, args, archive):
         cpio = builder['Newc'](out)
         for name in ('lab', 'lib64'):
             cpio.add(name, stat.S_IFDIR | 0o755)
-        if args.active_writer:
+        if args.active_writer or (args.reboot and args.after_stop):
             for name in ('usr/lib64', 'usr/include'):
                 cpio.add(name, stat.S_IFDIR | 0o755)
         for name, path in binaries.items():
@@ -426,6 +426,8 @@ def reboot(lab, args, cmd, env):
         argv[argv.index('-append') + 1] += ' baycycle=' + phase
         if args.active_writer:
             argv[argv.index('-append') + 1] += ' baywriter=1'
+        if args.after_stop:
+            argv[argv.index('-append') + 1] += ' baystop=1'
         if args.inflight:
             argv[argv.index('-append') + 1] += ' bayinflight=1'
         with subprocess.Popen(argv, env=env, cwd=lab.root, stdin=subprocess.DEVNULL,
@@ -441,7 +443,8 @@ def reboot(lab, args, cmd, env):
                 require(read('original') == original, 'original checkout changed')
                 plan = json.loads(read('plan'))
                 require(plan['phase'] == 'stopped' and plan['network'] == 'off'
-                        and plan['binding'] == '/scratch/original', 'unexpected recovery plan')
+                        and plan['binding'] == '/scratch/original',
+                        f"unexpected recovery plan: phase={plan['phase']} network={plan['network']} binding={plan['binding']}")
                 rows = json.loads(read('points'))
                 require(rows[-1]['protected'] and rows[-1]['id'] == 'origin'
                         and len(rows) == 1 + len(saved), 'unexpected checkpoint after boot')
@@ -480,7 +483,7 @@ def reboot(lab, args, cmd, env):
                                 'new checkpoint rewrote earlier history')
                     previous = current
                 if phase == 'cut':
-                    if args.active_writer:
+                    if args.active_writer or args.after_stop:
                         for tree in ('project', 'home'):
                             changed = read('active-' + tree)
                             require(changed != previous[2][tree], f'no writer change in {tree}')
@@ -555,7 +558,9 @@ def main():
     mode.add_argument('--reboot', action='store_true', help='test a persistent ext4 volume across three guest boots instead')
     mode.add_argument('--omp', type=lambda p: Path(p).resolve(strict=True),
                       help='recover an encrypted OMP overwrite without the source or native caches')
-    parser.add_argument('--active-writer', action='store_true', help='interrupt an active offline Process job during --reboot')
+    cut = parser.add_mutually_exclusive_group()
+    cut.add_argument('--active-writer', action='store_true', help='interrupt an active offline Process job during --reboot')
+    cut.add_argument('--after-stop', action='store_true', help='cut immediately after Manual Stop without guest sync')
     parser.add_argument('--inflight', action='store_true', help='also cut after a separate unsynced one-byte overwrite')
     parser.add_argument('--boot', type=Path, default=os.getenv('BAY_QEMU_BOOT'),
                         required=not os.getenv('BAY_QEMU_BOOT'))
@@ -565,6 +570,8 @@ def main():
         parser.error('--inflight requires --reboot --active-writer')
     if args.active_writer and not args.reboot:
         parser.error('--active-writer requires --reboot')
+    if args.after_stop and not args.reboot:
+        parser.error('--after-stop requires --reboot')
     require(os.getuid() != 0, 'run without root')
     if not args.in_scope:
         os.execv('/usr/bin/systemd-run', ['systemd-run', '--user', '--scope', '--quiet',
@@ -594,6 +601,8 @@ def main():
             print('Verified encrypted native OMP recovery without source, warm cache or guest network; guest stopped.')
         elif args.inflight:
             print('Verified synced state independently of the last unsynced byte; guest stopped.')
+        elif args.after_stop:
+            print('Verified both dirty roots after acknowledged Manual Stop and immediate guest loss; no extra point.')
         elif args.reboot:
             print('Verified orderly shutdown and abrupt QEMU loss after sync; guest stopped.')
         else:

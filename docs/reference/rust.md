@@ -144,6 +144,10 @@ A connection menu ignores input while the terminal reports it is unfocused. To a
 
 ## Save and bring back work
 
+**Stop and save are different.** On a Linux Process Draft, `bay stop` freezes the workload and flushes regular files and directories in the private home and project before reporting success. With Manual checkpoints this still happens, but no point is added. With the default policy the Stop checkpoint covers the project, **not** the private home. A large home or slow disk can make Stop take longer. In Live Mode without a checkpoint, the original folder remains your responsibility.
+
+If a flush or required save fails, the supervisor resumes the workload. Check status, fix unreadable files or storage problems and retry. A finished batch cannot be resumed; check its result before rerunning it. If confirmation is lost, inspect status and history first. **Emergency Stop** bypasses the normal save and file flush. No Stop can recover an editor buffer never written to disk, guarantee application consistency or protect against loss of the storage device.
+
 In `bay -i`, **c** reviews an unnamed checkpoint. Press lowercase **l** for a labeled checkpoint instead. Type the label, press **Enter** to review it alongside estimated retention impact, then **y** to save. **Esc** cancels. A concurrent save invalidates the review. Neither option saves terminal memory or the private home. **C** is different: save once and stop.
 
 If space runs low, the review shows available bytes and inodes before **y**. A change across the warning threshold invalidates the review. At the reserve, Bay refuses the save rather than asking you to override it. Free space and retry. A Stop configured without a checkpoint does not require save space.

@@ -14,6 +14,14 @@
 
 ### Post-candidate admission checks
 
+#### Power cut after Manual Stop · D2 Partial
+
+Linux x86-64 debug CLI `aab1938f9cdf18b07a7c4ab02f845e62f48415f872ccf25772ded9526f76bb42`. In the [recovery fixture](../scripts/rust-recovery.py) with the paired boot kit, run `--bay "$BAY" --reboot --after-stop`. The guest enrolled a Manual Process Draft on disposable ext4. A trusted fixture replaced an existing byte in each of the project and private home after Start, with no further fixture sync. The host killed QEMU on Stop acknowledgment. After reboot, before reconciliation, both ownership records were absent and the Draft read stopped. Both new bytes, complete inventories and all three retained trees matched. A sandboxed command read both bytes. No Stop checkpoint was added.
+
+- The first run, with file flushes alone, failed the clean stopped-plan assertion. Bay now persists retirement of the scope and control socket before reporting successful shutdown. The separate `--reboot --active-writer --inflight` control still recovered the previous byte when power was cut **without** Stop.
+- [Grace PTY](../scripts/rust-grace.py): a private file without read permission blocked Stop; the existing shell resumed, wrote again, and a retry produced one Stop point despite a dangling link and FIFO. [Workspace PTYs](../scripts/rust-workspaces.py), [adapter disconnect](../scripts/rust-adapter.py), 73 CLI/Draft tests, Clippy and code-shape checks passed. Run each script with `--bay "$BAY"` in a delegated disposable scope.
+- This tests a guest kernel loss, not host hardware loss or an application's unwritten buffers. The supervisor still needs qualification with a real agent under power loss on the release candidate.
+
 #### Real coding archive across kernels · 2026-12-21 · D2/D4 Partial
 
 Linux x86-64, host `4581193b2b26c2eddb6833519499afc2e137e0d186b3eeadf23f0b897b8effbf`. Run the [daily driver](../scripts/rust-daily.py) in the guarded 5 GiB, no-swap scope with the pinned local fixtures and paired boot directory:

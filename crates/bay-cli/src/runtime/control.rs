@@ -55,7 +55,7 @@ impl Run<'_> {
                 .ok_or_else(|| Error::Refused("no such shell".into()))?;
             require!(shell.stream.is_none(), "shell is already attached");
             if self.cfg.checkpoints.open() {
-                self.capture("reattach", None, false)?;
+                self.capture("reattach", None)?;
             }
             let shell = self.shells.iter_mut().find(|sh| sh.id == id).unwrap();
             shell.stream = Some(s.try_clone()?);
@@ -95,7 +95,7 @@ impl Run<'_> {
                     "extra shell limit reached"
                 );
                 if self.cfg.checkpoints.open() {
-                    self.capture("open", None, false)?;
+                    self.capture("open", None)?;
                 }
                 let (master, child) =
                     self.spawn_terminal("shell", &["/bin/bash".into(), "-i".into()], false)?;
@@ -144,7 +144,7 @@ impl Run<'_> {
                     writeln!(s, "declined")?;
                 } else {
                     if self.cfg.checkpoints.handoff() {
-                        self.capture("handoff", None, false)?;
+                        self.capture("handoff", None)?;
                     }
                     require!(
                         Instant::now() < p.until
@@ -172,10 +172,7 @@ impl Run<'_> {
         {
             return Ok(());
         }
-        self.problem = self
-            .capture("timer", None, false)
-            .err()
-            .map(|err| err.to_string());
+        self.problem = self.capture("timer", None).err().map(|err| err.to_string());
         self.last_save = Instant::now();
         Ok(())
     }
@@ -229,12 +226,10 @@ impl Run<'_> {
             self.empty.cancel();
             return Ok(false);
         }
-        if self.cfg.checkpoints.stop() {
-            if let Err(e) = self.capture("on_stop", Some(reason), true) {
-                self.empty.cancel();
-                self.problem = Some(e.to_string());
-                return Ok(false);
-            }
+        if let Err(e) = self.prepare_stop(false, Some(reason)) {
+            self.empty.cancel();
+            self.problem = Some(e.to_string());
+            return Ok(false);
         }
         Ok(true)
     }
