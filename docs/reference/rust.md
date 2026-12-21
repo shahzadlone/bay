@@ -7,16 +7,18 @@ Start with a **disposable, synthetic project**. This is a separate binary from t
 Use a trusted checkout with the prerequisites below. Run `cargo fetch --locked --target x86_64-unknown-linux-gnu`, install the `x86_64-unknown-linux-musl` Rust target and run `scripts/rust-guest-image.py --fetch` once. Then `make rust-package` builds the optimized GNU/Linux host and paired musl guest image offline. It checks the extracted package in an empty registry and exercises Process and Container terminals, including loss of the controller. No KVM or Go is needed to package. The command prints the digest and local path of a successful tarball. It never replaces an installed CLI.
 
 ```sh
-# Use the absolute path and digest from the trusted build, not from the archive.
-printf '%s  %s\n' "$expected_sha256" "$kit" | sha256sum -c - || exit 1
-preview=$(mktemp -d)
-tar --no-same-owner -xf "$kit" -C "$preview"
-(cd "$preview" && sha256sum -c SHA256SUMS) || exit 1
+# Obtain all three pins independently of the download.
+parent=$(mktemp -d) || exit 1
+preview="$parent/kit"
+python3 -I scripts/rust-verify-kit.py "$kit" --archive-sha256 "$expected_sha256" \
+  --host-sha256 "$host_sha256" --guest-sha256 "$guest_sha256" --out "$preview" || exit 1
 export BAY_HOME="$preview/state"
 "$preview/bay" init
 ```
 
 A digest is not a signature. This is a local qualification artifact, not a public distribution. The host still needs compatible system libraries and confinement tools. The image does not include the host VM runtime. To qualify optional providers from the checkout, pass `--bay "$preview/bay"` to `scripts/rust-workspaces.py --runsc "$BAY_RUNSC"` or `scripts/rust-vm.py --image "$preview/shell.tar"`.
+
+**Check an independent rebuild.** Use a trusted source revision and the matching compiler, linker, dependency locks and guest inputs. Build in a separate checkout with empty target directories. Run the same verifier on the rebuilt tarball with the original trusted pins, omitting `--out` for a read-only comparison. It checks the outer archive before reading members, then the host, guest and exact checksum manifest without executing the package. Extraction requires a new destination in a trusted private parent. Neither a matching build nor a receipt establishes who authorized the source.
 
 ### Rehearse an upgrade and rollback
 
