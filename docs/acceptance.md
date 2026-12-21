@@ -14,6 +14,39 @@
 
 ### Post-candidate admission checks
 
+#### Recovery build · 2026-12-21 · D0–D6 Partial
+
+One Linux x86-64 development package from `94dce141e`, kernel `7.3.8-1-cachyos`, Rust 1.85.1. Includes interrupted marker recovery and Undo verification, **not** the later ancestry command or emergency withdrawal option. `make rust-package` passed the extracted terminal scenarios. [Kit verification](../scripts/rust-verify-kit.py) matched all three SHA-256 pins:
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Archive | `c82835362df75783b0cc88f19a81f1d5836dfa66d8ad2dd9ee24135d368c7bb6` |
+| Host | `eef53c1e6f806a1d8f411ab39959f011470361fbbffcee19457fddcaa1199cd6` |
+| Shell image | `f93b0142460930fa076017cb6d073719d735ebbbb7c8d17ad90f56aa81167b3b` |
+
+Use the [supplement](#same-kit-supplement) guards with this source, card, extracted host and digest. All results below use that same host. Synthetic data, private Herdr, no personal account.
+
+- **D0–D2:** `rust-review.py` refused an invalid lock, missing store, missing tool and denied user namespace. Discovery created nothing and competing creators produced one winner. Extracted Beginning, both manual points and Stop matched four independent inventories. `rust-storage.py` passed reserve cuts, reset, recovery and ENOSPC. `rust-rollback.py` recovered both generations using the frozen host as the previous installation.
+- **D2:** `rust-recovery.py` passed cold offline recovery and reviewed status exchange. A second run with `--reboot --active-writer --inflight` preserved synchronized files, private state and all three retained trees. **The last unsynced overwrite reverted to its prior byte.** Both QEMU guests stopped. Not independent hardware.
+- **D3–D4:** run `rust-daily.py --bay "$KIT/bay" --omp "$OMP" --qwen3 "$gguf"` separately with `--daily-v2`, `--strict-continuation-only`, `--delegation-only` and `--tracked-edit-only` under the fixture pins below. Parent arithmetic returned 42 in one generation; nested generation and transcript passed. One verified write added only `triple.py`; three held-out inputs passed. Four continuation turns, delegation, tracked edit and source-free offline rebuild passed. Attachment and branch controls in the combined run used the scripted provider. **This is not a pass for the original default model protocol.**
+- **D5:** packaged PTYs and the combined run passed manual merge, stale rename refusal, binary deletion and Undo. `rust-exchange-crash.py --syscall` reported six forward and six Undo cuts, including four interrupted recoveries, six stale Undo refusals and four stale recovery refusals.
+- **D6:** separate writes in two simultaneous Drafts; sampled anonymous memory 31,825,920 bytes before, 74,756,096 with allocation, 234,156,032 with nested offline OMP and 36,028,416 after release and Stop. Review cleanup completed. These are samples, not peaks. `rust-tool-cost.py --samples 3 --mib 1` verified upgrade, rollback, Trial pin, pruning and independent reinstall.
+
+Three-sample medians in milliseconds from `rust-review.py` and `rust-cost.py --samples 3 --sysroot "$(rustc --print sysroot)"`, apart from the single cold command. Batch includes Stop; work inside a running session does not.
+
+| Operation | Native | Process Draft |
+| --- | ---: | ---: |
+| First terminal command, cold | 1.69 | 40.63 |
+| First command after reattach | 1.39 | 1.92 |
+| Short batch including shutdown | 0.459 | 58.194 |
+| Git | 7.760 | 7.818 |
+| Incremental Rust | 16.791 | 17.465 |
+| File replacement notification | 0.029 | 0.031 |
+
+These small synthetic samples are not an adoption threshold. Keep the frozen failure visible. Next: independent review of the changed protocol and exact distribution, independent backup custody and operator decision. No automatic promotion, new nomination or personal rollout.
+
+#### Component checks
+
 2026-12-21 · **D1/D3 · emergency withdrawal · Partial** · Linux x86-64 debug `1c459f316620c0e1718a11a5dbf278103632db0525cd1fbb89d9b90dae7e2084`. [Two Process workspaces](../crates/bay-cli/tests/draft.rs) with separate synthetic model grants: plain emergency stop retained approvals; `--revoke` withdrew only the selected workspace’s access, including on inactive retry. Combining `--all` and a selector refused. A bad scope returned failure without suppressing withdrawal. An invalid workspace lock prevented withdrawal there but not on the verified sibling. Repair and repeat cleared both; no checkpoint was added. Broker, CLI, adapter and Draft tests (94), Clippy and CLI code shape passed. [Operator limits](reference/rust.md#omp-and-network-access): this is a sweep, not a provider-side revocation or an interlock against new launches.
 
 2026-12-21 · **D2 · source history verification · Partial** · Linux x86-64 debug `8167faa26780453a66d47b22dec9ed43b9bf8ee1bc36ef507051eb6d6478ee19`. The [paired fork case](../crates/bay-cli/tests/draft.rs) made the source registry and checkout unavailable, then checked Beginning, a host-only save and a paired save with [ancestry verification](reference/rust.md#recover-without-handing-over-permissions). Removing and separately corrupting the inherited host object refused verification with no partial result. Metadata remained readable and the fork’s own Beginning verified independently. Restoring the intact object allowed verification and extraction of both sides; the working copy did not change. CLI, Draft and group tests (86), Clippy and CLI code shape passed. This does not authenticate the original archive or exercise a second device.
