@@ -8,6 +8,7 @@
 
 mod bases;
 mod changes;
+mod delta;
 mod transcript;
 
 use crate::history::{self, Sessions, Sessions::*};
@@ -26,6 +27,7 @@ const LIMIT: usize = 16 * 1024 * 1024;
 const BLOBS: &str = "home/.omp/agent/blobs";
 const OMP_CHANGES: &[u8] = b"bay-entry\0\x02omp\x03";
 const OMP_BASES: &[u8] = b"bay-entry\0\x03omp\x03";
+const OMP_DELTAS: &[u8] = b"bay-entry\0\x04omp\x03";
 
 fn adapter(kind: &str, cwd: &str) -> Result<Sessions> {
     check_cwd(cwd)?;
@@ -226,11 +228,7 @@ pub fn snapshot(ws: &Path, kind: &str, id: &str, cwd: &str) -> Result<Vec<u8>> {
         if out.len() + stored.len() + 32 > LIMIT {
             return Err(Error::SnapshotLimit);
         }
-        let prefix = if stored.is_empty() {
-            OMP_CHANGES
-        } else {
-            OMP_BASES
-        };
+        let prefix = bases.prefix();
         out[..prefix.len()].copy_from_slice(prefix);
         out.extend_from_slice(&stored);
     }
@@ -260,16 +258,10 @@ fn decode<'a>(data: &'a [u8], sessions: Sessions, cwd: Option<&str>) -> Result<P
         return Err(Error::SnapshotLimit);
     }
     let (body, digest) = data.split_last_chunk::<32>().ok_or(Error::Snapshot)?;
-    let with_bases = sessions == Omp && body.starts_with(OMP_BASES);
-    let with_changes = with_bases || (sessions == Omp && body.starts_with(OMP_CHANGES));
-    let prefix = if with_bases {
-        OMP_BASES
-    } else if with_changes {
-        OMP_CHANGES
-    } else {
-        tag(sessions)
-    };
-    let mut input = body.strip_prefix(prefix).ok_or(Error::Snapshot)?;
+    let prefix = change_prefix(body, sessions);
+    let mut input = body
+        .strip_prefix(prefix.unwrap_or(tag(sessions)))
+        .ok_or(Error::Snapshot)?;
     if Sha256::digest(body)[..] != digest[..] {
         return Err(Error::Snapshot);
     }
@@ -280,16 +272,13 @@ fn decode<'a>(data: &'a [u8], sessions: Sessions, cwd: Option<&str>) -> Result<P
         verify_blob(hash, raw)?;
         blobs.push(raw);
     }
-    let changes = with_changes.then(|| take(&mut input)).transpose()?;
+    let changes = prefix.map(|_| take(&mut input)).transpose()?;
     let stored = input;
     let bases = match changes {
         Some(log) => changes::validate(log, &mut bases::Source::Package(&mut input))?,
         None => bases::Bases::default(),
     };
-    if with_bases == stored.is_empty() {
-        return Err(Error::Snapshot);
-    }
-    if !input.is_empty() {
+    if prefix.is_some_and(|p| p != bases.prefix()) || !input.is_empty() {
         return Err(Error::Snapshot);
     }
     Ok(Package {
@@ -309,13 +298,16 @@ pub fn inspect_snapshot(data: &[u8], kind: &str, cwd: &str) -> Result<String> {
         .to_owned())
 }
 
+fn change_prefix(data: &[u8], sessions: Sessions) -> Option<&'static [u8]> {
+    [OMP_CHANGES, OMP_BASES, OMP_DELTAS]
+        .into_iter()
+        .find(|tag| sessions == Omp && data.starts_with(tag))
+}
+
 /// Sizes and versions only. Inline media counts toward the journal size;
 /// attachment totals count the unique external blobs in this package.
 pub fn snapshot_summary(data: &[u8]) -> Result<serde_json::Value> {
-    let sessions = if data.starts_with(tag(Omp))
-        || data.starts_with(OMP_CHANGES)
-        || data.starts_with(OMP_BASES)
-    {
+    let sessions = if data.starts_with(tag(Omp)) || change_prefix(data, Omp).is_some() {
         Omp
     } else {
         Pi

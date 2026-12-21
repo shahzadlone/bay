@@ -393,6 +393,93 @@ fn omp_existing_files_preserve_only_complete_verified_native_bases() -> Result<(
 }
 
 #[test]
+fn omp_external_changes_verify_each_reference_and_preserve_gaps() -> Result<()> {
+    use flate2::{Compression, read::GzEncoder};
+    use std::io::Read;
+    use wyhash_final4::{generics::WyHashVariant, wyhash64::WyHash64};
+    fn radix(mut n: u64) -> String {
+        let mut s = String::new();
+        loop {
+            s.insert(0, char::from_digit((n % 36) as u32, 36).unwrap());
+            n /= 36;
+            if n == 0 {
+                return s;
+            }
+        }
+    }
+    let ws = tempdir()?;
+    let file = journal(ws.path(), BUCKET, message(json!("large write")))?;
+    let side = file.with_extension("");
+    let store = side.join("blobs");
+    fs::create_dir_all(&store)?;
+    let put = |content: Value| {
+        let bytes = content.to_string();
+        let hash = WyHash64::hash_with_seed(bytes.as_bytes(), 0);
+        let key = format!("{}-{}", radix(bytes.len() as u64), radix(hash));
+        let mut out = Vec::new();
+        GzEncoder::new(bytes.as_bytes(), Compression::fast())
+            .read_to_end(&mut out)
+            .unwrap();
+        fs::write(store.join(&key), out).unwrap();
+        key
+    };
+    let gap = put(json!([[1, 0, ["x".repeat(5000)]]]));
+    let edit = put(json!([[0, 2, ["y".repeat(5000)]]]));
+    let first = json!({"type":"change","at":1,"tool":"write","agent":"Main",
+        "path":"/work/repo/a","base":null,"edit":[[0,0,["start"]]],"sum":"12ab"});
+    let next = json!({"type":"change","at":2,"tool":"edit","agent":"Main",
+        "path":"/work/repo/a","gap":gap,"edit":edit,"sum":"42"});
+    let log = side.join("changes.jsonl");
+    let write = |row: &Value| fs::write(&log, format!("{first}\n{next}\n{row}\n"));
+    let save = || snapshot(ws.path(), "omp", OTHER, CWD);
+    write(&next)?;
+    let data = save()?;
+    let summary = snapshot_summary(&data)?;
+    assert_eq!(summary["adapter_version"], 4);
+    assert_eq!(summary["change_delta_count"], 2);
+    assert_eq!(summary["change_base_count"], 0);
+    let dest = tempdir()?;
+    import_snapshot(dest.path(), &data, "omp", CWD, NEW)?;
+    let restored = dest
+        .path()
+        .join(BUCKET)
+        .join(format!("2026-12-16T00-06-52-683Z_{NEW}/blobs"));
+    for key in [&edit, &gap] {
+        assert_eq!(fs::read(restored.join(key))?, fs::read(store.join(key))?);
+    }
+    let mut older = data[..data.len() - 32].to_vec();
+    older[b"bay-entry\0".len()] = 3;
+    older.extend_from_slice(&Sha256::digest(&older));
+    assert!(inspect_snapshot(&older, "omp", CWD).is_err());
+    let mut bad = next.clone();
+    bad.as_object_mut().unwrap().remove("gap");
+    write(&bad)?;
+    assert!(save().is_err()); // cached edit needs two lines, not one
+    bad["base"] = json!(edit);
+    write(&bad)?;
+    assert!(save().is_err());
+    for value in [
+        json!(edit),
+        json!([]),
+        json!([[0, 0, [null]]]),
+        json!([[0, 1, ["a\nb"]]]),
+        json!([[0, 1, []], [0, 1, []]]),
+        json!([[4294967295_u32, 1, []]]),
+    ] {
+        let key = put(value);
+        let mut bad = next.clone();
+        bad["edit"] = json!(key);
+        write(&bad)?;
+        assert!(save().is_err());
+        fs::remove_file(store.join(key))?;
+    }
+    write(&next)?;
+    fs::remove_file(store.join(gap))?;
+    assert!(save().is_err());
+    Ok(())
+}
+
+#[test]
 fn omp_only_omits_verified_media_mirrors() -> Result<()> {
     let dir = tempdir()?;
     let ws = dir.path();

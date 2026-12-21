@@ -1,6 +1,7 @@
 //! OMP's session-local write history. Record paths are data, never filesystem
 //! inputs. Only referenced and verified session-local bases may be imported.
 use super::bases::{Bases, Source};
+use super::delta::Delta;
 use super::{Error, Result, history, pinned};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::{Deserialize, Deserializer};
@@ -12,7 +13,12 @@ use std::path::Path;
 
 const LOG: &str = "changes.jsonl";
 
-type Delta = Vec<(u32, u32, Vec<String>)>;
+fn explicit_gap<'de, D>(de: D) -> Result<Option<Delta>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Delta::deserialize(de).map(Some)
+}
 
 // Native null starts from an absent file. An omitted base instead requires
 // the previous record for this exact path. Never treat the two as equivalent.
@@ -21,27 +27,6 @@ where
     D: Deserializer<'de>,
 {
     Option::<String>::deserialize(de).map(Some)
-}
-
-// The coordinates refer to the input, not intermediate splice positions.
-// Track only line counts: no path reads or repeated reconstruction of text.
-fn apply(lines: u32, delta: &Delta) -> Result<u32> {
-    let mut end = 0;
-    let mut result = lines;
-    for (start, removed, added) in delta {
-        if *start < end
-            || *start > lines
-            || *removed > lines - start
-            || (*removed == 0 && added.is_empty())
-            || added.iter().any(|line| line.contains(['\0', '\n']))
-        {
-            return Err(Error::Attachment);
-        }
-        end = start + removed;
-        // Each added line occupies bytes within the bounded package.
-        result = result - removed + added.len() as u32;
-    }
-    Ok(result)
 }
 
 #[derive(Deserialize)]
@@ -56,8 +41,8 @@ struct Change {
     path: String,
     #[serde(default, deserialize_with = "explicit_base")]
     base: Option<Option<String>>,
-    #[serde(default)]
-    gap: Delta,
+    #[serde(default, deserialize_with = "explicit_gap")]
+    gap: Option<Delta>,
     edit: Delta,
     sum: String,
 }
@@ -80,11 +65,10 @@ pub(super) fn validate(bytes: &[u8], source: &mut Source<'_, '_>) -> Result<Base
         if row.kind != "change"
             || row.agent != "Main"
             || !matches!(row.tool.as_str(), "write" | "edit" | "ast_edit")
-            || (row.base.is_some() && !row.gap.is_empty())
+            || (row.base.is_some() && row.gap.is_some())
             || row.path.len() > 4096
             || path.chars().any(char::is_control)
             || path.split('/').any(|part| matches!(part, "" | "." | ".."))
-            || row.edit.is_empty()
         {
             return Err(Error::Attachment);
         }
@@ -93,10 +77,13 @@ pub(super) fn validate(bytes: &[u8], source: &mut Source<'_, '_>) -> Result<Base
             Some(None) => 0,
             None => {
                 let tip = tips.get(&row.path).ok_or(Error::Attachment)?;
-                apply(*tip, &row.gap)?
+                match row.gap {
+                    Some(gap) => bases.apply(*tip, gap, source)?,
+                    None => *tip,
+                }
             }
         };
-        let after = apply(before, &row.edit)?;
+        let after = bases.apply(before, row.edit, source)?;
         if (after == 0 && row.sum != "-")
             || (after != 0
                 && (row.sum.is_empty()
