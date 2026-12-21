@@ -261,7 +261,23 @@ fn minimal_omp_preset_keeps_selection_and_refuses_conflicting_controls() -> Resu
     ] {
         assert!(validate("omp", &argv(&["omp", invalid]), CWD).is_err());
     }
-    assert!(validate("omp", &argv(&["omp", "--no-tools", "--tools=write"]), CWD).is_err());
+    let selected_path = transcript(dir.path(), &launch[args.len() + 1])?;
+    for preset in [
+        argv(&["omp", "--no-tools", "--tools=write"]),
+        argv(&["omp", "--tools", "read,write", "--no-tools"]),
+    ] {
+        let launch = prepare(dir.path(), "omp", &preset, CWD)?;
+        assert_eq!(&launch[..preset.len()], preset);
+        assert!(launch.contains(&guest(dir.path(), &selected_path)));
+        assert!(guest_options("omp", &preset).is_err());
+        assert!(validate("pi", &preset, CWD).is_err());
+    }
+    for duplicate in [
+        argv(&["omp", "--no-tools", "--no-tools"]),
+        argv(&["omp", "--tools=read", "--no-tools", "--tools=write"]),
+    ] {
+        assert!(validate("omp", &duplicate, CWD).is_err());
+    }
     Ok(())
 }
 

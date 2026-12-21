@@ -596,10 +596,20 @@ For a small model, an operator can narrow the native OMP preset while leaving Ba
 ```toml
 [entry]
 kind = "omp"
-argv = ["omp", "--model", "inference/qwen", "--thinking", "off", "--tools", "write", "--no-extensions", "--no-context-files", "--no-skills", "--no-rules", "--system-prompt-template", "/home/dev/.omp/agent/coding.md"]
+argv = ["omp", "--model", "inference/qwen", "--thinking", "off", "--no-tools", "--tools", "write", "--no-extensions", "--no-context-files", "--no-skills", "--no-rules", "--system-prompt-template", "/home/dev/.omp/agent/coding.md"]
 ```
 
-Supply the reviewed Markdown template in the private OMP home first. This option accepts a single simple `.md` filename there, not a project path. The `--no-*` switches deliberately omit context, including project rules; do not use them if that context matters. Choose `--no-tools` or one comma-separated list from `read,write,edit,bash,grep,find,ls`, without duplicates. These are harness preferences, **not** security boundaries. They do not grant network access or change the sandbox. A writable private template is not a trusted policy.
+Supply the reviewed Markdown template in the private OMP home first. This option accepts a single simple `.md` filename there, not a project path. The `--no-*` switches deliberately omit context, including project rules; do not use them if that context matters. A writable private template is not a trusted policy.
+
+For Process OMP, `--no-tools` alone requests no tools. Combine it with `--tools write` to request just the named built-in. Use one comma-separated list from `read,write,edit,bash,grep,find,ls`, without duplicates. The tested OMP build still invoked `report_issue` on a resumed conversation with both flags. Disable its separate AutoQA feature in the Bay’s private `.omp/agent/config.yml` if you want to omit that tool:
+
+```yaml
+dev:
+  autoqa: false
+  autoqaConsent: denied
+```
+
+These are harness preferences, **not** security boundaries. They do not grant network access or change the sandbox.
 
 For Process Pi, use `bay enroll assistant --empty --bind . --network off --pi-binary /path/to/pi --entry pi --yes`. Supply a trusted standalone Linux x86-64 executable, not a Node launcher. Bay stages the executable and mounts the Pi session extension read-only. The private Pi home and selection are separate from OMP. The offline terminal drill uses Pi 1.9.1 with synthetic histories; this does not qualify a subscription.
 

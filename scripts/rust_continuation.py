@@ -42,7 +42,34 @@ def complete(path, size):
     return False
 
 
-def exercise(lab, bridge, backend, probe, generations):
+def verified_writes(messages, filename):
+    pending = set()
+    calls = []
+    seen = set()
+    for message in messages:
+        if message.get('role') == 'assistant':
+            require(not pending, 'assistant continued without write receipt')
+            for part in message['content']:
+                if part.get('type') != 'toolCall':
+                    continue
+                ident = part.get('id')
+                require(isinstance(ident, str) and ident and ident not in seen, 'missing or repeated tool ID')
+                require(part.get('name') == 'write', f"unexpected tool: {part.get('name')!r}")
+                require(part['arguments']['path'] in (filename, '/work/repo/' + filename),
+                        'unexpected write destination')
+                seen.add(ident)
+                pending.add(ident)
+                calls.append(part)
+        elif message.get('role') == 'toolResult':
+            ident = message.get('toolCallId')
+            require(ident in pending and message.get('toolName') == 'write' and message.get('isError') is False,
+                    'unexpected or failed write receipt')
+            pending.remove(ident)
+    require(calls and not pending, 'missing write or receipt')
+    return calls
+
+
+def exercise(lab, bridge, backend, probe, generations, *, strict=False):
     root = lab.root
     source = root / 'coding-source'
     source.mkdir()
@@ -61,11 +88,13 @@ def exercise(lab, bridge, backend, probe, generations):
         return run(*args, '--confirm', json.loads(run(*args, '-n'))['plan_id'])
 
     def grant():
-        run('policy', 'grant-model', 'inference', '--id', ident, '--model', 'qwen', '--ttl', '5m',
+        authorize = approve if strict else run
+        authorize('policy', 'grant-model', 'inference', '--id', ident, '--model', 'qwen', '--ttl', '5m',
             '--url', f'http://127.0.0.1:{bridge.server_port}/v1/chat/completions')
 
     preset = ['omp', '--model', 'inference/qwen', '--thinking', 'off', '--no-context-files',
-              '--no-skills', '--no-rules', '--no-extensions', '--auto-approve', '--tools', 'write',
+              '--no-skills', '--no-rules', '--no-extensions', '--auto-approve',
+              *(['--no-tools'] if strict else []), '--tools', 'write',
               '--system-prompt-template', '/home/dev/.omp/agent/coding.md']
     run('init')
     ident = run('enroll', 'coding', '--from', source, '--quiesced', '--network', 'balanced',
@@ -74,8 +103,10 @@ def exercise(lab, bridge, backend, probe, generations):
     home = ws / 'home/.omp/agent'
     home.mkdir(parents=True, exist_ok=True)
     (home / 'models.yml').write_text(json.dumps(dict(providers=dict(inference=backend))))
+    # This OMP version can offer report_issue even with --no-tools --tools write.
+    auxiliary = 'dev: {autoqa: false, autoqaConsent: denied}\n' if strict else ''
     (home / 'config.yml').write_text('startup: {setupWizard: false, changelogMode: hidden}\n'
-        'modelRoles: {default: inference/qwen, smol: inference/qwen, slow: inference/qwen}\n')
+        'modelRoles: {default: inference/qwen, smol: inference/qwen, slow: inference/qwen}\n' + auxiliary)
     (home / 'coding.md').write_text('You are a programmer. Call write to create the requested source file.')
     (home / 'child.md').write_text('You are a calculator. Return just the result, e.g. for 2 * 4 return 8.')
     recipe.write_text(run('recipe', '--id', ident))
@@ -189,11 +220,17 @@ def exercise(lab, bridge, backend, probe, generations):
                     observed.append((f'project multiplier is {factor}.' in text,
                                      f'project multiplier is {factors[2 * index - 2]}.' in text))
             bridge.observe_context = observe
+            offered = []
+            if strict:
+                bridge.observe_tools = lambda tools: offered.append([tool['function']['name'] for tool in tools])
             try:
                 lab.send(pane, prompt)
                 eventually(lambda: complete(home / journal, len(previous)), 90, 'new native assistant reply')
                 require(observed and all(active and not sibling for active, sibling in observed),
                         f'wrong branch in upstream context: {observed}')
+                if strict:
+                    require(offered and all(names == ['write'] for names in offered),
+                            f'unexpected preset tool catalog: {offered}')
             except Exception:
                 if not lab.guard_error:
                     recent = lab.cmd([*lab.herd, 'pane', 'read', pane, '--source', 'visible',
@@ -202,6 +239,7 @@ def exercise(lab, bridge, backend, probe, generations):
                 raise
             finally:
                 bridge.observe_context = None
+                bridge.observe_tools = None
         else:
             previous = b''
             lab.cmd([*lab.herd, 'pane', 'run', pane, shlex.join([*command, 'shell', ident])])
@@ -235,10 +273,15 @@ def exercise(lab, bridge, backend, probe, generations):
             require(cursor == marker and parents[marker] == prior_tip,
                     'new assistant turn was not descended from the exact selected tip')
         messages = [row['message'] for row in rows if row['type'] == 'message']
-        calls = [part for msg in messages if msg['role'] == 'assistant' for part in msg['content']
-                 if part['type'] == 'toolCall' and part['name'] == 'write']
         after = inventory(project, ('.',))
         filename = name + '.py'
+        if strict and index:
+            calls = verified_writes(messages, filename)
+            print('Built-in-only preset, verified write receipts:', len(calls))
+        else:
+            # The manual first turn loads the child extension, not the preset.
+            calls = [part for msg in messages if msg['role'] == 'assistant' for part in msg['content']
+                     if part['type'] == 'toolCall' and part['name'] == 'write']
         require(calls and after.pop(filename, None) and before == after and not (project / filename).is_symlink()
                 and calls[-1]['arguments']['content'].strip() == (project / filename).read_text().strip(),
                 'wrong model edit or collateral change on ' + name)

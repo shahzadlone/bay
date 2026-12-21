@@ -34,7 +34,8 @@ pub(super) fn options(mode: &str, root: &str, argv: &[String]) -> Result<()> {
                     "--no-context-files" => 64,
                     "--no-skills" => 128,
                     "--no-rules" => 256,
-                    "--no-tools" => 512,
+                    // With --tools this selects only the named built-ins.
+                    "--no-tools" => 2048,
                     _ => return Err(Error::Options),
                 }
             }

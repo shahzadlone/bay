@@ -35,6 +35,7 @@ from workload import attachment_png
 sys.path.insert(0, str(ROOT / 'scripts'))
 from rust_routes import inventory
 from rust_git_probe import exercise_git
+from rust_continuation import verified_writes
 
 PROBE = '''import os, socket, subprocess, sys, tempfile, urllib.request, urllib.error
 from pathlib import Path
@@ -410,6 +411,9 @@ class LocalModel(Endpoint):
         observer = getattr(self.server, 'observe_context', None)
         if observer is not None:
             observer(body['messages'])
+        observe_tools = getattr(self.server, 'observe_tools', None)
+        if observe_tools is not None:
+            observe_tools(body.get('tools', []))
         # Forward the complete SSE response in both modes. Only the required
         # mode constrains generation; auto rejects a forced choice upstream.
         if self.server.auto_tools:
@@ -486,33 +490,6 @@ def nested_math(lab, ident, home, bridge, log):
         probe.unlink(missing_ok=True)
 
 
-def verified_writes(messages):
-    pending = set()
-    calls = []
-    seen = set()
-    for message in messages:
-        if message.get('role') == 'assistant':
-            require(not pending, 'assistant continued without write receipt')
-            for part in message['content']:
-                if part.get('type') != 'toolCall':
-                    continue
-                ident = part.get('id')
-                require(isinstance(ident, str) and ident and ident not in seen, 'missing or repeated tool ID')
-                require(part.get('name') == 'write', f"unexpected tool: {part.get('name')!r}")
-                require(part['arguments']['path'] in ('triple.py', '/work/repo/triple.py'),
-                        'unexpected write destination')
-                seen.add(ident)
-                pending.add(ident)
-                calls.append(part)
-        elif message.get('role') == 'toolResult':
-            ident = message.get('toolCallId')
-            require(ident in pending and message.get('toolName') == 'write' and message.get('isError') is False,
-                    'unexpected or failed write receipt')
-            pending.remove(ident)
-    require(calls and not pending, 'missing write or receipt')
-    return calls
-
-
 def coding_turn(lab, bay, ident, home, log, bridge):
     project = home.parents[2] / 'project'
     before = inventory(project, ('.',))
@@ -529,7 +506,7 @@ def coding_turn(lab, bay, ident, home, log, bridge):
     count = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since'](log, mark)
     transcript, = (home / 'sessions').rglob(f'*{sid}*.jsonl')
     messages = [json.loads(row).get('message', {}) for row in transcript.read_text().splitlines()]
-    calls = verified_writes(messages)
+    calls = verified_writes(messages, 'triple.py')
     require(result.returncode == 0 and count >= 2 and not bridge.unapproved,
             f'no completed local write turn: {count} generations, {len(calls)} calls: '
             + (result.stderr + result.stdout)[-400:])
@@ -1671,6 +1648,8 @@ def continuation(lab, args):
     generations = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since']
     with inference(lab) as bridge:
         options = {'tracked': True} if args.tracked_edit_only else {}
+        if args.strict_continuation_only:
+            options['strict'] = True
         exercise(lab, bridge, backend, PROBE, generations, **options)
     require(all(Path(p).read_text() == 'fixture' for p in lab.canary_paths), 'canary changed')
 
@@ -1694,6 +1673,8 @@ def main():
                           help='versioned model-only arithmetic control (requires --qwen3)')
     scenario.add_argument('--transport-only', action='store_true',
                           help='split SSE control, not inference acceptance; add --qwen3 for direct context diagnostics')
+    scenario.add_argument('--strict-continuation-only', action='store_true',
+                          help='exercise built-in-only OMP preset across cold continuation and fork (requires --qwen3)')
     scenario.add_argument('--continuation-only', action='store_true',
                           help='only the real Herdr coding, stopped resume and independent fork drill (requires --qwen3)')
     scenario.add_argument('--delegation-only', action='store_true',
@@ -1701,7 +1682,8 @@ def main():
     scenario.add_argument('--tracked-edit-only', action='store_true',
                           help='only tracked source editing and a source-free offline rebuild (requires --qwen3)')
     args = parser.parse_args()
-    isolated = args.continuation_only or args.delegation_only or args.tracked_edit_only
+    continuation_drill = args.continuation_only or args.strict_continuation_only
+    isolated = continuation_drill or args.delegation_only or args.tracked_edit_only
     if args.transport_only and (args.qwen or args.native_tools or args.auto_tools):
         parser.error('transport control is separate from model acceptance')
     if (isolated or args.fixed_context_only or args.nested_only or args.write_only) and not args.qwen3:
@@ -1710,7 +1692,7 @@ def main():
     # Overlapping agents and long resumed prompts use the smaller prefill
     # microbatch. Keep the same context window and admission gates.
     args.scenario = 'daily'
-    args.work_pilot = args.delegation_only or args.continuation_only
+    args.work_pilot = args.delegation_only or continuation_drill
     args.image = args.omp
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bd-') as root, ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as endpoint:
         os.environ['BAY_E2E_RUN_ROOT'] = root
