@@ -219,13 +219,15 @@ fn repeated_loss_during_history_recovery_preserves_durable_edits() -> Result<()>
         fs::File::open(&project)?.sync_all()?;
         for cut in ["collected-manifests", "collected-objects", "renamed"] {
             interrupt(cut, true)?;
-            assert!(crate::index_summary(&ws)?.interrupted);
+            // Synchronize with release of the killed writer's lock via a
+            // shared read. The dashboard summary deliberately never waits.
             assert_eq!(crate::verify_all(&ws)?, 3);
+            assert!(crate::index_summary(&ws)?.interrupted);
         }
         crate::reconcile(&ws)?;
         crate::reconcile(&ws)?;
-        assert!(!crate::index_summary(&ws)?.interrupted);
         let points = list(&ws)?;
+        assert!(!crate::index_summary(&ws)?.interrupted);
         assert_eq!(points.len(), 3);
         assert!(points[2].protected && points[1].pinned);
         assert_eq!(points[1].id, pinned);
