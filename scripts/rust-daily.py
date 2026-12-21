@@ -1590,6 +1590,15 @@ def exercise(lab, omp, endpoint, qwen):
             preview = json.loads(bay(*args, '--key', session_key, '-n'))
             return bay(*args, '--key', session_key, '--confirm', preview['plan_id'])
         saved = approve_session('checkpoint', 'create', '--include-session')
+        if lab.daily_v2:
+            before = inventory(home, ('.',))
+            report = json.loads(bay('checkpoint', 'verify', '--all', '--key', session_key))
+            require(report == dict(workspace=ident, source=ident, verified_sessions=1,
+                                   verified_points=len(json.loads(bay('checkpoint', 'list')))),
+                    'encrypted conversation verification returned unexpected metadata')
+            require(inventory(home, ('.',)) == before and json.loads(bay('entry', 'status'))['omp'] == selected,
+                    'verification changed private home or active selection')
+            print('OMP: authenticated retained conversation and attachments without import')
         imported = json.loads(approve_session('restore', saved, '--session-only'))['imported']
         require(imported != selected and json.loads(bay('entry', 'status'))['omp'] == selected,
                 'session recovery changed the original selection')

@@ -14,6 +14,14 @@
 
 ### Post-candidate admission checks
 
+#### Conversation key check · 2026-12-21 · D2/D4 Partial
+
+On Linux x86-64, `make rust-package` passed the extracted PTY scenarios. [Kit verification](../scripts/rust-verify-kit.py) matched SHA-256 archive `984323dd48e192cda8fe222e01ff8762b168b137563c148b3f1867c20a13c7e2`, host `33327245774daf5c46eb9fa6e808359cade6a45ce3e4d286c458d4f1fdad9197` and shell image `f93b0142460930fa076017cb6d073719d735ebbbb7c8d17ad90f56aa81167b3b`. Same-host cold rollback using the frozen host, storage reserve cuts and the guarded [daily runner](../scripts/rust-daily.py) with `--daily-v2 --qwen3 "$gguf"` passed.
+
+- [Keyed verification](reference/rust.md#encrypted-conversation-checkpoints) authenticated the OMP journal and attachment without changing the private home inventory or selection. A separate Restore imported under a fresh ID. The branch provider was scripted; parent, nested and coding tasks ran on local Qwen. Two cold imports matched after source removal. This did not test off-machine custody.
+- [Pi-format CLI cases](../crates/bay-cli/tests/draft.rs) covered paired history, reset, an offline fork and entry retirement. Wrong key, wrong adapter or working directory, missing session and mixed-key history refused without a partial report. Individual points opened with their respective keys. No actual Pi model run is implied.
+- 176 targeted tests passed, including native age 1.4.0 separately. The initial sealed-input fixture refused an aliased temporary mount; `TMPDIR=/tmp` used unaliased storage. A post-kill test hit a busy nonblocking summary; synchronize first through the existing shared verification read, not a delay or a production retry. Clippy and CLI code shape passed. No change to the frozen nomination.
+
 #### Recovery build · 2026-12-21 · D0–D6 Partial
 
 One Linux x86-64 development package from `94dce141e`, kernel `7.3.8-1-cachyos`, Rust 1.85.1. Includes interrupted marker recovery and Undo verification, **not** the later ancestry command or emergency withdrawal option. `make rust-package` passed the extracted terminal scenarios. [Kit verification](../scripts/rust-verify-kit.py) matched all three SHA-256 pins:

@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 type InspectPoint<'callback> = dyn FnMut(&Manifest, &str) -> Result<()> + 'callback;
+type InspectSession<'callback, E> = dyn FnMut(&str, &str, &[u8]) -> Result<(), E> + 'callback;
 
 #[cfg(test)]
 #[test]
@@ -303,6 +304,55 @@ fn workspace_id(ws: &Path) -> Result<String> {
     Ok(name.to_owned())
 }
 
+/// Verify one point or the entire retained history under one shared lock.
+/// Pass each sealed session to the caller for authentication against its
+/// workspace and operation. Never report success without checking a session.
+pub fn verify_sessions<E>(
+    ws: &Path,
+    point: Option<&str>,
+    inspect: &mut InspectSession<'_, E>,
+) -> Result<(usize, usize), E>
+where
+    E: From<Error>,
+{
+    let store = Store::read(ws)?;
+    let mut points = 0;
+    let mut sessions = 0;
+    let mut sealed = Vec::new();
+    let mut visit = |index| -> Result<(), E> {
+        let m = store.load(index)?;
+        Store::check_trees(&m)?;
+        sealed.clear();
+        if let Some(session) = &m.session {
+            sealed.reserve(session.size as usize);
+        }
+        store.check_objects(&m, &mut sealed)?;
+        if m.session.is_some() {
+            let operation = m
+                .operation
+                .as_deref()
+                .ok_or(Error::Invalid("missing session provenance"))?;
+            inspect(&m.workspace, operation, &sealed)?;
+            sessions += 1;
+        }
+        points += 1;
+        Ok(())
+    };
+    if let Some(id) = point {
+        visit(store.state.locate(id)?)?;
+    } else {
+        for (index, _) in store.retained() {
+            visit(index)?;
+        }
+        store.verify_receipts()?;
+    }
+    check(
+        sessions > 0,
+        "no encrypted conversation in selected history",
+    )?;
+    Ok((points, sessions))
+}
+
 impl Store {
     pub fn create(ws: &Path, dir: &Path) -> Result<Self> {
         let state = State::new(workspace_id(ws)?);
@@ -509,29 +559,32 @@ impl Store {
 
     pub fn verified(&self, id: &str) -> Result<Manifest> {
         let m = self.checked_manifest(id)?;
-        self.check_objects(&m)?;
+        self.check_objects(&m, std::io::sink())?;
         Ok(m)
     }
 
     pub fn verify_index(&self, index: usize) -> Result<()> {
         let m = self.load(index)?;
         Self::check_trees(&m)?;
-        self.check_objects(&m)
+        self.check_objects(&m, std::io::sink())
     }
 
     pub fn verified_points(&self) -> Result<Vec<Point>> {
         self.points(&mut |m, _| {
             Self::check_trees(m)?;
-            self.check_objects(m)
+            self.check_objects(m, std::io::sink())
         })
     }
 
-    fn check_objects(&self, m: &Manifest) -> Result<()> {
+    fn check_objects<W>(&self, m: &Manifest, sealed: W) -> Result<()>
+    where
+        W: std::io::Write,
+    {
         for tree in m.trees() {
             tree.verify(&self.objects)?;
         }
         if let Some(session) = &m.session {
-            session.stream_from(&self.objects, m.session_space(), std::io::sink())?;
+            session.stream_from(&self.objects, m.session_space(), sealed)?;
         }
         Ok(())
     }

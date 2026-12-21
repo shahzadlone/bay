@@ -263,6 +263,16 @@ Only the first form compares current content. A missing host component is an err
 
 ### Encrypted conversation checkpoints
 
+**Test the recovery key before relying on it.** On a stopped Bay, add `--key` to verify the saved conversation, not just its encrypted bytes. Bay authenticates the original workspace, adapter and working directory, then checks the transcript and attachments in memory. It reports only the current and source workspace UUIDs and the counts of verified points and sessions. It does not import, select or launch anything.
+
+```sh
+bay checkpoint verify POINT --key "$keys/session"
+bay checkpoint verify --all --key "$keys/session"
+bay checkpoint verify --all --key "$keys/session" --ancestry --id recovered
+```
+
+`--all` checks the entire chosen history, including Restore Undo data. At least one session must exist, and **every** saved session must open with that key and adapter context. A failed check gives no partial success report. If you changed keys or adapters over time, run the ordinary keyless `verify --all` for file integrity, then check each session point individually with its original key. Add `--adapter pi --cwd project:/` or `--adapter omp --cwd project:/backend` if the original entry has since changed. `--ancestry` checks the fork’s source history instead of its current saves. None of these checks verifies an independent backup.
+
 New session saves use a separate object namespace: identical project bytes cannot substitute for a missing encrypted component. Older session points remain readable at their original addresses. Once a new session point is saved, earlier builds cannot manage that history. Keep a verified pre-upgrade export and the matching installation; never downgrade in place.
 
 Stop the Bay. Use `bay entry status` to check which native OMP or Pi conversation is selected. Use `bay entry select UUID` first if necessary. The selected conversation is included only on explicit request. A shell-only entry, a VM guest, a missing transcript or an unsupported format is not a partial success.

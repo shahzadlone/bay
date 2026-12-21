@@ -50,6 +50,23 @@ struct Review {
 }
 
 #[derive(Parser)]
+#[command(name = "bay checkpoint verify")]
+struct Verify {
+    #[arg(required_unless_present = "all", conflicts_with = "all")]
+    point: Option<String>,
+    #[arg(long)]
+    all: bool,
+    #[arg(long)]
+    key: PathBuf,
+    #[arg(long)]
+    ancestry: bool,
+    #[arg(long, requires = "cwd", value_parser = ["omp", "pi"])]
+    adapter: Option<String>,
+    #[arg(long, requires = "adapter")]
+    cwd: Option<String>,
+}
+
+#[derive(Parser)]
 #[command(name = "bay restore")]
 struct Restore {
     point: String,
@@ -89,8 +106,8 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     if cfg.workspace.exchange {
         bay_reconcile::ensure_ready(ws)?;
     }
-    let open = |review: &Review| -> Result<Custody<'_>> {
-        let key = Input::inspect(root, &registry, &review.key)?;
+    let open = |path: &Path| -> Result<Custody<'_>> {
+        let key = Input::inspect(root, &registry, path)?;
         require!(key.stamp.len == 32, "expected a 32-byte Bay recovery key");
         let lease = key.reader()?;
         Ok(Custody {
@@ -101,10 +118,13 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         })
     };
     if args[0] == "checkpoint" {
-        if args[1] == "reset" {
+        if args[1] == "verify" {
+            let opts = Verify::try_parse_from(&args[1..])?;
+            open(&opts.key)?.verify(&opts)
+        } else if args[1] == "reset" {
             let opts = Reset::try_parse_from(&args[1..])?;
             let paired = cfg.workspace.source.is_some() && cfg.workspace.original().is_none();
-            open(&opts.review)?.capture(&opts.review, paired, None, true)
+            open(&opts.review.key)?.capture(&opts.review, paired, None, true)
         } else {
             let opts = Create::try_parse_from(&args[1..])?;
             let paired = opts.scope == "paired";
@@ -112,11 +132,11 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
                 opts.quiesced || (!paired && cfg.workspace.original().is_none()),
                 "stop external writers and pass --quiesced for host reads"
             );
-            open(&opts.review)?.capture(&opts.review, paired, opts.name.as_deref(), false)
+            open(&opts.review.key)?.capture(&opts.review, paired, opts.name.as_deref(), false)
         }
     } else {
         let opts = Restore::try_parse_from(args)?;
-        open(&opts.review)?.restore(&opts)
+        open(&opts.review.key)?.restore(&opts)
     }
 }
 
@@ -265,14 +285,12 @@ impl Custody<'_> {
         Ok(())
     }
 
-    fn restore(&self, opts: &Restore) -> Result<()> {
-        let cfg = self.cfg;
-        let ws = self.ws;
-        let old = opts
-            .ancestry
-            .then(|| crate::fork::ancestor(ws))
-            .transpose()?;
-        let source = old.as_deref().unwrap_or(ws);
+    fn adapter(
+        &self,
+        old: Option<&Path>,
+        adapter: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<(&'static str, String)> {
         // The archived entry supplies only format and working directory. Never
         // adopt the source's command, selection, identity or permissions.
         #[derive(serde::Deserialize)]
@@ -282,25 +300,67 @@ impl Custody<'_> {
         // A shell migration can retire the original adapter. Operator-supplied
         // hints must authenticate against the saved context, never change it.
         let saved;
-        let entry = if let (Some(kind), Some(cwd)) = (&opts.adapter, &opts.cwd) {
+        let entry = if let (Some(kind), Some(cwd)) = (adapter, cwd) {
             saved = config::Entry {
-                kind: kind.clone(),
-                cwd: cwd.clone(),
+                kind: kind.to_owned(),
+                cwd: cwd.to_owned(),
                 argv: Vec::new(),
             };
             &saved
-        } else if opts.ancestry {
+        } else if let Some(source) = old {
             saved = toml::from_str::<Archived>(&store::read(&source.join("bay.lock"))?)?.entry;
             &saved
         } else {
-            &cfg.entry
+            &self.cfg.entry
         };
-        require!(
-            matches!(entry.kind.as_str(), "omp" | "pi"),
-            "supply the original --adapter omp|pi and --cwd project:/PATH with --session-only"
-        );
-        let kind = &entry.kind;
-        let cwd = entry.path()?;
+        let kind = match entry.kind.as_str() {
+            "omp" => "omp",
+            "pi" => "pi",
+            _ => {
+                return Err(Error::Refused(
+                    "supply the original --adapter omp|pi and --cwd project:/PATH".into(),
+                ));
+            }
+        };
+        Ok((kind, entry.path()?))
+    }
+
+    fn verify(&self, opts: &Verify) -> Result<()> {
+        let old = opts
+            .ancestry
+            .then(|| crate::fork::ancestor(self.ws))
+            .transpose()?;
+        let source = old.as_deref().unwrap_or(self.ws);
+        let (kind, cwd) =
+            self.adapter(old.as_deref(), opts.adapter.as_deref(), opts.cwd.as_deref())?;
+        let (points, sessions) = bay_history::verify_sessions(
+            source,
+            opts.point.as_deref(),
+            &mut |workspace, operation, sealed| -> Result<()> {
+                let context = Self::context(workspace, kind, &cwd, operation)?;
+                let data = bay_transfer::open_session(&opts.key, &context, sealed)?;
+                bay_entry::inspect_snapshot(&data, kind, &cwd)?;
+                Ok(())
+            },
+        )?;
+        self.key.check_reader(&self.lease)?;
+        self.key.check(&opts.key)?;
+        actions::output(
+            &json!({"workspace": self.cfg.id, "source": source.file_name().unwrap().to_str(),
+            "verified_points": points, "verified_sessions": sessions}),
+        )
+    }
+
+    fn restore(&self, opts: &Restore) -> Result<()> {
+        let cfg = self.cfg;
+        let ws = self.ws;
+        let old = opts
+            .ancestry
+            .then(|| crate::fork::ancestor(ws))
+            .transpose()?;
+        let source = old.as_deref().unwrap_or(ws);
+        let (kind, cwd) =
+            self.adapter(old.as_deref(), opts.adapter.as_deref(), opts.cwd.as_deref())?;
         let point = bay_history::list(source)?
             .into_iter()
             .find(|p| p.id == opts.point && p.session)

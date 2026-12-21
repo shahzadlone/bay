@@ -2718,6 +2718,8 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     f.ok(&["keygen", wrong]);
     let save = ["checkpoint", "create", "--include-session", "--key", key];
     f.bad(&save);
+    let all = ["checkpoint", "verify", "--all", "--key", key];
+    f.bad(&all);
     f.ok(&["entry", "select", selected]);
     f.bad(&[&save[..], &["--scope", "host", "--quiesced"]].concat());
     f.bad(&[&save[..], &["--scope", "paired"]].concat());
@@ -2741,6 +2743,32 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     assert!(!list.to_string().contains(selected));
     let data = bay_history::session_bytes(&ws, &point).unwrap();
     assert!(!String::from_utf8_lossy(&data).contains("private-updated"));
+    let verify = ["checkpoint", "verify", &point, "--key", key];
+    let report = f.json(&all);
+    assert_eq!(
+        report,
+        serde_json::json!({
+            "workspace":list[0]["workspace"], "source":list[0]["workspace"],
+            "verified_points":2, "verified_sessions":1
+        })
+    );
+    assert_eq!(f.json(&verify)["verified_points"], 1);
+    for invalid in [
+        vec!["checkpoint", "verify", "origin", "--key", key],
+        vec!["checkpoint", "verify", "--key", key],
+        vec!["checkpoint", "verify", "--all", "--key", wrong],
+        [&verify[..], &["--all"]].concat(),
+        [&verify[..], &["--ancestry"]].concat(),
+        [&verify[..], &["--adapter", "omp", "--cwd", "project:/"]].concat(),
+        [&verify[..], &["--adapter", "pi", "--cwd", "project:/other"]].concat(),
+    ] {
+        let result = f.run(&invalid);
+        assert!(!result.status.success() && result.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&result.stderr).contains("private-updated"));
+    }
+    assert_eq!(fs::read_dir(&history).unwrap().count(), 2);
+    assert_eq!(f.json(&["checkpoint", "list"]), list);
+    assert_eq!(f.json(&["entry", "status"])["pi"], selected);
     let hello = ws.join("project/hello");
     fs::write(&hello, "newer draft").unwrap();
     transcript(selected, "newer conversation");
@@ -2797,6 +2825,11 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     ]
     .concat());
     let ancestor = [&restore[..], &["--ancestry", "--id", &new_ws]].concat();
+    let inherited = f.json(&[&all[..], &["--ancestry", "--id", &new_ws]].concat());
+    assert_eq!(inherited["workspace"], new_ws);
+    assert_eq!(inherited["source"], list[0]["workspace"]);
+    assert_eq!(inherited["verified_sessions"], 1);
+    f.bad(&[&all[..], &["--id", &new_ws]].concat());
     let prior = f.json(&ancestor);
     assert_eq!(prior["source"], list[0]["workspace"]);
     assert_eq!(prior["workspace"], new_ws);
@@ -2876,6 +2909,28 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     assert_eq!(fs::read_dir(&history).unwrap().count(), 5);
     assert_eq!(f.json(&["entry", "status"])["pi"], recovered);
 
+    let another_key = root.join("next-key");
+    let another_key = another_key.to_str().unwrap();
+    f.ok(&["keygen", another_key]);
+    let additional = [
+        "checkpoint",
+        "create",
+        "--include-session",
+        "--key",
+        another_key,
+    ];
+    let approval = f.json(&additional);
+    let second = f.ok(&[
+        &additional[..],
+        &["--confirm", approval["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let mixed = f.run(&all);
+    assert!(!mixed.status.success() && mixed.stdout.is_empty());
+    f.ok(&["checkpoint", "verify", "origin", "--key", key]);
+    f.ok(&["checkpoint", "verify", &second, "--key", another_key]);
+    f.ok(&["checkpoint", "verify", "--all"]);
+
     // Save a new archive after retiring the Pi entry. Neither the source
     // nor the fork can infer the old adapter from their current lock.
     let settings = ws.join("bay.toml");
@@ -2904,6 +2959,10 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     ] {
         f.bad(&[&recover[..], hints].concat());
     }
+    let old_point = ["checkpoint", "verify", "origin", "--key", key];
+    f.bad(&old_point);
+    let hints = ["--adapter", "pi", "--cwd", "project:/"];
+    f.ok(&[&old_point[..], &hints].concat());
     let explicit = [&recover[..], &["--adapter", "pi", "--cwd", "project:/"]].concat();
     let review = f.json(&explicit);
     assert_eq!(review["adapter"], "pi");
@@ -2920,6 +2979,7 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     let ancestry = ["--ancestry", "--id", &new_id];
     f.bad(&[&recover[..], &ancestry].concat());
     let args = [&explicit[..], &ancestry].concat();
+    f.ok(&[&old_point[..], &hints, &ancestry].concat());
     let review = f.json(&args);
     let imported = f.json(
         &[

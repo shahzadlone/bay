@@ -21,7 +21,7 @@ pub use restore::{
     BeforeRestore, Preview, Receipt, import_file, preview, preview_undo, receipts, reconcile,
     restore, restore_reviewed, saved_diff, selected_restore, undo_restore,
 };
-pub use store::Point;
+pub use store::{Point, verify_sessions};
 
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::os::unix::fs::PermissionsExt;
