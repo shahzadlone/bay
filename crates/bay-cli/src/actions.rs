@@ -584,6 +584,10 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         [cmd,id,flag,path,options @ ..] if cmd=="extract" && flag=="--out"=>{
             return extract(ws,cfg,id,Path::new(path),options)
         }
+        [cmd,flag] if cmd=="verify" && flag=="--all"=>{
+            let count = bay_history::verify_all(ws)?;
+            return output(&serde_json::json!({"workspace":cfg.id,"verified_points":count}))
+        }
         [cmd,id] if cmd=="verify"=>{bay_history::verify(ws,id)?;println!("verified {id}");}
         [cmd,id,options @ ..] if cmd=="pin"||cmd=="unpin"=>{
             let (hash,pending)=pin_review(ws,cfg,id,cmd=="pin")?;
@@ -591,7 +595,7 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             bay_history::pin(ws,id,cmd=="pin",false,retain)?;
         }
         [cmd,options @ ..] if cmd=="reset"=>return reset_history(ws,cfg,options),
-        _=>return Err(Error::Refused("checkpoint [--label LABEL | list | receipts | diff ID | verify ID | extract ID --out NEW_DIRECTORY [--host] | pin ID | unpin ID | reset]".into())),
+        _=>return Err(Error::Refused("checkpoint [--label LABEL | list | receipts | diff ID | verify ID|--all | extract ID --out NEW_DIRECTORY [--host] | pin ID | unpin ID | reset]".into())),
     }
     Ok(())
 }
@@ -777,7 +781,9 @@ pub(crate) fn stopped_at(
                 !ws.join("updating").try_exists()?,
                 "configuration update incomplete"
             );
-            bay_history::verify_protected(ws)?;
+            // Import authenticates the archive, not the history it contains.
+            // Reject a damaged rolling save before publishing an unusable kit.
+            bay_history::verify_all(ws)?;
             bay_profiles::verify_pins(ws, &cfg.pins)?;
             if let Some(original) = cfg.workspace.original() {
                 require!(

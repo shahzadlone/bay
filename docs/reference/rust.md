@@ -187,6 +187,7 @@ bay checkpoint --label 'before review'
 bay stop
 bay checkpoint list
 bay checkpoint list --cause stop
+bay checkpoint verify --all
 bay checkpoint usage
 review=$(mktemp -d)
 bay checkpoint extract origin --out "$review/beginning"
@@ -196,6 +197,8 @@ bay apply --path hello --dry-run --json
 Review the direction, paths and content. `bay apply --confirm PLAN_ID` commits the reviewed Draft → original change. **Absorb** goes the other way. Resolve divergent edits before overwriting either side. `bay restore POINT -n` previews recovery, `bay restore POINT --confirm PLAN_ID` executes it. Keep the receipt for `bay restore --undo RECEIPT -n`. Re-review if inputs change. A running shell is not a checkpoint; after a crash, saved files can survive but process memory and unflushed edits cannot. `bay emergency-stop` skips the stop checkpoint.
 
 In a Git project, select each file explicitly. Apply does **not** copy `.git`, stage, commit or push. A change only on the destination stays there unless you explicitly Resolve it. When Apply leaves the project trees matching, Bay protects a new paired checkpoint; each side retains its own Git metadata. Undo reverses the approved writes, not the protected recovery point. A partial transfer that leaves differences does not promote protection.
+
+**Check saved work before moving it.** On a stopped workspace, `bay checkpoint verify --all` reads every retained manifest and its referenced data, including paired components and sealed session bytes. It reports the UUID and verified count only after all pass. It does not decrypt sessions, check independent backups, inspect a fork’s ancestry or compare the latest working files. `bay checkpoint verify POINT` checks one save. A successful `list` is not a data check. Full and incremental exports now run the complete retained-point check. If it fails, preserve your newer working files and the registry separately before attempting recovery. Do not reset history or overwrite your last good kit.
 
 **Apply earlier work without rewinding your Draft.** On a stopped, exchange-enabled Draft, run `bay apply --from POINT --path hello -n`. Use a retained ID from `bay checkpoint list`, not a label. Bay stages the full saved workspace privately, even for one path; allow space for that copy. A paired point supplies the Draft side only. Compare the incoming and host bytes. If they conflict, use `bay resolve --direction apply --from POINT --path hello --choice source -n` to review replacing the host version. Confirm with `bay apply --confirm PLAN_ID` alone. Omit `--from` or use `current` to apply today's Draft instead.
 

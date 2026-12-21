@@ -1741,6 +1741,66 @@ fn live_restore_requires_the_approved_original_and_current_contents() {
 }
 
 #[test]
+fn a_damaged_rolling_point_blocks_backup_without_rewinding_the_draft() {
+    let f = Fixture::new();
+    let base = f._dir.path();
+    fs::set_permissions(base, fs::Permissions::from_mode(0o700)).unwrap();
+    let ws = f.enroll();
+    let current = ws.join("project/hello");
+    let objects = || {
+        fs::read_dir(ws.join("history/objects"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let initial = objects();
+    fs::write(&current, "rolling content").unwrap();
+    let saved = f.ok(&["checkpoint"]);
+    let unique: Vec<_> = objects().difference(&initial).cloned().collect();
+    let [object] = unique.as_slice() else {
+        panic!("expected one new history object")
+    };
+    let untouched = fs::read(object).unwrap();
+    fs::write(&current, "newer durable edit").unwrap();
+    f.ok(&["keygen", "../key"]);
+    let full = ["export", "--key", "../key", "--out", "../before.bay"];
+    f.ok(&full);
+    let later = ["export", "--key", "../key", "--out", "../after.bay"];
+    let incremental = [&later[..], &["--base", "../before.bay"]].concat();
+    let verify = ["checkpoint", "verify", "--all"];
+    let list = f.json(&["checkpoint", "list"]);
+    let check_failure = || {
+        f.ok(&["checkpoint", "verify", "origin"]);
+        f.bad(&["checkpoint", "verify", &saved]);
+        f.bad(&verify);
+        f.bad(&later);
+        f.bad(&incremental);
+        assert!(!base.join("after.bay").exists());
+        assert_eq!(read(&current), "newer durable edit");
+        assert_eq!(read(&f.src.join("hello")), "original");
+        assert_eq!(f.json(&["checkpoint", "list"]), list);
+    };
+    let safe = base.join("saved-object");
+    fs::rename(object, &safe).unwrap();
+    check_failure();
+    let mut damaged = untouched;
+    *damaged.last_mut().unwrap() ^= 1;
+    fs::write(object, damaged).unwrap();
+    fs::set_permissions(object, fs::Permissions::from_mode(0o400)).unwrap();
+    check_failure();
+    fs::rename(&safe, object).unwrap();
+    let report = f.json(&verify);
+    assert_eq!(
+        report["workspace"],
+        ws.file_name().unwrap().to_str().unwrap()
+    );
+    assert_eq!(report["verified_points"], 2);
+    f.ok(&incremental);
+    assert!(base.join("after.bay").is_file());
+    assert_eq!(read(&current), "newer durable edit");
+}
+
+#[test]
 fn fork_recovers_both_paired_components_without_a_host_binding() {
     let f = Fixture::new();
     let base = f._dir.path();
