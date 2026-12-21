@@ -364,7 +364,6 @@ fn enrollment_id(confirmation: Option<&str>) -> Result<Uuid> {
 
 fn enrollment_review(
     locked: &Config,
-    origins: &std::collections::BTreeMap<String, String>,
     storage: &File,
     seed: Option<&bay_history::SeedReview>,
     tools: &[ReviewedTool],
@@ -376,11 +375,10 @@ fn enrollment_review(
         .map(|tool| (tool.name, &tool.path, &tool.digest))
         .collect();
     let hash = config::digest(&(
-        "enroll-v3",
+        "enroll-v4",
         meta.dev(),
         meta.ino(),
         locked,
-        origins,
         seed,
         binaries,
         low,
@@ -442,11 +440,12 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
         }),
         workspace: &workspace,
     })?;
-    let (locked, origins) = config::enrollment(root, &text)?;
+    let mut locked = config::resolve(root, &text, 1)?;
     require!(
         !locked.barrier.private_kernel(),
         "create a Draft and review bay migrate --barrier microvm before activating a private disk"
     );
+    let origins = locked.origins.take().unwrap();
     eprintln!(
         "{} · {}\n{}",
         workspace.label(),
@@ -463,6 +462,7 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
     for (field, source) in &origins {
         eprintln!("  {field}: {source}");
     }
+    locked.origins = Some(origins);
     if let Some(original) = workspace.original() {
         eprintln!(
             "Edits and deletions immediately change {original:?}. Keep all external writers stopped while Bay owns it."
@@ -519,13 +519,13 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
     if opt.dry_run {
         eprintln!(
             "Enrollment review: {}",
-            enrollment_review(&locked, &origins, &storage, seed.as_ref(), &tools, low)?
+            enrollment_review(&locked, &storage, seed.as_ref(), &tools, low)?
         );
         return Ok(None);
     }
     if let Some(token) = &opt.confirm {
         require!(
-            *token == enrollment_review(&locked, &origins, &storage, seed.as_ref(), &tools, low)?,
+            *token == enrollment_review(&locked, &storage, seed.as_ref(), &tools, low)?,
             "enrollment changed; run -n and review again"
         );
     } else if !opt.yes && !approve_source(workspace.source.as_deref().zip(seed.as_ref()))? {
@@ -546,9 +546,8 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
         "storage warning changed during enrollment; review again"
     );
     if !opt.yes {
-        let (current, current_origins) = config::enrollment(root, &text)?;
         require!(
-            current == locked && current_origins == origins,
+            config::resolve(root, &text, 1)? == locked,
             "settings changed during enrollment; review again"
         );
     }

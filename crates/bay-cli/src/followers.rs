@@ -62,6 +62,11 @@ fn eligible(
         .ok_or_else(|| Error::Refused("missing pinned profile".into()))?;
     require!(prior != pin, "already current");
     let files = bay_profiles::follower_files(root, prior, pin)?;
+    if let Some(origins) = &mut cfg.origins {
+        for source in origins.values_mut().filter(|value| **value == *prior) {
+            pin.clone_into(source);
+        }
+    }
     pin.clone_into(prior);
     cfg.generation += 1;
     require!(cfg == next, "unrelated preference or profile change");

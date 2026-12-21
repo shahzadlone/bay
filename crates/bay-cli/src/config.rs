@@ -243,6 +243,8 @@ pub(crate) struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updates: Option<Updates>,
     pub pins: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origins: Option<Origins>,
     pub workspace: Workspace,
     pub entry: Entry,
     pub checkpoints: Checkpoints,
@@ -442,12 +444,12 @@ pub(crate) fn resolve(root: &Path, text: &str, generation: u64) -> Result<Config
 }
 
 fn preferences(root: &Path, text: &str, generation: u64) -> Result<Config> {
-    read_preferences(root, text, generation, None)
+    read_preferences(root, text, generation, &mut Sources::default())
 }
 
 #[derive(Default)]
 struct Sources {
-    winners: std::collections::BTreeMap<String, String>,
+    winners: Origins,
     field: Option<String>,
     layers: Vec<serde_json::Value>,
 }
@@ -489,13 +491,11 @@ fn read_preferences(
     root: &Path,
     text: &str,
     generation: u64,
-    mut trace: Option<&mut Sources>,
+    trace: &mut Sources,
 ) -> Result<Config> {
     let local: toml::Table = toml::from_str(text)?;
     let mut table: toml::Table = toml::from_str(BASE)?;
-    if let Some(sources) = trace.as_deref_mut() {
-        note_sources(sources, "built-in", &table);
-    }
+    note_sources(trace, "built-in", &table);
     let defaults = root.join("defaults.toml");
     if defaults.try_exists()? {
         let overlay: toml::Table = toml::from_str(&store::read(&defaults)?)?;
@@ -518,9 +518,7 @@ fn read_preferences(
                 .is_none_or(|v| v.as_integer() == Some(1)),
             "unsupported defaults schema"
         );
-        if let Some(sources) = trace.as_deref_mut() {
-            note_sources(sources, "defaults.toml", &overlay);
-        }
+        note_sources(trace, "defaults.toml", &overlay);
         merge(&mut table, overlay);
     }
     let names: Vec<String> = local
@@ -541,28 +539,25 @@ fn read_preferences(
             )),
             "profile cannot set workspace identity or access"
         );
-        if let Some(sources) = trace.as_deref_mut() {
-            note_sources(sources, &pin, &settings);
-        }
+        note_sources(trace, &pin, &settings);
         merge(&mut table, settings);
         pins.push(pin);
     }
     require!(
-        !["pins", "owner", "generation", "digest"]
+        !["pins", "owner", "generation", "digest", "origins"]
             .iter()
             .any(|k| local.contains_key(*k)),
         "lock fields in workspace preferences"
     );
-    if let Some(sources) = trace {
-        note_sources(sources, "bay.toml", &local);
-    }
+    note_sources(trace, "bay.toml", &local);
     merge(&mut table, local);
     table.insert("profiles".into(), toml::Value::try_from(names)?);
     table.insert("pins".into(), toml::Value::try_from(pins)?);
     table.insert("generation".into(), toml::Value::try_from(generation)?);
     table.insert("owner".into(), store::owner(root)?.into());
     table.insert("digest".into(), digest_source(text).into());
-    let config: Config = toml::Value::Table(table).try_into()?;
+    let mut config: Config = toml::Value::Table(table).try_into()?;
+    config.origins = Some(effective_origins(std::mem::take(&mut trace.winners)));
     require!(
         config.barrier.inventory.is_none(),
         "image inventory is a resolved lock field"
@@ -593,33 +588,51 @@ fn settings(config: &Config) -> serde_json::Value {
 
 type Origins = std::collections::BTreeMap<String, String>;
 
-fn effective_origins(mut sources: Sources, proposed: &serde_json::Value) -> Sources {
-    for section in ["entry", "lifecycle", "checkpoints"] {
-        for field in proposed[section].as_object().unwrap().keys() {
-            let fallback = match (section, field.as_str()) {
-                ("checkpoints", "on_open" | "on_stop" | "on_handoff" | "before_write") => {
-                    "checkpoints.frequency"
+fn effective_origins(mut winners: Origins) -> Origins {
+    // Fields defaulted by serde or the frequency preset, rather than BASE.
+    for key in [
+        "entry.argv",
+        "entry.cwd",
+        "lifecycle.on_detach",
+        "lifecycle.idle_shutdown_minutes",
+        "checkpoints.allow_pinning",
+        "checkpoints.interval_minutes",
+    ] {
+        winners
+            .entry(key.into())
+            .or_insert_with(|| "built-in".into());
+    }
+    for key in [
+        "checkpoints.on_open",
+        "checkpoints.on_stop",
+        "checkpoints.on_handoff",
+        "checkpoints.before_write",
+    ] {
+        winners
+            .entry(key.into())
+            .or_insert_with(|| "checkpoints.frequency".into());
+    }
+    winners
+}
+
+impl Config {
+    /// A migration writes these fields into private preferences, without
+    /// adopting unrelated changes in today's defaults and profiles.
+    pub(crate) fn record_offline_transition(&mut self, barrier_changed: bool) {
+        self.network.mode = "off".into();
+        if let Some(origins) = &mut self.origins {
+            origins.insert("network.mode".into(), "bay.toml".into());
+            if barrier_changed {
+                origins.insert("barrier.kind".into(), "bay.toml".into());
+                origins.remove("barrier.image");
+                if self.barrier.image.is_some() {
+                    origins.insert("barrier.image".into(), "bay.toml".into());
                 }
-                _ => "built-in",
-            };
-            sources
-                .winners
-                .entry(format!("{section}.{field}"))
-                .or_insert_with(|| fallback.into());
+            }
         }
     }
-    sources
 }
 
-pub(crate) fn enrollment(root: &Path, text: &str) -> Result<(Config, Origins)> {
-    let mut sources = Sources::default();
-    let cfg = read_preferences(root, text, 1, Some(&mut sources))?;
-    let cfg = resolve_image(root, cfg, None)?;
-    let origins = effective_origins(sources, &settings(&cfg)).winners;
-    Ok((cfg, origins))
-}
-
-/// Attribute today's candidate, not the historical inputs to the approved lock.
 pub(crate) fn explain_sources(
     root: &Path,
     ws: &Path,
@@ -630,14 +643,16 @@ pub(crate) fn explain_sources(
         field: field.map(str::to_owned),
         ..Sources::default()
     };
-    let candidate = candidate_settings(root, ws, active, Some(&mut sources))?;
+    let mut candidate = candidate_settings(root, ws, active, &mut sources)?;
     let proposed = settings(&candidate);
-    let sources = effective_origins(sources, &proposed);
+    let pending = policy_changed(active, &mut candidate);
+    let winners = candidate.origins.as_ref().unwrap();
+    let saved = active.origins.as_ref();
     if let Some(key) = field {
         let (section, name) = key.split_once('.').ok_or_else(|| {
             Error::Refused("use section.field, for example checkpoints.retain".into())
         })?;
-        let source = sources.winners.get(key).ok_or_else(|| {
+        let source = winners.get(key).ok_or_else(|| {
             Error::Refused("unknown or unset policy field; see config explain --sources".into())
         })?;
         let approved = settings(active);
@@ -660,27 +675,42 @@ pub(crate) fn explain_sources(
             }
         }
         return Ok(serde_json::json!({
-            "id": active.id, "generation": active.generation, "pending": candidate != *active,
+            "id": active.id, "generation": active.generation, "pending": pending,
+            "active_source": saved.and_then(|origins| origins.get(key)),
             "field": key, "active": approved[section][name], "candidate": proposed[section][name],
             "source": source, "layers": sources.layers, "without_override": without_override,
         }));
     }
     Ok(serde_json::json!({
-        "id": active.id, "generation": active.generation, "pending": candidate != *active,
-        "active": settings(active), "candidate": proposed, "candidate_sources": sources.winners,
+        "id": active.id, "generation": active.generation, "pending": pending,
+        "active": settings(active), "candidate": proposed, "candidate_sources": winners,
+        "active_sources": saved,
     }))
 }
 
 /// Compare policy inputs without opening a runtime image or installing files.
 pub(crate) fn pending(root: &Path, ws: &Path, active: &Config) -> Result<bool> {
-    Ok(candidate_settings(root, ws, active, None)? != *active)
+    let mut candidate = candidate_settings(root, ws, active, &mut Sources::default())?;
+    Ok(policy_changed(active, &mut candidate))
+}
+
+fn policy_changed(active: &Config, candidate: &mut Config) -> bool {
+    // Old locks cannot tell us the historical inputs. Only explicit refresh
+    // may start recording provenance; discovery never rewrites a lock.
+    if active.origins.is_some() {
+        return candidate != active;
+    }
+    let sources = candidate.origins.take();
+    let changed = candidate != active;
+    candidate.origins = sources;
+    changed
 }
 
 fn candidate_settings(
     root: &Path,
     ws: &Path,
     active: &Config,
-    trace: Option<&mut Sources>,
+    trace: &mut Sources,
 ) -> Result<Config> {
     let text = store::read(&ws.join("bay.toml"))?;
     let mut candidate = read_preferences(root, &text, active.generation, trace)?;

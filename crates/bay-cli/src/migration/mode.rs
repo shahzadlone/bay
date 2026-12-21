@@ -251,7 +251,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     updated.workspace.mode = if live { "original" } else { "copy" }.into();
     updated.workspace.seed = updated.workspace.mode.clone();
     updated.workspace.exchange = opt.allow_exchange;
-    updated.network.mode = "off".into();
+    updated.record_offline_transition(false);
     workspace::check_overlap(root, &updated.workspace, Some(cfg.id))?;
     let mut prefs: toml::Table = toml::from_str(&prior)?;
     prefs.insert(

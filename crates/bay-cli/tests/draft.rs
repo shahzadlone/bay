@@ -386,8 +386,18 @@ fn explain_attributes_current_inputs_without_rewriting_the_approved_lock() {
         "bay.toml"
     );
     assert_eq!(after["candidate_sources"]["network.mode"], "built-in");
+    assert_eq!(
+        before["active_sources"]["lifecycle.on_empty"],
+        "defaults.toml"
+    );
+    assert_eq!(
+        before["active_sources"]["checkpoints.on_open"],
+        "checkpoints.frequency"
+    );
     let retention = f.json(&["config", "explain", "checkpoints.retain"]);
     assert_eq!(retention["active"], 6);
+    assert_eq!(retention["active_source"], before["candidate"]["pins"][0]);
+    assert_eq!(after["active_sources"], before["candidate_sources"]);
     assert_eq!(retention["candidate"], 2);
     assert_eq!(
         retention["layers"],
@@ -414,6 +424,50 @@ fn explain_attributes_current_inputs_without_rewriting_the_approved_lock() {
     f.bad(&explain);
     assert_eq!(f.ok(&["config", "explain"]), lock.trim());
     assert_eq!(read(&ws.join("bay.lock")), lock);
+}
+
+#[test]
+fn historical_sources_change_only_after_review_and_legacy_locks_stay_unknown() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let path = ws.join("bay.lock");
+    let defaults = f.root.join("defaults.toml");
+    let explain = ["config", "explain", "checkpoints.retain"];
+    fs::write(&defaults, "[checkpoints]\nretain=3\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let drift = f.json(&explain);
+    assert_eq!(drift["active"], drift["candidate"]);
+    assert_eq!(drift["active_source"], "built-in");
+    assert_eq!(drift["source"], "defaults.toml");
+    assert_eq!(drift["pending"], true);
+    let preview = || {
+        f.ok(&["config", "refresh", "-n"])
+            .split_once("Review ID: ")
+            .unwrap()
+            .1
+            .to_owned()
+    };
+    let plan = preview();
+    fs::remove_file(&defaults).unwrap();
+    f.bad(&["config", "refresh", "--confirm", &plan]);
+    assert_eq!(f.json(&explain)["pending"], false);
+    let mut old: toml::Table = toml::from_str(&read(&path)).unwrap();
+    old.remove("origins").unwrap();
+    let legacy = toml::to_string(&old).unwrap();
+    fs::write(&path, &legacy).unwrap();
+    assert_eq!(f.json(&["plan"])["settings_review"], "current");
+    assert!(f.json(&explain)["active_source"].is_null());
+    assert_eq!(read(&path), legacy);
+    f.ok(&["config", "refresh", "--confirm", &preview()]);
+    assert_eq!(f.json(&explain)["active_source"], "built-in");
+    let local = ws.join("bay.toml");
+    fs::write(
+        &local,
+        format!("{}\n[origins]\n'entry.kind'='fake'\n", read(&local)),
+    )
+    .unwrap();
+    f.bad(&["config", "refresh", "-n"]);
+    assert!(!f.ok(&["config", "explain"]).contains("fake"));
 }
 
 #[test]
@@ -714,8 +768,8 @@ fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
 fn pin_policy_preserves_existing_pins_and_allows_release() {
     let f = Fixture::new();
     let ws = f.enroll();
-    let lock = ws.join("bay.lock");
-    assert!(!read(&lock).contains("allow_pinning"));
+    let lock: toml::Table = toml::from_str(&read(&ws.join("bay.lock"))).unwrap();
+    assert!(lock["checkpoints"].get("allow_pinning").is_none());
     let pin = |verb: &str, point: &str| {
         let review = f.json(&["checkpoint", verb, point, "-n"]);
         f.ok(&[
@@ -1280,6 +1334,9 @@ fn mode_switch_preserves_identity_without_applying_divergent_work() {
         format!("{:x}", Sha256::digest(fs::read(&backup).unwrap()))
     );
     assert!(!ws.join("project").exists() && ws.join("original.json").is_file());
+    let network = f.json(&["config", "explain", "network.mode", "--id", id]);
+    assert_eq!(network["active_source"], "bay.toml");
+    assert_eq!(network["pending"], false);
     assert_eq!(f.json(&["checkpoint", "list", "--id", id]), history);
     assert_eq!(fs::read_to_string(f.src.join("hello")).unwrap(), "original");
     assert_eq!(
@@ -1750,6 +1807,13 @@ fn fork_retains_preset_triggers_and_binds_budget_and_storage_to_approval() {
     .concat());
     let restored = f.json(&["plan", "copy"]);
     assert_eq!(restored["checkpoints"], settings);
+    let recovered = f.json(&["config", "explain", "--sources", "--id", "copy"]);
+    assert_eq!(recovered["active_sources"], recovered["candidate_sources"]);
+    assert_eq!(recovered["active_sources"]["network.mode"], "bay.toml");
+    assert_eq!(
+        recovered["active_sources"]["checkpoints.on_stop"],
+        "bay.toml"
+    );
     assert_eq!(restored["settings_pending"], false);
     assert_eq!(
         f.json(&["checkpoint", "usage", "--id", "copy"])["max_storage"],

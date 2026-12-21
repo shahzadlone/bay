@@ -282,7 +282,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         "already using this barrier and image"
     );
     updated.generation += 1;
-    updated.network.mode = "off".into();
+    updated.record_offline_transition(true);
     updated.workspace.exchange = false;
     let mut barrier = updated.barrier.clone();
     barrier.inventory = None;
