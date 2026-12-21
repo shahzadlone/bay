@@ -4,6 +4,8 @@
 Supply --bay and the paired Linux/amd64 --boot directory (or BAY_QEMU_BOOT).
 Requires unprivileged systemd scopes, KVM, Git, and the host libraries used by
 rust-pair.py. The archive travels in the initrd; its key travels over serial.
+With --omp, a scripted provider drives the real harness on the host; a separate
+conversation key is released only after the guest rejects the archive key.
 """
 import argparse
 import base64
@@ -19,8 +21,10 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
+from http.server import ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
@@ -120,7 +124,47 @@ def capture(lab, archive, key):
     shutil.rmtree(lab.stores['s'])
     require(not checkout.exists() and not lab.stores['s'].exists(), 'source survived')
     lab.note('source-deleted')
-    return owner, ident, trees, points, history, hosts, receipt, preimage
+    return owner, ident, trees, history, (points, hosts, receipt, preimage)
+
+
+def capture_session(lab, omp, archive, key):
+    """The guest receives no harness, plaintext journal or native change cache."""
+    daily = runpy.run_path(str(ROOT / 'scripts/rust-daily.py'))
+    try:
+        with tempfile.TemporaryDirectory(dir='/dev/shm', prefix='bay-proof-') as inputs, \
+                ThreadingHTTPServer(('127.0.0.1', 0), daily['Endpoint']) as endpoint:
+            endpoint.inputs = Path(inputs)
+            server = threading.Thread(target=endpoint.serve_forever, daemon=True)
+            server.start()
+            try:
+                state = daily['change_history'](lab, endpoint, omp)
+            finally:
+                endpoint.shutdown()
+                server.join()
+        owner, ident, ws, point, session_key, sid, info, recovered = state
+        # Expected transcript comes from the native writer, not a Bay import.
+        transcript = (lab.root / 'withheld.jsonl').read_bytes()
+        side = fingerprint(recovered.with_suffix(''))
+        shutil.rmtree(ws / 'home/.omp')
+        shutil.rmtree(lab.root / 'withheld')
+        (lab.root / 'withheld.jsonl').unlink()
+        (ws / 'home/private-note').write_bytes(os.urandom(128))
+        history = json.loads(lab.bay('checkpoint', 'list', '--id', ident, dest='daily').stdout)
+        require([row['id'] for row in history if row.get('session')] == [point], 'wrong encrypted point')
+        trees = {name: fingerprint(ws / name) for name in ('project', 'home', 'history')}
+        lab.bay('keygen', key)
+        lab.bay('export', '--id', ident, '--key', key, '--out', archive, dest='daily')
+        lab.note('session-backup', source=ident, omp=digest(omp), trees=trees, archive=digest(archive),
+                 inventory=info, bytes=archive.stat().st_size)
+        shutil.rmtree(lab.root / 'original')
+        shutil.rmtree(lab.stores['daily'])
+        lab.note('source-deleted')
+        return owner, ident, trees, history, (point, session_key, sid, info, transcript, side)
+    finally:
+        if 'daily' in lab.stores and (lab.stores['daily'] / 'owner').is_file():
+            # Permit only cleanup after guard rejection, as in close_daily.
+            lab.stopping.set()
+            lab.bay('emergency-stop', '--all', dest='daily')
 
 
 def assemble(lab, args, archive):
@@ -255,7 +299,38 @@ ttl_seconds=60
              status='dirty', replay='denied', after_revocation='denied')
 
 
-def recover(lab, child, key, owner, ident, trees, points, history, hosts, receipt, preimage):
+def recover_session(lab, receive, send, state, source, target, trees):
+    point, key, sid, info, transcript, side = state
+    send(point.encode())
+    receive('session-key')
+    require(receive('before-session') == trees['home'], 'failed verification mutated private home')
+    send(base64.b64encode(key.read_bytes()))
+    key.unlink()
+    require(json.loads(receive('checked')) == dict(workspace=target, source=source, verified_points=1,
+                                                  verified_sessions=1), 'wrong authenticated session')
+    preview = json.loads(receive('session-plan'))
+    fresh = str(uuid.UUID(preview['new_id']))
+    require(preview['inventory'] == info and preview['source'] == source and preview['conversation'] == sid
+            and fresh != sid and preview['selected'] is None and preview['files'] is None,
+            'wrong guest conversation preview')
+    send((preview['plan_id'] + ' ' + fresh).encode())
+    require(json.loads(receive('session-result')) == dict(imported=fresh, selected=None, files_restored=False),
+            'wrong session result')
+    lines = transcript.splitlines(keepends=True)
+    slot = int(json.loads(lines[0])['type'] == 'title')
+    require(json.loads(lines[slot])['id'] == sid, 'unexpected source journal')
+    lines[slot] = lines[slot].replace(sid.encode(), fresh.encode(), 1)
+    expected = hashlib.sha256(b''.join(lines)).hexdigest()
+    require(receive('session-sha') == expected and receive('session-side') == side,
+            'native journal or change history differs after guest recovery')
+    require(receive('after-project') == trees['project'] and json.loads(receive('after-entry'))['omp'] is None,
+            'session-only import changed files or selected the import')
+    receive('session-replay-denied')
+    lab.note('session-recovered', source=source, target=target, inventory=info, journal=expected,
+             sidecar=side, archive_key_refused=True, replay_refused=True, selected=False)
+
+
+def recover(lab, child, key, owner, ident, trees, history, expected, *, session):
     messages = reports(child)
 
     def receive(name):
@@ -298,6 +373,12 @@ def recover(lab, child, key, owner, ident, trees, points, history, hosts, receip
             and beginning['history_id'] != history[-1]['history_id'], 'fork reused source history')
     restored = {name: receive('fork-' + name) for name in ('project', 'home')}
     require(all(trees[name] == value for name, value in restored.items()), 'fork changed files')
+    if session:
+        recover_session(lab, receive, send, expected, ident, plan['id'], trees)
+        receive('done')
+        require(child.wait(timeout=6) == 0, 'unclean guest shutdown')
+        return
+    points, hosts, receipt, preimage = expected
     require(json.loads(receive('ancestry')) == {'source': ident, 'points': history}, 'ancestry changed')
     send(' '.join(points).encode())
     observed = {point: receive(point) for point in points}
@@ -416,7 +497,9 @@ def run(lab, args):
     archive = lab.root / 'backup.bay'
     with tempfile.TemporaryDirectory(prefix='bay-key-', dir='/tmp') as private:
         key = Path(private) / 'key'
-        if not args.reboot:
+        if args.omp:
+            expected = capture_session(lab, args.omp, archive, key)
+        elif not args.reboot:
             expected = capture(lab, archive, key)
         image = assemble(lab, args, None if args.reboot else archive)
         require(lab.admit()['available_mib'] > 6656, 'reserve 5 GiB after guest boot')
@@ -427,6 +510,8 @@ def run(lab, args):
                '-L', args.boot, '-bios', args.boot / 'bios.bin', '-kernel', args.boot / 'kernel',
                '-machine', 'q35,accel=kvm', '-cpu', 'host', '-m', '1536', '-smp', '2', '-initrd', image,
                '-append', 'console=ttyS0 quiet panic=1 rdinit=/recovery-init']
+        if args.omp:
+            cmd[-1] += ' baysession=1'
         if args.reboot:
             reboot(lab, args, cmd, env)
             lab.admit()
@@ -434,7 +519,7 @@ def run(lab, args):
         with subprocess.Popen(cmd, env=env, cwd=lab.root, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
             try:
-                recover(lab, child, key, *expected)
+                recover(lab, child, key, *expected, session=args.omp is not None)
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -444,7 +529,10 @@ def run(lab, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, required=True)
-    parser.add_argument('--reboot', action='store_true', help='test a persistent ext4 volume across three guest boots instead')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--reboot', action='store_true', help='test a persistent ext4 volume across three guest boots instead')
+    mode.add_argument('--omp', type=lambda p: Path(p).resolve(strict=True),
+                      help='recover an encrypted OMP overwrite without the source or native caches')
     parser.add_argument('--active-writer', action='store_true', help='interrupt an active offline Process job during --reboot')
     parser.add_argument('--inflight', action='store_true', help='also cut after a separate unsynced one-byte overwrite')
     parser.add_argument('--boot', type=Path, default=os.getenv('BAY_QEMU_BOOT'),
@@ -480,7 +568,9 @@ def main():
             lab.log.close()
         receipt = Path(tempfile.mkdtemp(prefix='recovery-proof-', dir=ROOT / '.build'))
         shutil.copyfile(lab.evidence / 'events.jsonl', receipt / 'events.jsonl')
-        if args.inflight:
+        if args.omp:
+            print('Verified encrypted native OMP recovery without source, warm cache or guest network; guest stopped.')
+        elif args.inflight:
             print('Verified synced state independently of the last unsynced byte; guest stopped.')
         elif args.reboot:
             print('Verified orderly shutdown and abrupt QEMU loss after sync; guest stopped.')

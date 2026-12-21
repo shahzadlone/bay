@@ -104,7 +104,6 @@ fork() { bay fork recovered --key key /backup.bay "$@"; }
 report preview fork -n
 IFS= read -r approval
 id=$(fork --confirm "$approval")
-rm key
 report plan bay plan --id "$id"
 report entry bay entry status --id "$id"
 report grants bay policy list --id "$id"
@@ -112,6 +111,42 @@ report beginning bay checkpoint list --id "$id"
 ws="$BAY_HOME/workspaces/$id"
 test ! -e "$ws/broker.json"
 for tree in project home; do report "fork-$tree" inventory "$ws/$tree"; done
+if grep -qw baysession=1 /proc/cmdline; then
+    IFS= read -r point
+    test ! -e "$ws/home/.omp"
+    verify_session() { bay checkpoint verify "$point" --id "$id" --ancestry --key "$1"; }
+    if verify_session "$PWD/key" >unexpected 2>error; then exit 1; fi
+    test ! -s unexpected
+    grep -q 'archive authentication failed' error
+    rm key
+    echo BAY session-key
+    report before-session inventory "$ws/home"
+    IFS= read -r encoded
+    printf '%s' "$encoded" | base64 -d > conversation
+    unset encoded
+    report checked verify_session "$PWD/conversation"
+    restore_session() {
+        bay restore "$point" --id "$id" --ancestry --session-only --key "$PWD/conversation" "$@"
+    }
+    report session-plan restore_session -n
+    read -r approval fresh
+    report session-result restore_session --confirm "$approval"
+    set -- "$ws/home/.omp/agent/sessions/"*/*"$fresh".jsonl
+    test "$#" = 1
+    test -f "$1"
+    printf 'BAY session-sha %s\n' "$(sha256sum < "$1" | cut -d ' ' -f1)"
+    report session-side inventory "${1%.jsonl}"
+    report after-project inventory "$ws/project"
+    report after-entry bay entry status --id "$id"
+    before=$(inventory "$ws/home")
+    if restore_session --confirm "$approval" >unexpected 2>error; then exit 1; fi
+    test ! -s unexpected
+    test "$before" = "$(inventory "$ws/home")"
+    rm conversation
+    echo BAY session-replay-denied
+    exit 0
+fi
+rm key
 (
     cd "$ws/project"
     git fsck --full --no-progress

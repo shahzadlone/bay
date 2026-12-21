@@ -14,6 +14,21 @@
 
 ### Post-candidate admission checks
 
+#### Diskless encrypted conversation recovery · 2026-12-21 · D2/D4 Partial
+
+[Same extracted `4581193b…` kit](#one-conversation-with-media-coding-and-recovery--2026-12-21--d2d4-partial). On a quiet Linux x86-64 KVM host, use the paired `BAY_QEMU_BOOT` and synthetic fixture inputs from the cold recovery protocol. Run sequentially under the existing resource guards:
+
+```sh
+python3 -IB scripts/rust-daily.py --bay "$KIT/bay" --omp "$OMP" --change-history-only
+python3 -IB scripts/rust-recovery.py --bay "$KIT/bay" --omp "$OMP"
+python3 -IB scripts/rust-recovery.py --bay "$KIT/bay"
+python3 -IB scripts/rust-recovery.py --bay "$KIT/bay" --reboot --active-writer --inflight
+```
+
+- [Host driver](../scripts/rust-recovery.py) and [guest](../tests/recovery/guest.sh) passed. Real OMP, scripted response: one overwrite produced a 7-byte prior file and a 5,532-byte expanded change. The source’s plaintext OMP home and withheld journals were removed before export; the registry and checkout were removed before boot. The guest had a distinct kernel boot (`6.18.67-1-cachyos-lts`), no disk or NIC, and no installed OMP. Separate keys arrived over serial, not in the boot image.
+- The archive key failed to open the conversation without changing home. The guest verified the source point with the separate key, reviewed the inventory and imported a fresh ID. The journal matched the native original after replacing only the header ID. The sidecar matched the host recovery inventory, the newer project survived, selection remained unset, and reusing approval failed without changing home. The guest shut down. This tests restoration, **not** a harness launch on the target or a second physical device.
+- Ordinary cold extraction, divergent paired history, preimage and reviewed status exchange passed. The separate active-writer drill recovered all three retained trees and synchronized private state. **The last unsynced byte reverted to its prior value.** Combining `--omp` and `--reboot` was rejected. The initial driver assumed every point serialized `session`; it now checks the exact encrypted point ID, allowing absent metadata on file-only saves.
+
 #### One conversation with media, coding and recovery · 2026-12-21 · D2/D4 Partial
 
 Linux x86-64 · SHA-256 archive `432fd93e57b5ef8d1ca1ea763b5a90a7a7b16fb134872331438e954e34d403ea`, host `4581193b2b26c2eddb6833519499afc2e137e0d186b3eeadf23f0b897b8effbf`, guest `8ff1e0d46838ff53b88fde6987b105cc61cd2974c8648299f5b0cb2f75865d4e`. Pins, packaging PTYs, 97 targeted tests, Clippy and Defra code shape passed. Not a new nominee.

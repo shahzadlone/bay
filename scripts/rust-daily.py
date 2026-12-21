@@ -1332,9 +1332,8 @@ def configure_daily(ws):
     return home, provider
 
 
-def change_history(lab, endpoint):
+def change_history(lab, endpoint, omp):
     """Real OMP and file sidecars; scripted provider, not an inference claim."""
-    from rust_continuation import verified_writes
     original = lab.root / 'original'
     original.mkdir()
     (original / 'large.txt').write_text('before\n')
@@ -1343,9 +1342,9 @@ def change_history(lab, endpoint):
     def bay(*args):
         return lab.bay(*args, dest='daily', cwd=original).stdout.strip()
 
-    bay('init')
+    owner = bay('init')
     ident = bay('enroll', 'delta', '--from', original, '--quiesced', '--network', 'balanced',
-                '--omp-binary', lab.image, '--entry', 'omp', '--yes', '--', 'omp')
+                '--omp-binary', omp, '--entry', 'omp', '--yes', '--', 'omp')
     ws = lab.stores['daily'] / 'workspaces' / ident
     home, _ = configure_daily(ws)
     endpoint.marker = secrets.token_hex(24)
@@ -1398,6 +1397,7 @@ def change_history(lab, endpoint):
     require(current.read_text() == 'newer project content' and (original / 'large.txt').read_text() == 'before\n',
             'session-only import changed project files')
     print('OMP scripted large write: encrypted base and external edit restored, newer Draft and host preserved')
+    return owner, ident, ws, point, key, sid, info, recovered
 
 
 def exercise(lab, omp, endpoint, qwen):
@@ -1897,7 +1897,8 @@ def main():
             with tempfile.TemporaryDirectory(dir='/dev/shm', prefix='bay-proof-') as inputs:
                 endpoint.inputs = Path(inputs)
                 if args.change_history_only:
-                    return change_history(lab, endpoint)
+                    change_history(lab, endpoint, args.omp)
+                    return
                 exercise(lab, args.omp, endpoint, args.qwen)
         finally:
             lab.stopping.set()
