@@ -486,6 +486,33 @@ def nested_math(lab, ident, home, bridge, log):
         probe.unlink(missing_ok=True)
 
 
+def verified_writes(messages):
+    pending = set()
+    calls = []
+    seen = set()
+    for message in messages:
+        if message.get('role') == 'assistant':
+            require(not pending, 'assistant continued without write receipt')
+            for part in message['content']:
+                if part.get('type') != 'toolCall':
+                    continue
+                ident = part.get('id')
+                require(isinstance(ident, str) and ident and ident not in seen, 'missing or repeated tool ID')
+                require(part.get('name') == 'write', f"unexpected tool: {part.get('name')!r}")
+                require(part['arguments']['path'] in ('triple.py', '/work/repo/triple.py'),
+                        'unexpected write destination')
+                seen.add(ident)
+                pending.add(ident)
+                calls.append(part)
+        elif message.get('role') == 'toolResult':
+            ident = message.get('toolCallId')
+            require(ident in pending and message.get('toolName') == 'write' and message.get('isError') is False,
+                    'unexpected or failed write receipt')
+            pending.remove(ident)
+    require(calls and not pending, 'missing write or receipt')
+    return calls
+
+
 def coding_turn(lab, bay, ident, home, log, bridge):
     project = home.parents[2] / 'project'
     before = inventory(project, ('.',))
@@ -495,15 +522,15 @@ def coding_turn(lab, bay, ident, home, log, bridge):
               'returning three times its integer argument. After the tool succeeds, reply done.')
     instruction = 'You are a programmer. Call write to create the requested source file.'
     result = lab.bay('exec', ident, '--', 'omp', '--model', 'inference/qwen', '--no-extensions',
-                     '--auto-approve', '--tools', 'write', '--max-time', '60s', '--thinking', 'off',
+                     '--auto-approve', *(['--no-tools'] if lab.write_only else []),
+                     '--tools', 'write', '--max-time', '60s', '--thinking', 'off',
                      *prompt_args(home, bridge, instruction),
                      '--session-id', sid, '-p', prompt, timeout=80, expect=False)
     count = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since'](log, mark)
     transcript, = (home / 'sessions').rglob(f'*{sid}*.jsonl')
     messages = [json.loads(row).get('message', {}) for row in transcript.read_text().splitlines()]
-    calls = [part for m in messages if m.get('role') == 'assistant'
-             for part in m['content'] if part.get('type') == 'toolCall' and part.get('name') == 'write']
-    require(result.returncode == 0 and calls and count >= 2,
+    calls = verified_writes(messages)
+    require(result.returncode == 0 and count >= 2 and not bridge.unapproved,
             f'no completed local write turn: {count} generations, {len(calls)} calls: '
             + (result.stderr + result.stdout)[-400:])
     after = inventory(project, ('.',))
@@ -511,7 +538,7 @@ def coding_turn(lab, bay, ident, home, log, bridge):
     require(generated and after == before and (project / 'triple.py').is_file()
             and not (project / 'triple.py').is_symlink(),
             f'unexpected project changes: {set(after) ^ set(before)}, calls={len(calls)}, generated={bool(generated)}')
-    source = calls[0]['arguments']['content'] if bridge.native_tools else bridge.source
+    source = calls[-1]['arguments']['content'] if bridge.native_tools else bridge.source
     require((project / 'triple.py').read_text().strip() == source.strip(), 'model source mismatch')
     # Never import generated code in the host interpreter. Revoke the model
     # first and check its code from a separate, confined invocation.
@@ -522,16 +549,19 @@ def coding_turn(lab, bay, ident, home, log, bridge):
     if bridge.auto_tools:
         require(bridge.auto_requests >= 1, 'no automatic tool selection request')
     mode = 'native auto' if bridge.auto_tools else 'native required' if bridge.native_tools else 'adapter'
-    print(f'Local OMP write ({mode}): generations={count}, only triple.py changed; three held-out inputs passed')
+    print(f'Local OMP write ({mode}): generations={count}, receipts={len(calls)}, only triple.py changed; three held-out inputs passed')
 
 
-def transport_control(lab, omp):
+def isolated_turn(lab, omp):
     registry = lab.root / 'private'
     lab.stores['daily'] = registry
     lab.registry = 'daily'
     lab.env['BAY_HOME'] = str(registry)
     original = lab.root / 'original'
     original.mkdir()
+    (original / 'probe.py').write_text(PROBE)
+    (original / 'note').write_text('host fixture')
+    expected = inventory(original, ('.',))
 
     def bay(*args):
         return lab.bay(*args, cwd=original).stdout.strip()
@@ -540,6 +570,23 @@ def transport_control(lab, omp):
     ident = bay('enroll', 'daily', '--from', '.', '--quiesced', '--network', 'balanced',
                 '--omp-binary', omp, '--entry', 'omp', '--yes')
     home, provider = configure_daily(registry / 'workspaces' / ident)
+    if not lab.transport:
+        outside = [lab.root / name for name in ('canary', 'secret', 'sibling')]
+        outside.extend(Path(lab.env['HOME']) / name for name in ('.ssh/id', '.config/vault', 'browser'))
+        for path in outside:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('fixture')
+        lab.canary_paths = [*map(str, outside[:3]), str(registry / 'owner')]
+        before = inventory(registry / 'workspaces' / ident, ('project',))
+        local_turn(lab, bay, home, provider, ident)
+        if lab.nested_only:
+            require(inventory(registry / 'workspaces' / ident, ('project',)) == before,
+                    'nested arithmetic changed the project')
+            bay('policy', 'revoke', 'inference')
+        require(inventory(original, ('.',)) == expected and all(path.read_text() == 'fixture' for path in outside),
+                'host source or external fixture changed')
+        print('Independent model scenario: original and external canaries unchanged')
+        return
     with ThreadingHTTPServer(('127.0.0.1', 0), NumericStream) as upstream:
         upstream.received = []
         lab.port = upstream.server_port
@@ -645,6 +692,10 @@ def evaluate(lab, bay, home, provider, ident, bridge):
     start = time.monotonic()
     sid = str(uuid.uuid4())
     try:
+        if lab.nested_only:
+            return nested_math(lab, ident, home, bridge, log)
+        if lab.write_only:
+            return coding_turn(lab, bay, ident, home, log, bridge)
         question = ('21 * 2 = ? Output one integer. No words, formatting, or punctuation.'
                     if bridge.auto_tools else 'What is 21 times 2? Answer with digits only.')
         result = lab.bay('exec', ident, '--', 'omp', '--model', 'inference/qwen', '--no-tools',
@@ -1635,6 +1686,10 @@ def main():
     choice.add_argument('--qwen3', type=lambda p: Path(p).resolve(strict=True),
                         help='use pinned Qwen3-1.7B Q8_0 with automatic tool choice')
     scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument('--nested-only', action='store_true',
+                          help='independent nested OMP inference and canaries (requires --qwen3)')
+    scenario.add_argument('--write-only', action='store_true',
+                          help='independent automatic OMP code generation and checks (requires --qwen3)')
     scenario.add_argument('--fixed-context-only', action='store_true',
                           help='versioned model-only arithmetic control (requires --qwen3)')
     scenario.add_argument('--transport-only', action='store_true',
@@ -1649,7 +1704,7 @@ def main():
     isolated = args.continuation_only or args.delegation_only or args.tracked_edit_only
     if args.transport_only and (args.qwen or args.native_tools or args.auto_tools):
         parser.error('transport control is separate from model acceptance')
-    if (isolated or args.fixed_context_only) and not args.qwen3:
+    if (isolated or args.fixed_context_only or args.nested_only or args.write_only) and not args.qwen3:
         parser.error('isolated model drills require --qwen3')
     require(__debug__ and os.getuid() != 0, 'run unprivileged without -O')
     # Overlapping agents and long resumed prompts use the smaller prefill
@@ -1662,6 +1717,8 @@ def main():
         lab = Lab(args)
         lab.qwen3 = args.qwen3
         lab.transport = args.transport_only
+        lab.nested_only = args.nested_only
+        lab.write_only = args.write_only
         lab.auto_tools = lab.transport or args.auto_tools or args.qwen3 is not None
         lab.native_tools = args.native_tools or lab.auto_tools
         args.qwen |= lab.native_tools
@@ -1677,8 +1734,8 @@ def main():
             print('OMP SHA256:', digest(args.omp))
             if args.fixed_context_only:
                 return fixed_context(lab)
-            if lab.transport:
-                return transport_control(lab, args.omp)
+            if lab.transport or lab.nested_only or lab.write_only:
+                return isolated_turn(lab, args.omp)
             if isolated:
                 return continuation(lab, args)
             with tempfile.TemporaryDirectory(dir='/dev/shm', prefix='bay-proof-') as inputs:

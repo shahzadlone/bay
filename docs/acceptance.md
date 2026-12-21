@@ -14,6 +14,13 @@
 
 ### Post-candidate admission checks
 
+2026-12-21 · **D1/D4 partial · independent turns, not a combined pass.** On the frozen Linux host `4ff72ba4a` and OMP `1089af27…30f1d`, use the guarded [daily runner](../scripts/rust-daily.py) with the card’s `--qwen3 "$gguf"` and one option at a time. Both scenarios use disposable Process Drafts, real local inference, no account, and check the original tree and outside fixtures after the turn. Both refused to run without `--qwen3`.
+
+- `--nested-only`: an extension in a confined parent launched a second OMP. Its canary and denied-route probes passed, one generation returned `33` in both the child transcript and parent output, and the project stayed unchanged. This tests a child, not model-selected delegation.
+- `--write-only`: **first refused** because `--tools write` alone also produced a `report_issue` call. The independent drill now requests OMP’s strict `--no-tools --tools write` selection. Two generations, one matching successful write receipt, only `triple.py` added. The model grant was revoked before a separate confined Python invocation checked negative, zero and positive inputs. Ten invalid receipt sequences were rejected, including reused IDs, failed or missing results and the wrong tool or path. These are observed calls, not an OS isolation guarantee.
+
+The full scenario keeps its original prompts, tool flags and arithmetic requirement. It now also checks each write against the corresponding success receipt. The default failure below still blocks adoption; these independent results do not qualify the sequence.
+
 2026-12-21 · **D4 model reference and live coding are separate.** With the same guarded runner and pinned local Qwen3 fixture below:
 
 - `--qwen3 "$gguf" --fixed-context-only`: **model reference only**. `qwen3-arithmetic-v1` posts date-free system and user messages directly to llama-server, with seed 1 and temperature 0. Request SHA-256 `0d22457aebda7364369c18e91b0548bb9ce6694808e88106b991a67b45f30d87`. Both responses were exactly `42`. Version the fixture again if the payload changes. The runner refused this mode without the pinned model.
