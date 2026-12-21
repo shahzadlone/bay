@@ -2995,6 +2995,10 @@ fn enrollment_confirmation_fences_configuration_storage_tools_and_retired_ids() 
     f.bad(&[&confirm[..], &["--live"]].concat());
     f.bad(&[&confirm[..], &["--yes"]].concat());
     f.bad(&[&confirm[..], &["-n"]].concat());
+    // Moving the same effective value to another authority requires review.
+    fs::write(f.root.join("defaults.toml"), "[network]\nmode='balanced'\n").unwrap();
+    f.bad(&confirm);
+    assert!(f.json(&["list", "--json"]).as_array().unwrap().is_empty());
     fs::write(f.root.join("defaults.toml"), "[network]\nmode='off'\n").unwrap();
     f.bad(&confirm);
     fs::remove_file(f.root.join("defaults.toml")).unwrap();
@@ -3049,6 +3053,30 @@ fn enrollment_confirmation_rejects_a_replaced_seed_even_with_matching_bytes() {
     let (review, _) = enrollment_review(&f, &args);
     f.ok(&[&args[..], &["--confirm", &review]].concat());
     assert_eq!(f.json(&["plan"])["mode"], "original");
+}
+
+#[test]
+fn nested_startup_warnings_preserve_root_hints_and_escape_untrusted_paths() {
+    let f = Fixture::new();
+    let nested = f.src.join("child\nfolder");
+    fs::create_dir_all(nested.join(".cargo")).unwrap();
+    fs::write(nested.join(".cargo/config.toml"), "not-a-command").unwrap();
+    fs::write(nested.join("notpackage.json"), "").unwrap();
+    for i in 0..9 {
+        let child = nested.join(i.to_string());
+        fs::create_dir(&child).unwrap();
+        fs::write(child.join(".mcp.json"), "not-a-command").unwrap();
+    }
+    fs::write(f.src.join("package.json"), "{}").unwrap();
+    let result = f.run(&["enroll", "demo", "--from", ".", "--quiesced", "-n"]);
+    assert!(result.status.success());
+    let report = String::from_utf8(result.stderr).unwrap();
+    assert!(report.contains(r"Inspect project input: child\nfolder/.cargo/config.toml"));
+    assert!(report.contains("Inspect project input: package.json"));
+    assert!(report.contains("2 more nested project inputs"));
+    assert_eq!(report.matches("Inspect project input:").count(), 9);
+    assert!(!report.contains("not-a-command"));
+    assert!(!report.contains("notpackage.json"));
 }
 
 #[test]

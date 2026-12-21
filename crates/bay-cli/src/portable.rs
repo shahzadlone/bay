@@ -98,13 +98,12 @@ const PROJECT_INPUTS: &[&str] = &[
     ".bay",
 ];
 
-pub(crate) fn warn_project_inputs(root: &Path) -> Result<()> {
-    for name in PROJECT_INPUTS {
-        if present(root, name)? {
-            eprintln!("Inspect project input: {name} (not trusted Bay policy; tools may load it)");
-        }
-    }
-    Ok(())
+/// Match only complete path components in the already reviewed inventory.
+pub(crate) fn project_input(path: &str) -> Option<bool> {
+    PROJECT_INPUTS.iter().find_map(|name| {
+        let prefix = path.strip_suffix(name)?;
+        (prefix.is_empty() || prefix.ends_with('/')).then_some(!prefix.is_empty())
+    })
 }
 
 /// Flag known execution surfaces, including hooks that are not executable yet.

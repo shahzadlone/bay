@@ -707,12 +707,21 @@ def exercise(base, runsc, pi, soak):
         step(b'cancelled\r', b'Type copy:')
         step(b'copy\r', b'Type create')
         assert b'Check possible private input: .env.local' in screen
+        assert b'Entry command: ["/bin/bash", "-i"]' in screen
+        assert b'entry.kind: built-in' in screen and b'network.mode: built-in' in screen
         assert b'Type files' in screen and b'synthetic-private-value' not in screen
         step(b'files\r', b'Type create')
         assert b'\t.env.local' in screen and b'\twork' in screen and b'synthetic-private-value' not in screen
         assert json.loads(run('list', '--json')) == []
         step(b'no\r', b'Creation cancelled')
         (cwd / '.env.local').unlink()
+        step(b'n', b'Name:')
+        step(b'changed-origin\r', b'Type copy:')
+        step(b'copy\r', b'Type create')
+        defaults = base / 'creation/defaults.toml'
+        defaults.write_text('[network]\nmode="balanced"\n')
+        step(b'create\r', b'settings changed during enrollment')
+        defaults.unlink()
         assert json.loads(run('list', '--json')) == []
         step(b'n', b'Name:')
         step(b'drift\r', b'Type copy:')

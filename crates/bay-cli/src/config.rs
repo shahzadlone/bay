@@ -591,19 +591,9 @@ fn settings(config: &Config) -> serde_json::Value {
     })
 }
 
-/// Attribute today's candidate, not the historical inputs to the approved lock.
-pub(crate) fn explain_sources(
-    root: &Path,
-    ws: &Path,
-    active: &Config,
-    field: Option<&str>,
-) -> Result<serde_json::Value> {
-    let mut sources = Sources {
-        field: field.map(str::to_owned),
-        ..Sources::default()
-    };
-    let candidate = candidate_settings(root, ws, active, Some(&mut sources))?;
-    let proposed = settings(&candidate);
+type Origins = std::collections::BTreeMap<String, String>;
+
+fn effective_origins(mut sources: Sources, proposed: &serde_json::Value) -> Sources {
     for section in ["entry", "lifecycle", "checkpoints"] {
         for field in proposed[section].as_object().unwrap().keys() {
             let fallback = match (section, field.as_str()) {
@@ -618,6 +608,31 @@ pub(crate) fn explain_sources(
                 .or_insert_with(|| fallback.into());
         }
     }
+    sources
+}
+
+pub(crate) fn enrollment(root: &Path, text: &str) -> Result<(Config, Origins)> {
+    let mut sources = Sources::default();
+    let cfg = read_preferences(root, text, 1, Some(&mut sources))?;
+    let cfg = resolve_image(root, cfg, None)?;
+    let origins = effective_origins(sources, &settings(&cfg)).winners;
+    Ok((cfg, origins))
+}
+
+/// Attribute today's candidate, not the historical inputs to the approved lock.
+pub(crate) fn explain_sources(
+    root: &Path,
+    ws: &Path,
+    active: &Config,
+    field: Option<&str>,
+) -> Result<serde_json::Value> {
+    let mut sources = Sources {
+        field: field.map(str::to_owned),
+        ..Sources::default()
+    };
+    let candidate = candidate_settings(root, ws, active, Some(&mut sources))?;
+    let proposed = settings(&candidate);
+    let sources = effective_origins(sources, &proposed);
     if let Some(key) = field {
         let (section, name) = key.split_once('.').ok_or_else(|| {
             Error::Refused("use section.field, for example checkpoints.retain".into())
@@ -683,7 +698,14 @@ pub(crate) fn resolve_source(
     generation: u64,
     source: Option<&bay_msb::Upgrade<'_>>,
 ) -> Result<Config> {
-    let mut config = preferences(root, text, generation)?;
+    resolve_image(root, preferences(root, text, generation)?, source)
+}
+
+fn resolve_image(
+    root: &Path,
+    mut config: Config,
+    source: Option<&bay_msb::Upgrade<'_>>,
+) -> Result<Config> {
     if let Some(id) = config.barrier.image.as_deref() {
         if config.barrier.kind == "fullvm" {
             crate::qemu::check(root, id)?;

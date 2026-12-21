@@ -266,11 +266,21 @@ pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
 fn review_source(src: &Path, inventory: bool) -> Result<bay_history::SeedReview> {
     const LIMIT: usize = 8;
     let mut count = 0;
+    let mut nested = 0;
     let mut list = inventory.then(|| io::BufWriter::new(io::stdout().lock()));
     let seed = bay_history::review_seed(
         src,
         list.as_mut().map(|out| out as &mut dyn Write),
         &mut |path| {
+            if let Some(below_root) = crate::portable::project_input(path) {
+                nested += usize::from(below_root);
+                if !below_root || nested <= LIMIT {
+                    eprintln!(
+                        "Inspect project input: {} (not trusted Bay policy; tools may load it)",
+                        path.escape_default()
+                    );
+                }
+            }
             let leaf = path.rsplit('/').next().unwrap();
             if matches!(
                 leaf,
@@ -298,6 +308,12 @@ fn review_source(src: &Path, inventory: bool) -> Result<bay_history::SeedReview>
             }
         },
     )?;
+    if nested > LIMIT {
+        eprintln!(
+            "{} more nested project inputs. Review the full inventory.",
+            nested - LIMIT
+        );
+    }
     if count > LIMIT {
         eprintln!(
             "{} more possible private inputs. Review with -n --inventory.",
@@ -348,6 +364,7 @@ fn enrollment_id(confirmation: Option<&str>) -> Result<Uuid> {
 
 fn enrollment_review(
     locked: &Config,
+    origins: &std::collections::BTreeMap<String, String>,
     storage: &File,
     seed: Option<&bay_history::SeedReview>,
     tools: &[ReviewedTool],
@@ -359,10 +376,11 @@ fn enrollment_review(
         .map(|tool| (tool.name, &tool.path, &tool.digest))
         .collect();
     let hash = config::digest(&(
-        "enroll-v2",
+        "enroll-v3",
         meta.dev(),
         meta.ino(),
         locked,
+        origins,
         seed,
         binaries,
         low,
@@ -424,7 +442,7 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
         }),
         workspace: &workspace,
     })?;
-    let locked = config::resolve(root, &text, 1)?;
+    let (locked, origins) = config::enrollment(root, &text)?;
     require!(
         !locked.barrier.private_kernel(),
         "create a Draft and review bay migrate --barrier microvm before activating a private disk"
@@ -436,6 +454,15 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
         toml::to_string_pretty(&locked)?
     );
     eprintln!("{}", locked.checkpoints);
+    eprintln!(
+        "Entry command: {:?} · cwd {:?}",
+        locked.entry.command()?,
+        locked.entry.path()?
+    );
+    eprintln!("Policy sources (bay.toml = new private preferences, not project files):");
+    for (field, source) in &origins {
+        eprintln!("  {field}: {source}");
+    }
     if let Some(original) = workspace.original() {
         eprintln!(
             "Edits and deletions immediately change {original:?}. Keep all external writers stopped while Bay owns it."
@@ -444,7 +471,6 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
     }
     check_overlap(root, &workspace, None)?;
     let seed = if let Some(src) = &workspace.source {
-        crate::portable::warn_project_inputs(src)?;
         let seed = review_source(src, opt.inventory)?;
         eprintln!(
             "{} files/links · {} logical file bytes · includes ignored files and Git metadata\nSource SHA-256: {}",
@@ -493,13 +519,13 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
     if opt.dry_run {
         eprintln!(
             "Enrollment review: {}",
-            enrollment_review(&locked, &storage, seed.as_ref(), &tools, low)?
+            enrollment_review(&locked, &origins, &storage, seed.as_ref(), &tools, low)?
         );
         return Ok(None);
     }
     if let Some(token) = &opt.confirm {
         require!(
-            *token == enrollment_review(&locked, &storage, seed.as_ref(), &tools, low)?,
+            *token == enrollment_review(&locked, &origins, &storage, seed.as_ref(), &tools, low)?,
             "enrollment changed; run -n and review again"
         );
     } else if !opt.yes && !approve_source(workspace.source.as_deref().zip(seed.as_ref()))? {
@@ -520,8 +546,9 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
         "storage warning changed during enrollment; review again"
     );
     if !opt.yes {
+        let (current, current_origins) = config::enrollment(root, &text)?;
         require!(
-            config::resolve(root, &text, 1)? == locked,
+            current == locked && current_origins == origins,
             "settings changed during enrollment; review again"
         );
     }
