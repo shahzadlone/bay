@@ -6,6 +6,8 @@ Requires unprivileged systemd scopes, KVM, Git, and the host libraries used by
 rust-pair.py. The archive travels in the initrd; its key travels over serial.
 With --omp, a scripted provider drives the real harness on the host; a separate
 conversation key is released only after the guest rejects the archive key.
+With --reboot --after-stop --guest-omp, run an offline OMP extension inside
+the VM before Stop and again after power loss, without model access.
 """
 import argparse
 import base64
@@ -200,6 +202,10 @@ def assemble(lab, args, archive):
         for name in ('libcap.so.2', 'libgcc_s.so.1', 'libreadline.so.8', 'libc.so.6'):
             binaries['usr/lib/' + name] = Path('/usr/lib') / name
         binaries['usr/lib64/ld-linux-x86-64.so.2'] = binaries['lib64/ld-linux-x86-64.so.2']
+        if args.guest_omp:
+            for name in ('libpthread.so.0', 'libdl.so.2', 'libm.so.6'):
+                binaries['usr/lib/' + name] = Path('/usr/lib') / name
+            binaries['writer.mjs'] = ROOT / 'tests/recovery/writer.mjs'
     with target.open('xb') as out, initrd.open('rb') as base:
         shutil.copyfileobj(base, out)
         cpio = builder['Newc'](out)
@@ -414,9 +420,29 @@ def recover(lab, child, key, owner, ident, trees, history, expected, *, session)
 def reboot(lab, args, cmd, env):
     disk = lab.root / 'durable.raw'
     with disk.open('xb') as stream:
-        stream.truncate(512 << 20)
+        stream.truncate((1536 if args.guest_omp else 512) << 20)
     lab.cmd(['mkfs.ext4', '-q', '-F', disk])
     cmd.extend(['-drive', 'if=virtio,format=raw,file=durable.raw,cache=writeback'])
+    if args.guest_omp:
+        require(lab.admit()['disk_free_mib'] > 6144, 'reserve 4 GiB after staging OMP and guest disk')
+        # Attach only the reviewed executable, not a host directory. Virtio
+        # presents whole sectors; trim the final padding before enrollment.
+        tool = lab.root / 'omp.raw'
+        pin = hashlib.sha256()
+        with args.guest_omp.open('rb') as src, tool.open('xb') as out:
+            before = os.fstat(src.fileno())
+            size = before.st_size
+            require(stat.S_ISREG(before.st_mode) and 0 < size <= 512 << 20, 'invalid guest OMP file')
+            while out.tell() < size:
+                chunk = src.read(min(1 << 20, size - out.tell()))
+                require(chunk, 'truncated guest OMP input')
+                pin.update(chunk)
+                out.write(chunk)
+            require(os.fstat(src.fileno()).st_ctime_ns == before.st_ctime_ns, 'guest OMP input changed')
+            out.truncate((size + 511) // 512 * 512)
+        pin = pin.hexdigest()
+        print('Guest OMP SHA256:', pin)
+        lab.note('guest-omp', sha256=pin, size=size)
     boots = {Path('/proc/sys/kernel/random/boot_id').read_text().strip()}
     saved = {}
     previous = None
@@ -430,6 +456,9 @@ def reboot(lab, args, cmd, env):
             argv[argv.index('-append') + 1] += ' baywriter=1'
         if args.after_stop:
             argv[argv.index('-append') + 1] += ' baystop=' + args.after_stop
+        if args.guest_omp and phase == 'seed':
+            argv.extend(['-drive', 'if=virtio,format=raw,file=omp.raw,readonly=on'])
+            argv[argv.index('-append') + 1] += f' ompsize={size} ompsha={pin}'
         if args.inflight:
             argv[argv.index('-append') + 1] += ' bayinflight=1'
         with subprocess.Popen(argv, env=env, cwd=lab.root, stdin=subprocess.DEVNULL,
@@ -518,6 +547,10 @@ def reboot(lab, args, cmd, env):
                         require(acknowledgment == 'stopped · no new checkpoint', 'unexpected Manual Stop reply')
                     require(child.wait(timeout=6) == -signal.SIGKILL, 'guest did not lose power')
                 else:
+                    if args.guest_omp and phase == 'resume':
+                        require(read('reopened-omp') == pin, 'wrong executable after cold OMP restart')
+                        lab.note('guest-omp-reopened', sha256=pin, policy=args.after_stop)
+                        print('Offline OMP re-read both durable writes without the source executable.')
                     read('done')
                     require(child.wait(timeout=6) == 0, 'guest shutdown failed')
                 lab.note('reboot', phase=phase, boot=boot, kernel=kernel, id=previous[0],
@@ -584,6 +617,8 @@ def main():
     cut.add_argument('--active-writer', action='store_true', help='interrupt an active offline Process job during --reboot')
     cut.add_argument('--after-stop', choices=('manual', 'minimal', 'explicit'), nargs='?', const='manual',
                      help='cut after stopping an attached writer without guest sync')
+    parser.add_argument('--guest-omp', type=lambda p: Path(p).resolve(strict=True),
+                        help='use a trusted offline OMP extension instead of Bash for --after-stop')
     parser.add_argument('--inflight', action='store_true', help='also cut after a separate unsynced one-byte overwrite')
     parser.add_argument('--boot', type=Path, default=os.getenv('BAY_QEMU_BOOT'),
                         required=not os.getenv('BAY_QEMU_BOOT'))
@@ -595,6 +630,8 @@ def main():
         parser.error('--active-writer requires --reboot')
     if args.after_stop and not args.reboot:
         parser.error('--after-stop requires --reboot')
+    if args.guest_omp and not args.after_stop:
+        parser.error('--guest-omp requires --reboot --after-stop')
     require(os.getuid() != 0, 'run without root')
     if not args.in_scope:
         os.execv('/usr/bin/systemd-run', ['systemd-run', '--user', '--scope', '--quiet',

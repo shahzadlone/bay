@@ -19,7 +19,9 @@ case "$phase" in
         )
         report source inventory original
         set -- durable --from "$PWD/original" --network off --quiesced --yes
-        if test -n "$stop_policy"; then
+        if test -f /writer.mjs; then
+            set -- "$@" --omp-binary /scratch/omp --entry exec -- omp --offline --no-session --mode rpc -e /home/dev/writer.mjs
+        elif test -n "$stop_policy"; then
             set -- "$@" --entry exec -- /usr/bin/bash -ec '
                 test "$PWD" = /work/repo && test "$HOME" = /home/dev
                 test ! -e /scratch/state
@@ -29,6 +31,16 @@ case "$phase" in
             '
         fi
         bay enroll "$@" > id
+        if test -f /writer.mjs; then
+            # The staged source is read-only and stdin is the guest console.
+            rm -f /scratch/omp
+            test ! -e /scratch/omp
+            home="$BAY_HOME/workspaces/$(cat id)/home"
+            mkdir -p "$home/.omp/agent"
+            cp /writer.mjs "$home/writer.mjs"
+            echo '{"providers":{"fixture":{"baseUrl":"http://127.0.0.1:1/v1","api":"openai-completions","apiKey":"fixture","models":[{"id":"daily","name":"Offline","contextWindow":8192,"maxTokens":512,"reasoning":false,"input":["text"]}]}}}' > "$home/.omp/agent/models.yml"
+            echo 'modelRoles: {default: fixture/daily, smol: fixture/daily, slow: fixture/daily}' > "$home/.omp/agent/config.yml"
+        fi
         ;;
     cut|resume) test -s id;;
     *) exit 1;;
@@ -86,6 +98,15 @@ case "$phase" in
             test "$(cat "$project/active")" = B
             test "$(cat "$ws/home/active")" = B
             bay exec "$id" -- /usr/bin/bash -ec 'test "$(<active)" = B && test "$(<"$HOME"/active)" = B'
+            if test -f /writer.mjs; then
+                test ! -e /scratch/omp
+                test ! -b /dev/vdb
+                bay exec "$id" -- omp --offline --no-session --mode rpc -e /home/dev/writer.mjs >/dev/null
+                test "$(cat "$ws/home/reopened")" = verified
+                set -- "$BAY_HOME"/tool-store/*
+                test "$#" = 1
+                echo "BAY reopened-omp $(sha256sum < "$1" | cut -d ' ' -f1)"
+            fi
         fi
         if grep -qw baywriter=1 /proc/cmdline; then
             bay exec "$id" -- /usr/bin/bash -ec 'test "$(<active)" = newer-than-checkpoint && test "$(<"$HOME"/active)" = private-writer'
@@ -114,7 +135,7 @@ if test "$phase" = cut; then
         bay open "$id" <&4 &
         client=$!
         exec 4<&-
-        for i in $(seq 1 100); do
+        for i in $(seq 1 300); do
             kill -0 "$client"
             if test "$(cat "$ws/home/active")" = B; then break; fi
             sleep 0.05

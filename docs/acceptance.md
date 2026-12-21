@@ -42,7 +42,20 @@ Use the [same-kit guards](#same-kit-supplement) and these inputs with the driver
 | Incremental Rust build | 20.773 | 20.521 |
 | Watch replacement | 0.067 | 0.065 |
 
-Batch and inside-session medians: [cost driver](../scripts/rust-cost.py) with `--samples 3 --sysroot "$(rustc --print sysroot)"`. Still outstanding: independent verification of this exact combination, application-level crash recovery beyond the shell writer, independent backup custody and operator review.
+Batch and inside-session medians: [cost driver](../scripts/rust-cost.py) with `--samples 3 --sysroot "$(rustc --print sysroot)"`. Still outstanding: independent verification of this exact combination, interruption during native conversation writes, independent backup custody and operator review.
+
+**Offline OMP writer in the guest · D2/D4 Partial.** With the extracted host and OMP above, run the extended [recovery driver](../scripts/rust-recovery.py) under the same guard:
+
+```sh
+for policy in minimal manual explicit; do
+  python3 -IB scripts/rust-recovery.py --bay "$KIT/bay" --reboot \
+    --after-stop "$policy" --guest-omp "$OMP" || break
+done
+```
+
+The guest checks the executable hash, stages OMP, then removes the original. Only the first boot has the read-only input disk. On the second boot an attached [OMP extension](../tests/recovery/writer.mjs) overwrote the project and private-home markers without syncing. After Stop and immediate simulated power loss, the third boot verified both trees and every checkpoint. OMP ran again from the retained tool store, read both writes and reported success. The executable hash still matched. Minimal and explicit recovered four points with the acknowledged Stop ID; Manual retained three unchanged. A shell control passed and the active unsynced control reverted.
+
+The original staging step stalled on a read-only temporary copy; unattended cleanup now removes just that fixture without prompting. The 45-second boot deadline remains. This is offline `--no-session` extension work, **not** a model turn, conversation replay or persistence of process memory. The real model and encrypted conversation evidence above is a separate drill.
 
 #### Power cut after Manual Stop · D2 Partial
 
