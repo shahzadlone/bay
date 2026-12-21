@@ -14,6 +14,14 @@
 
 ### Post-candidate admission checks
 
+#### Existing-file OMP recovery · 2026-12-21 · D2/D4 Partial
+
+Linux x86-64 · SHA-256 archive `9de530fbd989d8f8ddab88bc635e8c224771c338c317c53c010bf95d69e8a920`, host `c182ff72de2cfd35312f6e79fc744d476326879dce9df473ffd599929cb4558f`, guest shell `8ff1e0d46838ff53b88fde6987b105cc61cd2974c8648299f5b0cb2f75865d4e`. A stale frozen guest cache refused the new dependencies; `scripts/rust-guest-image.py --fetch` then offline `make rust-package` passed, including extracted PTYs. All pins matched.
+
+- The [continuation drill](../scripts/rust_continuation.py) uses the guarded `--session-continuation-only` command below with a pre-existing `triple.py`. An initial host pressure stop (`full avg10` 1.35%, zero scope OOM kills) and a denied admission were not passes. On a quiet host the earlier prompt ended up writing `done` into Python source; execution failed. The revised overwrite task explicitly requests only Python and one call, checks the native receipt and still runs all three held-out inputs after revocation.
+- Fresh private Herdr run after a minute at ≥14 GiB available and low stalls, unchanged 5 GiB scope and runtime guard: one real OMP/Qwen3 overwrite and three further coding turns passed, one receipt each. Save and import previews agreed on one prior file and exact expanded length without displaying its marker. After source removal, the offline fork restored the exact compressed pre-edit file and journal under a new conversation ID with the original sidecar withheld. The last two turns resumed through explicit open and the console.
+- 96 entry, CLI and Draft tests, Clippy and Defra code shape passed. [Native base fixtures](../crates/bay-entry/src/tests/snapshot.rs) exercised deduplication, missing, linked, unrelated, malformed, truncated, concatenated and mismatched data, including an invalid compressed member with a recomputed package digest. External delta records remain unsupported. No change to the nominee or personal-use decision.
+
 #### Per-file OMP edit history · 2026-12-21 · D2/D4 Partial
 
 Linux x86-64 · archive `5fe496845d7ac862c966d51d86f33ad3997746e3f6c94307a25b89685d4f4a82`, host `f4fd7633068437cec843705c3f80a90bc8ee09e27f4d05b8ed9f4215882eb3ae`, unchanged shell `f93b0142460930fa076017cb6d073719d735ebbbb7c8d17ad90f56aa81167b3b`. `make rust-package` PTYs and extraction pins passed. On that kit the guarded `--session-continuation-only` protocol below passed all four real coding turns with one verified write per preset turn. Running without `--qwen3` refused.

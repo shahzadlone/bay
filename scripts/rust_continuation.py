@@ -1,4 +1,5 @@
 """D4: one OMP lineage across a stopped Draft and independent recovery."""
+import gzip
 import json
 import secrets
 import shlex
@@ -75,6 +76,9 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
     source.mkdir()
     (source / 'nested').mkdir()
     (source / 'probe.py').write_text(probe)
+    original = b'def triple(n):\n    raise NotImplementedError("replace this implementation")\n'
+    if recover_session:
+        (source / 'triple.py').write_bytes(original)
     key, archive, recipe = (root / name for name in ('coding.key', 'coding.bay', 'recipe.toml'))
     sid, child = str(uuid.uuid4()), str(uuid.uuid4())
     lab.stores['coding'] = root / 'coding'
@@ -147,7 +151,15 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
             if recover_session:
                 session_key = root / 'session.key'
                 run('keygen', session_key)
-                point = approve('checkpoint', 'create', '--id', ident, '--include-session', '--key', session_key)
+                save = ['checkpoint', 'create', '--id', ident, '--include-session', '--key', session_key]
+                review = json.loads(run(*save, '-n'))
+                saved_inventory = review['session']['inventory']
+                require(saved_inventory['adapter_version'] == 3
+                        and saved_inventory['change_base_count'] == 1
+                        and saved_inventory['change_base_bytes'] == len(original)
+                        and 'NotImplementedError' not in json.dumps(review),
+                        'pre-edit content missing from inventory or disclosed in preview')
+                point = run(*save, '--confirm', review['plan_id'])
                 source_id = ident
             run('keygen', key)
             run('export', '--id', ident, '--key', key, '--out', archive)
@@ -172,13 +184,20 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
                 prior_bytes = (home / journal).read_bytes()
                 prior_changes = (home / journal).with_suffix('') / 'changes.jsonl'
                 changes = prior_changes.read_bytes()
+                native_base, = (prior_changes.parent / 'blobs').iterdir()
+                compressed = native_base.read_bytes()
+                require(gzip.decompress(compressed) == original, 'wrong pre-edit native base')
                 prior_changes.parent.rename(root / 'withheld-sidecar')
                 (home / journal).unlink()
                 target = ['--id', ident, '--ancestry', '--key', session_key]
                 checked = json.loads(run('checkpoint', 'verify', point, *target))
                 require(checked == dict(workspace=ident, source=source_id, verified_points=1, verified_sessions=1),
                         'wrong encrypted point or workspace')
-                imported = json.loads(approve('restore', point, '--session-only', *target))
+                restore = ['restore', point, '--session-only', *target]
+                review = json.loads(run(*restore, '-n'))
+                require(review['inventory'] == saved_inventory and 'NotImplementedError' not in json.dumps(review),
+                        'restore inventory changed or disclosed pre-edit content')
+                imported = json.loads(run(*restore, '--confirm', review['plan_id']))
                 require(imported['imported'] != sid and imported['selected'] is None,
                         'fork adopted a selection or reused the old ID')
                 sid = imported['imported']
@@ -191,8 +210,11 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
                 require(recovered.read_bytes() == b''.join(expected), 'import rewrote native branch entries')
                 require((recovered.with_suffix('') / 'changes.jsonl').read_bytes() == changes,
                         'native change records lost during recovery')
+                restored_base, = (recovered.with_suffix('') / 'blobs').iterdir()
+                require(restored_base.name == native_base.name and restored_base.read_bytes() == compressed,
+                        'existing-file native base missing or modified')
                 require((home / decoy_path).read_bytes() == decoy_bytes, 'restore changed decoy')
-                print('Encrypted OMP fork: recovered exact entries under a new ID before installing the harness')
+                print('Encrypted OMP fork: private previews, original pre-edit bytes and exact entries restored under a new ID')
             binaries = root / 'replay-tools'
             binaries.mkdir()
             shutil.copyfile(lab.image, binaries / digest(lab.image))
@@ -277,6 +299,10 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
             lab.screen(pane, name + '-shell', 'Ctrl-]', 12)
             prompt = ('Use the write tool to create triple.py with a Python function triple(n) '
                       'returning 3 times its integer argument. After the tool succeeds, reply done.')
+            if recover_session:
+                prompt = ('Replace triple.py using exactly one write call. Write only Python source code: '
+                          'define a function triple(n) returning 3 times its integer argument. '
+                          'Stop calling tools after the first successful write.')
             args = [*base, '--tools', 'write', '--system-prompt-template', guest + 'coding.md',
                     '--session-id', sid, '-e', guest + 'child.mjs', '-p', prompt]
             lab.send(pane, shlex.join(args) + ' && echo coding-"returned"')
@@ -306,9 +332,13 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
         messages = [row['message'] for row in rows if row['type'] == 'message']
         after = inventory(project, ('.',))
         filename = name + '.py'
-        if strict and index:
+        if recover_session and not index:
+            require(before.pop(filename) != after.get(filename), 'existing file was not changed')
+        if strict and (index or recover_session):
             calls = verified_writes(messages, filename)
-            print('Built-in-only preset, verified write receipts:', len(calls))
+            if not index:
+                require(len(calls) == 1, 'expected exactly one overwrite')
+            print('Built-in-only preset' if index else 'Manual overwrite', 'verified write receipts:', len(calls))
         else:
             # The manual first turn loads the child extension, not the preset.
             calls = [part for msg in messages if msg['role'] == 'assistant' for part in msg['content']
