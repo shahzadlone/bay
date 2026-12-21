@@ -14,6 +14,24 @@
 
 ### Post-candidate admission checks
 
+2026-12-21 · **D2 · interrupted recovery and Undo integrity** · `fa3859952`, Linux debug `6f982ed74eadab2e20e5fe337cf3c59d2e7ab87443f7ff0f89a03a1b5ef1635b`. These changes are **not** in the package below.
+
+- [Publication tests](../crates/bay-history/src/publication.rs) killed the writer at marker creation, manifest sealing, staged index or published index. In each case, after syncing a newer edit, killed three successive recovery processes after manifest collection, object collection and index rename. Two further reconciliations left no staging files and preserved the newest edit, Beginning, pin and correct old or new rolling contents. Process death, not power loss.
+- [Manual-only Draft](../crates/bay-cli/tests/draft.rs): separately removed and bit-flipped the only object containing pre-Restore edits. Beginning still verified, but `verify --all`, Undo preview, export and group readiness refused. Replacing it from an independent copy restored verification, export and exact Undo without touching the original. [Storage cuts](../scripts/rust-storage.py) passed again, including all four encrypted reset reserve boundaries.
+- 151 tests passed across history, transfer, CLI, Draft and groups. Clippy with warnings denied and the CLI code-shape check passed.
+
+2026-12-21 · **One packaged development build, four model workflows** · `0502d31c7`, Linux x86-64. `make rust-package` and the extracted workspace PTYs passed. SHA-256:
+
+| File | Development pin |
+| --- | --- |
+| Preview archive | `6728cfdf12457f3a35f0011c01be04c13fb0cc641b66c2f35cc7c54733a10ba7` |
+| Host | `72b97ca637970d4f9ed093ae75440f8f5db66975cc375a1dc97fcec1f68d5393` |
+| Shell image | `f93b0142460930fa076017cb6d073719d735ebbbb7c8d17ad90f56aa81167b3b` |
+
+The frozen guest pin correctly refused extraction. Base layer matched; among regular tool-layer files only `bay-guest` changed. The [verifier](../scripts/rust-verify-kit.py) accepted the new build pins. [Cold rollback](../scripts/rust-rollback.py) from the frozen host through the extracted host and back into a separate old-host fork passed, as did storage cuts. No guest boot is inferred from image verification.
+
+On that extracted host the guarded [daily runner](../scripts/rust-daily.py) passed four separate runs with the pinned OMP and Qwen inputs below: `--daily-v2` (combined flow repeated), `--strict-continuation-only` (four coding turns, two verified writes per resumed turn), `--delegation-only` (shell and write receipts) and `--tracked-edit-only` (one shell receipt, independent source-free fork and offline rebuild). Same hardware and operator, not an independent reproduction, fresh nomination or approval to adopt.
+
 2026-12-21 · **D0–D5 combined workflow passed once · qualification partial.** Linux x86-64 development host `92de3af2d` (`72b97ca637970d4f9ed093ae75440f8f5db66975cc375a1dc97fcec1f68d5393`), pinned external fixtures below. Run [rust-daily.py](../scripts/rust-daily.py) with `--bay "$host" --omp "$omp" --qwen3 "$gguf" --daily-v2` in the card’s isolated 5 GiB scope and CPU set. Missing `--qwen3` refused. **This is a different protocol**, not a replacement result for the failed frozen run. Both arithmetic turns use the existing child calculator template with the current calendar context; no date substitution. The coding turn requests built-ins only and disables AutoQA in the private fixture.
 
 - **Real model:** reviewed route preview did not activate access. After confirmation, parent stdout and journal matched `42` in one generation, nested OMP returned `33` with confinement checks, and only `write` was offered for coding. Two generations, one matching receipt, only `triple.py` added, three held-out inputs passed after revocation. The host tree was unchanged and all retained points verified.
