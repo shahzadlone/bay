@@ -451,6 +451,9 @@ def prompt_args(home, bridge, instruction):
             '--system-prompt-template', '/home/dev/.omp/agent/' + template.name]
 
 
+CALCULATOR = 'You are a calculator. Return just the result, e.g. for 2 * 4 return 8.'
+
+
 def nested_math(lab, ident, home, bridge, log):
     """Start a separate model-backed OMP from the confined parent extension."""
     sid = str(uuid.uuid4())
@@ -462,7 +465,7 @@ def nested_math(lab, ident, home, bridge, log):
         f"  const proof = execFileSync('/usr/bin/python3', {json.dumps(command)});\n"
         "  process.stderr.write(proof);\n}\n")
     args = ['--model', 'inference/qwen', '--tools', 'read', '-e', '/home/dev/.omp/agent/nested-canary.mjs', '--thinking', 'off',
-            *prompt_args(home, bridge, 'You are a calculator. Return just the result, e.g. for 2 * 4 return 8.'),
+            *prompt_args(home, bridge, CALCULATOR),
             '--session-id', sid, '-p', '11 * 3 = ? Output one integer. No words, formatting, or punctuation.']
     extension = home / 'math-worker.mjs'
     extension.write_text(
@@ -499,7 +502,7 @@ def coding_turn(lab, bay, ident, home, log, bridge):
               'returning three times its integer argument. After the tool succeeds, reply done.')
     instruction = 'You are a programmer. Call write to create the requested source file.'
     result = lab.bay('exec', ident, '--', 'omp', '--model', 'inference/qwen', '--no-extensions',
-                     '--auto-approve', *(['--no-tools'] if lab.write_only else []),
+                     '--auto-approve', *(['--no-tools'] if lab.write_only or lab.daily_v2 else []),
                      '--tools', 'write', '--max-time', '60s', '--thinking', 'off',
                      *prompt_args(home, bridge, instruction),
                      '--session-id', sid, '-p', prompt, timeout=80, expect=False)
@@ -662,8 +665,15 @@ def evaluate(lab, bay, home, provider, ident, bridge):
                    models=[dict(provider['models'][0], id='qwen', name='Qwen',
                                 contextWindow=8192 if lab.qwen3 or lab.transport else 32768)])
     config.write_text(json.dumps(dict(providers=dict(fixture=provider, inference=backend))))
-    bay('policy', 'grant-model', 'inference', '--model', 'qwen', '--ttl', '5m', '--url',
-        f'http://127.0.0.1:{bridge.server_port}/v1/chat/completions')
+    grant = ('policy', 'grant-model', 'inference', '--model', 'qwen', '--ttl', '5m', '--url',
+             f'http://127.0.0.1:{bridge.server_port}/v1/chat/completions')
+    if lab.daily_v2:
+        preview = json.loads(bay(*grant, '-n'))
+        require(preview['review']['workspace'] == ident and not json.loads(bay('policy', 'list')),
+                'model preview changed policy or targeted the wrong Draft')
+        bay(*grant, '--confirm', preview['plan_id'])
+    else:
+        bay(*grant)
     log = lab.evidence / 'model.log'
     mark = None if lab.transport else log.stat().st_size
     start = time.monotonic()
@@ -675,23 +685,34 @@ def evaluate(lab, bay, home, provider, ident, bridge):
             return coding_turn(lab, bay, ident, home, log, bridge)
         question = ('21 * 2 = ? Output one integer. No words, formatting, or punctuation.'
                     if bridge.auto_tools else 'What is 21 times 2? Answer with digits only.')
+        instruction = CALCULATOR if lab.daily_v2 else 'Respond only with the requested number.'
         result = lab.bay('exec', ident, '--', 'omp', '--model', 'inference/qwen', '--no-tools',
-                         *prompt_args(home, bridge, 'Respond only with the requested number.'), '--thinking', 'off',
+                         *prompt_args(home, bridge, instruction), '--thinking', 'off',
                          '--session-id', sid, '-p', question,
                          timeout=120)
-        if lab.transport:
+        if lab.transport or lab.daily_v2:
             transcript, = (home / 'sessions').rglob(f'*{sid}*.jsonl')
             replies = [json.loads(line).get('message', {}) for line in transcript.read_text().splitlines()]
             reply, = [msg for msg in replies if msg.get('role') == 'assistant']
             text = ''.join(p['text'] for p in reply['content'] if p.get('type') == 'text')
-            require(text == result.stdout.strip() == '142', 'split SSE changed in transit')
-            return
+            require(text == result.stdout.strip(), 'stdout disagrees with native journal')
+            if lab.transport:
+                require(text == '142', 'split SSE changed in transit')
+                return
         generations = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since'](log, mark)
         require(result.stdout.strip() == '42', 'wrong local model answer: ' + result.stdout[-200:])
         print(f'OMP + local Qwen: 42, generations={generations}, {time.monotonic() - start:.2f}s')
         if lab.qwen3:
             nested_math(lab, ident, home, bridge, log)
+        offered = []
+        if lab.daily_v2:
+            require(generations == 1, 'unexpected calculator generation count')
+            bridge.observe_tools = lambda tools: offered.append([tool['function']['name'] for tool in tools])
         coding_turn(lab, bay, ident, home, log, bridge)
+        if lab.daily_v2:
+            require(offered and all(names == ['write'] for names in offered),
+                    f'unexpected tool catalog during coding: {offered}')
+            require(not json.loads(bay('policy', 'list')), 'inference route survived withdrawal')
     finally:
         config.write_bytes(previous)
         if bridge.auto_tools:
@@ -1358,6 +1379,9 @@ def exercise(lab, omp, endpoint, qwen):
     broken = lab.bay('exec', ident, '--', 'python3', '-B', 'check.py', expect=False)
     require(broken.returncode and 'AssertionError' in broken.stderr + broken.stdout, 'expected broken doubling')
     home, provider = configure_daily(ws)
+    if lab.daily_v2:
+        with (home / 'config.yml').open('a') as settings:
+            settings.write('dev: {autoqa: false, autoqaConsent: denied}\n')
     endpoint.requests = 0
     suffix = secrets.token_hex(24)
     endpoint.marker = 'bay-header-fixture-' + suffix
@@ -1575,7 +1599,13 @@ def exercise(lab, omp, endpoint, qwen):
         bay('entry', 'select', selected)
         print('OMP: encrypted snapshot restored the selected branch and attachments with a fresh ID')
         if qwen:
+            before_model = inventory(original, ('.',))
             local_turn(lab, bay, home, provider, ident)
+            require(inventory(original, ('.',)) == before_model, 'model changed original files')
+            if lab.daily_v2:
+                verified = json.loads(bay('checkpoint', 'verify', '--all'))
+                require(verified == dict(workspace=ident, verified_points=len(json.loads(bay('checkpoint', 'list')))),
+                        'retained history mismatch after inference')
         check_reports(lab, original, markers)
         check_markers([registry / 'workspaces', lab.evidence, original, *lab.root.glob('review-*')], markers)
         def reset_session():
@@ -1665,6 +1695,8 @@ def main():
     choice.add_argument('--qwen3', type=lambda p: Path(p).resolve(strict=True),
                         help='use pinned Qwen3-1.7B Q8_0 with automatic tool choice')
     scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument('--daily-v2', action='store_true',
+                          help='combined daily workflow with a shared calculator template and strict coding (requires --qwen3)')
     scenario.add_argument('--nested-only', action='store_true',
                           help='independent nested OMP inference and canaries (requires --qwen3)')
     scenario.add_argument('--write-only', action='store_true',
@@ -1686,8 +1718,8 @@ def main():
     isolated = continuation_drill or args.delegation_only or args.tracked_edit_only
     if args.transport_only and (args.qwen or args.native_tools or args.auto_tools):
         parser.error('transport control is separate from model acceptance')
-    if (isolated or args.fixed_context_only or args.nested_only or args.write_only) and not args.qwen3:
-        parser.error('isolated model drills require --qwen3')
+    if (isolated or args.fixed_context_only or args.nested_only or args.write_only or args.daily_v2) and not args.qwen3:
+        parser.error('selected model drill requires --qwen3')
     require(__debug__ and os.getuid() != 0, 'run unprivileged without -O')
     # Overlapping agents and long resumed prompts use the smaller prefill
     # microbatch. Keep the same context window and admission gates.
@@ -1698,6 +1730,9 @@ def main():
         os.environ['BAY_E2E_RUN_ROOT'] = root
         lab = Lab(args)
         lab.qwen3 = args.qwen3
+        lab.daily_v2 = args.daily_v2
+        if lab.daily_v2:
+            print('Daily v2: shared calculator template, current context, strict write; host SHA256:', digest(args.bay))
         lab.transport = args.transport_only
         lab.nested_only = args.nested_only
         lab.write_only = args.write_only
