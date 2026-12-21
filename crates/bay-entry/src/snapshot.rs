@@ -6,6 +6,7 @@
 //! OMP V2 appends a length-prefixed self-contained change journal before
 //! the digest. Plain transcripts retain the original encoding.
 
+mod bases;
 mod changes;
 mod transcript;
 
@@ -24,6 +25,7 @@ use transcript::Journal;
 const LIMIT: usize = 16 * 1024 * 1024;
 const BLOBS: &str = "home/.omp/agent/blobs";
 const OMP_CHANGES: &[u8] = b"bay-entry\0\x02omp\x03";
+const OMP_BASES: &[u8] = b"bay-entry\0\x03omp\x03";
 
 fn adapter(kind: &str, cwd: &str) -> Result<Sessions> {
     check_cwd(cwd)?;
@@ -43,7 +45,11 @@ fn tag(sessions: Sessions) -> &'static [u8] {
 
 // OMP stores artifacts (including child conversations) beside foo.jsonl in
 // foo/. Don't follow them, omit a sidecar, or adopt an orphan on import.
-fn check_sidecars(dir: &File, name: &str, journal: Option<&Journal<'_>>) -> Result<Option<File>> {
+fn check_sidecars(
+    dir: &File,
+    name: &str,
+    journal: Option<&Journal<'_>>,
+) -> Result<Option<(File, File)>> {
     let mut changes = None;
     let stem = name
         .strip_suffix(".jsonl")
@@ -70,7 +76,7 @@ fn check_sidecars(dir: &File, name: &str, journal: Option<&Journal<'_>>) -> Resu
     Ok(changes)
 }
 
-fn sidecar(dir: &File, stem: PathBuf, journal: &Journal<'_>) -> Result<Option<File>> {
+fn sidecar(dir: &File, stem: PathBuf, journal: &Journal<'_>) -> Result<Option<(File, File)>> {
     let root = history::below(dir, &stem, history::DIRECTORY)?.ok_or(Error::Attachment)?;
     let mut local = false;
     let mut log = false;
@@ -212,9 +218,21 @@ pub fn snapshot(ws: &Path, kind: &str, id: &str, cwd: &str) -> Result<Vec<u8>> {
             verify_blob(&hash, append(&mut out, source)?)?;
         }
     }
-    if let Some(file) = changes {
-        changes::validate(append(&mut out, file)?)?;
-        out[..OMP_CHANGES.len()].copy_from_slice(OMP_CHANGES);
+    if let Some((file, dir)) = changes {
+        let mut stored = Vec::new();
+        let log = append(&mut out, file)?;
+        let bases = changes::validate(log, &mut bases::Source::Disk(&dir, &mut stored))?;
+        bases.check_inventory(&dir)?;
+        if out.len() + stored.len() + 32 > LIMIT {
+            return Err(Error::SnapshotLimit);
+        }
+        let prefix = if stored.is_empty() {
+            OMP_CHANGES
+        } else {
+            OMP_BASES
+        };
+        out[..prefix.len()].copy_from_slice(prefix);
+        out.extend_from_slice(&stored);
     }
     out.extend_from_slice(&Sha256::digest(&out));
     Ok(out)
@@ -233,6 +251,8 @@ struct Package<'a> {
     journal: Journal<'a>,
     blobs: Vec<&'a [u8]>,
     changes: Option<&'a [u8]>,
+    bases: bases::Bases,
+    stored: &'a [u8],
 }
 
 fn decode<'a>(data: &'a [u8], sessions: Sessions, cwd: Option<&str>) -> Result<Package<'a>> {
@@ -240,8 +260,11 @@ fn decode<'a>(data: &'a [u8], sessions: Sessions, cwd: Option<&str>) -> Result<P
         return Err(Error::SnapshotLimit);
     }
     let (body, digest) = data.split_last_chunk::<32>().ok_or(Error::Snapshot)?;
-    let with_changes = sessions == Omp && body.starts_with(OMP_CHANGES);
-    let prefix = if with_changes {
+    let with_bases = sessions == Omp && body.starts_with(OMP_BASES);
+    let with_changes = with_bases || (sessions == Omp && body.starts_with(OMP_CHANGES));
+    let prefix = if with_bases {
+        OMP_BASES
+    } else if with_changes {
         OMP_CHANGES
     } else {
         tag(sessions)
@@ -257,13 +280,15 @@ fn decode<'a>(data: &'a [u8], sessions: Sessions, cwd: Option<&str>) -> Result<P
         verify_blob(hash, raw)?;
         blobs.push(raw);
     }
-    let changes = if with_changes {
-        let bytes = take(&mut input)?;
-        changes::validate(bytes)?;
-        Some(bytes)
-    } else {
-        None
+    let changes = with_changes.then(|| take(&mut input)).transpose()?;
+    let stored = input;
+    let bases = match changes {
+        Some(log) => changes::validate(log, &mut bases::Source::Package(&mut input))?,
+        None => bases::Bases::default(),
     };
+    if with_bases == stored.is_empty() {
+        return Err(Error::Snapshot);
+    }
     if !input.is_empty() {
         return Err(Error::Snapshot);
     }
@@ -271,6 +296,8 @@ fn decode<'a>(data: &'a [u8], sessions: Sessions, cwd: Option<&str>) -> Result<P
         journal,
         blobs,
         changes,
+        bases,
+        stored,
     })
 }
 
@@ -285,7 +312,10 @@ pub fn inspect_snapshot(data: &[u8], kind: &str, cwd: &str) -> Result<String> {
 /// Sizes and versions only. Inline media counts toward the journal size;
 /// attachment totals count the unique external blobs in this package.
 pub fn snapshot_summary(data: &[u8]) -> Result<serde_json::Value> {
-    let sessions = if data.starts_with(tag(Omp)) || data.starts_with(OMP_CHANGES) {
+    let sessions = if data.starts_with(tag(Omp))
+        || data.starts_with(OMP_CHANGES)
+        || data.starts_with(OMP_BASES)
+    {
         Omp
     } else {
         Pi
@@ -301,6 +331,10 @@ pub fn snapshot_summary(data: &[u8]) -> Result<serde_json::Value> {
     if let Some(bytes) = package.changes {
         summary["adapter_version"] = 2.into();
         summary["change_journal_bytes"] = bytes.len().into();
+    }
+    if !package.stored.is_empty() {
+        summary["adapter_version"] = 3.into();
+        package.bases.describe(&mut summary);
     }
     Ok(summary)
 }
@@ -341,7 +375,13 @@ impl Package<'_> {
     fn install(&self, root: &File, parent: &File, file: NamedTempFile, name: &str) -> Result<()> {
         let commit = || {
             if let Some(bytes) = self.changes {
-                changes::install(parent, &Path::new(name).with_extension(""), bytes)?;
+                changes::install(
+                    parent,
+                    &Path::new(name).with_extension(""),
+                    bytes,
+                    &self.bases,
+                    self.stored,
+                )?;
             }
             publish(file, &pinned(parent).join(name))
         };

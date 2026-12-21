@@ -1,7 +1,8 @@
 //! OMP's session-local write history. Record paths are data, never filesystem
-//! inputs. Only self-contained changes with no external base blob are portable.
+//! inputs. Only referenced and verified session-local bases may be imported.
+use super::bases::{Bases, Source};
 use super::{Error, Result, history, pinned};
-use rustix::fs::{CWD, Dir, RenameFlags, renameat_with};
+use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::{Deserialize, Deserializer};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -15,12 +16,11 @@ type Delta = Vec<(u32, u32, Vec<String>)>;
 
 // Native null starts from an absent file. An omitted base instead requires
 // the previous record for this exact path. Never treat the two as equivalent.
-fn explicit_base<'de, D>(de: D) -> Result<bool, D::Error>
+fn explicit_base<'de, D>(de: D) -> Result<Option<Option<String>>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    <()>::deserialize(de)?;
-    Ok(true)
+    Option::<String>::deserialize(de).map(Some)
 }
 
 // The coordinates refer to the input, not intermediate splice positions.
@@ -55,14 +55,15 @@ struct Change {
     tool: String,
     path: String,
     #[serde(default, deserialize_with = "explicit_base")]
-    base: bool,
+    base: Option<Option<String>>,
     #[serde(default)]
     gap: Delta,
     edit: Delta,
     sum: String,
 }
 
-pub(super) fn validate(bytes: &[u8]) -> Result<()> {
+pub(super) fn validate(bytes: &[u8], source: &mut Source<'_, '_>) -> Result<Bases> {
+    let mut bases = Bases::default();
     if !bytes.ends_with(b"\n") {
         return Err(Error::Attachment);
     }
@@ -79,7 +80,7 @@ pub(super) fn validate(bytes: &[u8]) -> Result<()> {
         if row.kind != "change"
             || row.agent != "Main"
             || !matches!(row.tool.as_str(), "write" | "edit" | "ast_edit")
-            || (row.base && !row.gap.is_empty())
+            || (row.base.is_some() && !row.gap.is_empty())
             || row.path.len() > 4096
             || path.chars().any(char::is_control)
             || path.split('/').any(|part| matches!(part, "" | "." | ".."))
@@ -87,11 +88,13 @@ pub(super) fn validate(bytes: &[u8]) -> Result<()> {
         {
             return Err(Error::Attachment);
         }
-        let before = if row.base {
-            0
-        } else {
-            let tip = tips.get(&row.path).ok_or(Error::Attachment)?;
-            apply(*tip, &row.gap)?
+        let before = match row.base {
+            Some(Some(key)) => bases.lines(key, source)?,
+            Some(None) => 0,
+            None => {
+                let tip = tips.get(&row.path).ok_or(Error::Attachment)?;
+                apply(*tip, &row.gap)?
+            }
         };
         let after = apply(before, &row.edit)?;
         if (after == 0 && row.sum != "-")
@@ -107,23 +110,25 @@ pub(super) fn validate(bytes: &[u8]) -> Result<()> {
         }
         tips.insert(row.path, after);
     }
-    Ok(())
+    Ok(bases)
 }
 
-pub(super) fn open(root: &File) -> Result<File> {
+pub(super) fn open(root: &File) -> Result<(File, File)> {
     let blobs =
         history::below(root, Path::new("blobs"), history::DIRECTORY)?.ok_or(Error::Attachment)?;
-    for entry in Dir::read_from(&blobs)? {
-        if !matches!(entry?.file_name().to_bytes(), b"." | b"..") {
-            return Err(Error::Attachment);
-        }
-    }
-    history::regular(root, Path::new(LOG))?.ok_or(Error::Attachment)
+    let log = history::regular(root, Path::new(LOG))?.ok_or(Error::Attachment)?;
+    Ok((log, blobs))
 }
 
 // Install the complete private directory before making the transcript visible.
 // An orphan after process loss remains a collision, never an implicit input.
-pub(super) fn install(dir: &File, stem: &Path, bytes: &[u8]) -> Result<()> {
+pub(super) fn install(
+    dir: &File,
+    stem: &Path,
+    bytes: &[u8],
+    bases: &Bases,
+    data: &[u8],
+) -> Result<()> {
     let stage = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(pinned(dir))?;
@@ -135,7 +140,9 @@ pub(super) fn install(dir: &File, stem: &Path, bytes: &[u8]) -> Result<()> {
     file.write_all(bytes)?;
     file.sync_all()?;
     let root = File::open(stage.path())?;
-    history::private_dir(&root, "blobs")?.sync_all()?;
+    let blobs = history::private_dir(&root, "blobs")?;
+    bases.install(&blobs, data)?;
+    blobs.sync_all()?;
     root.sync_all()?;
     renameat_with(CWD, stage.path(), dir, stem, RenameFlags::NOREPLACE)?;
     let _ = stage.keep();

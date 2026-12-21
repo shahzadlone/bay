@@ -6,6 +6,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+flate2.workspace = true
+wyhash-final4.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true

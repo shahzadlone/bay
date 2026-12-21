@@ -307,6 +307,92 @@ fn omp_inline_changes_follow_each_file_across_gaps_deletion_and_restart() -> Res
 }
 
 #[test]
+fn omp_existing_files_preserve_only_complete_verified_native_bases() -> Result<()> {
+    use flate2::{Compression, read::GzEncoder};
+    use std::io::Read;
+    fn gzip(text: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        GzEncoder::new(text, Compression::fast())
+            .read_to_end(&mut out)
+            .unwrap();
+        out
+    }
+    // Native OMP checksum and length in radix 36, independently recorded.
+    let text =
+        b"def triple(n):\n    return 3 * n\n\nif __name__ == '__main__':\n    print(triple(5))";
+    let key = "28-yq5z2tv6c2zi";
+    let ws = tempdir()?;
+    let file = journal(ws.path(), BUCKET, message(json!("overwrite")))?;
+    let side = file.with_extension("");
+    let store = side.join("blobs");
+    fs::create_dir_all(&store)?;
+    let log = side.join("changes.jsonl");
+    let row = json!({"type":"change","at":1,"agent":"Main","tool":"write",
+        "base":key,"path":"/work/repo/file","edit":[[0,5,["new"]]],"sum":"123"});
+    let mut other = row.clone();
+    other["path"] = json!("/work/repo/other");
+    fs::write(&log, format!("{row}\n{other}\n"))?;
+    let save = || snapshot(ws.path(), "omp", OTHER, CWD);
+    assert!(save().is_err());
+    let blob = store.join(key);
+    let raw = gzip(text);
+    for bad in [
+        gzip(&[b'a'; 80]),
+        gzip(&[b'a'; 81]),
+        raw[..raw.len() - 1].to_vec(),
+        [raw.clone(), gzip(b"")].concat(),
+        [raw.clone(), vec![0]].concat(),
+    ] {
+        fs::write(&blob, bad)?;
+        assert!(save().is_err());
+    }
+    fs::write(&blob, &raw)?;
+    fs::write(store.join("extra"), "unrelated")?;
+    assert!(save().is_err());
+    fs::remove_file(store.join("extra"))?;
+    let data = save()?;
+    let summary = snapshot_summary(&data)?;
+    assert_eq!(summary["adapter_version"], 3);
+    assert_eq!(summary["change_base_count"], 1);
+    assert_eq!(summary["change_base_bytes"], 80);
+    let dest = tempdir()?;
+    let mut damaged = data[..data.len() - 32].to_vec();
+    *damaged.last_mut().unwrap() ^= 1;
+    damaged.extend_from_slice(&Sha256::digest(&damaged));
+    assert!(import_snapshot(dest.path(), &damaged, "omp", CWD, NEW).is_err());
+    import_snapshot(dest.path(), &data, "omp", CWD, NEW)?;
+    let root = dest
+        .path()
+        .join(BUCKET)
+        .join(format!("2026-12-16T00-06-52-683Z_{NEW}"));
+    let restored = root.join("blobs").join(key);
+    assert_eq!(fs::read(&restored)?, raw);
+    assert_eq!(fs::metadata(restored)?.mode() & 0o077, 0);
+    assert_eq!(
+        snapshot_summary(&snapshot(dest.path(), "omp", NEW, CWD)?)?,
+        summary
+    );
+    fs::rename(&blob, ws.path().join(key))?;
+    symlink(ws.path().join(key), &blob)?;
+    assert!(save().is_err());
+    fs::remove_file(&blob)?;
+    fs::hard_link(ws.path().join(key), &blob)?;
+    assert!(save().is_err());
+    for bad in [
+        "../outside",
+        "0A-1",
+        "028-yq5z2tv6c2zi",
+        "2-../x",
+        "zzzzzzzzzz-1",
+    ] {
+        other["base"] = json!(bad);
+        fs::write(&log, format!("{other}\n"))?;
+        assert!(save().is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn omp_only_omits_verified_media_mirrors() -> Result<()> {
     let dir = tempdir()?;
     let ws = dir.path();
