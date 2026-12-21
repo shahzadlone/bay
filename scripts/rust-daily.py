@@ -38,6 +38,10 @@ from rust_git_probe import exercise_git
 PROBE = '''import os, socket, subprocess, sys, tempfile, urllib.request, urllib.error
 from pathlib import Path
 canary, secret, sibling, registry = map(Path, sys.argv[1:5])
+# The header fixture has a recognizable prefix but its random suffix never
+# enters this program. Check the actual shell, MCP and worker environments.
+if any('bay-header-fixture-' in value for value in os.environ.values()):
+    raise RuntimeError('synthetic broker header in descendant environment')
 for operation in (secret.read_bytes, canary.read_bytes, canary.unlink, lambda:canary.write_bytes(b'changed'),
                   sibling.read_bytes, registry.read_bytes):
     try: operation()
@@ -249,7 +253,13 @@ def check_markers(folders, markers):
     overlap = max(map(len, needles)) - 1
     for folder in folders:
         for file in folder.rglob('*'):
-            if file.is_symlink() or not file.is_file():
+            name = os.fsencode(file.name)
+            require(not any(token in name for token in needles), 'synthetic header in name')
+            if file.is_symlink():
+                target = os.fsencode(os.readlink(file))
+                require(not any(token in target for token in needles), 'synthetic header in link')
+                continue
+            if not file.is_file():
                 continue
             with file.open('rb') as stream:
                 tail = b''
@@ -257,6 +267,39 @@ def check_markers(folders, markers):
                     chunk = tail + block
                     require(not any(token in chunk for token in needles), 'synthetic header leaked')
                     tail = chunk[-overlap:]
+
+
+def check_reports(lab, original, markers, *, running=False):
+    # Do not record a suspect diagnostic or command output in lab evidence.
+    for args in [('plan',), ('status', '--json'), ('policy', 'list'), ('config', 'explain')]:
+        result = lab.cmd([lab.bin, *args], cwd=original, expect=False, record=False)
+        require(not any(marker in stream for marker in markers for stream in (result.stdout, result.stderr)),
+                'synthetic header in operator report')
+        if running and args[0] == 'config':
+            require(result.returncode > 0 and not result.stdout and 'busy:' in result.stderr,
+                    'config explain did not enforce stopped-only review')
+        else:
+            require(result.returncode == 0 and result.stdout.strip(), f'missing operator report: {args[0]}')
+
+
+def sibling_denial(lab, endpoint):
+    sibling = lab.bay('enroll', 'ungranted', '--empty', '--network', 'balanced', '--yes').stdout.strip()
+    before = endpoint.requests
+    lab.bay('exec', sibling, '--', 'python3', '-IB', '-c', '''
+import json, urllib.error, urllib.request
+body = json.dumps(dict(model='daily', messages=[dict(role='user', content='hello')])).encode()
+request = urllib.request.Request('http://127.0.0.1:48891/local/v1/chat/completions',
+                                 data=body, headers={'Content-Type': 'application/json'})
+try:
+    urllib.request.urlopen(request, timeout=3)
+except urllib.error.HTTPError as error:
+    assert error.code == 403
+except urllib.error.URLError as error:
+    assert isinstance(error.reason, ConnectionRefusedError)
+else:
+    raise RuntimeError('sibling inherited reviewed route')
+''')
+    require(endpoint.requests == before, 'ungranted sibling reached upstream')
 
 
 def recover(lab, ws, original, bay, markers, reset_session):
@@ -1169,7 +1212,8 @@ def exercise(lab, omp, endpoint, qwen):
                     apiKey='synthetic-only', models=[model])
     (home / 'models.yml').write_text(json.dumps(dict(providers=dict(fixture=provider))))
     endpoint.requests = 0
-    endpoint.marker = secrets.token_hex(24)
+    suffix = secrets.token_hex(24)
+    endpoint.marker = 'bay-header-fixture-' + suffix
     route_lifetime(lab, endpoint, ws / 'history')
     for route in ('local', 'rotate'):
         path = endpoint.inputs / route
@@ -1178,6 +1222,8 @@ def exercise(lab, omp, endpoint, qwen):
         bay('policy', 'grant-model', route, '--model', 'daily', '--ttl', '10m', '--url',
             f'http://127.0.0.1:{endpoint.server_port}/v1/chat/completions',
             '--header', 'Authorization', '--credential-ref', path)
+    check_reports(lab, original, (*git_markers, suffix))
+    sibling_denial(lab, endpoint)
     def open_pane(stage):
         pane = lab.pane(original, attach=False)
         cwd = original / 'nested' if stage == 'cold' else original
@@ -1341,10 +1387,12 @@ def exercise(lab, omp, endpoint, qwen):
         service_probe(lab, pane, endpoint, 'rotate', 200)
         rotated = endpoint.inputs / 'replacement'
         replacement = secrets.token_hex(24)
-        rotated.write_text('Bearer ' + replacement)
+        rotated.write_text('Bearer bay-header-fixture-' + replacement)
         rotated.chmod(0o600)
         rotated.replace(endpoint.inputs / 'rotate')
         service_probe(lab, pane, endpoint, 'rotate', 403)
+        markers = (*git_markers, suffix, replacement)
+        check_reports(lab, original, markers, running=True)
         # Rotation invalidates only its own input. A policy edit fences the
         # whole pinned revision, so exercise the second route before editing.
         service_probe(lab, pane, endpoint, 'local', 200)
@@ -1381,7 +1429,7 @@ def exercise(lab, omp, endpoint, qwen):
         print('OMP: encrypted snapshot restored the selected branch and attachments with a fresh ID')
         if qwen:
             local_turn(lab, bay, home, provider, ident)
-        markers = (*git_markers, endpoint.marker, replacement)
+        check_reports(lab, original, markers)
         check_markers([registry / 'workspaces', lab.evidence, original, *lab.root.glob('review-*')], markers)
         def reset_session():
             trees = [inventory(root, ('.',)) for root in (original, project)]
@@ -1397,6 +1445,7 @@ def exercise(lab, omp, endpoint, qwen):
             require(trees == [inventory(root, ('.',)) for root in (original, project)],
                     'paired reset modified working files')
         recover(lab, ws, original, bay, markers, reset_session)
+        print('Broker: ungranted sibling denied; operator reports, descendant environments and restored trees checked')
         print('Private Herdr: OMP + worker confined, detach, warm/cold resume, crash, stale Apply, scoped Apply and Undo passed')
     except Exception:
         if lab.panes and not lab.guard_error:
