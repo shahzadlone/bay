@@ -1,5 +1,6 @@
 """D4: one OMP lineage across a stopped Draft and independent recovery."""
 import gzip
+import hashlib
 import json
 import secrets
 import shlex
@@ -8,9 +9,10 @@ import uuid
 
 from lab import digest, eventually, require
 from rust_routes import inventory
+from workload import attachment_png
 
 
-def branch(journal, values):
+def branch(journal, values, image=None):
     # Two sibling reminders after the real assistant. The next request must
     # use the last sibling, not the inactive one or the latest other journal.
     rows = [json.loads(line) for line in journal.read_bytes().splitlines()]
@@ -22,6 +24,9 @@ def branch(journal, values):
             row = dict(example, id=marker, parentId=parent, message=dict(role='user',
                 content=[dict(type='text', text=f'Remember: the project multiplier is {factor}.')],
                 timestamp=example['message']['timestamp']))
+            if image and factor == values[-1]:
+                row['message']['content'].append(dict(type='image', mimeType='image/png',
+                                                      data='blob:sha256:' + image))
             output.write(json.dumps(row) + '\n')
     return marker, parent, values[-1]
 
@@ -106,6 +111,11 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
     ws = lab.stores[dest] / 'workspaces' / ident
     home = ws / 'home/.omp/agent'
     home.mkdir(parents=True, exist_ok=True)
+    if recover_session:
+        note = secrets.token_hex(24)
+        (ws / 'home/private-note').write_text(note)
+        pixel = attachment_png()
+        image = hashlib.sha256(pixel).hexdigest()
     (home / 'models.yml').write_text(json.dumps(dict(providers=dict(inference=backend))))
     # This OMP version can offer report_issue even with --no-tools --tools write.
     auxiliary = 'dev: {autoqa: false, autoqaConsent: denied}\n' if strict else ''
@@ -135,7 +145,12 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
     for index, name in enumerate(names):
         if index:
             grant()
-            marker, prior_tip, factor = branch(home / journal, factors[2 * index - 2:2 * index])
+            attach = recover_session and index == 1
+            if attach:
+                (home / 'blobs').mkdir(exist_ok=True)
+                (home / 'blobs' / image).write_bytes(pixel)
+            marker, prior_tip, factor = branch(home / journal, factors[2 * index - 2:2 * index],
+                                               image if attach else None)
             decoy = str(uuid.uuid4())
             run('exec', ident, '--', *base, '--no-extensions', '--no-tools', '--session-id', decoy,
                 '--system-prompt-template', guest + 'child.md', '-p', 'What is 7 times 8?')
@@ -157,6 +172,9 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
                 require(saved_inventory['adapter_version'] == 3
                         and saved_inventory['change_base_count'] == 1
                         and saved_inventory['change_base_bytes'] == len(original)
+                        and saved_inventory['attachment_count'] == 1
+                        and saved_inventory['attachment_bytes'] == len(pixel)
+                        and note not in json.dumps(review)
                         and 'NotImplementedError' not in json.dumps(review),
                         'pre-edit content missing from inventory or disclosed in preview')
                 point = run(*save, '--confirm', review['plan_id'])
@@ -188,6 +206,9 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
                 compressed = native_base.read_bytes()
                 require(gzip.decompress(compressed) == original, 'wrong pre-edit native base')
                 prior_changes.parent.rename(root / 'withheld-sidecar')
+                require((ws / 'home/private-note').read_text() == note and digest(home / 'blobs' / image) == image,
+                        'offline fork lost private notes or media')
+                (home / 'blobs').rename(root / 'withheld-media')
                 (home / journal).unlink()
                 target = ['--id', ident, '--ancestry', '--key', session_key]
                 checked = json.loads(run('checkpoint', 'verify', point, *target))
@@ -214,6 +235,7 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
                 require(restored_base.name == native_base.name and restored_base.read_bytes() == compressed,
                         'existing-file native base missing or modified')
                 require((home / decoy_path).read_bytes() == decoy_bytes, 'restore changed decoy')
+                require((home / 'blobs' / image).read_bytes() == pixel, 'import depended on cached media')
                 print('Encrypted OMP fork: private previews, original pre-edit bytes and exact entries restored under a new ID')
             binaries = root / 'replay-tools'
             binaries.mkdir()
@@ -271,7 +293,8 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
                 text = json.dumps(messages)
                 if name + '.py' in text:
                     observed.append((f'project multiplier is {factor}.' in text,
-                                     f'project multiplier is {factors[2 * index - 2]}.' in text))
+                                     f'project multiplier is {factors[2 * index - 2]}.' in text,
+                                     recover_session and note in text))
             bridge.observe_context = observe
             offered = []
             if strict:
@@ -279,8 +302,8 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
             try:
                 lab.send(pane, prompt)
                 eventually(lambda: complete(home / journal, len(previous)), 90, 'new native assistant reply')
-                require(observed and all(active and not sibling for active, sibling in observed),
-                        f'wrong branch in upstream context: {observed}')
+                require(observed and all(active and not sibling and not leaked for active, sibling, leaked in observed),
+                        f'wrong branch or private note in upstream context: {observed}')
                 if strict:
                     require(offered and all(names == ['write'] for names in offered),
                             f'unexpected preset tool catalog: {offered}')
@@ -329,6 +352,15 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
                 cursor = parents.pop(cursor)
             require(cursor == marker and parents[marker] == prior_tip,
                     'new assistant turn was not descended from the exact selected tip')
+            if recover_session:
+                active = set()
+                while cursor:
+                    active.add(cursor)
+                    cursor = parents.pop(cursor)
+                require(any(r.get('id') in active and 'blob:sha256:' + image in json.dumps(r)
+                            for r in prior) and digest(home / 'blobs' / image) == image,
+                        'new assistant turn lost its active attachment')
+                require((ws / 'home/private-note').read_text() == note, 'private note changed during reentry')
         messages = [row['message'] for row in rows if row['type'] == 'message']
         after = inventory(project, ('.',))
         filename = name + '.py'
@@ -359,3 +391,5 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
         require(answer == str([-7 * factor, 0, 13 * factor]) and not bridge.unapproved,
                 'confined held-out tests failed for ' + name)
         print('Herdr Qwen3:', name, 'passed; stable session, scoped write, model revoked before test')
+    if recover_session:
+        print('Active synthetic image and private note survived cold reentry, no-cache import and console continuation')

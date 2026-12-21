@@ -14,6 +14,20 @@
 
 ### Post-candidate admission checks
 
+#### One conversation with media, coding and recovery · 2026-12-21 · D2/D4 Partial
+
+Linux x86-64 · SHA-256 archive `432fd93e57b5ef8d1ca1ea763b5a90a7a7b16fb134872331438e954e34d403ea`, host `4581193b2b26c2eddb6833519499afc2e137e0d186b3eeadf23f0b897b8effbf`, guest `8ff1e0d46838ff53b88fde6987b105cc61cd2974c8648299f5b0cb2f75865d4e`. Pins, packaging PTYs, 97 targeted tests, Clippy and Defra code shape passed. Not a new nominee.
+
+**Regression found and fixed.** `ab041793…` refused the encrypted save after a synthetic PNG was added to the active reminder. OMP created `local/image-141782ff79f7da4b.png` with the same SHA-256 as the referenced attachment. Bay recognized only WebP. The new reader accepts the four common native image suffixes and short hexadecimal names, still requiring a matching digest. Tests rejected unrelated bytes, malformed keys and extra extensions.
+
+**Repeat** the guarded [daily driver](../scripts/rust-daily.py) on the extracted kit and pinned fixtures below. Run `--qwen3 "$gguf"` with one of the following flags per invocation, using fresh disposable registries:
+
+- `--session-continuation-only`: four real coding turns, each with one verified write. The [driver](../scripts/rust_continuation.py) injected synthetic sibling reminders and an active PNG reference, not a visual task. The first resumed turn retained its image ancestor. After deleting both sources, the offline backup restored a private note and media. With the media cache, selected journal and change sidecar withheld, session-only import restored the exact PNG and pre-edit bytes under a fresh ID. Explicit and dashboard turns descended from the intended branch. The note remained intact and absent from the observed coding requests. It came from the workspace backup, not the conversation.
+- `--daily-v2`: nested real inference, native code generation and three held-out cases passed. The scripted branch checks, authorization withdrawal, attachment recovery, stale review, merge and Undo also passed.
+- `--delegation-only`: parent shell and worker write receipts, host unchanged, revoked before C rebuild and 288 assertions. `--tracked-edit-only`: tracked edit, source-free offline fork and rebuild passed.
+
+On this same host binary the scripted `--change-history-only` and default scripted flow, storage cuts and common-format cold rollback passed. This does not establish repeatability on another system, qualify personal use or supersede the frozen default-model failure.
+
 #### Large OMP changes · 2026-12-21 · D2/D4 Partial
 
 Linux x86-64 · SHA-256 archive `ee2825e4591aafb6bd1f9d6d2bf25c6b7e583066e4c6d41e4d704b91472e4ce6`, host `ab04179362227d6b208a6927a6c2f37f920ee4b4a4d361aefefcd8404a4f59eb`, guest shell `8ff1e0d46838ff53b88fde6987b105cc61cd2974c8648299f5b0cb2f75865d4e`. Extracted pins matched; packaging PTYs, cold rollback on common data, storage reserve and interruption checks passed.
