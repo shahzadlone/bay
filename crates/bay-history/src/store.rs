@@ -389,7 +389,21 @@ impl Store {
     // data from a failed write is swept by the next exclusive opener, only
     // after any pending exchange has been reconciled.
     pub fn begin_capture(&self) -> Result<()> {
-        disk::write_file(&self.dir.join("capture"), &[b"1"], false)?;
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        // Presence alone requests recovery. Creating the marker directly
+        // avoids an orphaned temporary file if the writer dies before rename.
+        disk::capacity(&self.dir)?.check_write(1)?;
+        let mut marker = File::options()
+            .write(true)
+            .create_new(true)
+            .mode(0o400)
+            .open(self.dir.join("capture"))?;
+        #[cfg(test)]
+        crate::publication::interrupt("marker");
+        marker.write_all(b"1")?;
+        marker.sync_all()?;
         self._lock.sync_all()?;
         Ok(())
     }
@@ -717,6 +731,8 @@ impl Store {
         };
         let digest = disk::seal(&self.manifests, &manifest)?;
         drop(manifest);
+        #[cfg(test)]
+        crate::publication::interrupt("manifest");
         self.state.events.push(Event {
             id: id.clone(),
             digest,
@@ -894,6 +910,12 @@ impl Store {
                 }
             }
             disk::private_dir(dir)?.sync_all()?;
+            #[cfg(test)]
+            crate::publication::interrupt(if dir == &self.manifests {
+                "collected-manifests"
+            } else {
+                "collected-objects"
+            });
         }
         // A killed publisher can leave a synced but unpublished index.
         // Only the exclusive writer may remove these private staging files.

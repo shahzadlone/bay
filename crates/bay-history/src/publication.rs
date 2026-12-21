@@ -171,6 +171,87 @@ fn interrupted_session_keeps_files_and_ciphertext_together() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn repeated_loss_during_history_recovery_preserves_durable_edits() -> Result<()> {
+    if let Some(path) = env::var_os("BAY_TEST_RECONCILE_WORKSPACE") {
+        let ws = Path::new(&path);
+        if env::var_os("BAY_TEST_RECOVER_ONLY").is_some() {
+            crate::reconcile(ws)?;
+        } else {
+            stop(ws)?;
+        }
+        panic!("interruption stage not reached");
+    }
+    for stage in ["marker", "manifest", "staged", "published"] {
+        let tmp = tempfile::tempdir()?;
+        let ws = tmp.path().join(Uuid::new_v4().to_string());
+        let project = ws.join("project");
+        let history = ws.join("history");
+        crate::disk::mkdir(&ws)?;
+        crate::disk::mkdir(&project)?;
+        let note = project.join("note");
+        fs::write(&note, "first")?;
+        save(&ws, "origin", None, Some(1))?;
+        fs::write(&note, "pinned")?;
+        let pinned = save(&ws, "manual", None, Some(1))?;
+        crate::pin(&ws, &pinned, true, false, Some(1))?;
+        fs::write(&note, "previous")?;
+        let previous = save(&ws, "manual", None, Some(1))?;
+        fs::write(&note, "latest")?;
+        let interrupt = |cut: &str, recovering: bool| -> Result<()> {
+            let mut command = Command::new(env::current_exe()?);
+            command
+                .args([
+                    "--exact",
+                    "publication::repeated_loss_during_history_recovery_preserves_durable_edits",
+                ])
+                .env("BAY_TEST_INDEX_STAGE", cut)
+                .env("BAY_TEST_RECONCILE_WORKSPACE", &ws);
+            if recovering {
+                command.env("BAY_TEST_RECOVER_ONLY", "1");
+            }
+            assert_eq!(command.status()?.signal(), Some(libc::SIGKILL), "{cut}");
+            Ok(())
+        };
+        interrupt(stage, false)?;
+        fs::write(&note, "newer than any save")?;
+        fs::File::open(&note)?.sync_all()?;
+        fs::File::open(&project)?.sync_all()?;
+        for cut in ["collected-manifests", "collected-objects", "renamed"] {
+            interrupt(cut, true)?;
+            assert!(crate::index_summary(&ws)?.interrupted);
+            assert_eq!(crate::verify_all(&ws)?, 3);
+        }
+        crate::reconcile(&ws)?;
+        crate::reconcile(&ws)?;
+        assert!(!crate::index_summary(&ws)?.interrupted);
+        let points = list(&ws)?;
+        assert_eq!(points.len(), 3);
+        assert!(points[2].protected && points[1].pinned);
+        assert_eq!(points[1].id, pinned);
+        assert_eq!(points[0].id == previous, stage != "published");
+        let last = if stage == "published" {
+            "latest"
+        } else {
+            "previous"
+        };
+        for (point, expected) in points.iter().zip([last, "pinned", "first"]) {
+            let out = tmp.path().join(&point.id);
+            crate::disk::mkdir(&out)?;
+            materialize(&ws, &point.id, &out)?;
+            assert_eq!(fs::read_to_string(out.join("note"))?, expected);
+        }
+        assert_eq!(fs::read_to_string(note)?, "newer than any save");
+        for dir in ["objects", "manifests"] {
+            assert_eq!(fs::read_dir(history.join(dir))?.count(), 3);
+        }
+        for entry in fs::read_dir(history)? {
+            assert!(!entry?.file_name().as_encoded_bytes().starts_with(b"."));
+        }
+    }
+    Ok(())
+}
+
 fn stop(ws: &Path) -> Result<String> {
     save_once(ws, "on_stop", None, Some(1), "stop-2")
 }
