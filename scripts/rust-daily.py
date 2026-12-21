@@ -570,19 +570,37 @@ def diagnose_context(lab, body):
         cases.append(('date-only', raw.replace(date, '2026-12-19')))
     cases.append(('unaltered-again', raw))
     for label, payload in cases:
-        lab.admit()
-        conn = HTTPConnection('127.0.0.1', lab.port, timeout=45)
-        try:
-            conn.request('POST', '/v1/chat/completions', payload, {'Content-Type': 'application/json'})
-            response = conn.getresponse()
-            require(response.status == 200, 'direct model probe refused')
-            data = [line[6:].strip() for line in response if line.startswith(b'data: ')]
-            require(data and data.pop() == b'[DONE]', 'incomplete SSE replay')
-            answer = ''.join(choice['delta'].get('content') or ''
-                             for event in data for choice in json.loads(event)['choices'])
-            print('Diagnostic only:', label, 'upstream:', repr(answer[:80]))
-        finally:
-            conn.close()
+        print('Diagnostic only:', label, 'upstream:', repr(direct_answer(lab, payload)[:80]))
+
+
+def direct_answer(lab, payload):
+    lab.admit()
+    conn = HTTPConnection('127.0.0.1', lab.port, timeout=45)
+    try:
+        conn.request('POST', '/v1/chat/completions', payload, {'Content-Type': 'application/json'})
+        response = conn.getresponse()
+        require(response.status == 200, 'direct model probe refused')
+        data = [line[6:].strip() for line in response if line.startswith(b'data: ')]
+        require(data and data.pop() == b'[DONE]', 'incomplete SSE replay')
+        return ''.join(choice['delta'].get('content') or ''
+                       for event in data for choice in json.loads(event)['choices'])
+    finally:
+        conn.close()
+
+
+def fixed_context(lab):
+    """Model-only reference. No calendar, interactive harness or forwarded traffic."""
+    lab.start_model(greedy=True, qwen3=lab.qwen3)
+    payload = json.dumps(dict(
+        model='qwen', stream=True, temperature=0, seed=1, max_tokens=32,
+        messages=[
+            dict(role='system', content='Respond only with the requested number.'),
+            dict(role='user', content='21 * 2 = ? Output one integer. No words, formatting, or punctuation.'),
+        ]), sort_keys=True)
+    print('qwen3-arithmetic-v1 request SHA256:', hashlib.sha256(payload.encode()).hexdigest())
+    answers = [direct_answer(lab, payload) for _ in range(2)]
+    require(answers == ['42', '42'], f'fixed-context model mismatch: {answers!r}')
+    print('qwen3-arithmetic-v1: two exact upstream answers, no OMP or broker qualification')
 
 
 def local_turn(lab, bay, home, provider, ident):
@@ -1617,6 +1635,8 @@ def main():
     choice.add_argument('--qwen3', type=lambda p: Path(p).resolve(strict=True),
                         help='use pinned Qwen3-1.7B Q8_0 with automatic tool choice')
     scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument('--fixed-context-only', action='store_true',
+                          help='versioned model-only arithmetic control (requires --qwen3)')
     scenario.add_argument('--transport-only', action='store_true',
                           help='split SSE control, not inference acceptance; add --qwen3 for direct context diagnostics')
     scenario.add_argument('--continuation-only', action='store_true',
@@ -1629,8 +1649,8 @@ def main():
     isolated = args.continuation_only or args.delegation_only or args.tracked_edit_only
     if args.transport_only and (args.qwen or args.native_tools or args.auto_tools):
         parser.error('transport control is separate from model acceptance')
-    if isolated and not args.qwen3:
-        parser.error('isolated coding drills require --qwen3')
+    if (isolated or args.fixed_context_only) and not args.qwen3:
+        parser.error('isolated model drills require --qwen3')
     require(__debug__ and os.getuid() != 0, 'run unprivileged without -O')
     # Overlapping agents and long resumed prompts use the smaller prefill
     # microbatch. Keep the same context window and admission gates.
@@ -1655,6 +1675,8 @@ def main():
                 gentle_gate(lab)
             lab.begin_guard()
             print('OMP SHA256:', digest(args.omp))
+            if args.fixed_context_only:
+                return fixed_context(lab)
             if lab.transport:
                 return transport_control(lab, args.omp)
             if isolated:

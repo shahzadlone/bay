@@ -14,6 +14,11 @@
 
 ### Post-candidate admission checks
 
+2026-12-21 · **D4 model reference and live coding are separate.** With the same guarded runner and pinned local Qwen3 fixture below:
+
+- `--qwen3 "$gguf" --fixed-context-only`: **model reference only**. `qwen3-arithmetic-v1` posts date-free system and user messages directly to llama-server, with seed 1 and temperature 0. Request SHA-256 `0d22457aebda7364369c18e91b0548bb9ce6694808e88106b991a67b45f30d87`. Both responses were exactly `42`. Version the fixture again if the payload changes. The runner refused this mode without the pinned model.
+- `--qwen3 "$gguf" --tracked-edit-only`: **real current-context OMP**. On `4ff72ba4a` one verified Bash tool receipt, unchanged original, source-free fork and offline rebuild passed (fixture `540f5ea29372431944e94d66a6a6a1cc4aba744b69d285e358525525884a0d54`). Neither check replaces the full daily run or clears its failure.
+
 2026-12-21 · **D4 transport control passed; model acceptance still failed.** On the `4ff72ba4a` host, run [rust-daily.py](../scripts/rust-daily.py) under the same private scope and pressure guards as the daily drill, with `--bay "$kit/bay" --omp "$(command -v omp)" --transport-only`. This separate Process Draft sends two scripted SSE fragments (`1`, `42`) through the native bridge and broker to real OMP. Exactly one request arrived; stdout and the saved assistant message both contained the concatenation. No inference is required. An earlier combined run hit the pressure guard (full avg10 1.56%) before this control, so it now has its own minimal enrollment.
 
 **Diagnostic only:** add `--qwen3 "$gguf"` to that control to replay the captured synthetic request directly against the pinned greedy local server. Its message digest matched the independent failure below (`004a8780…08bcf`). Unmodified, it produced `142`; substituting only the ISO date in the request with the historical run date (December 19) produced `42`; the original December 21 input again produced `142`. This demonstrates sensitivity to calendar context, not a model fix or a passing qualification. The clock, normal prompt, required answer and independent coding drills are unchanged. Do not use a successful date as an acceptance fixture.
