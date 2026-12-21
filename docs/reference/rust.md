@@ -286,6 +286,10 @@ bay checkpoint list
 
 Review the adapter, conversation ID, working directory, sizes, retention and available space. The native transcript can contain sensitive text, including inactive branches. Bay saves the selected conversation and supported attachments, not unrelated conversations, account databases, private settings, other home files or process memory. The native package limit is 16 MiB. Use a separate 32-byte recovery key at an absolute path. Keep a second secure copy. Rotating an archive key does not rotate this key.
 
+**OMP write history.** If the preview reports `change_journal_bytes`, the encrypted session also contains OMP’s `changes.jsonl` (adapter version 2). It can contain deleted or private file contents. Restore keeps those records beside the **new** conversation, without applying the edits to the project. Keep a matching Bay installation: older readers cannot import version 2. Plain version 1 conversations remain readable.
+
+Bay accepts self-contained `Main`/`write` records under `/work/repo` with a null base and an empty sidecar `blobs` directory. The limit is 1 MiB per change record within the 16 MiB package. A missing dependency, referenced base, nonempty change blob store, nested agent artifact or unrecognized format blocks the session save. Preserve the complete private home in an encrypted workspace backup instead. An interrupted import can leave a sidecar without a transcript; Bay refuses collisions rather than reusing unknown files. Recover separately in a fresh fork.
+
 Add `--scope paired --quiesced` on both commands to include the authorized original alongside a Draft. Stop external writers first, including for a Live capture (`--quiesced`). A host-only point cannot include a conversation. History marks the resulting point **+ encrypted session**. Normal rolling expiry applies; pin it if needed. Only this component is encrypted: the project history and active application files are not. Extraction, Apply and Git do not include the private component.
 
 ```sh

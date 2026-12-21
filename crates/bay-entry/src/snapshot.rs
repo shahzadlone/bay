@@ -3,6 +3,10 @@
 //! blob per distinct referenced hash in lexical order, then SHA-256. No paths
 //! or independently supplied inventory can authorize importing extra files.
 
+//! OMP V2 appends a length-prefixed self-contained change journal before
+//! the digest. Plain transcripts retain the original encoding.
+
+mod changes;
 mod transcript;
 
 use crate::history::{self, Sessions, Sessions::*};
@@ -19,6 +23,7 @@ use transcript::Journal;
 
 const LIMIT: usize = 16 * 1024 * 1024;
 const BLOBS: &str = "home/.omp/agent/blobs";
+const OMP_CHANGES: &[u8] = b"bay-entry\0\x02omp\x03";
 
 fn adapter(kind: &str, cwd: &str) -> Result<Sessions> {
     check_cwd(cwd)?;
@@ -38,7 +43,8 @@ fn tag(sessions: Sessions) -> &'static [u8] {
 
 // OMP stores artifacts (including child conversations) beside foo.jsonl in
 // foo/. Don't follow them, omit a sidecar, or adopt an orphan on import.
-fn check_sidecars(dir: &File, name: &str, journal: Option<&Journal<'_>>) -> Result<()> {
+fn check_sidecars(dir: &File, name: &str, journal: Option<&Journal<'_>>) -> Result<Option<File>> {
+    let mut changes = None;
     let stem = name
         .strip_suffix(".jsonl")
         .ok_or(Error::UnsafeFile)?
@@ -50,7 +56,7 @@ fn check_sidecars(dir: &File, name: &str, journal: Option<&Journal<'_>>) -> Resu
         let entry = entry?;
         let bytes = entry.file_name().to_bytes();
         if let Some(journal) = journal.filter(|_| bytes == stem) {
-            mirrors(dir, Path::new(name).with_extension(""), journal)?;
+            changes = sidecar(dir, Path::new(name).with_extension(""), journal)?;
             continue;
         }
         if bytes != name.as_bytes()
@@ -61,20 +67,37 @@ fn check_sidecars(dir: &File, name: &str, journal: Option<&Journal<'_>>) -> Resu
             return Err(Error::Attachment);
         }
     }
-    Ok(())
+    Ok(changes)
+}
+
+fn sidecar(dir: &File, stem: PathBuf, journal: &Journal<'_>) -> Result<Option<File>> {
+    let root = history::below(dir, &stem, history::DIRECTORY)?.ok_or(Error::Attachment)?;
+    let mut local = false;
+    let mut log = false;
+    let mut blobs = false;
+    for item in Dir::read_from(&root)? {
+        match item?.file_name().to_bytes() {
+            b"." | b".." => (),
+            b"local" => local = true,
+            b"changes.jsonl" => log = true,
+            b"blobs" => blobs = true,
+            _ => return Err(Error::Attachment),
+        }
+    }
+    if log != blobs || (!local && !log) {
+        return Err(Error::Attachment);
+    }
+    if local {
+        mirrors(&root, journal)?;
+    }
+    log.then(|| changes::open(&root)).transpose()
 }
 
 // OMP creates local display copies. Omit only byte-for-byte duplicates
 // of media already authorized by the transcript. No child or artifact trees.
-fn mirrors(dir: &File, stem: PathBuf, journal: &Journal<'_>) -> Result<()> {
-    let root = history::below(dir, &stem, history::DIRECTORY)?.ok_or(Error::Attachment)?;
+fn mirrors(root: &File, journal: &Journal<'_>) -> Result<()> {
     let local =
-        history::below(&root, Path::new("local"), history::DIRECTORY)?.ok_or(Error::Attachment)?;
-    for item in Dir::read_from(&root)? {
-        if !matches!(item?.file_name().to_bytes(), b"." | b".." | b"local") {
-            return Err(Error::Attachment);
-        }
-    }
+        history::below(root, Path::new("local"), history::DIRECTORY)?.ok_or(Error::Attachment)?;
     let mut remaining = LIMIT as u64;
     let mut found = false;
     for (index, item) in Dir::read_from(&local)?.enumerate() {
@@ -180,7 +203,7 @@ pub fn snapshot(ws: &Path, kind: &str, id: &str, cwd: &str) -> Result<Vec<u8>> {
     if journal.id != id {
         return Err(Error::Header);
     }
-    check_sidecars(&dir, name, (sessions == Omp).then_some(&journal))?;
+    let changes = check_sidecars(&dir, name, (sessions == Omp).then_some(&journal))?;
     if !journal.hashes.is_empty() {
         let dir = history::below(&root, Path::new(BLOBS), history::DIRECTORY)?
             .ok_or(Error::Attachment)?;
@@ -188,6 +211,10 @@ pub fn snapshot(ws: &Path, kind: &str, id: &str, cwd: &str) -> Result<Vec<u8>> {
             let source = blob(&dir, &hash)?.ok_or(Error::Attachment)?;
             verify_blob(&hash, append(&mut out, source)?)?;
         }
+    }
+    if let Some(file) = changes {
+        changes::validate(append(&mut out, file)?)?;
+        out[..OMP_CHANGES.len()].copy_from_slice(OMP_CHANGES);
     }
     out.extend_from_slice(&Sha256::digest(&out));
     Ok(out)
@@ -205,6 +232,7 @@ fn take<'a>(input: &mut &'a [u8]) -> Result<&'a [u8]> {
 struct Package<'a> {
     journal: Journal<'a>,
     blobs: Vec<&'a [u8]>,
+    changes: Option<&'a [u8]>,
 }
 
 fn decode<'a>(data: &'a [u8], sessions: Sessions, cwd: Option<&str>) -> Result<Package<'a>> {
@@ -212,7 +240,13 @@ fn decode<'a>(data: &'a [u8], sessions: Sessions, cwd: Option<&str>) -> Result<P
         return Err(Error::SnapshotLimit);
     }
     let (body, digest) = data.split_last_chunk::<32>().ok_or(Error::Snapshot)?;
-    let mut input = body.strip_prefix(tag(sessions)).ok_or(Error::Snapshot)?;
+    let with_changes = sessions == Omp && body.starts_with(OMP_CHANGES);
+    let prefix = if with_changes {
+        OMP_CHANGES
+    } else {
+        tag(sessions)
+    };
+    let mut input = body.strip_prefix(prefix).ok_or(Error::Snapshot)?;
     if Sha256::digest(body)[..] != digest[..] {
         return Err(Error::Snapshot);
     }
@@ -223,10 +257,21 @@ fn decode<'a>(data: &'a [u8], sessions: Sessions, cwd: Option<&str>) -> Result<P
         verify_blob(hash, raw)?;
         blobs.push(raw);
     }
+    let changes = if with_changes {
+        let bytes = take(&mut input)?;
+        changes::validate(bytes)?;
+        Some(bytes)
+    } else {
+        None
+    };
     if !input.is_empty() {
         return Err(Error::Snapshot);
     }
-    Ok(Package { journal, blobs })
+    Ok(Package {
+        journal,
+        blobs,
+        changes,
+    })
 }
 
 /// Verify all records, the working directory and every attachment without I/O.
@@ -240,15 +285,24 @@ pub fn inspect_snapshot(data: &[u8], kind: &str, cwd: &str) -> Result<String> {
 /// Sizes and versions only. Inline media counts toward the journal size;
 /// attachment totals count the unique external blobs in this package.
 pub fn snapshot_summary(data: &[u8]) -> Result<serde_json::Value> {
-    let sessions = if data.starts_with(tag(Omp)) { Omp } else { Pi };
+    let sessions = if data.starts_with(tag(Omp)) || data.starts_with(OMP_CHANGES) {
+        Omp
+    } else {
+        Pi
+    };
     let package = decode(data, sessions, None)?;
-    Ok(serde_json::json!({
+    let mut summary = serde_json::json!({
         "adapter_version": 1,
         "transcript_version": 3,
         "transcript_bytes": package.journal.bytes.len(),
         "attachment_count": package.blobs.len(),
         "attachment_bytes": package.blobs.iter().map(|b| b.len()).sum::<usize>(),
-    }))
+    });
+    if let Some(bytes) = package.changes {
+        summary["adapter_version"] = 2.into();
+        summary["change_journal_bytes"] = bytes.len().into();
+    }
+    Ok(summary)
 }
 
 fn pinned(dir: &File) -> PathBuf {
@@ -283,11 +337,16 @@ fn install_blob(dir: &File, hash: &str, data: &[u8]) -> Result<bool> {
 }
 
 impl Package<'_> {
-    // Publishing the journal is the commit point. A crash before publication
-    // can leave only unreferenced content-addressed blobs, never a torn session.
-    fn install(&self, root: &File, file: NamedTempFile, path: &Path) -> Result<()> {
+    // Publishing the transcript is the commit point. Stage dependencies first.
+    fn install(&self, root: &File, parent: &File, file: NamedTempFile, name: &str) -> Result<()> {
+        let commit = || {
+            if let Some(bytes) = self.changes {
+                changes::install(parent, &Path::new(name).with_extension(""), bytes)?;
+            }
+            publish(file, &pinned(parent).join(name))
+        };
         if self.blobs.is_empty() {
-            return publish(file, path);
+            return commit();
         }
         let dir = history::private_dir(root, BLOBS)?;
         let mut added = Vec::new();
@@ -298,7 +357,7 @@ impl Package<'_> {
                 }
             }
             dir.sync_all()?;
-            publish(file, path)
+            commit()
         })();
         if result.is_err() && !added.is_empty() {
             for hash in added {
@@ -339,7 +398,7 @@ pub fn import_snapshot(ws: &Path, data: &[u8], kind: &str, cwd: &str, new_id: &s
     let path = pinned(&dir);
     let mut file = NamedTempFile::new_in(&path)?;
     package.journal.write_as(&mut file, new_id)?;
-    package.install(&root, file, &path.join(name))?;
+    package.install(&root, &dir, file, &name)?;
     dir.sync_all()?;
     Ok(())
 }

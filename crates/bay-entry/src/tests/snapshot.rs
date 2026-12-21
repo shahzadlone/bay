@@ -186,6 +186,71 @@ fn rejects_unsupported_controls_broken_trees_and_external_references() -> Result
 }
 
 #[test]
+fn write_history_is_preserved_without_applying_edits_or_adopting_orphans() -> Result<()> {
+    let from = tempdir()?;
+    let ws = from.path();
+    let (hash, block) = image(b"attachment");
+    let file = journal(ws, BUCKET, message(json!([block])))?;
+    fs::create_dir_all(ws.join(BLOBS))?;
+    fs::write(ws.join(BLOBS).join(&hash), b"attachment")?;
+    let side = file.with_extension("");
+    fs::create_dir_all(side.join("blobs"))?;
+    let log = side.join("changes.jsonl");
+    let row = json!({"type":"change","agent":"Main","at":1234,"path":"/work/repo/src/file",
+        "tool":"write","base":null,"edit":[[0,0,["private content"]]],"sum":"yq5z2tv6c2zi"});
+    let bytes = format!("{row}\n");
+    fs::write(&log, &bytes)?;
+    let data = snapshot(ws, "omp", OTHER, CWD)?;
+    let summary = snapshot_summary(&data)?;
+    assert_eq!(summary["adapter_version"], 2);
+    assert_eq!(summary["change_journal_bytes"], bytes.len());
+    assert_eq!(summary["attachment_count"], 1);
+    assert!(!summary.to_string().contains("private"));
+    let to = tempdir()?;
+    let target = to.path();
+    let output = target
+        .join(BUCKET)
+        .join(format!("2026-12-16T00-06-52-683Z_{NEW}"));
+    fs::create_dir_all(&output)?;
+    fs::write(output.join("changes.jsonl"), "unrelated")?;
+    assert!(import_snapshot(target, &data, "omp", CWD, NEW).is_err());
+    assert_eq!(fs::read(output.join("changes.jsonl"))?, b"unrelated");
+    assert!(!target.join(BLOBS).exists());
+    fs::remove_dir_all(&output)?;
+    import_snapshot(target, &data, "omp", CWD, NEW)?;
+    assert_eq!(fs::read_to_string(output.join("changes.jsonl"))?, bytes);
+    assert!(output.join("blobs").is_dir());
+    assert_eq!(fs::read(target.join(BLOBS).join(hash))?, b"attachment");
+    assert!(!target.join("project").exists());
+    let next = snapshot(target, "omp", NEW, CWD)?;
+    assert_eq!(inspect_snapshot(&next, "omp", CWD)?, NEW);
+
+    for (field, bad) in [
+        ("path", json!("/work/repo/../outside")),
+        ("path", json!("/home/dev/file")),
+        ("tool", json!("other")),
+        ("base", json!("external")),
+        ("extra", json!(true)),
+        ("edit", json!([])),
+    ] {
+        let mut invalid = row.clone();
+        invalid[field] = bad;
+        fs::write(&log, format!("{invalid}\n"))?;
+        assert!(snapshot(ws, "omp", OTHER, CWD).is_err());
+    }
+    fs::write(&log, bytes.trim_end())?;
+    assert!(snapshot(ws, "omp", OTHER, CWD).is_err());
+    fs::write(&log, bytes)?;
+    fs::write(side.join("blobs/other"), "unknown state")?;
+    assert!(snapshot(ws, "omp", OTHER, CWD).is_err());
+    fs::remove_file(side.join("blobs/other"))?;
+    fs::rename(&log, ws.join("external"))?;
+    symlink(ws.join("external"), &log)?;
+    assert!(snapshot(ws, "omp", OTHER, CWD).is_err());
+    Ok(())
+}
+
+#[test]
 fn omp_only_omits_verified_media_mirrors() -> Result<()> {
     let dir = tempdir()?;
     let ws = dir.path();
