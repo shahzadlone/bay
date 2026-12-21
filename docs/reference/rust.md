@@ -574,9 +574,17 @@ The default shell lets you start tools yourself. To stage an approved OMP execut
 ```sh
 mkdir "$lab/agent" && cd "$lab/agent"
 bay enroll assistant --from . --quiesced --yes --omp-binary "$(command -v omp)" --entry omp -- omp --auto-approve
-bay policy grant-model local --url http://127.0.0.1:8080/v1/chat/completions --model demo --ttl 15m
+set -- policy grant-model local --url http://127.0.0.1:8080/v1/chat/completions --model demo --ttl 15m
+bay "$@" -n
+# After reviewing the destination, scope and duration, enter the plan_id:
+read -r plan_id
+bay "$@" --confirm "$plan_id"
 bay policy list
 ```
+
+**Review a route without activating it.** Both `grant-model` and `grant-git` accept `--dry-run` (`-n`). Check the workspace ID, model or repository operation, upstream URL, header type and lifetime. Every process in a run can use its routes. A model can receive project data; a push grant is not branch-limited. Policy changes interrupt existing routes. Stop and reopen to use the new policy. A preview does not contact the upstream or publish an approval. If supplied, the private header file is checked locally; neither its path nor value is printed. The review binds the file reference and metadata, not the secret bytes. Confirmation pins the then-current value for runtime checks.
+
+Repeat the arguments with `--confirm PLAN_ID` instead of `-n`. Lifetime starts at approval, not preview. If the workspace revision, prior policy, reference or route changes, review again. Without either flag the grant is immediate. Inspect `bay policy list` before repeating a command after a lost response. `bay policy revoke --all` remains immediate, including during a running session.
 
 Configure the private OMP provider with the sandbox base URL `http://127.0.0.1:48891/local/v1` and model `demo` before opening. The example assumes a trusted compatible host service on port 8080. Your host subscriptions, login databases and home are **not inherited**. `bay entry status` inspects the selection. Bay supplies the session ID or exact resume path; don't add `--continue` to that preset. `bay entry select UUID` chooses existing history; `bay entry reset` forgets the selection, not the transcript.
 

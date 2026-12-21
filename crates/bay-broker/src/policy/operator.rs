@@ -2,12 +2,13 @@ use super::{
     Active, Approval, Config, FILE, Grant, LOCK, MAX_CONFIG, MAX_TTL, Operation, Record, available,
     open, private, unix_time, workspace,
 };
-use crate::credential::{Credential, Header};
+use crate::credential::{Credential, Header, Stamp};
 use crate::{Error, Result, verify};
 use clap::{Args, Parser};
 use rustix::fs::{FlockOperation, OFlags, flock};
 use rustix::io::Errno;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
@@ -50,10 +51,14 @@ struct Options {
     header: Option<Header>,
     #[arg(long, requires = "header")]
     credential_ref: Option<PathBuf>,
+    #[arg(short = 'n', long, conflicts_with = "confirm")]
+    dry_run: bool,
+    #[arg(long)]
+    confirm: Option<String>,
 }
 
 impl Options {
-    fn expires(&self) -> Result<u64> {
+    fn seconds(&self) -> Result<u64> {
         let invalid = || Error::Invalid("use a positive TTL in s, m or h (maximum 24h)");
         let unit = match self.ttl.as_bytes().last() {
             Some(b's') => 1,
@@ -67,7 +72,7 @@ impl Options {
         if !(1..=MAX_TTL.as_secs() / unit).contains(&count) {
             return Err(invalid());
         }
-        Ok(unix_time() + count * unit)
+        Ok(count * unit)
     }
 
     fn credential(&mut self, ws: &Path, roots: &super::Roots) -> Result<Option<Credential>> {
@@ -86,6 +91,10 @@ impl Options {
 }
 
 fn lock(ws: &Path) -> Result<File> {
+    acquire(ws, false)
+}
+
+fn acquire(ws: &Path, first: bool) -> Result<File> {
     workspace(ws)?;
     // Independent of the run's exclusive workspace lock: a live lease must
     // always be revocable without waiting for the whole workspace to stop.
@@ -93,6 +102,7 @@ fn lock(ws: &Path) -> Result<File> {
         .read(true)
         .write(true)
         .create(true)
+        .create_new(first)
         .truncate(false)
         .mode(0o600)
         .custom_flags((OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::NOCTTY).bits() as i32)
@@ -190,6 +200,22 @@ impl Grant {
         (name, op, expires)
     }
 
+    fn disclosure(&self) -> &'static str {
+        match self {
+            Self::Model { .. } => "Every process in the run can send project data to this model.",
+            Self::Git {
+                operation: Operation::Fetch,
+                ..
+            } => {
+                "Every process in the run can fetch from this repository, not push through this route."
+            }
+            Self::Git {
+                operation: Operation::Push,
+                ..
+            } => "Every process in the run can push to any ref accepted by this repository.",
+        }
+    }
+
     fn summary(&self, approved: bool) -> Value {
         let (name, url, expires, credential) = self.fields();
         let status = if unix_time() >= expires {
@@ -273,7 +299,60 @@ fn revoke(ws: &Path, name: Option<&str>, guard: &File) -> Result<()> {
     Ok(())
 }
 
-fn grant(ws: &Path, command: Command, guard: &File) -> Result<()> {
+fn review_grant(
+    ws: &Path,
+    config: &Config,
+    seconds: u64,
+    options: &Options,
+) -> Result<Option<File>> {
+    let binding = config.binding.as_ref().ok_or(Error::Denied)?;
+    let proposed = config.grants.last().ok_or(Error::Denied)?;
+    let head = Approval::read(ws.join(LOCK), 64)?.map(|(pin, _)| Stamp::from(&pin.metadata));
+    let mut route = proposed.summary(false);
+    let fields = route.as_object_mut().ok_or(Error::Denied)?;
+    fields.remove("status");
+    fields.remove("expires");
+    let review = json!({
+        "workspace": binding.id, "generation": binding.generation,
+        "route": route, "ttl_seconds": seconds, "scope": proposed.disclosure(),
+        "activation": "Changing policy interrupts existing routes. Start a new run for the new policy.",
+        "existing_routes": config.grants.len() - 1,
+    });
+    let reference = proposed.fields().3.map(Credential::reference);
+    let bytes = serde_json::to_vec(&(
+        "grant-v1",
+        binding,
+        &head,
+        &config.revision,
+        reference,
+        &review,
+    ))
+    .map_err(|_| Error::Invalid("cannot review grant"))?;
+    let plan_id = format!("{:x}", Sha256::digest(bytes));
+    if options.dry_run {
+        let mut out = io::stdout().lock();
+        serde_json::to_writer_pretty(&mut out, &json!({"plan_id":plan_id,"review":review}))
+            .map_err(|_| Error::Invalid("cannot write grant preview"))?;
+        writeln!(out)?;
+        return Ok(None);
+    }
+    verify(
+        options.confirm.as_ref() == Some(&plan_id),
+        "grant changed; review again with -n",
+    )?;
+    // No lock file is created during preview. A first approval must win an
+    // exclusive create; an intervening grant/revoke cycle invalidates review.
+    let guard = acquire(ws, head.is_none())?;
+    if let Some(expected) = head {
+        verify(
+            Stamp::from(&guard.metadata()?) == expected,
+            "policy changed during approval",
+        )?;
+    }
+    Ok(Some(guard))
+}
+
+fn grant(ws: &Path, command: Command) -> Result<()> {
     available(ws)?;
     let active = Active::load(ws)?
         .filter(|a| a.balanced)
@@ -285,7 +364,10 @@ fn grant(ws: &Path, command: Command, guard: &File) -> Result<()> {
         Command::GrantGit { options, operation } => (options, super::Service::Git(operation)),
         _ => unreachable!(),
     };
-    let expires = options.expires()?;
+    let seconds = options.seconds()?;
+    let direct = !options.dry_run && options.confirm.is_none();
+    let guard = direct.then(|| lock(ws)).transpose()?;
+    let expires = unix_time() + seconds;
     let name = std::mem::take(&mut options.name);
     let url = std::mem::take(&mut options.url);
     let grant = match service {
@@ -329,6 +411,20 @@ fn grant(ws: &Path, command: Command, guard: &File) -> Result<()> {
     {
         *credential = options.credential(ws, &active.roots)?;
     }
+    let guard = match guard {
+        Some(guard) => guard,
+        None => {
+            let Some(guard) = review_grant(ws, &config, seconds, &options)? else {
+                return Ok(());
+            };
+            guard
+        }
+    };
+    let proposed = config.grants.last().ok_or(Error::Denied)?;
+    eprintln!(
+        "{} Changing policy interrupts existing routes; new grants require a new run.",
+        proposed.disclosure()
+    );
     config.revision = Some(config.digest()?);
     let audit = config.audit(ws, false).ok_or(Error::Audit)?;
     let correlation = Uuid::new_v4();
@@ -339,7 +435,7 @@ fn grant(ws: &Path, command: Command, guard: &File) -> Result<()> {
         active.source.unchanged(),
         "workspace revision changed during approval",
     )?;
-    publish(ws, &config, previous.as_ref(), guard)?;
+    publish(ws, &config, previous.as_ref(), &guard)?;
     audit.record(correlation, "approved", scope)
 }
 
@@ -352,7 +448,7 @@ pub fn run(ws: &Path, args: &[String]) -> Result<()> {
         "expected policy command",
     )?;
     let command = Command::try_parse_from(args).map_err(|_| Error::Invalid(
-        "policy list | revoke NAME|--all | grant-model NAME --model ID | grant-git NAME --operation fetch|push; grants require --url URL --ttl DURATION [--header Authorization|X-Api-Key --credential-ref PATH]",
+        "policy list | revoke NAME|--all | grant-model NAME --model ID | grant-git NAME --operation fetch|push; grants require --url URL --ttl DURATION [--header Authorization|X-Api-Key --credential-ref PATH] [-n | --confirm PLAN]",
     ))?;
     if let Command::List = command {
         let value = list(ws)?;
@@ -362,9 +458,8 @@ pub fn run(ws: &Path, args: &[String]) -> Result<()> {
         writeln!(out)?;
         return Ok(());
     }
-    let guard = lock(ws)?;
     match command {
-        Command::Revoke { name, .. } => revoke(ws, name.as_deref(), &guard),
-        command => grant(ws, command, &guard),
+        Command::Revoke { name, .. } => revoke(ws, name.as_deref(), &lock(ws)?),
+        command => grant(ws, command),
     }
 }

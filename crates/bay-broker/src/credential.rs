@@ -150,6 +150,11 @@ impl Credential {
         Ok(credential)
     }
 
+    // Review the operator reference, never the value or its salted fingerprint.
+    pub(super) fn reference(&self) -> (&Path, &Stamp) {
+        (&self.path, &self.stamp)
+    }
+
     pub fn current(&self) -> bool {
         inspect(&self.path).is_ok_and(|(_, stamp)| stamp == self.stamp)
     }

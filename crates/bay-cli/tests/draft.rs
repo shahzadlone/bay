@@ -247,6 +247,132 @@ fn trash_keeps_private_history_and_never_changes_the_host() {
 }
 
 #[test]
+fn route_review_binds_session_scope_and_survives_no_intervening_policy_change() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let grant = [
+        "policy",
+        "grant-model",
+        "local",
+        "--url",
+        "http://127.0.0.1:9090/v1/chat/completions",
+        "--model",
+        "demo",
+        "--ttl",
+        "5m",
+    ];
+    let plan = f.json(&[&grant[..], &["-n"]].concat());
+    assert_eq!(
+        plan["review"]["workspace"],
+        ws.file_name().unwrap().to_str().unwrap()
+    );
+    assert_eq!(plan["review"]["ttl_seconds"], 300);
+    assert!(
+        plan["review"]["scope"]
+            .as_str()
+            .unwrap()
+            .contains("Every process")
+    );
+    assert!(!ws.join("broker.lock").exists() && !ws.join("broker.json").exists());
+    let token = plan["plan_id"].as_str().unwrap();
+    let confirm = ["--confirm", token];
+    f.bad(&[&grant[..], &["-n"], &confirm].concat());
+    for (position, value) in [
+        (2, "other"),
+        (4, "http://127.0.0.1:9091/v1/chat/completions"),
+        (6, "other"),
+        (8, "6m"),
+    ] {
+        let mut changed = grant;
+        changed[position] = value;
+        f.bad(&[&changed[..], &confirm].concat());
+    }
+    let other = f.ok(&["enroll", "second", "--empty", "--yes"]);
+    f.bad(&[&grant[..], &["--id", &other], &confirm].concat());
+    assert_eq!(f.json(&["policy", "list"]), serde_json::json!([]));
+    f.ok(&[&grant[..], &confirm].concat());
+    let git = [
+        "policy",
+        "grant-git",
+        "repo",
+        "--url",
+        "https://example.org/test.git",
+        "--ttl",
+        "1h",
+        "--operation",
+        "fetch",
+    ];
+    let fetch = f.json(&[&git[..], &["--dry-run"]].concat());
+    assert_eq!(fetch["review"]["existing_routes"], 1);
+    let mut push = git;
+    push[8] = "push";
+    let publish = f.json(&[&push[..], &["-n"]].concat());
+    assert!(
+        publish["review"]["scope"]
+            .as_str()
+            .unwrap()
+            .contains("any ref")
+    );
+    let approve = ["--confirm", fetch["plan_id"].as_str().unwrap()];
+    f.bad(&[&push[..], &approve].concat());
+    f.ok(&[&git[..], &approve].concat());
+    f.ok(&["policy", "revoke", "--all"]);
+    f.bad(&[&grant[..], &confirm].concat());
+    f.bad(&[&git[..], &approve].concat());
+    assert_eq!(f.json(&["policy", "list"]), serde_json::json!([]));
+}
+
+#[test]
+fn credential_review_hides_values_and_rejects_a_replaced_reference() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let dir = tempfile::tempdir_in("/dev/shm").unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let secret = dir.path().join("synthetic-header");
+    let replace = |text: &str| {
+        let tmp = dir.path().join("new");
+        fs::write(&tmp, text).unwrap();
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::rename(tmp, &secret).unwrap();
+    };
+    replace("Bearer unique-fixture");
+    let grant = [
+        "policy",
+        "grant-model",
+        "local",
+        "--url",
+        "http://127.0.0.1:9090/v1/chat/completions",
+        "--model",
+        "demo",
+        "--ttl",
+        "5m",
+        "--header",
+        "Authorization",
+        "--credential-ref",
+        secret.to_str().unwrap(),
+    ];
+    let preview = || {
+        let out = f.ok(&[&grant[..], &["-n"]].concat());
+        assert!(
+            !out.contains("synthetic-header")
+                && !out.contains("unique-fixture")
+                && !out.contains("fingerprint")
+        );
+        let plan: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(plan["review"]["route"]["header"], "Authorization");
+        plan["plan_id"].as_str().unwrap().to_owned()
+    };
+    let old = preview();
+    assert_eq!(preview(), old);
+    replace("Bearer unique-fixture");
+    f.bad(&[&grant[..], &["--confirm", &old]].concat());
+    assert!(!ws.join("broker.json").exists());
+    f.ok(&[&grant[..], &["--confirm", &preview()]].concat());
+    assert_eq!(f.json(&["policy", "list"])[0]["status"], "eligible");
+    f.ok(&["policy", "revoke", "local"]);
+}
+
+#[test]
 fn trash_requires_explicit_withdrawal_and_keeps_removed_group_members_visible() {
     let f = Fixture::new();
     let ws = f.enroll();
