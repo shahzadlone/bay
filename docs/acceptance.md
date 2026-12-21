@@ -14,6 +14,14 @@
 
 ### Post-candidate admission checks
 
+#### Large OMP changes · 2026-12-21 · D2/D4 Partial
+
+Linux x86-64 · SHA-256 archive `ee2825e4591aafb6bd1f9d6d2bf25c6b7e583066e4c6d41e4d704b91472e4ce6`, host `ab04179362227d6b208a6927a6c2f37f920ee4b4a4d361aefefcd8404a4f59eb`, guest shell `8ff1e0d46838ff53b88fde6987b105cc61cd2974c8648299f5b0cb2f75865d4e`. Extracted pins matched; packaging PTYs, cold rollback on common data, storage reserve and interruption checks passed.
+
+- Run [rust-daily.py](../scripts/rust-daily.py) under the daily guard with `--bay "$KIT/bay" --omp "$OMP" --change-history-only`. A scripted endpoint requested one large write through real OMP. Adding `--qwen` was rejected. The save preview counted one pre-edit base and one external edit over 4,096 bytes without showing the marker. With the original journal and sidecar withheld, keyed verification and session-only import restored the journal’s sidecar files byte-for-byte with private permissions under a fresh ID. The newer Draft and original host file were unchanged.
+- 97 entry, Draft and CLI tests, Clippy and Defra code shape passed. [Adapter fixtures](../crates/bay-entry/src/tests/snapshot.rs) independently covered intervening changes, reuse at incompatible line counts, malformed ranges, missing data, mixed roles, indirect references and a version downgrade. This supersedes the external delta exclusion below for [supported records](reference/rust.md#encrypted-conversation-checkpoints).
+- On the same kit, the ordinary scripted daily flow and the real Qwen3 `--session-continuation-only` drill below passed. All four coding turns had one verified write each. That real model run exercised version 3, not a model-generated large delta. Nested child artifacts and independent device qualification remain outside this evidence.
+
 #### Existing-file OMP recovery · 2026-12-21 · D2/D4 Partial
 
 Linux x86-64 · SHA-256 archive `9de530fbd989d8f8ddab88bc635e8c224771c338c317c53c010bf95d69e8a920`, host `c182ff72de2cfd35312f6e79fc744d476326879dce9df473ffd599929cb4558f`, guest shell `8ff1e0d46838ff53b88fde6987b105cc61cd2974c8648299f5b0cb2f75865d4e`. A stale frozen guest cache refused the new dependencies; `scripts/rust-guest-image.py --fetch` then offline `make rust-package` passed, including extracted PTYs. All pins matched.

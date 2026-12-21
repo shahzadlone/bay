@@ -135,7 +135,12 @@ class Endpoint(BaseHTTPRequestHandler):
         reply = {'content': 'Daily'}
         stop = 'stop'
         lab = self.server
-        if {'bash', 'read'} <= tools:
+        if getattr(lab, 'large_write', None) and 'write' in tools and last['role'] == 'user':
+            args = dict(path='large.txt', content=lab.large_write, i='Replacing fixture text')
+            function = dict(name='write', arguments=json.dumps(args))
+            reply = {'tool_calls': [dict(index=0, id='large', type='function', function=function)]}
+            stop = 'tool_calls'
+        elif {'bash', 'read'} <= tools:
             if last['role'] == 'tool' and last.get('tool_call_id') == lab.call:
                 if 'descendant-ok' not in str(last['content']):
                     lab.failure = str(last['content'])[-650:]
@@ -1327,6 +1332,74 @@ def configure_daily(ws):
     return home, provider
 
 
+def change_history(lab, endpoint):
+    """Real OMP and file sidecars; scripted provider, not an inference claim."""
+    from rust_continuation import verified_writes
+    original = lab.root / 'original'
+    original.mkdir()
+    (original / 'large.txt').write_text('before\n')
+    lab.stores['daily'] = lab.root / 'private'
+
+    def bay(*args):
+        return lab.bay(*args, dest='daily', cwd=original).stdout.strip()
+
+    bay('init')
+    ident = bay('enroll', 'delta', '--from', original, '--quiesced', '--network', 'balanced',
+                '--omp-binary', lab.image, '--entry', 'omp', '--yes', '--', 'omp')
+    ws = lab.stores['daily'] / 'workspaces' / ident
+    home, _ = configure_daily(ws)
+    endpoint.marker = secrets.token_hex(24)
+    endpoint.requests = 0
+    endpoint.large_write = 'large-change-canary-' + '0123456789' * 550
+    header = endpoint.inputs / 'fixture'
+    header.write_text('Bearer ' + endpoint.marker)
+    header.chmod(0o600)
+    bay('policy', 'grant-model', 'local', '--model', 'daily', '--ttl', '2m', '--url',
+        f'http://127.0.0.1:{endpoint.server_port}/v1/chat/completions',
+        '--header', 'Authorization', '--credential-ref', header)
+    sid = str(uuid.uuid4())
+    bay('exec', ident, '--', 'omp', '--model', 'fixture/daily', '--thinking', 'off',
+        '--no-context-files', '--no-skills', '--no-rules', '--no-extensions', '--auto-approve',
+        '--no-tools', '--tools', 'write', '--session-id', sid, '-p', 'Replace large.txt once.')
+    bay('policy', 'revoke', 'local')
+    journal, = (home / 'sessions').rglob(f'*{sid}.jsonl')
+    rows = [json.loads(line) for line in journal.read_bytes().splitlines()]
+    calls = verified_writes([r['message'] for r in rows if r['type'] == 'message'], 'large.txt')
+    current = ws / 'project/large.txt'
+    require(len(calls) == 1 and current.read_text().rstrip() == endpoint.large_write,
+            'missing real OMP write')
+    side = journal.with_suffix('')
+    row, = [json.loads(line) for line in (side / 'changes.jsonl').read_bytes().splitlines()]
+    require(isinstance(row['edit'], str) and isinstance(row['base'], str), 'expected two external blobs')
+    expected = {p: checksum for p, (_, checksum) in inventory(side, ('.',)).items()}
+    bay('entry', 'select', sid)
+    key = lab.root / 'session.key'
+    bay('keygen', key)
+    save = ['checkpoint', 'create', '--include-session', '--key', key]
+    review = json.loads(bay(*save, '-n'))
+    info = review['session']['inventory']
+    require(info['adapter_version'] == 4 and info['change_base_count'] == info['change_delta_count'] == 1
+            and info['change_delta_bytes'] > 4096 and 'large-change-canary' not in json.dumps(review),
+            'incomplete or disclosing delta preview')
+    point = bay(*save, '--confirm', review['plan_id'])
+    side.rename(lab.root / 'withheld')
+    journal.rename(lab.root / 'withheld.jsonl')
+    current.write_text('newer project content')
+    bay('checkpoint', 'verify', point, '--key', key)
+    restore = ['restore', point, '--session-only', '--key', key]
+    plan = json.loads(bay(*restore, '-n'))
+    require(plan['inventory'] == info and 'large-change-canary' not in json.dumps(plan), 'changed preview')
+    fresh = json.loads(bay(*restore, '--confirm', plan['plan_id']))['imported']
+    recovered, = (home / 'sessions').rglob(f'*{fresh}.jsonl')
+    actual = inventory(recovered.with_suffix(''), ('.',))
+    require(fresh != sid and all(not (mode & 0o077) for mode, _ in actual.values())
+            and {p: checksum for p, (_, checksum) in actual.items()} == expected,
+            'restored external payload mismatch')
+    require(current.read_text() == 'newer project content' and (original / 'large.txt').read_text() == 'before\n',
+            'session-only import changed project files')
+    print('OMP scripted large write: encrypted base and external edit restored, newer Draft and host preserved')
+
+
 def exercise(lab, omp, endpoint, qwen):
     original = lab.root / 'original'
     original.mkdir()
@@ -1755,6 +1828,8 @@ def main():
     choice.add_argument('--qwen3', type=lambda p: Path(p).resolve(strict=True),
                         help='use pinned Qwen3-1.7B Q8_0 with automatic tool choice')
     scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument('--change-history-only', action='store_true',
+                          help='real OMP large write and encrypted recovery with a scripted provider')
     scenario.add_argument('--daily-v2', action='store_true',
                           help='combined daily workflow with a shared calculator template and strict coding (requires --qwen3)')
     scenario.add_argument('--nested-only', action='store_true',
@@ -1778,6 +1853,8 @@ def main():
     args = parser.parse_args()
     continuation_drill = args.continuation_only or args.strict_continuation_only or args.session_continuation_only
     isolated = continuation_drill or args.delegation_only or args.tracked_edit_only
+    if args.change_history_only and (args.qwen or args.native_tools or args.auto_tools or args.qwen3):
+        parser.error('change history control uses a scripted provider, not a model')
     if args.transport_only and (args.qwen or args.native_tools or args.auto_tools):
         parser.error('transport control is separate from model acceptance')
     if (isolated or args.fixed_context_only or args.nested_only or args.write_only or args.daily_v2) and not args.qwen3:
@@ -1819,6 +1896,8 @@ def main():
                 return continuation(lab, args)
             with tempfile.TemporaryDirectory(dir='/dev/shm', prefix='bay-proof-') as inputs:
                 endpoint.inputs = Path(inputs)
+                if args.change_history_only:
+                    return change_history(lab, endpoint)
                 exercise(lab, args.omp, endpoint, args.qwen)
         finally:
             lab.stopping.set()
