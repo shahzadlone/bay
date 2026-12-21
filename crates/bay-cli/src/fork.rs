@@ -274,6 +274,10 @@ pub(crate) fn ancestry(ws: &Path, args: &[String]) -> Result<()> {
     let source = old.file_name().unwrap().to_str().unwrap();
     match args {
         [] => actions::output(&json!({"source":source,"points":bay_history::list(&old)?})),
+        [flag] if flag == "--verify" => {
+            let count = bay_history::verify_all(&old)?;
+            actions::output(&json!({"source":source,"verified_points":count}))
+        }
         [flag] if flag == "--receipts" => actions::output(&bay_history::receipts(&old)?),
         [point, flag, path, options @ ..]
             if flag == "--out"
@@ -295,7 +299,8 @@ pub(crate) fn ancestry(ws: &Path, args: &[String]) -> Result<()> {
             Ok(())
         }
         _ => Err(Error::Refused(
-            "ancestry [--receipts | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]]".into(),
+            "ancestry [--verify | --receipts | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]]"
+                .into(),
         )),
     }
 }

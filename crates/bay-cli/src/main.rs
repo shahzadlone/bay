@@ -129,7 +129,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay export --key KEY --base ARCHIVE --out DELTA
   bay combine --key KEY --base ARCHIVE --delta DELTA --out NEW_ARCHIVE
   bay fork NAME --key KEY ARCHIVE [--sha256 DIGEST] [--member UUID] [--budget SIZE|unlimited] [-n | --confirm PLAN]
-  bay ancestry [--receipts | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]] --id NAME
+  bay ancestry [--verify | --receipts | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]] --id NAME
   bay export --key KEY --out ARCHIVE | import [--vm] --key KEY [--sha256 DIGEST] --out NEW_DIR ARCHIVE
   bay export VM_ID [--preserve-guest] --key KEY --out ARCHIVE
   bay import --vm --as NEW_ID --key KEY ARCHIVE

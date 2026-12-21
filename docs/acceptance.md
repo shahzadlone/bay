@@ -14,6 +14,8 @@
 
 ### Post-candidate admission checks
 
+2026-12-21 · **D2 · source history verification · Partial** · Linux x86-64 debug `8167faa26780453a66d47b22dec9ed43b9bf8ee1bc36ef507051eb6d6478ee19`. The [paired fork case](../crates/bay-cli/tests/draft.rs) made the source registry and checkout unavailable, then checked Beginning, a host-only save and a paired save with [ancestry verification](reference/rust.md#recover-without-handing-over-permissions). Removing and separately corrupting the inherited host object refused verification with no partial result. Metadata remained readable and the fork’s own Beginning verified independently. Restoring the intact object allowed verification and extraction of both sides; the working copy did not change. CLI, Draft and group tests (86), Clippy and CLI code shape passed. This does not authenticate the original archive or exercise a second device.
+
 2026-12-21 · **D2 · interrupted recovery and Undo integrity** · `fa3859952`, Linux debug `6f982ed74eadab2e20e5fe337cf3c59d2e7ab87443f7ff0f89a03a1b5ef1635b`. These changes are **not** in the package below.
 
 - [Publication tests](../crates/bay-history/src/publication.rs) killed the writer at marker creation, manifest sealing, staged index or published index. In each case, after syncing a newer edit, killed three successive recovery processes after manifest collection, object collection and index rename. Two further reconciliations left no staging files and preserved the newest edit, Beginning, pin and correct old or new rolling contents. Process death, not power loss.

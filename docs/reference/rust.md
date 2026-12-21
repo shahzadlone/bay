@@ -532,6 +532,8 @@ To continue work from a workspace backup, choose a fresh name. Preview decrypts 
 bay fork recovered --key "$lab/key" "$lab/demo.bay" -n
 bay fork recovered --key "$lab/key" "$lab/demo.bay" --confirm "$plan_id"
 bay ancestry --id recovered
+bay ancestry --id recovered --verify
+bay checkpoint verify --all --id recovered
 mkdir -m 700 "$lab/earlier"
 bay ancestry --id recovered origin --out "$lab/earlier"
 # For a paired point, use a separate empty private directory for the host half.
@@ -544,6 +546,8 @@ bay ancestry --id recovered RECEIPT_ID --out "$lab/before-restore" --receipt
 ```
 
 A fork has its own UUID, Beginning and offline shell. Even a Live backup opens as a private Draft. It restores project and private home, not permission to use a host directory, account, channel or startup command. Review private files for embedded secrets and executable startup hooks. Reinstall an exact pinned OCI image first if needed. Source checkpoints are separately browsable, not part of the fork's rolling retention. Keep the original archive: exporting a fork does not recursively archive its ancestors.
+
+**Verify both histories after recovery.** On the stopped fork, `bay ancestry --id recovered --verify` reads the source checkpoints, including host components, sealed session bytes and Restore Undo data. It returns the source UUID and verified point count only after all checks pass. Plain `ancestry` lists metadata and can still succeed with a missing data file. `checkpoint verify --all` checks the fork’s own history instead. Neither check decrypts conversations or compares the current project. If inherited data fails, keep the fork and its latest edits intact and recover a separate copy from the original backup.
 
 Fork writes the source’s effective checkpoint triggers and lifecycle settings as explicit workspace overrides. This preserves a preset even when the destination has different defaults. To follow a different preset later, remove the corresponding trigger overrides and review `bay config refresh -n`. The preview shows `source_max_storage` and `max_storage` in bytes (`null` means unlimited). The source checkpoint budget applies to the fork’s **new** history, not its separately retained ancestry. If the current project has outgrown that budget, confirmation refuses publication. Review again with `--budget 2GiB` or `--budget unlimited` and use the same option at confirmation. This does not change the archive. A changed destination store also requires fresh review.
 

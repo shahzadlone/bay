@@ -1931,6 +1931,38 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
         f.json(&["ancestry", "--id", "recovered"])["points"][0]["id"],
         id
     );
+    let source = ws.file_name().unwrap().to_str().unwrap();
+    let verify = ["ancestry", "--id", "recovered", "--verify"];
+    let expected = serde_json::json!({"source":source,"verified_points":3});
+    assert_eq!(f.json(&verify), expected);
+    f.bad(&["ancestry", "--id", "recovered", "--verify", "--receipts"]);
+    // The host half is not present in the new Draft or its Beginning.
+    let host_object = current
+        .join("ancestry")
+        .join(source)
+        .join("history/objects")
+        .join(format!("{:x}", Sha256::digest(b"old host")));
+    let intact = base.join("intact");
+    fs::rename(&host_object, &intact).unwrap();
+    let refuse = || {
+        let result = f.run(&verify);
+        assert!(!result.status.success() && result.stdout.is_empty());
+        let local = f.json(&["checkpoint", "verify", "--all", "--id", "recovered"]);
+        assert_eq!(local["verified_points"], 1);
+        assert_eq!(
+            f.json(&["ancestry", "--id", "recovered"])["points"][0]["id"],
+            id
+        );
+        assert_eq!(read(&current.join("project/hello")), "current");
+    };
+    refuse();
+    let mut data = fs::read(&intact).unwrap();
+    *data.last_mut().unwrap() ^= 1;
+    fs::write(&host_object, data).unwrap();
+    fs::set_permissions(&host_object, fs::Permissions::from_mode(0o400)).unwrap();
+    refuse();
+    fs::rename(intact, host_object).unwrap();
+    assert_eq!(f.json(&verify), expected);
     let recovered_host = base.join("host-only");
     fs::create_dir(&recovered_host).unwrap();
     fs::set_permissions(&recovered_host, fs::Permissions::from_mode(0o700)).unwrap();
