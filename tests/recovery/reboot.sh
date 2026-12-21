@@ -78,14 +78,30 @@ state "$phase"
 sync
 if test "$phase" = cut; then
     if grep -qw baywriter=1 /proc/cmdline; then
+        inflight=0
+        if grep -qw bayinflight=1 /proc/cmdline; then
+            inflight=1
+            mkfifo "$project/.release-writer"
+        fi
         bay exec "$id" -- /usr/bin/bash -ec '
             test "$PWD" = /work/repo && test "$HOME" = /home/dev
             test ! -e /scratch/state
             echo newer-than-checkpoint > active
+            if [[ $1 = 1 ]]; then
+                exec 3<>.release-writer
+                printf A > inflight
+            fi
             echo private-writer > "$HOME/active"
             sync
+            if [[ $1 = 1 ]]; then
+                # The trusted guest records both synced roots before release.
+                read -r -t 20 cue <&3
+                [[ $cue = go ]]
+                exec 3>&-
+                printf B 1<>inflight
+            fi
             exec sleep 60
-        ' &
+        ' writer "$inflight" &
         writer=$!
         for i in $(seq 1 100); do
             kill -0 "$writer"
@@ -93,14 +109,33 @@ if test "$phase" = cut; then
             sleep 0.05
         done
         test -s "$ws/home/active" && test -s "$project/active"
+        if test "$inflight" = 1; then
+            exec 3<>"$project/.release-writer"
+            rm "$project/.release-writer"
+        fi
         sync
         report active-project inventory "$project"
         report active-home inventory "$ws/home"
+        if test "$inflight" = 1; then
+            test "$(cat "$project/inflight")" = A
+            echo go >&3
+            exec 3>&-
+            for i in $(seq 1 100); do
+                kill -0 "$writer"
+                if test "$(cat "$project/inflight")" = B; then break; fi
+                sleep 0.05
+            done
+            test "$(cat "$project/inflight")" = B
+        fi
         test -s "$ws/scope"
         grep -qx 'populated 1' "$(cat "$ws/scope")/cgroup.events"
         kill -0 "$writer"
     fi
-    echo BAY durable
+    if grep -qw bayinflight=1 /proc/cmdline; then
+        report unsynced-project inventory "$project"
+    else
+        echo BAY durable
+    fi
     # No unmount. The host must terminate this QEMU instance, not the guest shell.
     sleep 60
     exit 1

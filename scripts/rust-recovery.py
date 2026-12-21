@@ -334,6 +334,8 @@ def reboot(lab, args, cmd, env):
         argv[argv.index('-append') + 1] += ' baycycle=' + phase
         if args.active_writer:
             argv[argv.index('-append') + 1] += ' baywriter=1'
+        if args.inflight:
+            argv[argv.index('-append') + 1] += ' bayinflight=1'
         with subprocess.Popen(argv, env=env, cwd=lab.root, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
             messages = reports(child)
@@ -367,7 +369,17 @@ def reboot(lab, args, cmd, env):
                 if args.active_writer and phase == 'resume':
                     require(json.loads(read('stale'))['phase'] == 'unknown', 'stale owner looked stopped')
                 if previous is not None:
-                    require(snapshot() == previous, 'reboot changed identity, files or retained history')
+                    resumed = snapshot()
+                    if args.inflight and phase == 'resume':
+                        observed = resumed[2]['project']
+                        require(observed in (previous[2]['project'], unflushed),
+                                'project matches neither allowed whole-tree inventory')
+                        outcome = 'new' if observed == unflushed else 'prior'
+                        lab.note('inflight', synced=previous[2]['project'], pending=unflushed,
+                                 recovered=observed, outcome=outcome)
+                        print('Final unsynced byte after guest loss:', outcome)
+                        previous[2]['project'] = observed
+                    require(resumed == previous, 'reboot changed identity, files or retained history')
                 if phase != 'resume':
                     saved[phase] = read('saved')
                     current = snapshot()
@@ -381,7 +393,11 @@ def reboot(lab, args, cmd, env):
                             changed = read('active-' + tree)
                             require(changed != previous[2][tree], f'no writer change in {tree}')
                             previous[2][tree] = changed
-                    read('durable')
+                    if args.inflight:
+                        unflushed = read('unsynced-project')
+                        require(unflushed != previous[2]['project'], 'no observable unsynced change')
+                    else:
+                        read('durable')
                     child.kill()
                     require(child.wait(timeout=6) == -signal.SIGKILL, 'guest did not lose power')
                 else:
@@ -430,10 +446,13 @@ def main():
     parser.add_argument('--bay', type=Path, required=True)
     parser.add_argument('--reboot', action='store_true', help='test a persistent ext4 volume across three guest boots instead')
     parser.add_argument('--active-writer', action='store_true', help='interrupt an active offline Process job during --reboot')
+    parser.add_argument('--inflight', action='store_true', help='also cut after a separate unsynced one-byte overwrite')
     parser.add_argument('--boot', type=Path, default=os.getenv('BAY_QEMU_BOOT'),
                         required=not os.getenv('BAY_QEMU_BOOT'))
     parser.add_argument('--in-scope', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.inflight and not args.active_writer:
+        parser.error('--inflight requires --reboot --active-writer')
     if args.active_writer and not args.reboot:
         parser.error('--active-writer requires --reboot')
     require(os.getuid() != 0, 'run without root')
@@ -461,7 +480,9 @@ def main():
             lab.log.close()
         receipt = Path(tempfile.mkdtemp(prefix='recovery-proof-', dir=ROOT / '.build'))
         shutil.copyfile(lab.evidence / 'events.jsonl', receipt / 'events.jsonl')
-        if args.reboot:
+        if args.inflight:
+            print('Verified synced state independently of the last unsynced byte; guest stopped.')
+        elif args.reboot:
             print('Verified orderly shutdown and abrupt QEMU loss after sync; guest stopped.')
         else:
             print('Verified offline recovery, all checkpoints and reviewed status exchange; guest stopped.')
