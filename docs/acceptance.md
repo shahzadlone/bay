@@ -14,6 +14,15 @@
 
 ### Post-candidate admission checks
 
+#### Encrypted OMP coding continuation · 2026-12-21 · D2/D4 Partial
+
+Linux x86-64 · `make rust-package` and the extracted PTY checks passed. SHA-256 archive `20bf07dfda64f966bb377374e9084ce921216e286e21936dc621413173e34227`, host `0a056f493712ba4499e5f58dc14d223ec7b0eed814bce8fd29de194473d3eb51`, shell `f93b0142460930fa076017cb6d073719d735ebbbb7c8d17ad90f56aa81167b3b`. All three pins matched. No change to the sole nominee.
+
+- **Failure found:** on the earlier `33327245…` host, real OMP coding turns produced a session-local `changes.jsonl` and empty `blobs` directory. The first encrypted save refused the sidecar. The new [adapter](reference/rust.md#encrypted-conversation-checkpoints) preserves self-contained write records; it does not ignore unexpected artifacts. Native change checksums are retained as metadata, not independent proof of project file contents.
+- **New drill:** with the guarded local fixtures, run [rust-daily.py](../scripts/rust-daily.py) with `--bay "$KIT/bay" --omp "$OMP" --qwen3 "$gguf" --session-continuation-only`. Missing model input refused. The [continuation driver](../scripts/rust_continuation.py) ran the manual shell and nested agent, then resumed from a nested folder. After the second coding turn, it saved the selected session, exported, removed both disposable sources, forked offline and withheld the selected journal and sidecar from the restored home. Keyed verification passed. Restore produced a fresh unselected ID, byte-identical records apart from that ID, and identical change history before harness installation.
+- **Real continuation:** after separate tool installation, configuration review, selection and fresh grant, explicit open and `bay -i` each produced a new local Qwen coding turn. Upstream context contained the chosen synthetic reminder, not its sibling. New assistant records descended from the chosen tip and the competing conversation stayed unchanged. Each of three preset turns offered only `write` and had two verified receipts. Held-out tests ran after revocation on all four turns.
+- **Same extracted host:** `--daily-v2` also passed the separate attachment, no-cache fork, cold import and exchange checks. Cold rollback and storage reserve cuts passed. The two scenarios do not prove visual interpretation of attachments. 94 entry, CLI and Draft tests, Clippy and CLI code shape passed. No personal subscriptions, cross-device run, arbitrary OMP undo store or independent reproduction claimed.
+
 #### Conversation key check · 2026-12-21 · D2/D4 Partial
 
 On Linux x86-64, `make rust-package` passed the extracted PTY scenarios. [Kit verification](../scripts/rust-verify-kit.py) matched SHA-256 archive `984323dd48e192cda8fe222e01ff8762b168b137563c148b3f1867c20a13c7e2`, host `33327245774daf5c46eb9fa6e808359cade6a45ce3e4d286c458d4f1fdad9197` and shell image `f93b0142460930fa076017cb6d073719d735ebbbb7c8d17ad90f56aa81167b3b`. Same-host cold rollback using the frozen host, storage reserve cuts and the guarded [daily runner](../scripts/rust-daily.py) with `--daily-v2 --qwen3 "$gguf"` passed.

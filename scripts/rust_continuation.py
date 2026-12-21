@@ -69,7 +69,7 @@ def verified_writes(messages, filename):
     return calls
 
 
-def exercise(lab, bridge, backend, probe, generations, *, strict=False):
+def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_session=False):
     root = lab.root
     source = root / 'coding-source'
     source.mkdir()
@@ -144,6 +144,11 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False):
         if index == 2:
             # No original registry, tool store, model grants or project at replay.
             run('policy', 'revoke', 'inference', '--id', ident)
+            if recover_session:
+                session_key = root / 'session.key'
+                run('keygen', session_key)
+                point = approve('checkpoint', 'create', '--id', ident, '--include-session', '--key', session_key)
+                source_id = ident
             run('keygen', key)
             run('export', '--id', ident, '--key', key, '--out', archive)
             pin = digest(archive)
@@ -162,6 +167,32 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False):
             require(inventory(ws, ('project', 'home/.omp/agent/sessions')) == expected,
                     'independent restore lost project or native lineage')
             require(json.loads(run('plan', ident))['network'] == 'off', 'fork inherited network')
+            if recover_session:
+                # No original journal to resume. The competing journal remains.
+                prior_bytes = (home / journal).read_bytes()
+                prior_changes = (home / journal).with_suffix('') / 'changes.jsonl'
+                changes = prior_changes.read_bytes()
+                prior_changes.parent.rename(root / 'withheld-sidecar')
+                (home / journal).unlink()
+                target = ['--id', ident, '--ancestry', '--key', session_key]
+                checked = json.loads(run('checkpoint', 'verify', point, *target))
+                require(checked == dict(workspace=ident, source=source_id, verified_points=1, verified_sessions=1),
+                        'wrong encrypted point or workspace')
+                imported = json.loads(approve('restore', point, '--session-only', *target))
+                require(imported['imported'] != sid and imported['selected'] is None,
+                        'fork adopted a selection or reused the old ID')
+                sid = imported['imported']
+                recovered, = (home / 'sessions').rglob(f'*{sid}*.jsonl')
+                journal = recovered.relative_to(home)
+                expected = prior_bytes.splitlines(keepends=True)
+                header = int(json.loads(expected[0])['type'] == 'title')
+                old_id = json.loads(expected[header])['id']
+                expected[header] = expected[header].replace(old_id.encode(), sid.encode(), 1)
+                require(recovered.read_bytes() == b''.join(expected), 'import rewrote native branch entries')
+                require((recovered.with_suffix('') / 'changes.jsonl').read_bytes() == changes,
+                        'native change records lost during recovery')
+                require((home / decoy_path).read_bytes() == decoy_bytes, 'restore changed decoy')
+                print('Encrypted OMP fork: recovered exact entries under a new ID before installing the harness')
             binaries = root / 'replay-tools'
             binaries.mkdir()
             shutil.copyfile(lab.image, binaries / digest(lab.image))

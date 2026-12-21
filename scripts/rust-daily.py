@@ -1736,8 +1736,10 @@ def continuation(lab, args):
     generations = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since']
     with inference(lab) as bridge:
         options = {'tracked': True} if args.tracked_edit_only else {}
-        if args.strict_continuation_only:
+        if args.strict_continuation_only or args.session_continuation_only:
             options['strict'] = True
+        if args.session_continuation_only:
+            options['recover_session'] = True
         exercise(lab, bridge, backend, PROBE, generations, **options)
     require(all(Path(p).read_text() == 'fixture' for p in lab.canary_paths), 'canary changed')
 
@@ -1763,6 +1765,8 @@ def main():
                           help='versioned model-only arithmetic control (requires --qwen3)')
     scenario.add_argument('--transport-only', action='store_true',
                           help='split SSE control, not inference acceptance; add --qwen3 for direct context diagnostics')
+    scenario.add_argument('--session-continuation-only', action='store_true',
+                          help='continue an encrypted OMP checkpoint under a fresh ID after source loss (requires --qwen3)')
     scenario.add_argument('--strict-continuation-only', action='store_true',
                           help='exercise built-in-only OMP preset across cold continuation and fork (requires --qwen3)')
     scenario.add_argument('--continuation-only', action='store_true',
@@ -1772,7 +1776,7 @@ def main():
     scenario.add_argument('--tracked-edit-only', action='store_true',
                           help='only tracked source editing and a source-free offline rebuild (requires --qwen3)')
     args = parser.parse_args()
-    continuation_drill = args.continuation_only or args.strict_continuation_only
+    continuation_drill = args.continuation_only or args.strict_continuation_only or args.session_continuation_only
     isolated = continuation_drill or args.delegation_only or args.tracked_edit_only
     if args.transport_only and (args.qwen or args.native_tools or args.auto_tools):
         parser.error('transport control is separate from model acceptance')
