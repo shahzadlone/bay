@@ -5,6 +5,7 @@ Supply two independently trusted, extracted Linux hosts and their expected
 SHA-256 digests. Run unprivileged in a delegated scope. No accounts or network.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,10 @@ sys.path.insert(0, str(ROOT / 'tests/e2e'))
 from lab import digest, require
 sys.path.insert(0, str(ROOT / 'scripts'))
 from rust_routes import inventory
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
 class Host:
@@ -52,7 +57,8 @@ class Host:
         ident = self.run(*args, '--confirm', preview['plan_id'])
         self.run(*args, '--confirm', preview['plan_id'], refused=True)
         ws = self.workspace(ident)
-        require(ident != original and inventory(ws) == expected, 'work or identity mismatch')
+        recovered = inventory(ws)
+        require(ident != original and recovered == expected, 'work or identity mismatch')
         plan = json.loads(self.run('plan', ident))
         require(plan['network'] == 'off' and plan['entry_kind'] == 'shell'
                 and not plan['binding'] and plan['mode'] == 'copy', 'inherited authority')
@@ -61,7 +67,7 @@ class Host:
         require(json.loads(self.run('ancestry', '--id', ident))['points'] == points,
                 'changed source history or pin membership')
         self.run('checkpoint', 'verify', 'origin', '--id', ident)
-        return ident
+        return ident, fingerprint(recovered)
 
 
 def exercise(base, previous, candidate):
@@ -90,12 +96,35 @@ def exercise(base, previous, candidate):
     old.run('keygen', key)
     old.run('keygen', wrong)
     checksum = old.backup(source, key, archive)
+    # A second authentic backup for the same UUID, key and history but
+    # different private bytes must not inherit approval for the first.
+    (ws / 'home/note').write_text('unreviewed generation')
+    alternate = base / 'alternate.bay'
+    other_hash = old.backup(source, key, alternate)
+    require(other_hash != checksum, 'alternate backup was not distinct')
     old.home.rename(base / 'withheld')
     project.rename(base / 'offline')
     new = Host(base, candidate, 'candidate')
     new.run('fork', 'recovered', '--key', wrong, archive, '-n', refused=True)
     require(json.loads(new.run('list', '--json')) == [], 'wrong key published a workspace')
-    ident = new.recover(key, archive, source, before, points)
+    review = ['fork', 'recovered', '--key', key, archive]
+    plan = json.loads(new.run(*review, '-n'))
+    require(plan['fork']['archive_sha256'] == checksum, 'review was not bound to the archive')
+    held = base / 'held.bay'
+    archive.rename(held)
+    alternate.rename(archive)
+    changed = json.loads(new.run(*review, '--sha256', other_hash, '-n'))
+    require(changed['plan_id'] != plan['plan_id'] and changed['fork']['source'] == source
+            and changed['fork']['home'] != plan['fork']['home']
+            and changed['fork']['project'] == plan['fork']['project'],
+            'substitution must be independently valid and change private state only')
+    new.run(*review, '--confirm', plan['plan_id'], refused=True)
+    new.run(*review, '--sha256', checksum, '-n', refused=True)
+    require(json.loads(new.run('list', '--json')) == [] and digest(archive) == other_hash,
+            'stale review published or modified the replacement')
+    archive.rename(alternate)
+    held.rename(archive)
+    ident, candidate_tree = new.recover(key, archive, source, before, points)
     current = new.workspace(ident)
     saved = base / 'saved'
     saved.mkdir()
@@ -112,16 +141,23 @@ def exercise(base, previous, candidate):
     rollback = Host(base, previous, 'rollback')
     require(len({old.owner, new.owner, rollback.owner}) == 3, 'registry owner reused')
     require(digest(archive) == checksum, 'pre-upgrade archive overwritten')
-    restored = rollback.recover(key, archive, source, before, points)
+    restored, rollback_tree = rollback.recover(key, archive, source, before, points)
     rollback.run('exec', restored, '--', '/bin/sh', '-ec',
                  'test ! -e candidate; test "$(cat ~/note)" = "prior private note"; test -x link')
     rescue = Host(base, candidate, 'rescue')
     require(digest(post) == post_hash, 'post-upgrade archive overwritten')
     rescue.run('import', '--key', key, '--out', base / 'inert', post)
-    require(inventory(base / 'inert') == later and json.loads(rescue.run('list', '--json')) == [],
+    inert = inventory(base / 'inert')
+    require(inert == later and json.loads(rescue.run('list', '--json')) == [],
             'could not recover newer work independently without another writer')
-    print('Cold rollback: old -> candidate -> independent old fork; both archives recovered')
-    print('Dirty Git, ignored bytes, private home, pinned ancestry, wrong key, replay and authority checks passed')
+    return {
+        'archive_sha256': {'prior': checksum, 'substitute': other_hash, 'later': post_hash},
+        'inventory_sha256': {'prior': fingerprint(before), 'candidate': candidate_tree,
+                             'rollback': rollback_tree, 'later': fingerprint(later), 'inert': fingerprint(inert)},
+        'ancestry_points': len(points), 'pinned_extraction_verified': True,
+        'refused': ['wrong_key', 'changed_archive', 'wrong_archive_pin', 'approval_replay', 'host_apply'],
+        'independent_owners': True, 'inherited_grants': False,
+    }
 
 
 def main():
@@ -129,6 +165,7 @@ def main():
     for name in ('previous', 'candidate'):
         parser.add_argument('--' + name, required=True, type=Path)
         parser.add_argument('--' + name + '-sha256', required=True)
+    parser.add_argument('--receipt', type=Path, help='save a new private summary only after successful cleanup')
     args = parser.parse_args()
     require(os.getuid() != 0, 'use an ordinary account')
     require(args.previous_sha256 != args.candidate_sha256, 'two distinct builds required')
@@ -136,7 +173,14 @@ def main():
         require(digest(binary) == expected, 'untrusted binary digest')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-rollback-') as folder:
-        exercise(Path(folder), args.previous.resolve(), args.candidate.resolve())
+        report = exercise(Path(folder), args.previous.resolve(), args.candidate.resolve())
+    if args.receipt:
+        report.update(previous_sha256=args.previous_sha256, candidate_sha256=args.candidate_sha256,
+                      runner_sha256=digest(Path(__file__)), cleanup='complete')
+        with args.receipt.open('x') as stream:
+            print(json.dumps(report, sort_keys=True), file=stream)
+    print('Cold rollback: old -> candidate -> independent old fork; both archives recovered')
+    print('Dirty Git, private home, pinned ancestry, wrong key, substituted archive, replay and authority checks passed')
 
 
 if __name__ == '__main__':

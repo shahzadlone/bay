@@ -33,8 +33,11 @@ The [rollback drill](../../scripts/rust-rollback.py) uses disposable registries,
 ```sh
 python3 -I scripts/rust-rollback.py \
   --previous "$old/bay" --previous-sha256 "$old_host_sha256" \
-  --candidate "$preview/bay" --candidate-sha256 "$new_host_sha256"
+  --candidate "$preview/bay" --candidate-sha256 "$new_host_sha256" \
+  --receipt "$parent/rollback.json"
 ```
+
+The drill substitutes another valid backup made with the same key and project identity after preview. Both the old approval and the wrong archive pin must fail before a new review can succeed. `--receipt` writes a new private file only after the temporary registries are gone. Compare `prior`, `candidate` and `rollback` inventory digests; separately compare `later` with `inert`. The receipt has no file names, contents or keys. The drill deletes its synthetic backups. For a real upgrade, keep both backups; a receipt cannot restore anything.
 
 ### What does Process cost?
 
