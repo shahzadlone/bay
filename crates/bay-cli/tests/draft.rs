@@ -1741,6 +1741,88 @@ fn live_restore_requires_the_approved_original_and_current_contents() {
 }
 
 #[test]
+fn full_checks_cover_data_reachable_only_from_restore_receipts() {
+    let f = Fixture::new();
+    let base = f._dir.path();
+    fs::set_permissions(base, fs::Permissions::from_mode(0o700)).unwrap();
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "[checkpoints]\nfrequency='manual'\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let group = f.json(&["group", "create", "team", id, "-n"]);
+    f.ok(&[
+        "group",
+        "create",
+        "team",
+        id,
+        "--confirm",
+        group["plan_id"].as_str().unwrap(),
+    ]);
+    let current = ws.join("project/hello");
+    let objects = || {
+        fs::read_dir(ws.join("history/objects"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let initial = objects();
+    fs::write(&current, "private undo content").unwrap();
+    let plan = f.json(&["restore", "origin", "-n"]);
+    f.ok(&[
+        "restore",
+        "origin",
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    let receipts = f.json(&["checkpoint", "receipts"]);
+    let receipt = receipts[0]["id"].as_str().unwrap();
+    let undo = ["restore", "--undo", receipt, "-n"];
+    let verify = ["checkpoint", "verify", "--all"];
+    let check = ["group", "check", "team"];
+    assert_eq!(f.json(&verify)["verified_points"], 1);
+    assert_eq!(f.json(&check)["ok"], true);
+    f.ok(&["keygen", "../key"]);
+    let export = ["export", "--key", "../key", "--out", "../good.bay"];
+    let refuse = || {
+        f.ok(&["checkpoint", "verify", "origin"]);
+        f.bad(&verify);
+        f.bad(&undo);
+        f.bad(&export);
+        assert_eq!(f.json(&check)["ok"], false);
+        assert!(!base.join("good.bay").exists());
+        assert_eq!(read(&current), "original");
+        assert_eq!(f.json(&["checkpoint", "receipts"]), receipts);
+    };
+    let new = objects();
+    let mut added = new.difference(&initial);
+    let object = added.next().unwrap();
+    assert!(added.next().is_none());
+    let safe = base.join("saved-object");
+    fs::rename(object, &safe).unwrap();
+    refuse();
+    let mut damaged = fs::read(&safe).unwrap();
+    *damaged.last_mut().unwrap() ^= 1;
+    fs::write(object, damaged).unwrap();
+    fs::set_permissions(object, fs::Permissions::from_mode(0o400)).unwrap();
+    refuse();
+    fs::rename(&safe, object).unwrap();
+    assert_eq!(f.json(&verify)["verified_points"], 1);
+    assert_eq!(f.json(&check)["ok"], true);
+    f.ok(&export);
+    let approval = f.json(&undo);
+    f.ok(&[
+        "restore",
+        "--undo",
+        receipt,
+        "--confirm",
+        approval["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(read(&current), "private undo content");
+    assert_eq!(read(&f.src.join("hello")), "original");
+}
+
+#[test]
 fn a_damaged_rolling_point_blocks_backup_without_rewinding_the_draft() {
     let f = Fixture::new();
     let base = f._dir.path();

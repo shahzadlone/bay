@@ -229,6 +229,15 @@ pub fn undo_restore(ws: &Path, receipt: &str, policy: BeforeRestore) -> Result<(
 }
 
 impl Store {
+    // Receipts outlive rolling points and even a history reset. Check the
+    // stored preimages without requiring that Undo is currently applicable.
+    pub fn verify_receipts(&self) -> Result<()> {
+        for receipt in &self.state.receipts {
+            self.undo_tree(receipt)?.verify(&self.objects)?;
+        }
+        Ok(())
+    }
+
     pub fn undo_tree(&self, receipt: &Receipt) -> Result<Tree> {
         let tree: Tree = disk::unseal(&self.manifests, &receipt.undo)?;
         check(
