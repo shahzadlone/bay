@@ -420,6 +420,8 @@ def reboot(lab, args, cmd, env):
     boots = {Path('/proc/sys/kernel/random/boot_id').read_text().strip()}
     saved = {}
     previous = None
+    acknowledgment = None
+    expect_stop = args.after_stop in ('minimal', 'explicit')
     for phase in ('seed', 'cut', 'resume'):
         require(lab.admit()['available_mib'] > 6656, 'reserve 5 GiB before boot')
         argv = cmd.copy()
@@ -427,7 +429,7 @@ def reboot(lab, args, cmd, env):
         if args.active_writer:
             argv[argv.index('-append') + 1] += ' baywriter=1'
         if args.after_stop:
-            argv[argv.index('-append') + 1] += ' baystop=1'
+            argv[argv.index('-append') + 1] += ' baystop=' + args.after_stop
         if args.inflight:
             argv[argv.index('-append') + 1] += ' bayinflight=1'
         with subprocess.Popen(argv, env=env, cwd=lab.root, stdin=subprocess.DEVNULL,
@@ -446,12 +448,23 @@ def reboot(lab, args, cmd, env):
                         and plan['binding'] == '/scratch/original',
                         f"unexpected recovery plan: phase={plan['phase']} network={plan['network']} binding={plan['binding']}")
                 rows = json.loads(read('points'))
+                stopped = phase == 'resume' and expect_stop
                 require(rows[-1]['protected'] and rows[-1]['id'] == 'origin'
-                        and len(rows) == 1 + len(saved), 'unexpected checkpoint after boot')
+                        and len(rows) == 1 + len(saved) + int(stopped), 'unexpected checkpoint after boot')
                 trees = {key: read(key) for key in ('project', 'home', 'history')}
                 points = {p['id']: read('tree-' + p['id']) for p in reversed(rows)}
                 require(points['origin'] == original, 'Beginning differs from pre-enrollment checkout')
-                for row in rows[:-1]:
+                if stopped:
+                    stop = rows[0]
+                    require(acknowledgment == 'stopped · ' + stop['id']
+                            and stop['cause'] == 'stop' and stop['reason'] == 'operator'
+                            and stop['explicit_stop'] == (args.after_stop == 'explicit')
+                            and stop['parent'] == previous[1][0]['id']
+                            and stop['sequence'] == previous[1][0]['sequence'] + 1
+                            and points[stop['id']] == previous[2]['project'],
+                            'Stop acknowledgment, metadata or active writer tree mismatch')
+                    require(trees['history'] != previous[2]['history'], 'no change to checkpoint storage')
+                for row in rows[int(stopped):-1]:
                     require(points[row['id']] == saved[row['label']], 'wrong extracted checkpoint')
                 return plan['id'], rows, trees, points
 
@@ -474,7 +487,14 @@ def reboot(lab, args, cmd, env):
                                  recovered=observed, outcome=outcome)
                         print('Final unsynced byte after guest loss:', outcome)
                         previous[2]['project'] = observed
-                    require(resumed == previous, 'reboot changed identity, files or retained history')
+                    if expect_stop and phase == 'resume':
+                        require(resumed[0] == previous[0] and resumed[1][1:] == previous[1]
+                                and all(resumed[2][t] == previous[2][t] for t in ('home', 'project'))
+                                and all(resumed[3][k] == v for k, v in previous[3].items()),
+                                'Stop changed identity, files or previously retained history')
+                        previous = resumed
+                    else:
+                        require(resumed == previous, 'reboot changed identity, files or retained history')
                 if phase != 'resume':
                     saved[phase] = read('saved')
                     current = snapshot()
@@ -492,8 +512,10 @@ def reboot(lab, args, cmd, env):
                         unflushed = read('unsynced-project')
                         require(unflushed != previous[2]['project'], 'no observable unsynced change')
                     else:
-                        read('durable')
+                        acknowledgment = read('durable')
                     child.kill()
+                    if args.after_stop == 'manual':
+                        require(acknowledgment == 'stopped · no new checkpoint', 'unexpected Manual Stop reply')
                     require(child.wait(timeout=6) == -signal.SIGKILL, 'guest did not lose power')
                 else:
                     read('done')
@@ -560,7 +582,8 @@ def main():
                       help='recover an encrypted OMP overwrite without the source or native caches')
     cut = parser.add_mutually_exclusive_group()
     cut.add_argument('--active-writer', action='store_true', help='interrupt an active offline Process job during --reboot')
-    cut.add_argument('--after-stop', action='store_true', help='cut immediately after Manual Stop without guest sync')
+    cut.add_argument('--after-stop', choices=('manual', 'minimal', 'explicit'), nargs='?', const='manual',
+                     help='cut after stopping an attached writer without guest sync')
     parser.add_argument('--inflight', action='store_true', help='also cut after a separate unsynced one-byte overwrite')
     parser.add_argument('--boot', type=Path, default=os.getenv('BAY_QEMU_BOOT'),
                         required=not os.getenv('BAY_QEMU_BOOT'))
@@ -602,7 +625,7 @@ def main():
         elif args.inflight:
             print('Verified synced state independently of the last unsynced byte; guest stopped.')
         elif args.after_stop:
-            print('Verified both dirty roots after acknowledged Manual Stop and immediate guest loss; no extra point.')
+            print(f'Verified both dirty roots and {args.after_stop} history after Stop and immediate guest loss.')
         elif args.reboot:
             print('Verified orderly shutdown and abrupt QEMU loss after sync; guest stopped.')
         else:

@@ -22,6 +22,16 @@ Linux x86-64 debug CLI `aab1938f9cdf18b07a7c4ab02f845e62f48415f872ccf25772ded952
 - [Grace PTY](../scripts/rust-grace.py): a private file without read permission blocked Stop; the existing shell resumed, wrote again, and a retry produced one Stop point despite a dangling link and FIFO. [Workspace PTYs](../scripts/rust-workspaces.py), [adapter disconnect](../scripts/rust-adapter.py), 73 CLI/Draft tests, Clippy and code-shape checks passed. Run each script with `--bay "$BAY"` in a delegated disposable scope.
 - This tests a guest kernel loss, not host hardware loss or an application's unwritten buffers. The supervisor still needs qualification with a real agent under power loss on the release candidate.
 
+**Attached writer follow-up, same binary.** The current fixture replaces the trusted edits with an attached, offline `bay open` workload. It checks the writer lease, client liveness and populated cgroup before Stop. The sandbox overwrites both existing bytes, then sleeps without a sync. The host compares independent inventories from before Stop with the next boot, verifies every checkpoint and checks the live project and private home again inside the sandbox.
+
+| Additional flags after `--reboot` | Observed after immediate guest loss |
+|---|---|
+| `--after-stop minimal` | Default Stop: four points including Beginning. Exactly one operator Stop, matching the acknowledged ID and the pre-Stop project. |
+| `--after-stop manual` | Manual policy: no new point, unchanged history and both writes present. |
+| `--after-stop explicit` | Manual policy with `bay stop ID --checkpoint`: one additional operator point marked explicit, matching the acknowledgment and project. |
+
+All earlier points, parent links and the original checkout survived. Plain reboot, active writer and active writer with `--inflight` passed separately; only the last intentionally unsynced write reverted. Missing reboot, incompatible writer options and unknown policy names were refused.
+
 #### Real coding archive across kernels · 2026-12-21 · D2/D4 Partial
 
 Linux x86-64, host `4581193b2b26c2eddb6833519499afc2e137e0d186b3eeadf23f0b897b8effbf`. Run the [daily driver](../scripts/rust-daily.py) in the guarded 5 GiB, no-swap scope with the pinned local fixtures and paired boot directory:

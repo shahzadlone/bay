@@ -30,6 +30,8 @@ if [ "$(id -u)" = 0 ]; then
             mv /usr/lib/libncursesw.so.6* /lib/
             mv /usr/lib64/libncursesw.so.6 /usr/lib/
             mount -t cgroup2 none /sys/fs/cgroup
+            mkdir -p /dev/pts
+            mount -t devpts -o mode=0620,ptmxmode=0666 devpts /dev/pts
             group=/sys/fs/cgroup/operator
             mkdir "$group"
             chown dev:dev "$group" "$group/cgroup.procs" "$group/cgroup.threads"
