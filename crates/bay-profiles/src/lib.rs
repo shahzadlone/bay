@@ -17,7 +17,7 @@ use std::io;
 
 pub use catalog::{bundle, follower_files, pin, pin_vm, resolve, settings};
 pub use cli::run;
-pub use home::{BeginAdoption, adopt, install, verify, verify_pins};
+pub use home::{BeginAdoption, adopt, install, review_home, verify, verify_pins};
 pub use tracking::source_notices;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

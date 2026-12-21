@@ -451,7 +451,16 @@ fn immutable_snapshots_and_cross_profile_collisions() -> Result<()> {
     let path = daily(src.path());
     let one = publish(r, "daily", &path)?;
     assert_eq!(one, publish(r, "also", &path)?);
-    let names = ["daily".to_string(), "also".to_string()];
+    let names = [pin(r, "daily")?, pin(r, "also")?];
+    let mut output = Vec::new();
+    crate::review_home(r, &names[..1], &mut output)?;
+    let review = String::from_utf8(output).unwrap();
+    assert!(review.contains("daily: managed /home/dev/.vimrc (11 bytes)"));
+    assert!(review.contains("daily: seed /home/dev/.omp/agent/config.yml"));
+    assert!(!review.contains("set number") && !review.contains("theme: day"));
+    let mut rejected = Vec::new();
+    assert!(crate::review_home(r, &names, &mut rejected).is_err());
+    assert!(rejected.is_empty());
     assert!(install(r, ws.path(), &names, false).is_err());
     assert!(!ws.path().join("home/.vimrc").exists());
     let immutable = r.join(format!("profiles/daily/{one}/profile.toml"));

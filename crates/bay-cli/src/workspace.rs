@@ -375,7 +375,7 @@ fn enrollment_review(
         .map(|tool| (tool.name, &tool.path, &tool.digest))
         .collect();
     let hash = config::digest(&(
-        "enroll-v4",
+        "enroll-v5",
         meta.dev(),
         meta.ino(),
         locked,
@@ -384,6 +384,34 @@ fn enrollment_review(
         low,
     ))?;
     Ok(format!("{}:{hash}", locked.id))
+}
+
+fn review_access(root: &Path, cfg: &Config) -> Result<()> {
+    let project = if cfg.workspace.original().is_some() {
+        "original folder; writes immediately affect the host"
+    } else if cfg.workspace.exchange {
+        "private copy; Apply requires separate host approval"
+    } else if cfg.workspace.source.is_some() {
+        "private copy; host exchange disabled"
+    } else {
+        "empty private project; host exchange disabled"
+    };
+    eprintln!("Writable: /work/repo ({project}), /home/dev (private), /tmp (temporary)");
+    if cfg.network.mode == "balanced" {
+        eprintln!("Network: Balanced starts without service grants. No direct Internet access.");
+    } else {
+        eprintln!("Network: Off. No external routes.");
+    }
+    eprintln!(
+        "Recovery: Bay verifies Beginning before publishing. Project checkpoints do not back up the private home."
+    );
+    if !cfg.pins.is_empty() {
+        eprintln!(
+            "Profile files readable by the workload (seed = initial copy; managed = checked on cold start):"
+        );
+        bay_profiles::review_home(root, &cfg.pins, &mut io::stderr().lock())?;
+    }
+    Ok(())
 }
 
 fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
@@ -463,6 +491,7 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
         eprintln!("  {field}: {source}");
     }
     locked.origins = Some(origins);
+    review_access(root, &locked)?;
     if let Some(original) = workspace.original() {
         eprintln!(
             "Edits and deletions immediately change {original:?}. Keep all external writers stopped while Bay owns it."

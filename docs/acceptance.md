@@ -14,6 +14,8 @@
 
 ### Post-candidate admission checks
 
+2026-12-21 · **D0/W2 partial · Linux development host** `c9f9a9630dc1d8cbba2af4c76e4da25f0195a449ae639590ecf1aabfba96e6d3`. Enrollment distinguishes Live, Draft with and without exchange, and empty roots. The guarded `scripts/rust-workspaces.py --bay "$PWD/target/debug/bay"` PTYs verified writable paths, network and recovery warnings before approval, stale review refusal and clean cancellation. `cargo test --locked --offline -p bay-profiles --lib` and `cargo test --locked --offline -p bay-cli --bin bay --test draft --test groups` passed 92 cases, including a private profile destination preview without source paths or contents, and refusal of overlapping mappings before any listing. CLI Clippy and Defra code shape passed. Regenerate enrollment tokens before using this build. This is not the nominated host; release qualification still needs a combined run.
+
 2026-12-21 · **D1/D4 partial · independent turns, not a combined pass.** On the frozen Linux host `4ff72ba4a` and OMP `1089af27…30f1d`, use the guarded [daily runner](../scripts/rust-daily.py) with the card’s `--qwen3 "$gguf"` and one option at a time. Both scenarios use disposable Process Drafts, real local inference, no account, and check the original tree and outside fixtures after the turn. Both refused to run without `--qwen3`.
 
 - `--nested-only`: an extension in a confined parent launched a second OMP. Its canary and denied-route probes passed, one generation returned `33` in both the child transcript and parent output, and the project stayed unchanged. This tests a child, not model-selected delegation.

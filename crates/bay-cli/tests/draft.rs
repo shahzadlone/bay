@@ -624,6 +624,13 @@ fn profile_head_changes_require_review_for_each_follower() {
         ]);
     };
     publish("set number\n");
+    let preview = f.run(&["enroll", "review", "--empty", "--profile", "daily", "-n"]);
+    let report = String::from_utf8(preview.stderr).unwrap();
+    assert!(preview.status.success(), "{report}");
+    assert!(report.contains("empty private project; host exchange disabled"));
+    assert!(report.contains("daily: managed /home/dev/.vimrc (11 bytes)"));
+    assert!(!report.contains("set number") && !report.contains(vim.to_str().unwrap()));
+    assert!(preview.stdout.is_empty());
     let enroll = |name: &str| {
         let id = f.ok(&["enroll", name, "--empty", "--profile", "daily", "--yes"]);
         f.root.join("workspaces").join(id).join("home/.vimrc")
@@ -2989,6 +2996,13 @@ fn inventory_includes_ignored_files_without_disclosing_contents_or_control_seque
     std::os::unix::fs::symlink("hello", f.src.join("link")).unwrap();
     fs::write(f.src.join("unsafe\n\x1b[2J"), "not shown").unwrap();
     let args = ["enroll", "demo", "--from", ".", "--quiesced"];
+    let exchange = f.run(&[&args[..], &["--allow-exchange", "-n"]].concat());
+    assert!(exchange.status.success());
+    assert!(
+        String::from_utf8(exchange.stderr)
+            .unwrap()
+            .contains("private copy; Apply requires separate host approval")
+    );
     let (token, output) = enrollment_review(&f, &[&args[..], &["--inventory"]].concat());
     for (kind, path) in [
         ("file", ".env"),

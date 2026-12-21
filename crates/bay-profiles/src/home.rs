@@ -338,6 +338,44 @@ pub fn adopt(root: &Path, ws: &Path, names: &[String], begin: impl BeginAdoption
     apply(root, ws, names, false, begin)
 }
 
+fn selection(root: &Path, names: &[String]) -> Result<Vec<Snapshot>> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    require(names.len() <= 128, "oversized profile selection")?;
+    let catalog = Catalog::open(root, false)?;
+    let mut profiles = Vec::with_capacity(names.len());
+    let mut size = 0;
+    for name in names {
+        let snapshot = catalog.snapshot(name)?;
+        for entry in &snapshot.bundle.files {
+            size += entry.text.len();
+        }
+        require(size <= crate::model::TOTAL, "oversized profile selection")?;
+        profiles.push(snapshot);
+    }
+    validate_profiles(&profiles)?;
+    Ok(profiles)
+}
+
+/// Validate the complete initial selection before showing any destinations.
+/// Neither the original host paths nor the supplied file contents are printed.
+pub fn review_home(root: &Path, pins: &[String], out: &mut dyn Write) -> Result<()> {
+    for profile in selection(root, pins)? {
+        for entry in profile.bundle.files {
+            writeln!(
+                out,
+                "  {}: {} /home/dev/{} ({} bytes)",
+                profile.name,
+                entry.mode.label(),
+                entry.to,
+                entry.text.len()
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn apply(
     root: &Path,
     ws: &Path,
@@ -360,26 +398,7 @@ fn apply(
         }
         return Ok(());
     }
-    let mut profiles = Vec::new();
-    if !names.is_empty() {
-        let catalog = Catalog::open(root, false)?;
-        let mut size = 0;
-        for name in names {
-            let snapshot = catalog.snapshot(name)?;
-            size += snapshot
-                .bundle
-                .files
-                .iter()
-                .map(|entry| entry.text.len())
-                .sum::<usize>();
-            require(
-                size <= crate::model::TOTAL && profiles.len() < 128,
-                "oversized profile selection",
-            )?;
-            profiles.push(snapshot);
-        }
-    }
-    validate_profiles(&profiles)?;
+    let profiles = selection(root, names)?;
     if dry_run {
         old.report(&mut io::stdout().lock(), &profiles)?;
     }

@@ -279,6 +279,14 @@ def enrollment_review(base, cwd, env):
         try:
             wait(b'Type create to approve:')
             assert b'Source SHA-256:' in screen
+            assert b'/home/dev (private), /tmp (temporary)' in screen
+            assert b'verifies Beginning before publishing' in screen
+            if case == 'live':
+                assert b'original folder; writes immediately affect the host' in screen
+                assert b'Network: Off. No external routes.' in screen
+            else:
+                assert b'private copy; host exchange disabled' in screen
+                assert b'Balanced starts without service grants' in screen
             expected = 0 if case == 'live' else sum(p.stat().st_size for p in cwd.rglob('*') if p.is_file() and not p.is_symlink())
             assert f'New working copy: {expected} logical bytes'.encode() in screen, screen[-800:]
             assert b'not an independent backup' in screen
