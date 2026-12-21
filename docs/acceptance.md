@@ -14,6 +14,20 @@
 
 ### Post-candidate admission checks
 
+#### Real coding archive across kernels · 2026-12-21 · D2/D4 Partial
+
+Linux x86-64, host `4581193b2b26c2eddb6833519499afc2e137e0d186b3eeadf23f0b897b8effbf`. Run the [daily driver](../scripts/rust-daily.py) in the guarded 5 GiB, no-swap scope with the pinned local fixtures and paired boot directory:
+
+```sh
+python3 -IB scripts/rust-daily.py --bay "$KIT/bay" --omp "$OMP" --qwen3 "$gguf" \
+  --session-continuation-only --recovery-boot "$BAY_QEMU_BOOT"
+```
+
+- **One archive, two restores.** After two real Qwen3 coding turns and injected branch reminders, the driver exported 180,110,319 bytes, deleted the original registry and checkout, and continued the recovered branch for two more real turns via explicit open and console. Each turn produced one verified write and passed the held-out inputs. The driver shut down inference, removed the replay registry and checked the original archive digest before the second recovery. The archive covers the first two turns, not the later two.
+- **Offline QEMU.** The guest independently matched the project, portable home and history inventories. With the restored OMP home moved aside, it opened the checkpoint with a separate key, reproduced the journal under a new ID, verified the change sidecar, active synthetic PNG and private note, and refused duplicate approval. No selection, project rewrite, guest inference, visual interpretation or second physical device claimed.
+- **Adverse results retained.** Closing the HTTP bridge alone left the model resident and tripped the scope reserve. The runner now waits for its model to exit and checks headroom for the entire guest before launch. Sharing the archive’s initramfs left insufficient recovery space. Staging now uses a separate bounded 768 MiB tmpfs inside the same 1,536 MiB guest, with Bay’s 256 MiB reserve intact. An initial full-home comparison incorrectly expected excluded account state and stale sockets. Only the source expectation now omits OMP account files and its two known daemon endpoints when sockets. Neither restored inventory is filtered.
+- Repeated the three standalone guest paths below and the scripted host large-write drill. All passed; the unsynced byte again reverted. `--recovery-boot` without session continuation was rejected. These results do not change the independent reviewer or adoption gates.
+
 #### Diskless encrypted conversation recovery · 2026-12-21 · D2/D4 Partial
 
 [Same extracted `4581193b…` kit](#one-conversation-with-media-coding-and-recovery--2026-12-21--d2d4-partial). On a quiet Linux x86-64 KVM host, use the paired `BAY_QEMU_BOOT` and synthetic fixture inputs from the cold recovery protocol. Run sequentially under the existing resource guards:

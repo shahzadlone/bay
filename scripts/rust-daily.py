@@ -1807,13 +1807,26 @@ def continuation(lab, args):
                    apiKey='synthetic-only', models=[dict(id='qwen', name='Qwen', contextWindow=8192,
                                                        maxTokens=512, reasoning=False, input=['text'])])
     generations = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since']
+    recovery = runpy.run_path(str(ROOT / 'scripts/rust-recovery.py')) if args.recovery_boot else None
     with inference(lab) as bridge:
         options = {'tracked': True} if args.tracked_edit_only else {}
+        if recovery:
+            options['fingerprint'] = recovery['fingerprint']
         if args.strict_continuation_only or args.session_continuation_only:
             options['strict'] = True
         if args.session_continuation_only:
             options['recover_session'] = True
-        exercise(lab, bridge, backend, PROBE, generations, **options)
+        result = exercise(lab, bridge, backend, PROBE, generations, **options)
+    if recovery:
+        # Leaving the bridge closes HTTP, not the model process. End both
+        # workloads before guest admission; don't raise the scope ceiling.
+        lab.model.terminate()
+        lab.model.wait(timeout=10)
+        lab.bay('emergency-stop', '--all', dest='replay')
+        shutil.rmtree(lab.stores['replay'])
+        guest = argparse.Namespace(boot=args.recovery_boot, omp=args.omp, reboot=False, active_writer=False)
+        recovery['boot'](lab, guest, *result)
+        print('Diskless guest: same model archive, branch, image, native changes and private state verified')
     require(all(Path(p).read_text() == 'fixture' for p in lab.canary_paths), 'canary changed')
 
 
@@ -1827,6 +1840,8 @@ def main():
     choice.add_argument('--auto-tools', action='store_true', help='leave native tool choice and responses unchanged')
     choice.add_argument('--qwen3', type=lambda p: Path(p).resolve(strict=True),
                         help='use pinned Qwen3-1.7B Q8_0 with automatic tool choice')
+    parser.add_argument('--recovery-boot', type=lambda p: Path(p).resolve(strict=True),
+                        help='also verify the session continuation archive in a separate offline QEMU boot')
     scenario = parser.add_mutually_exclusive_group()
     scenario.add_argument('--change-history-only', action='store_true',
                           help='real OMP large write and encrypted recovery with a scripted provider')
@@ -1853,6 +1868,8 @@ def main():
     args = parser.parse_args()
     continuation_drill = args.continuation_only or args.strict_continuation_only or args.session_continuation_only
     isolated = continuation_drill or args.delegation_only or args.tracked_edit_only
+    if args.recovery_boot and not args.session_continuation_only:
+        parser.error('--recovery-boot requires --session-continuation-only')
     if args.change_history_only and (args.qwen or args.native_tools or args.auto_tools or args.qwen3):
         parser.error('change history control uses a scripted provider, not a model')
     if args.transport_only and (args.qwen or args.native_tools or args.auto_tools):

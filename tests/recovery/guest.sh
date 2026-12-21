@@ -38,6 +38,9 @@ if [ "$(id -u)" = 0 ]; then
         /ldconfig -X -i -f /dev/null /lab
     else
         for disk in /sys/block/*; do test ! -e "$disk/device"; done
+        # Keep cold staging separate from the initramfs containing the
+        # encrypted archive. The normal 256 MiB Bay reserve still applies.
+        mount -t tmpfs -o size=768m,mode=0700 tmpfs /scratch
     fi
     chown dev:dev /scratch
     cd /scratch
@@ -112,15 +115,25 @@ ws="$BAY_HOME/workspaces/$id"
 test ! -e "$ws/broker.json"
 for tree in project home; do report "fork-$tree" inventory "$ws/$tree"; done
 if grep -qw baysession=1 /proc/cmdline; then
-    IFS= read -r point
-    test ! -e "$ws/home/.omp"
+    read -r point image
+    if test "$image" = none; then
+        test ! -e "$ws/home/.omp"
+    fi
     verify_session() { bay checkpoint verify "$point" --id "$id" --ancestry --key "$1"; }
     if verify_session "$PWD/key" >unexpected 2>error; then exit 1; fi
     test ! -s unexpected
     grep -q 'archive authentication failed' error
     rm key
-    echo BAY session-key
     report before-session inventory "$ws/home"
+    if test "$image" != none; then
+        # Full D4 backup: withhold the warm state after inventory, before
+        # the host sends the conversation key. Keep the private note.
+        test -f "$ws/home/.omp/agent/blobs/$image"
+        mv "$ws/home/.omp" withheld
+        test ! -e "$ws/home/.omp"
+        note=$(sha256sum "$ws/home/private-note")
+    fi
+    echo BAY session-key
     IFS= read -r encoded
     printf '%s' "$encoded" | base64 -d > conversation
     unset encoded
@@ -136,6 +149,10 @@ if grep -qw baysession=1 /proc/cmdline; then
     test -f "$1"
     printf 'BAY session-sha %s\n' "$(sha256sum < "$1" | cut -d ' ' -f1)"
     report session-side inventory "${1%.jsonl}"
+    if test "$image" != none; then
+        test "$(sha256sum "$ws/home/private-note")" = "$note"
+        printf 'BAY session-image %s\n' "$(sha256sum < "$ws/home/.omp/agent/blobs/$image" | cut -d ' ' -f1)"
+    fi
     report after-project inventory "$ws/project"
     report after-entry bay entry status --id "$id"
     before=$(inventory "$ws/home")

@@ -34,10 +34,18 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 from rust_routes import inventory
 
 
-def fingerprint(root):
+def fingerprint(root, *, omp_source=False):
     entries = inventory(root, ('.',))
     h = hashlib.sha256()
     for name, (mode, value) in sorted(entries.items()):
+        if omp_source:
+            # The archive must exclude native account state and stale sockets.
+            # Never filter the destination inventory, or an accidental copy
+            # could pass. A regular file at an endpoint path still counts.
+            if name in ('.omp/agent/auth.json', '.omp/agent/agent.db') or name.startswith('.omp/agent/agent.db-'):
+                continue
+            if stat.S_ISSOCK(mode) and name in ('.omp/run/daemon/daemon.sock', '.omp/run/daemon/touch.sock'):
+                continue
         path = '.' if name == '.' else './' + name
         h.update(f'{mode:x}\t{path}\t{value or ""}\n'.encode())
     return h.hexdigest()
@@ -159,7 +167,7 @@ def capture_session(lab, omp, archive, key):
         shutil.rmtree(lab.root / 'original')
         shutil.rmtree(lab.stores['daily'])
         lab.note('source-deleted')
-        return owner, ident, trees, history, (point, session_key, sid, info, transcript, side)
+        return owner, ident, trees, history, (point, session_key, sid, info, transcript, side, None)
     finally:
         if 'daily' in lab.stores and (lab.stores['daily'] / 'owner').is_file():
             # Permit only cleanup after guard rejection, as in close_daily.
@@ -171,7 +179,8 @@ def assemble(lab, args, archive):
     # Use the paired shell and newc writer, but no pair network drivers or probes.
     builder = runpy.run_path(str(ROOT / 'scripts/rust-qemu-image.py'))
     target = lab.root / 'recovery.cpio'
-    lab.note('boot-inputs', kernel=digest(args.boot / 'kernel'), initrd=digest(lab.image),
+    initrd = args.boot / 'initrd'
+    lab.note('boot-inputs', kernel=digest(args.boot / 'kernel'), initrd=digest(initrd),
              cli=digest(lab.bin), host_boot=Path('/proc/sys/kernel/random/boot_id').read_text().strip())
     binaries = {'bay': lab.bin, 'recovery-init': ROOT / 'tests/recovery/guest.sh',
                 'lib64/ld-linux-x86-64.so.2': Path('/usr/lib64/ld-linux-x86-64.so.2')}
@@ -191,7 +200,7 @@ def assemble(lab, args, archive):
         for name in ('libcap.so.2', 'libgcc_s.so.1', 'libreadline.so.8', 'libc.so.6'):
             binaries['usr/lib/' + name] = Path('/usr/lib') / name
         binaries['usr/lib64/ld-linux-x86-64.so.2'] = binaries['lib64/ld-linux-x86-64.so.2']
-    with target.open('xb') as out, lab.image.open('rb') as base:
+    with target.open('xb') as out, initrd.open('rb') as base:
         shutil.copyfileobj(base, out)
         cpio = builder['Newc'](out)
         for name in ('lab', 'lib64'):
@@ -300,10 +309,10 @@ ttl_seconds=60
 
 
 def recover_session(lab, receive, send, state, source, target, trees):
-    point, key, sid, info, transcript, side = state
-    send(point.encode())
-    receive('session-key')
+    point, key, sid, info, transcript, side, image = state
+    send(f'{point} {image or "none"}'.encode())
     require(receive('before-session') == trees['home'], 'failed verification mutated private home')
+    receive('session-key')
     send(base64.b64encode(key.read_bytes()))
     key.unlink()
     require(json.loads(receive('checked')) == dict(workspace=target, source=source, verified_points=1,
@@ -323,6 +332,8 @@ def recover_session(lab, receive, send, state, source, target, trees):
     expected = hashlib.sha256(b''.join(lines)).hexdigest()
     require(receive('session-sha') == expected and receive('session-side') == side,
             'native journal or change history differs after guest recovery')
+    if image:
+        require(receive('session-image') == image, 'active media was not independently recovered')
     require(receive('after-project') == trees['project'] and json.loads(receive('after-entry'))['omp'] is None,
             'session-only import changed files or selected the import')
     receive('session-replay-denied')
@@ -501,21 +512,32 @@ def run(lab, args):
             expected = capture_session(lab, args.omp, archive, key)
         elif not args.reboot:
             expected = capture(lab, archive, key)
-        image = assemble(lab, args, None if args.reboot else archive)
-        require(lab.admit()['available_mib'] > 6656, 'reserve 5 GiB after guest boot')
-        env = {'LD_LIBRARY_PATH': os.environ['BAY_QEMU_LIB']} if os.getenv('BAY_QEMU_LIB') else {}
-        cmd = [os.getenv('BAY_QEMU', '/usr/bin/qemu-system-x86_64'), '-no-user-config', '-nodefaults',
-               '-no-reboot', '-display', 'none', '-nic', 'none', '-monitor', 'none', '-serial', 'stdio',
-               '-sandbox', 'on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny',
-               '-L', args.boot, '-bios', args.boot / 'bios.bin', '-kernel', args.boot / 'kernel',
-               '-machine', 'q35,accel=kvm', '-cpu', 'host', '-m', '1536', '-smp', '2', '-initrd', image,
-               '-append', 'console=ttyS0 quiet panic=1 rdinit=/recovery-init']
-        if args.omp:
-            cmd[-1] += ' baysession=1'
-        if args.reboot:
-            reboot(lab, args, cmd, env)
-            lab.admit()
-            return
+        else:
+            expected = None
+        boot(lab, args, archive, key, expected)
+
+
+def boot(lab, args, archive, key, expected):
+    image = assemble(lab, args, None if args.reboot else archive)
+    if not args.reboot:
+        print('Cold guest input bytes: archive', archive.stat().st_size, 'initrd', image.stat().st_size)
+    admission = lab.admit()
+    require(admission['available_mib'] > 6656, 'reserve 5 GiB after guest boot')
+    ceiling = int((lab.cg / 'memory.max').read_text()) // 2**20
+    require(ceiling - admission['scope_memory_mib'] > 1536 + 900,
+            f'insufficient scope headroom for guest: {admission}')
+    env = {'LD_LIBRARY_PATH': os.environ['BAY_QEMU_LIB']} if os.getenv('BAY_QEMU_LIB') else {}
+    cmd = [os.getenv('BAY_QEMU', '/usr/bin/qemu-system-x86_64'), '-no-user-config', '-nodefaults',
+           '-no-reboot', '-display', 'none', '-nic', 'none', '-monitor', 'none', '-serial', 'stdio',
+           '-sandbox', 'on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny',
+           '-L', args.boot, '-bios', args.boot / 'bios.bin', '-kernel', args.boot / 'kernel',
+           '-machine', 'q35,accel=kvm', '-cpu', 'host', '-m', '1536', '-smp', '2', '-initrd', image,
+           '-append', 'console=ttyS0 quiet panic=1 rdinit=/recovery-init']
+    if args.omp:
+        cmd[-1] += ' baysession=1'
+    if args.reboot:
+        reboot(lab, args, cmd, env)
+    else:
         with subprocess.Popen(cmd, env=env, cwd=lab.root, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
             try:
@@ -523,7 +545,7 @@ def run(lab, args):
             finally:
                 if child.poll() is None:
                     child.kill()
-        lab.admit()
+    lab.admit()
 
 
 def main():

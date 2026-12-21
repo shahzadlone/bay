@@ -75,7 +75,7 @@ def verified_writes(messages, filename):
     return calls
 
 
-def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_session=False):
+def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_session=False, fingerprint=None):
     root = lab.root
     source = root / 'coding-source'
     source.mkdir()
@@ -105,7 +105,7 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
               '--no-skills', '--no-rules', '--no-extensions', '--auto-approve',
               *(['--no-tools'] if strict else []), '--tools', 'write',
               '--system-prompt-template', '/home/dev/.omp/agent/coding.md']
-    run('init')
+    owner = run('init')
     ident = run('enroll', 'coding', '--from', source, '--quiesced', '--network', 'balanced',
                 '--omp-binary', lab.image, '--entry', 'omp', '--yes', '--', *preset)
     ws = lab.stores[dest] / 'workspaces' / ident
@@ -186,6 +186,12 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
             require(proof['backup_sha256'] == pin and proof['verified']['projects'] == [ident],
                     'wrong archived conversation generation')
             expected = inventory(ws, ('project', 'home/.omp/agent/sessions'))
+            if fingerprint:
+                trees = {part: fingerprint(ws / part, omp_source=part == 'home')
+                         for part in ('project', 'home', 'history')}
+                history = json.loads(run('checkpoint', 'list', '--id', ident))
+                native = (home / journal).read_bytes()
+                source_session = sid
             run('emergency-stop', '--all')
             shutil.rmtree(source)
             shutil.rmtree(lab.stores[dest])
@@ -197,6 +203,8 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
             require(inventory(ws, ('project', 'home/.omp/agent/sessions')) == expected,
                     'independent restore lost project or native lineage')
             require(json.loads(run('plan', ident))['network'] == 'off', 'fork inherited network')
+            if fingerprint:
+                require(fingerprint(ws / 'home') == trees['home'], 'unexpected private home changes in local fork')
             if recover_session:
                 # No original journal to resume. The competing journal remains.
                 prior_bytes = (home / journal).read_bytes()
@@ -236,6 +244,8 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
                         'existing-file native base missing or modified')
                 require((home / decoy_path).read_bytes() == decoy_bytes, 'restore changed decoy')
                 require((home / 'blobs' / image).read_bytes() == pixel, 'import depended on cached media')
+                if fingerprint:
+                    side = fingerprint(recovered.with_suffix(''))
                 print('Encrypted OMP fork: private previews, original pre-edit bytes and exact entries restored under a new ID')
             binaries = root / 'replay-tools'
             binaries.mkdir()
@@ -393,3 +403,7 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
         print('Herdr Qwen3:', name, 'passed; stable session, scoped write, model revoked before test')
     if recover_session:
         print('Active synthetic image and private note survived cold reentry, no-cache import and console continuation')
+    if fingerprint:
+        require(digest(archive) == pin, 'archive changed after model continuation')
+        state = point, session_key, source_session, saved_inventory, native, side, image
+        return archive, key, (owner, source_id, trees, history, state)
