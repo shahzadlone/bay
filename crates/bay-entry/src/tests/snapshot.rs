@@ -491,9 +491,27 @@ fn omp_only_omits_verified_media_mirrors() -> Result<()> {
     let baseline = snapshot(ws, "omp", OTHER, CWD)?;
     let local = file.with_extension("").join("local");
     fs::create_dir_all(&local)?;
-    let mirror = local.join("image-0123456789abcdef.webp");
-    fs::write(&mirror, b"picture")?;
+    for name in [
+        "image-0123456789abcdef.webp",
+        "image-abc.jpg",
+        "image-1.gif",
+        "image-141782ff79f7da4b.png",
+    ] {
+        fs::write(local.join(name), b"picture")?;
+    }
     assert_eq!(snapshot(ws, "omp", OTHER, CWD)?, baseline);
+    for bad in [
+        "image-.png",
+        "image-xyz.png",
+        "image-123456789abcdef01.png",
+        "image-123.png.jsonl",
+        "image-123.zip",
+    ] {
+        fs::write(local.join(bad), b"picture")?;
+        assert!(snapshot(ws, "omp", OTHER, CWD).is_err());
+        fs::remove_file(local.join(bad))?;
+    }
+    let mirror = local.join("image-141782ff79f7da4b.png");
     fs::write(&mirror, b"unreferenced")?;
     assert!(snapshot(ws, "omp", OTHER, CWD).is_err());
     fs::write(&mirror, b"picture")?;

@@ -114,10 +114,16 @@ fn mirrors(root: &File, journal: &Journal<'_>) -> Result<()> {
         if matches!(name, "." | "..") {
             continue;
         }
+        // OMP uses an unpadded hexadecimal hint and the image subtype.
+        // Neither establishes identity: the entire file must match below.
         let valid = name
             .strip_prefix("image-")
-            .and_then(|n| n.strip_suffix(".webp"))
-            .is_some_and(|key| key.len() == 16 && key.bytes().all(|b| b.is_ascii_hexdigit()));
+            .and_then(|n| n.split_once('.'))
+            .is_some_and(|(key, ext)| {
+                matches!(ext, "webp" | "png" | "jpg" | "gif")
+                    && (1..=16).contains(&key.len())
+                    && key.bytes().all(|b| b.is_ascii_hexdigit())
+            });
         if !valid || index >= 4098 {
             return Err(Error::Attachment);
         }

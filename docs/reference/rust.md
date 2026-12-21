@@ -286,6 +286,8 @@ bay checkpoint list
 
 Review the adapter, conversation ID, working directory, sizes, retention and available space. The native transcript can contain sensitive text, including inactive branches. Bay saves the selected conversation and supported attachments, not unrelated conversations, account databases, private settings, other home files or process memory. The native package limit is 16 MiB. Use a separate 32-byte recovery key at an absolute path. Keep a second secure copy. Rotating an archive key does not rotate this key.
 
+**OMP image copies.** Bay includes the referenced attachment once. It skips a PNG, JPEG, GIF or WebP display copy only when its native filename is recognized and its contents match a referenced blob. A changed or unrelated copy blocks capture. Restoring the image does not give a text-only model vision capabilities.
+
 **OMP write history.** If the preview reports `change_journal_bytes`, the encrypted session also contains OMP’s `changes.jsonl` (adapter version 2). It can contain deleted or private file contents. Restore keeps those records beside the **new** conversation, without applying the edits to the project. Keep a matching Bay installation: older readers cannot import version 2. Plain version 1 conversations remain readable.
 
 Bay accepts `Main` records from `write`, `edit` and `ast_edit` under `/work/repo`. Each file needs an initial null base (new file) or a verified copy of the previous text (existing file). Later changes can refer to that file’s previous record, including inline changes made between tool calls, deletion and recreation. Bay checks line ranges separately per file, not the resulting text against OMP’s checksum. Restoring history does **not** restore project files.
