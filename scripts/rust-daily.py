@@ -135,6 +135,8 @@ class Endpoint(BaseHTTPRequestHandler):
         reply = {'content': 'Daily'}
         stop = 'stop'
         lab = self.server
+        if getattr(lab, 'turn_gate', None):
+            return lab.turn_gate(self, messages)
         if getattr(lab, 'large_write', None) and 'write' in tools and last['role'] == 'user':
             args = dict(path='large.txt', content=lab.large_write, i='Replacing fixture text')
             function = dict(name='write', arguments=json.dumps(args))
@@ -1843,6 +1845,8 @@ def main():
     parser.add_argument('--recovery-boot', type=lambda p: Path(p).resolve(strict=True),
                         help='also verify the session continuation archive in a separate offline QEMU boot')
     scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument('--journal-cut-only', action='store_true',
+                          help='interrupt real OMP at a scripted turn boundary and recover a torn journal')
     scenario.add_argument('--change-history-only', action='store_true',
                           help='real OMP large write and encrypted recovery with a scripted provider')
     scenario.add_argument('--daily-v2', action='store_true',
@@ -1870,7 +1874,7 @@ def main():
     isolated = continuation_drill or args.delegation_only or args.tracked_edit_only
     if args.recovery_boot and not args.session_continuation_only:
         parser.error('--recovery-boot requires --session-continuation-only')
-    if args.change_history_only and (args.qwen or args.native_tools or args.auto_tools or args.qwen3):
+    if (args.change_history_only or args.journal_cut_only) and (args.qwen or args.native_tools or args.auto_tools or args.qwen3):
         parser.error('change history control uses a scripted provider, not a model')
     if args.transport_only and (args.qwen or args.native_tools or args.auto_tools):
         parser.error('transport control is separate from model acceptance')
@@ -1913,8 +1917,11 @@ def main():
                 return continuation(lab, args)
             with tempfile.TemporaryDirectory(dir='/dev/shm', prefix='bay-proof-') as inputs:
                 endpoint.inputs = Path(inputs)
-                if args.change_history_only:
-                    change_history(lab, endpoint, args.omp)
+                if args.change_history_only or args.journal_cut_only:
+                    state = change_history(lab, endpoint, args.omp)
+                    if args.journal_cut_only:
+                        from rust_journal import exercise as interrupt_journal
+                        interrupt_journal(lab, endpoint, state)
                     return
                 exercise(lab, args.omp, endpoint, args.qwen)
         finally:

@@ -159,6 +159,51 @@ fn missing_history_requires_observed_lazy_first_turn_not_a_switched_or_deleted_s
 }
 
 #[test]
+fn torn_native_append_never_retargets_or_rewrites_history() -> Result<()> {
+    for kind in ["omp", "pi"] {
+        let dir = tempdir()?;
+        let ws = dir.path();
+        let journal = if kind == "omp" {
+            transcript
+        } else {
+            pi::journal
+        };
+        let first = "00000000-0000-4000-8000-000000000001";
+        let chosen = journal(ws, first)?;
+        select(ws, kind, first, CWD)?;
+        let other = journal(ws, OTHER)?;
+        let intact = fs::read(&chosen)?;
+        let mut partial = intact.clone();
+        partial.extend_from_slice(b"{\"type\":\"message\",\"text\":\"\xe2\x82");
+        fs::write(&chosen, &partial)?;
+        assert!(matches!(
+            preview(ws, kind, CWD),
+            Err(Error::IncompleteRecord)
+        ));
+        assert!(matches!(
+            prepare(ws, kind, &[], CWD),
+            Err(Error::IncompleteRecord)
+        ));
+        assert!(matches!(
+            snapshot(ws, kind, first, CWD),
+            Err(Error::IncompleteRecord)
+        ));
+        assert_eq!(selected(ws, kind)?.as_deref(), Some(first));
+        select(ws, kind, OTHER, CWD)?;
+        assert!(matches!(
+            select(ws, kind, first, CWD),
+            Err(Error::IncompleteRecord)
+        ));
+        assert_eq!(
+            prepare(ws, kind, &[], CWD)?.last(),
+            Some(&guest(ws, &other))
+        );
+        assert_eq!(fs::read(chosen)?, partial);
+    }
+    Ok(())
+}
+
+#[test]
 fn refuses_malformed_or_inconsistent_breadcrumbs_and_headers() -> Result<()> {
     let dir = tempdir()?;
     let ws = dir.path();

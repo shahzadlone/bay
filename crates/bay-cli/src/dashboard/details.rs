@@ -107,6 +107,9 @@ fn conversation(ws: &Path, cfg: &crate::config::Config, phase: &str) -> Result<S
             Ok(Conversation::AwaitingFirstTurn(id)) => format!("Awaiting first turn · {id}"),
             Ok(Conversation::Resume(id)) => format!("Resume · {id}"),
             Err(bay_entry::Error::Missing) => "Missing history · check bay entry status".into(),
+            Err(bay_entry::Error::IncompleteRecord) => {
+                "Unfinished journal · restore or select another conversation".into()
+            }
             Err(bay_entry::Error::DirectoryChanged) => {
                 "Working directory changed · review entry".into()
             }

@@ -5,7 +5,7 @@ const SESSIONS: &str = "home/.pi/agent/sessions";
 const ACTIVE: &str = "home/.bay/pi-active";
 const CHOSEN: &str = "00000000-0000-4000-8000-000000000001";
 
-fn journal(ws: &Path, id: &str) -> Result<PathBuf> {
+pub(super) fn journal(ws: &Path, id: &str) -> Result<PathBuf> {
     let dir = ws.join(SESSIONS);
     fs::create_dir_all(&dir)?;
     let path = dir.join(format!("2026-12-16T00-06-52-683Z_{id}.jsonl"));

@@ -654,6 +654,12 @@ def exercise(base, runsc, pi, soak):
         preview(b'Conversation: Missing history')
         assert not selected.exists() and not (private / '.bay/pi-active').exists()
         (base / 'withheld').rename(selected)
+        header = selected.read_bytes()
+        torn = header + b'{"type":"message","content":"PRIVATE-TORN'
+        selected.write_bytes(torn)
+        preview(b'Conversation: Unfinished journal')
+        assert selected.read_bytes() == torn and not (private / '.bay/pi-active').exists()
+        selected.write_bytes(header)
         preview(chosen.encode())
         for _ in range(2):
             try:

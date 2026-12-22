@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -199,6 +199,15 @@ fn check_header(sessions: Sessions, file: File, id: &str, cwd: &str) -> Result<(
             continue;
         }
         if header.kind == "session" && header.id == id && header.cwd == cwd {
+            // Never let a native append run into a torn JSONL record. Check
+            // framing on the same pinned file, without parsing message bodies.
+            let file = reader.get_ref();
+            let end = file.metadata()?.len().checked_sub(1).ok_or(Error::Header)?;
+            let mut last = [0];
+            file.read_exact_at(&mut last, end)?;
+            if last != [b'\n'] {
+                return Err(Error::IncompleteRecord);
+            }
             return Ok(());
         }
         break;

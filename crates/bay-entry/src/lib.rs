@@ -48,6 +48,10 @@ pub enum Error {
     Ambiguous,
     #[error("invalid native history header or session ID/cwd mismatch")]
     Header,
+    #[error(
+        "unfinished native journal record; preserve the file and restore or select a complete conversation"
+    )]
+    IncompleteRecord,
     #[error("invalid or conflicting native session pointer or transcript path")]
     Pointer,
     #[error("unsafe or oversized entry metadata or transcript path")]

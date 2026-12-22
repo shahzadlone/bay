@@ -174,10 +174,11 @@ fn rejects_unsupported_controls_broken_trees_and_external_references() -> Result
         Err(Error::Attachment)
     ));
     fs::remove_dir(file.with_extension(""))?;
+    use std::os::unix::fs::FileExt;
     fs::OpenOptions::new()
         .write(true)
         .open(&file)?
-        .set_len(16 * 1024 * 1024)?;
+        .write_all_at(b"\n", 16 * 1024 * 1024 - 1)?;
     assert!(matches!(
         snapshot(ws, "omp", OTHER, CWD),
         Err(Error::SnapshotLimit)

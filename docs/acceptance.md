@@ -14,6 +14,12 @@
 
 ### Post-candidate admission checks
 
+**Native journal interruption · supplemental, not a new nominee.** Linux x86-64 kit `fbddfe9ca278d32794e59a4333ac5919e3d3d7265fc9a551224b37c211b744ae`, extracted host `41383392b7eeb58bacf69807ee422aad8e644703ca3f63999e3314a755608c10`, shell `54e6d7e948b0e4f9b332c2523119eb8b772093d965f77f27959fa161ce7238fb`. A debug trial stopped at host memory full avg10 1.10%, zero scope OOM kills; not a pass. The separately admitted kit passed:
+
+- [Journal drill](../scripts/rust_journal.py): run the guarded `scripts/rust-daily.py --bay "$KIT/bay" --omp "$OMP" --journal-cut-only` with OMP `a6a53f1c4f9df12cb8d0b26ab323add15ac4e8fb8e1f1f35edfeb81c00d5608b` and a scripted local provider. Emergency Stop during an outstanding request left prior rows intact and created no checkpoint. The exact conversation resumed with prior context. A separate `prlimit` file-size ceiling on OMP produced output **and failed the turn**. Prior records survived with a complete newline; no claim of a torn write from that failure.
+- Separately injecting a partial assistant row blocked PTY cold open, selection and session capture preview. Encrypted session-only restore required fresh selection and preserved the damaged bytes, points, newer Draft and original. The Pi PTY drill (`--pi`, binary `f399e8d4ac4c1cc4d872ba050c6d34dce7af139d60657693e93540dfc1338bf0`) also passed. This tests framing, not silent interior corruption or physical power loss.
+- Independent of the scripted provider, `--session-continuation-only --recovery-boot` with local Qwen3 completed four checked writes and verified the private conversation, image and change state after cold diskless import. Same physical host, not independent operator acceptance.
+
 #### Durable Stop package · D0–D6 Partial
 
 One unsigned Linux x86-64 preview from `fc7ccdacb`, kernel `7.3.8-1-cachyos`, Rust 1.85.1. `make rust-package` passed the workspace PTYs. [Kit verification](../scripts/rust-verify-kit.py) matched the three pins below. The OMP executable **changed** from the [ordered proof card](#ordered-proof-card); the private Herdr, llama-server and local Qwen3 pins still matched. This is a separate worker result, not independent reproduction or approval to use personal data.
