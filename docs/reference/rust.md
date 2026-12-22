@@ -133,6 +133,8 @@ For a stopped, host-managed OMP or Pi entry, **p** checks the conversation the n
 
 Keep the damaged file. To recover from an earlier session-inclusive checkpoint, run `bay restore POINT --session-only --key KEY -n`, review the inventory, then repeat with `--confirm PLAN_ID` instead of `-n`. This imports a new conversation without rewinding your project. Run `bay entry select NEW_UUID` to use it, or explicitly select another complete conversation. A project-only checkpoint has no conversation to import.
 
+**Before relying on a conversation checkpoint**, pin it in History or review `bay checkpoint pin POINT -n` and confirm with `bay checkpoint pin POINT --confirm PLAN_ID`. Normal Stop points, including those from batch commands, can otherwise push the only conversation checkpoint out of rolling retention. Newer project-only points do not replace that conversation. Keep a separate verified backup and its key outside the Bay.
+
 Press **h** on a Rust workspace to browse its saved checkpoints. **j/k** or the arrows select a point. Page Up/Down move through longer histories. **Protected** and **Pinned** are independent. **R** reloads the timeline and keeps the selected point if it still exists. With the workspace stopped, **v** verifies the selected manifest and stored contents, including the host side of a paired point. This does not compare or restore current files. **Esc** or **q** returns to the same filtered workspace list.
 
 | Second terminal | Result |

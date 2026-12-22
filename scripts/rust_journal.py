@@ -1,8 +1,10 @@
 """Disposable real OMP interruption and separate deterministic torn-record test."""
+import fcntl
 import json
 import os
 import pty
 import secrets
+import signal
 import subprocess
 import threading
 from pathlib import Path
@@ -10,13 +12,48 @@ from pathlib import Path
 from lab import require
 
 
+def interrupt_open(lab, ident, argv, journal, bay, ws):
+    """Block the real harness's first writable open, before it can append."""
+    points = bay('checkpoint', 'list')
+    conflict = threading.Event()
+    old = signal.signal(signal.SIGIO, lambda *_: conflict.set())
+    try:
+        with journal.open('rb') as pinned:
+            fd = pinned.fileno()
+            fcntl.fcntl(fd, fcntl.F_SETOWN, os.getpid())
+            fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
+            frozen = pinned.read()
+            child = lab.background([lab.bin, *argv, 'Blocked writer.'], 'saving.log',
+                                   BAY_HOME=str(lab.stores['daily']))
+            try:
+                require(conflict.wait(10) and child.poll() is None
+                        and fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_UNLCK,
+                        'no conflicting writable open on the selected transcript')
+                bay('emergency-stop', ident)
+                require(child.wait(timeout=10) != 0 and not (ws / 'scope').exists(),
+                        'interrupted open reported success or left a live scope')
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+    finally:
+        signal.signal(signal.SIGIO, old)
+    require(journal.read_bytes() == frozen and points == bay('checkpoint', 'list'),
+            'write interruption changed committed history or created a point')
+    print('OMP: stopped at journal write-open; all bytes and checkpoints preserved')
+
+
 def exercise(lab, endpoint, state):
-    _, ident, ws, point, key, _, _, journal = state
+    _, ident, ws, point, key, _, inventory, journal = state
     original = lab.root / 'original'
 
     def bay(*args):
         return lab.bay(*args, dest='daily', cwd=original).stdout.strip()
 
+    # Batch exits add rolling Stop points. Retain the only encrypted recovery
+    # source across those exits, including the failed persistence case.
+    pin = ['checkpoint', 'pin', point]
+    bay(*pin, '--confirm', json.loads(bay(*pin, '-n'))['plan_id'])
     sid = journal.stem.rsplit('_', 1)[1]
     bay('entry', 'select', sid)
     pending = 'pending-' + secrets.token_hex(12)
@@ -71,6 +108,15 @@ def exercise(lab, endpoint, state):
             and complete.splitlines()[1:len(before)] == before[1:], 'cold continuation lost prior turn')
     print('OMP: interrupted outstanding provider request, resumed same native branch without a Stop point')
 
+    interrupt_open(lab, ident, argv, journal, bay, ws)
+    require(json.loads(bay('entry', 'status'))['omp'] == sid, 'blocked open changed selected branch')
+    previous = final
+    final = 'resumed-' + secrets.token_hex(12)
+    result = bay(*argv, 'Continue after blocked open.')
+    complete = journal.read_bytes()
+    require(received == [True] * 3 and final in result and previous.encode() in complete
+            and final.encode() in complete and not (ws / 'scope').exists(), 'could not resume after blocked open')
+
     # Constrain only this OMP process. A provider response alone must not
     # count as success: this native version can roll back a failed append.
     require(complete.endswith(b'\n'), 'expected complete native response')
@@ -82,7 +128,7 @@ def exercise(lab, endpoint, state):
     bay('policy', 'revoke', 'local')
     failed = journal.read_bytes()
     rows = complete.splitlines()
-    require(result.returncode != 0 and final in result.stdout and received == [True] * 3
+    require(result.returncode != 0 and final in result.stdout and received == [True] * 4
             and len(complete) < len(failed) <= limit and failed.splitlines()[1:len(rows)] == rows[1:]
             and not (ws / 'scope').exists(), 'native size-limit failure lost committed rows or reported success')
     if failed.endswith(b'\n'):
@@ -113,7 +159,9 @@ def exercise(lab, endpoint, state):
         require(denied.returncode and not denied.stdout and 'unfinished native journal record' in denied.stderr
                 and final[:len(final) // 2] not in denied.stderr, 'torn journal accepted or contents exposed')
     restore = ['restore', point, '--session-only', '--key', key]
+    bay('checkpoint', 'verify', point, '--key', key)
     review = json.loads(bay(*restore, '-n'))
+    require(review['inventory'] == inventory, 'pinned session inventory changed during interruptions')
     fresh = json.loads(bay(*restore, '--confirm', review['plan_id']))['imported']
     require(fresh != sid and json.loads(bay('entry', 'status'))['omp'] == sid,
             'restore silently changed the selection')
