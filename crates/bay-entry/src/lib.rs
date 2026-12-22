@@ -16,6 +16,7 @@ use std::io;
 use std::path::Path;
 use uuid::Uuid;
 
+pub use history::check_journal_tail;
 pub use snapshot::{import_snapshot, inspect_snapshot, snapshot, snapshot_summary};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

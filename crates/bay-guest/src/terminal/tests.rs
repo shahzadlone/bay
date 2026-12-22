@@ -35,7 +35,7 @@ fn cold_resume_never_picks_another_transcript_or_replays_a_missing_one() -> Resu
         let cfg = serde_json::json!({"mode":mode,"argv":[mode,"--offline"],"conversation":CHOSEN});
         record.configure(&guest, &state, false, cfg.to_string().as_bytes())?;
         let mut reopened = Record::read(&state, &guest)?;
-        let history = reopened.observe(&guest, &state, None)?;
+        let history = reopened.observe(&guest, &state, None, "open")?;
         let launch = reopened.entry(&guest, history.as_deref())?;
         assert_eq!(launch[launch.len() - 2], flag);
         assert_eq!(launch.last().unwrap(), path.as_os_str());
@@ -53,16 +53,49 @@ fn cold_resume_never_picks_another_transcript_or_replays_a_missing_one() -> Resu
         }
         let duplicate = path.with_file_name(format!("copy_{CHOSEN}.jsonl"));
         fs::copy(&path, &duplicate)?;
-        assert!(reopened.observe(&guest, &state, None).is_err());
+        assert!(reopened.observe(&guest, &state, None, "open").is_err());
         fs::remove_file(duplicate)?;
         fs::write(
             &path,
             format!("{{\"type\":\"session\",\"id\":\"{OTHER}\",\"cwd\":\"/\"}}\n"),
         )?;
-        assert!(reopened.observe(&guest, &state, None).is_err());
+        assert!(reopened.observe(&guest, &state, None, "open").is_err());
         fs::remove_file(path)?;
-        assert!(reopened.observe(&guest, &state, None)?.is_none());
+        assert!(reopened.observe(&guest, &state, None, "open")?.is_none());
         assert!(reopened.entry(&guest, None).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn torn_record_blocks_only_cold_launch_and_allows_explicit_reselection() -> Result<()> {
+    for mode in ["omp", "pi"] {
+        let dir = tempfile::tempdir()?;
+        let (guest, state) = fixture(dir.path())?;
+        let path = transcript(&guest, mode, CHOSEN)?;
+        let other = transcript(&guest, mode, OTHER)?;
+        let mut damaged = fs::read(&path)?;
+        damaged.extend_from_slice(b"{\"private\":");
+        fs::write(&path, &damaged)?;
+        let mut record = Record::read(&state, &guest)?;
+        let config = |id| serde_json::json!({"mode":mode, "conversation":id}).to_string();
+        record.configure(&guest, &state, false, config(CHOSEN).as_bytes())?;
+        for action in ["open", "ensure"] {
+            assert!(matches!(
+                record.observe(&guest, &state, None, action),
+                Err(Error::Entry(bay_entry::Error::IncompleteRecord))
+            ));
+            assert_eq!(Record::read(&state, &guest)?.id, CHOSEN);
+        }
+        for action in ["inspect", "quiesce", "configure"] {
+            assert_eq!(
+                record.observe(&guest, &state, None, action)?.as_ref(),
+                Some(&path)
+            );
+        }
+        record.configure(&guest, &state, false, config(OTHER).as_bytes())?;
+        assert_eq!(record.observe(&guest, &state, None, "open")?, Some(other));
+        assert_eq!(fs::read(path)?, damaged);
     }
     Ok(())
 }
@@ -94,7 +127,10 @@ fn generated_id_requires_clean_idle_stop_and_follows_active_pointer() -> Result<
             tty: "/dev/pts/7".into(),
             cwd: guest.repo.display().to_string(),
         };
-        assert_eq!(r.observe(&guest, &state, Some(&pane))?, Some(path));
+        assert_eq!(
+            r.observe(&guest, &state, Some(&pane), "inspect")?,
+            Some(path)
+        );
         let saved = Record::read(&state, &guest)?;
         assert!(saved.verified && saved.id == OTHER);
         assert!(

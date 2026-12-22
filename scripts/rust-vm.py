@@ -453,10 +453,10 @@ def native_entry(lab, project, image, agent):
         lab.stop(project)
         stopped(lab, 's', project)
     import uuid
-    chosen = str(uuid.uuid4())
+    chosen, alternate = str(uuid.uuid4()), str(uuid.uuid4())
     root = f'/home/dev/.{agent}/agent/sessions'
     lab.guest(project, 'mkdir', '-p', root)
-    for n, ident in enumerate([chosen, str(uuid.uuid4())]):
+    for n, ident in enumerate([chosen, alternate]):
         filename = f'{root}/2026-01-0{n+1}T00-00-00-000Z_{ident}.jsonl'
         header = dict(type='session', version=3, id=ident, timestamp='2026-01-01T00:00:00Z',
                       cwd='/work/repo')
@@ -480,6 +480,28 @@ def native_entry(lab, project, image, agent):
     lab.stop(project)
     require(stopped(lab, 's', project)['conversation'] == chosen, 'wrong selection persisted')
     lab.note('native-cold-open', agent=agent, project=project)
+    selected = f'{root}/2026-01-01T00-00-00-000Z_{chosen}.jsonl'
+    guest = '/usr/local/bin/bay-guest'
+    damaged = lab.guest(project, 'cat', selected) + '{"text":"private-tail'
+    lab.guest(project, 'sh', '-ec', 'cat > "$1"', 'sh', selected, data=damaged)
+    for action in ('ensure', 'open'):
+        refusal = lab.bay('exec', project, '--', guest, action, expect=False, timeout=15)
+        require(refusal.returncode and 'unfinished native journal record' in refusal.stderr
+                and 'private-tail' not in refusal.stderr, f'{agent} {action} did not refuse the broken journal')
+    status = json.loads(lab.guest(project, guest, 'inspect'))
+    require(not status['live'] and status['conversation'] == chosen
+            and lab.guest(project, 'cat', selected) == damaged, 'cold refusal changed pane or transcript')
+    lab.stop(project)
+    require(stopped(lab, 's', project)['conversation'] == chosen, 'Stop lost interrupted selection')
+    lab.bay(*change, '--resume-id', alternate, project, '--', '--model', 'bench/qwen')
+    lab.admit()
+    terminal(lab, project, agent=agent)
+    status = json.loads(lab.guest(project, guest, 'inspect'))
+    require(status['live'] and status['conversation'] == alternate
+            and lab.guest(project, 'cat', selected) == damaged, 'explicit recovery rewrote the damaged transcript')
+    lab.stop(project)
+    require(stopped(lab, 's', project)['conversation'] == alternate, 'explicit selection not durable')
+    lab.note('native-torn-refusal', agent=agent, project=project)
 
 
 def draft_entry(lab, key, image, agent):

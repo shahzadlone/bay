@@ -199,20 +199,23 @@ fn check_header(sessions: Sessions, file: File, id: &str, cwd: &str) -> Result<(
             continue;
         }
         if header.kind == "session" && header.id == id && header.cwd == cwd {
-            // Never let a native append run into a torn JSONL record. Check
-            // framing on the same pinned file, without parsing message bodies.
-            let file = reader.get_ref();
-            let end = file.metadata()?.len().checked_sub(1).ok_or(Error::Header)?;
-            let mut last = [0];
-            file.read_exact_at(&mut last, end)?;
-            if last != [b'\n'] {
-                return Err(Error::IncompleteRecord);
-            }
-            return Ok(());
+            return check_journal_tail(reader.get_ref());
         }
         break;
     }
     Err(Error::Header)
+}
+
+/// Check the same open file as the session header, without reading message
+/// bodies or moving the cursor. Only for a stopped native writer.
+pub fn check_journal_tail(file: &File) -> Result<()> {
+    let end = file.metadata()?.len().checked_sub(1).ok_or(Error::Header)?;
+    let mut last = [0];
+    file.read_exact_at(&mut last, end)?;
+    if last != [b'\n'] {
+        return Err(Error::IncompleteRecord);
+    }
+    Ok(())
 }
 
 struct Search<'a> {

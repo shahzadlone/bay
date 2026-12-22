@@ -108,7 +108,12 @@ impl Guest<'_> {
         Ok(Some(id.to_owned()))
     }
 
-    pub(super) fn history(&self, mode: &str, id: &str) -> Result<Option<PathBuf>> {
+    pub(super) fn history(
+        &self,
+        mode: &str,
+        id: &str,
+        cold_launch: bool,
+    ) -> Result<Option<PathBuf>> {
         ensure!(valid_id(id), "invalid native session identifier");
         let root = self.sessions(mode);
         if optional(Dir::absolute(&root, false))?.is_none() {
@@ -152,6 +157,9 @@ impl Guest<'_> {
                         self.project_path(&header.cwd),
                         "native history cwd outside project"
                     );
+                    if cold_launch {
+                        bay_entry::check_journal_tail(reader.get_ref())?;
+                    }
                     found = Some(path);
                 }
             }

@@ -131,6 +131,7 @@ impl Record {
         guest: &Guest<'_>,
         state: &Dir,
         pane: Option<&Pane>,
+        action: &str,
     ) -> Result<Option<PathBuf>> {
         if let Some(pane) = pane {
             if !pane.cwd.is_empty() {
@@ -153,7 +154,10 @@ impl Record {
         if self.id.is_empty() {
             return Ok(None);
         }
-        let path = guest.history(&self.config.mode, &self.id)?;
+        // A live writer may be between writes. Stop and reconfiguration
+        // must still work when a past append was interrupted.
+        let cold_launch = pane.is_none() && matches!(action, "open" | "ensure");
+        let path = guest.history(&self.config.mode, &self.id, cold_launch)?;
         if path.is_some() && !self.verified {
             self.verified = true;
             self.idle_stopped = false;
@@ -382,7 +386,7 @@ impl Guest<'_> {
         let mut record = Record::read(&state, self)?;
         let pane = self.pane(portable)?;
         let live = pane.is_some();
-        let history = record.observe(self, &state, pane.as_ref())?;
+        let history = record.observe(self, &state, pane.as_ref(), action)?;
         match action {
             "inspect" => {
                 let initialized = optional(self.repo.join(".git").metadata())?.is_some();
@@ -413,8 +417,9 @@ impl Guest<'_> {
                     if record.config.native() {
                         self.stop_native(&pane, portable)?;
                         if !record.verified {
-                            record.verified =
-                                self.history(&record.config.mode, &record.id)?.is_some();
+                            record.verified = self
+                                .history(&record.config.mode, &record.id, false)?
+                                .is_some();
                             record.idle_stopped = !record.verified;
                             record.save(&state)?;
                         }

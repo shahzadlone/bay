@@ -5,6 +5,8 @@ pub enum Error {
     #[error(transparent)]
     Portable(#[from] bay_portable::Error),
     #[error(transparent)]
+    Entry(#[from] bay_entry::Error),
+    #[error(transparent)]
     System(#[from] rustix::io::Errno),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
