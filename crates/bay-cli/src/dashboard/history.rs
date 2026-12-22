@@ -110,7 +110,12 @@ fn storage(ws: &Path) -> Result<()> {
     let mut out = io::stdout().lock();
     execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
     writeln!(out, " BAY / History / Storage (bytes)\r")?;
-    writeln!(out, " Logical project data: {}\r", usage.logical_bytes)?;
+    writeln!(out, " Logical checkpoint data: {}\r", usage.logical_bytes)?;
+    writeln!(
+        out,
+        " Points with encrypted sessions: {}\r",
+        usage.session_points
+    )?;
     writeln!(
         out,
         " Charged to retention: {} / {budget}\r",

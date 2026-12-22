@@ -13,6 +13,10 @@ pub struct Usage {
     pub logical_bytes: u64,
     pub available_bytes: u64,
     pub expiring: Vec<String>,
+    /// Number of retained points with a conversation after projected expiry.
+    pub session_points: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub expiring_sessions: Vec<String>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub storage: Option<Storage>,
 }
@@ -34,6 +38,7 @@ struct Object {
 
 struct Charge {
     bytes: u64,
+    session: bool,
     logical: u64,
     objects: HashSet<String>,
 }
@@ -65,6 +70,8 @@ impl Store {
             logical_bytes: 0,
             available_bytes: space.available_bytes,
             expiring: Vec::new(),
+            session_points: 0,
+            expiring_sessions: Vec::new(),
             storage: None,
         };
         let mut charges = HashMap::new();
@@ -93,10 +100,13 @@ impl Store {
                 };
                 object.references += 1;
             }
+            let session = manifest.session.is_some();
+            usage.session_points += usize::from(session);
             charges.insert(
                 manifest.id,
                 Charge {
                     bytes,
+                    session,
                     logical,
                     objects,
                 },
@@ -120,6 +130,10 @@ impl Store {
                     if object.references == 0 {
                         usage.charged_bytes -= object.bytes;
                     }
+                }
+                if charge.session {
+                    usage.session_points -= 1;
+                    usage.expiring_sessions.push(id.clone());
                 }
                 usage.expiring.push(id.clone());
             }
@@ -254,6 +268,7 @@ impl BudgetReview {
             self.usage.max_storage,
             self.usage.charged_bytes,
             &self.usage.expiring,
+            &self.usage.expiring_sessions,
         )
     }
 }
@@ -286,6 +301,7 @@ pub fn set_budget(ws: &Path, review: &BudgetReview) -> Result<Usage> {
     let usage = store.budget(None)?;
     check(
         usage.expiring == review.usage.expiring
+            && usage.expiring_sessions == review.usage.expiring_sessions
             && usage.charged_bytes == review.usage.charged_bytes,
         "checkpoint charges changed since budget review",
     )?;

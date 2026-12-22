@@ -696,6 +696,14 @@ def exercise(base, runsc, pi, soak):
         approve('checkpoint', 'pin', extra)
         for _ in range(2):
             run('checkpoint', '--id', agent)
+        usage = json.loads(run('checkpoint', 'usage', '--id', agent))
+        assert usage['session_points'] == 1
+        limit = str(usage['charged_bytes'] - 1)
+        def budget_review():
+            return json.loads(run('checkpoint', 'budget', limit, '--id', agent, '-n'))['usage']
+        projected = budget_review()
+        assert projected['expiring_sessions'] == projected['expiring'] == [point]
+        assert projected['session_points'] == 0 and chosen not in json.dumps(projected)
         def warn_expiry(fd, wait, screen):
             os.write(fd, b'c')
             wait(b'Would expire by count: ' + point.encode())
@@ -716,10 +724,15 @@ def exercise(base, runsc, pi, soak):
             wait(review['plan_id'].encode())
             os.write(fd, b'n')
             wait(b'Cancelled')
-            os.write(fd, b'q')
+            os.write(fd, b's')
+            wait(b'Points with encrypted sessions: 1')
+            os.write(fd, b'xq')
             wait(b'Workspaces')
         terminal(['-i', '--id', agent], b'Workspaces', warn_unpin)
         approve('checkpoint', 'pin', point)
+        protected = budget_review()
+        assert protected['session_points'] == 1 and not protected.get('expiring_sessions')
+        assert point not in protected['expiring'] and extra not in protected['expiring']
         approve('checkpoint', 'unpin', extra)
         approve('checkpoint', 'unpin', point)
         fork = json.loads(approve('restore', point, '--session-only', '--key', key))['imported']

@@ -165,8 +165,14 @@ fn budget_and_reset_track_shared_ciphertext_until_last_reference() -> Result<()>
         manifest.metadata()?.len()
     );
     let plan = bay_history::review_budget(&ws, Some(both.charged_bytes - 1))?;
+    assert_eq!(both.session_points, 2);
     assert_eq!(plan.usage().expiring, [first.as_str()]);
-    bay_history::set_budget(&ws, &plan)?;
+    assert_eq!(plan.usage().expiring_sessions, [first.as_str()]);
+    assert_eq!(plan.usage().session_points, 1);
+    assert_eq!(usage(&ws)?.session_points, 2);
+    let committed = bay_history::set_budget(&ws, &plan)?;
+    assert_eq!(committed.expiring_sessions, plan.usage().expiring_sessions);
+    assert_eq!(usage(&ws)?.session_points, 1);
     assert!(matches!(session_bytes(&ws, &first), Err(Error::Expired(_))));
     assert_eq!(session_bytes(&ws, &second)?, bytes);
     let review = review_session(&ws, None)?;
@@ -185,6 +191,7 @@ fn budget_and_reset_track_shared_ciphertext_until_last_reference() -> Result<()>
     ));
     assert!(fs::read_dir(ws.join("history/objects"))?.next().is_none());
     assert!(!list(&ws)?[0].session);
+    assert_eq!(usage(&ws)?.session_points, 0);
     Ok(())
 }
 
