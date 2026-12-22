@@ -165,18 +165,22 @@ struct Header {
     id: String,
     #[serde(default)]
     cwd: String,
+    version: Option<u32>,
+    v: Option<u32>,
 }
 
-// Pi 1.9.1 reads a v3 session header on the first line. It does not
-// understand OMP's optional title slot and can rewrite older formats.
-#[derive(Deserialize)]
-struct PiHeader {
-    version: u32,
-    #[serde(flatten)]
-    header: Header,
+/// Guest observation must still permit quiesce and switching away from an
+/// unsupported transcript. Only a cold launch authorizes future appends.
+pub fn guest_journal_cwd(file: File, id: &str, mode: &str, cold_launch: bool) -> Result<String> {
+    let sessions = match mode {
+        "omp" => Sessions::Omp,
+        "pi" => Sessions::Pi,
+        _ => return Err(Error::Arguments),
+    };
+    read_header(file, id, cold_launch.then_some(sessions))
 }
 
-fn check_header(sessions: Sessions, file: File, id: &str, cwd: &str) -> Result<()> {
+fn read_header(file: File, id: &str, launch: Option<Sessions>) -> Result<String> {
     let mut reader = BufReader::new(file);
     let mut line = Vec::new();
     for slot in 0..2 {
@@ -185,30 +189,32 @@ fn check_header(sessions: Sessions, file: File, id: &str, cwd: &str) -> Result<(
         if line.last() != Some(&b'\n') {
             return Err(Error::Header);
         }
-        let header = match sessions {
-            Sessions::Omp => serde_json::from_slice(&line).map_err(|_| Error::Header)?,
-            Sessions::Pi => {
-                let pi: PiHeader = serde_json::from_slice(&line).map_err(|_| Error::Header)?;
-                if pi.version != 3 {
-                    return Err(Error::Header);
-                }
-                pi.header
+        let header: Header = serde_json::from_slice(&line).map_err(|_| Error::Header)?;
+        if slot == 0 && header.kind == "title" {
+            // Pi reads the first line as its session header. Only OMP
+            // understands the optional v1 title preceding a v3 session.
+            if launch.is_some() && (launch == Some(Sessions::Pi) || header.v != Some(1)) {
+                return Err(Error::Header);
             }
-        };
-        if sessions == Sessions::Omp && slot == 0 && header.kind == "title" {
             continue;
         }
-        if header.kind == "session" && header.id == id && header.cwd == cwd {
-            return check_journal_tail(reader.get_ref());
+        if header.kind != "session" || header.id != id {
+            return Err(Error::Header);
         }
-        break;
+        if launch.is_some() {
+            if header.version != Some(3) {
+                return Err(Error::Header);
+            }
+            check_journal_tail(reader.get_ref())?;
+        }
+        return Ok(header.cwd);
     }
     Err(Error::Header)
 }
 
 /// Check the same open file as the session header, without reading message
 /// bodies or moving the cursor. Only for a stopped native writer.
-pub fn check_journal_tail(file: &File) -> Result<()> {
+fn check_journal_tail(file: &File) -> Result<()> {
     let end = file.metadata()?.len().checked_sub(1).ok_or(Error::Header)?;
     let mut last = [0];
     file.read_exact_at(&mut last, end)?;
@@ -256,7 +262,9 @@ impl Search<'_> {
                 if transcript_id(self.sessions, path) != Some(self.id) {
                     return Err(Error::UnsafeFile);
                 }
-                check_header(self.sessions, file, self.id, self.cwd)?;
+                if read_header(file, self.id, Some(self.sessions))? != self.cwd {
+                    return Err(Error::Header);
+                }
                 self.found = Some(path.to_owned());
                 guest.pop();
             } else if kind == FileType::Directory {

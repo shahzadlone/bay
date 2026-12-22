@@ -16,11 +16,13 @@ fn transcript(guest: &Guest<'_>, mode: &str, id: &str) -> Result<PathBuf> {
     let dir = guest.home.join(format!(".{mode}/agent/sessions/project"));
     fs::create_dir_all(&dir)?;
     let path = dir.join(format!("date_{id}.jsonl"));
-    let header = serde_json::json!({"type":"session", "id":id, "cwd":guest.repo});
-    fs::write(
-        &path,
-        format!("{{\"type\":\"title\"}}\n{header}\nprivate content\n"),
-    )?;
+    let header = serde_json::json!({"type":"session", "version":3, "id":id, "cwd":guest.repo});
+    let title = if mode == "omp" {
+        "{\"type\":\"title\",\"v\":1}\n"
+    } else {
+        ""
+    };
+    fs::write(&path, format!("{title}{header}\nprivate content\n"))?;
     Ok(path)
 }
 

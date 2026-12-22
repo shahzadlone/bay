@@ -1,9 +1,7 @@
 use crate::storage::{Dir, optional};
 use crate::{Guest, PATH, Protocol, Result};
-use serde::Deserialize;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -21,26 +19,6 @@ fn crumb(tty: &str) -> Result<String> {
         "invalid native terminal"
     );
     Ok(format!("pts-{number}"))
-}
-
-#[derive(Deserialize)]
-struct Header {
-    #[serde(rename = "type")]
-    kind: String,
-    #[serde(default)]
-    id: String,
-    #[serde(default)]
-    cwd: String,
-}
-
-fn read_header(reader: &mut BufReader<File>) -> Result<Header> {
-    let mut line = Vec::new();
-    reader.take(65536).read_until(b'\n', &mut line)?;
-    ensure!(
-        line.last() == Some(&b'\n'),
-        "incomplete or oversized native history header"
-    );
-    serde_json::from_slice(&line).map_err(|_| Protocol("invalid native history header"))
 }
 
 impl Guest<'_> {
@@ -144,22 +122,11 @@ impl Guest<'_> {
                         file.metadata()?.is_file(),
                         "expected regular native history"
                     );
-                    let mut reader = BufReader::new(file);
-                    let mut header = read_header(&mut reader)?;
-                    if header.kind == "title" {
-                        header = read_header(&mut reader)?;
-                    }
+                    let cwd = bay_entry::guest_journal_cwd(file, id, mode, cold_launch)?;
                     ensure!(
-                        header.kind == "session" && header.id == id,
-                        "native history header mismatch"
-                    );
-                    ensure!(
-                        self.project_path(&header.cwd),
+                        self.project_path(&cwd),
                         "native history cwd outside project"
                     );
-                    if cold_launch {
-                        bay_entry::check_journal_tail(reader.get_ref())?;
-                    }
                     found = Some(path);
                 }
             }

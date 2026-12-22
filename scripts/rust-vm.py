@@ -482,7 +482,18 @@ def native_entry(lab, project, image, agent):
     lab.note('native-cold-open', agent=agent, project=project)
     selected = f'{root}/2026-01-01T00-00-00-000Z_{chosen}.jsonl'
     guest = '/usr/local/bin/bay-guest'
-    damaged = lab.guest(project, 'cat', selected) + '{"text":"private-tail'
+    intact = lab.guest(project, 'cat', selected)
+    unsupported = [json.dumps(dict(type='session', version=4, id=chosen, cwd='/work/repo')) + '\n']
+    if agent == 'pi':
+        unsupported.append('{"type":"title","v":1}\n' + intact)
+    for data in unsupported:
+        lab.guest(project, 'sh', '-ec', 'cat > "$1"', 'sh', selected, data=data)
+        refused = lab.bay('exec', project, '--', guest, 'ensure', expect=False, timeout=15)
+        require(refused.returncode and 'unsupported format' in refused.stderr
+                and lab.guest(project, 'cat', selected) == data, 'unsupported native format started or changed')
+        require(json.loads(lab.guest(project, guest, 'inspect'))['conversation'] == chosen,
+                'unsupported format blocked inspection')
+    damaged = intact + '{"text":"private-tail'
     lab.guest(project, 'sh', '-ec', 'cat > "$1"', 'sh', selected, data=damaged)
     for action in ('ensure', 'open'):
         refusal = lab.bay('exec', project, '--', guest, action, expect=False, timeout=15)

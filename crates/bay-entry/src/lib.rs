@@ -16,7 +16,7 @@ use std::io;
 use std::path::Path;
 use uuid::Uuid;
 
-pub use history::check_journal_tail;
+pub use history::guest_journal_cwd;
 pub use snapshot::{import_snapshot, inspect_snapshot, snapshot, snapshot_summary};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -47,7 +47,9 @@ pub enum Error {
     Missing,
     #[error("multiple transcripts for the selected native session")]
     Ambiguous,
-    #[error("invalid native history header or session ID/cwd mismatch")]
+    #[error(
+        "invalid native history header, unsupported format (expected session v3), or session ID/cwd mismatch"
+    )]
     Header,
     #[error(
         "unfinished native journal record; preserve the file and restore or select a complete conversation"

@@ -204,6 +204,41 @@ fn torn_native_append_never_retargets_or_rewrites_history() -> Result<()> {
 }
 
 #[test]
+fn unsupported_native_versions_never_replace_the_selection() -> Result<()> {
+    for kind in ["omp", "pi"] {
+        let dir = tempdir()?;
+        let ws = dir.path();
+        let create = if kind == "omp" {
+            transcript
+        } else {
+            pi::journal
+        };
+        let id = prepare(ws, kind, &[], CWD)?.pop().unwrap();
+        let path = create(ws, &id)?;
+        create(ws, OTHER)?;
+        let v3 = format!(r#"{{"type":"session","version":3,"id":"{id}","cwd":"{CWD}"}}"#);
+        for invalid in [
+            v3.replace("\"version\":3,", ""),
+            v3.replace("\"version\":3", "\"version\":2"),
+            v3.replace("\"version\":3", "\"version\":4"),
+            format!("{{\"type\":\"title\",\"v\":2}}\n{v3}"),
+        ] {
+            let data = format!("{invalid}\n");
+            fs::write(&path, &data)?;
+            assert!(matches!(prepare(ws, kind, &[], CWD), Err(Error::Header)));
+            assert!(matches!(preview(ws, kind, CWD), Err(Error::Header)));
+            assert_eq!(selected(ws, kind)?.as_ref(), Some(&id));
+            assert_eq!(fs::read_to_string(&path)?, data);
+        }
+        fs::write(&path, format!("{{\"type\":\"title\",\"v\":1}}\n{v3}\n"))?;
+        assert_eq!(select(ws, kind, &id, CWD).is_ok(), kind == "omp");
+        fs::write(&path, format!("{v3}\n"))?;
+        select(ws, kind, &id, CWD)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn refuses_malformed_or_inconsistent_breadcrumbs_and_headers() -> Result<()> {
     let dir = tempdir()?;
     let ws = dir.path();
@@ -229,7 +264,7 @@ fn refuses_malformed_or_inconsistent_breadcrumbs_and_headers() -> Result<()> {
     for (id, cwd) in [(&first[2][..], CWD), (OTHER, "/work/repo")] {
         fs::write(
             &other,
-            format!("{{\"type\":\"session\",\"id\":\"{id}\",\"cwd\":\"{cwd}\"}}\n"),
+            format!("{{\"type\":\"session\",\"version\":3,\"id\":\"{id}\",\"cwd\":\"{cwd}\"}}\n"),
         )?;
         assert!(matches!(prepare(ws, "omp", &[], CWD), Err(Error::Header)));
     }
