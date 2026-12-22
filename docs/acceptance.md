@@ -26,6 +26,8 @@
 
 Adding the extra turn also exhausted normal rolling retention: the unpinned encrypted point expired and session-only restore refused. With the source explicitly pinned before the turns, verification and recovery passed with unchanged inventory after the interruption, failed save and injected partial row. Pinning is not independent backup custody.
 
+**D2/D5 · Conversation expiry review · Partial.** Linux x86-64 debug host `eba98e5a697fe6f6d9c80a914fa2344c27147da8808c36380025f0248fcdcbae`. The guarded `scripts/rust-workspaces.py --bay "$BAY" --pi "$PI"` PTYs showed rolling, pinned and protected conversations. Saving a new point or unpinning a different point identified the same expiring session. The unpin review matched the CLI plan, exposed only the checkpoint ID and was cancelled before recovery. Ordinary save, stale review and protected reset controls passed. `--journal-cut-only` passed again on this host. Count-based reviews cannot predict the extra space needed by a future byte-budgeted capture.
+
 #### Durable Stop package · D0–D6 Partial
 
 One unsigned Linux x86-64 preview from `fc7ccdacb`, kernel `7.3.8-1-cachyos`, Rust 1.85.1. `make rust-package` passed the workspace PTYs. [Kit verification](../scripts/rust-verify-kit.py) matched the three pins below. The OMP executable **changed** from the [ordered proof card](#ordered-proof-card); the private Herdr, llama-server and local Qwen3 pins still matched. This is a separate worker result, not independent reproduction or approval to use personal data.

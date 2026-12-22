@@ -240,6 +240,10 @@ In `bay -i`, select a Bay and press **h** for History. Press **f** to see only t
 
 In History, press **p** on a stopped Bay to review Pin or Unpin. Check the expiring IDs before pressing **y**. Other keys cancel. The review ID matches `bay checkpoint pin POINT -n` or `bay checkpoint unpin POINT -n`. Pinning keeps the point outside rolling retention; it still counts toward storage.
 
+For a checkpoint with an encrypted conversation, History shows whether it is **rolling**, **pinned** or **protected**. Unpinning puts an unprotected point back in the queue. That can immediately expire a *different* conversation. Look for `+ encrypted session` beside each affected checkpoint ID. Cancel with **Esc** to pin the other point first.
+
+Save and Stop reviews in `bay -i` warn how many encrypted sessions would expire by count. In JSON, `expiring_sessions` is the subset of **checkpoint IDs** containing conversations, not conversation UUIDs or message text. Look beside `expire` in Pin/Unpin previews and `expiring` in next-save estimates. An absent field means none identified by count, not a guarantee against additional byte-budget expiry. Automatic saves do not pause for this review.
+
 To stop adding pins, set `allow_pinning = false` under `[checkpoints]` in the host defaults or workspace preferences, or `[settings.checkpoints]` in a profile. Review and adopt the change. Existing pins remain protected from rolling expiry and can still be released. By default pinning is allowed. Neither a label nor a pin is an independent backup.
 
 Press **s** for Storage, or run `bay checkpoint usage`. Logical bytes count both components of paired saves; charged bytes count retained manifests and unique encoded objects. Undo-only bytes count extra recovery manifests and objects outside that budget. Allocated bytes use filesystem blocks for the history directory, index, manifests and objects, not the working copies, runtime disks or external backups. Shared filesystem blocks may not be reclaimed on deletion. Available bytes and inodes describe the filesystem, not a reservation.

@@ -632,6 +632,12 @@ fn save_effect(
         "One Stop checkpoint"
     };
     let mut effect = format!("{cause} · {summary} (estimate)");
+    if !next.expiring_sessions.is_empty() {
+        effect.push_str(&format!(
+            "\r\n Encrypted sessions expiring by count: {}. Cancel to review in History.",
+            next.expiring_sessions.len()
+        ));
+    }
     if space.low() {
         let inodes = space
             .available_inodes

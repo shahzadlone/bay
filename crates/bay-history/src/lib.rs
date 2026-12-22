@@ -24,6 +24,7 @@ pub use restore::{
 pub use store::{Point, verify_sessions};
 
 use rustix::fs::{CWD, RenameFlags, renameat_with};
+use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use store::{Capture, Store};
@@ -202,22 +203,27 @@ pub fn retention(ws: &Path) -> Result<Retention> {
 #[derive(serde::Serialize)]
 pub struct NextSave {
     pub expiring: Vec<String>,
+    /// Subset of expiring checkpoint IDs, never native conversation IDs.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub expiring_sessions: BTreeSet<String>,
     pub byte_budget: Option<u64>,
     retention_sha256: String,
 }
 
 pub fn next_save(ws: &Path, retain: Option<usize>) -> Result<NextSave> {
-    let mut state = Store::read(ws)?.state;
+    let mut store = Store::read(ws)?;
+    let state = &store.state;
     // A budget can reach beyond the oldest point. Bind the entire eligible
     // queue and its exemptions, not just the count-based expiry estimate.
     let retention_sha256 = disk::digest(&(&state.protected, &state.pins, &state.rolling))?;
     let keep = retain.unwrap_or(usize::MAX).saturating_sub(1);
-    state
-        .rolling
-        .truncate(state.rolling.len().saturating_sub(keep));
+    let count = state.rolling.len().saturating_sub(keep);
+    let expiring_sessions = store.expiring_sessions(count)?;
+    store.state.rolling.truncate(count);
     Ok(NextSave {
-        expiring: state.rolling,
-        byte_budget: state.max_storage,
+        expiring: store.state.rolling,
+        expiring_sessions,
+        byte_budget: store.state.max_storage,
         retention_sha256,
     })
 }

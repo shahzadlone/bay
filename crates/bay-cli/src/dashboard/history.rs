@@ -37,16 +37,14 @@ pub(super) fn review_key(size: (u16, u16)) -> Result<Option<KeyCode>> {
 }
 
 fn change_pin(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<String> {
-    let (hash, expired) = {
+    let crate::actions::PinReview {
+        plan_id: hash,
+        expire: expired,
+        expiring_sessions,
+    } = {
         let _guard = crate::runtime::offline(ws)?;
         let cfg = current(root, row)?;
-        require!(
-            bay_history::list(ws)?
-                .iter()
-                .any(|p| p.manifest_sha256 == point.manifest_sha256 && p.pinned == point.pinned),
-            "History changed; reload before pinning"
-        );
-        crate::actions::pin_review(ws, &cfg, &point.id, !point.pinned)?
+        crate::actions::pin_review(ws, &cfg, &point.id, !point.pinned, Some(point))?
     };
     let (verb, effect) = if point.pinned {
         (
@@ -70,7 +68,12 @@ fn change_pin(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<Stri
     writeln!(out, " {effect}\r")?;
     writeln!(out, " Checkpoints expiring now: {}\r", expired.len())?;
     for id in expired {
-        writeln!(out, "   {id}\r")?;
+        let session = if expiring_sessions.contains(&id) {
+            " + encrypted session"
+        } else {
+            ""
+        };
+        writeln!(out, "   {id}{session}\r")?;
     }
     writeln!(
         out,
@@ -159,7 +162,8 @@ fn verify(root: &Path, row: &Value, point: &Point) -> Result<()> {
 
 fn draw(row: &Value, points: &[Point], at: usize, filtered: bool, message: &str) -> Result<usize> {
     let (width, height) = terminal::size()?;
-    let page = usize::from(height.saturating_sub(8)).max(1);
+    let p = &points[at];
+    let page = usize::from(height.saturating_sub(8 + u16::from(p.session))).max(1);
     let mut out = io::stdout().lock();
     execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
     let mut line = |s: &str| {
@@ -199,8 +203,16 @@ fn draw(row: &Value, points: &[Point], at: usize, filtered: bool, message: &str)
             p.label.as_deref().unwrap_or_default()
         ))?;
     }
-    let p = &points[at];
     line(&format!(" ID: {}", p.id))?;
+    if p.session {
+        line(if p.pinned {
+            " Session pinned: exempt from rolling retention."
+        } else if p.protected {
+            " Session protected: exempt while this is the protected point."
+        } else {
+            " Rolling session: later saves can expire this conversation."
+        })?;
+    }
     line(&format!(
         " {} logical bytes | {} | Unix time {}",
         p.logical_bytes, p.consistency, p.created_at

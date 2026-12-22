@@ -498,6 +498,25 @@ impl Store {
             })
     }
 
+    pub fn expiring_sessions(&self, count: usize) -> Result<BTreeSet<String>> {
+        let mut sessions = BTreeSet::new();
+        if count == 0 || self.state.version == 1 {
+            return Ok(sessions);
+        }
+        let expired: HashSet<_> = self.state.rolling[..count].iter().collect();
+        for (index, event) in self.state.events.iter().enumerate() {
+            // Only an operation-backed manifest can contain a conversation.
+            // Skip ordinary saves without decoding their full project trees.
+            if event.operation.is_some() && expired.contains(&event.id) {
+                let manifest = self.load(index)?;
+                if manifest.session.is_some() {
+                    sessions.insert(manifest.id);
+                }
+            }
+        }
+        Ok(sessions)
+    }
+
     pub fn load(&self, index: usize) -> Result<Manifest> {
         let event = &self.state.events[index];
         let m: Manifest = disk::unseal(&self.manifests, &event.digest)?;

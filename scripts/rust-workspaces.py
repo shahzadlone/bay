@@ -678,10 +678,50 @@ def exercise(base, runsc, pi, soak):
             os.write(fd, b'h')
             wait(b'+ encrypted session')
             wait(point.encode())
+            wait(b'Rolling session: later saves can expire this conversation.')
             assert chosen.encode() not in screen
+            os.write(fd, b'p')
+            wait(b'y confirm')
+            os.write(fd, b'y')
+            wait(b'Session pinned: exempt')
+            wait(b'Saved: pin')
+            os.write(fd, b'p')
+            wait(b'History / unpin')
+            os.write(fd, b'y')
+            wait(b'Saved: unpin')
             os.write(fd, b'q')
             wait(b'Workspaces')
         terminal(['-i', '--id', agent], b'Workspaces', inspect_saved)
+        extra = run('checkpoint', '--id', agent)
+        approve('checkpoint', 'pin', extra)
+        for _ in range(2):
+            run('checkpoint', '--id', agent)
+        def warn_expiry(fd, wait, screen):
+            os.write(fd, b'c')
+            wait(b'Would expire by count: ' + point.encode())
+            wait(b'Encrypted sessions expiring by count: 1')
+            wait(b'Confirm checkpoint?')
+            assert chosen.encode() not in screen
+            os.write(fd, b'n')
+        terminal(['-i', '--id', agent], b'Workspaces', warn_expiry)
+        review = json.loads(run('checkpoint', 'unpin', extra, '--id', agent, '-n'))
+        assert review['expire'] == review['expiring_sessions'] == [point]
+        def warn_unpin(fd, wait, screen):
+            os.write(fd, b'hjj')
+            wait(b'ID: ' + extra.encode())
+            screen.clear()
+            os.write(fd, b'p')
+            wait(b'History / unpin')
+            wait(point.encode() + b' + encrypted session')
+            wait(review['plan_id'].encode())
+            os.write(fd, b'n')
+            wait(b'Cancelled')
+            os.write(fd, b'q')
+            wait(b'Workspaces')
+        terminal(['-i', '--id', agent], b'Workspaces', warn_unpin)
+        approve('checkpoint', 'pin', point)
+        approve('checkpoint', 'unpin', extra)
+        approve('checkpoint', 'unpin', point)
         fork = json.loads(approve('restore', point, '--session-only', '--key', key))['imported']
         assert fork != chosen and json.loads(run('entry', 'status', '--id', agent))['pi'] == chosen
         run('entry', 'select', fork, '--id', agent)
@@ -693,6 +733,13 @@ def exercise(base, runsc, pi, soak):
         assert approve('checkpoint', 'reset', '--include-session', '--key', key, '--quiesced') == 'origin'
         beginning, = json.loads(run('checkpoint', 'list', '--id', agent))
         assert beginning['protected'] and beginning['session'] and beginning['coverage'] == 'workspace'
+        def protected_session(fd, wait, screen):
+            os.write(fd, b'h')
+            wait(b'Session protected: exempt')
+            assert b'Rolling session:' not in screen
+            os.write(fd, b'q')
+            wait(b'Workspaces')
+        terminal(['-i', '--id', agent], b'Workspaces', protected_session)
         resumed = json.loads(approve('restore', 'origin', '--session-only', '--key', key))['imported']
         assert resumed not in (chosen, fork) and json.loads(run('entry', 'status', '--id', agent))['pi'] == fork
         run('entry', 'select', resumed, '--id', agent)

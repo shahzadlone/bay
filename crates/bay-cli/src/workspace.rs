@@ -777,14 +777,19 @@ fn settings_review(ws: &Path, cfg: &Config, next: &Config, explain: bool) -> Res
             impact.expiring.len()
         );
         for id in &impact.expiring {
-            println!("  {id}");
+            let session = if impact.expiring_sessions.contains(id) {
+                " + encrypted session"
+            } else {
+                ""
+            };
+            println!("  {id}{session}");
         }
         if let Some(bytes) = impact.byte_budget {
             println!("The {bytes}-byte budget may expire more points.");
         }
         println!("Cancel and pin important checkpoints before adopting.");
     }
-    config::digest(&(next, impact.expiring, impact.byte_budget))
+    config::digest(&(next, impact))
 }
 
 fn preview(root: &Path, ws: &Path, cfg: &Config, next: &Config, hash: &str) -> Result<()> {

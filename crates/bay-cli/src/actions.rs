@@ -296,20 +296,48 @@ fn capture_host(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Serialize)]
+pub(crate) struct PinReview {
+    pub plan_id: String,
+    pub expire: Vec<String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub expiring_sessions: std::collections::BTreeSet<String>,
+}
+
 pub(crate) fn pin_review(
     ws: &Path,
     cfg: &Config,
     id: &str,
     pin: bool,
-) -> Result<(String, Vec<String>)> {
+    selected: Option<&bay_history::Point>,
+) -> Result<PinReview> {
     require!(
         !pin || cfg.checkpoints.allow_pinning,
         "New checkpoint pins disabled by approved settings"
     );
     let pending = bay_history::pin(ws, id, pin, true, cfg.checkpoints.limit())?;
     let verb = if pin { "pin" } else { "unpin" };
-    let hash = review_id(cfg, verb, (id, &pending, bay_history::list(ws)?))?;
-    Ok((hash, pending))
+    let points = bay_history::list(ws)?;
+    if let Some(point) = selected {
+        require!(
+            points
+                .iter()
+                .any(|p| p.manifest_sha256 == point.manifest_sha256 && p.pinned == point.pinned),
+            "History changed; reload before pinning"
+        );
+    }
+    let plan_id = review_id(cfg, verb, (id, &pending, &points))?;
+    let expired: std::collections::HashSet<_> = pending.iter().collect();
+    let expiring_sessions = points
+        .into_iter()
+        .filter(|p| p.session && expired.contains(&p.id))
+        .map(|p| p.id)
+        .collect();
+    Ok(PinReview {
+        plan_id,
+        expire: pending,
+        expiring_sessions,
+    })
 }
 
 pub(crate) struct SaveImpact {
@@ -590,8 +618,8 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         }
         [cmd,id] if cmd=="verify"=>{bay_history::verify(ws,id)?;println!("verified {id}");}
         [cmd,id,options @ ..] if cmd=="pin"||cmd=="unpin"=>{
-            let (hash,pending)=pin_review(ws,cfg,id,cmd=="pin")?;
-            if preview(options,&hash)?{return output(&serde_json::json!({"plan_id":hash,"expire":pending}));}
+            let review=pin_review(ws,cfg,id,cmd=="pin",None)?;
+            if preview(options,&review.plan_id)?{return output(&review);}
             bay_history::pin(ws,id,cmd=="pin",false,retain)?;
         }
         [cmd,options @ ..] if cmd=="reset"=>return reset_history(ws,cfg,options),

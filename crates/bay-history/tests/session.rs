@@ -19,6 +19,44 @@ fn workspace() -> Result<(TempDir, PathBuf)> {
 }
 
 #[test]
+fn save_review_identifies_only_rolling_conversations_lost_by_count() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let capture = |op| {
+        save_session(
+            &ws,
+            None,
+            &review_session(&ws, None)?,
+            op,
+            None,
+            None,
+            b"sealed",
+        )
+    };
+    let first = capture("first")?;
+    let pinned = capture("keep")?;
+    bay_history::pin(&ws, &pinned, true, false, None)?;
+    let ordinary = save(&ws, "manual", None, None)?;
+    let last = capture("last")?;
+    let review = bay_history::next_save(&ws, Some(2))?;
+    assert_eq!(review.expiring, [first.as_str(), ordinary.as_str()]);
+    assert_eq!(
+        review.expiring_sessions.iter().collect::<Vec<_>>(),
+        [&first]
+    );
+    assert!(
+        bay_history::next_save(&ws, None)?
+            .expiring_sessions
+            .is_empty()
+    );
+    let all = bay_history::next_save(&ws, Some(1))?.expiring_sessions;
+    assert!(all.len() == 2 && all.contains(&first) && all.contains(&last));
+    save(&ws, "manual", None, Some(2))?;
+    assert_eq!(session_bytes(&ws, &pinned)?, b"sealed");
+    assert_eq!(session_bytes(&ws, &last)?, b"sealed");
+    Ok(())
+}
+
+#[test]
 fn paired_session_travels_with_history_but_not_extracted_trees() -> Result<()> {
     let (tmp, ws) = workspace()?;
     let host = ws.parent().unwrap().join("host");

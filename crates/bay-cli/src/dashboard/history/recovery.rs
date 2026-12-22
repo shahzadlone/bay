@@ -26,9 +26,16 @@ fn display(
     let page = usize::from(height - 10);
     let mut out = io::stdout().lock();
     let save = approval.and_then(|review| review.before_save.as_ref());
-    let expiring = save
-        .into_iter()
-        .flat_map(|save| save.expiring.iter().map(|id| ("EXPIRE by count", id)));
+    let expiring = save.into_iter().flat_map(|save| {
+        save.expiring.iter().map(|id| {
+            let label = if save.expiring_sessions.contains(id) {
+                "EXPIRE + session"
+            } else {
+                "EXPIRE by count"
+            };
+            (label, id)
+        })
+    });
     let mut paths = expiring
         .chain(
             [
