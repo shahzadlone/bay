@@ -313,6 +313,8 @@ bay checkpoint verify POINT --include-session
 
 Recovery authenticates the newest retained managed conversation with the configured adapter and directory, skipping externally keyed points. It needs neither the live transcript nor its attachments. A wrong key, changed input, missing matching history or existing local key blocks installation. No files or selections are restored, and prior files-only saves stay files-only. For a one-time restore, use `--key` instead of installing a local copy.
 
+If you changed entry tools or opened a checkpoint as a new shell Bay, add the original `--adapter pi --cwd project:/` (or `omp` and the original project subdirectory) to both recovery commands and to verification. The preview names the authenticated tool and directory. These options do not change what starts when you enter the Bay. A new Bay has its **own** key: export it separately. Its parent’s key cannot recover it.
+
 ```sh
 bay checkpoint key --out "$keys/recovery" -n
 bay checkpoint key --out "$keys/recovery" --confirm PLAN_ID

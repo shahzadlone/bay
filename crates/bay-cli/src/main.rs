@@ -77,7 +77,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint receipts|usage|pin ID|unpin ID
   bay checkpoint verify ID|--all [--include-session | --key KEY] [--ancestry] [--adapter omp|pi --cwd project:/PATH]
   bay checkpoint key --out NEW_FILE [--ancestry] [-n | --confirm PLAN]   save a separate recovery key
-  bay checkpoint key recover --from FILE [-n | --confirm PLAN]   reinstate a missing managed key
+  bay checkpoint key recover --from FILE [--adapter omp|pi --cwd project:/PATH] [-n | --confirm PLAN]
   bay checkpoint reset [--include-session --key KEY --quiesced] [-n | --confirm PLAN]
   bay checkpoint budget BYTES|10GiB|unlimited [-n | --confirm PLAN]
   bay restore POINT [--path RELATIVE] [-n | --confirm PLAN]

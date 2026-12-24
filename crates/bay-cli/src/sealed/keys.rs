@@ -149,6 +149,10 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
 struct Recover {
     #[arg(long)]
     from: PathBuf,
+    #[arg(long, requires = "cwd", value_parser = ["omp", "pi"])]
+    adapter: Option<String>,
+    #[arg(long, requires = "adapter")]
+    cwd: Option<String>,
     #[arg(
         short = 'n',
         long,
@@ -196,19 +200,15 @@ fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let sealed = bay_history::latest_session(ws, automatic::managed)?.ok_or_else(|| {
         crate::Error::Refused("no retained managed conversation to authenticate".into())
     })?;
-    let cwd = cfg.entry.path()?;
-    let data = automatic::open(
-        &opts.from,
-        &cfg.id.to_string(),
-        &cfg.entry.kind,
-        &cwd,
-        &sealed,
-    )?;
-    bay_entry::inspect_snapshot(&data, &cfg.entry.kind, &cwd)?;
+    let (kind, cwd) =
+        super::session::adapter(&cfg, None, opts.adapter.as_deref(), opts.cwd.as_deref())?;
+    let data = automatic::open(&opts.from, &cfg.id.to_string(), kind, &cwd, &sealed)?;
+    bay_entry::inspect_snapshot(&data, kind, &cwd)?;
     input.check_reader(&reader)?;
     input.check(&opts.from)?;
     let review = json!({
         "action":"recover_managed_key", "workspace":cfg.id, "from":opts.from,
+        "adapter":kind, "cwd":cwd,
         "effect":"Reinstall the verified recovery key for future saves and local restores. No conversation import, workspace changes or key replacement."
     });
     use sha2::{Digest, Sha256};

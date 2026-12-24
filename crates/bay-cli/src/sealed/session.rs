@@ -391,55 +391,61 @@ impl<'a> Custody<'a> {
         actions::after_save(&folder);
         Ok(())
     }
+}
 
-    fn adapter(
-        &self,
-        old: Option<&Path>,
-        adapter: Option<&str>,
-        cwd: Option<&str>,
-    ) -> Result<(&'static str, String)> {
-        // The archived entry supplies only format and working directory. Never
-        // adopt the source's command, selection, identity or permissions.
-        #[derive(serde::Deserialize)]
-        struct Archived {
-            entry: config::Entry,
-        }
-        // A shell migration can retire the original adapter. Operator-supplied
-        // hints must authenticate against the saved context, never change it.
-        let saved;
-        let entry = if let (Some(kind), Some(cwd)) = (adapter, cwd) {
-            saved = config::Entry {
-                kind: kind.to_owned(),
-                cwd: cwd.to_owned(),
-                argv: Vec::new(),
-            };
-            &saved
-        } else if let Some(source) = old {
-            saved = toml::from_str::<Archived>(&store::read(&source.join("bay.lock"))?)?.entry;
-            &saved
-        } else {
-            &self.cfg.entry
-        };
-        let kind = match entry.kind.as_str() {
-            "omp" => "omp",
-            "pi" => "pi",
-            _ => {
-                return Err(Error::Refused(
-                    "supply the original --adapter omp|pi and --cwd project:/PATH".into(),
-                ));
-            }
-        };
-        Ok((kind, entry.path()?))
+pub(super) fn adapter(
+    cfg: &Config,
+    old: Option<&Path>,
+    adapter: Option<&str>,
+    cwd: Option<&str>,
+) -> Result<(&'static str, String)> {
+    // The archived entry supplies only format and working directory. Never
+    // adopt the source's command, selection, identity or permissions.
+    #[derive(serde::Deserialize)]
+    struct Archived {
+        entry: config::Entry,
     }
+    // A shell migration can retire the original adapter. Operator-supplied
+    // hints must authenticate against the saved context, never change it.
+    let saved;
+    let entry = if let (Some(kind), Some(cwd)) = (adapter, cwd) {
+        saved = config::Entry {
+            kind: kind.to_owned(),
+            cwd: cwd.to_owned(),
+            argv: Vec::new(),
+        };
+        &saved
+    } else if let Some(source) = old {
+        saved = toml::from_str::<Archived>(&store::read(&source.join("bay.lock"))?)?.entry;
+        &saved
+    } else {
+        &cfg.entry
+    };
+    let kind = match entry.kind.as_str() {
+        "omp" => "omp",
+        "pi" => "pi",
+        _ => {
+            return Err(Error::Refused(
+                "supply the original --adapter omp|pi and --cwd project:/PATH".into(),
+            ));
+        }
+    };
+    Ok((kind, entry.path()?))
+}
 
+impl Custody<'_> {
     fn verify(&self, opts: &Verify) -> Result<()> {
         let old = opts
             .ancestry
             .then(|| crate::fork::ancestor(self.ws))
             .transpose()?;
         let source = old.as_deref().unwrap_or(self.ws);
-        let (kind, cwd) =
-            self.adapter(old.as_deref(), opts.adapter.as_deref(), opts.cwd.as_deref())?;
+        let (kind, cwd) = adapter(
+            self.cfg,
+            old.as_deref(),
+            opts.adapter.as_deref(),
+            opts.cwd.as_deref(),
+        )?;
         // Never silently substitute a local key for a supplied recovery key.
         // Mixed custody is opt-in, and still requires both keys to validate.
         let local = if opts.all && opts.include_session && self.external {
@@ -493,8 +499,12 @@ impl<'a> Custody<'a> {
             .then(|| crate::fork::ancestor(ws))
             .transpose()?;
         let source = old.as_deref().unwrap_or(ws);
-        let (kind, cwd) =
-            self.adapter(old.as_deref(), opts.adapter.as_deref(), opts.cwd.as_deref())?;
+        let (kind, cwd) = adapter(
+            self.cfg,
+            old.as_deref(),
+            opts.adapter.as_deref(),
+            opts.cwd.as_deref(),
+        )?;
         require!(
             !cfg.barrier.private_kernel() || opts.new_bay.is_none(),
             "guest conversation forks require migration to a host-managed barrier"

@@ -171,6 +171,65 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
         ])["verified_sessions"],
         1
     );
+    // A recovered branch starts in a shell. Its origin retains the old adapter,
+    // but it must authenticate with the branch's own key, never its parent's.
+    let copy = root.join("fork.recovery");
+    let out = copy.to_str().unwrap();
+    let export_fork = ["checkpoint", "key", "--out", out, "--id", fork_id];
+    let review = f.json(&[&export_fork[..], &["-n"]].concat());
+    f.ok(&[
+        &export_fork[..],
+        &["--confirm", review["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let directory = f.root.join("session-keys").join(fork_id);
+    fs::rename(&directory, root.join("lost-fork-key")).unwrap();
+    let recover_fork = [
+        "checkpoint",
+        "key",
+        "recover",
+        "--id",
+        fork_id,
+        "--from",
+        out,
+    ];
+    for hints in [
+        &[][..],
+        &["--adapter", "pi"],
+        &["--cwd", "project:/"],
+        &["--adapter", "omp", "--cwd", "project:/"],
+        &["--adapter", "pi", "--cwd", "project:/other"],
+    ] {
+        f.bad(&[&recover_fork[..], hints, &["-n"]].concat());
+    }
+    let context = ["--adapter", "pi", "--cwd", "project:/"];
+    f.bad(&[&recover_fork[..6], &[key], &context, &["-n"]].concat());
+    let request = [&recover_fork[..], &context].concat();
+    let preview = f.json(&[&request[..], &["-n"]].concat());
+    assert_eq!(preview["review"]["adapter"], "pi");
+    assert_eq!(preview["review"]["cwd"], "/work/repo");
+    assert!(!directory.exists());
+    f.ok(&[
+        &request[..],
+        &["--confirm", preview["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    f.ok(&[
+        &[
+            "checkpoint",
+            "verify",
+            "origin",
+            "--include-session",
+            "--id",
+            fork_id,
+        ][..],
+        &context,
+    ]
+    .concat());
+    assert_eq!(
+        f.json(&["entry", "status", "--id", fork_id])["pi"],
+        result["imported"]
+    );
     let restore = ["restore", &second, "--session-only"];
     let review = f.json(&restore);
     assert!(!review.to_string().contains("private transcript"));
