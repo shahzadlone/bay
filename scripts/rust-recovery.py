@@ -340,6 +340,9 @@ def recover_session(lab, receive, send, state, source, target, trees):
             'native journal or change history differs after guest recovery')
     if image:
         require(receive('session-image') == image, 'active media was not independently recovered')
+    else:
+        require(receive('session-note') == hashlib.sha256(b'old-note' * 24576).hexdigest(),
+                'historical private note missing or changed')
     require(receive('after-project') == trees['project'] and json.loads(receive('after-entry'))['omp'] is None,
             'session-only import changed files or selected the import')
     receive('session-replay-denied')

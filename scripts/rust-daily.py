@@ -1376,6 +1376,7 @@ def change_history(lab, endpoint, omp, *, managed=False):
     bay('entry', 'select', sid)
     key = lab.root / 'session.key'
     if managed:
+        (ws / 'home/private-note').write_bytes(b'old-note' * 24576)
         point = bay('checkpoint')
         export = ['checkpoint', 'key', '--out', key]
         bay(*export, '--confirm', json.loads(bay(*export, '-n'))['plan_id'])
@@ -1388,7 +1389,9 @@ def change_history(lab, endpoint, omp, *, managed=False):
         review = json.loads(bay(*save, '-n'))
         info = review['session']['inventory']
         point = bay(*save, '--confirm', review['plan_id'])
-    require(info['adapter_version'] == 4 and info['change_base_count'] == info['change_delta_count'] == 1
+    require(info['adapter_version'] == (5 if managed else 4)
+            and (not managed or info['private_note_bytes'] == 192 << 10)
+            and info['change_base_count'] == info['change_delta_count'] == 1
             and info['change_delta_bytes'] > 4096 and 'large-change-canary' not in json.dumps(review),
             'incomplete or disclosing delta preview')
     side.rename(lab.root / 'withheld')

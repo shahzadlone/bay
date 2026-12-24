@@ -142,8 +142,8 @@ if grep -qw baysession=1 /proc/cmdline; then
         test -f "$ws/home/.omp/agent/blobs/$image"
         mv "$ws/home/.omp" withheld
         test ! -e "$ws/home/.omp"
-        note=$(sha256sum "$ws/home/private-note")
     fi
+    note=$(sha256sum "$ws/home/private-note")
     echo BAY session-key
     IFS= read -r encoded
     printf '%s' "$encoded" | base64 -d > conversation
@@ -160,9 +160,14 @@ if grep -qw baysession=1 /proc/cmdline; then
     test -f "$1"
     printf 'BAY session-sha %s\n' "$(sha256sum < "$1" | cut -d ' ' -f1)"
     report session-side inventory "${1%.jsonl}"
+    test "$(sha256sum "$ws/home/private-note")" = "$note"
+    recovered_note="$ws/home/.bay/recovered-notes/$fresh"
+    test -f "$recovered_note"
     if test "$image" != none; then
-        test "$(sha256sum "$ws/home/private-note")" = "$note"
+        test "$(sha256sum < "$recovered_note")" = "$(sha256sum < "$ws/home/private-note")"
         printf 'BAY session-image %s\n' "$(sha256sum < "$ws/home/.omp/agent/blobs/$image" | cut -d ' ' -f1)"
+    else
+        printf 'BAY session-note %s\n' "$(sha256sum < "$recovered_note" | cut -d ' ' -f1)"
     fi
     report after-project inventory "$ws/project"
     report after-entry bay entry status --id "$id"
