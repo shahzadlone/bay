@@ -1318,8 +1318,11 @@ def exercise(base, runsc, pi, soak):
     ws = state / 'workspaces' / ident
     original = json.loads(run('checkpoint', 'list'))
     try:
-        terminal([], b'Ctrl-]', b'echo frozen > note; echo session > ~/memo; '
-                 b'dd if=/dev/zero of=bulk bs=1M count=8 status=none && sync && echo proof=$((9*9))\r')
+        # Flush only the two disposable filesystems. A bare sync waits on
+        # unrelated host storage and can leave the writer blocked during Stop.
+        terminal([], b'Ctrl-]', b'echo frozen > note && echo session > ~/memo && '
+                 b'dd if=/dev/zero of=bulk bs=1M count=8 status=none && '
+                 b'sync -f . && sync -f ~ && echo proof=$((9*9))\r')
         interrupt(ws, stop_phase='capture')
         assert (ws / 'history/capture').is_file()
         def interrupted_preview(fd, wait, screen):
@@ -1410,7 +1413,8 @@ def exercise(base, runsc, pi, soak):
     run('exec', 'trial', '--', '/bin/bash', '-c', 'echo original > marker')
     before = json.loads(run('checkpoint', 'list'))
     try:
-        terminal([], b'Ctrl-]', b'echo latest > marker; echo durable > ~/saved; sync; echo proof=$((9*9))\r')
+        terminal([], b'Ctrl-]', b'echo latest > marker && echo durable > ~/saved && '
+                 b'sync -f . && sync -f ~ && echo proof=$((9*9))\r')
         interrupt(ws)
         assert json.loads(run('checkpoint', 'list')) == before
         terminal([], b'Ctrl-]', b'[[ $(<marker) = latest && $(<~/saved) = durable ]] && mkfifo pending && echo proof=$((9*9))\r')

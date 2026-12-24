@@ -131,7 +131,7 @@ def exercise(base, previous, candidate):
     new.run('ancestry', '--id', ident, point, '--out', saved)
     require(inventory(saved, ('.',)) == inventory(base / 'offline', ('.',)), 'pin extraction mismatch')
     new.run('exec', ident, '--', '/bin/sh', '-ec',
-            'test "$(cat tracked)" = C; printf next > candidate; printf updated > ~/note; sync')
+            'test "$(cat tracked)" = C; printf next > candidate; printf updated > ~/note; sync -f .; sync -f ~')
     later = inventory(current)
     require(later != before and (current / 'project/candidate').read_text() == 'next'
             and (current / 'home/note').read_text() == 'updated', 'missing post-upgrade work')
