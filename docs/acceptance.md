@@ -14,6 +14,30 @@
 
 ### Post-candidate admission checks
 
+#### Extracted kit · daily workflow and model attribution · D0–D6 Partial
+
+Linux x86-64 `7.3.8-1-cachyos`, Rust 1.85.1. Host source `9b904116c`; use the [daily runner](../scripts/rust-daily.py) and companion scripts at `094595a95`. The intervening changes are test-only. One unsigned kit, verified with [rust-verify-kit.py](../scripts/rust-verify-kit.py) into a new private directory. All drills below used that host, not a mixture of development builds. Local worker evidence, **not** independent reproduction, nomination or permission to use personal data.
+
+| SHA-256 input | Pin |
+|---|---|
+| Archive | `432ccbccc24638920441384aee8478191c2cbb4495c8206d22ee929a3dff1982` |
+| Extracted host | `cd95e1adaedc8619b6ed42bbb4580b1d40df1070c2f9a0d0860ea8a365ff4e27` |
+| Shell image | `2395af3e4a978b8b0c239b67529a81da5062992b45f189a90646b7f36b589898` |
+| OMP | `a6a53f1c4f9df12cb8d0b26ab323add15ac4e8fb8e1f1f35edfeb81c00d5608b` |
+| Herdr | `14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d` |
+| llama-server | `b2a258d5aa30eb78174382fce65f3b7eb7248b3f5e5a68458a96b948818978e8` |
+| Qwen3 1.7B Q8_0 | `061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a` |
+
+**D4: default still failed.** Run `rust-daily.py --bay "$KIT/bay" --omp "$omp" --qwen3 "$gguf"` in separate guarded scopes, CPU affinity `0,2,4,6`, 5 GiB memory, no swap, 512 tasks, 400% CPU. Without a scenario flag, the live upstream SSE content, native assistant entry and trimmed stdout agreed on `142`, not `42`. The model emitted the extra digit before Bay forwarded it. The original assertion and prompt were not changed. The run ended there. `--transport-only` separately passed a split-content control; direct diagnostic replay of the synthetic request produced `142`, then `42` with only the date changed, then `142` unchanged. Neither a date substitution nor a different template passes the original gate.
+
+- **D0–D1:** `make rust-package` passed the workspace PTYs after replacing machine-wide test flushes with `sync -f` on the disposable project and private home. The first attempt had timed out before the writer acknowledged the flush, and emergency cleanup could not immediately confirm an empty cgroup. The new drill retained the same deadlines and checked both writes. Pressure refusals before subsequent runs were not counted as passes. The extracted CLI refused non-private defaults and showed inherited versus built-in conversation settings without enrolling anything. The focused test passed under umasks 022 and 077.
+- **D2:** [Review](../scripts/rust-review.py), [storage](../scripts/rust-storage.py) and [rollback](../scripts/rust-rollback.py) passed including separate Draft writes, retained-tree extraction, reserve failures, interrupted encrypted reset, ENOSPC, replay and independent recovery of both generations. Previous host `8175813ad1da3c53017e8df530d3fce7cea0f985c7e467893c03d02836e126f6`. [Recovery](../scripts/rust-recovery.py) passed separately with `--omp "$omp"`, `--reboot --active-writer --inflight` and `--reboot --after-stop minimal --guest-omp "$omp"`. The last unflushed overwrite was lost; synced data survived. `--journal-cut-only` used scripted responses, including a torn record and recovery without replacing the damaged source.
+- **D3–D5:** `--daily-v2` passed with its distinct calculator template: one generation, `42` at all three observation points, nested OMP, one verified write, three held-out checks, Git and broker controls, crash, cold fork, Apply and Undo. `--delegation-only` passed 288 assertions after revocation; `--tracked-edit-only` passed an offline rebuild. `--session-continuation-only --recovery-boot "$boot"` passed four coding turns and independent diskless guest verification of the branch, image, native changes and private note. Same physical machine. `rust-exchange-crash.py --syscall` passed six forward, six Undo and four recovery cuts, plus ten stale refusals.
+- **D6:** Review cleanup completed. Anonymous memory in bytes: 32,329,728 before, 74,235,904 allocated, 247,185,408 during nested offline OMP, 35,524,608 after release. `--daily-v2` first command native → Draft 1.79 → 50.89 ms, three Draft reattachments 2.71–3.28 ms. `rust-cost.py --samples 3 --sysroot "$(rustc --print sysroot)"` median ms: batch including Stop 0.453 → 59.499, in-session Git 8.171 → 8.995, incremental build 17.238 → 16.269, watched replacement 0.061 → 0.075. `rust-tool-cost.py --samples 3 --mib 1` passed shared-tool lifecycle. Small samples, not fleet limits.
+- **Additional checks:** `rust-workspaces.py --pi "$pi" --soak` passed Pi History recovery, protected reset and detached idle expiry (60.06 s). `rust-vm.py --case draft-omp` and `--case draft-pi` passed with the respective native images `15f7988e…` and `4040c41f…` identified below, not the shell image. These are guest resume drills with synthetic journals, not guest model turns.
+
+**Next gate:** keep the two model protocols distinct. The original model scenario, independent reproduction and operator review remain open. Do not treat local verification of the kit as a second operator’s decision.
+
 **D0–D6 · Key recovery after changing entry tools · Partial.** `56edc008f`, Linux `7.3.8-1-cachyos` x86-64, Rust 1.85.1, optimized host SHA-256 `5fcaa0278a6ac8ac958c139e5017ddaa846ea61273fc6f1e87b70b6f5f619e47`, OMP `a6a53f1c4f9df12cb8d0b26ab323add15ac4e8fb8e1f1f35edfeb81c00d5608b`. Same machine, disposable registries and separate guarded scopes. Not a replacement nominee.
 
 - D0/D2: [Draft checks](../crates/bay-cli/tests/draft.rs) reinstated a shell fork’s missing key with its original Pi context. Incomplete hints, wrong adapter, wrong directory and the parent key failed. The selected conversation stayed unchanged. A later enrollment-only display fix lists built-in conversation settings alongside inherited choices without rewriting locks. That change passed 79 CLI/Draft tests, formatting, Clippy and Defra code shape; it is not in the optimized hash above.
