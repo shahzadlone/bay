@@ -353,7 +353,9 @@ bay checkpoint unpin cp-018 --dry-run            # Check whether it would expire
 bay checkpoint unpin cp-018                      # Return it to normal retention
 ```
 
-A paired save captures both sides. In the [Rust preview](docs/reference/rust.md#encrypted-conversation-checkpoints), **+ encrypted session** marks a checkpoint containing the selected OMP or Pi conversation. `bay restore POINT --session-only --key "$key" -n` previews importing a fresh conversation without switching away from the current one. Ordinary Restore leaves conversations untouched.
+A paired save captures both sides. In the [Rust preview](docs/reference/rust.md#encrypted-conversation-checkpoints), `bay checkpoint` and normal Stop automatically include the selected, saved host-managed OMP or Pi conversation. **+ encrypted session** means it was saved. A warning means the files were saved without the requested conversation. Save the recovery key separately with `bay checkpoint key --out /private/session.key -n`, then confirm the reviewed plan.
+
+In `bay -i` → History → **r**, choose Everything, Workspace only, Conversation only or Open as a new Bay. `bay restore POINT --session-only -n` previews a fresh conversation without switching away from the current one. Plain `bay restore POINT` still restores files only.
 
 To recover files, choose **one** destination and inspect the preview:
 
@@ -370,7 +372,7 @@ bay checkpoint restore --apply "$plan"                       # Execute that revi
 | `balanced` | Also before Restore, project Absorb, peer acceptance, Apply, migration or a mode change. |
 | `frequent` | Also before writable opens, reattachments and approved control handoffs. |
 
-**Coverage.** Workspace is the default. Host needs separate read permission. Paired means both snapshots from one consistent operation, not two unrelated saves. `--include-session` is an extra choice, not an automatic capture of credentials. A failed Beginning blocks launch. A failed later save never removes the previous verified point.
+**Coverage.** Host needs separate read permission and has no conversation. Paired means both snapshots from one consistent operation. Disable automatic conversation capture with `include_session = false` in `[checkpoints]`. Bay does not intentionally include account stores, but a secret pasted into chat can survive in history. A failed Beginning blocks launch.
 
 **Compare before restoring.** `bay checkpoint diff origin cp-018` compares Beginning to a concrete ID. `current` is a stable view, not the last save. An expired ID stays expired. Browse without booting. Restore to a **new** private folder for inspection. An exact in-place restore can remove later additions in the selected scope only. File restore leaves the Git index alone; Git administrative state needs a separate review.
 

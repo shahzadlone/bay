@@ -281,6 +281,36 @@ Only the first form compares current content. A missing host component is an err
 
 ### Encrypted conversation checkpoints
 
+**What does a normal save include?** `bay checkpoint`, normal Stop and enabled automatic saves now look for the current saved conversation when the approved entry is host-managed OMP or Pi. The project includes Git metadata and ignored files. The private component includes one native journal with its branches, supported attachments, OMP change history and the optional private file `/home/dev/private-note` in the Bay. It never scans arbitrary notes, account stores, the rest of the private home or your host home. Text and files can themselves contain secrets. Only the conversation component is encrypted.
+
+A new Bay, an empty session without a saved turn, a host-only capture or a shell entry has no selected conversation to save. Starting OMP manually inside a shell does not turn on the OMP adapter. A guest VM has its own selection; Bay does not guess from an old host selection. Use a complete cold backup for guest homes. Emergency Stop skips new checkpoints.
+
+```toml
+[checkpoints]
+include_session = true       # false: ordinary checkpoints save project files only
+include_attachments = true   # false: replace supported media blocks with text
+include_private_notes = true # false: omit private-note
+encrypt_session = true       # no plaintext session mode
+```
+
+Set these in the host-owned workspace preferences or defaults, or under `[settings.checkpoints]` in a profile. Review and adopt settings before use. An unsupported media layout, incomplete journal, oversized snapshot, inaccessible key or insufficient checkpoint budget can leave a **files-only** save. Check `session_issue` in `bay checkpoint list` or the warning in History. `session: true` means an encrypted component exists, not that you still have its key. The timer also detects conversation changes without project edits. Unchanged consecutive managed snapshots reuse the same ciphertext; changed snapshots are sealed afresh. A failed explicit session request or destructive reset does not silently downgrade.
+
+**Back up the key separately.** Bay creates a private key on first managed capture at `$BAY_HOME/session-keys/UUID/key`, outside the project and portable archive. Stop the Bay. Choose a new absolute path in a private directory outside Bay storage and all project trees. Keep it separate from the archive and archive key. Losing both the local key and its recovery copy makes these encrypted conversations unrecoverable. An exported copy can read any matching point, including older ones.
+
+```sh
+bay checkpoint key --out "$keys/recovery" -n
+bay checkpoint key --out "$keys/recovery" --confirm PLAN_ID
+bay checkpoint verify POINT --key "$keys/recovery"
+bay checkpoint verify POINT --include-session   # use the local managed key
+bay restore POINT --session-only -n
+bay restore POINT --include-session -n
+bay restore POINT --new-bay experiment -n
+```
+
+In `bay -i`, press **h**, select a conversation point, press **r** and choose **Everything**, **Workspace only**, **Conversation only** or **Open as a new Bay**. Review each page; uppercase **Y** on the last page confirms. On the CLI substitute `--confirm PLAN_ID` for `-n`. A new Bay gets a private Draft, the source barrier, shell startup, network off, a fresh UUID and a new protected Beginning. Only the project and imported conversation travel, not home settings, installed agent tools or access grants. The new ID is selected only there. Review and configure the native entry before launching it. Use the original adapter and directory hints below to verify the new Beginning while its entry is a shell.
+
+Private notes are restored as `/home/dev/.bay/recovered-notes/NEW_ID`; the current `private-note` is never overwritten. `private_note_bytes` in the inventory marks a note-bearing snapshot (adapter version 5). Use `--key` on the CLI for separately keyed points. For a mixed history, `bay checkpoint verify --all --include-session --key "$keys/session"` uses the local managed key for automatic points and the supplied key for explicit ones. Without `--include-session`, `--key` tests only the supplied key, even if a local copy exists.
+
 **Test the recovery key before relying on it.** On a stopped Bay, add `--key` to verify the saved conversation, not just its encrypted bytes. Bay authenticates the original workspace, adapter and working directory, then checks the transcript and attachments in memory. It reports only the current and source workspace UUIDs and the counts of verified points and sessions. It does not import, select or launch anything.
 
 ```sh
@@ -293,7 +323,7 @@ bay checkpoint verify --all --key "$keys/session" --ancestry --id recovered
 
 New session saves use a separate object namespace: identical project bytes cannot substitute for a missing encrypted component. Older session points remain readable at their original addresses. Once a new session point is saved, earlier builds cannot manage that history. Keep a verified pre-upgrade export and the matching installation; never downgrade in place.
 
-Stop the Bay. Use `bay entry status` to check which native OMP or Pi conversation is selected. Use `bay entry select UUID` first if necessary. The selected conversation is included only on explicit request. A shell-only entry, a VM guest, a missing transcript or an unsupported format is not a partial success.
+**Require a specific external key instead.** Stop the Bay. Use `bay entry status` to check which native OMP or Pi conversation is selected. Use `bay entry select UUID` first if necessary. The following strict request refuses a shell entry, VM guest, missing transcript or unsupported format rather than saving a partial result.
 
 ```sh
 bay keygen "$keys/session"   # once, in a private directory outside Bay and all projects
@@ -374,7 +404,7 @@ bay checkpoint reset --include-session --key "$keys/session" --quiesced --confir
 bay restore origin --session-only --key "$keys/session" -n
 ```
 
-The protected Beginning contains current files and the selected OMP or Pi conversation. A bound Draft needs authorized paired capture. Only the conversation component is encrypted. Without `--include-session`, reset keeps active conversations on disk but discards their historical copies.
+The protected Beginning contains current files and the selected OMP or Pi conversation. A bound Draft needs authorized paired capture. Ordinary reset follows the current conversation settings and uses the managed key. Both variants retire historical copies but leave active transcripts in place. A changed conversation or private note invalidates an earlier managed reset approval.
 
 **Recover files from a retired history.** Reset preserves restore receipts, not every old checkpoint. `bay checkpoint receipts` lists their IDs. `bay checkpoint extract RECEIPT_ID --out NEW_DIRECTORY --receipt` extracts the complete workspace as it was immediately before that restore, including Git metadata. Use an absolute new path under a private directory outside Bay and the original. Review the files separately: the old receipt cannot authorize in-place Undo in the new history.
 

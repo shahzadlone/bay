@@ -62,7 +62,7 @@ retain = 3
 
 ### Checkpoint frequency
 
-**Frequency decides when to save. [Retention](#limit-checkpoint-history) decides how many saves survive.** Choose per Bay or reusable profile. Every preset protects the current recovery point, permits manual saves and preserves mandatory destination undo records and cold migration backups. Frequency triggers never include private conversations or a second workspace. Verified Apply protection is separate.
+**Frequency decides when to save. [Retention](#limit-checkpoint-history) decides how many saves survive.** Choose per Bay or reusable profile. Every preset protects the current recovery point, permits manual saves and preserves mandatory destination undo records and cold migration backups. Automatic saves use the same encrypted conversation policy as manual saves. A trigger never authorizes a second workspace. Verified Apply protection is separate.
 
 | `frequency` | Automatic workspace checkpoints |
 |---|---|
@@ -137,7 +137,7 @@ No event save for `--dry-run`, a cancelled review, a rejected or expired request
 
 ### Choose checkpoint coverage
 
-**Proposed host controls, not today's Git bundle command.** History → Save shows the actual roots, consistency requirements, session selection and estimated additional disk space. Ordinary saves and automatic triggers capture **Workspace** only. Broader coverage is explicit; a previous selection never grants future access.
+**Host controls, not the Go Git bundle command.** History → Save shows the actual roots, consistency requirements, session selection and estimated additional disk space. Ordinary saves capture **Workspace** plus the [configured conversation](../reference/rust.md#encrypted-conversation-checkpoints) by default. Additional project roots still require explicit approval.
 
 ```sh
 bay checkpoint create --name before-refactor
@@ -161,7 +161,7 @@ bay checkpoint create --scope paired --include-session --name before-handoff
 
 **Include session** adds selected durable application state to a Workspace or Paired save, not to Host alone. Show the harness, native conversation ID, approved history, notes, attachments and private settings with sizes. Only include explicitly selected, separable application data; exclude credentials, unrelated conversations, the rest of home, installed tools, RAM, terminal processes and unsaved buffers. Warn that transcripts can contain sensitive text. Require encrypted storage for this component and a recoverable key. Never expose transcript previews in the library or transfer this component through Apply, Absorb or Git.
 
-Use a supported application flush/export or stop the writer and capture complete consistent files, including database sidecars, with the project. If the adapter cannot isolate or verify the requested state, explain why and refuse rather than quietly saving files alone. Record adapter and format versions. Restore defaults to **Files only**; separately offer **Session only** or **Files and session**. Stop the harness, verify compatibility and workspace identity, secure undo for every affected component and require confirmation before replacing newer conversations. Prefer importing as a new conversation where supported. Never reactivate credentials, permissions or old commands. A session checkpoint is not a full cold backup.
+Freeze or stop writers. If the adapter cannot verify a complete conversation, preserve the project and visibly mark incomplete coverage; refuse an explicit session request or destructive reset instead. Restore defaults to **Workspace only**; offer **Conversation only**, **Everything**, or **Open as a new Bay** for a managed session point. Always import under a fresh identity. Never reactivate credentials, permissions or old commands. A session checkpoint is not a full cold backup.
 
 ### Low space and undo storage
 
@@ -263,7 +263,7 @@ bay checkpoint reset
 
 1. Preview the active Bay, mode, roots, unsaved-to-history changes, current protected point, every point and session component to be lost, independent backup status and estimated reclaimable space. Offer **Back up first** and default to **Cancel**. A running preview is advisory only. Never invoke this from inside an agent, by timer, profile update, low-space handler or ordinary stop.
 2. In Draft, offer **Keep Draft private** (default) or **Review Apply first**. Apply is a separate authorized operation, never a prerequisite. A stopped Draft can become Beginning even with uncommitted files, no remote or no host folder. If the two trees differ, show both and preserve the real comparison base. Never mark them equal, overwrite the host or silently drop Draft-only files.
-3. Stop the Bay cleanly, exclude external writers, resolve incomplete transactions and verify current roots. Capture **current disk contents**, not merely the newest checkpoint. Live uses the original; Draft uses the private tree. If a protected host component exists, require a fresh authorized, consistent paired capture to replace it; otherwise block reset. Offer `--include-session` for the new point. Omitting it keeps current durable session files in place but discards historical session restore points.
+3. Stop the Bay cleanly, exclude external writers, resolve incomplete transactions and verify current roots. Capture **current disk contents**, not merely the newest checkpoint. Live uses the original; Draft uses the private tree. If a protected host component exists, require a fresh authorized, consistent paired capture to replace it; otherwise block reset. Apply the current conversation policy to the new Beginning. Reset retires historical session copies, not active transcripts.
 4. Stage and verify the new Beginning before removing anything. Show the final stopped-state preview. Require explicit destructive confirmation bound to the exact plan, Bay UUID, old history, new tree digests and retention setting. Interactive `reset` asks once; `--confirm` executes a previously reviewed stopped-state plan from `--dry-run`. No generic force option. A changed tree, failed validation, insufficient space or cancellation leaves the original history intact.
 5. Keep the Bay UUID, name, bindings, configuration and running-state policy. Assign a fresh history ID; qualify `origin` and all point references by history, never reuse IDs or redirect old receipts to new bytes. Atomically switch the active history only after durable verification. On interruption recover either the intact old history or the verified new one, never neither. Retire the old local timeline, including its protected point, and reclaim only unreferenced content under the rules above. Show the new Beginning, actual reclaimed bytes and any retained dependencies. This is not secure erasure.
 6. Leave the Bay stopped with **one** checkpoint. The next open uses the same latest files. Normal triggers still apply, so `on_open = true` may immediately add a second event sharing identical content. To stay at one until a manual save, select `frequency = "manual"` without overrides or a timer. Reset does not change the rolling limit.
