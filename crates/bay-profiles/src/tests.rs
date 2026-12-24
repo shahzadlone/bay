@@ -68,6 +68,10 @@ mode = "off"
 [settings.checkpoints]
 retain = "all"
 allow_pinning = false
+include_session = false
+include_attachments = false
+include_private_notes = false
+encrypt_session = false
 frequency = "manual"
 [settings.lifecycle]
 on_empty = "keep"
@@ -115,6 +119,14 @@ fn capture_is_stable_and_adoption_is_per_workspace() -> Result<()> {
     let prefs = settings(r, &pin_one)?;
     assert_eq!(prefs["entry"]["cwd"].as_str(), Some("project:/subdir"));
     assert_eq!(prefs["network"]["mode"].as_str(), Some("off"));
+    for key in [
+        "include_session",
+        "include_attachments",
+        "include_private_notes",
+        "encrypt_session",
+    ] {
+        assert_eq!(prefs["checkpoints"][key].as_bool(), Some(false));
+    }
     let home = ws.path().join("home");
     let tracked = home.join(".vimrc");
     let seed = home.join(".omp/agent/config.yml");
@@ -345,6 +357,9 @@ fn unsafe_inputs_are_rejected_before_review() -> Result<()> {
     for variant in [
         DAILY.replace("[settings.network]", "[settings.grants]"),
         DAILY.replace("allow_pinning = false", "allow_pinning = 'false'"),
+        DAILY.replace("include_session = false", "include_session = true"),
+        DAILY.replace("include_private_notes = false", "include_private_notes = 0"),
+        DAILY.replace("include_attachments", "include_attachment"),
         DAILY.replace("--auto-approve", "--token=DO_NOT_DISCLOSE"),
         DAILY.replace("kind = \"omp\"", "kind = \"none\""),
         DAILY.replace("schema = 1", "schema = 1\nschema = 2"),

@@ -246,9 +246,17 @@ fn settings_valid(settings: &toml::Table) -> Result<()> {
                 ("checkpoints", "frequency") => {
                     matches!(text, "minimal" | "manual" | "balanced" | "frequent")
                 }
-                ("checkpoints", "on_open" | "on_stop" | "on_handoff" | "allow_pinning") => {
-                    value.is_bool()
-                }
+                (
+                    "checkpoints",
+                    "on_open"
+                    | "on_stop"
+                    | "on_handoff"
+                    | "allow_pinning"
+                    | "include_session"
+                    | "include_attachments"
+                    | "include_private_notes"
+                    | "encrypt_session",
+                ) => value.is_bool(),
                 ("lifecycle", "idle_shutdown_minutes") | ("checkpoints", "interval_minutes") => {
                     value
                         .as_integer()
@@ -273,6 +281,14 @@ fn settings_valid(settings: &toml::Table) -> Result<()> {
                 _ => false,
             };
             require(ok, "unknown or unsafe reusable setting")?;
+        }
+        if section == "checkpoints"
+            && table.get("encrypt_session").and_then(toml::Value::as_bool) == Some(false)
+        {
+            require(
+                table.get("include_session").and_then(toml::Value::as_bool) == Some(false),
+                "disabling session encryption requires include_session = false",
+            )?;
         }
         if section == "entry" {
             let kind = table.get("kind").and_then(toml::Value::as_str);

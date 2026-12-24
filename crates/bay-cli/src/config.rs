@@ -88,12 +88,21 @@ pub(crate) struct Checkpoints {
     pub on_open: Option<bool>,
     pub on_handoff: Option<bool>,
     pub before_write: Option<Vec<String>>,
-    #[serde(default = "pinning_default", skip_serializing_if = "is_enabled")]
+    #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
     pub allow_pinning: bool,
     #[serde(default)]
     pub interval_minutes: u64,
+    // Omit enabled defaults so old approved locks retain their digest.
+    #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
+    pub include_session: bool,
+    #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
+    pub include_attachments: bool,
+    #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
+    pub include_private_notes: bool,
+    #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
+    pub encrypt_session: bool,
 }
-fn pinning_default() -> bool {
+fn enabled() -> bool {
     true
 }
 fn is_enabled(value: &bool) -> bool {
@@ -104,6 +113,12 @@ fn keep() -> String {
 }
 impl Checkpoints {
     const WRITES: [&'static str; 5] = ["apply", "absorb", "restore", "migrate", "peer-accept"];
+    const SESSION_FIELDS: [&'static str; 4] = [
+        "checkpoints.include_session",
+        "checkpoints.include_attachments",
+        "checkpoints.include_private_notes",
+        "checkpoints.encrypt_session",
+    ];
 
     fn writes(&self) -> impl Iterator<Item = &'static str> + '_ {
         Self::WRITES.into_iter().filter(|event| self.before(event))
@@ -113,6 +128,10 @@ impl Checkpoints {
         serde_json::json!({
             "frequency": self.frequency, "retain": self.retain,
             "allow_pinning": self.allow_pinning,
+            "include_session": self.include_session,
+            "include_attachments": self.include_attachments,
+            "include_private_notes": self.include_private_notes,
+            "encrypt_session": self.encrypt_session,
             "on_open": self.open(), "on_stop": self.stop(), "on_handoff": self.handoff(),
             "before_write": self.writes().collect::<Vec<_>>(),
             "interval_minutes": self.interval_minutes
@@ -164,7 +183,15 @@ impl std::fmt::Display for Checkpoints {
             0 => f.write_str(" · timer off")?,
             n => write!(f, " · every {n} min")?,
         }
-        write!(f, " · allow_pinning={}", self.allow_pinning)
+        write!(
+            f,
+            " · allow_pinning={} · OMP/Pi: include_session={} include_attachments={} include_private_notes={} encrypt_session={}",
+            self.allow_pinning,
+            self.include_session,
+            self.include_attachments,
+            self.include_private_notes,
+            self.encrypt_session
+        )
     }
 }
 
@@ -346,6 +373,10 @@ impl Config {
         require!(
             self.checkpoints.limit() != Some(0),
             "retention must be positive or all"
+        );
+        require!(
+            !self.checkpoints.include_session || self.checkpoints.encrypt_session,
+            "checkpoints.encrypt_session must be true when checkpoints.include_session is true"
         );
         require!(
             matches!(self.lifecycle.on_empty.as_str(), "keep" | "stop")
@@ -633,6 +664,16 @@ impl Config {
     }
 }
 
+// Record only explicit session policy sources in locks. Otherwise resolving
+// unchanged preferences would invalidate approvals and flag settings drift.
+fn policy_source<'a>(origins: &'a Origins, key: &str) -> Option<&'a str> {
+    origins.get(key).map(String::as_str).or_else(|| {
+        Checkpoints::SESSION_FIELDS
+            .contains(&key)
+            .then_some("built-in")
+    })
+}
+
 pub(crate) fn explain_sources(
     root: &Path,
     ws: &Path,
@@ -643,6 +684,11 @@ pub(crate) fn explain_sources(
         field: field.map(str::to_owned),
         ..Sources::default()
     };
+    if field.is_some_and(|key| Checkpoints::SESSION_FIELDS.contains(&key)) {
+        sources
+            .layers
+            .push(serde_json::json!({"source":"built-in","value":true}));
+    }
     let mut candidate = candidate_settings(root, ws, active, &mut sources)?;
     let proposed = settings(&candidate);
     let pending = policy_changed(active, &mut candidate);
@@ -652,7 +698,7 @@ pub(crate) fn explain_sources(
         let (section, name) = key.split_once('.').ok_or_else(|| {
             Error::Refused("use section.field, for example checkpoints.retain".into())
         })?;
-        let source = winners.get(key).ok_or_else(|| {
+        let source = policy_source(winners, key).ok_or_else(|| {
             Error::Refused("unknown or unset policy field; see config explain --sources".into())
         })?;
         let approved = settings(active);
@@ -676,16 +722,24 @@ pub(crate) fn explain_sources(
         }
         return Ok(serde_json::json!({
             "id": active.id, "generation": active.generation, "pending": pending,
-            "active_source": saved.and_then(|origins| origins.get(key)),
+            "active_source": saved.and_then(|origins| policy_source(origins, key)),
             "field": key, "active": approved[section][name], "candidate": proposed[section][name],
             "source": source, "layers": sources.layers, "without_override": without_override,
         }));
     }
-    Ok(serde_json::json!({
+    let mut review = serde_json::json!({
         "id": active.id, "generation": active.generation, "pending": pending,
         "active": settings(active), "candidate": proposed, "candidate_sources": winners,
         "active_sources": saved,
-    }))
+    });
+    for field in ["candidate_sources", "active_sources"] {
+        if let Some(origins) = review[field].as_object_mut() {
+            for key in Checkpoints::SESSION_FIELDS {
+                origins.entry(key).or_insert_with(|| "built-in".into());
+            }
+        }
+    }
+    Ok(review)
 }
 
 /// Compare policy inputs without opening a runtime image or installing files.
@@ -775,3 +829,6 @@ where
 {
     Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(value)?)))
 }
+
+#[cfg(test)]
+mod tests;
