@@ -21,7 +21,7 @@ pub use restore::{
     BeforeRestore, Preview, Receipt, import_file, preview, preview_undo, receipts, reconcile,
     restore, restore_reviewed, saved_diff, selected_restore, undo_restore,
 };
-pub use store::{Point, verify_sessions};
+pub use store::{Point, SessionCapture, latest_session, session_bytes, verify_sessions};
 
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::collections::BTreeSet;
@@ -48,6 +48,8 @@ pub enum Error {
     Unsupported(PathBuf, &'static str),
     #[error("checkpoint: {0}")]
     Invalid(&'static str),
+    /// The candidate did not fit. No new checkpoint, expiry, reset or restore
+    /// decision was published; the caller may retry with reduced coverage.
     #[error("checkpoint budget {limit} bytes insufficient; need at least {minimum} bytes")]
     Budget { limit: u64, minimum: u64 },
     #[error("history decision committed; cleanup pending: {0}")]
@@ -74,6 +76,7 @@ fn beginning(
     host: Option<&Path>,
     label: Option<&str>,
     retain: Option<usize>,
+    capture: SessionCapture<'_>,
 ) -> Result<String> {
     validate_retain(retain)?;
     let root = disk::private_dir(ws)?;
@@ -92,7 +95,7 @@ fn beginning(
             label,
             host,
             operation: None,
-            session: None,
+            session: capture,
         },
         retain,
     )?;
@@ -110,14 +113,20 @@ fn beginning(
 /// Seal Beginning for a full copy and independently compare every path of the
 /// approved host seed, including Git administration and modification times.
 pub fn save_origin_copy(ws: &Path, host: &Path, retain: Option<usize>) -> Result<String> {
-    beginning(ws, Some(host), None, retain)
+    save_origin_copy_with_session(ws, host, retain, SessionCapture::Files)
+}
+
+pub fn save_origin_copy_with_session(
+    ws: &Path,
+    host: &Path,
+    retain: Option<usize>,
+    capture: SessionCapture<'_>,
+) -> Result<String> {
+    beginning(ws, Some(host), None, retain, capture)
 }
 
 pub fn save(ws: &Path, cause: &str, label: Option<&str>, retain: Option<usize>) -> Result<String> {
-    if cause == "origin" || cause == "beginning" {
-        return beginning(ws, None, label, retain);
-    }
-    save_event(ws, cause, label, retain, None)
+    save_with_session(ws, cause, label, retain, None, SessionCapture::Files)
 }
 
 /// Reuse a committed event only for the same operation. After writers resume,
@@ -129,16 +138,29 @@ pub fn save_once(
     retain: Option<usize>,
     operation: &str,
 ) -> Result<String> {
-    save_event(ws, cause, label, retain, Some(operation))
+    save_with_session(
+        ws,
+        cause,
+        label,
+        retain,
+        Some(operation),
+        SessionCapture::Files,
+    )
 }
 
-fn save_event(
+/// Capture the workspace and the caller's session coverage in one decision.
+/// Supply an operation only for a replayable event, never as a session ID.
+pub fn save_with_session(
     ws: &Path,
     cause: &str,
     label: Option<&str>,
     retain: Option<usize>,
     operation: Option<&str>,
+    capture: SessionCapture<'_>,
 ) -> Result<String> {
+    if operation.is_none() && matches!(cause, "origin" | "beginning") {
+        return beginning(ws, None, label, retain, capture);
+    }
     validate_retain(retain)?;
     let cause = match cause {
         "on_stop" => "stop",
@@ -155,7 +177,7 @@ fn save_event(
             label,
             host: None,
             operation,
-            session: None,
+            session: capture,
         },
         retain,
     )
@@ -169,6 +191,17 @@ pub fn promote_matched(
     receipt: &str,
     retain: Option<usize>,
 ) -> Result<String> {
+    promote_matched_with_session(ws, host, receipt, retain, SessionCapture::Files)
+}
+
+/// Same Apply authority and full-tree matching requirements as `promote_matched`.
+pub fn promote_matched_with_session(
+    ws: &Path,
+    host: &Path,
+    receipt: &str,
+    retain: Option<usize>,
+    capture: SessionCapture<'_>,
+) -> Result<String> {
     validate_retain(retain)?;
     Store::write(ws)?.append(
         Capture {
@@ -176,7 +209,7 @@ pub fn promote_matched(
             label: None,
             host: Some(host),
             operation: Some(receipt),
-            session: None,
+            session: capture,
         },
         retain,
     )
@@ -278,20 +311,6 @@ pub fn saved_file(ws: &Path, id: &str, path: &str, limit: usize) -> Result<Vec<u
     snapshot
         .workspace_tree()?
         .read_file(&store.objects, path, limit)
-}
-
-/// Read and verify the encrypted component only. The caller authenticates the
-/// envelope and its workspace binding before using any application state.
-pub fn session_bytes(ws: &Path, id: &str) -> Result<Vec<u8>> {
-    let store = Store::read(ws)?;
-    let manifest = store.checked_manifest(id)?;
-    let session = manifest
-        .session
-        .as_ref()
-        .ok_or(Error::Invalid("checkpoint has no session component"))?;
-    let mut bytes = Vec::with_capacity(session.size as usize);
-    session.stream_from(&store.objects, manifest.session_space(), &mut bytes)?;
-    Ok(bytes)
 }
 
 pub fn verify_protected(ws: &Path) -> Result<()> {
@@ -529,18 +548,28 @@ pub fn save_host(
     label: Option<&str>,
     retain: Option<usize>,
 ) -> Result<String> {
-    save_manual(
+    save_host_with_session(
         ws,
+        host,
         review,
+        operation,
+        label,
         retain,
-        Capture {
-            cause: "manual",
-            label,
-            host: Some(host),
-            operation: Some(operation),
-            session: None,
-        },
+        SessionCapture::Files,
     )
+}
+
+/// Host-only reviews cannot authorize any conversation coverage.
+pub fn save_host_with_session(
+    ws: &Path,
+    host: &Path,
+    review: &CaptureReview,
+    operation: &str,
+    label: Option<&str>,
+    retain: Option<usize>,
+    capture: SessionCapture<'_>,
+) -> Result<String> {
+    save_reviewed_with_session(ws, Some(host), review, operation, label, retain, capture)
 }
 
 /// The caller must stop all writers and supply an authenticated encrypted
@@ -554,45 +583,61 @@ pub fn save_session(
     retain: Option<usize>,
     ciphertext: &[u8],
 ) -> Result<String> {
-    check(
-        review.project.is_some() && host.is_some() == review.host.is_some(),
-        "session requires a reviewed workspace or paired capture",
-    )?;
-    check(
-        (1..=MAX_SESSION_BYTES).contains(&ciphertext.len()),
-        "empty or oversized encrypted session",
-    )?;
-    save_manual(
+    save_reviewed_with_session(
         ws,
+        host,
         review,
+        operation,
+        label,
         retain,
-        Capture {
-            cause: "manual",
-            label,
-            host,
-            operation: Some(operation),
-            session: Some(ciphertext),
-        },
+        SessionCapture::Encrypted(ciphertext),
     )
 }
 
-fn save_manual(
+pub fn save_reviewed_with_session(
     ws: &Path,
+    host: Option<&Path>,
     review: &CaptureReview,
+    operation: &str,
+    label: Option<&str>,
     retain: Option<usize>,
-    capture: Capture<'_>,
+    capture: SessionCapture<'_>,
 ) -> Result<String> {
+    check(
+        host.is_some() == review.host.is_some()
+            && (review.project.is_some() || matches!(capture, SessionCapture::Files)),
+        "session requires a reviewed workspace or paired capture",
+    )?;
     validate_retain(retain)?;
     let mut store = Store::write(ws)?;
     check(
         disk::digest(&store.state)? == review.history,
         "history changed since capture review",
     )?;
-    store.append_checked(capture, retain, Some(review))
+    store.append_checked(
+        Capture {
+            cause: "manual",
+            label,
+            host,
+            operation: Some(operation),
+            session: capture,
+        },
+        retain,
+        Some(review),
+    )
 }
 
 pub fn reset(ws: &Path, host: Option<&Path>, review: &CaptureReview) -> Result<()> {
-    replace_history(ws, host, review, None)
+    reset_with_capture(ws, host, review, SessionCapture::Files)
+}
+
+pub fn reset_with_capture(
+    ws: &Path,
+    host: Option<&Path>,
+    review: &CaptureReview,
+    capture: SessionCapture<'_>,
+) -> Result<()> {
+    replace_history(ws, host, review, None, capture)
 }
 
 pub fn reset_with_session(
@@ -602,18 +647,21 @@ pub fn reset_with_session(
     operation: &str,
     ciphertext: &[u8],
 ) -> Result<()> {
-    check(
-        (1..=MAX_SESSION_BYTES).contains(&ciphertext.len()),
-        "empty or oversized encrypted session",
-    )?;
-    replace_history(ws, host, review, Some((operation, ciphertext)))
+    replace_history(
+        ws,
+        host,
+        review,
+        Some(operation),
+        SessionCapture::Encrypted(ciphertext),
+    )
 }
 
 fn replace_history(
     ws: &Path,
     host: Option<&Path>,
     review: &CaptureReview,
-    session: Option<(&str, &[u8])>,
+    operation: Option<&str>,
+    capture: SessionCapture<'_>,
 ) -> Result<()> {
     let mut store = Store::write(ws)?;
     reset_allowed(&store, host)?;
@@ -627,8 +675,8 @@ fn replace_history(
             cause: "reset",
             label: None,
             host,
-            operation: session.map(|(operation, _)| operation),
-            session: session.map(|(_, bytes)| bytes),
+            operation,
+            session: capture,
         },
         None,
         Some(review),

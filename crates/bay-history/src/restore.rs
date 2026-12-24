@@ -1,7 +1,7 @@
 use crate::original;
 use crate::store::{RestorePoint, Store, timestamp};
 use crate::tree::{Identity, Tree};
-use crate::{Error, Result, check, disk, validate_retain};
+use crate::{Error, Result, SessionCapture, check, disk, validate_retain};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -44,9 +44,17 @@ pub(crate) struct Pending {
 }
 
 #[derive(Clone, Copy)]
-pub enum BeforeRestore {
+pub enum BeforeRestore<'a> {
     Skip,
-    Save { retain: Option<usize> },
+    Save {
+        retain: Option<usize>,
+    },
+    /// Stage the session with the preimage. Publish both only if the
+    /// exchange is committed, including when reconciling after interruption.
+    SaveWithSession {
+        retain: Option<usize>,
+        capture: SessionCapture<'a>,
+    },
 }
 
 pub fn receipts(ws: &Path) -> Result<Vec<Receipt>> {
@@ -115,7 +123,12 @@ pub fn restore(ws: &Path, id: &str, dry_run: bool, retain: Option<usize>) -> Res
 
 /// The caller must also bind its approval to the reviewed checkpoint and
 /// history ID. The live Draft is compared again while exclusively fenced.
-pub fn restore_reviewed(ws: &Path, id: &str, plan: &Preview, policy: BeforeRestore) -> Result<()> {
+pub fn restore_reviewed(
+    ws: &Path,
+    id: &str,
+    plan: &Preview,
+    policy: BeforeRestore<'_>,
+) -> Result<()> {
     let mut store = Store::write(ws)?;
     let source = store.verified(id)?.into_workspace()?;
     check(
@@ -133,7 +146,7 @@ pub fn selected_restore(
     ws: &Path,
     id: &str,
     scope: &str,
-    approved: Option<(&Preview, BeforeRestore)>,
+    approved: Option<(&Preview, BeforeRestore<'_>)>,
 ) -> Result<Preview> {
     let mut store = if approved.is_some() {
         Store::write(ws)?
@@ -221,7 +234,7 @@ pub fn preview_undo(ws: &Path, receipt: &str) -> Result<Preview> {
     Ok(changes)
 }
 
-pub fn undo_restore(ws: &Path, receipt: &str, policy: BeforeRestore) -> Result<()> {
+pub fn undo_restore(ws: &Path, receipt: &str, policy: BeforeRestore<'_>) -> Result<()> {
     let mut store = Store::write(ws)?;
     let (prior, target) = undo_source(&store, receipt)?;
     let expected = prior.after_sha256.clone();
@@ -252,7 +265,7 @@ impl Store {
         source: &str,
         target: &Tree,
         expected: Option<&str>,
-        policy: BeforeRestore,
+        policy: BeforeRestore<'_>,
     ) -> Result<bool> {
         let project = original::project(&self.ws)?;
         check(
@@ -286,8 +299,14 @@ impl Store {
         let before = current.root;
         let checkpoint = match policy {
             BeforeRestore::Skip => None,
-            BeforeRestore::Save { retain } => {
-                Some(self.stage_restore(current, &receipt.before_sha256, retain)?)
+            BeforeRestore::Save { retain } => Some(self.stage_restore(
+                current,
+                &receipt.before_sha256,
+                retain,
+                SessionCapture::Files,
+            )?),
+            BeforeRestore::SaveWithSession { retain, capture } => {
+                Some(self.stage_restore(current, &receipt.before_sha256, retain, capture)?)
             }
         };
         self.state.pending = Some(Pending {
@@ -330,7 +349,7 @@ impl Store {
         source: &str,
         target: &Tree,
         expected: Option<&str>,
-        policy: BeforeRestore,
+        policy: BeforeRestore<'_>,
     ) -> Result<()> {
         self.begin_capture()?;
         self.replace_captured(source, target, expected, policy)
@@ -341,7 +360,7 @@ impl Store {
         source: &str,
         target: &Tree,
         expected: Option<&str>,
-        policy: BeforeRestore,
+        policy: BeforeRestore<'_>,
     ) -> Result<()> {
         if self.prepare(source, target, expected, policy)? {
             self.exchange()?;
@@ -433,7 +452,10 @@ mod tests {
             &selected,
             source.workspace_tree()?,
             None,
-            BeforeRestore::Save { retain: Some(1) }
+            BeforeRestore::SaveWithSession {
+                retain: Some(1),
+                capture: SessionCapture::Encrypted(b"preimage"),
+            }
         )?);
         if exchange {
             store.exchange()?;
@@ -451,6 +473,7 @@ mod tests {
         let points = crate::list(&ws)?;
         assert_eq!(points.len(), 2);
         assert_eq!(points[0].label.as_deref(), Some("selected"));
+        assert!(crate::latest_session(&ws)?.is_none());
         assert!(!points[0].pinned);
         crate::verify(&ws, &points[0].id)?;
         Ok(())
@@ -467,6 +490,7 @@ mod tests {
         let points = crate::list(&ws)?;
         assert_eq!(points.len(), 2);
         assert_eq!(points[0].cause, "restore");
+        assert_eq!(crate::session_bytes(&ws, &points[0].id)?, b"preimage");
         assert_eq!(
             points[0].tree_sha256.as_ref(),
             Some(&receipts[0].before_sha256)

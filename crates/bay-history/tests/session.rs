@@ -1,5 +1,7 @@
+use bay_history::SessionCapture::{Encrypted, Files, Incomplete};
 use bay_history::{
-    Error, Result, list, review_session, save, save_session, session_bytes, usage, verify,
+    BeforeRestore, Error, Result, latest_session, list, review_session, save, save_session,
+    save_with_session, session_bytes, usage, verify,
 };
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -16,6 +18,160 @@ fn workspace() -> Result<(TempDir, PathBuf)> {
         .create(ws.join("project"))?;
     save(&ws, "origin", None, None)?;
     Ok((tmp, ws))
+}
+
+#[test]
+fn timer_compares_files_ciphertext_and_incomplete_coverage() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let timer = |capture| save_with_session(&ws, "timer", None, Some(2), None, capture);
+    assert_eq!(timer(Files)?, "origin");
+    let first = timer(Encrypted(b"one"))?;
+    assert_eq!(timer(Encrypted(b"one"))?, first);
+    let second = timer(Encrypted(b"two"))?;
+    assert_ne!(first, second);
+    let failed = timer(Incomplete("missing"))?;
+    assert_ne!(failed, second);
+    assert_eq!(timer(Incomplete("missing"))?, failed);
+    let point = &list(&ws)?[0];
+    assert_eq!(point.session_issue.as_deref(), Some("missing"));
+    assert_eq!(serde_json::to_value(point)?["session_issue"], "missing");
+    assert!(!point.session);
+    assert_eq!(latest_session(&ws)?.unwrap(), b"two");
+    let changed = timer(Incomplete("key"))?;
+    assert_ne!(changed, failed);
+    assert!(latest_session(&ws)?.is_none());
+    let files = timer(Files)?;
+    assert_ne!(files, changed);
+    assert_eq!(timer(Files)?, files);
+    for code in ["", "/private/path", "full error text", "key\n"] {
+        assert!(timer(Incomplete(code)).is_err());
+    }
+    assert_eq!(list(&ws)?[0].id, files);
+    Ok(())
+}
+
+#[test]
+fn automatic_sessions_share_objects_and_preserve_stop_replay_and_expiry() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let session = Encrypted(b"sealed");
+    let open = save_with_session(&ws, "on_open", None, Some(2), None, session)?;
+    let stop = |capture| {
+        save_with_session(
+            &ws,
+            "explicit_stop",
+            None,
+            Some(2),
+            Some("vm-stop:one"),
+            capture,
+        )
+    };
+    let id = stop(session)?;
+    assert_eq!(stop(session)?, id);
+    assert!(stop(Files).is_err());
+    assert!(stop(Incomplete("missing")).is_err());
+    assert!(stop(Encrypted(b"other")).is_err());
+    assert_eq!(fs::read_dir(ws.join("history/objects"))?.count(), 1);
+    let points = list(&ws)?;
+    assert_eq!(points[0].cause, "stop");
+    assert!(points[0].explicit_stop);
+    assert_eq!(points[0].reason.as_deref(), Some("operator"));
+    assert_eq!(points[1].cause, "open");
+    assert!(points[1].operation.is_none());
+    let mut operations = Vec::new();
+    let counts = bay_history::verify_sessions(&ws, None, &mut |_, op, bytes| -> Result<()> {
+        operations.push(op.to_owned());
+        assert_eq!(bytes, b"sealed");
+        Ok(())
+    })?;
+    assert_eq!(counts, (3, 2));
+    assert_eq!(operations, ["", "vm-stop:one"]);
+    let plan = bay_history::next_save(&ws, Some(2))?;
+    assert_eq!(plan.expiring_sessions.len(), 1);
+    assert!(plan.expiring_sessions.contains(&open));
+    save(&ws, "manual", None, Some(2))?;
+    assert!(matches!(verify(&ws, &open), Err(Error::Expired(_))));
+    assert_eq!(latest_session(&ws)?.unwrap(), b"sealed");
+    assert_eq!(usage(&ws)?.session_points, 1);
+    Ok(())
+}
+
+#[test]
+fn reviewed_paired_capture_promotion_and_reset_keep_their_coverage() -> Result<()> {
+    let (tmp, ws) = workspace()?;
+    let host = tmp.path().join("host");
+    fs::create_dir(&host)?;
+    let paired = |review: &bay_history::CaptureReview| {
+        bay_history::save_host_with_session(
+            &ws,
+            &host,
+            review,
+            "pair",
+            None,
+            None,
+            Incomplete("notes"),
+        )
+    };
+    assert!(paired(&bay_history::review_host(&ws, &host, false)?).is_err());
+    let stale = review_session(&ws, Some(&host))?;
+    let budget = bay_history::review_budget(&ws, Some(1 << 20))?;
+    bay_history::set_budget(&ws, &budget)?;
+    assert!(paired(&stale).is_err());
+    paired(&review_session(&ws, Some(&host))?)?;
+    let promote =
+        || bay_history::promote_matched_with_session(&ws, &host, "apply", None, Encrypted(b"pair"));
+    let id = promote()?;
+    assert_eq!(promote()?, id);
+    let points = list(&ws)?;
+    assert!(points[0].protected && points[0].session);
+    assert_eq!(points[0].cause, "apply-matched");
+    assert_eq!(points[1].coverage, "paired");
+    assert_eq!(points[1].session_issue.as_deref(), Some("notes"));
+    let review = bay_history::review_reset(&ws, Some(&host))?;
+    bay_history::reset_with_capture(&ws, Some(&host), &review, Encrypted(b"pair"))?;
+    assert_eq!(session_bytes(&ws, "origin")?, b"pair");
+    let points = list(&ws)?;
+    assert_eq!(points.len(), 1);
+    assert!(points[0].protected && points[0].operation.is_none());
+    assert_eq!(points[0].reason.as_deref(), Some("reset"));
+    Ok(())
+}
+
+#[test]
+fn oversized_preimage_session_does_not_exchange_or_expire_before_retry() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let old = save_with_session(&ws, "open", None, Some(1), None, Encrypted(b"old"))?;
+    let limit = usage(&ws)?.charged_bytes + 4096;
+    bay_history::set_budget(&ws, &bay_history::review_budget(&ws, Some(limit))?)?;
+    fs::write(ws.join("project/item"), "changed")?;
+    let preview = bay_history::preview(&ws, "origin")?;
+    let restore = |capture| {
+        bay_history::restore_reviewed(
+            &ws,
+            "origin",
+            &preview,
+            BeforeRestore::SaveWithSession {
+                retain: Some(1),
+                capture,
+            },
+        )
+    };
+    assert!(matches!(
+        restore(Encrypted(&[0x55; 16384])),
+        Err(Error::Budget { .. })
+    ));
+    assert_eq!(session_bytes(&ws, &old)?, b"old");
+    assert_eq!(fs::read(ws.join("project/item"))?, b"changed");
+    assert!(bay_history::receipts(&ws)?.is_empty());
+    restore(Incomplete("budget"))?;
+    let point = &list(&ws)?[0];
+    assert_eq!(point.session_issue.as_deref(), Some("budget"));
+    assert_eq!(
+        bay_history::saved_file(&ws, &point.id, "item", 32)?,
+        b"changed"
+    );
+    assert!(matches!(verify(&ws, &old), Err(Error::Expired(_))));
+    assert!(!ws.join("project/item").exists());
+    Ok(())
 }
 
 #[test]
@@ -250,6 +406,7 @@ fn damaged_ciphertext_fails_verification_and_cannot_be_reused() -> Result<()> {
     fs::write(object, damaged)?;
     assert!(verify(&ws, &id).is_err());
     assert!(session_bytes(&ws, &id).is_err());
+    assert!(latest_session(&ws).is_err());
     let review = review_session(&ws, None)?;
     assert!(save_session(&ws, None, &review, "two", None, Some(1), &[0xfc]).is_err());
     assert_eq!(list(&ws)?[0].id, id);

@@ -44,11 +44,23 @@ fn legacy_and_separated_sessions_coexist_through_expiry() -> Result<()> {
         )?;
         manifest.version = 3;
         store.state.version = 2;
+        store.state.events[1].session = None;
         store.state.events[1].digest = disk::seal(&store.manifests, &manifest)?;
         store.publish(true)?;
     }
     assert_eq!(crate::session_bytes(&ws, &old)?, b"sealed");
     let new = capture("new")?;
+    {
+        // V4 kept the same session namespace but required an operation.
+        let mut store = Store::write(&ws)?;
+        let mut manifest = store.verified(&new)?;
+        manifest.version = 4;
+        store.state.version = 3;
+        store.state.events[2].session = None;
+        store.state.events[2].digest = disk::seal(&store.manifests, &manifest)?;
+        store.publish(true)?;
+    }
+    assert_eq!(latest_session(&ws)?.unwrap(), b"sealed");
     assert_eq!(crate::session_bytes(&ws, &old)?, b"sealed");
     assert_eq!(crate::session_bytes(&ws, &new)?, b"sealed");
     crate::save(&ws, "manual", None, Some(2))?;
@@ -77,6 +89,8 @@ pub struct Point {
     pub coverage: &'static str,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub session: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_issue: Option<String>,
     pub consistency: &'static str,
     pub logical_bytes: u64,
     pub tree_sha256: Option<String>,
@@ -86,12 +100,54 @@ pub struct Point {
     pub pinned: bool,
 }
 
+/// Conversation coverage for a workspace-bearing checkpoint. The caller
+/// authenticates the encrypted envelope before capture and again on restore.
+#[derive(Clone, Copy)]
+pub enum SessionCapture<'a> {
+    Files,
+    Encrypted(&'a [u8]),
+    /// A short, non-sensitive reason code, never a path or error message.
+    Incomplete(&'a str),
+}
+
+fn valid_issue(code: &str) -> bool {
+    code.len() <= 48
+        && code.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && code
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_'))
+}
+
+impl SessionCapture<'_> {
+    fn validate(self) -> Result<()> {
+        match self {
+            Self::Files => Ok(()),
+            Self::Encrypted(bytes) => check(
+                (1..=crate::MAX_SESSION_BYTES).contains(&bytes.len()),
+                "empty or oversized encrypted session",
+            ),
+            Self::Incomplete(code) => check(valid_issue(code), "invalid session issue code"),
+        }
+    }
+
+    fn matches(self, m: &Manifest) -> bool {
+        match self {
+            Self::Files => m.session.is_none() && m.session_issue.is_none(),
+            Self::Encrypted(bytes) => m
+                .session
+                .as_ref()
+                .is_some_and(|s| s.size == bytes.len() as u64 && s.sha256 == disk::hash(bytes)),
+            Self::Incomplete(code) => m.session_issue.as_deref() == Some(code),
+        }
+    }
+}
+
 pub(crate) struct Capture<'request> {
     pub cause: &'request str,
     pub label: Option<&'request str>,
     pub host: Option<&'request Path>,
     pub operation: Option<&'request str>,
-    pub session: Option<&'request [u8]>,
+    pub session: SessionCapture<'request>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -117,9 +173,25 @@ pub(crate) struct Manifest {
     pub host: Option<Tree>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<Content>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session_issue: Option<String>,
 }
 
 impl Manifest {
+    fn valid_session_origin(&self, index: usize) -> bool {
+        if index == 0 {
+            return self.cause == "beginning"
+                && matches!(self.reason.as_deref(), Some("enrollment" | "reset"));
+        }
+        match self.cause.as_str() {
+            "apply-matched" => self.host.is_some() && self.operation.is_some(),
+            "manual" => self.host.is_none() || self.operation.is_some(),
+            "stop" | "restore" | "absorb" | "peer-accept" | "apply" | "migrate" | "open"
+            | "reattach" | "handoff" | "timer" => self.host.is_none(),
+            _ => false,
+        }
+    }
+
     pub fn workspace_tree(&self) -> Result<&Tree> {
         self.tree
             .as_ref()
@@ -172,6 +244,16 @@ struct Event {
     id: String,
     digest: String,
     operation: Option<String>,
+    // Index v4 marks coverage so reuse and expiry need not load every tree.
+    // Older indexes permit ciphertext only on operation-backed events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session: Option<bool>,
+}
+
+impl Event {
+    fn may_have_session(&self) -> bool {
+        self.session.unwrap_or(self.operation.is_some())
+    }
 }
 
 /// Committed with the pending exchange, not visible in the timeline until
@@ -220,7 +302,7 @@ impl State {
 
     fn validate(&self, workspace: &str) -> Result<()> {
         check(
-            matches!(self.version, 1..=3)
+            matches!(self.version, 1..=4)
                 && self.workspace == workspace
                 && Uuid::parse_str(&self.history_id).is_ok(),
             "wrong history version or workspace identity",
@@ -232,6 +314,7 @@ impl State {
                 (index == 0 && event.id == "origin"
                     || index > 0 && Uuid::parse_str(&event.id).is_ok())
                     && disk::valid_hash(&event.digest)
+                    && (self.version >= 4 || event.session.is_none())
                     && ids.insert(&event.id)
                     && event
                         .operation
@@ -304,9 +387,35 @@ fn workspace_id(ws: &Path) -> Result<String> {
     Ok(name.to_owned())
 }
 
+/// Read and verify the encrypted component only. The caller authenticates the
+/// envelope and its workspace binding before using any application state.
+pub fn session_bytes(ws: &Path, id: &str) -> Result<Vec<u8>> {
+    let store = Store::read(ws)?;
+    store.read_session(&store.checked_manifest(id)?)
+}
+
+/// Return only the newest retained ciphertext, ignoring file-only saves.
+/// A damaged candidate is an error, not permission to reuse an older one.
+pub fn latest_session(ws: &Path) -> Result<Option<Vec<u8>>> {
+    let store = Store::read(ws)?;
+    if store.state.version > 1 {
+        for (index, _) in store.retained().rev() {
+            if store.state.events[index].may_have_session() {
+                let m = store.load(index)?;
+                if m.session.is_some() {
+                    Store::check_trees(&m)?;
+                    return store.read_session(&m).map(Some);
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Verify one point or the entire retained history under one shared lock.
 /// Pass each sealed session to the caller for authentication against its
-/// workspace and operation. Never report success without checking a session.
+/// workspace and operation (empty for events without an operation ID).
+/// Never report success without checking a session.
 pub fn verify_sessions<E>(
     ws: &Path,
     point: Option<&str>,
@@ -328,11 +437,7 @@ where
         }
         store.check_objects(&m, &mut sealed)?;
         if m.session.is_some() {
-            let operation = m
-                .operation
-                .as_deref()
-                .ok_or(Error::Invalid("missing session provenance"))?;
-            inspect(&m.workspace, operation, &sealed)?;
+            inspect(&m.workspace, m.operation.as_deref().unwrap_or(""), &sealed)?;
             sessions += 1;
         }
         points += 1;
@@ -505,9 +610,7 @@ impl Store {
         }
         let expired: HashSet<_> = self.state.rolling[..count].iter().collect();
         for (index, event) in self.state.events.iter().enumerate() {
-            // Only an operation-backed manifest can contain a conversation.
-            // Skip ordinary saves without decoding their full project trees.
-            if event.operation.is_some() && expired.contains(&event.id) {
+            if event.may_have_session() && expired.contains(&event.id) {
                 let manifest = self.load(index)?;
                 if manifest.session.is_some() {
                     sessions.insert(manifest.id);
@@ -521,16 +624,16 @@ impl Store {
         let event = &self.state.events[index];
         let m: Manifest = disk::unseal(&self.manifests, &event.digest)?;
         check(
-            (match (m.version, &m.session) {
-                (1, None) => m.tree.is_some(),
-                (2, None) => {
+            (match (m.version, &m.session, m.session_issue.as_deref()) {
+                (1, None, None) => m.tree.is_some(),
+                (2, None, None) => {
                     m.tree.is_none()
                         && m.host.is_some()
                         && m.cause == "manual"
                         && index > 0
                         && m.id != self.state.protected
                 }
-                (3 | 4, Some(session)) => {
+                (3 | 4, Some(_), None) => {
                     self.state.version >= m.version - 1
                         && m.tree.is_some()
                         && m.operation.is_some()
@@ -539,10 +642,20 @@ impl Store {
                                 && m.version == 4
                                 && m.cause == "beginning"
                                 && m.reason.as_deref() == Some("reset")))
-                        && (1..=crate::MAX_SESSION_BYTES as u64).contains(&session.size)
+                }
+                (5, Some(_), None) | (5, None, Some(_)) => {
+                    self.state.version >= 4
+                        && event.session.is_some()
+                        && m.tree.is_some()
+                        && m.session_issue.as_deref().is_none_or(valid_issue)
+                        && m.valid_session_origin(index)
                 }
                 _ => false,
-            }) && m.tree.is_some() == m.tree_sha256.is_some()
+            }) && event.session.is_none_or(|v| v == m.session.is_some())
+                && m.session.as_ref().is_none_or(|session| {
+                    (1..=crate::MAX_SESSION_BYTES as u64).contains(&session.size)
+                })
+                && m.tree.is_some() == m.tree_sha256.is_some()
                 && m.host.is_some() == m.host_sha256.is_some()
                 && m.workspace == self.state.workspace
                 && m.history_id == self.state.history_id
@@ -595,6 +708,16 @@ impl Store {
         })
     }
 
+    fn read_session(&self, m: &Manifest) -> Result<Vec<u8>> {
+        let session = m
+            .session
+            .as_ref()
+            .ok_or(Error::Invalid("checkpoint has no session component"))?;
+        let mut bytes = Vec::with_capacity(session.size as usize);
+        session.stream_from(&self.objects, m.session_space(), &mut bytes)?;
+        Ok(bytes)
+    }
+
     fn check_objects<W>(&self, m: &Manifest, sealed: W) -> Result<()>
     where
         W: std::io::Write,
@@ -636,6 +759,7 @@ impl Store {
                     "workspace"
                 },
                 session: m.session.is_some(),
+                session_issue: m.session_issue,
                 consistency: "cold",
                 logical_bytes,
                 tree_sha256: m.tree_sha256,
@@ -644,6 +768,32 @@ impl Store {
             });
         }
         Ok(result)
+    }
+
+    fn stage_event(&mut self, mut m: Manifest, capture: SessionCapture<'_>) -> Result<()> {
+        match capture {
+            SessionCapture::Files => {}
+            SessionCapture::Encrypted(bytes) => {
+                m.session = Some(Content::capture_ciphertext(&self.objects, bytes)?);
+            }
+            SessionCapture::Incomplete(code) => m.session_issue = Some(code.to_owned()),
+        }
+        if m.session.is_some() || m.session_issue.is_some() {
+            // Older controllers must refuse index-only operations too, even
+            // while the event is staged for a pending restore exchange.
+            self.state.version = 4;
+            m.version = 5;
+        }
+        let digest = disk::seal(&self.manifests, &m)?;
+        #[cfg(test)]
+        crate::publication::interrupt("manifest");
+        self.state.events.push(Event {
+            id: m.id,
+            digest,
+            operation: m.operation,
+            session: (self.state.version >= 4).then_some(m.session.is_some()),
+        });
+        Ok(())
     }
 
     pub fn append(&mut self, capture: Capture<'_>, retain: Option<usize>) -> Result<String> {
@@ -663,6 +813,7 @@ impl Store {
             operation,
             session,
         } = capture;
+        session.validate()?;
         let host_only = review.is_some_and(|r| r.project.is_none());
         let reset = cause == "reset";
         let explicit_stop = cause == "explicit_stop";
@@ -700,8 +851,7 @@ impl Store {
                         && m.explicit_stop == explicit_stop
                         && m.tree.is_none() == host_only
                         && m.host.is_some() == host.is_some()
-                        && m.session.as_ref().map(|s| s.sha256.as_str())
-                            == session.map(disk::hash).as_deref()
+                        && session.matches(&m)
                         && review
                             .is_none_or(|r| m.tree_sha256 == r.project && m.host_sha256 == r.host),
                     "operation ID already used by another checkpoint",
@@ -732,10 +882,11 @@ impl Store {
                 if last.tree.is_none() {
                     continue;
                 }
-                if last.tree_sha256 == tree_sha256 {
-                    let id = self.verified(&last.id)?.id;
+                if last.tree_sha256 == tree_sha256 && session.matches(&last) {
+                    Self::check_trees(&last)?;
+                    self.check_objects(&last, std::io::sink())?;
                     self.finish_capture()?;
-                    return Ok(id);
+                    return Ok(last.id);
                 }
                 break;
             }
@@ -769,21 +920,8 @@ impl Store {
         } else {
             Uuid::new_v4().to_string()
         };
-        let session = session
-            .map(|bytes| Content::capture_ciphertext(&self.objects, bytes))
-            .transpose()?;
-        let version = if session.is_some() {
-            // Older controllers must refuse even index-only operations such
-            // as expiry, not merely reject the new manifest when reading it.
-            self.state.version = 3;
-            4
-        } else if host_only {
-            2
-        } else {
-            1
-        };
         let manifest = Manifest {
-            version,
+            version: if host_only { 2 } else { 1 },
             workspace: self.state.workspace.clone(),
             history_id: self.state.history_id.clone(),
             sequence: self.state.events.len() as u64 + 1,
@@ -799,17 +937,10 @@ impl Store {
             host_sha256,
             tree,
             host: paired,
-            session,
+            session: None,
+            session_issue: None,
         };
-        let digest = disk::seal(&self.manifests, &manifest)?;
-        drop(manifest);
-        #[cfg(test)]
-        crate::publication::interrupt("manifest");
-        self.state.events.push(Event {
-            id: id.clone(),
-            digest,
-            operation: operation.map(str::to_owned),
-        });
+        self.stage_event(manifest, session)?;
         match cause {
             "beginning" => {}
             "apply-matched" => {
@@ -857,8 +988,10 @@ impl Store {
         tree: Tree,
         digest: &str,
         retain: Option<usize>,
+        capture: SessionCapture<'_>,
     ) -> Result<RestorePoint> {
         crate::validate_retain(retain)?;
+        capture.validate()?;
         self.verified(&self.state.protected)?;
         let id = Uuid::new_v4().to_string();
         let manifest = Manifest {
@@ -879,14 +1012,9 @@ impl Store {
             tree: Some(tree),
             host: None,
             session: None,
+            session_issue: None,
         };
-        let digest = disk::seal(&self.manifests, &manifest)?;
-        drop(manifest);
-        self.state.events.push(Event {
-            id: id.clone(),
-            digest,
-            operation: None,
-        });
+        self.stage_event(manifest, capture)?;
         self.state.rolling.push(id.clone());
         self.verified(&id)?;
         // Both policies remove a prefix of the same queue.
