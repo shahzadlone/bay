@@ -996,11 +996,11 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
 #[test]
 fn enrollment_discloses_inherited_and_default_conversation_policy_once() {
     let f = Fixture::new();
-    fs::write(
-        f.root.join("defaults.toml"),
-        "[checkpoints]\ninclude_private_notes=false\n",
-    )
-    .unwrap();
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "[checkpoints]\ninclude_private_notes=false\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o644)).unwrap();
+    f.bad(&["enroll", "review", "--empty", "-n"]);
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
     let preview = f.run(&["enroll", "review", "--empty", "-n"]);
     let report = String::from_utf8(preview.stderr).unwrap();
     assert!(preview.status.success(), "{report}");
