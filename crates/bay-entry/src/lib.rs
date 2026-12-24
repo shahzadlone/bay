@@ -247,6 +247,44 @@ pub fn preview(ws: &Path, kind: &str, cwd: &str) -> Result<Conversation> {
     }
 }
 
+/// Read the portable guest's selection only after cold home installation.
+/// Treat the ID as a hint: snapshot capture still verifies the exact journal.
+pub fn guest_selected(ws: &Path, kind: &str, cwd: &str) -> Result<Option<String>> {
+    #[derive(serde::Deserialize)]
+    struct Entry {
+        mode: String,
+        cwd: String,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Terminal {
+        config: Entry,
+        #[serde(rename = "ID")]
+        id: String,
+        verified: bool,
+        idle_stopped: bool,
+    }
+    check_cwd(cwd)?;
+    let root = history::workspace(ws)?;
+    let Some(bytes) = history::small(&root, "home/.bay/terminal.json", 512 * 1024)? else {
+        return Ok(None);
+    };
+    let t: Terminal = serde_json::from_slice(&bytes).map_err(|_| Error::Record)?;
+    if !matches!(kind, "omp" | "pi") || t.config.mode != kind || t.config.cwd != cwd {
+        return Err(Error::Record);
+    }
+    if t.id.is_empty() && !t.verified {
+        return Ok(None);
+    }
+    if valid_id(&t.id) && !t.verified && t.idle_stopped {
+        return Ok(None);
+    }
+    if !valid_id(&t.id) || !t.verified || t.idle_stopped {
+        return Err(Error::Record);
+    }
+    Ok(Some(t.id))
+}
+
 /// Last committed selection. Reading status does not consume a live pointer.
 pub fn selected(ws: &Path, kind: &str) -> Result<Option<String>> {
     match kind {

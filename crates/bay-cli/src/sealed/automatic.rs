@@ -60,17 +60,19 @@ pub(crate) fn snapshot(ws: &Path, cfg: &Config) -> Result<Option<Vec<u8>>> {
         return Ok(None);
     }
     require!(
-        !cfg.barrier.private_kernel(),
-        "native guest selection unavailable"
-    );
-    require!(
         policy.encrypt_session,
         "unencrypted conversations are not supported"
     );
     let cwd = cfg.entry.path()?;
-    let Conversation::Resume(id) = bay_entry::preview(ws, kind, &cwd)? else {
-        return Ok(None);
+    let selected = if cfg.barrier.private_kernel() {
+        bay_entry::guest_selected(ws, kind, &cwd)?
+    } else {
+        match bay_entry::preview(ws, kind, &cwd)? {
+            Conversation::Resume(id) => Some(id),
+            _ => None,
+        }
     };
+    let Some(id) = selected else { return Ok(None) };
     Ok(Some(bay_entry::snapshot_with_options(
         ws,
         kind,
@@ -150,7 +152,6 @@ pub(crate) fn capture(ws: &Path, cfg: &Config) -> Capture {
     let result = match snapshot(ws, cfg) {
         Ok(None) => Capture::Files,
         Ok(Some(data)) => seal(ws, cfg, &data).unwrap_or(Capture::Incomplete("key")),
-        Err(_) if cfg.barrier.private_kernel() => Capture::Incomplete("unsupported"),
         Err(_) => Capture::Incomplete("unavailable"),
     };
     if let Capture::Incomplete(issue) = result {

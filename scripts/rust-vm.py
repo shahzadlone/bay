@@ -538,13 +538,35 @@ def draft_entry(lab, key, image, agent):
     lab.guest(ident, 'mkdir', '-p', f'/home/dev/.{agent}/agent')
     configure_model(lab, ident, agent)
     session = None
-    for _ in range(2):
+    for turn in range(3):
         lab.admit()
         terminal(lab, ident, agent=agent)
         lab.admit()
         lab.stop(ident)
         record = json.loads((ws / 'home/.bay/terminal.json').read_text())
         require(record['ID'] and (not session or session == record['ID']), 'cold Draft changed native session')
+        point = json.loads(lab.bay('checkpoint', 'list', '--id', ident).stdout)[0]
+        if turn == 0:
+            require(record['IdleStopped'] and not record['Verified'] and not point.get('session')
+                    and not point.get('session_issue'), 'idle reservation treated as a saved conversation')
+            session = record['ID']
+            # Install a synthetic journal only after the idle guest has stopped.
+            # The next real guest must resolve and resume it before Stop.
+            sessions = ws / f'home/.{agent}/agent/sessions'
+            sessions.mkdir(parents=True, exist_ok=True)
+            journal = sessions / f'2026-01-01T00-00-00-000Z_{session}.jsonl'
+            with journal.open('x') as out:
+                print(json.dumps(dict(type='session', version=3, id=session,
+                                      timestamp='2026-01-01T00:00:00Z', cwd='/work/repo')), file=out)
+            continue
+        require(point.get('session'), f"guest journal not captured: {point.get('session_issue')}")
+        verify = lab.bay('checkpoint', 'verify', point['id'], '--include-session', '--id', ident)
+        require(json.loads(verify.stdout)['verified_sessions'] == 1, 'guest journal verification failed')
+        restore = ['restore', point['id'], '--session-only', '--id', ident]
+        preview = json.loads(lab.bay(*restore, '-n').stdout)
+        require(preview['conversation'] == preview['selected'] == record['ID'], 'guest selection drifted')
+        result = json.loads(lab.bay(*restore, '--confirm', preview['plan_id']).stdout)
+        require(result['imported'] != record['ID'] == result['selected'], 'import replaced guest selection')
         session = record['ID']
     lab.note('draft-native-cold-open', agent=agent, project=ident)
 
@@ -673,6 +695,9 @@ def exercise(lab, scenario, legacy):
             migration(lab, key, pinned, 'fullvm')
         return
     lab.bay('image', 'add', '--sha256', image, lab.image)
+    if scenario in ('draft-omp', 'draft-pi'):
+        draft_entry(lab, key, image, scenario.removeprefix('draft-'))
+        return
     if scenario in ('omp', 'pi'):
         native_entry(lab, alpha, image, scenario)
         draft_entry(lab, key, image, scenario)
@@ -838,7 +863,9 @@ def cleanup(lab):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, default=ROOT / 'target/debug/bay')
-    parser.add_argument('--case', choices=['all', 'backup', 'migration', 'upgrade', 'historical', 'omp', 'pi', 'qemu', 'routes', 'group'], default='all')
+    parser.add_argument('--case', choices=['all', 'backup', 'migration', 'upgrade', 'historical',
+                                           'omp', 'pi', 'draft-omp', 'draft-pi', 'qemu', 'routes', 'group'],
+                        default='all')
     parser.add_argument('--legacy', type=Path, help='also round-trip a library through this Go CLI')
     parser.add_argument('--msb', type=Path, default=os.environ.get('BAY_MSB', BUILD / 'runtime/msb'))
     parser.add_argument('--image', type=Path, default=BUILD / 'rust-guest-image/shell.tar')

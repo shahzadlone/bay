@@ -23,6 +23,45 @@ fn journal(ws: &Path, dir: &str, row: Value) -> Result<PathBuf> {
     Ok(path)
 }
 
+#[test]
+fn cold_guest_snapshot_requires_exact_verified_selection() -> Result<()> {
+    for (kind, sessions) in [("omp", BUCKET), ("pi", PI)] {
+        let dir = tempdir()?;
+        let ws = dir.path();
+        let terminal = ws.join("home/.bay/terminal.json");
+        fs::create_dir_all(terminal.parent().unwrap())?;
+        let selected = || guest_selected(ws, kind, CWD);
+        assert!(selected()?.is_none());
+        let mut record = json!({"Config":{"mode":kind, "cwd":CWD, "argv":[kind]},
+            "LastCwd":CWD, "ID":OTHER, "Verified":true, "IdleStopped":false});
+        fs::write(&terminal, record.to_string())?;
+        let id = selected()?.unwrap();
+        assert_eq!(id, OTHER);
+        assert!(snapshot(ws, kind, &id, CWD).is_err());
+        let file = journal(ws, sessions, message(json!("guest")))?;
+        let bytes = snapshot(ws, kind, &id, CWD)?;
+        assert_eq!(inspect_snapshot(&bytes, kind, CWD)?, OTHER);
+        assert!(guest_selected(ws, kind, "/work/repo").is_err());
+        assert!(guest_selected(ws, if kind == "pi" { "omp" } else { "pi" }, CWD).is_err());
+        record["Verified"] = json!(false);
+        fs::write(&terminal, record.to_string())?;
+        assert!(selected().is_err());
+        record["IdleStopped"] = json!(true);
+        fs::write(&terminal, record.to_string())?;
+        assert!(selected()?.is_none());
+        record["IdleStopped"] = json!(false);
+        record["ID"] = json!("");
+        fs::write(&terminal, record.to_string())?;
+        assert!(selected()?.is_none());
+        fs::write(&terminal, b"{")?;
+        assert!(selected().is_err());
+        fs::remove_file(&terminal)?;
+        symlink(file, terminal)?;
+        assert!(selected().is_err());
+    }
+    Ok(())
+}
+
 fn image(bytes: &[u8]) -> (String, Value) {
     let hash = format!("{:x}", Sha256::digest(bytes));
     let block =

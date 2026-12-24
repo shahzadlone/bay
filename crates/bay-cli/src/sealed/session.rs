@@ -107,8 +107,10 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let _guard = runtime::offline(ws)?;
     let cfg = config::load(root, ws)?;
     require!(
-        !cfg.barrier.private_kernel(),
-        "guest conversations require a native guest adapter"
+        !cfg.barrier.private_kernel()
+            || args[0] == "restore"
+            || args.get(1).is_some_and(|op| op == "verify"),
+        "use a normal checkpoint to capture the stopped guest conversation"
     );
     if cfg.workspace.exchange {
         bay_reconcile::ensure_ready(ws)?;
@@ -163,10 +165,6 @@ pub(crate) fn interactive(
     let registry = store::lock(root)?;
     let _guard = runtime::offline(ws)?;
     let cfg = config::load(root, ws)?;
-    require!(
-        !cfg.barrier.private_kernel(),
-        "guest conversation unavailable"
-    );
     if cfg.workspace.exchange {
         bay_reconcile::ensure_ready(ws)?;
     }
@@ -497,6 +495,10 @@ impl<'a> Custody<'a> {
         let source = old.as_deref().unwrap_or(ws);
         let (kind, cwd) =
             self.adapter(old.as_deref(), opts.adapter.as_deref(), opts.cwd.as_deref())?;
+        require!(
+            !cfg.barrier.private_kernel() || opts.new_bay.is_none(),
+            "guest conversation forks require migration to a host-managed barrier"
+        );
         let point = bay_history::list(source)?
             .into_iter()
             .find(|p| p.id == opts.point && p.session)
@@ -520,7 +522,11 @@ impl<'a> Custody<'a> {
             .include_session
             .then(|| actions::RestoreReview::restore(ws, cfg, &point.id, None))
             .transpose()?;
-        let current = bay_entry::selected(ws, kind)?;
+        let current = if cfg.barrier.private_kernel() {
+            bay_entry::guest_selected(ws, kind, &cwd)?
+        } else {
+            bay_entry::selected(ws, kind)?
+        };
         let hash = actions::review_id(
             cfg,
             "session-restore-v1",
