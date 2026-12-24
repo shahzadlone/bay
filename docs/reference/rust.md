@@ -283,7 +283,9 @@ Only the first form compares current content. A missing host component is an err
 
 **What does a normal save include?** `bay checkpoint`, normal Stop and enabled automatic saves now look for the current saved conversation when the approved entry is host-managed OMP or Pi. The project includes Git metadata and ignored files. The private component includes one native journal with its branches, supported attachments, OMP change history and the optional private file `/home/dev/private-note` in the Bay. It never scans arbitrary notes, account stores, the rest of the private home or your host home. Text and files can themselves contain secrets. Only the conversation component is encrypted.
 
-A new Bay, an empty session without a saved turn, a host-only capture or a shell entry has no selected conversation to save. Starting OMP manually inside a shell does not turn on the OMP adapter. A guest VM has its own selection; Bay does not guess from an old host selection. Use a complete cold backup for guest homes. Emergency Stop skips new checkpoints.
+A new Bay, an empty session without a saved turn, a host-only capture or a shell entry has no selected conversation to save. Starting OMP manually inside a shell does not turn on the OMP adapter. Emergency Stop skips new checkpoints.
+
+**Portable microVM Drafts (experimental).** Stop first. Once the guest’s cold project and home are back, a normal checkpoint uses the guest’s verified OMP or Pi ID, never an old host selection. An idle reservation without a saved turn is not a conversation. An unsupported or incomplete record can leave a files-only save. Check `bay checkpoint list` and `bay checkpoint verify POINT --include-session`. Use `bay restore POINT --session-only -n` to preview a separate import without switching what reopens. A new-Bay conversation fork requires a host-managed barrier. Keep a complete cold backup for the rest of the guest home.
 
 ```toml
 [checkpoints]
