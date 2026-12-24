@@ -491,7 +491,17 @@ class LocalModel(Endpoint):
             self.send_response(response.status)
             self.send_header('Content-Type', response.getheader('Content-Type'))
             self.end_headers()
-            shutil.copyfileobj(response, self.wfile)
+            observed = getattr(self.server, 'calculator_streams', None)
+            if observed is None:
+                shutil.copyfileobj(response, self.wfile)
+            else:
+                # Only the synthetic arithmetic turn. Forward unchanged and
+                # compare against the actual streamed answer, not a replay.
+                stream = bytearray()
+                observed.append(stream)
+                for line in response:
+                    stream.extend(line)
+                    self.wfile.write(line)
         finally:
             conn.close()
 
@@ -661,12 +671,16 @@ def direct_answer(lab, payload):
         conn.request('POST', '/v1/chat/completions', payload, {'Content-Type': 'application/json'})
         response = conn.getresponse()
         require(response.status == 200, 'direct model probe refused')
-        data = [line[6:].strip() for line in response if line.startswith(b'data: ')]
-        require(data and data.pop() == b'[DONE]', 'incomplete SSE replay')
-        return ''.join(choice['delta'].get('content') or ''
-                       for event in data for choice in json.loads(event)['choices'])
+        return streamed_text(response)
     finally:
         conn.close()
+
+
+def streamed_text(lines):
+    data = [line[6:].strip() for line in lines if line.startswith(b'data: ')]
+    require(data and data.pop() == b'[DONE]', 'incomplete arithmetic stream')
+    return ''.join(choice['delta'].get('content') or ''
+                   for event in data for choice in json.loads(event)['choices'])
 
 
 def fixed_context(lab):
@@ -740,16 +754,27 @@ def evaluate(lab, bay, home, provider, ident, bridge):
         question = ('21 * 2 = ? Output one integer. No words, formatting, or punctuation.'
                     if bridge.auto_tools else 'What is 21 times 2? Answer with digits only.')
         instruction = CALCULATOR if lab.daily_v2 else 'Respond only with the requested number.'
-        result = lab.bay('exec', ident, '--', 'omp', '--model', 'inference/qwen', '--no-tools',
-                         *prompt_args(home, bridge, instruction), '--thinking', 'off',
-                         '--session-id', sid, '-p', question,
-                         timeout=120)
-        if lab.transport or lab.daily_v2:
+        if bridge.auto_tools:
+            bridge.calculator_streams = []
+        try:
+            result = lab.bay('exec', ident, '--', 'omp', '--model', 'inference/qwen', '--no-tools',
+                             *prompt_args(home, bridge, instruction), '--thinking', 'off',
+                             '--session-id', sid, '-p', question,
+                             timeout=120)
+        finally:
+            if bridge.auto_tools:
+                streams = bridge.calculator_streams
+                del bridge.calculator_streams
+        if bridge.auto_tools:
+            require(len(streams) == 1, 'expected exactly one calculator response')
+            upstream = streamed_text(streams[0].splitlines())
             transcript, = (home / 'sessions').rglob(f'*{sid}*.jsonl')
             replies = [json.loads(line).get('message', {}) for line in transcript.read_text().splitlines()]
             reply, = [msg for msg in replies if msg.get('role') == 'assistant']
             text = ''.join(p['text'] for p in reply['content'] if p.get('type') == 'text')
             require(text == result.stdout.strip(), 'stdout disagrees with native journal')
+            require(upstream == text, 'upstream arithmetic response disagrees with native journal')
+            print('Arithmetic: upstream SSE, native journal and stdout agree')
             if lab.transport:
                 require(text == '142', 'split SSE changed in transit')
                 return
