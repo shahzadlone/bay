@@ -1,5 +1,6 @@
 //! The caller excludes project writers (offline lock or frozen process scope).
 //! No scan of arbitrary home files, no fallback to a plaintext conversation.
+mod frames;
 use super::{keys, source::Input};
 use crate::{Result, config::Config};
 use bay_entry::Conversation;
@@ -25,7 +26,7 @@ impl Capture {
 }
 
 pub(super) fn managed(bytes: &[u8]) -> bool {
-    bytes.starts_with(MANAGED)
+    bytes.starts_with(MANAGED) || bytes.starts_with(bay_history::FRAMED_SESSION)
 }
 
 fn context(source: &str, kind: &str, cwd: &str) -> Result<Vec<u8>> {
@@ -39,6 +40,9 @@ pub(super) fn open(
     cwd: &str,
     bytes: &[u8],
 ) -> Result<Vec<u8>> {
+    if bytes.starts_with(bay_history::FRAMED_SESSION) {
+        return frames::open(path, &context(source, kind, cwd)?, bytes, None);
+    }
     let sealed = bytes
         .strip_prefix(MANAGED)
         .ok_or(bay_transfer::Error::Authentication)?;
@@ -103,15 +107,34 @@ pub(super) fn encrypt(
     let key = Input::managed(&path)?;
     let lease = key.reader()?;
     let source = id.to_string();
-    let encrypted = if let Some(bytes) = previous.filter(|bytes| {
-        managed(bytes) && open(&path, &source, kind, cwd, bytes).is_ok_and(|old| old == data)
-    }) {
-        bytes
+    let context = context(&source, kind, cwd)?;
+    let mut index = frames::Index::new();
+    let unchanged = previous.as_deref().is_some_and(|bytes| {
+        if bytes.starts_with(bay_history::FRAMED_SESSION) {
+            match frames::open(&path, &context, bytes, Some(&mut index)) {
+                Ok(old) => old == data,
+                Err(_) => {
+                    // A prior adapter or directory is not a reuse source.
+                    index.clear();
+                    false
+                }
+            }
+        } else {
+            managed(bytes) && open(&path, &source, kind, cwd, bytes).is_ok_and(|old| old == data)
+        }
+    });
+    let encrypted = if unchanged {
+        previous.unwrap()
     } else {
-        let sealed = bay_transfer::seal_session(&path, &context(&source, kind, cwd)?, data)?;
-        let mut bytes = Vec::with_capacity(MANAGED.len() + sealed.len());
-        bytes.extend_from_slice(MANAGED);
-        bytes.extend_from_slice(&sealed);
+        let bytes = if data.len() >= frames::THRESHOLD {
+            frames::seal(&path, &context, data, &index)?
+        } else {
+            let sealed = bay_transfer::seal_session(&path, &context, data)?;
+            let mut bytes = Vec::with_capacity(MANAGED.len() + sealed.len());
+            bytes.extend_from_slice(MANAGED);
+            bytes.extend_from_slice(&sealed);
+            bytes
+        };
         require!(
             open(&path, &source, kind, cwd, &bytes)? == data,
             "session verification failed"

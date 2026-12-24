@@ -189,14 +189,51 @@ impl Chunk {
     }
 }
 
+/// Framed ciphertext: magic followed by big-endian u32 lengths and opaque
+/// payloads. The final payload authenticates the preceding ordered bytes.
+pub const FRAMED_SESSION: &[u8] = b"BAY-AUTO\x02";
+
+/// Return borrowed payloads, without interpreting the encryption format.
+/// The caller must authenticate the entire sequence before using any record.
+pub fn session_frames(bytes: &[u8]) -> Result<Vec<&[u8]>> {
+    let malformed = || crate::Error::Invalid("invalid encrypted session framing");
+    let mut rest = bytes.strip_prefix(FRAMED_SESSION).ok_or_else(malformed)?;
+    let mut frames = Vec::new();
+    while !rest.is_empty() {
+        let (length, tail) = rest.split_first_chunk::<4>().ok_or_else(malformed)?;
+        let length = u32::from_be_bytes(*length) as usize;
+        check(
+            frames.len() < 1024 && (1..=MAX as usize - 4).contains(&length),
+            "invalid encrypted session frame limit",
+        )?;
+        let (frame, tail) = tail.split_at_checked(length).ok_or_else(malformed)?;
+        frames.push(frame);
+        rest = tail;
+    }
+    check(frames.len() >= 2, "incomplete encrypted session")?;
+    Ok(frames)
+}
+
 impl Content {
-    // Ciphertext has no useful compression or content-defined boundaries.
-    // Borrow fixed-size slices in the session-only namespace.
     pub fn capture_ciphertext(dir: &Path, bytes: &[u8]) -> Result<Self> {
-        let chunks = bytes
-            .chunks(MAX as usize)
-            .map(|raw| store(Some(dir), &mut None, raw, Space::Sessions))
-            .collect::<Result<Vec<_>>>()?;
+        let capture = |raw: &[u8]| store(Some(dir), &mut None, raw, Space::Sessions);
+        let chunks = if bytes.starts_with(FRAMED_SESSION) {
+            let frames = session_frames(bytes)?;
+            let mut chunks = Vec::with_capacity(frames.len() + 1);
+            chunks.push(capture(FRAMED_SESSION)?);
+            let mut offset = FRAMED_SESSION.len();
+            for payload in frames {
+                let end = offset + 4 + payload.len();
+                chunks.push(capture(&bytes[offset..end])?);
+                offset = end;
+            }
+            chunks
+        } else {
+            bytes
+                .chunks(MAX as usize)
+                .map(capture)
+                .collect::<Result<Vec<_>>>()?
+        };
         disk::private_dir(dir)?.sync_all()?;
         let sha256 = match chunks.as_slice() {
             [chunk] => chunk.sha256.clone(),
