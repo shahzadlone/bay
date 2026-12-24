@@ -36,10 +36,10 @@ fn timer_compares_files_ciphertext_and_incomplete_coverage() -> Result<()> {
     assert_eq!(point.session_issue.as_deref(), Some("missing"));
     assert_eq!(serde_json::to_value(point)?["session_issue"], "missing");
     assert!(!point.session);
-    assert_eq!(latest_session(&ws)?.unwrap(), b"two");
+    assert_eq!(latest_session(&ws, |_| true)?.unwrap(), b"two");
     let changed = timer(Incomplete("key"))?;
     assert_ne!(changed, failed);
-    assert!(latest_session(&ws)?.is_none());
+    assert!(latest_session(&ws, |_| true)?.is_none());
     let files = timer(Files)?;
     assert_ne!(files, changed);
     assert_eq!(timer(Files)?, files);
@@ -90,7 +90,7 @@ fn automatic_sessions_share_objects_and_preserve_stop_replay_and_expiry() -> Res
     assert!(plan.expiring_sessions.contains(&open));
     save(&ws, "manual", None, Some(2))?;
     assert!(matches!(verify(&ws, &open), Err(Error::Expired(_))));
-    assert_eq!(latest_session(&ws)?.unwrap(), b"sealed");
+    assert_eq!(latest_session(&ws, |_| true)?.unwrap(), b"sealed");
     assert_eq!(usage(&ws)?.session_points, 1);
     Ok(())
 }
@@ -406,7 +406,7 @@ fn damaged_ciphertext_fails_verification_and_cannot_be_reused() -> Result<()> {
     fs::write(object, damaged)?;
     assert!(verify(&ws, &id).is_err());
     assert!(session_bytes(&ws, &id).is_err());
-    assert!(latest_session(&ws).is_err());
+    assert!(latest_session(&ws, |_| true).is_err());
     let review = review_session(&ws, None)?;
     assert!(save_session(&ws, None, &review, "two", None, Some(1), &[0xfc]).is_err());
     assert_eq!(list(&ws)?[0].id, id);

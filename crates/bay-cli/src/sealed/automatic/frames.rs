@@ -122,7 +122,7 @@ mod tests {
                 "pi",
                 cwd,
                 data,
-                bay_history::latest_session(&ws)?,
+                bay_history::latest_session(&ws, automatic::managed)?,
             )?;
             Ok(bay_history::save_with_session(
                 &ws,

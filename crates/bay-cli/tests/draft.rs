@@ -192,6 +192,25 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
     assert_eq!(f.json(&["entry", "status"])["pi"], id);
     assert_eq!(read(&project), "later");
     let managed = f.root.join("session-keys").join(&uuid);
+    let recover = ["checkpoint", "key", "recover", "--from", key];
+    f.bad(&[&recover[..], &["-n"]].concat());
+    // A newer externally keyed point must not hide earlier managed custody.
+    let other_key = root.join("external");
+    let other_key = other_key.to_str().unwrap();
+    f.ok(&["keygen", other_key]);
+    let explicit = [
+        "checkpoint",
+        "create",
+        "--include-session",
+        "--key",
+        other_key,
+    ];
+    let plan = f.json(&explicit);
+    f.ok(&[
+        &explicit[..],
+        &["--confirm", plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
     fs::rename(&managed, root.join("withheld")).unwrap();
     f.bad(&verify);
     f.bad(&restore);
@@ -203,7 +222,42 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
     let rows = f.json(&["checkpoint", "list"]);
     assert_eq!(rows[0]["session_issue"], "key");
     assert!(!managed.exists());
-    fs::rename(root.join("withheld"), &managed).unwrap();
+    f.bad(&["checkpoint", "key", "recover", "--from", other_key, "-n"]);
+    let preview = || f.json(&[&recover[..], &["-n"]].concat());
+    let approval = |plan: &Value| {
+        f.run(
+            &[
+                &recover[..],
+                &["--confirm", plan["plan_id"].as_str().unwrap()],
+            ]
+            .concat(),
+        )
+    };
+    let stale = preview();
+    assert!(!stale.to_string().contains("private transcript"));
+    assert!(!managed.exists());
+    fs::rename(&key_file, root.join("old-key")).unwrap();
+    fs::copy(root.join("old-key"), &key_file).unwrap();
+    assert!(!approval(&stale).status.success());
+    assert!(!managed.exists());
+    let plan = preview();
+    let accepted = approval(&plan);
+    assert!(
+        accepted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+    assert!(!approval(&plan).status.success());
+    assert_eq!(f.json(&["checkpoint", "list"]), rows);
+    assert_eq!(f.json(&restore)["conversation"], id);
+    assert_eq!(
+        managed.join("key").metadata().unwrap().permissions().mode() & 0o777,
+        0o400
+    );
+    fs::remove_file(managed.join("key")).unwrap();
+    assert!(approval(&preview()).status.success());
+    let recovered = f.ok(&["checkpoint"]);
+    f.ok(&["checkpoint", "verify", &recovered, "--key", key]);
     fs::write(&journal, format!("{bytes}{{\"torn\"")).unwrap();
     f.ok(&["checkpoint"]);
     let rows = f.json(&["checkpoint", "list"]);

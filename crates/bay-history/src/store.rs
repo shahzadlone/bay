@@ -60,7 +60,7 @@ fn legacy_and_separated_sessions_coexist_through_expiry() -> Result<()> {
         store.state.events[2].digest = disk::seal(&store.manifests, &manifest)?;
         store.publish(true)?;
     }
-    assert_eq!(latest_session(&ws)?.unwrap(), b"sealed");
+    assert_eq!(latest_session(&ws, |_| true)?.unwrap(), b"sealed");
     assert_eq!(crate::session_bytes(&ws, &old)?, b"sealed");
     assert_eq!(crate::session_bytes(&ws, &new)?, b"sealed");
     crate::save(&ws, "manual", None, Some(2))?;
@@ -394,9 +394,11 @@ pub fn session_bytes(ws: &Path, id: &str) -> Result<Vec<u8>> {
     store.read_session(&store.checked_manifest(id)?)
 }
 
-/// Return only the newest retained ciphertext, ignoring file-only saves.
+type SessionFilter = fn(&[u8]) -> bool;
+
+/// Return the newest retained ciphertext matching the requested custody.
 /// A damaged candidate is an error, not permission to reuse an older one.
-pub fn latest_session(ws: &Path) -> Result<Option<Vec<u8>>> {
+pub fn latest_session(ws: &Path, matches: SessionFilter) -> Result<Option<Vec<u8>>> {
     let store = Store::read(ws)?;
     if store.state.version > 1 {
         for (index, _) in store.retained().rev() {
@@ -404,7 +406,10 @@ pub fn latest_session(ws: &Path) -> Result<Option<Vec<u8>>> {
                 let m = store.load(index)?;
                 if m.session.is_some() {
                     Store::check_trees(&m)?;
-                    return store.read_session(&m).map(Some);
+                    let bytes = store.read_session(&m)?;
+                    if matches(&bytes) {
+                        return Ok(Some(bytes));
+                    }
                 }
             }
         }

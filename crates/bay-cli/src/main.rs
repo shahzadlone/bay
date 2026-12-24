@@ -77,6 +77,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint receipts|usage|pin ID|unpin ID
   bay checkpoint verify ID|--all [--include-session | --key KEY] [--ancestry] [--adapter omp|pi --cwd project:/PATH]
   bay checkpoint key --out NEW_FILE [--ancestry] [-n | --confirm PLAN]   save a separate recovery key
+  bay checkpoint key recover --from FILE [-n | --confirm PLAN]   reinstate a missing managed key
   bay checkpoint reset [--include-session --key KEY --quiesced] [-n | --confirm PLAN]
   bay checkpoint budget BYTES|10GiB|unlimited [-n | --confirm PLAN]
   bay restore POINT [--path RELATIVE] [-n | --confirm PLAN]
@@ -418,7 +419,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         }
         "sealed" => sealed::run(root, &ws, &args),
         "checkpoint" if rest.first().is_some_and(|s| s == "key") => {
-            sealed::keys::export(root, &ws, rest)
+            sealed::keys::run(root, &ws, rest)
         }
         "checkpoint"
             if rest.first().is_some_and(|s| s == "verify")

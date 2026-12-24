@@ -473,7 +473,7 @@ mod tests {
         let points = crate::list(&ws)?;
         assert_eq!(points.len(), 2);
         assert_eq!(points[0].label.as_deref(), Some("selected"));
-        assert!(crate::latest_session(&ws)?.is_none());
+        assert!(crate::latest_session(&ws, |_| true)?.is_none());
         assert!(!points[0].pinned);
         crate::verify(&ws, &points[0].id)?;
         Ok(())

@@ -1,5 +1,5 @@
 //! Host custody is separate from workspace data, checkpoints and transfers.
-use super::{exists, export::destination, local_dir, source};
+use super::{automatic, exists, export::destination, local_dir, source};
 use crate::{Result, actions, config, fork, runtime, store};
 use clap::Parser;
 use rustix::fs::{RenameFlags, renameat_with};
@@ -91,7 +91,10 @@ struct Export {
     confirm: Option<String>,
 }
 
-pub(crate) fn export(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+    if args.get(1).is_some_and(|op| op == "recover") {
+        return recover(root, ws, &args[1..]);
+    }
     let opts = Export::try_parse_from(args)?;
     let registry = store::lock(root)?;
     let _guard = runtime::offline(ws)?;
@@ -136,6 +139,111 @@ pub(crate) fn export(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     key.check_reader(&reader)?;
     key.check(&key_path)?;
     temp.persist_noclobber(parent.join(opts.out.file_name().unwrap()))
+        .map_err(|e| e.error)?;
+    dir.sync_all()?;
+    actions::output(&review)
+}
+
+#[derive(Parser)]
+#[command(name = "bay checkpoint key recover")]
+struct Recover {
+    #[arg(long)]
+    from: PathBuf,
+    #[arg(
+        short = 'n',
+        long,
+        required_unless_present = "confirm",
+        conflicts_with = "confirm"
+    )]
+    dry_run: bool,
+    #[arg(long)]
+    confirm: Option<String>,
+}
+
+// Bind approval to the nearest existing custody directory. Preview creates
+// nothing, including when the entire host-side key store is missing.
+fn target(root: &Path, registry: &File, id: Uuid, create: bool) -> Result<(File, usize)> {
+    let mut parent = registry.try_clone()?;
+    let mut path = root.to_owned();
+    for (depth, name) in ["session-keys", &id.to_string()].into_iter().enumerate() {
+        path.push(name);
+        if !exists(&path)? {
+            if !create {
+                return Ok((parent, depth));
+            }
+            store::dir(&path)?;
+        }
+        local_dir(&parent, &path)?;
+        parent = File::open(&path)?;
+    }
+    require!(
+        !exists(&path.join("key"))?,
+        "managed key already exists; never overwrite it"
+    );
+    Ok((parent, 2))
+}
+
+fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+    let opts = Recover::try_parse_from(args)?;
+    let registry = store::lock(root)?;
+    let _guard = runtime::offline(ws)?;
+    let cfg = config::load(root, ws)?;
+    let (parent, depth) = target(root, &registry, cfg.id, false)?;
+    let info = parent.metadata()?;
+    let input = source::Input::inspect(root, &registry, &opts.from)?;
+    require!(input.stamp.len == 32, "expected a 32-byte recovery key");
+    let mut reader = input.reader()?;
+    let sealed = bay_history::latest_session(ws, automatic::managed)?.ok_or_else(|| {
+        crate::Error::Refused("no retained managed conversation to authenticate".into())
+    })?;
+    let cwd = cfg.entry.path()?;
+    let data = automatic::open(
+        &opts.from,
+        &cfg.id.to_string(),
+        &cfg.entry.kind,
+        &cwd,
+        &sealed,
+    )?;
+    bay_entry::inspect_snapshot(&data, &cfg.entry.kind, &cwd)?;
+    input.check_reader(&reader)?;
+    input.check(&opts.from)?;
+    let review = json!({
+        "action":"recover_managed_key", "workspace":cfg.id, "from":opts.from,
+        "effect":"Reinstall the verified recovery key for future saves and local restores. No conversation import, workspace changes or key replacement."
+    });
+    use sha2::{Digest, Sha256};
+    let plan = config::digest(&(
+        &cfg,
+        &review,
+        &input.stamp,
+        depth,
+        info.dev(),
+        info.ino(),
+        <[u8; 32]>::from(Sha256::digest(&sealed)),
+    ))?;
+    let Some(approval) = opts.confirm else {
+        return actions::output(&json!({"plan_id":plan,"review":review}));
+    };
+    require!(approval == plan, "key recovery review expired");
+    let (dir, _) = target(root, &registry, cfg.id, true)?;
+    let parent = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
+    let mut temp = tempfile::NamedTempFile::new_in(&parent)?;
+    require!(
+        io::copy(&mut reader, temp.as_file_mut())? == 32,
+        "recovery key changed"
+    );
+    temp.as_file()
+        .set_permissions(Permissions::from_mode(0o400))?;
+    temp.as_file().sync_all()?;
+    input.check_reader(&reader)?;
+    input.check(&opts.from)?;
+    let now = target(root, &registry, cfg.id, false)?.0.metadata()?;
+    let pinned = dir.metadata()?;
+    require!(
+        (pinned.dev(), pinned.ino()) == (now.dev(), now.ino()),
+        "key directory changed"
+    );
+    temp.persist_noclobber(parent.join("key"))
         .map_err(|e| e.error)?;
     dir.sync_all()?;
     actions::output(&review)

@@ -301,6 +301,16 @@ Set these in the host-owned workspace preferences or defaults, or under `[settin
 
 The registry filesystem must have a single mount view and support Linux read leases. If custody is unavailable, a normal save can report `session_issue: "key"` even when there is plenty of space. Check the registry mount, ownership and permissions. Do not delete or recreate a damaged key directory to clear the warning. Test a separately saved key against the point before making further changes.
 
+**If the local key is missing**, stop the Bay and pin a surviving managed checkpoint before more saves can expire it. Restore local custody from the separately exported key:
+
+```sh
+bay checkpoint key recover --from "$keys/recovery" -n
+bay checkpoint key recover --from "$keys/recovery" --confirm PLAN_ID
+bay checkpoint verify POINT --include-session
+```
+
+Recovery authenticates the newest retained managed conversation with the configured adapter and directory, skipping externally keyed points. It needs neither the live transcript nor its attachments. A wrong key, changed input, missing matching history or existing local key blocks installation. No files or selections are restored, and prior files-only saves stay files-only. For a one-time restore, use `--key` instead of installing a local copy.
+
 ```sh
 bay checkpoint key --out "$keys/recovery" -n
 bay checkpoint key --out "$keys/recovery" --confirm PLAN_ID

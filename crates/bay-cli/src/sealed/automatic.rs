@@ -82,7 +82,7 @@ pub(crate) fn snapshot(ws: &Path, cfg: &Config) -> Result<Option<Vec<u8>>> {
 }
 
 pub(crate) fn seal(ws: &Path, cfg: &Config, data: &[u8]) -> Result<Capture> {
-    let previous = bay_history::latest_session(ws)?;
+    let previous = bay_history::latest_session(ws, managed)?;
     let root = ws.parent().unwrap().parent().unwrap();
     encrypt(
         root,
