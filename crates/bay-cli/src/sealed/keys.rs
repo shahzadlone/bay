@@ -1,0 +1,173 @@
+//! Host custody is separate from workspace data, checkpoints and transfers.
+use super::{exists, export::destination, local_dir, source};
+use crate::{Result, actions, config, fork, runtime, store};
+use clap::Parser;
+use rustix::fs::{RenameFlags, renameat_with};
+use serde_json::json;
+use std::{
+    fs::{self, File, OpenOptions, Permissions},
+    io,
+    os::{
+        fd::AsRawFd,
+        unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    },
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+
+// Publish the entire directory. An existing directory without a key is
+// evidence of loss, not permission to silently start a different lineage.
+fn generate(base: &File, name: &str) -> Result<()> {
+    let parent = format!("/proc/self/fd/{}", base.as_raw_fd());
+    let mut staged = tempfile::Builder::new()
+        .prefix(".key-")
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir_in(parent)?;
+    let mut key = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(staged.path().join("key"))?;
+    bay_transfer::write_random_key(&mut key)?;
+    key.set_permissions(Permissions::from_mode(0o400))?;
+    key.sync_all()?;
+    drop(key);
+    File::open(staged.path())?.sync_all()?;
+    match renameat_with(
+        base,
+        staged.path().file_name().unwrap(),
+        base,
+        name,
+        RenameFlags::NOREPLACE,
+    ) {
+        Ok(()) => staged.disable_cleanup(true),
+        Err(rustix::io::Errno::EXIST) => (), // Validate the winning key below.
+        Err(e) => return Err(e.into()),
+    }
+    base.sync_all()?;
+    Ok(())
+}
+
+pub(crate) fn path(root: &Path, id: Uuid, create: bool) -> Result<PathBuf> {
+    store::private(root)?;
+    let registry = File::open(root)?;
+    source::single_mount(&registry, &fs::read_to_string("/proc/self/mountinfo")?)?;
+    let base = root.join("session-keys");
+    let name = id.to_string();
+    let dir = base.join(&name);
+    if create {
+        store::dir(&base)?;
+    } else {
+        require!(exists(&base)?, "no local conversation key; supply --key");
+    }
+    local_dir(&registry, &base)?;
+    let parent = File::open(&base)?;
+    if !exists(&dir)? {
+        require!(create, "no local conversation key; supply --key");
+        generate(&parent, &name)?;
+    }
+    local_dir(&parent, &dir)?;
+    let key = dir.join("key");
+    require!(exists(&key)?, "managed conversation key lost; supply --key");
+    source::Input::managed(&key)?;
+    Ok(key)
+}
+
+#[derive(Parser)]
+#[command(name = "bay checkpoint key")]
+struct Export {
+    #[arg(long)]
+    out: PathBuf,
+    #[arg(long)]
+    ancestry: bool,
+    #[arg(
+        short = 'n',
+        long,
+        required_unless_present = "confirm",
+        conflicts_with = "confirm"
+    )]
+    dry_run: bool,
+    #[arg(long)]
+    confirm: Option<String>,
+}
+
+pub(crate) fn export(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+    let opts = Export::try_parse_from(args)?;
+    let registry = store::lock(root)?;
+    let _guard = runtime::offline(ws)?;
+    let cfg = config::load(root, ws)?;
+    let id = if opts.ancestry {
+        let old = fork::ancestor(ws)?;
+        // ancestor validates the canonical UUID and its private directory.
+        Uuid::try_parse(old.file_name().unwrap().to_str().unwrap()).unwrap()
+    } else {
+        cfg.id
+    };
+    let key_path = path(root, id, false)?;
+    let key = source::Input::managed(&key_path)?;
+    let mut reader = key.reader()?;
+    let _profiles = source::profiles(root, &opts.out)?;
+    let dir = destination(root, &registry, &opts.out)?;
+    let info = dir.metadata()?;
+    let review = json!({
+        "action": "checkpoint_key_export", "workspace": cfg.id, "source": id,
+        "ancestry": opts.ancestry, "out": opts.out,
+        "effect": "Export a raw recovery key. Anyone with this key and matching checkpoints can decrypt conversations, including private notes, outside Bay. Keep it separate from backups."
+    });
+    let plan = config::digest(&(&cfg, &review, &key.stamp, info.dev(), info.ino()))?;
+    let Some(approval) = opts.confirm else {
+        return actions::output(&json!({"plan_id": plan, "review": review}));
+    };
+    require!(approval == plan, "key export review expired; preview again");
+    let parent = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
+    let mut temp = tempfile::NamedTempFile::new_in(&parent)?;
+    temp.as_file()
+        .set_permissions(Permissions::from_mode(0o600))?;
+    require!(
+        io::copy(&mut reader, temp.as_file_mut())? == 32,
+        "managed key changed"
+    );
+    temp.as_file().sync_all()?;
+    let now = destination(root, &registry, &opts.out)?.metadata()?;
+    require!(
+        (now.dev(), now.ino()) == (info.dev(), info.ino()),
+        "key export destination changed"
+    );
+    key.check_reader(&reader)?;
+    key.check(&key_path)?;
+    temp.persist_noclobber(parent.join(opts.out.file_name().unwrap()))
+        .map_err(|e| e.error)?;
+    dir.sync_all()?;
+    actions::output(&review)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn damaged_custody_never_rotates_the_key() -> Result<()> {
+        let root = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")?;
+        let root = root.path();
+        let id = Uuid::new_v4();
+        assert!(path(root, id, false).is_err());
+        assert!(!root.join("session-keys").exists());
+
+        let key = path(root, id, true)?;
+        let original = source::Input::managed(&key)?;
+        original.check(&path(root, id, true)?)?;
+
+        let alias = root.join("alias");
+        fs::hard_link(&key, &alias)?;
+        assert!(path(root, id, true).is_err());
+        fs::remove_file(&key)?;
+        assert!(path(root, id, true).is_err());
+        assert!(!key.exists());
+        std::os::unix::fs::symlink(&alias, &key)?;
+        assert!(path(root, id, true).is_err());
+        assert!(key.is_symlink());
+        Ok(())
+    }
+}

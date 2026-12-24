@@ -130,7 +130,7 @@ pub(super) fn outside(root: &Path, registry: &File, path: &Path) -> Result<()> {
 }
 
 // Consult the host-only tracking metadata, never the tracked bytes.
-fn profiles(root: &Path, path: &Path) -> Result<Option<File>> {
+pub(super) fn profiles(root: &Path, path: &Path) -> Result<Option<File>> {
     #[derive(Deserialize)]
     struct Tracked {
         version: u8,
@@ -162,6 +162,37 @@ pub(super) struct Input {
 }
 
 impl Input {
+    // Only for the registry path selected by keys::path, never a --key argument.
+    pub fn managed(path: &Path) -> Result<Self> {
+        let parent = path
+            .parent()
+            .ok_or_else(|| crate::Error::Refused("missing managed key directory".into()))?;
+        store::private(parent)?;
+        let file = File::from(openat2(
+            File::open(parent)?,
+            "key",
+            OFlags::PATH | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_XDEV | ResolveFlags::NO_SYMLINKS,
+        )?);
+        let m = file.metadata()?;
+        require!(
+            m.is_file()
+                && m.nlink() == 1
+                && m.uid() == rustix::process::geteuid().as_raw()
+                && matches!(m.mode() & 0o7777, 0o400 | 0o600)
+                && m.len() == 32,
+            "expected a private, standalone 32-byte managed key"
+        );
+        let input = Self {
+            pin: file,
+            stamp: Stamp::from(&m),
+            _profiles: None,
+        };
+        input.check(path)?;
+        Ok(input)
+    }
+
     pub fn inspect(root: &Path, registry: &File, path: &Path) -> Result<Self> {
         let mounts = fs::read_to_string("/proc/self/mountinfo")?;
         outside(root, registry, path)?;

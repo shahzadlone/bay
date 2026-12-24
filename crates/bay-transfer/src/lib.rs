@@ -399,12 +399,18 @@ fn rekey(
     Ok(verified)
 }
 
-pub fn keygen(root: &Path, dest: &Path) -> Result<()> {
-    let output = storage::Output::new(root, dest, true)?;
+/// The caller owns private staging and no-clobber publication.
+pub fn write_random_key(file: &mut File) -> Result<()> {
     let mut bytes = zeroize::Zeroizing::new([0; 32]);
     getrandom::fill(bytes.as_mut())?;
-    let mut file = output.temporary()?;
     file.write_all(bytes.as_ref())?;
+    Ok(())
+}
+
+pub fn keygen(root: &Path, dest: &Path) -> Result<()> {
+    let output = storage::Output::new(root, dest, true)?;
+    let mut file = output.temporary()?;
+    write_random_key(file.as_file_mut())?;
     output.publish(file)
 }
 

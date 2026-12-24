@@ -106,17 +106,33 @@ pub(super) fn withdraw(root: &Path, cfg: &config::Config, args: &[String]) -> Re
     actions::output(&revision)
 }
 
-fn destination(root: &Path, registry: &File, out: &Path) -> Result<File> {
+pub(super) fn destination(root: &Path, registry: &File, out: &Path) -> Result<File> {
     let parent = out
         .parent()
         .ok_or_else(|| Error::Refused("missing output directory".into()))?;
     require!(
-        out.is_absolute() && parent.canonicalize()? == parent && !super::exists(out)?,
+        out.is_absolute()
+            && parent.canonicalize()? == parent
+            && out
+                .file_name()
+                .is_some_and(|name| parent.join(name).as_os_str() == out.as_os_str())
+            && !super::exists(out)?,
         "choose a new absolute output file"
     );
     source::outside(root, registry, out)?;
     store::private(parent)?;
-    let dir = File::open(parent)?;
+    let dir = File::from(rustix::fs::openat2(
+        rustix::fs::CWD,
+        parent,
+        rustix::fs::OFlags::DIRECTORY | rustix::fs::OFlags::CLOEXEC | rustix::fs::OFlags::RDONLY,
+        rustix::fs::Mode::empty(),
+        rustix::fs::ResolveFlags::NO_SYMLINKS,
+    )?);
+    let info = dir.metadata()?;
+    require!(
+        info.uid() == rustix::process::geteuid().as_raw() && info.mode() & 0o077 == 0,
+        "expected a private output directory"
+    );
     source::single_mount(&dir, &fs::read_to_string("/proc/self/mountinfo")?)?;
     Ok(dir)
 }
