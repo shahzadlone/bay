@@ -144,7 +144,12 @@ def exercise(lab, endpoint, state):
     cut = complete.rindex(final.encode()) + len(final) // 2
     torn = complete[:cut]
     journal.write_bytes(torn)
+    partial = bay('checkpoint')
     points = bay('checkpoint', 'list')
+    head = json.loads(points)[0]
+    require(head['id'] == partial and not head.get('session') and head.get('session_issue') == 'unavailable'
+            and final[:len(final) // 2] not in points, 'partial native capture was hidden or exposed private data')
+    bay('checkpoint', 'verify', partial)
     master, slave = pty.openpty()
     try:
         opened = subprocess.run([lab.bin, 'open', ident], env={**lab.env, 'BAY_HOME': str(lab.stores['daily'])},

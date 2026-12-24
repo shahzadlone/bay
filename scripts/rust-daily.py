@@ -1334,7 +1334,7 @@ def configure_daily(ws):
     return home, provider
 
 
-def change_history(lab, endpoint, omp):
+def change_history(lab, endpoint, omp, *, managed=False):
     """Real OMP and file sidecars; scripted provider, not an inference claim."""
     original = lab.root / 'original'
     original.mkdir()
@@ -1375,14 +1375,22 @@ def change_history(lab, endpoint, omp):
     expected = {p: checksum for p, (_, checksum) in inventory(side, ('.',)).items()}
     bay('entry', 'select', sid)
     key = lab.root / 'session.key'
-    bay('keygen', key)
-    save = ['checkpoint', 'create', '--include-session', '--key', key]
-    review = json.loads(bay(*save, '-n'))
-    info = review['session']['inventory']
+    if managed:
+        point = bay('checkpoint')
+        export = ['checkpoint', 'key', '--out', key]
+        bay(*export, '--confirm', json.loads(bay(*export, '-n'))['plan_id'])
+        review = json.loads(bay('restore', point, '--session-only', '-n'))
+        require(review['conversation'] == sid, 'wrong managed conversation')
+        info = review['inventory']
+    else:
+        bay('keygen', key)
+        save = ['checkpoint', 'create', '--include-session', '--key', key]
+        review = json.loads(bay(*save, '-n'))
+        info = review['session']['inventory']
+        point = bay(*save, '--confirm', review['plan_id'])
     require(info['adapter_version'] == 4 and info['change_base_count'] == info['change_delta_count'] == 1
             and info['change_delta_bytes'] > 4096 and 'large-change-canary' not in json.dumps(review),
             'incomplete or disclosing delta preview')
-    point = bay(*save, '--confirm', review['plan_id'])
     side.rename(lab.root / 'withheld')
     journal.rename(lab.root / 'withheld.jsonl')
     current.write_text('newer project content')
@@ -1714,9 +1722,12 @@ def exercise(lab, omp, endpoint, qwen):
         saved = approve_session('checkpoint', 'create', '--include-session')
         if lab.daily_v2:
             before = inventory(home, ('.',))
-            report = json.loads(bay('checkpoint', 'verify', '--all', '--key', session_key))
-            require(report == dict(workspace=ident, source=ident, verified_sessions=1,
-                                   verified_points=len(json.loads(bay('checkpoint', 'list')))),
+            retained = json.loads(bay('checkpoint', 'list'))
+            count = sum(bool(row.get('session')) for row in retained)
+            require(count > 1, 'missing automatic OMP conversation coverage')
+            report = json.loads(bay('checkpoint', 'verify', '--all', '--include-session', '--key', session_key))
+            require(report == dict(workspace=ident, source=ident, verified_sessions=count,
+                                   verified_points=len(retained)),
                     'encrypted conversation verification returned unexpected metadata')
             require(inventory(home, ('.',)) == before and json.loads(bay('entry', 'status'))['omp'] == selected,
                     'verification changed private home or active selection')

@@ -164,12 +164,14 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
             # No original registry, tool store, model grants or project at replay.
             run('policy', 'revoke', 'inference', '--id', ident)
             if recover_session:
+                point = run('checkpoint', '--id', ident)
                 session_key = root / 'session.key'
-                run('keygen', session_key)
-                save = ['checkpoint', 'create', '--id', ident, '--include-session', '--key', session_key]
-                review = json.loads(run(*save, '-n'))
-                saved_inventory = review['session']['inventory']
-                require(saved_inventory['adapter_version'] == 3
+                approve('checkpoint', 'key', '--id', ident, '--out', session_key)
+                run('checkpoint', 'verify', point, '--id', ident, '--key', session_key)
+                review = json.loads(run('restore', point, '--session-only', '--id', ident, '-n'))
+                saved_inventory = review['inventory']
+                require(saved_inventory['adapter_version'] == 5
+                        and saved_inventory['private_note_bytes'] == len(note.encode())
                         and saved_inventory['change_base_count'] == 1
                         and saved_inventory['change_base_bytes'] == len(original)
                         and saved_inventory['attachment_count'] == 1
@@ -177,7 +179,7 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
                         and note not in json.dumps(review)
                         and 'NotImplementedError' not in json.dumps(review),
                         'pre-edit content missing from inventory or disclosed in preview')
-                point = run(*save, '--confirm', review['plan_id'])
+                require(review['conversation'] == sid, 'automatic save followed the wrong native branch')
                 source_id = ident
             run('keygen', key)
             run('export', '--id', ident, '--key', key, '--out', archive)
@@ -230,6 +232,8 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
                 require(imported['imported'] != sid and imported['selected'] is None,
                         'fork adopted a selection or reused the old ID')
                 sid = imported['imported']
+                require((ws / 'home/.bay/recovered-notes' / sid).read_text() == note,
+                        'encrypted conversation omitted the recovered note')
                 recovered, = (home / 'sessions').rglob(f'*{sid}*.jsonl')
                 journal = recovered.relative_to(home)
                 expected = prior_bytes.splitlines(keepends=True)

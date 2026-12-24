@@ -147,7 +147,7 @@ def capture_session(lab, omp, archive, key):
             server = threading.Thread(target=endpoint.serve_forever, daemon=True)
             server.start()
             try:
-                state = daily['change_history'](lab, endpoint, omp)
+                state = daily['change_history'](lab, endpoint, omp, managed=True)
             finally:
                 endpoint.shutdown()
                 server.join()

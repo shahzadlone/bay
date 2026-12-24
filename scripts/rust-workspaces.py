@@ -668,6 +668,38 @@ def exercise(base, runsc, pi, soak):
             finally:
                 run('stop', agent)
             assert json.loads(run('entry', 'status', '--id', agent))['pi'] == chosen
+        saved = json.loads(run('checkpoint', 'list', '--id', agent))
+        assert len(saved) == 3 and all(p['session'] and p['cause'] == 'stop' for p in saved[:2])
+        checked = json.loads(run('checkpoint', 'verify', '--all', '--include-session', '--id', agent))
+        assert checked['verified_sessions'] == 2
+        def recovery_picker(fd, wait, screen):
+            os.write(fd, b'hr')
+            wait(b'> Everything')
+            os.write(fd, b'\r')
+            wait(b'BAY / Restore / Everything')
+            wait(b'Y confirm restore')
+            os.write(fd, b'y')
+            wait(b'Cancelled')
+            screen.clear()
+            os.write(fd, b'rj\r')
+            wait(b'Already matches checkpoint')
+            os.write(fd, b'rjjj\r')
+            wait(b'New Bay name')
+            os.write(fd, b'pi-branch\r')
+            wait(b'BAY / Restore / Open as a new Bay')
+            os.write(fd, b'n')
+            wait(b'Cancelled')
+            screen.clear()
+            os.write(fd, b'rjj\r')
+            wait(b'BAY / Restore / Conversation only')
+            wait(b'Y confirm restore')
+            os.write(fd, b'Y')
+            wait(b'(not selected)')
+            os.write(fd, b'q')
+            wait(b'Workspaces')
+        terminal(['-i', '--id', agent], b'Workspaces', recovery_picker, size=(48, 132))
+        assert len(list(histories.glob('*.jsonl'))) == 3
+        assert json.loads(run('entry', 'status', '--id', agent))['pi'] == chosen
         key = base / 'pi-session.key'
         run('keygen', key)
         def approve(*args):
@@ -697,13 +729,13 @@ def exercise(base, runsc, pi, soak):
         for _ in range(2):
             run('checkpoint', '--id', agent)
         usage = json.loads(run('checkpoint', 'usage', '--id', agent))
-        assert usage['session_points'] == 1
+        assert usage['session_points'] == 4
         limit = str(usage['charged_bytes'] - 1)
         def budget_review():
             return json.loads(run('checkpoint', 'budget', limit, '--id', agent, '-n'))['usage']
         projected = budget_review()
         assert projected['expiring_sessions'] == projected['expiring'] == [point]
-        assert projected['session_points'] == 0 and chosen not in json.dumps(projected)
+        assert projected['session_points'] == 3 and chosen not in json.dumps(projected)
         def warn_expiry(fd, wait, screen):
             os.write(fd, b'c')
             wait(b'Would expire by count: ' + point.encode())
@@ -725,13 +757,13 @@ def exercise(base, runsc, pi, soak):
             os.write(fd, b'n')
             wait(b'Cancelled')
             os.write(fd, b's')
-            wait(b'Points with encrypted sessions: 1')
+            wait(b'Points with encrypted sessions: 4')
             os.write(fd, b'xq')
             wait(b'Workspaces')
         terminal(['-i', '--id', agent], b'Workspaces', warn_unpin)
         approve('checkpoint', 'pin', point)
         protected = budget_review()
-        assert protected['session_points'] == 1 and not protected.get('expiring_sessions')
+        assert protected['session_points'] == 3 and protected['expiring_sessions'] == protected['expiring']
         assert point not in protected['expiring'] and extra not in protected['expiring']
         approve('checkpoint', 'unpin', extra)
         approve('checkpoint', 'unpin', point)
