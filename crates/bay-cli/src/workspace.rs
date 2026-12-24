@@ -487,7 +487,7 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
         locked.entry.path()?
     );
     eprintln!("Policy sources (bay.toml = new private preferences, not project files):");
-    for (field, source) in &origins {
+    for (field, source) in Config::enrollment_sources(&origins) {
         eprintln!("  {field}: {source}");
     }
     locked.origins = Some(origins);

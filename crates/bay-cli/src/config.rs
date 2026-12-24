@@ -647,6 +647,16 @@ fn effective_origins(mut winners: Origins) -> Origins {
 }
 
 impl Config {
+    /// Display implicit sources without changing old lock digests.
+    pub(crate) fn enrollment_sources(origins: &Origins) -> impl Iterator<Item = (&str, &str)> {
+        origins.iter().map(|(k, v)| (k.as_str(), v.as_str())).chain(
+            Checkpoints::SESSION_FIELDS
+                .into_iter()
+                .filter(|key| !origins.contains_key(*key))
+                .map(|key| (key, "built-in")),
+        )
+    }
+
     /// A migration writes these fields into private preferences, without
     /// adopting unrelated changes in today's defaults and profiles.
     pub(crate) fn record_offline_transition(&mut self, barrier_changed: bool) {

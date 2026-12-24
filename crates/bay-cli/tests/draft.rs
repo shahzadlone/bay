@@ -994,6 +994,31 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
 }
 
 #[test]
+fn enrollment_discloses_inherited_and_default_conversation_policy_once() {
+    let f = Fixture::new();
+    fs::write(
+        f.root.join("defaults.toml"),
+        "[checkpoints]\ninclude_private_notes=false\n",
+    )
+    .unwrap();
+    let preview = f.run(&["enroll", "review", "--empty", "-n"]);
+    let report = String::from_utf8(preview.stderr).unwrap();
+    assert!(preview.status.success(), "{report}");
+    assert!(report.contains("include_private_notes=false"));
+    for (field, source) in [
+        ("include_session", "built-in"),
+        ("include_attachments", "built-in"),
+        ("include_private_notes", "defaults.toml"),
+        ("encrypt_session", "built-in"),
+    ] {
+        let prefix = format!("  checkpoints.{field}: ");
+        let mut values = report.lines().filter_map(|line| line.strip_prefix(&prefix));
+        assert_eq!(values.next(), Some(source), "{report}");
+        assert_eq!(values.next(), None);
+    }
+}
+
+#[test]
 fn profile_head_changes_require_review_for_each_follower() {
     let f = Fixture::new();
     let vim = f._dir.path().join("vimrc");
