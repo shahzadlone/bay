@@ -1,0 +1,166 @@
+//! The caller excludes project writers (offline lock or frozen process scope).
+//! No scan of arbitrary home files, no fallback to a plaintext conversation.
+use super::{keys, source::Input};
+use crate::{Result, config::Config};
+use bay_entry::Conversation;
+use bay_history::SessionCapture;
+use std::path::Path;
+
+const MANAGED: &[u8] = b"BAY-AUTO\x01";
+
+pub(crate) enum Capture {
+    Files,
+    Sealed(Vec<u8>),
+    Incomplete(&'static str),
+}
+
+impl Capture {
+    pub(crate) fn view(&self) -> SessionCapture<'_> {
+        match self {
+            Self::Files => SessionCapture::Files,
+            Self::Sealed(data) => SessionCapture::Encrypted(data),
+            Self::Incomplete(reason) => SessionCapture::Incomplete(reason),
+        }
+    }
+}
+
+pub(super) fn managed(bytes: &[u8]) -> bool {
+    bytes.starts_with(MANAGED)
+}
+
+fn context(source: &str, kind: &str, cwd: &str) -> Result<Vec<u8>> {
+    Ok(serde_json::to_vec(&("bay-managed-v1", source, kind, cwd))?)
+}
+
+pub(super) fn open(
+    path: &Path,
+    source: &str,
+    kind: &str,
+    cwd: &str,
+    bytes: &[u8],
+) -> Result<Vec<u8>> {
+    let sealed = bytes
+        .strip_prefix(MANAGED)
+        .ok_or(bay_transfer::Error::Authentication)?;
+    Ok(bay_transfer::open_session(
+        path,
+        &context(source, kind, cwd)?,
+        sealed,
+    )?)
+}
+
+pub(crate) fn snapshot(ws: &Path, cfg: &Config) -> Result<Option<Vec<u8>>> {
+    let policy = &cfg.checkpoints;
+    let kind = cfg.entry.kind.as_str();
+    if !policy.include_session || !matches!(kind, "omp" | "pi") {
+        return Ok(None);
+    }
+    require!(
+        !cfg.barrier.private_kernel(),
+        "native guest selection unavailable"
+    );
+    require!(
+        policy.encrypt_session,
+        "unencrypted conversations are not supported"
+    );
+    let cwd = cfg.entry.path()?;
+    let Conversation::Resume(id) = bay_entry::preview(ws, kind, &cwd)? else {
+        return Ok(None);
+    };
+    Ok(Some(bay_entry::snapshot_with_options(
+        ws,
+        kind,
+        &id,
+        &cwd,
+        policy.include_attachments,
+        policy.include_private_notes,
+    )?))
+}
+
+pub(crate) fn seal(ws: &Path, cfg: &Config, data: &[u8]) -> Result<Capture> {
+    let previous = bay_history::latest_session(ws)?;
+    let root = ws.parent().unwrap().parent().unwrap();
+    encrypt(
+        root,
+        cfg.id,
+        &cfg.entry.kind,
+        &cfg.entry.path()?,
+        data,
+        previous,
+    )
+}
+
+pub(super) fn encrypt(
+    root: &Path,
+    id: uuid::Uuid,
+    kind: &str,
+    cwd: &str,
+    data: &[u8],
+    previous: Option<Vec<u8>>,
+) -> Result<Capture> {
+    let prior = previous.as_deref().is_some_and(managed);
+    let path = keys::path(root, id, !prior)?;
+    let key = Input::managed(&path)?;
+    let lease = key.reader()?;
+    let source = id.to_string();
+    let encrypted = if let Some(bytes) = previous.filter(|bytes| {
+        managed(bytes) && open(&path, &source, kind, cwd, bytes).is_ok_and(|old| old == data)
+    }) {
+        bytes
+    } else {
+        let sealed = bay_transfer::seal_session(&path, &context(&source, kind, cwd)?, data)?;
+        let mut bytes = Vec::with_capacity(MANAGED.len() + sealed.len());
+        bytes.extend_from_slice(MANAGED);
+        bytes.extend_from_slice(&sealed);
+        require!(
+            open(&path, &source, kind, cwd, &bytes)? == data,
+            "session verification failed"
+        );
+        bytes
+    };
+    key.check_reader(&lease)?;
+    key.check(&path)?;
+    Ok(Capture::Sealed(encrypted))
+}
+
+pub(crate) fn capture(ws: &Path, cfg: &Config) -> Capture {
+    let result = match snapshot(ws, cfg) {
+        Ok(None) => Capture::Files,
+        Ok(Some(data)) => seal(ws, cfg, &data).unwrap_or(Capture::Incomplete("key")),
+        Err(_) if cfg.barrier.private_kernel() => Capture::Incomplete("unsupported"),
+        Err(_) => Capture::Incomplete("unavailable"),
+    };
+    if let Capture::Incomplete(issue) = result {
+        eprintln!(
+            "Warning: checkpoint will omit conversation ({issue}); check bay checkpoint list"
+        );
+    }
+    result
+}
+
+pub(crate) fn save(
+    ws: &Path,
+    cfg: &Config,
+    cause: &str,
+    label: Option<&str>,
+    operation: Option<&str>,
+) -> Result<String> {
+    let capture = capture(ws, cfg);
+    let append = |session| {
+        bay_history::save_with_session(
+            ws,
+            cause,
+            label,
+            cfg.checkpoints.limit(),
+            operation,
+            session,
+        )
+    };
+    match append(capture.view()) {
+        Err(bay_history::Error::Budget { .. }) if matches!(capture, Capture::Sealed(_)) => {
+            eprintln!("Warning: checkpoint budget excludes conversation; saving files only");
+            Ok(append(SessionCapture::Incomplete("budget"))?)
+        }
+        result => Ok(result?),
+    }
+}

@@ -75,12 +75,14 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint list [--cause CAUSE]    filter saved points by event
   bay checkpoint diff ID [--paired | TO [--host]]   compare current or saved files
   bay checkpoint receipts|usage|pin ID|unpin ID
-  bay checkpoint verify ID|--all [--key KEY [--ancestry] [--adapter omp|pi --cwd project:/PATH]]
+  bay checkpoint verify ID|--all [--include-session | --key KEY] [--ancestry] [--adapter omp|pi --cwd project:/PATH]
+  bay checkpoint key --out NEW_FILE [--ancestry] [-n | --confirm PLAN]   save a separate recovery key
   bay checkpoint reset [--include-session --key KEY --quiesced] [-n | --confirm PLAN]
   bay checkpoint budget BYTES|10GiB|unlimited [-n | --confirm PLAN]
   bay restore POINT [--path RELATIVE] [-n | --confirm PLAN]
-  bay restore POINT --session-only [--ancestry] [--adapter omp|pi --cwd project:/PATH] --key KEY [-n | --confirm PLAN]
-  bay restore POINT --include-session --key KEY [-n | --confirm PLAN]
+  bay restore POINT --session-only [--ancestry] [--adapter omp|pi --cwd project:/PATH] [--key KEY] [-n | --confirm PLAN]
+  bay restore POINT --include-session [--key KEY] [-n | --confirm PLAN]
+  bay restore POINT --new-bay NAME [--key KEY] [-n | --confirm PLAN]
   bay restore --undo RECEIPT [-n | --confirm PLAN]
   bay entry status|reset|select UUID      manage native conversation or exec receipt
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
@@ -384,7 +386,16 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         "peer" if rest.first().is_some_and(|v| v == "accept-file") => {
             let policy = bay_peers::Acceptance {
                 generation: cfg.generation,
-                before_save: cfg.checkpoints.before("peer-accept"),
+                before_save: cfg
+                    .checkpoints
+                    .before("peer-accept")
+                    .then_some(|ws, operation| {
+                        let root = ws.parent().unwrap().parent().unwrap();
+                        let cfg = config::load(root, ws).map_err(io::Error::other)?;
+                        sealed::automatic::save(ws, &cfg, "peer-accept", None, Some(operation))
+                            .map(|_| ())
+                            .map_err(io::Error::other)
+                    }),
                 retain: cfg.checkpoints.limit(),
             };
             actions::output(&bay_peers::accept_file(root, &ws, &rest[1..], policy)?)
@@ -406,9 +417,14 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             }
         }
         "sealed" => sealed::run(root, &ws, &args),
+        "checkpoint" if rest.first().is_some_and(|s| s == "key") => {
+            sealed::keys::export(root, &ws, rest)
+        }
         "checkpoint"
             if rest.first().is_some_and(|s| s == "verify")
-                && rest.iter().any(|s| s == "--key" || s.starts_with("--key=")) =>
+                && rest.iter().any(|s| {
+                    matches!(s.as_str(), "--key" | "--include-session") || s.starts_with("--key=")
+                }) =>
         {
             sealed::session::run(root, &ws, &args)
         }
@@ -421,9 +437,12 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             sealed::session::run(root, &ws, &args)
         }
         "restore"
-            if rest
-                .iter()
-                .any(|s| matches!(s.as_str(), "--session-only" | "--include-session")) =>
+            if rest.iter().any(|s| {
+                matches!(
+                    s.as_str(),
+                    "--session-only" | "--include-session" | "--new-bay"
+                ) || s.starts_with("--new-bay=")
+            }) =>
         {
             sealed::session::run(root, &ws, &args)
         }

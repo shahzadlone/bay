@@ -75,10 +75,5 @@ pub(crate) fn finish(
         return Ok(None);
     }
     let cause = if explicit { "explicit_stop" } else { "on_stop" };
-    Ok(Some(bay_history::save(
-        ws,
-        cause,
-        reason,
-        cfg.checkpoints.limit(),
-    )?))
+    crate::sealed::automatic::save(ws, cfg, cause, reason, None).map(Some)
 }

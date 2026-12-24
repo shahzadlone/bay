@@ -313,7 +313,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     let bytes = serde_json::to_vec(&intent)?;
     require!(bytes.len() <= 1 << 20, "mode journal exceeds 1 MiB");
     if cfg.checkpoints.before("migrate") {
-        bay_history::save_once(ws, "migrate", Some("mode"), cfg.checkpoints.limit(), &plan)?;
+        crate::sealed::automatic::save(ws, cfg, "migrate", Some("mode"), Some(&plan))?;
     }
     backup.check_path(&opt.out)?;
     require!(

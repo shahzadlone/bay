@@ -437,11 +437,8 @@ impl Job<'_> {
     ) -> Result<()> {
         match task {
             Task::Checkpoint {} => {
-                record.checkpoint = Some(bay_history::save(
-                    self.ws,
-                    "manual",
-                    None,
-                    self.cfg.checkpoints.limit(),
+                record.checkpoint = Some(crate::sealed::automatic::save(
+                    self.ws, self.cfg, "manual", None, None,
                 )?);
                 record.state = State::Collected;
             }
@@ -489,7 +486,7 @@ impl Job<'_> {
         };
         let policy = &self.cfg.checkpoints;
         if policy.open() {
-            bay_history::save(self.ws, "open", None, policy.limit())?;
+            crate::sealed::automatic::save(self.ws, self.cfg, "open", None, None)?;
         }
         let (mut command, mut ready) = bay_sandbox::batch_ready(
             self.ws,

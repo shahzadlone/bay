@@ -164,9 +164,9 @@ fn create<'root>(
             // The cold tree still owns the data until Active. A missing image
             // or rejected seed must not rotate history on every failed open.
             if cfg.checkpoints.open() {
-                if let Err(error) = bay_history::save(ws, "open", None, cfg.checkpoints.limit()) {
+                if let Err(error) = crate::sealed::automatic::save(ws, cfg, "open", None, None) {
                     cleanup(ws, &record, &vm)?;
-                    return Err(error.into());
+                    return Err(error);
                 }
             }
             update(ws, &mut record, Phase::Active)?;
@@ -256,16 +256,16 @@ fn finish(ws: &Path, cfg: &Config, r: &mut Record, vm: &Disk<'_>) -> Result<()> 
             "cold capture mismatch; preserved original disk"
         );
         if r.explicit_stop || cfg.checkpoints.stop() {
-            bay_history::save_once(
+            crate::sealed::automatic::save(
                 ws,
+                cfg,
                 if r.explicit_stop {
                     "explicit_stop"
                 } else {
                     "on_stop"
                 },
                 None,
-                cfg.checkpoints.limit(),
-                &format!("vm-stop:{}", r.machine),
+                Some(&format!("vm-stop:{}", r.machine)),
             )?;
         }
         update(ws, r, Phase::Committed)?;

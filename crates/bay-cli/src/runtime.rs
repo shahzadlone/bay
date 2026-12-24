@@ -172,7 +172,7 @@ pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
     );
     let (scope, broker) = prepare(ws, cfg)?;
     if cfg.checkpoints.open() {
-        bay_history::save(ws, "open", None, cfg.checkpoints.limit())?;
+        crate::sealed::automatic::save(ws, cfg, "open", None, None)?;
     }
     let mut cmd = if let Some(path) = cfg.workspace.original() {
         eprintln!("Live Mode — Original Workspace · Edits change {path:?} immediately");
@@ -416,6 +416,15 @@ pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
     if let Some(lease) = reply.strip_prefix("occupied ") {
         return clients::occupied(ws, cfg, lease);
     }
+    if stopping(op) || op.contains("checkpoint ") {
+        let id = reply.strip_prefix("stopped · ").unwrap_or(&reply);
+        if let Some(issue) = bay_history::list(ws)
+            .ok()
+            .and_then(|points| points.into_iter().find(|p| p.id == id)?.session_issue)
+        {
+            eprintln!("Warning: checkpoint {id} has no conversation ({issue})");
+        }
+    }
     println!("{reply}");
     Ok(())
 }
@@ -506,9 +515,9 @@ impl Run<'_> {
     }
     fn capture(&self, cause: &str, label: Option<&str>) -> Result<String> {
         self.scope.freeze()?;
-        let result = bay_history::save(self.ws, cause, label, self.cfg.checkpoints.limit());
+        let result = crate::sealed::automatic::save(self.ws, &self.cfg, cause, label, None);
         self.scope.thaw()?;
-        Ok(result?)
+        result
     }
     fn prepare_stop(&self, explicit: bool, reason: Option<&str>) -> Result<Option<String>> {
         self.scope.freeze()?;

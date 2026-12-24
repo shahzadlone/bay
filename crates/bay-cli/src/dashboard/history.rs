@@ -1,10 +1,11 @@
 pub(super) mod apply;
+mod conversation;
 mod recovery;
 
 pub(super) fn label() -> Result<Option<String>> {
     recovery::prompt(
         "Name checkpoint",
-        "Manual workspace save · not terminal memory or private home",
+        "Save workspace files and, if enabled, the selected conversation.",
         "Label",
     )
 }
@@ -168,7 +169,8 @@ fn verify(root: &Path, row: &Value, point: &Point) -> Result<()> {
 fn draw(row: &Value, points: &[Point], at: usize, filtered: bool, message: &str) -> Result<usize> {
     let (width, height) = terminal::size()?;
     let p = &points[at];
-    let page = usize::from(height.saturating_sub(8 + u16::from(p.session))).max(1);
+    let details = u16::from(p.session) + u16::from(p.session_issue.is_some());
+    let page = usize::from(height.saturating_sub(8 + details)).max(1);
     let mut out = io::stdout().lock();
     execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
     let mut line = |s: &str| {
@@ -197,6 +199,8 @@ fn draw(row: &Value, points: &[Point], at: usize, filtered: bool, message: &str)
         let pinned = if p.pinned { " Pinned" } else { "" };
         let session = if p.session {
             " + encrypted session"
+        } else if p.session_issue.is_some() {
+            " ! conversation not saved"
         } else {
             ""
         };
@@ -217,6 +221,11 @@ fn draw(row: &Value, points: &[Point], at: usize, filtered: bool, message: &str)
         } else {
             " Rolling session: later saves can expire this conversation."
         })?;
+    }
+    if let Some(issue) = &p.session_issue {
+        line(&format!(
+            " WARNING: Conversation not saved ({issue}). Workspace files are available."
+        ))?;
     }
     line(&format!(
         " {} logical bytes | {} | Unix time {}",
@@ -276,7 +285,13 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     };
                 }
                 if let KeyCode::Char(op @ ('r' | 't' | 'u')) = key.code {
-                    message = match recovery::review(root, row, &ws, &points[at], op) {
+                    let point = &points[at];
+                    let result = if op == 'r' && point.session {
+                        conversation::review(root, row, &ws, point)
+                    } else {
+                        recovery::review(root, row, &ws, point, op)
+                    };
+                    message = match result {
                         Ok(status) => status,
                         Err(e) => format!(" Restore failed: {e}"),
                     };

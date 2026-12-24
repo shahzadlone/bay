@@ -70,6 +70,164 @@ impl Fixture {
 }
 
 #[test]
+fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let root = f._dir.path();
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+    let exe = root.join("program");
+    fs::copy("/usr/bin/true", &exe).unwrap();
+    let uuid = f.ok(&[
+        "enroll",
+        "demo",
+        "--from",
+        ".",
+        "--quiesced",
+        "--allow-exchange",
+        "--entry",
+        "pi",
+        "--pi-binary",
+        exe.to_str().unwrap(),
+        "--yes",
+    ]);
+    let ws = f.root.join("workspaces").join(&uuid);
+    let history = ws.join("home/.pi/agent/sessions");
+    fs::create_dir_all(&history).unwrap();
+    let id = "00000000-0000-4000-8000-000000000001";
+    let journal = history.join(format!("2026-01-01T00-00-00-000Z_{id}.jsonl"));
+    let header = serde_json::json!({"type":"session","id":id,"version":3,"cwd":"/work/repo","timestamp":"2026-01-01T00:00:00.000Z"});
+    let msg = serde_json::json!({"type":"message","id":"a","parentId":null,"message":{"role":"user","content":"private transcript"}});
+    let bytes = format!("{header}\n{msg}\n");
+    fs::write(&journal, &bytes).unwrap();
+    let note = ws.join("home/private-note");
+    fs::write(&note, "private note").unwrap();
+    fs::write(ws.join("home/excluded"), "not selected").unwrap();
+    f.ok(&["entry", "select", id]);
+    let first = f.ok(&["checkpoint"]);
+    let second = f.ok(&["checkpoint", "--label", "second"]);
+    let ciphertext = bay_history::session_bytes(&ws, &first).unwrap();
+    assert_eq!(
+        ciphertext,
+        bay_history::session_bytes(&ws, &second).unwrap()
+    );
+    assert!(!String::from_utf8_lossy(&ciphertext).contains("private"));
+    let verify = ["checkpoint", "verify", "--all", "--include-session"];
+    assert_eq!(f.json(&verify)["verified_sessions"], 2);
+    let key_file = root.join("session.recovery");
+    let key = key_file.to_str().unwrap();
+    let export = ["checkpoint", "key", "--out", key];
+    let review = f.json(&[&export[..], &["-n"]].concat());
+    assert!(!key_file.exists());
+    let approved = [
+        &export[..],
+        &["--confirm", review["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    f.ok(&approved);
+    f.bad(&approved);
+    assert_eq!(
+        key_file.metadata().unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    f.bad(&[
+        "checkpoint",
+        "key",
+        "--out",
+        ws.join("project/bad").to_str().unwrap(),
+        "-n",
+    ]);
+    let project = ws.join("project/hello");
+    fs::write(&project, "later").unwrap();
+    fs::write(&note, "newer note").unwrap();
+    let branch = ["restore", &second, "--new-bay", "separate"];
+    let review = f.json(&branch);
+    let confirm = [
+        &branch[..],
+        &["--confirm", review["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    let result = f.json(&confirm);
+    f.bad(&confirm);
+    let fork_id = result["fork"].as_str().unwrap();
+    let fork = f.root.join("workspaces").join(fork_id);
+    assert_eq!(read(&fork.join("project/hello")), "original");
+    assert_eq!(read(&project), "later");
+    assert!(!fork.join("home/excluded").exists());
+    assert_eq!(
+        f.json(&["entry", "status", "--id", fork_id])["pi"],
+        result["imported"]
+    );
+    assert_eq!(
+        f.json(&[
+            "checkpoint",
+            "verify",
+            "origin",
+            "--include-session",
+            "--id",
+            fork_id,
+            "--adapter",
+            "pi",
+            "--cwd",
+            "project:/"
+        ])["verified_sessions"],
+        1
+    );
+    let restore = ["restore", &second, "--session-only"];
+    let review = f.json(&restore);
+    assert!(!review.to_string().contains("private transcript"));
+    assert_eq!(review["inventory"]["private_note_bytes"], 12);
+    let fresh = f.json(
+        &[
+            &restore[..],
+            &["--confirm", review["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    let imported = fresh["imported"].as_str().unwrap();
+    assert_ne!(imported, id);
+    assert_eq!(
+        read(&ws.join("home/.bay/recovered-notes").join(imported)),
+        "private note"
+    );
+    assert_eq!(read(&note), "newer note");
+    assert_eq!(f.json(&["entry", "status"])["pi"], id);
+    assert_eq!(read(&project), "later");
+    let managed = f.root.join("session-keys").join(&uuid);
+    fs::rename(&managed, root.join("withheld")).unwrap();
+    f.bad(&verify);
+    f.bad(&restore);
+    assert_eq!(
+        f.json(&[&restore[..], &["--key", key]].concat())["conversation"],
+        id
+    );
+    f.ok(&["checkpoint"]);
+    let rows = f.json(&["checkpoint", "list"]);
+    assert_eq!(rows[0]["session_issue"], "key");
+    assert!(!managed.exists());
+    fs::rename(root.join("withheld"), &managed).unwrap();
+    fs::write(&journal, format!("{bytes}{{\"torn\"")).unwrap();
+    f.ok(&["checkpoint"]);
+    let rows = f.json(&["checkpoint", "list"]);
+    assert_eq!(rows[0]["session_issue"], "unavailable");
+    f.bad(&["checkpoint", "reset", "-n"]);
+    assert_eq!(f.json(&["checkpoint", "list"]), rows);
+    fs::write(&journal, bytes).unwrap();
+    let reset = f.ok(&["checkpoint", "reset", "-n"]);
+    let plan = reset
+        .lines()
+        .find_map(|line| line.strip_prefix("Review ID: "))
+        .unwrap();
+    fs::write(&note, "changed after review").unwrap();
+    f.bad(&["checkpoint", "reset", "--confirm", plan]);
+    fs::write(&note, "newer note").unwrap();
+    f.ok(&["checkpoint", "reset", "--confirm", plan]);
+    assert_eq!(f.json(&verify)["verified_sessions"], 1);
+    assert_eq!(
+        f.json(&["restore", "origin", "--session-only"])["conversation"],
+        id
+    );
+}
+
+#[test]
 fn peer_file_uses_a_saved_selection_and_reversible_private_acceptance() {
     let f = Fixture::new();
     fs::create_dir(f.src.join("share")).unwrap();

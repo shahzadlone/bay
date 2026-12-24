@@ -32,9 +32,12 @@ pub(crate) fn valid_path(path: &str) -> bool {
         )
 }
 
+pub type BeforeSave = fn(&Path, &str) -> std::io::Result<()>;
+
 pub struct Acceptance {
     pub generation: u64,
-    pub before_save: bool,
+    /// Called under the receiver's writer lock only after approval.
+    pub before_save: Option<BeforeSave>,
     pub retain: Option<usize>,
 }
 
@@ -124,7 +127,7 @@ impl Offer<'_> {
         let bytes = Zeroizing::new(hex::decode(self.text).map_err(|_| Error::Custody)?);
         let save = policy
             .before_save
-            .then(|| bay_history::next_save(&ws, policy.retain))
+            .map(|_| bay_history::next_save(&ws, policy.retain))
             .transpose()?;
         let review = json!({"path":path, "size":bytes.len(), "sha256":digest(&bytes), "before":before,
             "before_save":save, "effect":"Create a private Draft file (0600). No Apply, execution or reply."});
@@ -151,8 +154,8 @@ impl Offer<'_> {
         fs::set_permissions(&dest, fs::Permissions::from_mode(0o600))?;
         bridge::recheck(self.root, self.source, self.target, self.expires)?;
         let operation = format!("{tag}{plan}");
-        if policy.before_save {
-            bay_history::save_once(&ws, "peer-accept", None, policy.retain, &operation)?;
+        if let Some(save) = policy.before_save {
+            save(&ws, &operation)?;
             bridge::recheck(self.root, self.source, self.target, self.expires)?;
         }
         bay_history::import_file(&ws, stage.path(), path, &before, &operation)?;

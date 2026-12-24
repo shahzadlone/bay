@@ -1,7 +1,9 @@
 use crate::{
     Error, Result,
     config::{self, Config},
-    runtime, store, workspace,
+    runtime,
+    sealed::automatic,
+    store, workspace,
 };
 use serde::Serialize;
 use std::path::Path;
@@ -51,12 +53,12 @@ impl bay_reconcile::BeforeWrite for BeforeWrite<'_> {
 
     fn capture(&self, direction: &str, plan: &str) -> bay_reconcile::Result<()> {
         if self.cfg.checkpoints.before(direction) {
-            bay_history::save_once(
+            automatic::save(
                 self.ws,
+                self.cfg,
                 direction,
                 None,
-                self.cfg.checkpoints.limit(),
-                &format!("before:{plan}"),
+                Some(&format!("before:{plan}")),
             )
             .map_err(std::io::Error::other)?;
         }
@@ -114,10 +116,26 @@ impl RestoreReview {
     }
 }
 
-pub(crate) fn restore_policy(cfg: &Config) -> bay_history::BeforeRestore {
+pub(crate) fn restore_capture(
+    ws: &Path,
+    cfg: &Config,
+    review: &RestoreReview,
+) -> automatic::Capture {
+    if review.before_save.is_some() {
+        automatic::capture(ws, cfg)
+    } else {
+        automatic::Capture::Files
+    }
+}
+
+pub(crate) fn restore_policy<'a>(
+    cfg: &Config,
+    capture: &'a automatic::Capture,
+) -> bay_history::BeforeRestore<'a> {
     if cfg.checkpoints.before("restore") {
-        bay_history::BeforeRestore::Save {
+        bay_history::BeforeRestore::SaveWithSession {
             retain: cfg.checkpoints.limit(),
+            capture: capture.view(),
         }
     } else {
         bay_history::BeforeRestore::Skip
@@ -129,7 +147,6 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let (id, options) = args
         .split_first()
         .ok_or_else(|| Error::Refused("restore CHECKPOINT [-n | --confirm PLAN]".into()))?;
-    let policy = restore_policy(cfg);
     if id == "--undo" {
         let (receipt, options) = options
             .split_first()
@@ -145,7 +162,8 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
                 &serde_json::json!({"plan_id":review.plan_id,"undo":receipt,"source":original.source,"target":target,"before":original.after_sha256,"after":original.before_sha256,"changes":review.changes,"before_save":review.before_save}),
             );
         }
-        bay_history::undo_restore(ws, receipt, policy)?;
+        let capture = restore_capture(ws, cfg, &review);
+        bay_history::undo_restore(ws, receipt, restore_policy(cfg, &capture))?;
         return Ok(());
     }
     let (path, options) = match options {
@@ -162,6 +180,12 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             &serde_json::json!({"plan_id":plan_id,"changes":plan,"target":target,"path":path,"before_save":before_save}),
         )
     } else {
+        let capture = if before_save.is_some() {
+            automatic::capture(ws, cfg)
+        } else {
+            automatic::Capture::Files
+        };
+        let policy = restore_policy(cfg, &capture);
         match path {
             Some(scope) => {
                 bay_history::selected_restore(ws, id, scope, Some((&plan, policy))).map(|_| ())?
@@ -269,7 +293,7 @@ fn capture_host(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
                 "available_inodes":space.available_inodes, "low":space.low(),
                 "warning":space.low().then_some("Low checkpoint space. Confirm only to save anyway. The hard reserve still applies.")},
             "effect":if paired {
-                "Save both complete project trees including ignored files and Git metadata. Retention applies. No private home, transfer or change of protection."
+                "Save both complete project trees including ignored files and Git metadata, plus the configured encrypted conversation if available. Retention applies. No full home, transfer or change of protection."
             } else {
                 "Save only the original host project including ignored files and Git metadata. Retention applies. No Draft, private home, transfer or change of protection."
             }
@@ -283,13 +307,19 @@ fn capture_host(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         warn_space(&path, space);
     }
     let operation = format!("{}:{generation}:{base}:{hash}", opts.scope);
-    let id = bay_history::save_host(
+    let capture = if paired {
+        automatic::capture(ws, cfg)
+    } else {
+        automatic::Capture::Files
+    };
+    let id = bay_history::save_reviewed_with_session(
         ws,
-        host,
+        Some(host),
         &review,
         &operation,
         opts.name.as_deref(),
         cfg.checkpoints.limit(),
+        capture.view(),
     )?;
     println!("{id}");
     after_save(&path);
@@ -464,7 +494,15 @@ fn reset_history(ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
         bay_reconcile::check_pair(ws, host)?;
     }
     let _host = source.map(store::lock_directory).transpose()?;
-    let hash = |review: &bay_history::CaptureReview| review_id(cfg, "reset", (review, source));
+    // A destructive reset must never replace the last good conversation with
+    // an incomplete save. Bind the exact candidate bytes before confirmation.
+    let session = automatic::snapshot(ws, cfg)?;
+    let digest = session.as_deref().map(|data| {
+        use sha2::Digest;
+        <[u8; 32]>::from(sha2::Sha256::digest(data))
+    });
+    let hash =
+        |review: &bay_history::CaptureReview| review_id(cfg, "reset", (review, source, digest));
     let review = if options.first().is_some_and(|s| s == "--confirm") {
         let review = bay_history::review_reset(ws, source)?;
         preview(options, &hash(&review)?)?;
@@ -474,6 +512,12 @@ fn reset_history(ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
         let id = hash(&impact.review)?;
         preview(options, &id)?;
         reset_summary(ws, cfg, source, &impact);
+        if let Some(data) = &session {
+            println!(
+                "New Beginning includes an encrypted conversation ({} bytes before encryption).",
+                data.len()
+            );
+        }
         println!("Review ID: {id}");
         if !options.is_empty() || !io::stdin().is_terminal() || !io::stdout().is_terminal() {
             return Ok(());
@@ -485,7 +529,11 @@ fn reset_history(ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
         require!(reply.trim() == "reset", "history reset cancelled");
         impact.review
     };
-    bay_history::reset(ws, source, &review)?;
+    let capture = match session {
+        Some(data) => automatic::seal(ws, cfg, &data)?,
+        None => automatic::Capture::Files,
+    };
+    bay_history::reset_with_capture(ws, source, &review, capture.view())?;
     println!("Created a new protected Beginning. Workspace files unchanged.");
     Ok(())
 }
@@ -584,9 +632,9 @@ pub(crate) fn budget_limit(amount: &str) -> Result<Option<u64>> {
 fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let retain = cfg.checkpoints.limit();
     match args {
-        []=>println!("{}",bay_history::save(ws,"manual",None,retain)?),
+        []=>println!("{}",automatic::save(ws,cfg,"manual",None,None)?),
         [cmd,..] if cmd=="create"=>return capture_host(ws,cfg,args),
-        [flag,label] if flag=="--label"=>println!("{}",bay_history::save(ws,"manual",Some(label),retain)?),
+        [flag,label] if flag=="--label"=>println!("{}",automatic::save(ws,cfg,"manual",Some(label),None)?),
         [cmd] if cmd=="list"=>return output(&bay_history::list(ws)?),
         [cmd,flag,cause] if cmd=="list" && flag=="--cause"=>{
             require!(!cause.is_empty() && cause.bytes().all(|b|b.is_ascii_lowercase() || b==b'-'), "expected a checkpoint cause");
@@ -783,7 +831,14 @@ pub(crate) fn stopped_at(
                 let _host_lock = store::lock(host).map_err(|e| {
                     Error::Refused(format!("Applied; could not compare for protection: {e}"))
                 })?;
-                match bay_history::promote_matched(ws, host, &receipt, cfg.checkpoints.limit()) {
+                let capture = automatic::capture(ws, &cfg);
+                match bay_history::promote_matched_with_session(
+                    ws,
+                    host,
+                    &receipt,
+                    cfg.checkpoints.limit(),
+                    capture.view(),
+                ) {
                     Ok(point) => eprintln!("Protected matched Apply: {point}"),
                     Err(e) => eprintln!("Applied; protection unchanged: {e}"),
                 }

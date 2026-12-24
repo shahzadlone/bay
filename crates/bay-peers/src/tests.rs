@@ -434,7 +434,11 @@ fn saved_file_receipt_recovers_without_reapplying_after_undo() -> Result<()> {
     p.act(p.a, Action::Release(exchange, out["plan_id"].as_str()), now)?;
     let policy = || Acceptance {
         generation: 2,
-        before_save: true,
+        before_save: Some(|ws, operation| {
+            bay_history::save_once(ws, "peer-accept", None, Some(3), operation)
+                .map(|_| ())
+                .map_err(std::io::Error::other)
+        }),
         retain: Some(3),
     };
     let review = p.act(p.b, Action::AcceptFile(exchange, None, policy()), now)?;
