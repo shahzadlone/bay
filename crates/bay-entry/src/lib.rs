@@ -17,7 +17,10 @@ use std::path::Path;
 use uuid::Uuid;
 
 pub use history::guest_journal_cwd;
-pub use snapshot::{import_snapshot, inspect_snapshot, snapshot, snapshot_summary};
+pub use snapshot::{
+    import_snapshot, inspect_snapshot, snapshot, snapshot_records, snapshot_summary,
+    snapshot_with_options,
+};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 

@@ -37,6 +37,7 @@ struct Title {
 fn header<'a>(
     lines: &mut impl Iterator<Item = &'a [u8]>,
     sessions: Sessions,
+    mut text: Option<&mut Vec<u8>>,
 ) -> Result<Header<'a>> {
     let mut line = lines.next().ok_or(Error::Header)?;
     if sessions == Omp && line.len() == 256 {
@@ -49,6 +50,12 @@ fn header<'a>(
                 || !matches!(slot.source.as_deref(), None | Some("auto" | "user"))
             {
                 return Err(Error::Header);
+            }
+            if let Some(out) = text.as_deref_mut() {
+                if media_uri(&slot.title) || media_uri(&slot.updated_at) {
+                    return Err(Error::Attachment);
+                }
+                out.extend_from_slice(line);
             }
             line = lines.next().ok_or(Error::Header)?;
         }
@@ -66,6 +73,12 @@ fn header<'a>(
         return Err(Error::Header);
     }
     check_cwd(&h.cwd)?;
+    if let Some(out) = text {
+        if h.title.as_deref().is_some_and(media_uri) || h.timestamp.is_some_and(media_uri) {
+            return Err(Error::Attachment);
+        }
+        write_line(out, line)?;
+    }
     Ok(h)
 }
 
@@ -77,12 +90,17 @@ pub(super) struct Journal<'a> {
 }
 
 impl<'a> Journal<'a> {
-    pub fn parse(bytes: &'a [u8], sessions: Sessions, cwd: Option<&str>) -> Result<Self> {
+    pub fn parse(
+        bytes: &'a [u8],
+        sessions: Sessions,
+        cwd: Option<&str>,
+        mut text: Option<&mut Vec<u8>>,
+    ) -> Result<Self> {
         if !bytes.ends_with(b"\n") {
             return Err(Error::UnsupportedHistory);
         }
         let mut lines = bytes.split_inclusive(|b| *b == b'\n');
-        let h = header(&mut lines, sessions)?;
+        let h = header(&mut lines, sessions, text.as_deref_mut())?;
         if cwd.is_some_and(|expected| expected != h.cwd) {
             return Err(Error::DirectoryChanged);
         }
@@ -92,7 +110,8 @@ impl<'a> Journal<'a> {
             if ids.len() >= MAX_ENTRIES {
                 return Err(Error::HistoryLimit);
             }
-            let row: Value = serde_json::from_slice(line).map_err(|_| Error::UnsupportedHistory)?;
+            let mut row: Value =
+                serde_json::from_slice(line).map_err(|_| Error::UnsupportedHistory)?;
             let id = row["id"].as_str().ok_or(Error::UnsupportedHistory)?;
             let linked = match row.get("parentId") {
                 Some(Value::Null) => true,
@@ -102,6 +121,9 @@ impl<'a> Journal<'a> {
             if id.is_empty() || !linked || !ids.insert(id.to_owned()) || !supported(&row, sessions)
             {
                 return Err(Error::UnsupportedHistory);
+            }
+            if let Some(out) = text.as_deref_mut() {
+                text_only(&mut row, out)?;
             }
             // The native prompt cache contains documentation of local://
             // syntax, not session artifacts. It cannot authorize blob reads.
@@ -141,6 +163,75 @@ impl<'a> Journal<'a> {
         writer.write_all(&self.bytes[start + self.id.len()..])?;
         Ok(())
     }
+}
+
+fn write_line(out: &mut Vec<u8>, line: &[u8]) -> Result<()> {
+    if out.len() + line.len() + 32 > super::LIMIT {
+        return Err(Error::SnapshotLimit);
+    }
+    out.extend_from_slice(line);
+    Ok(())
+}
+
+fn media_mime(value: &[u8]) -> bool {
+    value
+        .get(..6)
+        .is_some_and(|s| s.eq_ignore_ascii_case(b"image/") || s.eq_ignore_ascii_case(b"audio/"))
+}
+
+fn media_uri(s: &str) -> bool {
+    s.starts_with("blob:")
+        || s.match_indices(':').any(|(i, _)| {
+            i >= 4
+                && s.as_bytes()[i - 4..i].eq_ignore_ascii_case(b"data")
+                && media_mime(&s.as_bytes()[i + 1..])
+        })
+}
+
+// Only native content blocks have a well-defined text equivalent. Refuse
+// media elsewhere, including in previews or the normally opaque prompt cache.
+fn has_media(value: &Value) -> bool {
+    match value {
+        Value::Array(items) => items.iter().any(has_media),
+        Value::Object(fields) => {
+            matches!(value["type"].as_str(), Some("image" | "audio"))
+                || fields.iter().any(|(key, child)| {
+                    matches!(key.as_str(), "image_url" | "audio_url")
+                        || (matches!(key.as_str(), "mimeType" | "mime_type")
+                            && child.as_str().is_some_and(|s| media_mime(s.as_bytes())))
+                        || (matches!(key.as_str(), "images" | "audios" | "frames")
+                            && child.as_array().is_none_or(|items| !items.is_empty()))
+                        || has_media(child)
+                })
+        }
+        Value::String(s) => media_uri(s),
+        _ => false,
+    }
+}
+
+fn text_only(row: &mut Value, out: &mut Vec<u8>) -> Result<()> {
+    let content = match row["type"].as_str() {
+        Some("message") => row["message"].get_mut("content"),
+        Some("context_edit") => row.get_mut("replacement"),
+        _ => None,
+    };
+    if let Some(blocks) = content.and_then(Value::as_array_mut) {
+        for block in blocks {
+            let marker = match block["type"].as_str() {
+                Some("image") => "[Image omitted from checkpoint]",
+                Some("audio") => "[Audio omitted from checkpoint]",
+                _ => continue,
+            };
+            *block = serde_json::json!({"type":"text","text":marker});
+        }
+    }
+    if has_media(row) {
+        return Err(Error::Attachment);
+    }
+    // Serialize the inspected values, not the source bytes: duplicate keys
+    // otherwise let discarded media survive in an apparently text-only row.
+    serde_json::to_writer(&mut *out, row).map_err(std::io::Error::other)?;
+    write_line(out, b"\n")
 }
 
 // Only known transcript entries. In particular, no credential pins, subagent

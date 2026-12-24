@@ -133,6 +133,7 @@ pub(super) fn install(
     root.sync_all()?;
     renameat_with(CWD, stage.path(), dir, stem, RenameFlags::NOREPLACE)?;
     let _ = stage.keep();
-    dir.sync_all()?;
+    // The caller syncs the parent and rolls back this directory if publishing
+    // the journal fails, including a failure of that first sync.
     Ok(())
 }

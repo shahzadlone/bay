@@ -6,6 +6,8 @@ const NEW: &str = "00000000-0000-4000-8000-000000000010";
 const PI: &str = "home/.pi/agent/sessions";
 const BLOBS: &str = "home/.omp/agent/blobs";
 const STAMP: &str = "2026-12-16T00:06:52.683Z";
+const NOTE: &str = "home/private-note";
+const RECOVERED: &str = "home/.bay/recovered-notes";
 
 fn message(content: Value) -> Value {
     json!({"type":"message", "id":"a", "parentId":null, "timestamp":STAMP,
@@ -111,6 +113,218 @@ fn pi_import_preserves_selection_and_never_reuses_a_lazy_or_existing_id() -> Res
     assert_eq!(snapshot(ws, "pi", NEW, CWD)?, next);
     select(ws, "pi", NEW, CWD)?;
     assert!(prepare(ws, "pi", &[], CWD)?[6].ends_with(&format!("_{NEW}.jsonl")));
+    Ok(())
+}
+
+#[test]
+fn pi_private_note_is_explicit_bounded_and_never_overwrites_current_state() -> Result<()> {
+    let from = tempdir()?;
+    let ws = from.path();
+    journal(ws, PI, message(json!("example")))?;
+    let capture = || snapshot_with_options(ws, "pi", OTHER, CWD, true, true);
+    let plain = snapshot(ws, "pi", OTHER, CWD)?;
+    let secret = "unrelated-guest-configuration";
+    for name in ["auth.json", "settings.json"] {
+        fs::write(ws.join("home/.pi/agent").join(name), secret)?;
+    }
+    assert_eq!(capture()?, plain);
+    let path = ws.join(NOTE);
+    let note = b"synthetic\x00note\xff";
+    fs::write(&path, note)?;
+    assert_eq!(
+        snapshot_with_options(ws, "pi", OTHER, CWD, true, false)?,
+        plain
+    );
+    let data = capture()?;
+    assert!(!data.windows(secret.len()).any(|s| s == secret.as_bytes()));
+    assert_eq!(inspect_snapshot(&data, "pi", CWD)?, OTHER);
+    assert!(inspect_snapshot(&data, "omp", CWD).is_err());
+    let summary = snapshot_summary(&data)?;
+    assert_eq!(summary["adapter_version"], 5);
+    assert_eq!(summary["private_note_bytes"], note.len());
+    assert!(!summary.to_string().contains("synthetic"));
+    assert_eq!(snapshot_records(&data)?.collect::<Vec<_>>().concat(), data);
+    let to = tempdir()?;
+    let target = to.path();
+    let mut broken = data[..data.len() - 32].to_vec();
+    let start = b"bay-entry\0\x05".len();
+    broken[start..start + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+    broken.extend_from_slice(&Sha256::digest(&broken));
+    assert!(import_snapshot(target, &broken, "pi", CWD, NEW).is_err());
+    assert!(snapshot_records(&broken).is_err());
+    assert!(!target.join("home").exists());
+
+    let recovered = target.join(RECOVERED).join(NEW);
+    fs::create_dir_all(recovered.parent().unwrap())?;
+    fs::write(target.join(NOTE), "current")?;
+    fs::write(&recovered, "another recovery")?;
+    assert!(matches!(
+        import_snapshot(target, &data, "pi", CWD, NEW),
+        Err(Error::Collision)
+    ));
+    assert_eq!(fs::read(&recovered)?, b"another recovery");
+    fs::remove_file(&recovered)?;
+    fs::remove_dir(target.join(RECOVERED))?;
+    symlink(ws, target.join(RECOVERED))?;
+    assert!(import_snapshot(target, &data, "pi", CWD, NEW).is_err());
+    assert!(!ws.join(NEW).exists());
+    fs::remove_file(target.join(RECOVERED))?;
+    import_snapshot(target, &data, "pi", CWD, NEW)?;
+    assert_eq!(fs::read(&recovered)?, note);
+    assert_eq!(fs::metadata(&recovered)?.mode() & 0o077, 0);
+    assert_eq!(fs::read(target.join(NOTE))?, b"current");
+    assert_eq!(selected(target, "pi")?, None);
+    fs::write(&path, [])?;
+    assert_eq!(snapshot_summary(&capture()?)?["private_note_bytes"], 0);
+    fs::File::create(path)?.set_len(16 * 1024 * 1024)?;
+    assert!(matches!(capture(), Err(Error::SnapshotLimit)));
+    Ok(())
+}
+
+#[test]
+fn unsafe_note_cannot_authorize_reading_configuration() -> Result<()> {
+    let from = tempdir()?;
+    let ws = from.path();
+    journal(ws, BUCKET, message(json!("conversation")))?;
+    let source = ws.join("home/.omp/agent/auth.json");
+    fs::write(&source, b"not a note")?;
+    let path = ws.join(NOTE);
+    let capture = || snapshot_with_options(ws, "omp", OTHER, CWD, true, true);
+    let plain = snapshot(ws, "omp", OTHER, CWD)?;
+    symlink(&source, &path)?;
+    assert!(capture().is_err());
+    assert_eq!(
+        snapshot_with_options(ws, "omp", OTHER, CWD, true, false)?,
+        plain
+    );
+    fs::remove_file(&path)?;
+    fs::hard_link(&source, &path)?;
+    assert!(matches!(capture(), Err(Error::UnsafeFile)));
+    fs::remove_file(&path)?;
+    fs::create_dir(&path)?;
+    assert!(matches!(capture(), Err(Error::UnsafeFile)));
+    Ok(())
+}
+
+#[test]
+fn text_only_omp_keeps_branches_changes_and_note_without_media_or_references() -> Result<()> {
+    let from = tempdir()?;
+    let ws = from.path();
+    let external = b"native-blob-payload";
+    let (hash, image) = image(external);
+    let audio = "cHJpdmF0ZQ==";
+    let content = json!([{"type":"text","text":"keep this"}, image,
+        {"type":"audio","mimeType":"audio/wav","data":audio}]);
+    let file = journal(ws, BUCKET, message(content))?;
+    let side = file.with_extension("");
+    fs::create_dir_all(side.join("blobs"))?;
+    fs::create_dir_all(side.join("local"))?;
+    fs::write(side.join("local/image-1.png"), external)?;
+    fs::create_dir_all(ws.join(BLOBS))?;
+    fs::write(ws.join(BLOBS).join(&hash), external)?;
+    let change = json!({"type":"change","at":1,"tool":"write","agent":"Main",
+        "path":"/work/repo/a","base":null,"edit":[[0,0,["start"]]],"sum":"12ab"});
+    let log = format!("{change}\n");
+    fs::write(side.join("changes.jsonl"), &log)?;
+    fs::write(ws.join(NOTE), "old note")?;
+    let full = || snapshot_with_options(ws, "omp", OTHER, CWD, true, true);
+    let initial = full()?;
+    let mut original = fs::read_to_string(&file)?;
+    for id in ["left", "right"] {
+        let mut branch = message(json!(id));
+        branch["id"] = json!(id);
+        branch["parentId"] = json!("a");
+        original.push_str(&format!("{branch}\n"));
+    }
+    fs::write(&file, &original)?;
+    let grown = full()?;
+    let records: Vec<_> = snapshot_records(&grown)?.collect();
+    assert_eq!(records.concat(), grown);
+    let previous: Vec<_> = snapshot_records(&initial)?.collect();
+    for record in &previous[2..previous.len() - 1] {
+        assert!(records.contains(record));
+    }
+    fs::remove_dir_all(ws.join(BLOBS))?;
+    let data = snapshot_with_options(ws, "omp", OTHER, CWD, false, true)?;
+    for omitted in [external.as_slice(), hash.as_bytes(), audio.as_bytes()] {
+        assert!(!data.windows(omitted.len()).any(|s| s == omitted));
+    }
+    let summary = snapshot_summary(&data)?;
+    assert_eq!(summary["private_note_bytes"], 8);
+    assert_eq!(summary["change_journal_bytes"], log.len());
+    assert_eq!(summary["attachment_count"], 0);
+    let to = tempdir()?;
+    let target = to.path();
+    import_snapshot(target, &data, "omp", CWD, NEW)?;
+    assert_eq!(fs::read(target.join(RECOVERED).join(NEW))?, b"old note");
+    assert!(!target.join(BLOBS).exists());
+    let recovered = target
+        .join(BUCKET)
+        .join(format!("2026-12-16T00-06-52-683Z_{NEW}.jsonl"));
+    let journal = fs::read_to_string(&recovered)?;
+    for text in [
+        "keep this",
+        "Image omitted",
+        "Audio omitted",
+        "left",
+        "right",
+    ] {
+        assert!(journal.contains(text));
+    }
+    let changes = recovered.with_extension("").join("changes.jsonl");
+    assert_eq!(fs::read_to_string(changes)?, log);
+    assert_eq!(fs::read_to_string(file)?, original);
+    assert_eq!(
+        inspect_snapshot(&snapshot(target, "omp", NEW, CWD)?, "omp", CWD)?,
+        NEW
+    );
+    Ok(())
+}
+
+#[test]
+fn pi_inline_media_and_opaque_nested_payloads_cannot_escape_opt_out() -> Result<()> {
+    let from = tempdir()?;
+    let ws = from.path();
+    let image = json!({"type":"image","mimeType":"image/png","data":"dGVzdA=="});
+    let file = journal(ws, PI, message(json!([image])))?;
+    let edit = json!({"type":"context_edit","id":"b","parentId":"a","targetId":"a",
+        "replacement":[image]});
+    fs::write(&file, format!("{}{edit}\n", fs::read_to_string(&file)?))?;
+    let data = snapshot_with_options(ws, "pi", OTHER, CWD, false, false)?;
+    assert!(!data.windows(8).any(|s| s == b"dGVzdA=="));
+    let to = tempdir()?;
+    import_snapshot(to.path(), &data, "pi", CWD, NEW)?;
+    let path = to
+        .path()
+        .join(PI)
+        .join(format!("2026-12-16T00-06-52-683Z_{NEW}.jsonl"));
+    assert_eq!(
+        fs::read_to_string(path)?.matches("Image omitted").count(),
+        2
+    );
+
+    for extra in [
+        json!({"preview":image}),
+        json!({"frames":[{"data":"dGVzdA=="}]}),
+        json!({"image_url":"data:image/png;base64,dGVzdA=="}),
+        json!({"preview":{"mimeType":"image/png","data":"dGVzdA=="}}),
+        json!({"description":"image: DATA:Image/png;base64,dGVzdA=="}),
+    ] {
+        let mut row = message(json!("body"));
+        row["message"]["details"] = extra;
+        journal(ws, PI, row)?;
+        assert!(matches!(
+            snapshot_with_options(ws, "pi", OTHER, CWD, false, false),
+            Err(Error::Attachment)
+        ));
+    }
+    let cache = json!({"type":"custom","customType":"committed-head","id":"a","parentId":null,
+        "data":{"systemPrompt":["local:// examples"],"modelKey":"model","wire":{"preview":image}}});
+    journal(ws, BUCKET, cache)?;
+    assert!(matches!(
+        snapshot_with_options(ws, "omp", OTHER, CWD, false, false),
+        Err(Error::Attachment)
+    ));
     Ok(())
 }
 
@@ -439,6 +653,7 @@ fn omp_external_changes_verify_each_reference_and_preserve_gaps() -> Result<()> 
     assert_eq!(summary["adapter_version"], 4);
     assert_eq!(summary["change_delta_count"], 2);
     assert_eq!(summary["change_base_count"], 0);
+    assert_eq!(snapshot_records(&data)?.collect::<Vec<_>>().concat(), data);
     let dest = tempdir()?;
     import_snapshot(dest.path(), &data, "omp", CWD, NEW)?;
     let restored = dest
@@ -544,7 +759,8 @@ fn rejects_missing_corrupt_or_linked_blobs_and_rolls_back_partial_installs() -> 
     fs::hard_link(&other, &path)?;
     assert!(snapshot(ws, "omp", OTHER, CWD).is_err());
     fs::remove_file(&other)?;
-    let data = snapshot(ws, "omp", OTHER, CWD)?;
+    fs::write(ws.join(NOTE), "note to roll back")?;
+    let data = snapshot_with_options(ws, "omp", OTHER, CWD, true, true)?;
     let to = tempdir()?;
     let target = to.path();
     let dest = target.join(BLOBS);
@@ -555,6 +771,7 @@ fn rejects_missing_corrupt_or_linked_blobs_and_rolls_back_partial_installs() -> 
     fs::write(&conflict, b"bad")?;
     assert!(import_snapshot(target, &data, "omp", CWD, NEW).is_err());
     assert!(!dest.join(&hashes[0]).exists());
+    assert!(!target.join(RECOVERED).join(NEW).exists());
     assert_eq!(fs::read(&conflict)?, b"bad");
     assert!(matches!(
         select(target, "omp", NEW, CWD),
@@ -564,6 +781,7 @@ fn rejects_missing_corrupt_or_linked_blobs_and_rolls_back_partial_installs() -> 
     fs::remove_dir(&dest)?;
     symlink(&store, &dest)?;
     assert!(import_snapshot(target, &data, "omp", CWD, NEW).is_err());
+    assert!(!target.join(RECOVERED).join(NEW).exists());
     assert!(matches!(
         select(target, "omp", NEW, CWD),
         Err(Error::Missing)

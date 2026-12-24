@@ -5,6 +5,8 @@
 
 //! OMP V2 appends a length-prefixed self-contained change journal before
 //! the digest. Plain transcripts retain the original encoding.
+//! V5 prefixes a single length-prefixed private note to the original V1–4
+//! body. One digest covers the entire package; no note means no wrapper.
 
 mod bases;
 mod changes;
@@ -25,6 +27,9 @@ use transcript::Journal;
 
 const LIMIT: usize = 16 * 1024 * 1024;
 const BLOBS: &str = "home/.omp/agent/blobs";
+const PRIVATE_NOTE: &str = "home/private-note";
+const RECOVERED_NOTES: &str = "home/.bay/recovered-notes";
+const WITH_NOTE: &[u8] = b"bay-entry\0\x05";
 const OMP_CHANGES: &[u8] = b"bay-entry\0\x02omp\x03";
 const OMP_BASES: &[u8] = b"bay-entry\0\x03omp\x03";
 const OMP_DELTAS: &[u8] = b"bay-entry\0\x04omp\x03";
@@ -51,6 +56,7 @@ fn check_sidecars(
     dir: &File,
     name: &str,
     journal: Option<&Journal<'_>>,
+    include_attachments: bool,
 ) -> Result<Option<(File, File)>> {
     let mut changes = None;
     let stem = name
@@ -64,7 +70,11 @@ fn check_sidecars(
         let entry = entry?;
         let bytes = entry.file_name().to_bytes();
         if let Some(journal) = journal.filter(|_| bytes == stem) {
-            changes = sidecar(dir, Path::new(name).with_extension(""), journal)?;
+            changes = sidecar(
+                dir,
+                Path::new(name).with_extension(""),
+                include_attachments.then_some(journal),
+            )?;
             continue;
         }
         if bytes != name.as_bytes()
@@ -78,7 +88,11 @@ fn check_sidecars(
     Ok(changes)
 }
 
-fn sidecar(dir: &File, stem: PathBuf, journal: &Journal<'_>) -> Result<Option<(File, File)>> {
+fn sidecar(
+    dir: &File,
+    stem: PathBuf,
+    journal: Option<&Journal<'_>>,
+) -> Result<Option<(File, File)>> {
     let root = history::below(dir, &stem, history::DIRECTORY)?.ok_or(Error::Attachment)?;
     let mut local = false;
     let mut log = false;
@@ -95,7 +109,7 @@ fn sidecar(dir: &File, stem: PathBuf, journal: &Journal<'_>) -> Result<Option<(F
     if log != blobs || (!local && !log) {
         return Err(Error::Attachment);
     }
-    if local {
+    if let Some(journal) = journal.filter(|_| local) {
         mirrors(&root, journal)?;
     }
     log.then(|| changes::open(&root)).transpose()
@@ -172,7 +186,10 @@ fn blob(dir: &File, hash: &str) -> Result<Option<File>> {
 
 fn append(out: &mut Vec<u8>, file: File) -> Result<&[u8]> {
     let len = file.metadata()?.len();
-    if len > LIMIT.saturating_sub(out.len() + 4 + 32) as u64 {
+    let remaining = LIMIT
+        .checked_sub(out.len() + 4 + 32)
+        .ok_or(Error::SnapshotLimit)?;
+    if len > remaining as u64 {
         return Err(Error::SnapshotLimit);
     }
     out.reserve(4 + len as usize + 32);
@@ -194,6 +211,20 @@ fn verify_blob(hash: &str, data: &[u8]) -> Result<()> {
 /// Capture just the requested materialized conversation under the stopped
 /// workspace lock. Never consume a live pointer or traverse an artifact tree.
 pub fn snapshot(ws: &Path, kind: &str, id: &str, cwd: &str) -> Result<Vec<u8>> {
+    snapshot_with_options(ws, kind, id, cwd, true, false)
+}
+
+/// Capture an importable conversation, optionally omitting media and including
+/// the guest's `/home/dev/private-note`. Other home files are never notes.
+/// Like `snapshot`, the returned plaintext requires authenticated encryption.
+pub fn snapshot_with_options(
+    ws: &Path,
+    kind: &str,
+    id: &str,
+    cwd: &str,
+    include_attachments: bool,
+    include_private_notes: bool,
+) -> Result<Vec<u8>> {
     let sessions = adapter(kind, cwd)?;
     if !valid_id(id) {
         return Err(Error::Id);
@@ -212,12 +243,35 @@ pub fn snapshot(ws: &Path, kind: &str, id: &str, cwd: &str) -> Result<Vec<u8>> {
         .to_str()
         .ok_or(Error::UnsafeFile)?;
     let file = history::regular(&dir, Path::new(name))?.ok_or(Error::Missing)?;
-    let mut out = tag(sessions).to_vec();
-    let journal = Journal::parse(append(&mut out, file)?, sessions, Some(cwd))?;
+    let mut out = Vec::new();
+    if include_private_notes {
+        if let Some(note) = history::regular(&root, Path::new(PRIVATE_NOTE))? {
+            out.extend_from_slice(WITH_NOTE);
+            append(&mut out, note)?;
+        }
+    }
+    let start = out.len();
+    out.extend_from_slice(tag(sessions));
+    let mut raw = Vec::new();
+    let journal = if include_attachments {
+        Journal::parse(append(&mut out, file)?, sessions, Some(cwd), None)?
+    } else {
+        let offset = out.len();
+        out.extend_from_slice(&[0; 4]);
+        let journal = Journal::parse(append(&mut raw, file)?, sessions, Some(cwd), Some(&mut out))?;
+        let size = (out.len() - offset - 4) as u32;
+        out[offset..offset + 4].copy_from_slice(&size.to_be_bytes());
+        journal
+    };
     if journal.id != id {
         return Err(Error::Header);
     }
-    let changes = check_sidecars(&dir, name, (sessions == Omp).then_some(&journal))?;
+    let changes = check_sidecars(
+        &dir,
+        name,
+        (sessions == Omp).then_some(&journal),
+        include_attachments,
+    )?;
     if !journal.hashes.is_empty() {
         let dir = history::below(&root, Path::new(BLOBS), history::DIRECTORY)?
             .ok_or(Error::Attachment)?;
@@ -226,6 +280,7 @@ pub fn snapshot(ws: &Path, kind: &str, id: &str, cwd: &str) -> Result<Vec<u8>> {
             verify_blob(&hash, append(&mut out, source)?)?;
         }
     }
+    drop(raw);
     if let Some((file, dir)) = changes {
         let mut stored = Vec::new();
         let log = append(&mut out, file)?;
@@ -235,7 +290,7 @@ pub fn snapshot(ws: &Path, kind: &str, id: &str, cwd: &str) -> Result<Vec<u8>> {
             return Err(Error::SnapshotLimit);
         }
         let prefix = bases.prefix();
-        out[..prefix.len()].copy_from_slice(prefix);
+        out[start..start + prefix.len()].copy_from_slice(prefix);
         out.extend_from_slice(&stored);
     }
     out.extend_from_slice(&Sha256::digest(&out));
@@ -252,6 +307,7 @@ fn take<'a>(input: &mut &'a [u8]) -> Result<&'a [u8]> {
 }
 
 struct Package<'a> {
+    note: Option<&'a [u8]>,
     journal: Journal<'a>,
     blobs: Vec<&'a [u8]>,
     changes: Option<&'a [u8]>,
@@ -259,19 +315,32 @@ struct Package<'a> {
     stored: &'a [u8],
 }
 
-fn decode<'a>(data: &'a [u8], sessions: Sessions, cwd: Option<&str>) -> Result<Package<'a>> {
+fn decode<'a>(data: &'a [u8], expected: Option<(Sessions, &str)>) -> Result<Package<'a>> {
     if data.len() > LIMIT {
         return Err(Error::SnapshotLimit);
     }
     let (body, digest) = data.split_last_chunk::<32>().ok_or(Error::Snapshot)?;
-    let prefix = change_prefix(body, sessions);
-    let mut input = body
-        .strip_prefix(prefix.unwrap_or(tag(sessions)))
-        .ok_or(Error::Snapshot)?;
     if Sha256::digest(body)[..] != digest[..] {
         return Err(Error::Snapshot);
     }
-    let journal = Journal::parse(take(&mut input)?, sessions, cwd)?;
+    let (note, body) = match body.strip_prefix(WITH_NOTE) {
+        Some(mut rest) => (Some(take(&mut rest)?), rest),
+        None => (None, body),
+    };
+    let prefix = change_prefix(body);
+    let sessions = if body.starts_with(tag(Omp)) || prefix.is_some() {
+        Omp
+    } else {
+        Pi
+    };
+    if expected.is_some_and(|(kind, _)| kind != sessions) {
+        return Err(Error::Snapshot);
+    }
+    let mut input = body
+        .strip_prefix(prefix.unwrap_or(tag(sessions)))
+        .ok_or(Error::Snapshot)?;
+    let cwd = expected.map(|(_, cwd)| cwd);
+    let journal = Journal::parse(take(&mut input)?, sessions, cwd, None)?;
     let mut blobs = Vec::with_capacity(journal.hashes.len());
     for hash in &journal.hashes {
         let raw = take(&mut input)?;
@@ -288,6 +357,7 @@ fn decode<'a>(data: &'a [u8], sessions: Sessions, cwd: Option<&str>) -> Result<P
         return Err(Error::Snapshot);
     }
     Ok(Package {
+        note,
         journal,
         blobs,
         changes,
@@ -298,27 +368,22 @@ fn decode<'a>(data: &'a [u8], sessions: Sessions, cwd: Option<&str>) -> Result<P
 
 /// Verify all records, the working directory and every attachment without I/O.
 pub fn inspect_snapshot(data: &[u8], kind: &str, cwd: &str) -> Result<String> {
-    Ok(decode(data, adapter(kind, cwd)?, Some(cwd))?
+    Ok(decode(data, Some((adapter(kind, cwd)?, cwd)))?
         .journal
         .id
         .to_owned())
 }
 
-fn change_prefix(data: &[u8], sessions: Sessions) -> Option<&'static [u8]> {
+fn change_prefix(data: &[u8]) -> Option<&'static [u8]> {
     [OMP_CHANGES, OMP_BASES, OMP_DELTAS]
         .into_iter()
-        .find(|tag| sessions == Omp && data.starts_with(tag))
+        .find(|tag| data.starts_with(tag))
 }
 
 /// Sizes and versions only. Inline media counts toward the journal size;
 /// attachment totals count the unique external blobs in this package.
 pub fn snapshot_summary(data: &[u8]) -> Result<serde_json::Value> {
-    let sessions = if data.starts_with(tag(Omp)) || change_prefix(data, Omp).is_some() {
-        Omp
-    } else {
-        Pi
-    };
-    let package = decode(data, sessions, None)?;
+    let package = decode(data, None)?;
     let mut summary = serde_json::json!({
         "adapter_version": 1,
         "transcript_version": 3,
@@ -334,7 +399,50 @@ pub fn snapshot_summary(data: &[u8]) -> Result<serde_json::Value> {
         summary["adapter_version"] = 3.into();
         package.bases.describe(&mut summary);
     }
+    if let Some(note) = package.note {
+        summary["adapter_version"] = 5.into();
+        summary["private_note_bytes"] = note.len().into();
+    }
     Ok(summary)
+}
+
+// `decode` already validated every length and the exact end of these regions.
+fn frames(mut bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    std::iter::from_fn(move || {
+        if bytes.is_empty() {
+            return None;
+        }
+        let start = bytes;
+        let record = take(&mut bytes).expect("verified snapshot frame");
+        Some(&start[..4 + record.len()])
+    })
+}
+
+/// Split verified plaintext into independently reusable records. Concatenating
+/// in order recovers the exact snapshot. Growing JSONL changes its length field
+/// and the final digest, not the boundaries of existing rows or blobs.
+pub fn snapshot_records(data: &[u8]) -> Result<impl Iterator<Item = &[u8]>> {
+    let package = decode(data, None)?;
+    let note_len = package.note.map_or(0, |n| WITH_NOTE.len() + 4 + n.len());
+    let (note, body) = data.split_at(note_len);
+    let journal = package.journal.bytes;
+    let offset = journal.as_ptr() as usize - body.as_ptr() as usize;
+    let (header, body) = body.split_at(offset);
+    let blob_len = package.blobs.iter().map(|b| 4 + b.len()).sum();
+    let (blobs, tail) = body[journal.len()..].split_at(blob_len);
+    let change_header = package.changes.map(|_| &tail[..4]);
+    let changes = package.changes.unwrap_or_default();
+    Ok(package
+        .note
+        .map(|_| note)
+        .into_iter()
+        .chain([header])
+        .chain(journal.split_inclusive(|&b| b == b'\n'))
+        .chain(frames(blobs))
+        .chain(change_header)
+        .chain(changes.split_inclusive(|&b| b == b'\n'))
+        .chain(frames(package.stored))
+        .chain([&data[data.len() - 32..]]))
 }
 
 fn pinned(dir: &File) -> PathBuf {
@@ -343,7 +451,13 @@ fn pinned(dir: &File) -> PathBuf {
 
 fn publish(file: NamedTempFile, path: &Path) -> Result<()> {
     file.as_file().sync_all()?;
-    file.persist_noclobber(path).map_err(|e| e.error)?;
+    file.persist_noclobber(path).map_err(|e| {
+        if e.error.kind() == std::io::ErrorKind::AlreadyExists {
+            Error::Collision
+        } else {
+            Error::Io(e.error)
+        }
+    })?;
     Ok(())
 }
 
@@ -370,18 +484,50 @@ fn install_blob(dir: &File, hash: &str, data: &[u8]) -> Result<bool> {
 
 impl Package<'_> {
     // Publishing the transcript is the commit point. Stage dependencies first.
+    fn install_with_note(
+        &self,
+        root: &File,
+        parent: &File,
+        file: NamedTempFile,
+        name: &str,
+        new_id: &str,
+    ) -> Result<()> {
+        let Some(note) = self.note else {
+            return self.install(root, parent, file, name);
+        };
+        let dir = history::private_dir(root, RECOVERED_NOTES)?;
+        let path = pinned(&dir);
+        let mut copy = NamedTempFile::new_in(&path)?;
+        copy.write_all(note)?;
+        publish(copy, &path.join(new_id))?;
+        let result = (|| {
+            dir.sync_all()?;
+            self.install(root, parent, file, name)
+        })();
+        if result.is_err() {
+            unlinkat(&dir, new_id, AtFlags::empty())?;
+            dir.sync_all()?;
+        }
+        result
+    }
+
     fn install(&self, root: &File, parent: &File, file: NamedTempFile, name: &str) -> Result<()> {
         let commit = || {
-            if let Some(bytes) = self.changes {
-                changes::install(
-                    parent,
-                    &Path::new(name).with_extension(""),
-                    bytes,
-                    &self.bases,
-                    self.stored,
-                )?;
+            let path = pinned(parent);
+            let Some(bytes) = self.changes else {
+                return publish(file, &path.join(name));
+            };
+            let stem = Path::new(name).with_extension("");
+            changes::install(parent, &stem, bytes, &self.bases, self.stored)?;
+            let result = (|| {
+                parent.sync_all()?;
+                publish(file, &path.join(name))
+            })();
+            if result.is_err() {
+                std::fs::remove_dir_all(path.join(stem))?;
+                parent.sync_all()?;
             }
-            publish(file, &pinned(parent).join(name))
+            result
         };
         if self.blobs.is_empty() {
             return commit();
@@ -409,12 +555,13 @@ impl Package<'_> {
 
 /// Import under the exclusive stopped-workspace lock. Never replace a journal,
 /// change an entry selection, or make an already selected lazy ID materialize.
+/// Notes go to `/home/dev/.bay/recovered-notes/<new_id>`, never the live note.
 pub fn import_snapshot(ws: &Path, data: &[u8], kind: &str, cwd: &str, new_id: &str) -> Result<()> {
     let sessions = adapter(kind, cwd)?;
     if !valid_id(new_id) {
         return Err(Error::Id);
     }
-    let package = decode(data, sessions, Some(cwd))?;
+    let package = decode(data, Some((sessions, cwd)))?;
     let root = history::workspace(ws)?;
     let reserved = match sessions {
         Omp => omp::reserved(&root, new_id)?,
@@ -432,11 +579,11 @@ pub fn import_snapshot(ws: &Path, data: &[u8], kind: &str, cwd: &str, new_id: &s
     };
     history::require_unused(&root, sessions, new_id, cwd)?;
     let name = package.journal.filename(new_id);
-    check_sidecars(&dir, &name, None)?;
+    check_sidecars(&dir, &name, None, false)?;
     let path = pinned(&dir);
     let mut file = NamedTempFile::new_in(&path)?;
     package.journal.write_as(&mut file, new_id)?;
-    package.install(&root, &dir, file, &name)?;
+    package.install_with_note(&root, &dir, file, &name, new_id)?;
     dir.sync_all()?;
     Ok(())
 }
