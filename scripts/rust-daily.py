@@ -1403,6 +1403,12 @@ def change_history(lab, endpoint, omp, *, managed=False):
     require(plan['inventory'] == info and 'large-change-canary' not in json.dumps(plan), 'changed preview')
     fresh = json.loads(bay(*restore, '--confirm', plan['plan_id']))['imported']
     recovered, = (home / 'sessions').rglob(f'*{fresh}.jsonl')
+    if managed:
+        imported_note = ws / 'home/.bay/recovered-notes' / fresh
+        require(imported_note.read_bytes() == b'old-note' * 24576,
+                'host session import changed the historical note')
+        # Do not ship the first import as a warm plaintext recovery source.
+        imported_note.unlink()
     actual = inventory(recovered.with_suffix(''), ('.',))
     require(fresh != sid and all(not (mode & 0o077) for mode, _ in actual.values())
             and {p: checksum for p, (_, checksum) in actual.items()} == expected,

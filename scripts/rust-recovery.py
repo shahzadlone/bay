@@ -159,6 +159,8 @@ def capture_session(lab, omp, archive, key):
         shutil.rmtree(lab.root / 'withheld')
         (lab.root / 'withheld.jsonl').unlink()
         (ws / 'home/private-note').write_bytes(os.urandom(128))
+        notes = ws / 'home/.bay/recovered-notes'
+        require(not any(notes.iterdir()), 'recovery archive still has a plaintext historical note')
         history = json.loads(lab.bay('checkpoint', 'list', '--id', ident, dest='daily').stdout)
         require([row['id'] for row in history if row.get('session')] == [point], 'wrong encrypted point')
         trees = {name: fingerprint(ws / name) for name in ('project', 'home', 'history')}

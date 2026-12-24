@@ -129,6 +129,8 @@ if grep -qw baysession=1 /proc/cmdline; then
     read -r point image
     if test "$image" = none; then
         test ! -e "$ws/home/.omp"
+        prior_notes=$(find "$ws/home/.bay/recovered-notes" -mindepth 1 -print)
+        test -z "$prior_notes"
     fi
     verify_session() { bay checkpoint verify "$point" --id "$id" --ancestry --key "$1"; }
     if verify_session "$PWD/key" >unexpected 2>error; then exit 1; fi
