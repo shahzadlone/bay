@@ -759,12 +759,15 @@ fn group_fork_binds_the_whole_kit_but_restores_only_the_selected_draft() {
 
     let key = base.join("key");
     let kit = base.join("kit");
-    let staged = base.join("selected");
     let member = Some(uuid::Uuid::parse_str(selected).unwrap());
-    bay_transfer::import_fork(&host.root, &key, &kit, &staged, member).unwrap();
+    let (scratch, _, _) = bay_transfer::import_fork(&host.root, &key, &kit, member).unwrap();
+    let staged = scratch.path().to_owned();
+    assert_eq!(staged.parent(), Some(host.root.as_path()));
     assert!(staged.join(selected).is_dir());
     assert!(!staged.join(peer).exists());
     assert!(!staged.join("group.json").exists());
+    drop(scratch);
+    assert!(!staged.exists());
     let mut damaged = fs::read(&kit).unwrap();
     let tail = damaged.len() - 100;
     damaged[tail] ^= 1;

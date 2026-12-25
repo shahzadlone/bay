@@ -239,7 +239,7 @@ impl PublishedBackup {
 pub fn import(root: &Path, key: &Path, archive: &Path, dest: &Path) -> Result<()> {
     let mut file = storage::archive(archive)?;
     let reader = Reader::new(&mut file, &*storage::key(key)?)?;
-    let (output, stage, _) = stage_archive(root, reader, dest, None)?;
+    let (output, stage, _) = stage_archive(root, reader, dest)?;
     output.install(stage)
 }
 
@@ -257,15 +257,15 @@ impl Read for Wire {
     }
 }
 
-/// Authenticate a whole backup and stage exactly one workspace. For a group,
-/// only dest/UUID is written. The returned projects list describes the output.
+/// Authenticate the entire backup but stage only the requested workspace.
+/// Keep plaintext and the final publication on the registry filesystem, even
+/// when the registry is a separate encrypted mount. The caller owns cleanup.
 pub fn import_fork(
     root: &Path,
     key: &Path,
     archive: &Path,
-    dest: &Path,
     member: Option<Uuid>,
-) -> Result<(Inventory, String)> {
+) -> Result<(tempfile::TempDir, Inventory, String)> {
     let mut wire = Wire {
         file: storage::archive(archive)?,
         hash: Sha256::new(),
@@ -276,9 +276,26 @@ pub fn import_fork(
         (Version::Group, Some(_)) | (_, None) => {}
         (_, Some(_)) => return Err(Error::Member),
     }
-    let (output, stage, inventory) = stage_archive(root, reader, dest, member)?;
-    output.install(stage)?;
-    Ok((inventory, format!("{:x}", wire.hash.finalize())))
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = tempfile::Builder::new()
+        .prefix(".bay-fork-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in(root)?;
+    let mut stage = storage::Stage::new(scratch.path())?;
+    let inventory = receive_archive(reader, &mut stage, member)?;
+    let [source] = inventory.projects.as_slice() else {
+        return Err(Error::Inventory);
+    };
+    let id = Uuid::parse_str(source).map_err(|_| Error::Inventory)?;
+    let dest = scratch.path().join(id.to_string());
+    if member.is_some() {
+        std::fs::rename(stage.dir.path().join(source), dest)?;
+    } else {
+        std::fs::rename(stage.dir.path(), dest)?;
+        stage.dir.disable_cleanup(true);
+    }
+    stage.restrictive.clear();
+    Ok((scratch, inventory, format!("{:x}", wire.hash.finalize())))
 }
 
 /// Authenticate the entire group and the operator's receipt before exposing
@@ -295,7 +312,7 @@ pub fn import_group(
     if reader.version != Version::Group {
         return Err(Error::Unsupported);
     }
-    let (output, stage, inventory) = stage_archive(root, reader, dest, None)?;
+    let (output, stage, inventory) = stage_archive(root, reader, dest)?;
     wire.check_digest(expected)?;
     let group = inventory.group.ok_or(Error::Inventory)?;
     output.install(stage)?;
@@ -306,7 +323,6 @@ fn stage_archive(
     root: &Path,
     reader: Reader<'_>,
     dest: &Path,
-    member: Option<Uuid>,
 ) -> Result<(storage::Output, storage::Stage, Inventory)> {
     match reader.version {
         Version::Legacy => return Err(Error::LegacyImport),
@@ -316,12 +332,22 @@ fn stage_archive(
     }
     let output = storage::Output::new(root, dest, false)?;
     let mut stage = output.stage()?;
-    let inventory = if reader.version == Version::Group {
-        group::receive(reader, Some(&mut stage), member)?
-    } else {
-        workspace::receive(reader, Some(&mut stage))?
-    };
+    let inventory = receive_archive(reader, &mut stage, None)?;
     Ok((output, stage, inventory))
+}
+
+fn receive_archive(
+    reader: Reader<'_>,
+    stage: &mut storage::Stage,
+    member: Option<Uuid>,
+) -> Result<Inventory> {
+    match reader.version {
+        Version::Group => group::receive(reader, Some(stage), member),
+        Version::Workspace => workspace::receive(reader, Some(stage)),
+        Version::Legacy => Err(Error::LegacyImport),
+        Version::Incremental => Err(Error::Incremental),
+        Version::Transfer => Err(Error::Unsupported),
+    }
 }
 
 fn pinned_wire(archive: &Path, expected: &str) -> Result<Wire> {
@@ -553,7 +579,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 legacy::extract(reader, stage.dir.path())?;
                 (output, stage)
             } else {
-                let (output, stage, _) = stage_archive(root, reader, &out, None)?;
+                let (output, stage, _) = stage_archive(root, reader, &out)?;
                 (output, stage)
             };
             if let Some((wire, expected)) = wire.zip(sha256) {

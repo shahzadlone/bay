@@ -4,7 +4,7 @@ use clap::Parser;
 use serde_json::json;
 use std::{
     fs::{self, File},
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -47,13 +47,8 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         .map(actions::budget_limit)
         .transpose()?;
     workspace::unique(root, &opts.name, None)?;
-    let scratch = tempfile::Builder::new()
-        .prefix(".bay-fork-")
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in(root.parent().unwrap())?;
-    let recovered = scratch.path().join("recovered");
-    let (inventory, archive_sha256) =
-        bay_transfer::import_fork(root, &opts.key, &opts.archive, &recovered, opts.member)?;
+    let (scratch, inventory, archive_sha256) =
+        bay_transfer::import_fork(root, &opts.key, &opts.archive, opts.member)?;
     require!(
         opts.sha256
             .as_ref()
@@ -66,13 +61,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         ));
     };
     // History checks its workspace directory's UUID against the saved index.
-    let old = if inventory.group.is_some() {
-        recovered.join(source)
-    } else {
-        let old = scratch.path().join(source);
-        fs::rename(recovered, &old)?;
-        old
-    };
+    let old = scratch.path().join(source);
     let prepared = prepare(root, &old, source, Some(&opts.name), false)?;
     let cfg = &prepared.cfg;
     let source_limit = prepared.source_limit;

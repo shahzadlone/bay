@@ -152,17 +152,25 @@ impl Output {
     }
 
     pub(crate) fn stage(&self) -> Result<Stage> {
-        check_space(&self.parent, 0)?;
+        Stage::new(&self.parent)
+    }
+}
+
+impl Stage {
+    pub(crate) fn new(parent: &Path) -> Result<Self> {
+        check_space(parent, 0)?;
         let dir = tempfile::Builder::new()
             .prefix(".bay-recover-")
             .permissions(Permissions::from_mode(0o700))
-            .tempdir_in(&self.parent)?;
-        Ok(Stage {
+            .tempdir_in(parent)?;
+        Ok(Self {
             dir,
             restrictive: Vec::new(),
         })
     }
+}
 
+impl Output {
     pub(crate) fn install(self, mut stage: Stage) -> Result<()> {
         File::open(stage.dir.path())?.sync_all()?;
         renameat_with(

@@ -677,7 +677,7 @@ bay verify --key "$lab/key" "$lab/new.bay"
 
 `combine` produces a new encrypted archive, not another writer. Never discard the base until the new archive has passed recovery. A migration still requires its own full rollback backup.
 
-To continue work from a workspace backup, choose a fresh name. Preview decrypts into private scratch space beside the registry. Keep enough free space for the restored tree and history.
+To continue work from a workspace backup, choose a fresh name. Preview and confirmation decrypt into private scratch space inside the registry. With a mounted encrypted registry this keeps staging on the encrypted volume. An interrupted fork can leave private scratch files there; do not mistake them for a published workspace. Keep enough free space for the restored tree and history.
 
 ```sh
 bay fork recovered --key "$lab/key" "$lab/demo.bay" -n

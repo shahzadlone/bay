@@ -68,6 +68,20 @@ def exercise(base, bay, provider, storage_only):
         point = run(bay, 'checkpoint', '--id', ident, '--label', 'private-label')
         (root / project).write_text('latest draft')
         run(bay, 'checkpoint', 'verify', '--all', '--id', ident)
+        # A fork must not cross from plaintext storage into a mounted registry.
+        key, archive = base / 'fork.key', base / 'fork.bay'
+        run(bay, 'keygen', key)
+        run(bay, 'export', '--id', ident, '--key', key, '--out', archive)
+        fork = [bay, 'fork', 'restored', '--key', key, archive]
+        preview = json.loads(run(*fork, '-n'))
+        run(*fork, '--confirm', '0' * 64, fail=True)
+        restored = run(*fork, '--confirm', preview['plan_id'])
+        assert restored != ident
+        assert (root / 'workspaces' / restored / 'project/sensitive-name').read_text() == 'latest draft'
+        run(bay, 'ancestry', '--id', restored, '--verify')
+        run(bay, 'checkpoint', 'verify', '--all', '--id', restored)
+        for directory in (base, root):
+            assert not list(directory.glob('.bay-fork-*')) and not list(directory.glob('.bay-recover-*'))
         if storage_only:
             alias = base / 'alias'
             alias.mkdir()
