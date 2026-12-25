@@ -73,6 +73,7 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
         .prefix(".bay-group-")
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(parent)?;
+    let scratch = fork::Scratch(scratch);
     let restored = scratch.path().join("source");
     let kit = bay_transfer::import_group(root, &opts.key, &opts.archive, &restored, &opts.sha256)?;
     let registry = scratch.path().join("registry");

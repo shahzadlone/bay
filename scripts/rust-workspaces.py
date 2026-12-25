@@ -411,6 +411,10 @@ def group_recovery(base, runsc):
                     '--barrier', kind, *flags, '--yes')
         ids[kind] = ident
         (base / 'state/workspaces' / ident / 'project/work').write_text(kind)
+    locked = base / 'state/workspaces' / ids['container'] / 'project/vendor'
+    locked.mkdir()
+    (locked / 'item').write_text('preserved')
+    locked.chmod(0o500)
     single = base / 'container.bay'
     run('export', '--id', ids['container'], '--key', key, '--out', single)
     approve('group', 'create', 'mixed', *ids.values())
@@ -428,6 +432,9 @@ def group_recovery(base, runsc):
         assert member['requires_image_install'] == (kind != 'process')
         if kind != 'process':
             assert member['barrier']['image'] == digest
+    assert not list(base.glob('.bay-group-*'))
+    run(*recover, '--confirm', '0' * 64, refused=True)
+    assert not list(base.glob('.bay-group-*'))
     result = json.loads(run(*recover, '--confirm', review['plan_id']))
     env['BAY_HOME'] = str(fresh)
     try:
@@ -445,8 +452,15 @@ def group_recovery(base, runsc):
             delayed = json.loads(run(*source, '--defer-images', '-n'))
             assert delayed['fork']['image_verification_deferred']
             assert delayed['fork']['barrier']['image'] == digest
+            assert not list(fresh.glob('.bay-fork-*'))
+            run(*source, '--defer-images', '--confirm', '0' * 64, refused=True)
+            assert not list(fresh.glob('.bay-fork-*'))
             new = run(*source, '--defer-images', '--confirm', delayed['plan_id'])
             assert new != ids['container']
+            vendor = fresh / 'workspaces' / new / 'project/vendor'
+            assert vendor.stat().st_mode & 0o777 == 0o500
+            assert (vendor / 'item').read_text() == 'preserved'
+            assert not list(fresh.glob('.bay-fork-*'))
             run('ancestry', '--id', new, '--verify')
             run('checkpoint', 'verify', '--all', '--id', new)
             run('exec', new, '--', '/bin/bash', '-c', 'echo wrong > fallback', refused=True)

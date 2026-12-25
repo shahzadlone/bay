@@ -9,6 +9,28 @@ use std::{
 };
 use uuid::Uuid;
 
+/// A recovered tree can contain non-writable directories. TempDir alone
+/// silently leaves those behind on cancelled previews and failed installs.
+pub(crate) struct Scratch(pub tempfile::TempDir);
+
+impl Scratch {
+    pub(crate) fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        self.0.disable_cleanup(true);
+        if let Err(error) = store::discard(self.path()) {
+            eprintln!(
+                "Recovery scratch cleanup failed at {:?}: {error}",
+                self.path()
+            );
+        }
+    }
+}
+
 #[derive(Parser)]
 #[command(name = "bay fork")]
 struct Args {
@@ -52,6 +74,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     workspace::unique(root, &opts.name, None)?;
     let (scratch, inventory, archive_sha256) =
         bay_transfer::import_fork(root, &opts.key, &opts.archive, opts.member)?;
+    let scratch = Scratch(scratch);
     require!(
         opts.sha256
             .as_ref()
