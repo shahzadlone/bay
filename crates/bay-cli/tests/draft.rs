@@ -309,6 +309,13 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
     f.ok(&["checkpoint"]);
     let rows = f.json(&["checkpoint", "list"]);
     assert_eq!(rows[0]["session_issue"], "key");
+    let problems = f.json(&["checkpoint", "list", "--session-issues"]);
+    assert_eq!(problems, serde_json::json!([rows[0]]));
+    let saved = f.json(&["checkpoint", "list", "--sessions"]);
+    // The files-only save occupied the third rolling slot, expiring first.
+    assert_eq!(saved, serde_json::json!([rows[1], rows[2]]));
+    assert_eq!(saved[1]["id"], second);
+    f.bad(&["checkpoint", "list", "--sessions", "--session-issues"]);
     assert!(!managed.exists());
     f.bad(&["checkpoint", "key", "recover", "--from", other_key, "-n"]);
     let preview = || f.json(&[&recover[..], &["-n"]].concat());

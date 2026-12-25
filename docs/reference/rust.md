@@ -267,6 +267,8 @@ Use the full UUID from the list. Resolve name collisions by renaming the active 
 
 In `bay -i`, select a Bay and press **h** for History. Press **f** to see only the selected event type, such as `manual`, `stop` or `apply-matched`. **R** refreshes the filtered list; **f** again shows all points. If the last matching point expires, History shows all points and explains why. The selected stop shows its reason, including whether the operator explicitly requested a checkpoint. The CLI `--cause` filter matches the exact cause, not a label, and returns an empty array when none match.
 
+In History, **S** shows points with encrypted conversations; **!** shows recorded conversation capture failures. Repeat the same key to show all, or press **R** to refresh the active filter. An empty result returns to all points with a notice. The CLI equivalents are `bay checkpoint list --sessions` and `bay checkpoint list --session-issues`; each returns `[]` if empty. These read metadata, not message text. Files-only saves with no attempted capture aren't failures. A saved conversation still needs its key for recovery.
+
 In History, press **p** on a stopped Bay to review Pin or Unpin. Check the expiring IDs before pressing **y**. Other keys cancel. The review ID matches `bay checkpoint pin POINT -n` or `bay checkpoint unpin POINT -n`. Pinning keeps the point outside rolling retention; it still counts toward storage.
 
 For a checkpoint with an encrypted conversation, History shows whether it is **rolling**, **pinned** or **protected**. Unpinning puts an unprotected point back in the queue. That can immediately expire a *different* conversation. Look for `+ encrypted session` beside each affected checkpoint ID. Cancel with **Esc** to pin the other point first.

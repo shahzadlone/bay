@@ -705,8 +705,20 @@ def exercise(base, runsc, pi, soak, *, enrollment=False, joining=False):
         assert len(saved) == 3 and all(p['session'] and p['cause'] == 'stop' for p in saved[:2])
         checked = json.loads(run('checkpoint', 'verify', '--all', '--include-session', '--id', agent))
         assert checked['verified_sessions'] == 2
+        assert json.loads(run('checkpoint', 'list', '--sessions', '--id', agent)) == saved[:2]
+        assert json.loads(run('checkpoint', 'list', '--session-issues', '--id', agent)) == []
         def recovery_picker(fd, wait, screen):
-            os.write(fd, b'hr')
+            os.write(fd, b'hS')
+            wait(b'Encrypted conversation checkpoints')
+            screen.clear()
+            os.write(fd, b'jR')
+            wait(b'ID: ' + saved[1]['id'].encode())
+            wait(b'Encrypted conversation checkpoints')
+            assert b'Protected' not in screen
+            os.write(fd, b'!')
+            wait(b'No recorded capture issues. Showing all.')
+            screen.clear()
+            os.write(fd, b'kr')
             wait(b'> Everything')
             os.write(fd, b'\r')
             wait(b'BAY / Restore / Everything')

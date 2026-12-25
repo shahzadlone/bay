@@ -213,8 +213,10 @@ fn extract(ws: &Path, cfg: &Config, id: &str, dest: &Path, options: &[String]) -
             && !dest.try_exists()?,
         "use a new directory outside the registry and original workspace"
     );
+    use std::os::unix::fs::PermissionsExt;
     let staging = tempfile::Builder::new()
         .prefix(".bay-extract-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in(parent)?;
     match options {
         [] => {
@@ -636,6 +638,11 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         [cmd,..] if cmd=="create"=>return capture_host(ws,cfg,args),
         [flag,label] if flag=="--label"=>println!("{}",automatic::save(ws,cfg,"manual",Some(label),None)?),
         [cmd] if cmd=="list"=>return output(&bay_history::list(ws)?),
+        [cmd,flag] if cmd=="list" && matches!(flag.as_str(),"--sessions"|"--session-issues")=>{
+            let mut points = bay_history::list(ws)?;
+            points.retain(|p| if flag=="--sessions" {p.session} else {p.session_issue.is_some()});
+            return output(&points)
+        }
         [cmd,flag,cause] if cmd=="list" && flag=="--cause"=>{
             require!(!cause.is_empty() && cause.bytes().all(|b|b.is_ascii_lowercase() || b==b'-'), "expected a checkpoint cause");
             let mut points = bay_history::list(ws)?;

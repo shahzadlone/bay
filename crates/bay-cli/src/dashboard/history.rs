@@ -221,7 +221,32 @@ fn inherited(root: &Path, row: &Value, ws: &Path, verify: bool) -> Result<String
     Ok(out)
 }
 
-fn draw(row: &Value, points: &[Point], at: usize, filtered: bool, message: &str) -> Result<usize> {
+#[derive(Clone, Copy, PartialEq)]
+enum Filter {
+    All,
+    Cause,
+    Sessions,
+    Issues,
+}
+
+impl Filter {
+    fn includes(self, candidate: &Point, selected: &Point) -> bool {
+        match self {
+            Self::All => true,
+            Self::Cause => candidate.cause == selected.cause,
+            Self::Sessions => candidate.session,
+            Self::Issues => candidate.session_issue.is_some(),
+        }
+    }
+}
+
+fn draw(
+    row: &Value,
+    points: &[Point],
+    at: usize,
+    filtered: Filter,
+    message: &str,
+) -> Result<usize> {
     let (width, height) = terminal::size()?;
     let p = &points[at];
     let details = u16::from(p.session) + u16::from(p.session_issue.is_some());
@@ -243,10 +268,11 @@ fn draw(row: &Value, points: &[Point], at: usize, filtered: bool, message: &str)
         at + 1,
         points.len()
     ))?;
-    if filtered {
-        line(&format!(" Cause: {}   f show all", points[at].cause))?;
-    } else {
-        line(" Saved checkpoints only. No changes to working files.")?;
+    match filtered {
+        Filter::All => line(" Saved checkpoints only. f event  S sessions  ! session issues")?,
+        Filter::Cause => line(&format!(" Cause: {}   f show all", p.cause))?,
+        Filter::Sessions => line(" Encrypted conversation checkpoints   S show all")?,
+        Filter::Issues => line(" Conversation capture issues   ! show all")?,
     }
     for (index, p) in points.iter().enumerate().skip(at / page * page).take(page) {
         let marker = if index == at { '>' } else { ' ' };
@@ -310,7 +336,7 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
     let mut points = load()?;
     let mut at = 0;
     let mut message = String::new();
-    let mut filtered = false;
+    let mut filtered = Filter::All;
     loop {
         let page = draw(row, &points, at, filtered, &message)?;
         let Event::Key(key) = modal_event()? else {
@@ -327,7 +353,7 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             KeyCode::Up | KeyCode::Char('k') => at = at.saturating_sub(1),
             KeyCode::PageDown => at = (at + page).min(points.len() - 1),
             KeyCode::PageUp => at = at.saturating_sub(page),
-            KeyCode::Char('R' | 'f' | 'p' | 'r' | 't' | 'u' | 'a') => {
+            KeyCode::Char('R' | 'f' | 'S' | '!' | 'p' | 'r' | 't' | 'u' | 'a') => {
                 if key.code == KeyCode::Char('a') {
                     let point = &points[at];
                     let source = bay_reconcile::Source::Checkpoint {
@@ -358,16 +384,31 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     };
                 }
                 let mut next = load()?;
-                if key.code == KeyCode::Char('f') {
-                    filtered = !filtered;
-                }
-                if filtered {
-                    let cause = &points[at].cause;
-                    if next.iter().any(|p| p.cause == *cause) {
-                        next.retain(|p| p.cause == *cause);
+                let requested = match key.code {
+                    KeyCode::Char('f') => Some(Filter::Cause),
+                    KeyCode::Char('S') => Some(Filter::Sessions),
+                    KeyCode::Char('!') => Some(Filter::Issues),
+                    _ => None,
+                };
+                if let Some(filter) = requested {
+                    filtered = if filtered == filter {
+                        Filter::All
                     } else {
-                        filtered = false;
-                        message = format!(" No retained {cause} points. Showing all.");
+                        filter
+                    };
+                }
+                if filtered != Filter::All {
+                    let matches = |p: &Point| filtered.includes(p, &points[at]);
+                    if next.iter().any(matches) {
+                        next.retain(matches);
+                    } else {
+                        let reason = match filtered {
+                            Filter::Sessions => "No retained conversations".into(),
+                            Filter::Issues => "No recorded capture issues".into(),
+                            _ => format!("No retained {} points", points[at].cause),
+                        };
+                        filtered = Filter::All;
+                        message = format!("{message} {reason}. Showing all.");
                     }
                 }
                 at = next

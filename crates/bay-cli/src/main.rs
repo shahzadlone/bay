@@ -77,7 +77,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint create --scope host|paired --quiesced [--name TEXT] [-n | --confirm PLAN]
   bay checkpoint create --include-session --key KEY [--scope workspace|paired] [--quiesced] [-n | --confirm PLAN]
   bay checkpoint extract ID --out NEW_DIRECTORY [--host | --receipt]   recover files separately
-  bay checkpoint list [--cause CAUSE]    filter saved points by event
+  bay checkpoint list [--cause CAUSE | --sessions | --session-issues]
   bay checkpoint diff ID [--paired | TO [--host]]   compare current or saved files
   bay checkpoint receipts|usage|pin ID|unpin ID
   bay checkpoint verify ID|--all [--include-session | --key KEY] [--ancestry] [--adapter omp|pi --cwd project:/PATH]
