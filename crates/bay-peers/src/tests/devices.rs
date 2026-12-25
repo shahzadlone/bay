@@ -114,6 +114,26 @@ fn a_direct_route_cannot_be_downgraded_to_manual_or_unpinned_transport() {
 }
 
 #[test]
+fn refused_poll_fences_the_withdrawn_revision_before_contact() -> Result<()> {
+    let link = Link::new();
+    let local = &link.receiver;
+    let peer = identity(&link.sender);
+    let policy = config(&peer, "in", 60);
+    local.configure(local.a, 3, "");
+    let args = ["poll".into(), link.sender.a.to_string(), "review".into()];
+    let ws = local.ws(local.a);
+    let poll = device(local.root.path(), &ws, &args, |_| unreachable!());
+    assert!(matches!(poll, Err(Error::Denied)));
+    local.configure(local.a, 2, &policy);
+    let request = || link.call("request", &Value::Null, now()?, || unreachable!());
+    assert!(matches!(request(), Err(Error::Rollback)));
+    local.configure(local.a, 4, &policy);
+    let fresh = request()?;
+    assert_eq!(fresh["body"]["source"], peer["workspace"]);
+    Ok(())
+}
+
+#[test]
 fn lost_answer_is_identical_and_can_be_consumed_only_once() {
     let link = Link::new();
     let question = link.ask();
@@ -168,6 +188,43 @@ fn expiry_during_publication_survives_clock_rollback() {
         link.call("answer", &request, 40, || unreachable!())
             .is_err()
     );
+}
+
+#[test]
+fn withdrawal_during_receipt_publication_survives_candidate_repair() {
+    let link = Link::new();
+    let answer = link
+        .call("answer", &link.ask(), 12, || Status::Dirty)
+        .unwrap();
+    let receipt = link.accept(&answer, 13).unwrap();
+    let ws = link.receiver.ws(link.receiver.a);
+    let path = ws.join("bay.toml");
+    let original = fs::read(&path).unwrap();
+    let ticks = std::cell::Cell::new(14);
+    let result = transact(
+        link.receiver.root.path(),
+        &ws,
+        &["receipt".into(), link.sender.a.to_string(), "review".into()],
+        &serde_json::to_vec(&answer).unwrap(),
+        || {
+            let now = ticks.get();
+            if now == 15 {
+                put(&path, b"withdrawn");
+            }
+            ticks.set(now + 1);
+            Ok(now)
+        },
+        || unreachable!(),
+    );
+    assert!(matches!(result, Err(Error::Policy)));
+    put(&path, &original);
+    assert_eq!(receipt["status"], "dirty");
+    for verb in ["receipt", "accept"] {
+        assert!(matches!(
+            link.call(verb, &answer, 17, || unreachable!()),
+            Err(Error::Replay)
+        ));
+    }
 }
 
 #[test]

@@ -206,10 +206,6 @@ impl Store {
         Ok(key)
     }
 
-    pub fn root(&self) -> &Path {
-        self.dir.parent().expect("registry contains peer directory")
-    }
-
     pub fn sealed(&self, envelope: &Envelope) -> Result<Vec<u8>> {
         let file = self.dir.join(format!("note-{}", envelope.exchange_id));
         read(&file, envelope.bytes + TAG)

@@ -1,11 +1,11 @@
 use crate::{
     Action, Error, Result, digest,
     policy::{Endpoint, Kind, MAX_TTL, Revision},
-    store::{Key, Store},
+    store::{self, Key, Store},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{borrow::Cow, collections::BTreeMap};
+use std::{borrow::Cow, collections::BTreeMap, path::Path};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -152,6 +152,17 @@ impl Journal {
         Ok(())
     }
 
+    pub fn recheck(&mut self, ws: &Path, endpoint: &Endpoint, owner: &str) -> Result<()> {
+        let id = endpoint.revision.id;
+        let latest = Endpoint::load(ws, id, owner);
+        if matches!(&latest, Ok(active) if active.revision == endpoint.revision) {
+            return Ok(());
+        }
+        self.observe(id, &latest)?;
+        latest?;
+        Err(Error::Approval)
+    }
+
     fn capacity(&self, id: Uuid, length: usize) -> Result<()> {
         let mut active = 0;
         let mut bytes = length;
@@ -167,6 +178,37 @@ impl Journal {
         }
         if self.items.len() >= 2048 || active >= 32 || bytes > 256 << 10 || recent >= 8 {
             return Err(Error::Quota);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct Consent<'a> {
+    pub root: &'a Path,
+    pub actor: &'a Endpoint,
+    pub peer: &'a Endpoint,
+    pub clock: &'a dyn crate::device::Clock,
+}
+
+impl Consent<'_> {
+    // The workspace locks serialize Bay operations, not manual edits. Observe
+    // both endpoints even on refusal so restoring a candidate cannot revive a
+    // permit invalidated while a helper, checkpoint or journal sync was busy.
+    pub fn recheck(&self, journal: &mut Journal, expires: u64) -> Result<()> {
+        let owner = store::owner(self.root)?;
+        let base = self.root.join("workspaces");
+        let mut check = |endpoint: &Endpoint| {
+            let ws = base.join(endpoint.revision.id.to_string());
+            journal.recheck(&ws, endpoint, &owner)
+        };
+        let actor = check(self.actor);
+        let peer = check(self.peer);
+        let now = (self.clock)()?;
+        journal.advance(now)?;
+        actor?;
+        peer?;
+        if now >= expires {
+            return Err(Error::Replay);
         }
         Ok(())
     }
@@ -222,13 +264,17 @@ impl Store {
 
     fn review(
         &mut self,
-        source: &Endpoint,
-        target: &Endpoint,
+        consent: &Consent<'_>,
         id: Uuid,
         release: bool,
         confirm: Option<&str>,
         file: Option<crate::Acceptance>,
     ) -> Result<Value> {
+        let (source, target) = if release {
+            (consent.actor, consent.peer)
+        } else {
+            (consent.peer, consent.actor)
+        };
         let record = self.journal.items.get(&id).ok_or(Error::Replay)?;
         let e = &record.envelope;
         let (action, actor, expected) = if release {
@@ -247,11 +293,11 @@ impl Store {
         if !release && record.staged_receipt.as_ref() != Some(&receipt) {
             return Err(Error::Custody);
         }
+        let expires = e.expires_at;
         let bridge = source.bridge(target, &e.channel)?;
         if !release {
             if let Some(adapter) = bridge {
-                adapter.authorize(self.root(), target, &e.payload_sha256)?;
-                crate::bridge::recheck(self.root(), source, target, e.expires_at)?;
+                adapter.authorize(consent.root, target, &e.payload_sha256)?;
             }
         }
         let data = self.open_note(e, record.key.as_ref().ok_or(Error::Custody)?)?;
@@ -264,17 +310,16 @@ impl Store {
         }
         if let Some(policy) = file {
             let offer = crate::files::Offer {
-                root: self.root(),
-                source,
+                root: consent.root,
                 target,
-                channel: &e.channel,
+                path: source.file_path(target, &e.channel)?,
                 id,
-                expires: e.expires_at,
                 receipt: &receipt,
                 text: &note.text,
             };
             let mut view = record.view(actor);
-            if offer.accept(policy, confirm, &mut view)? {
+            let check = || consent.recheck(&mut self.journal, expires);
+            if offer.accept(policy, confirm, &mut view, check)? {
                 self.journal
                     .items
                     .get_mut(&id)
@@ -295,16 +340,17 @@ impl Store {
         if confirm != plan {
             return Err(Error::Review);
         }
-        if release {
-            if let Some(adapter) = bridge {
-                let root = self.root();
-                adapter.authorize(root, target, &e.payload_sha256)?;
-                crate::bridge::recheck(root, source, target, e.expires_at)?;
-                adapter.deliver(root, &self.sealed(e)?)?;
-                crate::bridge::recheck(root, source, target, e.expires_at)?;
-            }
-        }
-        let record = self.journal.items.get_mut(&id).unwrap();
+        let delivered = if let Some(adapter) = bridge.filter(|_| release) {
+            adapter.authorize(consent.root, target, &e.payload_sha256)?;
+            let sealed = self.sealed(e)?;
+            consent.recheck(&mut self.journal, expires)?;
+            adapter.deliver(consent.root, &sealed)
+        } else {
+            Ok(())
+        };
+        consent.recheck(&mut self.journal, expires)?;
+        delivered?;
+        let record = self.journal.items.get_mut(&id).ok_or(Error::Replay)?;
         if release {
             record.state = State::Staged;
             record.staged_receipt = Some(receipt);
@@ -314,12 +360,9 @@ impl Store {
         Ok(record.view(actor))
     }
 
-    pub fn apply(
-        &mut self,
-        actor: &Endpoint,
-        peer: &Endpoint,
-        action: Action<'_>,
-    ) -> Result<Value> {
+    pub fn apply(&mut self, consent: &Consent<'_>, action: Action<'_>) -> Result<Value> {
+        let actor = consent.actor;
+        let peer = consent.peer;
         let a = actor.revision.id;
         let b = peer.revision.id;
         match action {
@@ -338,7 +381,7 @@ impl Store {
                 checkpoint,
             } => {
                 let path = actor.file_path(peer, channel)?;
-                let ws = self.root().join("workspaces").join(a.to_string());
+                let ws = consent.root.join("workspaces").join(a.to_string());
                 let bytes = Zeroizing::new(
                     bay_history::saved_file(&ws, checkpoint, path, crate::policy::MAX_BYTES / 2)
                         .map_err(|_| Error::Selection)?,
@@ -346,10 +389,10 @@ impl Store {
                 let text = Zeroizing::new(hex::encode(bytes.as_slice()));
                 self.prepare(actor, peer, channel, Kind::Files, &text)
             }
-            Action::Release(id, plan) => self.review(actor, peer, id, true, plan, None),
-            Action::Receive(id, plan) => self.review(peer, actor, id, false, plan, None),
+            Action::Release(id, plan) => self.review(consent, id, true, plan, None),
+            Action::Receive(id, plan) => self.review(consent, id, false, plan, None),
             Action::AcceptFile(id, plan, policy) => {
-                self.review(peer, actor, id, false, plan, Some(policy))
+                self.review(consent, id, false, plan, Some(policy))
             }
             Action::Cancel(id) | Action::Reject(id) => {
                 let record = self.journal.items.get_mut(&id).ok_or(Error::Replay)?;

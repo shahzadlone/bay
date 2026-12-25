@@ -12,7 +12,7 @@ use std::{
     },
     path::Path,
     process::{Command, Stdio},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -126,28 +126,4 @@ impl Bridge {
             ciphertext,
         )
     }
-}
-
-pub(crate) fn recheck(
-    root: &Path,
-    source: &Endpoint,
-    target: &Endpoint,
-    expires: u64,
-) -> Result<()> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Rollback)?
-        .as_secs();
-    if now >= expires {
-        return Err(Error::Replay);
-    }
-    let owner = store::owner(root)?;
-    for endpoint in [source, target] {
-        let id = endpoint.revision.id;
-        let path = root.join("workspaces").join(id.to_string());
-        if Endpoint::load(&path, id, &owner)?.revision != endpoint.revision {
-            return Err(Error::Approval);
-        }
-    }
-    Ok(())
 }

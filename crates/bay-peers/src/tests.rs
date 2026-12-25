@@ -1,4 +1,5 @@
 use super::*;
+mod consent;
 mod devices;
 use std::{
     fs,
@@ -78,7 +79,7 @@ impl Pair {
 
     fn act(&self, actor: Uuid, action: Action<'_>, now: u64) -> Result<Value> {
         let peer = if actor == self.a { self.b } else { self.a };
-        Host::lock(self.root.path(), &self.ws(actor), peer)?.execute(action, now)
+        Host::lock(self.root.path(), &self.ws(actor), peer)?.execute(action, || Ok(now))
     }
 
     fn note(&self, text: &str) -> Result<Value> {
@@ -211,10 +212,7 @@ fn projection_requires_reciprocal_pins_and_current_approvals() {
                 channel: "review",
                 text: Zeroizing::new("raw".into())
             },
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_secs()
+            now
         ),
         Err(Error::Denied)
     ));
@@ -394,8 +392,7 @@ fn rejection_retires_staged_custody_without_a_reply() {
     ));
 }
 
-#[test]
-fn saved_file_receipt_recovers_without_reapplying_after_undo() -> Result<()> {
+fn staged_file() -> Result<(Pair, Uuid, u64)> {
     let p = Pair::new();
     let a = p.ws(p.a);
     let b = p.ws(p.b);
@@ -432,6 +429,14 @@ fn saved_file_receipt_recovers_without_reapplying_after_undo() -> Result<()> {
     )?;
     let exchange = uuid(out["exchange_id"].as_str().unwrap())?;
     p.act(p.a, Action::Release(exchange, out["plan_id"].as_str()), now)?;
+    Ok((p, exchange, now))
+}
+
+#[test]
+fn saved_file_receipt_recovers_without_reapplying_after_undo() -> Result<()> {
+    let (p, exchange, now) = staged_file()?;
+    let a = p.ws(p.a);
+    let b = p.ws(p.b);
     let policy = || Acceptance {
         generation: 2,
         before_save: Some(|ws, operation| {
@@ -448,7 +453,13 @@ fn saved_file_receipt_recovers_without_reapplying_after_undo() -> Result<()> {
         let mut store = store::Store::open(p.root.path(), OWNER)?;
         let sender = Endpoint::load(&a, p.a, OWNER)?;
         let receiver = Endpoint::load(&b, p.b, OWNER)?;
-        store.apply(&receiver, &sender, accept())?
+        let consent = Consent {
+            root: p.root.path(),
+            actor: &receiver,
+            peer: &sender,
+            clock: &|| Ok(now),
+        };
+        store.apply(&consent, accept())?
     };
     assert_eq!(fs::read(b.join("project/share/report"))?, b"result");
     let saved = bay_history::list(&b)?;
@@ -502,14 +513,19 @@ fn crash_before_commit_and_lost_ack_do_not_stage_twice() {
         let mut store = store::Store::open(root, OWNER).unwrap();
         let a = Endpoint::load(&p.ws(p.a), p.a, OWNER).unwrap();
         let b = Endpoint::load(&p.ws(p.b), p.b, OWNER).unwrap();
+        let consent = Consent {
+            root,
+            actor: &a,
+            peer: &b,
+            clock: &|| Ok(100),
+        };
         store
-            .apply(&a, &b, Action::Release(id, Some(&token)))
+            .apply(&consent, Action::Release(id, Some(&token)))
             .unwrap();
         // Simulate death with an uncommitted note object and journal snapshot.
         store
             .apply(
-                &a,
-                &b,
+                &consent,
                 Action::Note {
                     channel: "review",
                     text: Zeroizing::new("orphan".into()),

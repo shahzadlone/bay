@@ -4,7 +4,7 @@ mod direct;
 pub(crate) use direct::Direct;
 mod wire;
 use crate::{
-    Endpoint, Error, Result,
+    Endpoint, Error, Result, now,
     policy::Revision,
     store::{self, Store},
     uuid,
@@ -16,7 +16,6 @@ use std::{
     collections::BTreeMap,
     io::{self, Read, Write},
     path::Path,
-    time::{SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
 pub use wire::Status;
@@ -208,13 +207,6 @@ pub(super) trait Clock: Fn() -> Result<u64> {}
 impl<F> Clock for F where F: Fn() -> Result<u64> {}
 pub type WorktreeProbe = fn(&Path) -> Status;
 
-fn now() -> Result<u64> {
-    Ok(SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Rollback)?
-        .as_secs())
-}
-
 pub(super) fn transact(
     root: &Path,
     ws: &Path,
@@ -279,35 +271,32 @@ fn process(
             route.authorize(root, uuid(&args[1])?, &serde_json::to_vec(&packet)?)?;
         }
         // A config editor need not honor Bay's locks during the Git probe.
-        let latest = Endpoint::load(ws, id, &owner);
-        state.journal.observe(id, &latest)?;
-        if latest?.revision != endpoint.revision {
-            return Err(Error::Approval);
-        }
-        Ok(packet)
+        state.journal.recheck(ws, &endpoint, &owner)?;
+        Ok((packet, endpoint))
     });
     let end = clock()?;
     state.journal.advance(end)?;
     state.commit()?;
-    let packet = result?;
+    let (packet, endpoint) = result?;
+    // Signing, observation and durable publication can outlive consent.
+    // Retire a changed binding before any cached answer or receipt escapes.
+    let current = state.journal.recheck(ws, &endpoint, &owner);
     let published = clock()?;
-    if published < end {
-        return Err(Error::Rollback);
-    }
-    // Signing and Git observation can outlive a short grant. Do not emit an
-    // expired answer even though it is already tombstoned in the ledger.
-    if packet
+    let expired = packet
         .pointer("/body/until")
         .or_else(|| packet.get("expires_at"))
         .and_then(Value::as_u64)
-        .is_some_and(|ttl| ttl <= published)
-    {
-        // A grant can expire during the durable commit. Remember that clock
-        // before refusing, so a rollback cannot release the cached response.
-        if published > end {
-            state.journal.advance(published)?;
-            state.commit()?;
-        }
+        .is_some_and(|ttl| ttl <= published);
+    if current.is_err() || (expired && published > end) {
+        let time = state.journal.advance(published);
+        state.commit()?;
+        time?;
+        current?;
+    }
+    if published < end {
+        return Err(Error::Rollback);
+    }
+    if expired {
         return Err(Error::Replay);
     }
     Ok(packet)

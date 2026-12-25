@@ -1,13 +1,8 @@
 //! One reviewed checkpoint file. The receiver can add a new, non-executable
 //! file in an existing private share directory, never replace an existing path.
-use super::{Action, Endpoint, Error, Host, Result, Uuid, bridge, digest, store, uuid};
+use super::{Action, Endpoint, Error, Host, Result, Uuid, digest, now, store, uuid};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    os::unix::fs::PermissionsExt,
-    path::Path,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 use zeroize::Zeroizing;
 
 pub(crate) fn valid_path(path: &str) -> bool {
@@ -52,20 +47,17 @@ pub fn accept_file(root: &Path, ws: &Path, args: &[String], policy: Acceptance) 
         _ => return Err(Error::Usage),
     };
     let host = Host::lock(root, ws, uuid(peer)?)?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Rollback)?
-        .as_secs();
     host.execute(Action::AcceptFile(uuid(id)?, plan, policy), now)
 }
 
+pub(crate) trait Recheck: FnMut() -> Result<()> {}
+impl<F> Recheck for F where F: FnMut() -> Result<()> {}
+
 pub(crate) struct Offer<'a> {
     pub root: &'a Path,
-    pub source: &'a Endpoint,
     pub target: &'a Endpoint,
-    pub channel: &'a str,
+    pub path: &'a str,
     pub id: Uuid,
-    pub expires: u64,
     pub receipt: &'a str,
     pub text: &'a str,
 }
@@ -76,12 +68,13 @@ impl Offer<'_> {
         policy: Acceptance,
         confirm: Option<&str>,
         view: &mut Value,
+        mut recheck: impl Recheck,
     ) -> Result<bool> {
         let ws = self
             .root
             .join("workspaces")
             .join(self.target.revision.id.to_string());
-        let path = self.source.file_path(self.target, self.channel)?;
+        let path = self.path;
         if self.target.revision.generation != policy.generation
             || store::exists(&ws.join("original.json"))?
         {
@@ -152,11 +145,12 @@ impl Offer<'_> {
         let dest = stage.path().join(path);
         fs::write(&dest, &*bytes)?;
         fs::set_permissions(&dest, fs::Permissions::from_mode(0o600))?;
-        bridge::recheck(self.root, self.source, self.target, self.expires)?;
+        recheck()?;
         let operation = format!("{tag}{plan}");
         if let Some(save) = policy.before_save {
-            save(&ws, &operation)?;
-            bridge::recheck(self.root, self.source, self.target, self.expires)?;
+            let saved = save(&ws, &operation);
+            recheck()?;
+            saved?;
         }
         bay_history::import_file(&ws, stage.path(), path, &before, &operation)?;
         let undo = bay_history::receipts(&ws)?

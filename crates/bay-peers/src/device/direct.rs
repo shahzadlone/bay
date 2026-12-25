@@ -80,10 +80,17 @@ impl Route {
         }
         let _locks = [store::lock(ws)?, store::lock(root)?];
         let owner = store::owner(root)?;
-        let endpoint = Endpoint::load(ws, id, &owner)?;
+        // Dialing discloses the route even if no status packet follows. Fence
+        // old revisions and persist withdrawal before starting either helper.
+        let endpoint = Endpoint::load(ws, id, &owner);
+        let mut state = Store::open(root, &owner)?;
+        state.journal.advance(now()?)?;
+        let observed = state.journal.observe(id, &endpoint);
+        state.commit()?;
+        observed?;
+        let endpoint = endpoint?;
         let policy = endpoint.status_grant(peer, channel, outbound)?;
         let direct = policy.direct.ok_or(Error::Denied)?.clone();
-        let mut state = Store::open(root, &owner)?;
         let signing = state.journal.devices.identity(id, false)?;
         if direct.peer_node == public_key(&signing)
             || policy.pin == hex::encode(signing.verifying_key().as_bytes())
@@ -92,6 +99,10 @@ impl Route {
         }
         let vera = executable(root, "bay-vera", &direct.vera_sha256)?;
         let pinc = executable(root, "bay-pinc", &direct.pinc_sha256)?;
+        if let Err(error) = state.journal.recheck(ws, &endpoint, &owner) {
+            state.commit()?;
+            return Err(error);
+        }
         Ok(Self {
             revision: endpoint.revision,
             peer,

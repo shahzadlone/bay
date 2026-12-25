@@ -1,14 +1,11 @@
 //! Host-side contract for the trusted transform runner. Never carry a
 //! workspace lock across operator input or a worker invocation.
 use super::{
-    Action, Endpoint, Error, Host, Result, Value, Zeroizing,
+    Action, Endpoint, Error, Host, Result, Value, Zeroizing, now,
     policy::{Revision, Transform},
     store, uuid,
 };
-use std::{
-    path::Path,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::path::Path;
 
 pub struct Projection {
     source: Revision,
@@ -62,10 +59,6 @@ impl Projection {
             return Err(Error::Text);
         }
         let host = Host::lock(root, ws, self.target.id)?;
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| Error::Rollback)?
-            .as_secs();
         host.execute(
             Action::Projected {
                 permit: &self,

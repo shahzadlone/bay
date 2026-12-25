@@ -12,7 +12,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 
-use exchange::{Envelope, Journal};
+use exchange::{Consent, Envelope, Journal};
 use policy::Endpoint;
 pub use policy::Peers;
 use serde_json::Value;
@@ -83,6 +83,13 @@ pub enum Error {
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+fn now() -> Result<u64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::Rollback)?
+        .as_secs())
+}
 
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -203,7 +210,7 @@ impl<'a> Host<'a> {
         })
     }
 
-    fn execute(self, action: Action<'_>, now: u64) -> Result<Value> {
+    fn execute(self, action: Action<'_>, clock: impl device::Clock) -> Result<Value> {
         let owner = store::owner(self.root)?;
         let actor = Endpoint::load(self.actor.1, self.actor.0, &owner);
         let peer = Endpoint::load(&self.peer.1, self.peer.0, &owner);
@@ -236,17 +243,45 @@ impl<'a> Host<'a> {
                 Ok(peer),
             )
         };
-        store.journal.advance(now)?;
+        store.journal.advance(clock()?)?;
         let a = store.journal.observe(self.actor.0, &actor);
         let b = store.journal.observe(self.peer.0, &peer);
         // Persist expiry and revocation even when the requested operation is
         // refused. Never report a receipt before publishing the journal head.
-        let result = match (a, b, actor, peer) {
-            (Ok(()), Ok(()), Ok(actor), Ok(peer)) => store.apply(&actor, &peer, action),
-            (Err(e), _, _, _) | (_, Err(e), _, _) | (_, _, Err(e), _) | (_, _, _, Err(e)) => Err(e),
+        let (actor, peer) = match (a, b, actor, peer) {
+            (Ok(()), Ok(()), Ok(actor), Ok(peer)) => (actor, peer),
+            (Err(e), _, _, _) | (_, Err(e), _, _) | (_, _, Err(e), _) | (_, _, _, Err(e)) => {
+                store.commit()?;
+                return Err(e);
+            }
         };
+        let consent = Consent {
+            root: self.root,
+            actor: &actor,
+            peer: &peer,
+            clock: &clock,
+        };
+        // Never publish a stale preview or staging acknowledgment. A completed
+        // receive/import, cancellation or rejection reports the actual decision.
+        let publish = !matches!(
+            action,
+            Action::List
+                | Action::Cancel(_)
+                | Action::Reject(_)
+                | Action::Receive(_, Some(_))
+                | Action::AcceptFile(_, Some(_), _)
+        );
+        let result = store.apply(&consent, action);
         store.commit()?;
-        result
+        let view = result?;
+        if publish {
+            let expires = view["expires_at"].as_u64().ok_or(Error::Custody)?;
+            if let Err(error) = consent.recheck(&mut store.journal, expires) {
+                store.commit()?;
+                return Err(error);
+            }
+        }
+        Ok(view)
     }
 }
 
@@ -256,10 +291,6 @@ pub fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     // note never appears in command arguments, subprocesses or diagnostics.
     let (peer, action) = parse(args, io::stdin().lock())?;
     let host = Host::lock(root, ws, peer)?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Rollback)?
-        .as_secs();
     let result = host.execute(action, now)?;
     let mut output = io::stdout().lock();
     serde_json::to_writer(&mut output, &result)?;
