@@ -66,6 +66,7 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
     out.push_str(
         "\n\nModels can receive project data. Git fetch does not allow push.\n\
          Git push can change any ref the repository accepts.\n\
+         Package pins verify bytes, not publisher identity or safety.\n\
          Policy changes interrupt routes but cannot undo requests already sent.\n\
          Targets hidden. For details use bay policy list --id ",
     );

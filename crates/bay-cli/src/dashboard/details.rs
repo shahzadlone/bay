@@ -23,7 +23,7 @@ N   Rename the selected stopped workspace without changing its ID.
 i   Compare approved settings and proposed sources. Does not adopt changes.
 u   Review pending preferences while stopped. Full details in host terminal.
 p   Inspect the next open. A preview never authorizes an action.
-r   Review saved model and Git routes, status and expiry. No changes.
+r   Review model, Git and package routes, status and expiry. No changes.
 Enter   Review opening or rejoining the selected workspace.
 s   Start without entering. w requests an output-only view.
 S   Review Stop. Durable files remain. Unsaved process memory is lost.

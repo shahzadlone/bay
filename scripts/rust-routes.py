@@ -33,9 +33,22 @@ def exercise(bay, base, private):
     run('policy', 'grant-model', 'local', '--model', 'hidden-model', '--ttl', '1h',
         '--url', 'https://private.example/v1/chat/completions', '--id', ident,
         '--credential-ref', header, '--header', 'Authorization')
-    for op in ('fetch', 'push'):
-        run('policy', 'grant-git', 'vcs-' + op, '--operation', op, '--ttl', '1h',
-            '--url', 'https://private.example/hidden-project.git', '--id', ident)
+    accounts = state / 'accounts'
+    accounts.mkdir(mode=0o700)
+    slot = accounts / 'hidden-account.toml'
+    slot.write_text(f'''version = 1
+operation = "git.fetch"
+url = "https://private.example/hidden-project.git"
+credential_ref = "{header}"
+header = "Authorization"
+max_ttl_seconds = 3600
+''')
+    slot.chmod(0o600)
+    fetch = ['policy', 'grant-git', 'vcs-fetch', '--operation', 'fetch', '--ttl', '1h',
+             '--account', 'hidden-account', '--id', ident]
+    run(*fetch, '--confirm', json.loads(run(*fetch, '-n'))['plan_id'])
+    run('policy', 'grant-git', 'vcs-push', '--operation', 'push', '--ttl', '1h',
+        '--url', 'https://private.example/hidden-project.git', '--id', ident)
     package = ['policy', 'grant-package', 'tools', '--ttl', '1h', '--id', ident,
                '--url', 'https://private.example/hidden-tool.tgz', '--sha256', 'a' * 64]
     review = json.loads(run(*package, '-n'))
@@ -71,13 +84,18 @@ def exercise(bay, base, private):
 
     try:
         frame(b'', 'r routes', ident, '> project')
-        frame(b'?', 'Review saved model and Git routes', 'Esc back')
+        frame(b'?', 'Review model, Git and package routes', 'Esc back')
         frame(b'q', 'r routes', ident)
         page = frame(b'r', 'BAY / Service routes', ident, 'not live access', 'model.chat · eligible',
                      'git.fetch · eligible', 'git.push · eligible', 'package.download · eligible', 'left)', 'Esc back')
         assert all(str(route['expires']).encode() in page for route in routes)
         frame(b'ys\r', 'Service routes', 'Esc back')
+        frame(b'\x1b[F', 'Package pins verify bytes', 'Esc back')
         frame(b'\x1b', 'r routes', ident)
+        slot.write_text(slot.read_text().replace('3600', '1200'))
+        frame(b'r', 'git.fetch · withheld', 'model.chat · eligible', 'git.push · eligible',
+              'package.download · eligible', 'Esc back')
+        frame(b'q', 'r routes', ident)
         header.unlink()
         frame(b'r', 'model.chat · withheld', 'git.push · eligible', 'Esc back')
         frame(b'q', 'r routes', ident)
