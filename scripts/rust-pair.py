@@ -29,6 +29,14 @@ INIT = b'''#!/bin/sh
 set -eu
 trap 'echo pair-init-exit=$?; poweroff -f' EXIT
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+if test -x /status && test "${1:-}" != switched; then
+    # The read-only Git observer needs a pivotable root, not initial ramfs.
+    mount -t tmpfs -o size=640m tmpfs /mnt
+    for path in /*; do
+        test "$path" = /mnt || cp -a "$path" /mnt/
+    done
+    exec switch_root /mnt /pair-init switched
+fi
 mount -t devtmpfs devtmpfs /dev
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
@@ -66,8 +74,15 @@ if test -x /status; then
     # The helpers run with a cleared environment. Prefer glibc's libraries
     # without changing any Alpine library or symlink.
     /ldconfig -X -i -f /dev/null /lab
-    # ramfs reports no available blocks. Give the new registry a bounded,
-    # measurable volume so the normal checkpoint recovery reserve applies.
+    # The Process observer sees merged /usr, never the guest's raw root.
+    mkdir -m 755 -p /usr/include
+    mv /usr/lib/libncursesw.so.6* /lib/
+    mv /usr/lib64/libncursesw.so.6 /usr/lib/
+    cp -p /bin/busybox /usr/bin/busybox
+    ln -s busybox /usr/bin/sh
+    cp -p /lib/ld-musl-x86_64.so.1 /usr/lib/
+    ln -sf ld-musl-x86_64.so.1 /usr/lib/libc.musl-x86_64.so.1
+    # Reserve a separate bounded volume for the registry.
     mkdir /status-home
     mount -t tmpfs -o size=384m,mode=0700,uid=1000,gid=1000 tmpfs /status-home
     cd /status-home
@@ -91,6 +106,12 @@ def assemble(lab, args):
     if args.pinc:
         binaries.update(pinc=args.pinc, status=ROOT / 'tests/pair/status.sh',
                         ldconfig=Path('/usr/bin/ldconfig'))
+        for name in ('bwrap', 'bash'):
+            binaries['usr/bin/' + name] = Path('/usr/bin') / name
+        for name in ('libcap.so.2', 'libgcc_s.so.1', 'libreadline.so.8', 'libc.so.6'):
+            binaries['usr/lib/' + name] = Path('/usr/lib') / name
+        for name in ('libncursesw.so.6', 'ld-linux-x86-64.so.2'):
+            binaries['usr/lib64/' + name] = Path('/usr/lib') / name
     lab.note('pair-input', binaries={name: digest(path) for name, path in binaries.items()},
              kernel=digest(args.boot / 'kernel'), initrd=digest(lab.image))
     # Linux holds the archive and its expanded ramfs simultaneously during
@@ -106,6 +127,8 @@ def assemble(lab, args):
         archive = builder['Newc'](out)
         for name in ['lab', 'lib64']:
             archive.add(name, stat.S_IFDIR | 0o755)
+        if args.pinc:
+            archive.add('usr/lib64', stat.S_IFDIR | 0o755)
         for name, path in binaries.items():
             with path.open('rb') as src:
                 archive.add(name, stat.S_IFREG | 0o555, source=src, size=os.fstat(src.fileno()).st_size)
@@ -170,12 +193,14 @@ def send(children, role, data):
 
 class Status:
     """Relay public pins and readiness, never the signed request or answer."""
+    expected = ['unknown', 'clean', 'dirty', 'clean', 'unknown']
     def __init__(self, children):
         self.children = children
         self.clocks = set()
         self.peers = {}
         self.revoked = set()
-        self.received = False
+        self.observations = []
+        self.requests = set()
 
     def handle(self, role, line):
         if line == b'STATUS clock':
@@ -202,11 +227,17 @@ class Status:
             send(self.children, 'receiver', b'listening')
         elif line.startswith(b'STATUS receipt ') and role == 'receiver':
             receipt = json.loads(line.removeprefix(b'STATUS receipt '))
-            require(not self.received and receipt['source'] == self.peers['sender'][0]
-                    and receipt['status'] == 'unknown', 'incorrect status receipt')
-            self.received = True
+            require(set(receipt) == {'source', 'channel', 'request', 'observed_at', 'expires_at', 'status'}
+                    and receipt['source'] == self.peers['sender'][0] and receipt['channel'] == 'work'
+                    and receipt['request'] not in self.requests
+                    and 0 < receipt['expires_at'] - receipt['observed_at'] <= 120
+                    and b'private-marker' not in line, 'wrong peer, duplicate, stale or expanded receipt')
+            self.requests.add(receipt['request'])
+            self.observations.append(receipt['status'])
+            require(self.observations == self.expected[:len(self.observations)],
+                    f'incorrect status sequence: {self.observations}')
         elif line == b'STATUS revoked':
-            require(role not in self.revoked and (role == 'sender' or self.received),
+            require(role not in self.revoked and (role == 'sender' or self.observations == self.expected),
                     'missing status receipt or repeated revocation')
             self.revoked.add(role)
         else:
@@ -372,9 +403,10 @@ def run(lab, args):
                      executions=2, cached=2, committed=1, revoked='denied')
             print('VM-only placement: recovered one grade (3/4) after worker loss, expiry and decision-writer loss.')
         if args.pinc:
-            lab.note('direct-status', status='unknown', automatic_sends=0,
+            lab.note('direct-status', observations=Status.expected, automatic_sends=0,
                      wrong_helper='denied', after_revocation='denied')
-            print('One-shot peer status: unknown; wrong helper and revoked channel refused on both guests.')
+            print('Approved peer polls:', ', '.join(Status.expected),
+                  '· wrong helper and revoked channel refused on both guests.')
         lab.admit()
         lab.note('pair-verified', transport='PINC', policy='Vera', projection='DefraDB.rs')
     finally:

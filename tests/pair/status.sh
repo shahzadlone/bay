@@ -75,21 +75,41 @@ cp "$helpers/bay-vera" "$helpers/bay-pinc"
 chmod 0500 "$helpers/bay-pinc"
 refused 'pinned PINC or Vera helper refused'
 mv -f ../pinned "$helpers/bay-pinc"
-if test "$1" = sender; then
-    read -r signal
-    test "$signal" = ready
-    exchange </dev/null >/dev/null &
-    server=$!
-    until bound; do kill -0 "$server"; sleep 0.05; done
-    echo STATUS listening
-    wait "$server"
-else
-    echo STATUS ready
-    read -r signal
-    test "$signal" = listening
-    receipt=$(exchange)
-    printf 'STATUS receipt %s\n' "$(printf '%s' "$receipt" | tr -d '\n')"
-fi
+project="$BAY_HOME/workspaces/$id/project"
+for observation in unknown clean dirty restored unsafe; do
+    if test "$1" = sender; then
+        case "$observation" in
+            clean)
+                git -C "$project" init -q -b main --template=
+                echo baseline > "$project/tracked"
+                git -C "$project" add tracked
+                git -C "$project" -c user.name=Fixture -c user.email=git@example.invalid commit -qm seed
+                ;;
+            dirty)
+                echo private-marker > "$project/private-marker"
+                ;;
+            restored)
+                rm "$project/private-marker"
+                ;;
+            unsafe)
+                git -C "$project" config filter.private-marker.clean cat
+                ;;
+        esac
+        read -r signal
+        test "$signal" = ready
+        exchange </dev/null >/dev/null &
+        server=$!
+        until bound; do kill -0 "$server"; sleep 0.05; done
+        echo STATUS listening
+        wait "$server"
+    else
+        echo STATUS ready
+        read -r signal
+        test "$signal" = listening
+        receipt=$(exchange)
+        printf 'STATUS receipt %s\n' "$(printf '%s' "$receipt" | tr -d '\n')"
+    fi
+done
 if bound; then exit 1; fi
 test "$(sent)" -gt "$before"
 before=$(sent)
