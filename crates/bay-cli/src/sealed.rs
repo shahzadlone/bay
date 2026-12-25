@@ -23,6 +23,20 @@ use uuid::Uuid;
 
 const LIMIT: u64 = 1 << 20;
 
+pub(crate) fn export_parent(root: &Path, registry: &File, path: &Path) -> Result<File> {
+    export::destination(root, registry, path)
+}
+
+/// Hold both locks until the host-only export has been published.
+pub(crate) fn export_directory(
+    root: &Path,
+    registry: &File,
+    path: &Path,
+) -> Result<(Option<File>, File)> {
+    let profiles = source::profiles(root, path)?;
+    Ok((profiles, export::destination(root, registry, path)?))
+}
+
 #[derive(Parser)]
 #[command(name = "bay sealed capture")]
 struct Capture {

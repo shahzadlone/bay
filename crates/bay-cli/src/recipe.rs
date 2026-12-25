@@ -28,15 +28,17 @@ pub(crate) struct Recipe {
 #[derive(Parser)]
 #[command(name = "bay recipe")]
 struct Options {
+    #[arg(long, conflicts_with = "install")]
+    bundle: Option<PathBuf>,
     #[arg(long, requires = "artifacts")]
     install: Option<PathBuf>,
     #[arg(long, requires = "install")]
     artifacts: Option<PathBuf>,
     #[arg(long, requires = "install")]
     remove: Option<String>,
-    #[arg(short = 'n', long, requires = "install", conflicts_with = "confirm")]
+    #[arg(short = 'n', long, conflicts_with = "confirm")]
     dry_run: bool,
-    #[arg(long, requires = "install")]
+    #[arg(long)]
     confirm: Option<String>,
 }
 
@@ -120,6 +122,17 @@ fn installation(ws: &Path) -> Result<Option<(u64, u64, i64, i64)>> {
 pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let opt = Options::try_parse_from(args)?;
     let old = current(ws, cfg)?;
+    if let Some(out) = opt.bundle {
+        require!(
+            opt.dry_run || opt.confirm.is_some(),
+            "preview with --dry-run"
+        );
+        return bundle(ws, cfg, &old, &out, opt.confirm.as_deref());
+    }
+    require!(
+        opt.install.is_some() || (!opt.dry_run && opt.confirm.is_none()),
+        "select --install or --bundle"
+    );
     let (Some(path), Some(dir)) = (opt.install, opt.artifacts) else {
         print!("{}", toml::to_string_pretty(&old)?);
         return Ok(());
@@ -186,4 +199,78 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     renameat_with(CWD, stage.path(), CWD, target, flags)?;
     File::open(ws)?.sync_all()?;
     actions::output(&next)
+}
+
+fn bundle(
+    ws: &Path,
+    cfg: &Config,
+    recipe: &Recipe,
+    out: &Path,
+    approval: Option<&str>,
+) -> Result<()> {
+    use std::{io::Write, os::fd::AsRawFd};
+
+    require!(
+        !recipe.tools.is_empty(),
+        "no staged host executables to bundle"
+    );
+    let root = ws.parent().unwrap().parent().unwrap();
+    let registry = store::lock(root)?;
+    let (_profiles, parent) = crate::sealed::export_directory(root, &registry, out)?;
+    let meta = parent.metadata()?;
+    let mut inputs = BTreeMap::new();
+    let mut bytes = 0;
+    for (name, digest) in &recipe.tools {
+        if !inputs.contains_key(digest) {
+            let file = bay_sandbox::tools::installed_file(ws, name)?;
+            bytes += file.metadata()?.len();
+            inputs.insert(digest, file);
+        }
+    }
+    let review = serde_json::json!({
+        "workspace": cfg.id, "out": out, "recipe": recipe, "artifact_bytes": bytes,
+        "effect": "Copy unencrypted standalone executables and tools.toml. No project, private home, credentials, image or grants."
+    });
+    let plan = actions::review_id(
+        cfg,
+        "recipe-bundle",
+        (&review, installation(ws)?, meta.dev(), meta.ino()),
+    )?;
+    let Some(id) = approval else {
+        return actions::output(&serde_json::json!({"plan_id":plan,"review":review}));
+    };
+    require!(id == plan, "bundle review expired");
+    let dir = format!("/proc/self/fd/{}", parent.as_raw_fd());
+    let mut stage = tempfile::Builder::new()
+        .prefix(".bundle-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(dir)?;
+    for (pin, input) in inputs {
+        let path = stage.path().join(pin);
+        let mut file = File::create_new(&path)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        io::copy(&mut input.take((512 << 20) + 1), &mut file)?;
+        file.sync_all()?;
+        require!(inspect(&path)?.1 == *pin, "tool changed during export");
+    }
+    let mut manifest = File::create_new(stage.path().join("tools.toml"))?;
+    manifest.set_permissions(fs::Permissions::from_mode(0o600))?;
+    manifest.write_all(toml::to_string_pretty(recipe)?.as_bytes())?;
+    manifest.sync_all()?;
+    File::open(stage.path())?.sync_all()?;
+    let now = crate::sealed::export_parent(root, &registry, out)?.metadata()?;
+    require!(
+        (now.dev(), now.ino()) == (meta.dev(), meta.ino()),
+        "bundle destination changed"
+    );
+    renameat_with(
+        &parent,
+        stage.path().file_name().unwrap(),
+        &parent,
+        out.file_name().unwrap(),
+        RenameFlags::NOREPLACE,
+    )?;
+    stage.disable_cleanup(true);
+    parent.sync_all()?;
+    actions::output(&review)
 }

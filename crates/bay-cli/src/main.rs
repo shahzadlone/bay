@@ -121,6 +121,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay default --id DRAFT|--clear {-n | --confirm PLAN}   choose only for opening here
   bay manifest                           inspect stopped portable Draft
   bay recipe [--install FILE --artifacts DIR {-n | --confirm PLAN}]
+  bay recipe --bundle NEW_DIRECTORY {-n | --confirm PLAN}
   bay tool list | tool prune SHA256 {-n | --confirm PLAN}
   bay task task-v1|transform-v1 MODULE --module-sha256 HEX --engine-sha256 HEX < TEXT
   bay sealed list | sealed capture SLOT --from FILE --recipient PUBLIC --age BIN --age-sha256 HEX [--portable] -n

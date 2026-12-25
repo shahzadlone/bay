@@ -1001,6 +1001,15 @@ bay recipe --id recovered --install "$lab/tools.toml" --artifacts "$lab/binaries
 
 Installation replaces the staged set atomically. It refuses implicit omissions, changed pins and provider mismatches. It does not change the selected entry. MicroVM tools come from the image, not injected host binaries. The recipe is not a snapshot of host `/usr`.
 
+**Take the binaries with you.** On the stopped source, use a new destination under a private directory outside Bay and every project. Review the distinct artifact bytes and SHA-256 pins. The bundle is **not encrypted**. It contains `tools.toml` and one copy per executable digest, not your project, profiles, login state, VM image or startup policy. Transfer it through trusted storage and compare pins with your independent source review before approving installation.
+
+```sh
+bay recipe --id demo --bundle "$disk/toolkit" -n
+bay recipe --id demo --bundle "$disk/toolkit" --confirm "$bundle_plan"
+bay recipe --id recovered --install "$disk/toolkit/tools.toml" --artifacts "$disk/toolkit" -n
+bay recipe --id recovered --install "$disk/toolkit/tools.toml" --artifacts "$disk/toolkit" --confirm "$install_plan"
+```
+
 **Upgrade a tool.** Save the old recipe and its exact binaries outside the registry. In a separate recipe change just the selected tool's digest. Preview and install from a private directory containing every proposed executable named by its digest. Test the new version in the stopped-and-reopened Bay before wider use. To undo the upgrade, preview the saved recipe again and confirm its new review ID. Other Bays and retained Trials keep their original versions.
 
 **Remove or roll back a shared tool.** Stop the Bay, save its recipe as a private file (0600), and edit a separate copy to omit one tool. Change the startup entry first if it uses that executable. Check scripts yourself: Bay cannot infer indirect dependencies. Use the absolute registry path below. Each preview needs its own confirmation; repeat the same command with `--confirm PLAN_ID` instead of `-n`.

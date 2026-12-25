@@ -199,6 +199,17 @@ fn resolved(ws: &Path, root: &File, path: &str) -> Result<Option<(File, Option<S
     Ok(Some((file, Some(pin.sha256))))
 }
 
+/// Return the validated binary, never the private pin record.
+pub fn installed_file(ws: &Path, name: &str) -> Result<File> {
+    if !NAMES.contains(&name) {
+        return Err(Error::StagedTool);
+    }
+    let mut file =
+        resolve(ws, &directory(ws)?, &format!("tools/{name}"))?.ok_or(Error::StagedTool)?;
+    file.rewind()?;
+    Ok(file)
+}
+
 /// Rehash the artifact for an explicit recipe or migration review.
 pub fn installed_digest(ws: &Path, name: &str) -> Result<Option<String>> {
     if !NAMES.contains(&name) {

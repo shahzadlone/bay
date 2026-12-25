@@ -1589,6 +1589,86 @@ fn combined_draft_recovers_deletions_and_new_private_files() {
 }
 
 #[test]
+fn recipe_bundle_rebuilds_without_original_store_and_checks_approval_and_destination() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let root = f._dir.path();
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+    f.ok(&[
+        "enroll",
+        "source",
+        "--from",
+        ".",
+        "--quiesced",
+        "--omp-binary",
+        "/usr/bin/true",
+        "--pi-binary",
+        "/usr/bin/true",
+        "--yes",
+    ]);
+    let original = f.ok(&["recipe"]);
+    let out = root.join("bundle");
+    let path = out.to_str().unwrap();
+    f.bad(&["recipe", "--bundle", path]);
+    f.bad(&["recipe", "--bundle", "relative", "-n"]);
+    f.bad(&[
+        "recipe",
+        "--bundle",
+        f.src.join("leak").to_str().unwrap(),
+        "-n",
+    ]);
+    f.bad(&[
+        "recipe",
+        "--bundle",
+        f.root.join("leak").to_str().unwrap(),
+        "-n",
+    ]);
+    let preview = f.json(&["recipe", "--bundle", path, "-n"]);
+    assert!(!out.exists());
+    let plan = preview["plan_id"].as_str().unwrap();
+    let other = root.join("other");
+    f.bad(&[
+        "recipe",
+        "--bundle",
+        other.to_str().unwrap(),
+        "--confirm",
+        plan,
+    ]);
+    assert!(!other.exists());
+    let run = ["recipe", "--bundle", path, "--confirm", plan];
+    f.ok(&run);
+    f.bad(&run);
+    let pin = preview["review"]["recipe"]["tools"]["omp"]
+        .as_str()
+        .unwrap();
+    let bytes = fs::read("/usr/bin/true").unwrap();
+    assert_eq!(preview["review"]["artifact_bytes"], bytes.len());
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 2);
+    assert_eq!(fs::read(out.join(pin)).unwrap(), bytes);
+    assert_eq!(
+        fs::metadata(&out).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    let other = Fixture::new();
+    other.enroll();
+    let manifest = out.join("tools.toml");
+    let mut install = vec![
+        "recipe",
+        "--install",
+        manifest.to_str().unwrap(),
+        "--artifacts",
+        path,
+    ];
+    let install_plan = other.json(&install);
+    install.extend(["--confirm", install_plan["plan_id"].as_str().unwrap()]);
+    other.ok(&install);
+    assert_eq!(other.ok(&["recipe"]), original);
+    assert_eq!(
+        fs::read(other.root.join("tool-store").join(pin)).unwrap(),
+        bytes
+    );
+}
+
+#[test]
 fn tool_rebuild_refuses_changed_artifacts_without_replacing_installed_tools() {
     use sha2::{Digest, Sha256};
     let f = Fixture::new();
