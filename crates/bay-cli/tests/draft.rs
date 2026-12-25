@@ -633,6 +633,16 @@ fn credential_review_hides_values_and_rejects_a_replaced_reference() {
         assert_eq!(plan["review"]["route"]["header"], "Authorization");
         plan["plan_id"].as_str().unwrap().to_owned()
     };
+    // Invalid header syntax is knowable only by reading the value. Neither
+    // the preview nor a stale approval may consult it or publish a route.
+    replace("two\nlines");
+    let malformed = preview();
+    assert!(!ws.join("broker.lock").exists());
+    let stale = f.run(&[&grant[..], &["--confirm", "wrong"]].concat());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("grant changed"));
+    f.bad(&[&grant[..], &["--confirm", &malformed]].concat());
+    assert!(!ws.join("broker.json").exists());
+    replace("Bearer unique-fixture");
     let old = preview();
     assert_eq!(preview(), old);
     replace("Bearer unique-fixture");

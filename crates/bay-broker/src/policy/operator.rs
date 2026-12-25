@@ -2,7 +2,7 @@ use super::{
     Active, Approval, Config, FILE, Grant, LOCK, MAX_CONFIG, MAX_TTL, Operation, Record, available,
     open, private, unix_time, workspace,
 };
-use crate::credential::{Credential, Header, Stamp};
+use crate::credential::{Credential, Header, Reference, Stamp};
 use crate::{Error, Result, verify};
 use clap::{Args, Parser};
 use rustix::fs::{FlockOperation, OFlags, flock};
@@ -75,7 +75,7 @@ impl Options {
         Ok(count * unit)
     }
 
-    fn credential(&mut self, ws: &Path, roots: &super::Roots) -> Result<Option<Credential>> {
+    fn credential(&mut self, ws: &Path, roots: &super::Roots) -> Result<Option<Reference>> {
         let Some((header, path)) = self.header.zip(self.credential_ref.take()) else {
             return Ok(None);
         };
@@ -86,7 +86,7 @@ impl Options {
         let mut excluded = vec![registry];
         excluded.extend(roots.source.as_deref());
         excluded.extend(roots.binding.as_deref());
-        Credential::pin(header, path, &excluded).map(Some)
+        Reference::inspect(header, path, &excluded).map(Some)
     }
 }
 
@@ -347,6 +347,7 @@ fn review_grant(
     config: &Config,
     seconds: u64,
     options: &Options,
+    input: Option<&Reference>,
 ) -> Result<Option<File>> {
     let binding = config.binding.as_ref().ok_or(Error::Denied)?;
     let proposed = config.grants.last().ok_or(Error::Denied)?;
@@ -355,13 +356,14 @@ fn review_grant(
     let fields = route.as_object_mut().ok_or(Error::Denied)?;
     fields.remove("status");
     fields.remove("expires");
+    fields.insert("header".into(), json!(input.map(|value| value.header)));
     let review = json!({
         "workspace": binding.id, "generation": binding.generation,
         "route": route, "ttl_seconds": seconds, "scope": proposed.disclosure(),
         "activation": "Changing policy interrupts existing routes. Start a new run for the new policy.",
         "existing_routes": config.grants.len() - 1,
     });
-    let reference = proposed.fields().3.map(Credential::reference);
+    let reference = input.map(Reference::binding);
     let bytes = serde_json::to_vec(&(
         "grant-v1",
         binding,
@@ -449,20 +451,19 @@ fn grant(ws: &Path, command: Command) -> Result<()> {
     };
     config.grants.push(grant);
     config.validate()?;
-    if let Some(Grant::Model { credential, .. } | Grant::Git { credential, .. }) =
-        config.grants.last_mut()
-    {
-        *credential = options.credential(ws, &active.roots)?;
-    }
+    let input = options.credential(ws, &active.roots)?;
     let guard = match guard {
         Some(guard) => guard,
         None => {
-            let Some(guard) = review_grant(ws, &config, seconds, &options)? else {
+            let Some(guard) = review_grant(ws, &config, seconds, &options, input.as_ref())? else {
                 return Ok(());
             };
             guard
         }
     };
+    let (Grant::Model { credential, .. } | Grant::Git { credential, .. }) =
+        config.grants.last_mut().ok_or(Error::Denied)?;
+    *credential = input.map(Reference::approve).transpose()?;
     let proposed = config.grants.last().ok_or(Error::Denied)?;
     eprintln!(
         "{} Changing policy interrupts existing routes; new grants require a new run.",

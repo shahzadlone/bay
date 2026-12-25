@@ -129,18 +129,43 @@ fn read_pinned(pin: &File, stamp: &Stamp) -> Result<Zeroizing<Vec<u8>>> {
     Ok(bytes)
 }
 
-impl Credential {
-    pub fn pin(header: Header, path: PathBuf, excluded: &[&Path]) -> Result<Self> {
+/// A review holds an O_PATH descriptor. It cannot inspect the header value.
+pub(super) struct Reference {
+    pub header: Header,
+    path: PathBuf,
+    stamp: Stamp,
+    pin: File,
+}
+
+impl Reference {
+    pub fn inspect(header: Header, path: PathBuf, excluded: &[&Path]) -> Result<Self> {
         if excluded.iter().any(|root| path.starts_with(root)) {
             return Err(Error::Credential);
         }
         let (pin, stamp) = inspect(&path).map_err(|_| Error::Credential)?;
-        let salt = Uuid::new_v4();
-        let fingerprint = fingerprint(salt, &read_pinned(&pin, &stamp)?);
-        let credential = Self {
+        Ok(Self {
             header,
             path,
             stamp,
+            pin,
+        })
+    }
+
+    pub fn binding(&self) -> (&Path, &Stamp) {
+        (&self.path, &self.stamp)
+    }
+
+    pub fn approve(self) -> Result<Credential> {
+        let current = inspect(&self.path).map_err(|_| Error::Credential)?.1;
+        if current != self.stamp {
+            return Err(Error::Credential);
+        }
+        let salt = Uuid::new_v4();
+        let fingerprint = fingerprint(salt, &read_pinned(&self.pin, &self.stamp)?);
+        let credential = Credential {
+            header: self.header,
+            path: self.path,
+            stamp: self.stamp,
             salt,
             fingerprint,
         };
@@ -149,12 +174,9 @@ impl Credential {
         }
         Ok(credential)
     }
+}
 
-    // Review the operator reference, never the value or its salted fingerprint.
-    pub(super) fn reference(&self) -> (&Path, &Stamp) {
-        (&self.path, &self.stamp)
-    }
-
+impl Credential {
     pub fn current(&self) -> bool {
         inspect(&self.path).is_ok_and(|(_, stamp)| stamp == self.stamp)
     }

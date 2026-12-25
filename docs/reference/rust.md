@@ -705,6 +705,8 @@ Press **r** in `bay -i` to review the selected workspace's saved service routes.
 
 The broker refuses redirects instead of sending credentials to a new destination. Withdrawal interrupts active streams, but cannot recall bytes already sent or undo an upstream operation. Use trusted endpoints only; filtering a literal credential cannot prevent a service from returning a transformed copy.
 
+A grant preview checks the credential reference's location, permissions and file identity **without reading its value**. Only a current confirmation or direct grant reads and validates the header. An invalid header can therefore pass preview but will never activate. Replacing the reference requires another review.
+
 Prevent new launches and grants while handling an incident. Shutdown and withdrawal are separate: Bay still attempts withdrawal if shutdown fails, and a failed withdrawal does not undo shutdown. The sweep refuses to modify unverified workspace policies and continues with other entries. On nonzero exit check both the workload and `bay policy list --id UUID`, resolve any missing or invalid registrations and repeat. This is not a persistent lockout.
 
 Configure the private OMP provider with the sandbox base URL `http://127.0.0.1:48891/local/v1` and model `demo` before opening. The example assumes a trusted compatible host service on port 8080. Your host subscriptions, login databases and home are **not inherited**. `bay entry status` inspects the selection. Bay supplies the session ID or exact resume path; don't add `--continue` to that preset. `bay entry select UUID` chooses existing history; `bay entry reset` forgets the selection, not the transcript.
