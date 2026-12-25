@@ -494,6 +494,8 @@ Tracking authorizes **reading only that absolute path** for comparison. The file
 
 `bay status demo`, `bay plan demo` (`source_notices`) and a cold interactive open check for drift. Pinned revisions don't follow changes. For continuous notifications run `bay profile watch --channel editor` in a host terminal. It checks every five seconds, prints only channel and state transitions, and exits on Ctrl-C or when untracked. It doesn't wake a Bay. No watcher is needed to catch changes at next open.
 
+For an optional desktop alert use `bay profile watch --channel editor --desktop`. On Linux this needs `/usr/bin/gdbus`, an explicit local Unix session bus and a desktop notification service. Alerts may appear on a lock screen. They distinguish a change from an unavailable source but omit channel, workspace, paths, content and errors. Repeated edits while already changed do not repeat the alert. If delivery fails the terminal watcher continues. There is no background service or automatic approval.
+
 After editing the source, review and publish the exact new bytes, then review adoption in each stopped Bay. The two approvals are independent. Publication alone changes neither a running session nor its next approved entry. A later edit requires another publication review.
 
 ```sh

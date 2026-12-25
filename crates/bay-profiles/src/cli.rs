@@ -73,7 +73,13 @@ enum Command {
     /// Review and publish the latest tracked source to the local channel.
     Update(tracking::Review),
     /// Watch one tracked source in the foreground; never publish or install.
-    Watch(Named),
+    Watch {
+        #[command(flatten)]
+        name: Named,
+        /// Send generic alerts to the host's local desktop session bus.
+        #[arg(long)]
+        desktop: bool,
+    },
     /// Stop reading a source; leave the installed copies untouched.
     Untrack(tracking::Review),
     /// Publish only the captured bytes of a matching review.
@@ -147,7 +153,9 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
         Command::Update(review) => {
             return tracking::change(root, review, tracking::Action::Update, out);
         }
-        Command::Watch(name) => return tracking::watch(root, &name.channel, out),
+        Command::Watch { name, desktop } => {
+            return tracking::watch(root, &name.channel, desktop, out);
+        }
         Command::Untrack(review) => {
             return tracking::change(root, review, tracking::Action::Untrack, out);
         }
@@ -268,7 +276,7 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
         | Command::Track { .. }
         | Command::Update(_)
         | Command::Untrack(_)
-        | Command::Watch(_) => unreachable!(),
+        | Command::Watch { .. } => unreachable!(),
     }
     Ok(())
 }

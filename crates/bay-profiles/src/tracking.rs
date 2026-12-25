@@ -234,9 +234,55 @@ fn observe(root: &Path, name: &str) -> Result<State> {
     Ok(State::Changed(candidate.id()?))
 }
 
+// Only fixed strings cross the desktop boundary, including on failures.
+// Never let GLib discover or start a session bus on behalf of this command.
+fn desktop_alert(unavailable: bool) -> bool {
+    use std::process::{Command, Stdio};
+    let Ok(address) = std::env::var("DBUS_SESSION_BUS_ADDRESS") else {
+        return false;
+    };
+    if !address.starts_with("unix:path=/") || address.contains(';') {
+        return false;
+    }
+    let body = if unavailable {
+        "A profile source is unavailable. Approved files are unchanged."
+    } else {
+        "A profile source changed. Review it in the host terminal."
+    };
+    Command::new("/usr/bin/gdbus")
+        .current_dir("/")
+        .env_clear()
+        .env("DBUS_SESSION_BUS_ADDRESS", address)
+        .args([
+            "call",
+            "--session",
+            "--timeout",
+            "2",
+            "--dest",
+            "org.freedesktop.Notifications",
+            "--object-path",
+            "/org/freedesktop/Notifications",
+            "--method",
+            "org.freedesktop.Notifications.Notify",
+            "Bay",
+            "0",
+            "",
+            "Bay profile",
+            body,
+            "[]",
+            "{}",
+            "5000",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
 /// Foreground, opt-in, redacted notifications. Release the catalog lock
 /// between observations so publication and untracking are never blocked.
-pub(super) fn watch(root: &Path, name: &str, out: &mut dyn Write) -> Result<()> {
+pub(super) fn watch(root: &Path, name: &str, desktop: bool, out: &mut dyn Write) -> Result<()> {
     require(is_name(name), "invalid channel")?;
     let registry = owner(root)?;
     let mut previous = None;
@@ -255,6 +301,22 @@ pub(super) fn watch(root: &Path, name: &str, out: &mut dyn Write) -> Result<()> 
             };
             writeln!(out, "@{name} {label}")?;
             out.flush()?;
+            // A busy editor can produce a new digest on every poll. Alert on
+            // entering a problem state, not on every revision within it.
+            if desktop
+                && !matches!(state, Some(State::Current))
+                && !matches!(
+                    (&previous, &state),
+                    (Some(Some(State::Changed(_))), Some(State::Changed(_)))
+                )
+                && !desktop_alert(state.is_none())
+            {
+                writeln!(
+                    out,
+                    "Desktop alert unavailable; continuing in this terminal."
+                )?;
+                out.flush()?;
+            }
             previous = Some(state);
         }
         std::thread::sleep(std::time::Duration::from_secs(5));
