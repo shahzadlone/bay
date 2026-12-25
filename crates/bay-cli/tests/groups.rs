@@ -1,7 +1,7 @@
 use serde_json::Value;
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::PathBuf,
     process::{Command, Output},
 };
@@ -506,6 +506,24 @@ fn whole_group_fork_publishes_one_independent_offline_registry() {
     ];
     let preview =
         || serde_json::from_str::<Value>(&host.ok(&[&args[..], &["-n"]].concat())).unwrap();
+    for name in [
+        "locked.bay-vault",
+        "locked.bay-vault.cipher",
+        "locked.bay-vault/nested",
+        "locked.bay-vault.cipher/nested",
+    ] {
+        let dest = base.join(name);
+        if dest.parent() != Some(base) {
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(dest.parent().unwrap())
+                .unwrap();
+        }
+        let mut invalid = args;
+        invalid[5] = dest.to_str().unwrap();
+        host.reject(&[&invalid[..], &["-n"]].concat());
+        assert!(!dest.exists());
+    }
     let plan = preview();
     assert_eq!(plan["review"]["source_group"], group["id"]);
     assert_eq!(plan["review"]["members"].as_array().unwrap().len(), 2);

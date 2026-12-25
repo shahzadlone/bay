@@ -43,6 +43,9 @@ fn binding(root: &Path, opts: &Options, parent: &Path) -> Result<String> {
             && matches!(opts.out.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
         "choose a new absolute registry outside BAY_HOME"
     );
+    // A whole registry must be published as a new directory. It cannot
+    // simultaneously be an already mounted vault or its backing directory.
+    crate::vault::admit(&opts.out)?;
     require!(
         key.is_file() && key.nlink() == 1 && opts.key.canonicalize()? == opts.key,
         "use an absolute standalone recovery key"
