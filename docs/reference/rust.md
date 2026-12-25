@@ -835,6 +835,8 @@ Balanced is a broker, not open Internet. Every process in a run can use that run
 
 ### Reproduce the private OMP pilot
 
+Use the **host** build of OMP. The runner uses `readelf` (binutils) to check for a missing program loader before opening Herdr or starting a model. A musl build intended for an Alpine guest won't run in a glibc-only Process environment. This check does not verify the binary's origin or its other library dependencies.
+
 Use the [extracted host](#build-a-private-preview-kit), a trusted standalone OMP executable and a private copy of the [lab fixtures](../../tests/e2e/lab.py). The fixture root must contain `bin/herdr`; `--qwen` also needs `llama/llama-server`, its libraries and the pinned `cache/qwen-verified.gguf`. Use Linux x86-64 with `libseccomp.so.2`, Git, Python and the Process prerequisites above. Do **not** substitute your normal Herdr socket or agent home. The scope caps the entire experiment, not each Bay.
 
 ```sh

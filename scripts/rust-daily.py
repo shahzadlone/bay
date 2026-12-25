@@ -1910,6 +1910,18 @@ def continuation(lab, args):
     require(all(Path(p).read_text() == 'fixture' for p in lab.canary_paths), 'canary changed')
 
 
+def check_process_omp(parser, path):
+    # Do not execute the input on the host, even for --version.
+    headers = subprocess.run(['readelf', '-lW', path], env={'LC_ALL': 'C', 'PATH': '/usr/bin:/bin'},
+                             capture_output=True, timeout=10)
+    if headers.returncode or b'Program Headers:' not in headers.stdout:
+        parser.error('--omp requires a standalone Linux ELF binary')
+    if re.search(rb'^\s*INTERP\s', headers.stdout, re.M):
+        interpreter = re.search(rb'Requesting program interpreter: ([^]]+)\]', headers.stdout)
+        if not interpreter or not os.path.isfile(interpreter[1]):
+            parser.error('--omp needs a locally available Process loader; use the host build, not the guest image binary')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('bay', 'omp'):
@@ -1961,6 +1973,8 @@ def main():
     if (isolated or args.fixed_context_only or args.nested_only or args.write_only or args.daily_v2 or args.daily_v3) and not args.qwen3:
         parser.error('selected model drill requires --qwen3')
     require(__debug__ and os.getuid() != 0, 'run unprivileged without -O')
+    if not args.fixed_context_only:
+        check_process_omp(parser, args.omp)
     # Overlapping agents and long resumed prompts use the smaller prefill
     # microbatch. Keep the same context window and admission gates.
     args.scenario = 'daily'
