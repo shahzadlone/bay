@@ -261,6 +261,88 @@ fn group_graph_requires_owner_and_revision_but_never_starts_the_member() {
 }
 
 #[test]
+fn advancing_a_pinned_copy_is_offset_bound_across_reconnects() {
+    use bay_execution::{TRANSFER_ADVANCE, TRANSFER_INSPECT, TransferPhase};
+    use std::os::unix::fs::PermissionsExt;
+    let h = Host::new();
+    let dir = h.dir.path();
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let owner = h.cli(&["owner"]);
+    let key = dir.join("key");
+    let key = key.to_str().unwrap();
+    let source = dir.join("archive");
+    let from = source.to_str().unwrap();
+    let out = dir.join("copy");
+    let to = out.to_str().unwrap();
+    fs::write(h.workspace().join("project/blob"), vec![27u8; 3 << 20]).unwrap();
+    h.cli(&["keygen", key]);
+    h.cli(&["export", "--id", "trial", "--key", key, "--out", from]);
+    let bytes = fs::read(from).unwrap();
+    let pin = format!("{:x}", Sha256::digest(&bytes));
+    let begin: serde_json::Value = serde_json::from_str(&h.cli(&[
+        "transfer",
+        "--key",
+        key,
+        "--out",
+        to,
+        "--sha256",
+        &pin,
+        "--max-chunks",
+        "1",
+        from,
+    ]))
+    .unwrap();
+    let id = begin["transfer_id"].as_str().unwrap();
+    let transfer = id.parse().unwrap();
+    let mut args = [
+        "transfer", "--key", key, "--out", to, "--resume", id, "--sha256", &pin, from,
+    ];
+    let mut watch = h.pipe(&args, TRANSFER_INSPECT);
+    let prior = watch.client.inspect_transfer(&owner, transfer).unwrap();
+    let action = |name: &str| Action::TransferAdvance {
+        owner: name.into(),
+        transfer,
+        verified_bytes: prior.verified_bytes,
+    };
+    assert_eq!(watch.call(action(&owner), &[]).0.state, State::PolicyDenied);
+    assert_eq!(
+        h.connect().call(action(&owner), &[]).0.state,
+        State::Unsupported
+    );
+    args[0] = "advance";
+    let mut step = h.pipe(&args, TRANSFER_ADVANCE);
+    assert_eq!(step.call(action("foreign"), &[]).0.state, State::Stale);
+    assert_eq!(
+        step.call(action(&owner), b"extra").0.state,
+        State::PolicyDenied
+    );
+    let payload = dir.join(format!(".bay-transfer-{id}/payload"));
+    let mut staged = fs::OpenOptions::new().append(true).open(&payload).unwrap();
+    staged.write_all(&bytes[1 << 20..(1 << 20) + 13]).unwrap();
+    drop(staged);
+    assert_eq!(
+        step.client
+            .advance_transfer(&owner, &prior)
+            .unwrap()
+            .verified_bytes,
+        2 << 20
+    );
+    drop(step);
+    let mut step = h.pipe(&args, TRANSFER_ADVANCE);
+    assert_eq!(step.call(action(&owner), &[]).0.state, State::Stale);
+    assert_eq!(payload.metadata().unwrap().len(), 2 << 20);
+    assert!(!out.exists());
+    let progress = step.client.inspect_transfer(&owner, transfer).unwrap();
+    let next = step.client.advance_transfer(&owner, &progress).unwrap();
+    assert_eq!(next.verified_bytes, 3 << 20);
+    assert!(!out.exists());
+    let complete = step.client.advance_transfer(&owner, &next).unwrap();
+    assert_eq!(complete.phase, TransferPhase::Complete);
+    assert!(step.client.advance_transfer(&owner, &next).is_err());
+    assert_eq!(fs::read(out).unwrap(), bytes);
+}
+
+#[test]
 fn transfer_pipe_can_only_observe_one_preselected_copy() {
     use bay_execution::{TRANSFER_INSPECT, TransferPhase};
     use std::os::unix::fs::PermissionsExt;
@@ -359,7 +441,15 @@ fn transfer_pipe_can_only_observe_one_preselected_copy() {
     let uid = started["transfer_id"].as_str().unwrap();
     let resume = [&begin[..], &["--resume", uid]].concat();
     let mut watch = h.pipe(&resume, TRANSFER_INSPECT);
+    let mut args = resume.clone();
+    args[0] = "advance";
+    let mut step = h.pipe(&args, bay_execution::TRANSFER_ADVANCE);
+    let prior = step
+        .client
+        .inspect_transfer(&owner, uid.parse().unwrap())
+        .unwrap();
     h.cli(&[&resume[..], &["--cancel"]].concat());
+    assert!(step.client.advance_transfer(&owner, &prior).is_err());
     let stopped = watch
         .client
         .inspect_transfer(&owner, uid.parse().unwrap())

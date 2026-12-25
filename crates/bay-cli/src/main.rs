@@ -71,6 +71,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay exec ID -- COMMAND ...             batch command on stopped workspace
   bay adapter                            private framed host stdio (v1)
   bay adapter transfer --resume ID --key KEY --out DEST ARCHIVE    read-only observation pipe
+  bay adapter advance --resume ID --sha256 SHA --key KEY --out DEST ARCHIVE    one chunk per request
   bay trial create | list | inspect | exec | import | promote | discard
   bay checkpoint [--save-anyway] [--label TEXT]   save a recovery point
   bay checkpoint create --scope host|paired --quiesced [--name TEXT] [-n | --confirm PLAN]

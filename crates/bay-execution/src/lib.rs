@@ -6,7 +6,7 @@ pub use group::{
     GroupWriters, MemberCheck, Resource, WriterReview,
 };
 mod progress;
-pub use progress::{TRANSFER_INSPECT, TransferPhase, TransferProgress};
+pub use progress::{TRANSFER_ADVANCE, TRANSFER_INSPECT, TransferPhase, TransferProgress};
 mod pipes;
 mod transfer;
 pub use pipes::{Control, Output};
@@ -111,6 +111,11 @@ pub struct Provision {
 #[derive(Deserialize, Serialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    TransferAdvance {
+        owner: String,
+        transfer: Uuid,
+        verified_bytes: u64,
+    },
     TransferInspect {
         owner: String,
         transfer: Uuid,

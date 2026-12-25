@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use uuid::Uuid;
 
 pub const TRANSFER_INSPECT: &str = "transfer_inspect_v1";
+pub const TRANSFER_ADVANCE: &str = "transfer_advance_v1";
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -64,7 +65,44 @@ where
 {
     /// Pass the trusted registry owner and ID returned by the original transfer.
     pub fn inspect_transfer(&mut self, owner: &str, transfer: Uuid) -> Result<TransferProgress> {
-        if !self.welcome.features.iter().any(|f| f == TRANSFER_INSPECT) {
+        self.transfer_request(owner, transfer, None)
+    }
+
+    /// Advance one chunk from a previously verified observation. On a lost
+    /// reply inspect again; do not infer progress from a disconnected pipe.
+    pub fn advance_transfer(
+        &mut self,
+        owner: &str,
+        prior: &TransferProgress,
+    ) -> Result<TransferProgress> {
+        if !prior.valid(prior.transfer_id)
+            || !matches!(prior.phase, TransferPhase::Paused | TransferPhase::Staged)
+        {
+            return Err(Error::Transfer(State::Stale));
+        }
+        let next = self.transfer_request(owner, prior.transfer_id, Some(prior.verified_bytes))?;
+        if next.total_bytes != prior.total_bytes
+            || next.verified_bytes
+                != prior.verified_bytes + prior.missing_bytes.min(prior.chunk_bytes)
+            || !matches!(next.phase, TransferPhase::Paused | TransferPhase::Complete)
+        {
+            return Err(Error::Frame);
+        }
+        Ok(next)
+    }
+
+    fn transfer_request(
+        &mut self,
+        owner: &str,
+        transfer: Uuid,
+        offset: Option<u64>,
+    ) -> Result<TransferProgress> {
+        let feature = if offset.is_some() {
+            TRANSFER_ADVANCE
+        } else {
+            TRANSFER_INSPECT
+        };
+        if !self.welcome.features.iter().any(|f| f == feature) {
             return Err(Error::Unsupported);
         }
         if owner != self.welcome.owner {
@@ -72,9 +110,16 @@ where
         }
         let request = Request {
             request: Uuid::new_v4(),
-            action: Action::TransferInspect {
-                owner: owner.into(),
-                transfer,
+            action: match offset {
+                Some(verified_bytes) => Action::TransferAdvance {
+                    owner: owner.into(),
+                    transfer,
+                    verified_bytes,
+                },
+                None => Action::TransferInspect {
+                    owner: owner.into(),
+                    transfer,
+                },
             },
         };
         let (reply, out, err) = self.call(&request, &[])?;

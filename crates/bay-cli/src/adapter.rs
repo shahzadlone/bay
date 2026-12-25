@@ -17,16 +17,27 @@ use std::{
 use uuid::Uuid;
 
 pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
-    let observer = match args {
-        [] => None,
-        [cmd, ..] if cmd == "transfer" => Some(bay_transfer::TransferObserver::bind(args)?),
+    let step;
+    let read_only;
+    let (observer, advance) = match args {
+        [] => (None, None),
+        [cmd, ..] if cmd == "transfer" => {
+            read_only = bay_transfer::TransferObserver::bind(args)?;
+            (Some(&read_only), None)
+        }
+        [cmd, ..] if cmd == "advance" => {
+            step = bay_transfer::TransferStep::bind(args)?;
+            (Some(step.observer()), Some(&step))
+        }
         _ => {
             return Err(crate::Error::Refused(
-                "expected adapter or adapter transfer".into(),
+                "expected adapter, adapter transfer or adapter advance".into(),
             ));
         }
     };
-    let features: &[&str] = if observer.is_some() {
+    let features: &[&str] = if advance.is_some() {
+        &[api::TRANSFER_INSPECT, api::TRANSFER_ADVANCE]
+    } else if observer.is_some() {
         &[api::TRANSFER_INSPECT]
     } else {
         api::FEATURES
@@ -36,6 +47,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     let hello: Hello = api::read_json(&mut reader)?;
     require!(
         hello.major == 1
+            && (advance.is_none() || hello.required.iter().any(|s| s == api::TRANSFER_ADVANCE))
             && hello
                 .required
                 .iter()
@@ -57,24 +69,16 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         let req: Request = api::read_json(&mut reader)?;
         let bytes = Kind::Input.read(&mut reader)?;
         let mut response = Response::new(req.request);
-        if let Some(bound) = &observer {
-            response.meta.state = match req.action {
-                Action::TransferInspect {
-                    owner: expected,
-                    transfer,
-                } if bytes.is_empty() => {
-                    if !bound.matches(transfer) || owner != expected || store::owner(root)? != owner
-                    {
-                        State::Stale
-                    } else if let Ok(progress) = bound.inspect(root) {
-                        response.out = progress;
-                        State::Ready
-                    } else {
-                        State::SetupFailed
-                    }
-                }
-                _ => State::PolicyDenied,
-            };
+        if let Some(bound) = observer {
+            response.meta.state = transfer_request(
+                root,
+                &owner,
+                bound,
+                advance,
+                req.action,
+                &bytes,
+                &mut response.out,
+            )?;
         } else if dispatch(root, req.action, &bytes, &mut response).is_err() {
             response = Response::new(req.request);
         }
@@ -85,6 +89,48 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     }
     Ok(())
 }
+
+fn transfer_request(
+    root: &Path,
+    owner: &str,
+    bound: &bay_transfer::TransferObserver,
+    advance: Option<&bay_transfer::TransferStep>,
+    action: Action,
+    input: &[u8],
+    out: &mut Vec<u8>,
+) -> Result<State> {
+    if !input.is_empty() {
+        return Ok(State::PolicyDenied);
+    }
+    let (expected, transfer, step) = match (action, advance) {
+        (Action::TransferInspect { owner, transfer }, _) => (owner, transfer, None),
+        (
+            Action::TransferAdvance {
+                owner,
+                transfer,
+                verified_bytes,
+            },
+            Some(step),
+        ) => (owner, transfer, Some((step, verified_bytes))),
+        _ => return Ok(State::PolicyDenied),
+    };
+    if !bound.matches(transfer) || owner != expected || store::owner(root)? != owner {
+        return Ok(State::Stale);
+    }
+    let result = match step {
+        Some((step, offset)) => step.advance(root, offset),
+        None => bound.inspect(root).map(Some),
+    };
+    Ok(match result {
+        Ok(Some(progress)) => {
+            *out = progress;
+            State::Ready
+        }
+        Ok(None) => State::Stale,
+        Err(_) => State::SetupFailed,
+    })
+}
+
 struct Response {
     meta: Reply,
     out: Vec<u8>,
@@ -181,7 +227,7 @@ pub(crate) fn trial_exec(root: &Path, id: Uuid, argv: Vec<String>) -> Result<()>
 fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) -> Result<()> {
     use crate::group::Observation;
     let id = match action {
-        Action::TransferInspect { .. } => {
+        Action::TransferInspect { .. } | Action::TransferAdvance { .. } => {
             response.meta.state = State::Unsupported;
             return Ok(());
         }

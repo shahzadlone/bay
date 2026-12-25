@@ -154,6 +154,60 @@ impl TransferObserver {
     }
 }
 
+/// Explicit launcher authority for one already pinned journal. Never offered
+/// by the read-only transfer observer.
+pub struct TransferStep(TransferObserver);
+
+impl TransferStep {
+    pub fn bind(args: &[String]) -> Result<Self> {
+        let mut observer = TransferObserver::bind(args)?;
+        if !observer
+            .0
+            .sha256
+            .as_deref()
+            .is_some_and(bay_core::valid_digest)
+        {
+            return Err(Error::WrongDigest);
+        }
+        observer.0.max_chunks = NonZeroU64::new(1);
+        Ok(Self(observer))
+    }
+
+    pub fn observer(&self) -> &TransferObserver {
+        &self.0
+    }
+
+    pub fn advance(&self, root: &Path, expected: u64) -> Result<Option<Vec<u8>>> {
+        let args = &self.0.0;
+        let key = storage::key(&args.key)?;
+        let plan = Plan::new(root, args)?;
+        let stage = Stage::resume(&plan, &key, false)?;
+        if stage.cancelled || stage.published {
+            return Ok(None);
+        }
+        // Compare under the journal lock. Only a complete final chunk can
+        // have an unaligned verified offset. copy authenticates all prior
+        // chunks before extending the prefix, including any torn tail.
+        let present = stage.payload.metadata()?.len();
+        let offset = if present == plan.size {
+            present
+        } else {
+            present / CHUNK * CHUNK
+        };
+        if expected != offset {
+            return Ok(None);
+        }
+        let progress = stage.publish_step(&plan, args, &key)?;
+        let observed = Progress::new(
+            plan.id,
+            plan.size,
+            progress.verified_bytes,
+            progress.verified_bytes,
+        );
+        Ok(Some(serde_json::to_vec(&observed)?))
+    }
+}
+
 struct Plan {
     id: Uuid,
     source: File,
@@ -506,6 +560,20 @@ impl Stage {
         Ok(())
     }
 
+    fn publish_step(mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Progress> {
+        let progress = if self.published {
+            Progress::new(plan.id, plan.size, plan.size, plan.size)
+        } else {
+            self.copy(plan, args)?
+        };
+        if progress.missing_bytes == 0 {
+            self.finish(plan, args, key)?;
+        } else {
+            plan.recheck(args)?;
+        }
+        Ok(progress)
+    }
+
     fn finish(mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<()> {
         self.verify_complete(plan, args, key)?;
         if !self.published {
@@ -528,7 +596,7 @@ pub(super) fn transfer(root: &Path, args: &Args) -> Result<Progress> {
     let key = storage::key(&args.key)?;
     let plan = Plan::new(root, args)?;
     let observe = args.inspect || (args.begin.is_some() && plan.stage.try_exists()?);
-    let mut stage = if args.resume.is_some() || observe {
+    let stage = if args.resume.is_some() || observe {
         Stage::resume(&plan, &key, observe)?
     } else {
         Stage::begin(root, args, &plan, &key)?
@@ -539,15 +607,5 @@ pub(super) fn transfer(root: &Path, args: &Args) -> Result<Progress> {
     if observe || args.cancel {
         return stage.inspect(&plan, args, &key);
     }
-    let progress = if stage.published {
-        Progress::new(plan.id, plan.size, plan.size, plan.size)
-    } else {
-        stage.copy(&plan, args)?
-    };
-    if progress.missing_bytes == 0 {
-        stage.finish(&plan, args, &key)?;
-    } else {
-        plan.recheck(args)?;
-    }
-    Ok(progress)
+    stage.publish_step(&plan, args, &key)
 }

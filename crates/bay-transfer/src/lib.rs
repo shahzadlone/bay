@@ -7,7 +7,7 @@ pub use group::{GroupKit, StagedGroup, stage_group};
 mod incremental;
 mod legacy;
 mod resume;
-pub use resume::TransferObserver;
+pub use resume::{TransferObserver, TransferStep};
 mod session;
 pub use session::{open_session, seal_session};
 mod storage;
