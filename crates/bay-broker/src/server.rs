@@ -9,6 +9,7 @@ use hyper::http::request::Parts;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
+use sha2::{Digest, Sha256};
 use std::convert::Infallible;
 use std::fs::File;
 use std::pin::Pin;
@@ -24,6 +25,7 @@ use uuid::Uuid;
 
 const MAX_CLIENTS: usize = 8;
 const MAX_JSON: usize = 4 << 20;
+const MAX_PACKAGE: usize = 16 << 20;
 const MAX_GIT: usize = 512 << 20;
 const MAX_HEAD: usize = 32 << 10;
 const MAX_REQUEST_TIME: Duration = Duration::from_secs(10 * 60);
@@ -170,6 +172,12 @@ fn reply_type(
     {
         return Err(Error::Rejected);
     }
+    if matches!(service, Service::Package(_)) {
+        if response.status() != StatusCode::OK || headers.contains_key(header::CONTENT_RANGE) {
+            return Err(Error::Rejected);
+        }
+        return Ok(Some("application/octet-stream"));
+    }
     let Some(value) = single(headers, "content-type").map_err(|_| Error::Rejected)? else {
         return Ok(None);
     };
@@ -178,6 +186,7 @@ fn reply_type(
     }
     let media = value.split(';').next().unwrap_or_default().trim();
     let expected = match service {
+        Service::Package(_) => unreachable!(),
         Service::Model(_)
             if method == Method::POST && media.eq_ignore_ascii_case("text/event-stream") =>
         {
@@ -283,6 +292,27 @@ impl Session {
         }
         let response = timeout(Duration::from_secs(120), sender.send_request(upstream)).await??;
         let content_type = reply_type(&response, &route.service, &parts.method, secret.as_ref());
+        if let Service::Package(digest) = &route.service {
+            let result = match content_type {
+                Ok(_) => package(response.into_body(), digest).await,
+                Err(e) => Err(e),
+            };
+            if let Some((audit, id)) = intent {
+                audit.record(
+                    id,
+                    if result.is_ok() {
+                        "accepted"
+                    } else {
+                        "rejected"
+                    },
+                    scope,
+                )?;
+            }
+            if self.revoked(policy) {
+                return Err(Error::Denied);
+            }
+            return result;
+        }
         if let Some((audit, id)) = intent {
             let result = if content_type.is_ok() {
                 "accepted"
@@ -411,21 +441,54 @@ impl Body for Guarded {
     }
 }
 
+// Withhold every byte until the complete artifact matches the operator's pin.
+// No provider headers, trailers or error documents cross into the workspace.
+async fn package(body: Incoming, digest: &str) -> Result<Response<Payload>> {
+    let data = Limited::new(body, MAX_PACKAGE)
+        .collect()
+        .await
+        .map_err(|_| Error::Rejected)?
+        .to_bytes();
+    if data.is_empty() || format!("{:x}", Sha256::digest(&data)) != digest {
+        return Err(Error::Rejected);
+    }
+    Ok(Response::builder()
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(full(data))?)
+}
+
 async fn prepare(
     route: &Route,
     parts: &Parts,
     path: &str,
     body: Incoming,
 ) -> Result<Request<Payload>> {
-    let tail = path
-        .strip_prefix(&route.endpoint.path[1..])
-        .ok_or(Error::Denied)?;
+    let tail = if matches!(route.service, Service::Package(_)) {
+        path.strip_prefix("package")
+    } else {
+        path.strip_prefix(&route.endpoint.path[1..])
+    }
+    .ok_or(Error::Denied)?;
     let content_type = single(&parts.headers, "content-type")?;
     let encoding = single(&parts.headers, "content-encoding")?;
     let mut request = Request::builder()
         .method(&parts.method)
         .header(header::HOST, route.endpoint.authority.as_str());
     match &route.service {
+        Service::Package(_) => {
+            if parts.method != Method::GET
+                || !tail.is_empty()
+                || encoding.is_some()
+                || body.size_hint().exact() != Some(0)
+                || parts.headers.contains_key(header::RANGE)
+            {
+                return Err(Error::Denied);
+            }
+            Ok(request
+                .uri(route.endpoint.path.as_str())
+                .body(full(Bytes::new()))?)
+        }
         Service::Model(model) => {
             if parts.method != Method::POST
                 || !tail.is_empty()

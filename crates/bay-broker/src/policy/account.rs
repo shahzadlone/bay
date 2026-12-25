@@ -77,6 +77,7 @@ pub(super) fn resolve(ws: &Path, name: &str, service: &Service, ttl: u64) -> Res
     let account: Account = toml::from_str(std::str::from_utf8(&bytes).map_err(|_| invalid())?)
         .map_err(|_| invalid())?;
     let (operation, model) = match service {
+        Service::Package(_) => return Err(Error::Denied),
         Service::Model(model) => ("model.chat", Some(model)),
         Service::Git(Operation::Fetch) => ("git.fetch", None),
         Service::Git(Operation::Push) => ("git.push", None),

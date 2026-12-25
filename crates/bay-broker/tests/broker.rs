@@ -87,6 +87,90 @@ fn read_exact_upstream(listener: &TcpListener) -> (TcpStream, String, String) {
 }
 
 #[test]
+fn package_route_only_discloses_the_complete_pinned_artifact() {
+    let ws = tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let pin = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    approve(
+        ws.path(),
+        json!([{"kind":"package", "name":"pkg", "expires": now()+60,
+        "sha256":pin,"url":format!("http://{}/mirror/tool.tgz",listener.local_addr().unwrap())}]),
+    );
+    let broker = start(ws.path()).unwrap();
+    let path = "/pkg/package";
+    for (method, target, headers, body) in [
+        ("POST", path, "", ""),
+        ("GET", "/pkg/mirror/tool.tgz", "", ""),
+        ("GET", "/pkg/package?q=secret", "", ""),
+        ("GET", path, "Range: bytes=1-2\r\n", ""),
+        ("GET", path, "", "secret"),
+    ] {
+        response(request(&broker, method, target, headers, body), 403);
+    }
+    let replies = [
+        ("200 OK", "Content-Length: 3\r\n", "abc", 200),
+        (
+            "200 OK",
+            "Transfer-Encoding: chunked\r\n",
+            "1\r\na\r\n2\r\nbc\r\n0\r\n\r\n",
+            200,
+        ),
+        ("200 OK", "Content-Length: 3\r\n", "bad", 502),
+        ("200 OK", "Content-Length: 4\r\n", "abc", 502),
+        (
+            "200 OK",
+            "Content-Range: bytes 0-2/10\r\nContent-Length: 3\r\n",
+            "abc",
+            502,
+        ),
+        ("206 Partial Content", "Content-Length: 3\r\n", "abc", 502),
+        (
+            "302 Found",
+            "Location: /other\r\nContent-Length: 3\r\n",
+            "abc",
+            502,
+        ),
+        (
+            "200 OK",
+            "Content-Encoding: gzip\r\nContent-Length: 3\r\n",
+            "abc",
+            502,
+        ),
+    ];
+    let witness = thread::spawn(move || {
+        for (status, fields, data, _) in replies {
+            let (mut stream, head, body) = read_upstream(&listener);
+            assert!(head.starts_with("get /mirror/tool.tgz http/1.1\r\n"));
+            assert!(!head.contains("guest") && body.is_empty());
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nX-Private: hidden\r\n{fields}\r\n{data}"
+            )
+            .unwrap();
+        }
+    });
+    for (_, _, _, expected) in replies {
+        let result = response(
+            request(
+                &broker,
+                "GET",
+                path,
+                "Cookie: guest\r\nAuthorization: guest\r\n",
+                "",
+            ),
+            expected,
+        );
+        assert!(!result.contains("hidden"));
+        if expected == 200 {
+            assert!(result.ends_with("\r\n\r\nabc"));
+        } else {
+            assert!(!result.contains("abc") && !result.contains("bad"));
+        }
+    }
+    witness.join().unwrap();
+}
+
+#[test]
 fn model_rebuilt_for_exact_endpoint_and_no_other_route() {
     let ws = tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

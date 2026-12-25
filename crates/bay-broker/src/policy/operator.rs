@@ -26,6 +26,12 @@ enum Command {
         #[arg(long)]
         model: String,
     },
+    GrantPackage {
+        #[command(flatten)]
+        options: Options,
+        #[arg(long)]
+        sha256: String,
+    },
     GrantGit {
         #[command(flatten)]
         options: Options,
@@ -189,6 +195,7 @@ impl Grant {
     fn scope(&self) -> (&str, &'static str, u64) {
         let (name, _, expires, _) = self.fields();
         let op = match self {
+            Self::Package { .. } => "package.download",
             Self::Model { .. } => "model.chat",
             Self::Git {
                 operation: Operation::Fetch,
@@ -204,6 +211,9 @@ impl Grant {
 
     fn disclosure(&self) -> &'static str {
         match self {
+            Self::Package { .. } => {
+                "Every process can request this exact package repeatedly. The upstream sees each request. Verify the publisher before executing it."
+            }
             Self::Model { .. } => "Every process in the run can send project data to this model.",
             Self::Git {
                 operation: Operation::Fetch,
@@ -238,6 +248,10 @@ impl Grant {
             value["account"] = json!(slot.name);
         }
         match self {
+            Self::Package { sha256, .. } => {
+                value["kind"] = json!("package");
+                value["sha256"] = json!(sha256);
+            }
             Self::Model { model, .. } => {
                 value["kind"] = json!("model");
                 value["model"] = json!(model);
@@ -280,20 +294,24 @@ pub struct RouteSummary {
 /// Eligibility checks the reference's metadata without reading its secret.
 pub fn routes(ws: &Path) -> Result<Vec<RouteSummary>> {
     let (grants, approved) = listed(ws)?;
-    Ok(grants
-        .into_iter()
-        .map(|grant| {
-            let (_, operation, expires) = grant.scope();
-            let status = grant.status(approved);
-            let (Grant::Model { name, .. } | Grant::Git { name, .. }) = grant;
-            RouteSummary {
-                name,
-                operation,
-                expires,
-                status,
-            }
-        })
-        .collect())
+    Ok(
+        grants
+            .into_iter()
+            .map(|grant| {
+                let (_, operation, expires) = grant.scope();
+                let status = grant.status(approved);
+                let (Grant::Model { name, .. }
+                | Grant::Git { name, .. }
+                | Grant::Package { name, .. }) = grant;
+                RouteSummary {
+                    name,
+                    operation,
+                    expires,
+                    status,
+                }
+            })
+            .collect(),
+    )
 }
 
 /// Withdraw all saved routes, including approvals for an inactive workspace.
@@ -417,6 +435,16 @@ fn grant(ws: &Path, command: Command) -> Result<()> {
     let (mut options, service) = match command {
         Command::GrantModel { options, model } => (options, super::Service::Model(model)),
         Command::GrantGit { options, operation } => (options, super::Service::Git(operation)),
+        Command::GrantPackage { options, sha256 } => {
+            verify(
+                (options.dry_run || options.confirm.is_some())
+                    && options.account.is_none()
+                    && options.header.is_none()
+                    && options.credential_ref.is_none(),
+                "package downloads require review and cannot use credentials",
+            )?;
+            (options, super::Service::Package(sha256))
+        }
         _ => unreachable!(),
     };
     let seconds = options.seconds()?;
@@ -439,6 +467,12 @@ fn grant(ws: &Path, command: Command) -> Result<()> {
         .take()
         .ok_or(Error::Invalid("missing endpoint"))?;
     let grant = match service {
+        super::Service::Package(sha256) => Grant::Package {
+            name,
+            url,
+            sha256,
+            expires,
+        },
         super::Service::Model(model) => Grant::Model {
             name,
             url,
@@ -492,11 +526,14 @@ fn grant(ws: &Path, command: Command) -> Result<()> {
             guard
         }
     };
-    let (Grant::Model { credential, .. } | Grant::Git { credential, .. }) =
-        config.grants.last_mut().ok_or(Error::Denied)?;
-    *credential = input
-        .map(|reference| reference.approve(account))
-        .transpose()?;
+    if let Some(reference) = input {
+        let Some(Grant::Model { credential, .. } | Grant::Git { credential, .. }) =
+            config.grants.last_mut()
+        else {
+            return Err(Error::Denied);
+        };
+        *credential = Some(reference.approve(account)?);
+    }
     let proposed = config.grants.last().ok_or(Error::Denied)?;
     eprintln!(
         "{} Changing policy interrupts existing routes; new grants require a new run.",
@@ -525,7 +562,7 @@ pub fn run(ws: &Path, args: &[String]) -> Result<()> {
         "expected policy command",
     )?;
     let command = Command::try_parse_from(args).map_err(|_| Error::Invalid(
-        "policy list | revoke NAME|--all | grant-model NAME --model ID | grant-git NAME --operation fetch|push; specify --ttl DURATION with --account NAME {-n | --confirm PLAN} or --url URL [--header Authorization|X-Api-Key --credential-ref PATH] [-n | --confirm PLAN]",
+        "policy list | revoke NAME|--all | grant-package NAME --url URL --sha256 HEX --ttl DURATION {-n | --confirm PLAN} | grant-model NAME --model ID | grant-git NAME --operation fetch|push; model and Git require --ttl DURATION with --account NAME {-n | --confirm PLAN} or --url URL [--header Authorization|X-Api-Key --credential-ref PATH] [-n | --confirm PLAN]",
     ))?;
     if let Command::List = command {
         let value = list(ws)?;

@@ -37,6 +37,12 @@ struct Config {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 enum Grant {
+    Package {
+        name: String,
+        url: String,
+        sha256: String,
+        expires: u64,
+    },
     Model {
         name: String,
         url: String,
@@ -91,6 +97,7 @@ pub(crate) struct Route {
 }
 
 pub(crate) enum Service {
+    Package(String),
     Model(String),
     Git(Operation),
 }
@@ -98,6 +105,7 @@ pub(crate) enum Service {
 impl Service {
     pub fn operation(&self) -> &'static str {
         match self {
+            Self::Package(_) => "package.download",
             Self::Model(_) => "model.chat",
             Self::Git(Operation::Fetch) => "git.fetch",
             Self::Git(Operation::Push) => "git.push",
@@ -144,6 +152,9 @@ pub(crate) fn unix_time() -> u64 {
 impl Grant {
     fn fields(&self) -> (&str, &str, u64, Option<&Credential>) {
         match self {
+            Self::Package {
+                name, url, expires, ..
+            } => (name, url, *expires, None),
             Self::Model {
                 name,
                 url,
@@ -172,6 +183,13 @@ impl Grant {
         )?;
         let endpoint = Endpoint::parse(url)?;
         match self {
+            Self::Package { sha256, .. } => verify(
+                sha256.len() == 64
+                    && sha256
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                "expected lowercase package SHA-256",
+            )?,
             Self::Model { model, .. } => {
                 verify(
                     endpoint.path.ends_with("/chat/completions"),
@@ -195,6 +213,12 @@ impl Grant {
 
     fn resolve(self, endpoint: Endpoint) -> Result<(String, Route)> {
         let (name, service, expires, credential) = match self {
+            Self::Package {
+                name,
+                sha256,
+                expires,
+                ..
+            } => (name, Service::Package(sha256), expires, None),
             Self::Model {
                 name,
                 model,

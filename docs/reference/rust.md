@@ -732,6 +732,15 @@ bay "$@" --confirm "$plan_id"
 bay policy list
 ```
 
+**Fetch one pinned package, not a whole registry.** For a Balanced Process workspace, obtain the lowercase SHA-256 from a trusted lockfile or checked release. Use an exact HTTPS artifact URL, not a registry search or redirect. On the host:
+
+```sh
+bay policy grant-package tool --url "$url" --sha256 "$digest" --ttl 10m -n
+bay policy grant-package tool --url "$url" --sha256 "$digest" --ttl 10m --confirm "$plan_id"
+```
+
+In a new run, `curl --fail http://127.0.0.1:48891/tool/package -o tool.tgz` fetches only the approved bytes. Any process in the run may repeat that GET before expiry. The provider sees each request. Bay verifies the complete nonempty response (up to 16 MiB) before releasing bytes. No uploads, credentials, account slots, range requests, redirects, registry discovery, installation or execution. A digest match is not a safety review. Use `bay policy revoke tool` on the host to withdraw the route.
+
 **Reuse a host account without copying a login.** Create `$BAY_HOME/accounts` as a private `0700` directory and a standalone operator-owned `0600` file `work.toml` there. Point it at a synthetic header for testing. The credential file is separate: one `0600` header value, in a private `0700` directory on tmpfs outside Bay, host projects and profile inputs. Do not put the actual value in TOML.
 
 ```toml

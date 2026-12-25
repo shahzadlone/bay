@@ -36,6 +36,11 @@ def exercise(bay, base, private):
     for op in ('fetch', 'push'):
         run('policy', 'grant-git', 'vcs-' + op, '--operation', op, '--ttl', '1h',
             '--url', 'https://private.example/hidden-project.git', '--id', ident)
+    package = ['policy', 'grant-package', 'tools', '--ttl', '1h', '--id', ident,
+               '--url', 'https://private.example/hidden-tool.tgz', '--sha256', 'a' * 64]
+    review = json.loads(run(*package, '-n'))
+    assert review['review']['route']['sha256'] == 'a' * 64
+    run(*package, '--confirm', review['plan_id'])
     routes = json.loads(run('policy', 'list', '--id', ident))
 
     def policy():
@@ -69,7 +74,7 @@ def exercise(bay, base, private):
         frame(b'?', 'Review saved model and Git routes', 'Esc back')
         frame(b'q', 'r routes', ident)
         page = frame(b'r', 'BAY / Service routes', ident, 'not live access', 'model.chat · eligible',
-                     'git.fetch · eligible', 'git.push · eligible', 'left)', 'Esc back')
+                     'git.fetch · eligible', 'git.push · eligible', 'package.download · eligible', 'left)', 'Esc back')
         assert all(str(route['expires']).encode() in page for route in routes)
         frame(b'ys\r', 'Service routes', 'Esc back')
         frame(b'\x1b', 'r routes', ident)
