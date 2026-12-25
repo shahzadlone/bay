@@ -126,7 +126,11 @@ pub enum Error {
     #[error("DefraDB projection is stale; run catalog rebuild --defra")]
     Stale,
     #[error(
-        "usage: catalog query [--id UUID] [--unapplied] [--after SEQUENCE] [--defra] [--json] | catalog rebuild --defra [--json]"
+        "missing, future or expired observation; check the host clock and run bay observe for the selected Drafts"
+    )]
+    Freshness,
+    #[error(
+        "usage: catalog query [--id UUID] [--unapplied] [--after SEQUENCE] [--max-age-ms MS] [--defra] [--json] | catalog rebuild --defra [--json]"
     )]
     Usage,
 }

@@ -1481,6 +1481,8 @@ The native trial does not put Vera in front of every database protocol message. 
 
 `bay observe` and `bay catalog query --json` use the local observation journal. Do not grant administrative privileges to get a remote projection working.
 
+`bay catalog query --id UUID --max-age-ms 60000 --json` requires an observation no more than one minute old. Missing, expired or future observations fail the query, even behind `--after` or `--unapplied`. Without `--id` the limit covers each workspace in the journal, not unobserved registrations. `--defra` also requires the private projection to match that journal prefix. Neither a matching replica nor a recent observation proves the files are still unchanged. A recent unknown remains unknown. This command never refreshes workspaces or grants access.
+
 For a synthetic private catalog, follow the [pinned DefraDB.rs fixture](../../crates/bay-catalog/src/lib.rs). Scoped replay and independent verification use separate non-admin identities on isolated loopback. `bay catalog rebuild --defra` repairs gaps; `bay catalog query --defra` refuses a stale projection. The v0.20.0 release does not honor the required direct grants. Do not grant admin as a workaround.
 
 **Not a release replacement:** arbitrary OCI images, unpaired legacy guests, continuous remote synchronization and complete backup compatibility remain outside this preview. See [the release gates](../../PLAN.md).

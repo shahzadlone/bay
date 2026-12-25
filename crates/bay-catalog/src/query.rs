@@ -17,6 +17,9 @@ pub(crate) struct Options {
     /// Return updates after this local journal cursor.
     #[arg(long, default_value_t = 0)]
     after: u64,
+    /// Refuse missing, future or older observations before applying output filters.
+    #[arg(long)]
+    max_age_ms: Option<u64>,
     /// Require a verified match from the private, preconfigured DefraDB service.
     #[arg(long)]
     defra: bool,
@@ -76,6 +79,18 @@ fn report(snapshot: Snapshot, options: &Options, now: u64) -> Report {
     }
 }
 
+fn require_recent(snapshot: &Snapshot, now: u64, limit: u64) -> Result<()> {
+    if snapshot.latest.is_empty()
+        || snapshot.latest.values().any(|row| {
+            now.checked_sub(row.observed_at_ms)
+                .is_none_or(|age| age > limit)
+        })
+    {
+        return Err(Error::Freshness);
+    }
+    Ok(())
+}
+
 fn query(root: &Path, options: &Options) -> Result<Report> {
     let id = options.id.as_deref().map(journal::parse_id).transpose()?;
     let snapshot = journal::read(root, options.defra, id)?;
@@ -85,7 +100,13 @@ fn query(root: &Path, options: &Options) -> Result<Report> {
     if options.defra {
         defra::verify(root, &snapshot, id)?;
     }
-    Ok(report(snapshot, options, now_ms()?))
+    // DefraDB replay verifies a prefix, not how recently Bay inspected the files.
+    // Include time spent verifying, and never hide expired rows behind --after.
+    let now = now_ms()?;
+    if let Some(limit) = options.max_age_ms {
+        require_recent(&snapshot, now, limit)?;
+    }
+    Ok(report(snapshot, options, now))
 }
 
 pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
@@ -141,6 +162,36 @@ pub(crate) fn compare_unapplied(root: &Path, changed: Uuid, cursor: u64) -> Resu
 mod tests {
     use super::*;
     use crate::observe;
+
+    #[test]
+    fn age_limit_checks_the_selected_prefix_even_when_no_change_would_print() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let id = Uuid::new_v4();
+        let mut options = Options {
+            max_age_ms: Some(u64::MAX),
+            unapplied: true,
+            ..Default::default()
+        };
+        assert!(matches!(query(root, &options), Err(Error::Freshness)));
+        observe(root, &id.to_string(), "stopped", Some(0))?;
+        options.after = 1;
+        assert!(query(root, &options)?.observations.is_empty());
+        options.id = Some(Uuid::new_v4().to_string());
+        assert!(matches!(query(root, &options), Err(Error::Freshness)));
+        let snapshot = journal::read(root, false, Some(id))?;
+        let at = snapshot.latest[&id].observed_at_ms;
+        require_recent(&snapshot, at + 10, 10)?;
+        assert!(matches!(
+            require_recent(&snapshot, at + 11, 10),
+            Err(Error::Freshness)
+        ));
+        assert!(matches!(
+            require_recent(&snapshot, at - 1, u64::MAX),
+            Err(Error::Freshness)
+        ));
+        Ok(())
+    }
 
     #[test]
     fn query_membership_uses_latest_per_draft_before_filtering() -> Result<()> {
