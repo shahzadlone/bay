@@ -19,6 +19,7 @@ m   Cycle Draft, Live and all. v cycles barriers. Filters combine with search.
 Esc   Clear all accepted filters. R refreshes local observations without fetching.
 n   Create a stopped Draft from the current unbound folder. Never opens it.
 p   Inspect the next open. A preview never authorizes an action.
+r   Review saved model and Git routes, status and expiry. No changes.
 Enter   Review opening or rejoining the selected workspace.
 s   Start without entering. w requests an output-only view.
 S   Review Stop. Durable files remain. Unsaved process memory is lost.
@@ -176,14 +177,19 @@ fn plan(root: &Path, row: &Value) -> Result<String> {
     ))
 }
 
-pub(super) fn show(root: &Path, selected: Option<&Value>, help: bool) -> Result<()> {
+pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Result<()> {
     let summary;
-    let (title, content) = if help {
-        ("Keys", HELP)
-    } else {
-        let Some(row) = selected else { return Ok(()) };
-        summary = plan(root, row)?;
-        ("Next open", summary.as_str())
+    let (title, content) = match (action, selected) {
+        ("help", _) => ("Keys", HELP),
+        ("plan", Some(row)) => {
+            summary = plan(root, row)?;
+            ("Next open", summary.as_str())
+        }
+        ("routes", Some(row)) => {
+            summary = super::access::review(root, row)?;
+            ("Service routes", summary.as_str())
+        }
+        _ => return Ok(()),
     };
     let mut offset = 0usize;
     loop {

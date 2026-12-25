@@ -1,0 +1,100 @@
+#!/usr/bin/env -S python3 -I
+"""Review saved broker routes on a real terminal, without starting a workspace."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+
+
+def exercise(bay, base, private):
+    state = base / 'state'
+    env = {'HOME': str(base), 'BAY_HOME': str(state), 'PATH': '/usr/bin:/bin', 'TERM': 'xterm-256color'}
+
+    def run(*args):
+        result = subprocess.run([bay, *args], cwd=base, env=env, check=True, timeout=5,
+                                capture_output=True, text=True)
+        return result.stdout.strip()
+
+    run('init')
+    ident = run('enroll', 'project', '--empty', '--network', 'balanced', '--yes')
+    other = run('enroll', 'offline', '--empty', '--network', 'off', '--yes')
+    ws = state / 'workspaces' / ident
+    header = private / 'private-reference'
+    header.write_text('Bearer synthetic-value\n')
+    header.chmod(0o600)
+    run('policy', 'grant-model', 'local', '--model', 'hidden-model', '--ttl', '1h',
+        '--url', 'https://private.example/v1/chat/completions', '--id', ident,
+        '--credential-ref', header, '--header', 'Authorization')
+    for op in ('fetch', 'push'):
+        run('policy', 'grant-git', 'vcs-' + op, '--operation', op, '--ttl', '1h',
+            '--url', 'https://private.example/hidden-project.git', '--id', ident)
+    routes = json.loads(run('policy', 'list', '--id', ident))
+
+    def policy():
+        return {p: p.read_bytes() for p in ws.glob('broker*') if p.is_file()}
+
+    before = policy()
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
+    original = termios.tcgetattr(slave)
+    child = subprocess.Popen([bay, '-i', '--id', ident], stdin=slave, stdout=slave, stderr=slave,
+                             env=env, cwd=base)
+
+    def frame(keys, *tokens):
+        if keys:
+            os.write(master, keys)
+        data = bytearray()
+        deadline = time.monotonic() + 5
+        while True:
+            left = deadline - time.monotonic()
+            assert left > 0 and select.select([master], [], [], left)[0], tokens
+            data.extend(os.read(master, 65536))
+            for secret in (b'private.example', b'hidden-', b'private-reference', b'synthetic-value',
+                           b'Authorization', bytes(private)):
+                assert secret not in data, 'unexpected private field in dashboard'
+            page = data.rsplit(b'\x1b[2J', 1)[-1]
+            if all(t.encode() in page for t in tokens):
+                return page
+
+    try:
+        frame(b'', 'r routes', ident, '> project')
+        frame(b'?', 'Review saved model and Git routes', 'Esc back')
+        frame(b'q', 'r routes', ident)
+        page = frame(b'r', 'BAY / Service routes', ident, 'not live access', 'model.chat · eligible',
+                     'git.fetch · eligible', 'git.push · eligible', 'left)', 'Esc back')
+        assert all(str(route['expires']).encode() in page for route in routes)
+        frame(b'ys\r', 'Service routes', 'Esc back')
+        frame(b'\x1b', 'r routes', ident)
+        header.unlink()
+        frame(b'r', 'model.chat · withheld', 'git.push · eligible', 'Esc back')
+        frame(b'q', 'r routes', ident)
+        frame(b'k', '> offline', other)
+        frame(b'r', 'Network off', 'No saved service routes', 'Esc back')
+        frame(b'q', 'r routes', other)
+        os.write(master, b'q')
+        assert child.wait(5) == 0 and termios.tcgetattr(slave) == original
+        assert policy() == before
+        assert not any(state.glob('workspaces/*/control.sock'))
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        os.close(master)
+        os.close(slave)
+    print('Routes: selection, operation, expiry, redaction, withheld credential and offline review passed')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bay', type=Path, required=True)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir='/dev/shm') as private:
+        exercise(args.bay.resolve(strict=True), Path(tmp), Path(private))

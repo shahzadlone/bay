@@ -16,6 +16,7 @@ use std::{
     thread,
 };
 
+mod access;
 mod confirmation;
 mod details;
 mod exchange;
@@ -412,9 +413,9 @@ fn snapshot(
                 format!("Exchange review failed: {}", e.to_string().escape_debug())
             });
     }
-    if matches!(action, "plan" | "help") {
+    if matches!(action, "plan" | "help" | "routes") {
         let selected = selection.index.map(|index| &inventory.items[index]);
-        *notice = match details::show(root, selected, action == "help") {
+        *notice = match details::show(root, selected, action) {
             Ok(()) => String::new(),
             Err(e) => format!("Preview unavailable: {}", e.to_string().escape_debug()),
         };
@@ -583,7 +584,7 @@ pub(crate) fn browse(root: &Path, explicit: Option<&str>) -> Result<()> {
         }
         if !matches!(
             action,
-            "plan" | "help" | "history" | "apply" | "absorb" | "receipts"
+            "plan" | "help" | "routes" | "history" | "apply" | "absorb" | "receipts"
         ) {
             notice.clear();
             let row = &inventory.items[selection.index.unwrap()];
@@ -805,7 +806,7 @@ fn choose(
         } else {
             writeln!(
                 out,
-                " Enter open  n new  p plan  s/S start/stop  w watch  c/C save/+stop  h history  a/b Apply/Absorb  / find  f/m/v filters  R refresh  ? keys  q quit\r"
+                " Enter open  n new  p plan  r routes  s/S start/stop  w watch  c/C save/+stop  h history  a/b Apply/Absorb  / find  f/m/v filters  R refresh  ? keys  q quit\r"
             )?;
         }
         write!(out, " {notice}")?;
@@ -894,6 +895,7 @@ fn choose(
             _ if inventory.warning().is_some() || pos.is_none() => (),
             _ if selected.is_some_and(|row| row["unavailable"] == true) => (),
             KeyCode::Char('p') => return Ok("plan"),
+            KeyCode::Char('r') if key.modifiers.is_empty() => return Ok("routes"),
             KeyCode::Char('e') if rust && key.modifiers.is_empty() => return Ok("receipts"),
             _ if compact => (),
             KeyCode::Enter => pending = Some("open"),
