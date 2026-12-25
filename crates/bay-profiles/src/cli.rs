@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use clap::{Args, Parser, Subcommand};
 
 use crate::catalog::{Catalog, Channel, Head};
-use crate::model::{Bundle, Mode, is_digest};
+use crate::model::{Bundle, Mode, is_digest, tree};
 use crate::signed::{self, Trust};
 use crate::{Error, Result, require, tracking};
 
@@ -50,6 +50,17 @@ enum Command {
         #[arg(long)]
         to: String,
         source: PathBuf,
+    },
+    /// Review every file in a curated directory, keeping other approved mappings.
+    ///
+    /// Point this only at an exported nonsecret subset, never a home or checkout.
+    /// Links, unsafe entries and collisions reject the entire review. Missing files
+    /// do not remove approved mappings. Publication uses the reviewed bytes.
+    DiffTree {
+        #[command(flatten)]
+        name: Named,
+        #[command(flatten)]
+        input: tree::Input,
     },
     /// Monitor an already published managed mapping without auto-installing.
     Track {
@@ -180,6 +191,12 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
         } => {
             let channel = catalog.channel(&name.channel, true)?;
             let next = channel.bundle.update_file(root, &source, to, mode)?;
+            review(out, name, &channel, &next)?;
+            channel.record(next)?;
+        }
+        Command::DiffTree { name, input } => {
+            let channel = catalog.channel(&name.channel, true)?;
+            let next = input.capture(root, &channel.bundle)?;
             review(out, name, &channel, &next)?;
             channel.record(next)?;
         }

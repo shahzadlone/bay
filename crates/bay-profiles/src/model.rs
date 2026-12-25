@@ -10,10 +10,13 @@ use sha2::{Digest, Sha256};
 use crate::files::{self, Dir};
 use crate::{Error, Result, require};
 
+pub(super) mod tree;
+
 pub(crate) const TEXT: usize = 512 << 10;
 pub(crate) const TOTAL: usize = 4 << 20;
 pub(crate) const BUNDLE: usize = 8 << 20;
 const COUNT: usize = 128;
+const DEPTH: usize = 16;
 
 pub(crate) fn digest(data: &[u8]) -> String {
     hex::encode(Sha256::digest(data))
@@ -63,7 +66,7 @@ static SECRET: LazyLock<Regex> = LazyLock::new(|| {
 pub(crate) fn safe_path(s: &str) -> Result<()> {
     require(
         s.len() <= 512
-            && s.split('/').count() <= 16
+            && s.split('/').count() <= DEPTH
             && s.split('/').all(|c| {
                 (1..=128).contains(&c.len())
                     && c != "."
@@ -160,8 +163,13 @@ impl Entry {
     fn capture(dir: &Dir, from: String, to: String, mode: Mode) -> Result<Self> {
         safe_path(&from)?;
         safe_path(&to)?;
-        let text = String::from_utf8(dir.required(&from, TEXT)?)
-            .map_err(|_| Error::Invalid("expected UTF-8 profile text"))?;
+        let bytes = dir.required(&from, TEXT)?;
+        Self::from_bytes(bytes, from, to, mode)
+    }
+
+    fn from_bytes(bytes: Vec<u8>, from: String, to: String, mode: Mode) -> Result<Self> {
+        let text =
+            String::from_utf8(bytes).map_err(|_| Error::Invalid("expected UTF-8 profile text"))?;
         safe_text(&text)?;
         Ok(Self {
             from,
@@ -432,9 +440,8 @@ impl Bundle {
     }
 }
 
-fn source<'a>(root: &Path, path: &'a Path) -> Result<(Dir, &'a str)> {
-    let abs = std::path::absolute(path)?;
-    for component in abs.iter() {
+fn check_source(abs: &Path) -> Result<()> {
+    for component in abs {
         let part = component
             .to_str()
             .ok_or(Error::Invalid("invalid source path"))?;
@@ -443,6 +450,11 @@ fn source<'a>(root: &Path, path: &'a Path) -> Result<(Dir, &'a str)> {
             "unsafe source path",
         )?;
     }
+    Ok(())
+}
+
+fn source<'a>(root: &Path, path: &'a Path) -> Result<(Dir, &'a str)> {
+    check_source(&std::path::absolute(path)?)?;
     let (dir, leaf) = files::external(root, path)?;
     safe_path(leaf)?;
     Ok((dir, leaf))

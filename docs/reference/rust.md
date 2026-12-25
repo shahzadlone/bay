@@ -444,6 +444,18 @@ For one field, run `bay config explain checkpoints.retain`. Compare `active` wit
 
 Missed a change while Bay was stopped? The next check compares current revisions, without replaying intermediate ones. If the profile catalog is unavailable, a cold Process launch can still use intact approved local copies. A missing or edited managed file **inside** the Bay is different: preserve the private changes separately and repair the approved copy before opening. A conflicting preview gives no review ID. A conflict discovered at confirmation leaves the prior lock and private edits intact without starting an update.
 
+### Import a curated directory
+
+Prepare a standalone directory containing only reviewed, nonsecret files. Never point this at your home or a login directory. Use `--to` for a destination prefix under the private home, or omit it to preserve paths. Overrides are exact source-relative files.
+
+```sh
+bay profile diff-tree --channel daily --mode managed --seed .vimrc "$lab/curated"
+bay profile publish --channel daily --approve-scope "$scope"
+bay config refresh --id demo -n
+```
+
+Review the diff before using its scope digest. Managed files follow approved updates; seeds initialize private files without replacing later user edits. Importing is a snapshot, not a watcher. Repeat the review after edits; removing a file from the input does not remove a previous mapping. Review adoption separately for an existing follower.
+
 ### Follow a host file without mounting it
 
 Use one local channel per tracked file. Start with a reviewed, ordinary UTF-8 configuration file, not an account file. The following example assumes `$lab/editor` already exists. Inspect the diff and use its last digest for `published`. Never use a project-controlled source for startup files.

@@ -6,7 +6,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
-use rustix::fs::{self as at, AtFlags, Mode, OFlags};
+use rustix::fs::{self as at, AtFlags, Mode, OFlags, ResolveFlags};
 use rustix::io::Errno;
 use rustix::process::geteuid;
 use tempfile::NamedTempFile;
@@ -14,6 +14,11 @@ use tempfile::NamedTempFile;
 use crate::{Error, Result, require};
 
 pub(crate) struct Dir(File);
+
+pub(crate) enum Member {
+    Directory(Dir),
+    File(File),
+}
 
 fn handle(f: &File) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", f.as_raw_fd()))
@@ -26,6 +31,13 @@ fn directory(parent: &File, leaf: &Path) -> Result<File> {
 
 fn owned(meta: &Metadata) -> bool {
     meta.uid() == geteuid().as_raw() && meta.mode() & 0o022 == 0
+}
+
+fn regular(meta: &Metadata) -> Result<()> {
+    require(
+        meta.is_file() && meta.nlink() == 1 && owned(meta),
+        "expected singly linked regular file with safe owner and permissions",
+    )
 }
 
 impl Dir {
@@ -65,9 +77,50 @@ impl Dir {
         Ok(at::flock(&self.0, op)?)
     }
 
+    pub fn tree_root(path: &Path) -> Result<Self> {
+        let dir = Self::open(path)?;
+        // A bind mount at the selected root must not bypass source exclusions.
+        at::openat2(
+            &dir.0,
+            "..",
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::NO_XDEV,
+        )?;
+        Ok(dir)
+    }
+
+    pub fn tree_stamp(&self) -> Result<(i64, i64)> {
+        let meta = self.0.metadata()?;
+        require(
+            owned(&meta) && meta.mode() & 0o7000 == 0,
+            "unsafe profile directory",
+        )?;
+        Ok((meta.ctime(), meta.ctime_nsec()))
+    }
+
+    pub fn entries(&self) -> Result<fs::ReadDir> {
+        Ok(fs::read_dir(handle(&self.0))?)
+    }
+
+    pub fn member(&self, name: &str) -> Result<Member> {
+        let fd = File::from(at::openat2(
+            &self.0,
+            name,
+            OFlags::PATH | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
+        )?);
+        if fd.metadata()?.is_dir() {
+            Ok(Member::Directory(Self(fd)))
+        } else {
+            Ok(Member::File(fd))
+        }
+    }
+
     pub fn names(&self) -> Result<Vec<String>> {
         let mut names = Vec::new();
-        for entry in fs::read_dir(handle(&self.0))? {
+        for entry in self.entries()? {
             if let Ok(name) = entry?.file_name().into_string() {
                 names.push(name);
             }
@@ -115,11 +168,7 @@ impl Dir {
             Err(Errno::NOENT) => return Ok(None),
             result => File::from(result?),
         };
-        let meta = fd.metadata()?;
-        require(
-            meta.is_file() && meta.nlink() == 1 && owned(&meta),
-            "expected singly linked regular file with safe owner and permissions",
-        )?;
+        regular(&fd.metadata()?)?;
         Ok(Some(fd))
     }
 
@@ -182,6 +231,7 @@ pub(crate) fn split(path: &str) -> (&str, &str) {
 
 pub(crate) fn read(fd: &File, limit: usize) -> Result<Vec<u8>> {
     let before = fd.metadata()?;
+    regular(&before)?;
     require(
         before.mode() & 0o7111 == 0 && before.len() <= limit as u64,
         "expected bounded non-executable file without special bits",

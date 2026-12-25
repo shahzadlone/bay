@@ -6,6 +6,8 @@ use tempfile::TempDir;
 
 use super::*;
 
+mod tree;
+
 fn private() -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();

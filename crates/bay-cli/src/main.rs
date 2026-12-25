@@ -112,6 +112,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay config explain [--sources | SECTION.FIELD]  approved settings or candidate origins
   bay config refresh [-n | --confirm PLAN] review or adopt settings
   bay profile list|diff|publish|resolve|status|refresh
+  bay profile diff-tree --channel NAME --mode managed|seed [--to DIR] [--seed FILE]... [--managed FILE]... SOURCE_DIR
   bay profile track --channel NAME --to DEST ABSOLUTE_FILE {-n | --confirm REVIEW_ID}
   bay profile update|untrack --channel NAME {-n | --confirm REVIEW_ID}
   bay profile watch --channel NAME        report changes without publishing
