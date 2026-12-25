@@ -377,6 +377,60 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn overlap_reviews_require_reciprocal_selected_writers_and_honest_limits() -> Result<()> {
+        let group = Uuid::new_v4();
+        let a = Uuid::from_u128(1);
+        let b = Uuid::from_u128(2);
+        let member = |id: Uuid| {
+            json!({
+                "id":id,"status":"registered","name":id.to_string(),"mode":"copy",
+                "config_generation":1,"barrier":"process","entry":"shell",
+                "dependencies":[{"resource_id":id.to_string(),"kind":"original",
+                    "access":"reviewed_exchange","ownership":"external","evidence":"declared"}]
+            })
+        };
+        let inventory: GroupInventory = serde_json::from_value(json!({
+            "schema":"bay.group.inventory.v1","id":group,"name":"pair","revision":1,
+            "writer_closure":"unknown","move_supported":false,"unknown":[],
+            "members":[member(a),member(b)]
+        }))?;
+        let reply = json!({
+            "schema":"bay.group.writers.v1","group":group,"revision":1,
+            "members":[a,b],"writer_closure":"outside_selection","roots_complete":true,
+            "move_supported":false,"unknown":["external_writers","mount_aliases",
+                "current_writer_activity","volume_generations"],
+            "writers":[
+                {"member":a,"access":"reviewed_exchange","root_observed":true,
+                    "shared_with":[b],"outside_selection":1},
+                {"member":b,"access":"reviewed_exchange","root_observed":true,
+                    "shared_with":[a],"outside_selection":0}
+            ]
+        });
+        assert!(serde_json::from_value::<GroupWriters>(reply.clone())?.matches(&inventory));
+        for (path, value) in [
+            ("/writer_closure", json!("unknown")),
+            ("/move_supported", json!(true)),
+            ("/unknown", json!([])),
+            ("/members", json!([b, a])),
+            ("/writers/0/root_observed", json!(false)),
+            ("/writers/0/access", json!("live")),
+            ("/writers/0/member", json!(b)),
+            ("/writers/0/shared_with", json!([])),
+            ("/writers/0/shared_with", json!([b, b])),
+            ("/writers/0/shared_with", json!([a, b])),
+            ("/writers/0/shared_with", json!([b, Uuid::new_v4()])),
+        ] {
+            let mut invalid = reply.clone();
+            *invalid.pointer_mut(path).unwrap() = value;
+            assert!(
+                !serde_json::from_value::<GroupWriters>(invalid)?.matches(&inventory),
+                "{path}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn inconsistent_health_cannot_be_reported_as_verified() -> Result<()> {
         let id = Uuid::new_v4();
         let group = Uuid::new_v4();
