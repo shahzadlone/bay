@@ -1,6 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """Verify a Linux preview without executing its host or unpacking its guest."""
 import argparse
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -8,6 +9,7 @@ from pathlib import Path
 import re
 import runpy
 import stat
+import subprocess
 import tarfile
 import tempfile
 
@@ -23,7 +25,30 @@ def check(condition, message):
         raise ValueError(message)
 
 
-def verify(path, expected, stage):
+def signed_archive(raw, signer, allowed, signature):
+    # Give OpenSSH only pinned regular files, never a private key or an agent.
+    with ExitStack() as stack:
+        def pin_file(path, limit, trusted=False):
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            stack.callback(os.close, fd)
+            info = os.fstat(fd)
+            check(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= limit, 'invalid signature input')
+            if trusted:
+                check(info.st_uid in (0, os.getuid()) and not info.st_mode & 0o022,
+                      'expected operator-controlled allowed signers')
+            return fd
+
+        keys = pin_file(allowed, 1 << 20, trusted=True)
+        sig = pin_file(signature, 64 << 10)
+        result = subprocess.run(
+            ['/usr/bin/ssh-keygen', '-Y', 'verify', '-n', 'bay-preview-linux-x86_64-v1',
+             '-I', signer, '-f', f'/proc/self/fd/{keys}', '-s', f'/proc/self/fd/{sig}'],
+            pass_fds=(keys, sig), stdin=raw, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env={'LC_ALL': 'C'}, cwd='/', timeout=30)
+        check(result.returncode == 0, 'archive signature or signer refused')
+
+
+def verify(path, expected, stage, auth):
     # Authenticate the outer bytes before parsing any archive-controlled data.
     # The release files are also checked while copying, from the same open fd.
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -32,6 +57,9 @@ def verify(path, expected, stage):
         check(stat.S_ISREG(before.st_mode), 'not a regular archive')
         check(hashlib.file_digest(raw, 'sha256').hexdigest() == expected['archive'], 'archive digest mismatch')
         raw.seek(0)
+        if auth:
+            signed_archive(raw, *auth)
+            raw.seek(0)
         manifest = ''.join(f'{expected[name]}  {name}\n' for name in ('bay', 'shell.tar')).encode()
         with tarfile.open(fileobj=raw, mode='r:') as archive:
             for name in ('bay', 'shell.tar', 'SHA256SUMS'):
@@ -65,24 +93,39 @@ def main():
     for label in ('archive', 'host', 'guest'):
         parser.add_argument(f'--{label}-sha256', required=True, type=pin)
     parser.add_argument('--out', type=Path, help='publish to a new private directory under a trusted parent')
+    parser.add_argument('--signer', help='expected OpenSSH allowed-signers principal')
+    parser.add_argument('--allowed-signers', type=Path, help='independently trusted OpenSSH policy file')
+    parser.add_argument('--signature', type=Path, help='detached OpenSSH signature over the entire archive')
     args = parser.parse_args()
+    auth = (args.signer, args.allowed_signers, args.signature)
+    if any(v is not None for v in auth):
+        if not all(auth) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9@._+-]{0,253}', args.signer):
+            parser.error('supply --signature, --allowed-signers and one literal --signer together')
+    else:
+        auth = None
     expected = {'archive': args.archive_sha256, 'bay': args.host_sha256, 'shell.tar': args.guest_sha256}
     os.umask(0o077)
     try:
         if args.out is None:
-            verify(args.archive, expected, None)
+            verify(args.archive, expected, None, auth)
         else:
             publish = runpy.run_path(str(Path(__file__).with_name('rust-qemu-image.py')))['publish']
+            parent = args.out.parent
+            info = parent.lstat()
+            check(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+                  and stat.S_IMODE(info.st_mode) == 0o700 and parent.resolve(strict=True) == parent.absolute(),
+                  'expected a private 0700 output parent without aliases')
             with tempfile.TemporaryDirectory(dir=args.out.parent) as temp:
                 stage = Path(temp) / 'kit'
                 stage.mkdir()
-                verify(args.archive, expected, stage)
+                verify(args.archive, expected, stage, auth)
                 for name in ('SHA256SUMS', 'shell.tar', 'bay'):
                     (stage / name).chmod(0o500 if name == 'bay' else 0o400)
                 publish(stage, args.out)
-    except (OSError, ValueError, tarfile.TarError) as error:
+    except (OSError, ValueError, tarfile.TarError, subprocess.TimeoutExpired) as error:
         parser.error(str(error))
-    print(json.dumps({'sha256': expected, 'extracted': args.out is not None, 'pins_match': True}))
+    print(json.dumps({'sha256': expected, 'extracted': args.out is not None, 'pins_match': True,
+                      'verified_signer': args.signer}))
 
 
 if __name__ == '__main__':

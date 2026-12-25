@@ -62,6 +62,59 @@ class PreviewKit(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertEqual(list(self.root.iterdir()), [self.kit])
 
+    def test_private_parent_is_required_even_for_matching_pins(self):
+        self.build()
+        parent = self.root / 'public'
+        parent.mkdir()
+        parent.chmod(0o755)
+        self.assertEqual(self.invoke('--out', parent / 'kit').returncode, 2)
+        parent.chmod(0o700)
+        alias = self.root / 'alias'
+        alias.symlink_to(parent)
+        self.assertEqual(self.invoke('--out', alias / 'kit').returncode, 2)
+        self.assertEqual(list(parent.iterdir()), [])
+
+    def test_signature_binds_archive_policy_and_namespace(self):
+        self.build()
+        principal = 'release@example.invalid'
+        allowed = self.root / 'policy'
+        key = self.root / 'testkey'
+        sig = self.root / 'archive.sig'
+        args = ['--signer', principal, '--allowed-signers', allowed, '--signature', sig]
+        tool = '/usr/bin/ssh-keygen'
+        subprocess.run([tool, '-q', '-t', 'ed25519', '-N', '', '-f', key],
+                       env={}, stdin=subprocess.DEVNULL, check=True, timeout=5)
+        allowed.write_text(principal + ' ' + key.with_suffix('.pub').read_text())
+        allowed.chmod(0o600)
+
+        def sign(namespace):
+            sig.write_bytes(subprocess.check_output(
+                [tool, '-q', '-Y', 'sign', '-n', namespace, '-f', key],
+                input=self.kit.read_bytes(), env={}, timeout=5))
+
+        def refused(flags):
+            self.assertEqual(self.invoke(*flags, '--out', self.output).returncode, 2)
+            self.assertFalse(self.output.exists())
+
+        sign('unrelated')
+        refused(args)
+        sign('bay-preview-linux-x86_64-v1')
+        refused(args[:-2])
+        refused(['--signer', 'other', *args[2:]])
+        refused(['--signer', '*', *args[2:]])
+        allowed.chmod(0o666)
+        refused(args)
+        allowed.chmod(0o600)
+        original = self.kit.read_bytes()
+        # The pins are recalculated, so a stale signature is the only mismatch.
+        self.kit.write_bytes(original + bytes(512))
+        refused(args)
+        self.kit.write_bytes(original)
+        result = self.invoke(*args, '--out', self.output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['verified_signer'], principal)
+        self.assertEqual((self.output / 'bay').read_bytes(), self.host)
+
     def test_read_only_private_publish_and_collision(self):
         self.build()
         self.assertFalse(json.loads(self.invoke().stdout)['extracted'])

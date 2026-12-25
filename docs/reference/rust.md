@@ -20,6 +20,19 @@ A digest is not a signature. This is a local qualification artifact, not a publi
 
 **Check an independent rebuild.** Use a trusted source revision and the matching compiler, linker, dependency locks and guest inputs. Build in a separate checkout with empty target directories. Run the same verifier on the rebuilt tarball with the original trusted pins, omitting `--out` for a read-only comparison. It checks the outer archive before reading members, then the host, guest and exact checksum manifest without executing the package. Extraction requires a new destination in a trusted private parent. Neither a matching build nor a receipt establishes who authorized the source.
 
+### Check an operator signature
+
+For signed evaluation, require all three flags below **in addition to** the three independent pins. The trusted signer signs the exact tar file with OpenSSH `ssh-keygen -Y sign -n bay-preview-linux-x86_64-v1 -f KEY "$kit"` on a separate trusted system. The verifier never needs the private key. Obtain an OpenSSH allowed-signers file independently of the archive. Use a dedicated public key restricted to that namespace and the expected principal. Do not accept trust policy from the download.
+
+```sh
+python3 -I scripts/rust-verify-kit.py "$kit" --archive-sha256 "$expected_sha256" \
+  --host-sha256 "$host_sha256" --guest-sha256 "$guest_sha256" \
+  --signer release@example.invalid --allowed-signers "$trusted_policy" --signature "$kit.sig" \
+  --out "$preview"
+```
+
+Check `verified_signer` in the result. `null` is a digest-only verification, not a signed release. Never retry without the signature flags after a refusal. Extraction requires an operator-owned `0700` parent without symlink components. Signature verification does not establish freshness, independent reproduction or approval for personal use.
+
 ### Rehearse an upgrade and rollback
 
 For a **stopped Process Draft**, keep the prior verified executable and its registry intact. Do not run two releases against the same registry or point an older binary at a registry written by a newer version. From the old version, export a full encrypted backup and verify it. Keep the key separately. Record the selected conversation, tool recipe, private notes and retained checkpoint IDs for comparison.
