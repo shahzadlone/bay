@@ -540,17 +540,24 @@ def nested_math(lab, ident, home, bridge, log):
         "  process.stdout.write('child-result:' + reply.trim() + '\\n');\n}\n")
     mark = log.stat().st_size
     try:
-        run = lab.bay('exec', ident, '--', 'omp', '--offline', '--mode', 'rpc', '--no-session',
-                      '-e', '/home/dev/.omp/agent/math-worker.mjs', timeout=60)
+        with capture_arithmetic(bridge, lab.daily_v3) as streams:
+            run = lab.bay('exec', ident, '--', 'omp', '--offline', '--mode', 'rpc', '--no-session',
+                          '-e', '/home/dev/.omp/agent/math-worker.mjs', timeout=60)
         require('nested-confined' in run.stderr and not bridge.unapproved,
                 'inference worker confinement probe failed: ' + run.stderr[-800:])
         count = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since'](log, mark)
         transcript, = (home / 'sessions').rglob(f'*{sid}*.jsonl')
         messages = [json.loads(line).get('message', {}) for line in transcript.read_text().splitlines()]
-        answer = next(m for m in reversed(messages) if m.get('role') == 'assistant')
-        text = ''.join(p['text'] for p in answer['content'] if p.get('type') == 'text').strip()
-        require(count == 1 and text == '33' and 'child-result:33' in run.stdout + run.stderr,
-                f'nested model returned {text[:80]!r}, generations={count}, output={run.stdout[-180:]!r}')
+        if lab.daily_v3:
+            outputs = [line.removeprefix('child-result:') for line in run.stdout.splitlines()
+                       if line.startswith('child-result:')]
+            require(len(outputs) == 1, 'expected one nested worker result')
+            arithmetic_evidence(streams, messages, outputs[0], count, '33')
+        else:
+            answer = next(m for m in reversed(messages) if m.get('role') == 'assistant')
+            text = ''.join(p['text'] for p in answer['content'] if p.get('type') == 'text').strip()
+            require(count == 1 and text == '33' and 'child-result:33' in run.stdout + run.stderr,
+                    f'nested model returned {text[:80]!r}, generations={count}, output={run.stdout[-180:]!r}')
         print('Nested OMP: independent Qwen3 generation and transcript verified')
     finally:
         extension.unlink(missing_ok=True)
@@ -683,6 +690,33 @@ def streamed_text(lines):
                    for event in data for choice in json.loads(event)['choices'])
 
 
+@contextmanager
+def capture_arithmetic(bridge, enabled):
+    streams = []
+    if enabled:
+        bridge.calculator_streams = streams
+    try:
+        yield streams
+    finally:
+        if enabled:
+            del bridge.calculator_streams
+
+
+def arithmetic_evidence(streams, messages, output, generations, expected):
+    """Daily v3: score the model only after proving one intact numeric turn."""
+    require(generations == 1 and len(streams) == 1, 'expected one generation and response')
+    upstream = streamed_text(streams[0].splitlines())
+    replies = [msg for msg in messages if msg.get('role') == 'assistant']
+    require(len(replies) == 1, 'expected one native assistant record')
+    reply = replies[0]
+    require(reply.get('stopReason') == 'stop', 'incomplete native assistant turn')
+    text = ''.join(p['text'] for p in reply['content'] if p.get('type') == 'text')
+    require(upstream == text == output.strip(), 'arithmetic stream, journal and output disagree')
+    require(text.isascii() and text.isdecimal(), 'expected nonempty ASCII digits')
+    print(json.dumps(dict(protocol='daily-v3', transport='matched', expected=expected,
+                          actual=text, model_correct=text == expected)))
+
+
 def fixed_context(lab):
     """Model-only reference. No calendar, interactive harness or forwarded traffic."""
     lab.start_model(greedy=True, qwen3=lab.qwen3)
@@ -753,23 +787,22 @@ def evaluate(lab, bay, home, provider, ident, bridge):
             return coding_turn(lab, bay, ident, home, log, bridge)
         question = ('21 * 2 = ? Output one integer. No words, formatting, or punctuation.'
                     if bridge.auto_tools else 'What is 21 times 2? Answer with digits only.')
-        instruction = CALCULATOR if lab.daily_v2 else 'Respond only with the requested number.'
-        if bridge.auto_tools:
-            bridge.calculator_streams = []
-        try:
+        instruction = CALCULATOR if lab.daily_v2 and not lab.daily_v3 else 'Respond only with the requested number.'
+        with capture_arithmetic(bridge, bridge.auto_tools) as streams:
             result = lab.bay('exec', ident, '--', 'omp', '--model', 'inference/qwen', '--no-tools',
                              *prompt_args(home, bridge, instruction), '--thinking', 'off',
                              '--session-id', sid, '-p', question,
                              timeout=120)
-        finally:
-            if bridge.auto_tools:
-                streams = bridge.calculator_streams
-                del bridge.calculator_streams
+        generations = None if lab.transport else runpy.run_path(
+            str(ROOT / 'scripts/rust-inference.py'))['generations_since'](log, mark)
         if bridge.auto_tools:
-            require(len(streams) == 1, 'expected exactly one calculator response')
-            upstream = streamed_text(streams[0].splitlines())
             transcript, = (home / 'sessions').rglob(f'*{sid}*.jsonl')
             replies = [json.loads(line).get('message', {}) for line in transcript.read_text().splitlines()]
+        if lab.daily_v3:
+            arithmetic_evidence(streams, replies, result.stdout, generations, '42')
+        elif bridge.auto_tools:
+            require(len(streams) == 1, 'expected exactly one calculator response')
+            upstream = streamed_text(streams[0].splitlines())
             reply, = [msg for msg in replies if msg.get('role') == 'assistant']
             text = ''.join(p['text'] for p in reply['content'] if p.get('type') == 'text')
             require(text == result.stdout.strip(), 'stdout disagrees with native journal')
@@ -778,9 +811,9 @@ def evaluate(lab, bay, home, provider, ident, bridge):
             if lab.transport:
                 require(text == '142', 'split SSE changed in transit')
                 return
-        generations = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since'](log, mark)
-        require(result.stdout.strip() == '42', 'wrong local model answer: ' + result.stdout[-200:])
-        print(f'OMP + local Qwen: 42, generations={generations}, {time.monotonic() - start:.2f}s')
+        if not lab.daily_v3:
+            require(result.stdout.strip() == '42', 'wrong local model answer: ' + result.stdout[-200:])
+        print(f'OMP + local Qwen: generations={generations}, {time.monotonic() - start:.2f}s')
         if lab.qwen3:
             nested_math(lab, ident, home, bridge, log)
         offered = []
@@ -1894,6 +1927,8 @@ def main():
                           help='interrupt real OMP at a scripted turn boundary and recover a torn journal')
     scenario.add_argument('--change-history-only', action='store_true',
                           help='real OMP large write and encrypted recovery with a scripted provider')
+    scenario.add_argument('--daily-v3', action='store_true',
+                          help='daily workflow with independent model accuracy and transport verdicts (requires --qwen3)')
     scenario.add_argument('--daily-v2', action='store_true',
                           help='combined daily workflow with a shared calculator template and strict coding (requires --qwen3)')
     scenario.add_argument('--nested-only', action='store_true',
@@ -1923,7 +1958,7 @@ def main():
         parser.error('change history control uses a scripted provider, not a model')
     if args.transport_only and (args.qwen or args.native_tools or args.auto_tools):
         parser.error('transport control is separate from model acceptance')
-    if (isolated or args.fixed_context_only or args.nested_only or args.write_only or args.daily_v2) and not args.qwen3:
+    if (isolated or args.fixed_context_only or args.nested_only or args.write_only or args.daily_v2 or args.daily_v3) and not args.qwen3:
         parser.error('selected model drill requires --qwen3')
     require(__debug__ and os.getuid() != 0, 'run unprivileged without -O')
     # Overlapping agents and long resumed prompts use the smaller prefill
@@ -1935,8 +1970,11 @@ def main():
         os.environ['BAY_E2E_RUN_ROOT'] = root
         lab = Lab(args)
         lab.qwen3 = args.qwen3
-        lab.daily_v2 = args.daily_v2
-        if lab.daily_v2:
+        lab.daily_v3 = args.daily_v3
+        lab.daily_v2 = args.daily_v2 or args.daily_v3
+        if lab.daily_v3:
+            print('Daily v3: original arithmetic prompt, separate model scores, strict write; host SHA256:', digest(args.bay))
+        elif lab.daily_v2:
             print('Daily v2: shared calculator template, current context, strict write; host SHA256:', digest(args.bay))
         lab.transport = args.transport_only
         lab.nested_only = args.nested_only
