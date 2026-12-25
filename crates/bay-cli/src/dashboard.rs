@@ -573,6 +573,16 @@ pub(crate) fn browse(root: &Path, explicit: Option<&str>) -> Result<()> {
         if action == "quit" {
             return Ok(());
         }
+        if action == "updates" {
+            let row = &inventory.items[selection.index.unwrap()];
+            notice = match review_updates(root, row) {
+                Ok(true) => "Preferences adopted · still stopped · review service grants".into(),
+                Ok(false) => "No preferences adopted".into(),
+                Err(err) => format!("Review failed: {}", err.to_string().escape_debug()),
+            };
+            inventory.replace(Inventory::read(root), &mut selection, true);
+            continue;
+        }
         if action == "new" {
             let created = create_draft(root);
             inventory.replace(Inventory::read(root), &mut selection, true);
@@ -611,6 +621,24 @@ pub(crate) fn browse(root: &Path, explicit: Option<&str>) -> Result<()> {
         }
         inventory.replace(Inventory::read(root), &mut selection, true);
     }
+}
+
+fn review_updates(root: &Path, row: &Value) -> Result<bool> {
+    let cfg = current(root, row)?;
+    let ws = root.join("workspaces").join(cfg.id.to_string());
+    require!(
+        row["phase"] == "stopped" && runtime::state(&ws) == "stopped",
+        "Stop the workspace before adopting preferences"
+    );
+    require!(
+        io::stderr().is_terminal(),
+        "Interactive review needs a terminal"
+    );
+    eprintln!(
+        "Bay {} / {} · Full review shows arguments and paths in terminal scrollback.",
+        cfg.name, cfg.id
+    );
+    Ok(crate::workspace::offer(root, &ws, &cfg)?.is_some())
 }
 
 fn rename_prompt(root: &Path, row: &Value) -> Result<Option<String>> {
@@ -932,6 +960,7 @@ fn choose(
             KeyCode::Char('e') if rust && key.modifiers.is_empty() => return Ok("receipts"),
             _ if compact => (),
             KeyCode::Enter => pending = Some("open"),
+            KeyCode::Char('u') if rust && key.modifiers.is_empty() => return Ok("updates"),
             KeyCode::Char('N') if rust => match rename_prompt(root, selected.unwrap()) {
                 Ok(Some(name)) => {
                     selection.label = Some(name);

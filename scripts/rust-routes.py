@@ -85,8 +85,25 @@ def exercise(bay, base, private):
                          "argv=['echo','hidden-argument']\n")
         frame(b'i', 'BAY / Settings', other, 'Pending changes', '17 [bay.toml]', 'Esc back')
         frame(b'\x1b[F', 'entry.argv: changed (value hidden)', 'bay config refresh')
-        prefs.write_text(approved)
         frame(b'q', 'r routes', other)
+        # Full review intentionally prints argv outside the redacted pager.
+        # Replace the sensitive fixture before authorizing a full review.
+        prefs.write_text(approved + "\n[checkpoints]\nretain=17\n")
+        lock = prefs.with_name('bay.lock')
+        prior = lock.read_bytes()
+        frame(b'u', other, 'scrollback', 'Type review')
+        frame(b'\r', 'No preferences adopted', other)
+        assert lock.read_bytes() == prior
+        frame(b'u', 'Type review')
+        frame(b'review\r', 'Proposed:', 'retain = 17', 'Type adopt')
+        prefs.write_text(approved + "\n[checkpoints]\nretain=18\n")
+        frame(b'adopt\r', 'review expired', other)
+        assert lock.read_bytes() == prior
+        frame(b'u', 'Type review')
+        frame(b'review\r', 'Proposed:', 'retain = 18', 'Type adopt')
+        frame(b'adopt\r', 'Preferences adopted', 'still stopped', other)
+        assert 'retain = 18' in lock.read_text()
+        approved = prefs.read_text()
         for candidate, refusal in ((b'project', 'already in use'), (b'../unsafe', 'invalid workspace name')):
             frame(b'N', 'Rename workspace', other)
             frame(candidate + b'\r', refusal)

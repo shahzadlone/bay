@@ -160,6 +160,8 @@ If a flush or required save fails, the supervisor resumes the workload. Check st
 
 In `bay -i`, press **i** to compare approved and proposed settings and their sources without adopting changes. Arguments, working directory and image values stay hidden. For the complete plan use `bay config refresh -n`. Press **N** on a stopped workspace to rename it. Type the new name, press **Enter**, review the old name, UUID and new name, then **y** to confirm or **Esc** to cancel. A rename preserves the folder and history, clears the name search and advances the approved generation. Review service grants again before use.
 
+Press **u** in the library for a stopped workspace with pending changes. Type `review` to print the complete proposal in the host terminal, including arguments and paths that remain in scrollback. Press **Enter** to defer, or type `adopt` after inspecting the proposal. This uses the same approval as a cold open but returns to the library without starting anything. If inputs change during review, check the updated proposal again.
+
 In `bay -i`, **c** reviews an unnamed checkpoint. Press lowercase **l** for a labeled checkpoint instead. Type the label, press **Enter** to review it alongside estimated retention impact, then **y** to save. **Esc** cancels. A concurrent save invalidates the review. Neither option saves terminal memory or the private home. **C** is different: save once and stop.
 
 If space runs low, the review shows available bytes and inodes before **y**. A change across the warning threshold invalidates the review. At the reserve, Bay refuses the save rather than asking you to override it. Free space and retry. A Stop configured without a checkpoint does not require save space.

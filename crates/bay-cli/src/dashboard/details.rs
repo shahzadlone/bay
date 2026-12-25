@@ -20,6 +20,7 @@ Esc   Clear all accepted filters. R refreshes local observations without fetchin
 n   Create a stopped Draft from the current unbound folder. Never opens it.
 N   Rename the selected stopped workspace without changing its ID.
 i   Compare approved settings and proposed sources. Does not adopt changes.
+u   Review pending preferences while stopped. Full details in host terminal.
 p   Inspect the next open. A preview never authorizes an action.
 r   Review saved model and Git routes, status and expiry. No changes.
 Enter   Review opening or rejoining the selected workspace.
@@ -244,7 +245,7 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
             writeln!(out, "{section}.{field}: changed (value hidden)").unwrap();
         }
     }
-    out.push_str("\nSelected settings only. Review every change before adoption:\n");
+    out.push_str("\nSelected settings only. Return to library and press u for full review,\nor preview from the host shell:\n");
     write!(out, "bay config refresh --id {} -n", cfg.id).unwrap();
     Ok(out)
 }
