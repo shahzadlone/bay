@@ -3,7 +3,7 @@ phase=$(cat /proc/cmdline | tr ' ' '\n' | sed -n 's/^baycycle=//p')
 stop_policy=$(cat /proc/cmdline | tr ' ' '\n' | sed -n 's/^baystop=//p')
 case "$phase" in
     seed)
-        test ! -e "$BAY_HOME"
+        if ! test -x /gocryptfs; then test ! -e "$BAY_HOME"; fi
         bay init > owner
         case "$stop_policy" in
             manual|explicit) printf '[checkpoints]\nfrequency="manual"\n' > "$BAY_HOME/defaults.toml";;
@@ -24,7 +24,7 @@ case "$phase" in
         elif test -n "$stop_policy"; then
             set -- "$@" --entry exec -- /usr/bin/bash -ec '
                 test "$PWD" = /work/repo && test "$HOME" = /home/dev
-                test ! -e /scratch/state
+                test ! -e /scratch/state && test ! -e /scratch/state.bay-vault
                 printf B 1<>active
                 printf B 1<>"$HOME/active"
                 exec sleep 60
@@ -111,7 +111,7 @@ case "$phase" in
         if grep -qw baywriter=1 /proc/cmdline; then
             bay exec "$id" -- /usr/bin/bash -ec 'test "$(<active)" = newer-than-checkpoint && test "$(<"$HOME"/active)" = private-writer'
         fi
-        exit 0;;
+        return 0;;
 esac
 echo "saved-$phase" > "$project/tracked"
 report saved inventory "$project"
@@ -160,7 +160,7 @@ if test "$phase" = cut; then
         fi
         bay exec "$id" -- /usr/bin/bash -ec '
             test "$PWD" = /work/repo && test "$HOME" = /home/dev
-            test ! -e /scratch/state
+            test ! -e /scratch/state && test ! -e /scratch/state.bay-vault
             echo newer-than-checkpoint > active
             if [[ $1 = 1 ]]; then
                 exec 3<>.release-writer

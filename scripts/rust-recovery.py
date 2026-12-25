@@ -197,6 +197,13 @@ def assemble(lab, args, archive):
         binaries['ldconfig'] = Path('/usr/bin/ldconfig')
         for name in ('libacl.so.1', 'libattr.so.1'):
             binaries['lab/' + name] = Path('/usr/lib') / name
+    if args.vault:
+        lab.note('vault-provider', sha256=digest(args.vault))
+        binaries['gocryptfs'] = args.vault
+        binaries['usr/bin/fusermount3'] = Path('/usr/bin/fusermount3')
+        for name in ('libcrypto.so.4', 'libz.so.1', 'libbrotlienc.so.1', 'libbrotlidec.so.1',
+                     'libbrotlicommon.so.1', 'libzstd.so.1'):
+            binaries['lab/' + name] = Path('/usr/lib') / name
     if args.active_writer or (args.reboot and args.after_stop):
         for name in ('bwrap', 'bash', 'true', 'sleep', 'sync'):
             binaries['usr/bin/' + name] = Path('/usr/bin') / name
@@ -453,6 +460,7 @@ def reboot(lab, args, cmd, env):
     previous = None
     acknowledgment = None
     expect_stop = args.after_stop in ('minimal', 'explicit')
+    vault_secret = os.urandom(32).hex().encode() if args.vault else None
     for phase in ('seed', 'cut', 'resume'):
         require(lab.admit()['available_mib'] > 6656, 'reserve 5 GiB before boot')
         argv = cmd.copy()
@@ -466,7 +474,7 @@ def reboot(lab, args, cmd, env):
             argv[argv.index('-append') + 1] += f' ompsize={size} ompsha={pin}'
         if args.inflight:
             argv[argv.index('-append') + 1] += ' bayinflight=1'
-        with subprocess.Popen(argv, env=env, cwd=lab.root, stdin=subprocess.DEVNULL,
+        with subprocess.Popen(argv, env=env, cwd=lab.root, stdin=subprocess.PIPE if args.vault else subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
             messages = reports(child)
 
@@ -506,6 +514,11 @@ def reboot(lab, args, cmd, env):
                 boot, kernel = read('boot').split()
                 require(str(uuid.UUID(boot)) not in boots, 'reused kernel boot')
                 boots.add(boot)
+                if args.vault:
+                    read('unlock')
+                    child.stdin.write(vault_secret + b'\n')
+                    child.stdin.flush()
+                    require(read('storage') == 'encrypted', 'missing vault mount')
                 if phase == 'seed':
                     original = read('source')
                 if args.active_writer and phase == 'resume':
@@ -624,11 +637,15 @@ def main():
                      help='cut after stopping an attached writer without guest sync')
     parser.add_argument('--guest-omp', type=lambda p: Path(p).resolve(strict=True),
                         help='use a trusted offline OMP extension instead of Bash for --after-stop')
+    parser.add_argument('--vault', type=lambda p: Path(p).resolve(strict=True),
+                        help='trusted gocryptfs executable for encrypted --reboot storage')
     parser.add_argument('--inflight', action='store_true', help='also cut after a separate unsynced one-byte overwrite')
     parser.add_argument('--boot', type=Path, default=os.getenv('BAY_QEMU_BOOT'),
                         required=not os.getenv('BAY_QEMU_BOOT'))
     parser.add_argument('--in-scope', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.vault and not args.reboot:
+        parser.error('--vault requires --reboot')
     if args.inflight and not args.active_writer:
         parser.error('--inflight requires --reboot --active-writer')
     if args.active_writer and not args.reboot:

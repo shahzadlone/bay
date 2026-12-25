@@ -24,6 +24,11 @@ if [ "$(id -u)" = 0 ]; then
     if test -f /reboot.sh; then
         mount -t ext4 /dev/vda /scratch
         chmod 0700 /scratch
+        if test -x /gocryptfs; then
+            chmod 0666 /dev/fuse
+            chmod 4755 /usr/bin/fusermount3
+            ln -sf /proc/mounts /etc/mtab
+        fi
         if test -b /dev/vdb; then
             size=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^ompsize=//p')
             pin=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^ompsha=//p')
@@ -91,7 +96,35 @@ inventory() (
 )
 
 if test -f /reboot.sh; then
+    if test -x /gocryptfs; then
+        export BAY_HOME=/scratch/state.bay-vault
+        echo BAY unlock
+        IFS= read -r pass
+        if grep -qw baycycle=seed /proc/cmdline; then
+            mkdir -m 700 "$BAY_HOME" "$BAY_HOME.cipher"
+            printf '%s\n' "$pass" | LD_LIBRARY_PATH=/lab /gocryptfs -q -init "$BAY_HOME.cipher"
+        fi
+        if bay init 2>/dev/null; then exit 1; fi
+        printf '%s\n' "$pass" | LD_LIBRARY_PATH=/lab /gocryptfs -fg -q "$BAY_HOME.cipher" "$BAY_HOME" &
+        provider=$!
+        unset pass
+        for attempt in $(seq 1 100); do
+            kill -0 "$provider"
+            if grep -q " $BAY_HOME fuse.gocryptfs " /proc/mounts; then break; fi
+            sleep 0.05
+        done
+        if grep -qw baycycle=seed /proc/cmdline; then
+            bay init --encrypted >/dev/null
+        fi
+        bay registry storage | grep -q '"fuse.gocryptfs"'
+        echo BAY storage encrypted
+    fi
     . /reboot.sh
+    if test -x /gocryptfs; then
+        fusermount3 -u "$BAY_HOME"
+        wait "$provider"
+        if bay owner 2>/dev/null; then exit 1; fi
+    fi
     exit 0
 fi
 
