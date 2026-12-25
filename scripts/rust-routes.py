@@ -79,6 +79,29 @@ def exercise(bay, base, private):
         frame(b'k', '> offline', other)
         frame(b'r', 'Network off', 'No saved service routes', 'Esc back')
         frame(b'q', 'r routes', other)
+        prefs = state / 'workspaces' / other / 'bay.toml'
+        approved = prefs.read_text()
+        prefs.write_text(approved + "\n[checkpoints]\nretain=17\n[entry]\nkind='exec'\n"
+                         "argv=['echo','hidden-argument']\n")
+        frame(b'i', 'BAY / Settings', other, 'Pending changes', '17 [bay.toml]', 'Esc back')
+        frame(b'\x1b[F', 'entry.argv: changed (value hidden)', 'bay config refresh')
+        prefs.write_text(approved)
+        frame(b'q', 'r routes', other)
+        for candidate, refusal in ((b'project', 'already in use'), (b'../unsafe', 'invalid workspace name')):
+            frame(b'N', 'Rename workspace', other)
+            frame(candidate + b'\r', refusal)
+        frame(b'N', 'Rename workspace', other)
+        frame(b'library\r', 'Confirm rename', other, 'New name: "library"')
+        frame(b'\x1b', 'r routes', other)
+        assert prefs.read_text() == approved
+        frame(b'N', 'Rename workspace', other)
+        frame(b'library\r', 'Confirm rename', other)
+        run('rename', 'intervening', '--id', other)
+        frame(b'y', 'Workspace changed', '> intervening', other)
+        frame(b'/intervening\r', '> intervening', 'r routes')
+        frame(b'N', 'Rename workspace', other)
+        frame(b'library\r', 'Confirm rename', other)
+        frame(b'y', 'Renamed · ID unchanged', '> library', other)
         os.write(master, b'q')
         assert child.wait(5) == 0 and termios.tcgetattr(slave) == original
         assert policy() == before
@@ -90,6 +113,7 @@ def exercise(bay, base, private):
         os.close(master)
         os.close(slave)
     print('Routes: selection, operation, expiry, redaction, withheld credential and offline review passed')
+    print('Settings: pending sources, argument redaction, name validation, cancellation and stale review passed')
 
 
 if __name__ == '__main__':

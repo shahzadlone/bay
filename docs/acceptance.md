@@ -956,6 +956,10 @@ Before production promotion, distinguish cold recovery from interruption of live
 
 ## Workspace and Trial release gates
 
+**W1/W3/W4 · Partial · Linux Process Draft, `949f48a80d`.** Run `python3 -IB scripts/rust-routes.py --bay target/debug/bay` after building the CLI. Two disposable registrations in an 80×24 PTY: inspected eligible, withheld and offline routes without exposing credentials or launching either workspace. Compared a pending retention override with its source; the changed entry argument stayed hidden. Duplicate and invalid names failed. Cancel preserved preferences. A competing CLI rename invalidated the pending review; a new review kept the selected UUID after the name changed under a search filter. Terminal settings restored on exit. The CLI and Draft tests passed (83); Clippy and the selected Defra rules passed. This does not qualify editing policy in the console or a live rename.
+
+**W3 · Partial · Linux Process Draft, `92871f6459`.** Run the `account_grants_bind_each_workspace_to_one_private_operation_and_revision` Draft test. Two independent grants shared a synthetic host binding, not permission. Replacement withheld both. Wrong model, elevated lifetime, push with fetch authority, alternate URL, invalid permissions and stale confirmation failed. In a separate disposable run a loopback HTTP witness received the approved synthetic Authorization value instead of the caller's, then no second request after account removal. No real subscription, renewal or package access tested. Broker and Draft tests passed (85). Revoke withheld routes and review new bindings per workspace.
+
 These are required tests for the [execution contract](design/execution-and-trials.md), **not passes**. Use disposable registries, synthetic identities, a local model fixture where needed and the existing resource guard. For every failure, retain sanitized evidence of what happened to the writer, input, output, policy and leases. Never use a personal home, live session or real secret as a test fixture.
 
 | Stage | Required checks |
