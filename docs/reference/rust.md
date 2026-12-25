@@ -695,6 +695,27 @@ bay "$@" --confirm "$plan_id"
 bay policy list
 ```
 
+**Reuse a host account without copying a login.** Create `$BAY_HOME/accounts` as a private `0700` directory and a standalone operator-owned `0600` file `work.toml` there. Point it at a synthetic header for testing. The credential file is separate: one `0600` header value, in a private `0700` directory on tmpfs outside Bay, host projects and profile inputs. Do not put the actual value in TOML.
+
+```toml
+version = 1
+operation = "model.chat"
+url = "https://api.example.org/v1/chat/completions"
+model = "demo"
+header = "Authorization"
+credential_ref = "/dev/shm/private-bay-example/header"
+max_ttl_seconds = 900
+```
+
+```sh
+bay policy grant-model chat --account work --model demo --ttl 10m -n
+bay policy grant-model chat --account work --model demo --ttl 10m --confirm "$plan_id"
+```
+
+Repeat the review in each Balanced Process Bay. A slot fixes the URL, header, operation, model and maximum lifetime, not who may use it inside an approved run. Every process in that run can use the route. For Git use `operation = "git.fetch"` or `"git.push"` with an exact `.git` URL, omit `model`, and request `grant-git NAME --operation fetch` or `push` with the corresponding `--account`, lifetime and review. The global 24-hour maximum still applies. Do not combine an account with direct URL or credential flags.
+
+Changing or removing the binding or header file withholds existing routes; revoke them and review new grants. No automatic subscription discovery, login, token renewal or permission transfer. Revoke account-backed routes before reverting to an older controller.
+
 **Review a route without activating it.** Both `grant-model` and `grant-git` accept `--dry-run` (`-n`). Check the workspace ID, model or repository operation, upstream URL, header type and lifetime. Every process in a run can use its routes. A model can receive project data; a push grant is not branch-limited. Policy changes interrupt existing routes. Stop and reopen to use the new policy. A preview does not contact the upstream or publish an approval. If supplied, the private header file is checked locally; neither its path nor value is printed. The review binds the file reference and metadata, not the secret bytes. Confirmation pins the then-current value for runtime checks.
 
 Repeat the arguments with `--confirm PLAN_ID` instead of `-n`. Lifetime starts at approval, not preview. If the workspace revision, prior policy, reference or route changes, review again. Without either flag the grant is immediate. Inspect `bay policy list` before repeating a command after a lost response. `bay policy revoke --all` remains immediate, including during a running session.

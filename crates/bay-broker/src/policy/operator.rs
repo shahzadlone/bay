@@ -43,8 +43,10 @@ enum Command {
 #[derive(Args)]
 struct Options {
     name: String,
-    #[arg(long)]
-    url: String,
+    #[arg(long, required_unless_present = "account")]
+    url: Option<String>,
+    #[arg(long, conflicts_with_all = ["url", "credential_ref", "header"])]
+    account: Option<String>,
     #[arg(long)]
     ttl: String,
     #[arg(long, requires = "credential_ref")]
@@ -232,6 +234,9 @@ impl Grant {
         let status = self.status(approved);
         let mut value = json!({"name":name, "url":url, "expires":expires, "status":status,
             "header":credential.map(|c| c.header)});
+        if let Some(slot) = credential.and_then(|c| c.slot.as_ref()) {
+            value["account"] = json!(slot.name);
+        }
         match self {
             Self::Model { model, .. } => {
                 value["kind"] = json!("model");
@@ -348,6 +353,7 @@ fn review_grant(
     seconds: u64,
     options: &Options,
     input: Option<&Reference>,
+    account: Option<&super::account::Slot>,
 ) -> Result<Option<File>> {
     let binding = config.binding.as_ref().ok_or(Error::Denied)?;
     let proposed = config.grants.last().ok_or(Error::Denied)?;
@@ -357,6 +363,9 @@ fn review_grant(
     fields.remove("status");
     fields.remove("expires");
     fields.insert("header".into(), json!(input.map(|value| value.header)));
+    if let Some(slot) = account {
+        fields.insert("account".into(), json!(slot.name));
+    }
     let review = json!({
         "workspace": binding.id, "generation": binding.generation,
         "route": route, "ttl_seconds": seconds, "scope": proposed.disclosure(),
@@ -370,6 +379,7 @@ fn review_grant(
         &head,
         &config.revision,
         reference,
+        account,
         &review,
     ))
     .map_err(|_| Error::Invalid("cannot review grant"))?;
@@ -411,10 +421,23 @@ fn grant(ws: &Path, command: Command) -> Result<()> {
     };
     let seconds = options.seconds()?;
     let direct = !options.dry_run && options.confirm.is_none();
+    let account = if let Some(alias) = &options.account {
+        verify(!direct, "account grants require --dry-run or --confirm")?;
+        let resolved = super::account::resolve(ws, alias, &service, seconds)?;
+        options.url = Some(resolved.url);
+        options.header = Some(resolved.header);
+        options.credential_ref = Some(resolved.credential_ref);
+        Some(resolved.slot)
+    } else {
+        None
+    };
     let guard = direct.then(|| lock(ws)).transpose()?;
     let expires = unix_time() + seconds;
     let name = std::mem::take(&mut options.name);
-    let url = std::mem::take(&mut options.url);
+    let url = options
+        .url
+        .take()
+        .ok_or(Error::Invalid("missing endpoint"))?;
     let grant = match service {
         super::Service::Model(model) => Grant::Model {
             name,
@@ -455,7 +478,15 @@ fn grant(ws: &Path, command: Command) -> Result<()> {
     let guard = match guard {
         Some(guard) => guard,
         None => {
-            let Some(guard) = review_grant(ws, &config, seconds, &options, input.as_ref())? else {
+            let Some(guard) = review_grant(
+                ws,
+                &config,
+                seconds,
+                &options,
+                input.as_ref(),
+                account.as_ref(),
+            )?
+            else {
                 return Ok(());
             };
             guard
@@ -463,7 +494,9 @@ fn grant(ws: &Path, command: Command) -> Result<()> {
     };
     let (Grant::Model { credential, .. } | Grant::Git { credential, .. }) =
         config.grants.last_mut().ok_or(Error::Denied)?;
-    *credential = input.map(Reference::approve).transpose()?;
+    *credential = input
+        .map(|reference| reference.approve(account))
+        .transpose()?;
     let proposed = config.grants.last().ok_or(Error::Denied)?;
     eprintln!(
         "{} Changing policy interrupts existing routes; new grants require a new run.",
@@ -492,7 +525,7 @@ pub fn run(ws: &Path, args: &[String]) -> Result<()> {
         "expected policy command",
     )?;
     let command = Command::try_parse_from(args).map_err(|_| Error::Invalid(
-        "policy list | revoke NAME|--all | grant-model NAME --model ID | grant-git NAME --operation fetch|push; grants require --url URL --ttl DURATION [--header Authorization|X-Api-Key --credential-ref PATH] [-n | --confirm PLAN]",
+        "policy list | revoke NAME|--all | grant-model NAME --model ID | grant-git NAME --operation fetch|push; specify --ttl DURATION with --account NAME {-n | --confirm PLAN} or --url URL [--header Authorization|X-Api-Key --credential-ref PATH] [-n | --confirm PLAN]",
     ))?;
     if let Command::List = command {
         let value = list(ws)?;

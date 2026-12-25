@@ -88,8 +88,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay entry status|reset|select UUID      manage native conversation or exec receipt
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
   bay policy list | revoke NAME|--all
-  bay policy grant-model NAME --model ID --url URL --ttl TTL [-n | --confirm PLAN]
-  bay policy grant-git NAME --operation fetch|push --url URL --ttl TTL [-n | --confirm PLAN]
+  bay policy grant-model NAME --model ID (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]
+  bay policy grant-git NAME --operation fetch|push (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]
   bay peer note|release|receive|list|cancel|reject
   bay peer file PEER_UUID CHANNEL CHECKPOINT   review one approved saved file
   bay peer accept-file PEER_UUID EXCHANGE_ID [-n | --confirm PLAN]

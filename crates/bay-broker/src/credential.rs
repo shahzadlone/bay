@@ -1,3 +1,4 @@
+use crate::policy::account::Slot;
 use crate::{Error, Result};
 use hyper::body::Bytes;
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
@@ -54,6 +55,8 @@ pub(super) struct Credential {
     stamp: Stamp,
     salt: Uuid,
     fingerprint: [u8; 32],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slot: Option<Slot>,
 }
 
 // Never follow a link, open a device or wait on a FIFO. The metadata-only
@@ -155,7 +158,10 @@ impl Reference {
         (&self.path, &self.stamp)
     }
 
-    pub fn approve(self) -> Result<Credential> {
+    pub fn approve(self, slot: Option<Slot>) -> Result<Credential> {
+        if slot.as_ref().is_some_and(|s| !s.current()) {
+            return Err(Error::Credential);
+        }
         let current = inspect(&self.path).map_err(|_| Error::Credential)?.1;
         if current != self.stamp {
             return Err(Error::Credential);
@@ -166,6 +172,7 @@ impl Reference {
             header: self.header,
             path: self.path,
             stamp: self.stamp,
+            slot,
             salt,
             fingerprint,
         };
@@ -178,7 +185,8 @@ impl Reference {
 
 impl Credential {
     pub fn current(&self) -> bool {
-        inspect(&self.path).is_ok_and(|(_, stamp)| stamp == self.stamp)
+        self.slot.as_ref().is_none_or(Slot::current)
+            && inspect(&self.path).is_ok_and(|(_, stamp)| stamp == self.stamp)
     }
 
     /// Return only a matcher for literal echoes. The complete value is attached

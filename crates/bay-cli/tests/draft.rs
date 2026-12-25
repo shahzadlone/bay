@@ -594,6 +594,134 @@ fn route_review_binds_session_scope_and_survives_no_intervening_policy_change() 
 }
 
 #[test]
+fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let other = f.ok(&[
+        "enroll",
+        "second",
+        "--empty",
+        "--network",
+        "balanced",
+        "--yes",
+    ]);
+    let dir = tempfile::tempdir_in("/dev/shm").unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let secret = dir.path().join("host-only");
+    fs::write(&secret, "Bearer fixture-secret").unwrap();
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).unwrap();
+    let accounts = f.root.join("accounts");
+    fs::create_dir(&accounts).unwrap();
+    fs::set_permissions(&accounts, fs::Permissions::from_mode(0o700)).unwrap();
+    let slot = accounts.join("work.toml");
+    let publish = |scope: &str| {
+        let tmp = accounts.join("staging");
+        fs::write(&tmp, format!("version=1\nheader='Authorization'\ncredential_ref='{}'\nmax_ttl_seconds=300\n{scope}", secret.display())).unwrap();
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::rename(tmp, &slot).unwrap();
+    };
+    let grant = [
+        "policy",
+        "grant-model",
+        "chat",
+        "--model",
+        "demo",
+        "--ttl",
+        "5m",
+        "--account",
+        "work",
+    ];
+    let preview = [&grant[..], &["-n"]].concat();
+    f.bad(&preview);
+    let model =
+        "operation='model.chat'\nmodel='demo'\nurl='https://api.example.org/v1/chat/completions'";
+    publish(model);
+    f.bad(&grant);
+    f.bad(
+        &[
+            &preview[..],
+            &["--url", "https://other.example.org/v1/chat/completions"],
+        ]
+        .concat(),
+    );
+    f.bad(
+        &[
+            &preview[..],
+            &[
+                "--credential-ref",
+                secret.to_str().unwrap(),
+                "--header",
+                "Authorization",
+            ],
+        ]
+        .concat(),
+    );
+    for (index, value) in [(4, "other"), (6, "301s"), (8, "../work")] {
+        let mut bad = preview.clone();
+        bad[index] = value;
+        f.bad(&bad);
+    }
+    let review = f.json(&preview);
+    assert_eq!(review["review"]["route"]["account"], "work");
+    assert!(!review.to_string().contains("host-only"));
+    let confirm = [
+        &grant[..],
+        &["--confirm", review["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    f.bad(&[&confirm[..], &["--id", &other]].concat());
+    publish(model);
+    f.bad(&confirm);
+    assert!(!ws.join("broker.json").exists());
+    for id in ["demo", other.as_str()] {
+        let plan = f.json(&[&preview[..], &["--id", id]].concat());
+        f.ok(&[
+            &grant[..],
+            &["--id", id, "--confirm", plan["plan_id"].as_str().unwrap()],
+        ]
+        .concat());
+        let routes = f.json(&["policy", "list", "--id", id]);
+        assert_eq!(routes[0]["status"], "eligible");
+        assert_eq!(routes[0]["account"], "work");
+    }
+    assert!(
+        !fs::read_to_string(ws.join("broker.json"))
+            .unwrap()
+            .contains("fixture-secret")
+    );
+    publish("operation='git.fetch'\nurl='https://example.org/team/project.git'");
+    for id in ["demo", other.as_str()] {
+        assert_eq!(
+            f.json(&["policy", "list", "--id", id])[0]["status"],
+            "withheld"
+        );
+    }
+    f.ok(&["policy", "revoke", "chat"]);
+    f.bad(&preview);
+    let mut fetch = [
+        "policy",
+        "grant-git",
+        "read",
+        "--operation",
+        "fetch",
+        "--account",
+        "work",
+        "--ttl",
+        "5m",
+        "-n",
+    ];
+    assert_eq!(f.json(&fetch)["review"]["route"]["operation"], "fetch");
+    fetch[4] = "push";
+    f.bad(&fetch);
+    fetch[4] = "fetch";
+    fs::set_permissions(&slot, fs::Permissions::from_mode(0o644)).unwrap();
+    f.bad(&fetch);
+    fs::remove_file(&slot).unwrap();
+    std::os::unix::fs::symlink(&secret, &slot).unwrap();
+    f.bad(&fetch);
+}
+
+#[test]
 fn credential_review_hides_values_and_rejects_a_replaced_reference() {
     let f = Fixture::new();
     let ws = f.enroll();
