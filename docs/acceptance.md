@@ -956,6 +956,10 @@ Before production promotion, distinguish cold recovery from interruption of live
 
 ## Workspace and Trial release gates
 
+**W1/W4 · Partial · Linux `efe6fa5f6d`.** `python3 -IB scripts/rust-workspaces.py --bay target/debug/bay --enrollment` drove a real terminal. Reviewed private copy, exchange-enabled Draft and offline Live, verified Beginning, and created folderless Drafts from already bound folders without changing the original selection. Unknown choices cancelled. Competing creation, changed settings, source, executable and storage refused. Bare first open retained the private-copy prompt. CLI and Draft tests passed (83), as did Clippy and the selected Defra rules.
+
+**W3 · Partial · Linux Process `74d6c2ddb1`.** Broker and Draft tests (86), `scripts/rust-routes.py` and a confined `curl` against an isolated HTTP witness passed. The exact 16 MiB package matched its pin. Empty and over-limit downloads produced no file. Changed pin, missing approval and credentials refused; revocation prevented another upstream request. Broker tests also rejected a wrong digest, partial, encoded, redirected and truncated replies and guest path, method, range and query changes. No package registry, package install or third-party account involved.
+
 **W5/R1 · Partial · encrypted registry `caf7c59583`, recovery driver `e7169b1799`.** Linux x86-64. Stripped debug Bay SHA-256 `78923b264057575abc5da02e295b61e9ccf222540e25a55a205f1f067bf2dae8`; gocryptfs 2.7.0 `92ddfe570c14bae9f1f159751dd028ca0af7a302a45939092bc0d3fa27ef4840`. Private synthetic fixtures only.
 
 ```sh
