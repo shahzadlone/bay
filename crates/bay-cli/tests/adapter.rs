@@ -97,6 +97,42 @@ impl Pipe {
     }
 }
 #[test]
+fn open_pipe_never_follows_registry_replacement_or_recovers_authority_implicitly() {
+    let h = Host::new();
+    let registry = h.dir.path().join("state");
+    let held = h.dir.path().join("held");
+    let mut pipe = h.connect();
+    let target = pipe.inspect(h.id);
+    let inspect = || Action::Inspect { workspace: h.id };
+    fs::rename(&registry, &held).unwrap();
+    assert!(
+        Command::new("/usr/bin/cp")
+            .arg("-a")
+            .arg(&held)
+            .arg(&registry)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (reply, out, err) = pipe.call(inspect(), &[]);
+    assert_eq!(reply.state, State::Stale);
+    assert!(reply.target.is_none() && out.is_empty() && err.is_empty());
+    fs::rename(&registry, h.dir.path().join("copy")).unwrap();
+    fs::rename(&held, &registry).unwrap();
+    assert_eq!(pipe.call(inspect(), &[]).0.state, State::Stale);
+
+    let mut fresh = h.connect();
+    assert_eq!(fresh.inspect(h.id).owner, target.owner);
+    let owner = registry.join("owner");
+    let original = fs::read(&owner).unwrap();
+    fs::write(&owner, Uuid::new_v4().simple().to_string()).unwrap();
+    assert_eq!(fresh.call(inspect(), &[]).0.state, State::Stale);
+    fs::write(owner, original).unwrap();
+    assert_eq!(fresh.call(inspect(), &[]).0.state, State::Stale);
+    assert_eq!(h.connect().inspect(h.id).owner, target.owner);
+}
+
+#[test]
 fn group_writers_report_nested_access_without_disclosing_other_projects() {
     let h = Host::new();
     let owner = h.cli(&["owner"]);

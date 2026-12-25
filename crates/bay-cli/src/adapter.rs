@@ -10,7 +10,7 @@ use bay_execution::{
 use sha2::{Digest, Sha256};
 use std::{
     io::{self, BufRead, Write},
-    os::unix::process::ExitStatusExt,
+    os::unix::{fs::MetadataExt, process::ExitStatusExt},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -42,6 +42,18 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     } else {
         api::FEATURES
     };
+    // Hold the original inode open so a detached client cannot follow a
+    // restored copy at the same path, even if the copy has the same owner.
+    let registry = std::fs::File::open(root)?;
+    let original = registry.metadata()?;
+    let current = || -> Result<bool> {
+        let named = root.symlink_metadata()?;
+        Ok(
+            (named.dev(), named.ino()) == (original.dev(), original.ino())
+                && store::owner(root)? == owner,
+        )
+    };
+    let mut stale = false;
     let mut reader = io::stdin().lock();
     let mut writer = io::stdout().lock();
     let hello: Hello = api::read_json(&mut reader)?;
@@ -69,7 +81,10 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         let req: Request = api::read_json(&mut reader)?;
         let bytes = Kind::Input.read(&mut reader)?;
         let mut response = Response::new(req.request);
-        if let Some(bound) = observer {
+        stale = stale || !current().unwrap_or(false);
+        if stale {
+            response.meta.state = State::Stale;
+        } else if let Some(bound) = observer {
             response.meta.state = transfer_request(
                 root,
                 &owner,
@@ -78,7 +93,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 req.action,
                 &bytes,
                 &mut response.out,
-            )?;
+            );
         } else if dispatch(root, req.action, &bytes, &mut response).is_err() {
             response = Response::new(req.request);
         }
@@ -98,9 +113,9 @@ fn transfer_request(
     action: Action,
     input: &[u8],
     out: &mut Vec<u8>,
-) -> Result<State> {
+) -> State {
     if !input.is_empty() {
-        return Ok(State::PolicyDenied);
+        return State::PolicyDenied;
     }
     let (expected, transfer, step) = match (action, advance) {
         (Action::TransferInspect { owner, transfer }, _) => (owner, transfer, None),
@@ -112,23 +127,23 @@ fn transfer_request(
             },
             Some(step),
         ) => (owner, transfer, Some((step, verified_bytes))),
-        _ => return Ok(State::PolicyDenied),
+        _ => return State::PolicyDenied,
     };
-    if !bound.matches(transfer) || owner != expected || store::owner(root)? != owner {
-        return Ok(State::Stale);
+    if !bound.matches(transfer) || owner != expected {
+        return State::Stale;
     }
     let result = match step {
         Some((step, offset)) => step.advance(root, offset),
         None => bound.inspect(root).map(Some),
     };
-    Ok(match result {
+    match result {
         Ok(Some(progress)) => {
             *out = progress;
             State::Ready
         }
         Ok(None) => State::Stale,
         Err(_) => State::SetupFailed,
-    })
+    }
 }
 
 struct Response {
