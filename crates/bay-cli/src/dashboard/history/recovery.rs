@@ -20,9 +20,23 @@ fn display(
     let (width, height) = terminal::size()?;
     let cols = usize::from(width.saturating_sub(1));
     require!(
-        cols >= 78 && height >= 12 && target.len() <= cols && source.len() + 18 <= cols,
+        cols >= 78 && height >= 12,
         "Enlarge terminal to see the full comparison"
     );
+    // Keep the destination warning on every page. Long source and target
+    // names are reviewed in full before the first changed path.
+    let long_target = target.len() > cols;
+    let long_source = source.len() + 18 > cols;
+    let header = if long_source {
+        "selected checkpoint or receipt"
+    } else {
+        source
+    };
+    let warning = if long_target {
+        " LIVE: replace host folder. Stop external writers first."
+    } else {
+        target
+    };
     let page = usize::from(height - 10);
     let mut out = io::stdout().lock();
     let save = approval.and_then(|review| review.before_save.as_ref());
@@ -36,7 +50,14 @@ fn display(
             (label, id)
         })
     });
-    let mut paths = expiring
+    let fields = [
+        ("SOURCE", source, long_source),
+        ("TARGET", target, long_target),
+    ]
+    .into_iter()
+    .filter(|(_, _, show)| *show)
+    .map(|(kind, value, _)| format!(" {kind}  {value}"));
+    let changes = expiring
         .chain(
             [
                 ("ADD", &plan.added),
@@ -46,11 +67,13 @@ fn display(
             .into_iter()
             .flat_map(|(kind, paths)| paths.iter().map(move |p| (kind, p))),
         )
-        .peekable();
+        .map(|(kind, path)| format!(" {kind}  {}", path.escape_default()));
+    let mut paths = fields.chain(changes).peekable();
+    let mut offset = 0;
     loop {
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
         if let Some(review) = approval {
-            writeln!(out, " BAY / Restore / {source}\r\n{target}\r")?;
+            writeln!(out, " BAY / Restore / {header}\r\n{warning}\r")?;
             writeln!(
                 out,
                 " Replace project files only. No private home, session or Git push.\r"
@@ -70,7 +93,7 @@ fn display(
             }
             writeln!(out, " Review: {}\r", review.plan_id)?;
         } else {
-            writeln!(out, " BAY / Compare / {source}\r\n{target}\r")?;
+            writeln!(out, " BAY / Compare / {header}\r\n{warning}\r")?;
             writeln!(
                 out,
                 " Read only. Includes Git files and metadata. No Apply or Restore.\r"
@@ -83,13 +106,18 @@ fn display(
             plan.removed.len(),
             plan.modified.len()
         )?;
-        for (kind, path) in paths.by_ref().take(page) {
-            let line = format!(" {kind}  {}", path.escape_default());
-            require!(
-                line.len() <= cols,
-                "Path too long for terminal; use the CLI for full paths"
-            );
-            writeln!(out, "{line}\r")?;
+        for _ in 0..page {
+            let Some(line) = paths.peek() else { break };
+            let prefix = if offset == 0 { "" } else { "   | " };
+            // All variable fields are escaped ASCII, including Live paths.
+            let end = line.len().min(offset + cols - prefix.len());
+            writeln!(out, "{prefix}{}\r", &line[offset..end])?;
+            if end == line.len() {
+                paths.next();
+                offset = 0;
+            } else {
+                offset = end;
+            }
         }
         let more = paths.peek().is_some();
         let prompt = if more {
@@ -220,7 +248,10 @@ pub(super) fn review(
         return Ok(" Already matches checkpoint".into());
     }
     let target = match cfg.workspace.original() {
-        Some(path) => format!(" LIVE: replace host folder {path:?}. Stop external writers first."),
+        Some(path) => format!(
+            " LIVE: replace host folder \"{}\". Stop external writers first.",
+            path.as_os_str().as_encoded_bytes().escape_ascii()
+        ),
         None => " DRAFT: replace private project only. Host folder untouched.".into(),
     };
     let source = if undo {

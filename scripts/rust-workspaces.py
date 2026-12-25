@@ -1263,7 +1263,38 @@ def exercise(base, runsc, pi, soak, *, enrollment=False, joining=False):
         wait(b'1/2  /review')
     latest_id = json.loads(run('checkpoint', 'list', '--id', ident))[0]['id']
     terminal(['-i'], b'Workspaces', recovery)
-    print('History: Live warning, paginated Draft restore, stale review and Undo passed')
+    def wrapped_restore(fd, wait, screen):
+        long_name = 'x' * 198 + '-end-of-name'
+        item = project / long_name
+        item.write_text('keep until reviewed')
+        os.write(fd, b'h')
+        wait(b'BAY / History')
+        for confirm in (False, True):
+            screen.clear()
+            os.write(fd, b't' + long_name.encode() + b'\r')
+            wait(b' SOURCE  Checkpoint')
+            wait(b'Space next page')
+            if not confirm:
+                os.write(fd, b'Y')
+                wait(b'Cancelled')
+                assert item.read_text() == 'keep until reviewed'
+                continue
+            for _ in range(6):
+                if b'Y confirm restore' in screen:
+                    break
+                screen.clear()
+                os.write(fd, b' ')
+                wait(b'DRAFT: replace private project')
+                wait(b'other key')
+            wait(b'Y confirm restore')
+            assert b'-end-of-name' in screen
+            os.write(fd, b'Y')
+            wait(b'Restored path')
+            assert not item.exists() and (project / 'example').read_text() == 'seed'
+        os.write(fd, b'q')
+        wait(b'Workspaces')
+    terminal(['-i', '--id', ident], b'Workspaces', wrapped_restore, size=(14, 80))
+    print('History: Live warning, paginated Draft restore, long path, stale review and Undo passed')
     cwd = base / 'draft'
     cwd.mkdir(mode=0o700)
     ident = run('enroll', 'trial', '--empty', '--bind', '.', '--yes')
