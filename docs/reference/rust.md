@@ -166,7 +166,15 @@ In `bay -i`, **c** reviews an unnamed checkpoint. Press lowercase **l** for a la
 
 If space runs low, the review shows available bytes and inodes before **y**. A change across the warning threshold invalidates the review. At the reserve, Bay refuses the save rather than asking you to override it. Free space and retry. A Stop configured without a checkpoint does not require save space.
 
-**Create without opening.** From an unbound folder, run `bay -i` and press **n**. This uses the current host folder, not the selected row. Stop external writers before typing `copy`. Review the settings, source digest and included files (even ignored files and `.git`). Only `create` publishes the Draft. The library clears filters and selects the new workspace, still stopped. Unlike bare `bay`, this never launches the configured entry. If another terminal binds the folder first, review its workspace instead. Use `bay enroll` for other sources, Live Mode or intentional multiple bindings.
+**Create without opening.** From an unbound folder, run `bay -i` and press **n**. This uses the current host folder, not the selected row. Stop external writers, name the workspace and choose:
+
+- `copy` — Draft Mode, private copy without host exchange.
+- `exchange` — Draft Mode with separate reviews for Apply and Absorb. Nothing is applied on creation.
+- `live` — Live Mode, offline Process. Writes and deletions affect the original folder immediately once opened.
+
+Review the settings, source digest and included paths (even ignored files and `.git`). Type `files` for the inventory, `create` to approve or leave blank to cancel. If another terminal binds the folder first, review its workspace instead. Bare `bay` in an unbound folder still offers only a private Draft.
+
+Press **E** from any folder, even a bound one, for an **empty Draft** with no host binding or project copy. Open it later by name or ID. Both creation paths select the new workspace in the library and leave it stopped. Use `bay enroll` for other sources or intentional multiple bindings.
 
 Library confirmations use a separate review showing the workspace name and UUID, mode, entry, network and effect. Long values wrap. If the review needs more than one screen, **Page Down** through it; approval is available only on the last page after reading the earlier pages. Resizing, pasting or leaving the window cancels the review. A stale review needs a refresh.
 

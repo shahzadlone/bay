@@ -17,7 +17,8 @@ const HELP: &str = "j/k or arrows   Select a workspace. Home/End jump to the fir
 f   Cycle running, detached, stopped, attention, retired and all.
 m   Cycle Draft, Live and all. v cycles barriers. Filters combine with search.
 Esc   Clear all accepted filters. R refreshes local observations without fetching.
-n   Create a stopped Draft from the current unbound folder. Never opens it.
+n   Review a Draft or Live workspace from the current unbound folder.
+E   Create an empty, unbound Draft. Neither action starts a workspace.
 N   Rename the selected stopped workspace without changing its ID.
 i   Compare approved settings and proposed sources. Does not adopt changes.
 u   Review pending preferences while stopped. Full details in host terminal.

@@ -561,7 +561,7 @@ def retained_drafts(base, state, run, terminal):
         print(f'{name}: two controller losses, setup Stop plus four cycles and {len(retained)} independently extracted points passed')
 
 
-def exercise(base, runsc, pi, soak):
+def exercise(base, runsc, pi, soak, *, enrollment=False):
     state = base / 'state'
     cwd = base / 'original'
     cwd.mkdir(mode=0o700)
@@ -810,7 +810,7 @@ def exercise(base, runsc, pi, soak):
         step(b'\r', b'Creation cancelled')
         assert json.loads(run('list', '--json')) == []
         step(b'n', b'Name:')
-        step(b'cancelled\r', b'Type copy:')
+        step(b'cancelled\r', b'Choose copy, exchange or live')
         step(b'copy\r', b'Type create')
         assert b'Check possible private input: .env.local' in screen
         assert b'Entry command: ["/bin/bash", "-i"]' in screen
@@ -822,7 +822,7 @@ def exercise(base, runsc, pi, soak):
         step(b'no\r', b'Creation cancelled')
         (cwd / '.env.local').unlink()
         step(b'n', b'Name:')
-        step(b'changed-origin\r', b'Type copy:')
+        step(b'changed-origin\r', b'Choose copy, exchange or live')
         step(b'copy\r', b'Type create')
         defaults = base / 'creation/defaults.toml'
         defaults.write_text('[network]\nmode="balanced"\n')
@@ -830,14 +830,14 @@ def exercise(base, runsc, pi, soak):
         defaults.unlink()
         assert json.loads(run('list', '--json')) == []
         step(b'n', b'Name:')
-        step(b'drift\r', b'Type copy:')
+        step(b'drift\r', b'Choose copy, exchange or live')
         step(b'copy\r', b'Type create')
         (cwd / 'work').write_text('changed')
         step(b'files\r', b'source changed during enrollment')
         assert json.loads(run('list', '--json')) == []
         (cwd / 'work').write_text('before')
         step(b'/nomatch\rn', b'Name:')
-        step(b'guided\r', b'Type copy:')
+        step(b'guided\r', b'Choose copy, exchange or live')
         step(b'copy\r', b'Type create')
         step(b'files\r', b'Type create')
         assert b'\twork' in screen
@@ -847,7 +847,7 @@ def exercise(base, runsc, pi, soak):
         assert json.loads(run('plan', created['id']))['phase'] == 'stopped'
         assert (base / 'creation/workspaces' / created['id'] / 'project/work').read_text() == 'before'
         step(b'n', b'already has a binding')
-    terminal(['-i'], b'n create Draft', guided)
+    terminal(['-i'], b'n from folder', guided)
     elsewhere = cwd
     cwd = base / 'unbound'
     cwd.mkdir()
@@ -855,7 +855,7 @@ def exercise(base, runsc, pi, soak):
         os.write(fd, b'n')
         wait(b'Name:')
         os.write(fd, b'stale\r')
-        wait(b'Type copy:')
+        wait(b'Choose copy, exchange or live')
         os.write(fd, b'copy\r')
         wait(b'Type create')
         run('enroll', 'winner', '--from', '.', '--quiesced', '--yes')
@@ -863,6 +863,39 @@ def exercise(base, runsc, pi, soak):
         wait(b'binding changed during setup')
         assert {v['name'] for v in json.loads(run('list', '--json'))} == {'guided', 'winner'}
     terminal(['-i'], b'Workspaces', competing)
+    def create_mode(fd, wait, screen):
+        def step(keys, marker):
+            screen.clear()
+            os.write(fd, keys)
+            wait(marker)
+        step(b'n', b'Name:')
+        step(b'candidate\r', b'Choose copy')
+        assert b'immediately affect the host' in screen
+        step(b'unknown\r', b'Creation cancelled')
+        step(b'n', b'Name:')
+        step(mode.encode() + b'\r', b'Choose copy')
+        step(mode.encode() + b'\r', b'Type create')
+        if mode == 'live':
+            assert b'Edits and deletions immediately change' in screen and b'Network: Off' in screen
+        else:
+            assert b'Apply requires separate host approval' in screen
+        step(b'create\r', b'not started')
+        plan = json.loads(run('plan', mode))
+        assert plan['phase'] == 'stopped'
+        run('checkpoint', 'verify', 'origin', '--id', mode)
+        step(b'E', b'Name (blank cancels)')
+        step(b'empty-' + mode.encode() + b'\r', b'Type create')
+        assert b'empty private project' in screen
+        step(b'create\r', b'not started')
+        empty = json.loads(run('plan', 'empty-' + mode))
+        assert not empty.get('binding') and empty['phase'] == 'stopped'
+        assert json.loads(run('plan'))['id'] == plan['id']
+    for mode in ('exchange', 'live'):
+        cwd = base / ('guided-' + mode)
+        cwd.mkdir()
+        (cwd / 'work').write_text('existing')
+        terminal(['-i'], b'Workspaces', create_mode)
+        assert (cwd / 'work').read_text() == 'existing'
     for leaf, suggested in [('7 Demo.rs', 'project-7-demo.rs'), ('...', 'project'),
                             ('abcdefff-1234-4234-8234-123456789abc', 'project-abcdefff-1234-4234-8234-123456789abc'),
                             ('Guided', 'guided-2'), ('A' * 80, 'a' * 64), ('a' * 81, 'a' * 62 + '-2')]:
@@ -888,6 +921,8 @@ def exercise(base, runsc, pi, soak):
     env['BAY_HOME'] = str(state)
     print('Console enrollment: cancellation, stopped copy, existing binding and competing creator passed')
     enrollment_review(base, cwd, env)
+    if enrollment:
+        return
     run('enroll', 'direct', '--from', '.', '--live', '--quiesced', '--yes')
     terminal(['-i'], b'Live Mode', None)
     try:
@@ -1965,10 +2000,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--runsc', type=Path, help='include the pinned gVisor runtime')
     parser.add_argument('--group-recovery', action='store_true', help='only exercise mixed-barrier group recovery')
+    parser.add_argument('--enrollment', action='store_true', help='only exercise enrollment, naming and first open')
     parser.add_argument('--soak', action='store_true', help='measure detached CPU across a real one-minute idle expiry')
     parser.add_argument('--pi', type=Path, help='exercise a standalone Pi 1.9.1 executable')
     parser.add_argument('--bay', type=Path, default=BAY, help='test this built host executable')
     options = parser.parse_args()
+    if options.enrollment and (options.group_recovery or options.soak or options.pi or options.runsc):
+        parser.error('--enrollment cannot be combined with other scenarios')
     BAY = options.bay.resolve(strict=True)
     if not __debug__ or os.getuid() == 0:
         raise SystemExit('use unprivileged Python without -O')
@@ -1982,7 +2020,7 @@ if __name__ == '__main__':
             if options.group_recovery:
                 group_recovery(Path(temp), options.runsc)
             else:
-                exercise(Path(temp), options.runsc, options.pi, options.soak)
+                exercise(Path(temp), options.runsc, options.pi, options.soak, enrollment=options.enrollment)
         finally:
             state = Path(temp) / 'state'
             if any(state.glob('workspaces/*/control.sock')):

@@ -543,13 +543,13 @@ fn initial(items: &[Value], explicit: Option<&str>) -> Result<Option<usize>> {
     })
 }
 
-fn create_draft(root: &Path) -> Result<Option<uuid::Uuid>> {
+fn create_from_folder(root: &Path) -> Result<Option<uuid::Uuid>> {
     require!(
         crate::workspace::select(root, None, false)?.is_none(),
         "This folder already has a binding. Use bay enroll for a separate workspace."
     );
     match bay_core::resolve(root, None) {
-        Err(bay_core::Error::Unbound) => crate::workspace::guided_draft(root),
+        Err(bay_core::Error::Unbound) => crate::workspace::guided_folder(root, true),
         Ok(_) => Err(crate::Error::Refused(
             "This folder already has a VM binding".into(),
         )),
@@ -583,8 +583,12 @@ pub(crate) fn browse(root: &Path, explicit: Option<&str>) -> Result<()> {
             inventory.replace(Inventory::read(root), &mut selection, true);
             continue;
         }
-        if action == "new" {
-            let created = create_draft(root);
+        if matches!(action, "new" | "empty") {
+            let created = if action == "empty" {
+                crate::workspace::guided_empty(root)
+            } else {
+                create_from_folder(root)
+            };
             inventory.replace(Inventory::read(root), &mut selection, true);
             notice = match created {
                 Ok(Some(id)) => {
@@ -849,10 +853,7 @@ fn choose(
         } else if let Some(warning) = inventory.warning() {
             writeln!(out, " {warning} · q quit\r")?;
         } else if items.is_empty() {
-            writeln!(
-                out,
-                " n create Draft from current folder · ? keys · q quit\r"
-            )?;
+            writeln!(out, " n from folder · E empty Draft · ? keys · q quit\r")?;
         } else if selected.is_some_and(|row| row["unavailable"] == true) {
             writeln!(
                 out,
@@ -935,6 +936,13 @@ fn choose(
             KeyCode::Char(c @ ('f' | 'm' | 'v')) if key.modifiers.is_empty() => {
                 selection.filters.cycle(c);
                 selection.filter(items);
+            }
+            KeyCode::Char('E')
+                if !compact
+                    && (key.modifiers - event::KeyModifiers::SHIFT).is_empty()
+                    && inventory.warning().is_none() =>
+            {
+                return Ok("empty");
             }
             KeyCode::Char('n')
                 if !compact && key.modifiers.is_empty() && inventory.warning().is_none() =>

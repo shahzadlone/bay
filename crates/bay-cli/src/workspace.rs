@@ -138,7 +138,7 @@ fn suggested_name(root: &Path, folder: &Path) -> Result<String> {
 }
 
 pub(crate) fn wizard(root: &Path) -> Result<()> {
-    let Some(id) = guided_draft(root)? else {
+    let Some(id) = guided_folder(root, false)? else {
         return Ok(());
     };
     crate::dispatch(
@@ -150,36 +150,62 @@ pub(crate) fn wizard(root: &Path) -> Result<()> {
 
 /// Review and register only. The console must not launch the configured
 /// command merely because an operator approved copying a folder.
-pub(crate) fn guided_draft(root: &Path) -> Result<Option<Uuid>> {
+pub(crate) fn guided_folder(root: &Path, console: bool) -> Result<Option<Uuid>> {
     require!(
         root.join("workspaces").try_exists()?,
         "workspace storage unavailable; check the registry before creating a Draft"
     );
     let folder = std::env::current_dir()?;
     let suggestion = suggested_name(root, &folder)?;
+    let kind = if console { "workspace" } else { "Draft" };
     let name = prompt(&format!(
-        "Unbound folder {folder:?} · review a new Draft\nType . for {suggestion}, or enter a name (blank cancels)\nName: "
+        "Unbound folder {folder:?} · review a new {kind}\nType . for {suggestion}, or enter a name (blank cancels)\nName: "
     ))?;
     if name.is_empty() {
         return Ok(None);
     }
     let name = if name == "." { suggestion } else { name };
-    if prompt(
+    let mut args = vec![
+        "enroll".into(),
+        name,
+        "--from".into(),
+        ".".into(),
+        "--quiesced".into(),
+    ];
+    if console {
+        let choice = prompt(
+            "Stop external writers. Beginning includes .git, ignored and untracked files.\n\
+             copy      Draft Mode - Copy Workspace. No host exchange.\n\
+             exchange  Draft Mode - Copy Workspace. Review Apply and Absorb separately.\n\
+             live      Live Mode - Original Workspace. Edits and deletions immediately affect the host. Offline only.\n\
+             Choose copy, exchange or live (blank cancels): ",
+        )?;
+        match choice.as_str() {
+            "copy" => (),
+            "exchange" => args.push("--allow-exchange".into()),
+            "live" => args.push("--live".into()),
+            _ => return Ok(None),
+        }
+    } else if prompt(
         "Copy this folder including .git, ignored and untracked files? Stop all external writers first. Type copy: ",
     )? != "copy"
     {
         return Ok(None);
     }
+    create(root, Enroll::try_parse_from(args)?, true)
+}
+
+pub(crate) fn guided_empty(root: &Path) -> Result<Option<Uuid>> {
+    let name = prompt(
+        "Empty Draft · no folder copied or bound. Open by name or UUID.\nName (blank cancels): ",
+    )?;
+    if name.is_empty() {
+        return Ok(None);
+    }
     create(
         root,
-        Enroll::try_parse_from([
-            "enroll".into(),
-            name,
-            "--from".into(),
-            ".".into(),
-            "--quiesced".into(),
-        ])?,
-        true,
+        Enroll::try_parse_from(["enroll", &name, "--empty"])?,
+        false,
     )
 }
 
