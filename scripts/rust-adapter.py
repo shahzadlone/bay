@@ -2,6 +2,7 @@
 """Independent v1 compatibility drill. No host credentials or real project."""
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -28,8 +29,8 @@ def receive(stream, expected):
 
 
 @contextlib.contextmanager
-def connect(bay, env, required=('batch', 'receipt')):
-    with subprocess.Popen([bay, 'adapter'], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+def connect(bay, env, required=('batch', 'receipt'), args=()):
+    with subprocess.Popen([bay, 'adapter', *args], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as child:
         try:
             child.stdin.write(frame(1, {'major': 1, 'required': required}))
@@ -58,6 +59,55 @@ def call(child, action, data=b'', disconnect=False):
     result = receive(child.stdout, 1)
     assert result['request'] == request
     return result, receive(child.stdout, 3), receive(child.stdout, 4)
+
+
+def transfer_drill(bay, base, env, cli, ws):
+    chunk = 1 << 20
+    key, source, dest = (base / name for name in ('key', 'source', 'copy'))
+    (base / 'state' / 'workspaces' / ws / 'project' / 'data').write_bytes(os.urandom(3 * chunk))
+    cli('keygen', key)
+    cli('export', '--id', ws, '--key', key, '--out', source)
+    owner = cli('owner')
+    with source.open('rb') as stream:
+        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    paths = ['--key', key, '--out', dest, source]
+    pinned = ['--sha256', digest, *paths]
+    start = json.loads(cli('transfer', '--max-chunks', '1', *pinned))
+    uid = start['transfer_id']
+    launch = ['advance', '--resume', uid]
+    features = ['transfer_advance_v1', 'transfer_inspect_v1']
+    for flags, required in [(paths, features), (pinned, ['transfer_inspect_v1'])]:
+        refused = subprocess.run([bay, 'adapter', *launch, *flags], env=env, timeout=5,
+                                 input=frame(1, {'major': 1, 'required': required}), capture_output=True)
+        assert refused.returncode and not refused.stdout
+    inspect = dict(op='transfer_inspect', owner=owner, transfer=uid)
+    advance = dict(inspect, op='transfer_advance', verified_bytes=chunk)
+    args = launch + pinned
+    with connect(bay, env, features, args) as pipe:
+        call(pipe, advance, disconnect=True)
+    assert pipe.returncode != 0 and not dest.exists()
+    with connect(bay, env, features, args) as pipe:
+        assert call(pipe, advance)[0]['state'] == 'stale'
+        reply, data, err = call(pipe, inspect)
+        assert reply['state'] == 'ready' and not err and json.loads(data)['verified_bytes'] == 2 * chunk
+        # A cut after the last data sync but before the publishing rename.
+        staged = base / f'.bay-transfer-{uid}' / 'payload'
+        with staged.open('ab') as tail, source.open('rb') as original:
+            original.seek(2 * chunk)
+            tail.write(original.read())
+            tail.flush()
+            os.fsync(tail.fileno())
+        assert json.loads(call(pipe, inspect)[1])['phase'] == 'staged' and not dest.exists()
+        publish = dict(advance, verified_bytes=source.stat().st_size)
+        call(pipe, publish, disconnect=True)
+    assert pipe.returncode != 0
+    with connect(bay, env, features, args) as pipe:
+        assert call(pipe, publish)[0]['state'] == 'stale'
+        assert json.loads(call(pipe, inspect)[1])['phase'] == 'complete'
+    with dest.open('rb') as stream:
+        assert hashlib.file_digest(stream, 'sha256').hexdigest() == digest
+    cli('verify', '--key', key, dest)
+    print('v1: explicit advance and pin required; lost chunk and publication replies recovered; copy verified')
 
 
 def exercise(bay, base):
@@ -89,6 +139,7 @@ def exercise(bay, base):
         assert result['state'] == 'collected' and out == b'\x00\xff' and not err
     assert not (state / 'workspaces' / ws / 'scope').exists()
     print('v1: wrong owner denied; disconnect recovered; binary input written once; cleanup verified')
+    transfer_drill(bay, base, env, cli, ws)
 
 
 if __name__ == '__main__':
