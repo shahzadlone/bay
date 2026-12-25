@@ -34,6 +34,19 @@ enum Command {
         sha256: String,
     },
     Update(Change),
+    /// Forget only the selection, even if a member is unavailable.
+    Remove {
+        group: String,
+        #[arg(
+            short = 'n',
+            long,
+            conflicts_with = "confirm",
+            required_unless_present = "confirm"
+        )]
+        dry_run: bool,
+        #[arg(long)]
+        confirm: Option<String>,
+    },
     Show {
         group: String,
     },
@@ -96,6 +109,21 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             let index = registry.find(&change.group)?;
             apply(root, &mut registry, change, Some(index))
         }
+        Command::Remove { group, confirm, .. } => {
+            let index = registry.find(&group)?;
+            let selected = &registry.groups[index];
+            let plan = config::digest(&("bay.group.remove.v1", &registry.owner, selected))?;
+            let Some(approval) = confirm else {
+                return actions::output(&serde_json::json!({
+                    "plan_id":plan, "previous":selected, "proposed":null,
+                    "effect":"Forget this selection only. All workspaces, history and backup files stay in place. Group receipt checks require the original selection."
+                }));
+            };
+            require!(approval == plan, "group changed; review removal again");
+            let removed = selected.id;
+            registry.remove(root, index)?;
+            actions::output(&serde_json::json!({"removed":removed}))
+        }
         Command::Writers { group } => {
             let selected = &registry.groups[registry.find(&group)?];
             actions::output(&writers::inspect(root, selected)?)
@@ -113,6 +141,14 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             actions::output(&groups)
         }
     }
+}
+
+/// The caller holds the registry lock throughout review or publication.
+pub(crate) fn memberships(root: &Path, id: Uuid) -> Result<Vec<serde_json::Value>> {
+    Ok(Registry::load(root)?.groups.into_iter()
+        .filter(|group| group.members.binary_search(&id).is_ok())
+        .map(|group| serde_json::json!({"id":group.id, "name":group.name, "revision":group.revision}))
+        .collect())
 }
 
 pub(crate) fn observation(

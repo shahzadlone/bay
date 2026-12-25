@@ -283,7 +283,16 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         "resolve dependent Trials first"
     );
     let info = describe(root, ws)?;
-    let details = json!({"action":action,"workspace":info,"permanent":action=="purge","host_tree":"unchanged"});
+    let mut details = json!({"action":action,"workspace":info,"permanent":action=="purge","host_tree":"unchanged"});
+    let groups = crate::group::memberships(root, cfg.id)?;
+    if !groups.is_empty() {
+        details["groups"] = groups.into();
+        details["group_effect"] = match action.as_str() {
+            "put" => "This member becomes unavailable until restored. Group backups will be blocked.",
+            "restore" => "This UUID becomes available to these group selections again.",
+            _ => "This UUID becomes permanently unavailable. Update or remove these selections before another group backup.",
+        }.into();
+    }
     let hash = config::digest(&details)?;
     let Some(review) = confirmed else {
         return actions::output(&json!({"plan_id":hash,"review":details}));

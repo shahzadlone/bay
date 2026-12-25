@@ -250,7 +250,7 @@ bay trash restore UUID -n
 bay trash restore UUID --confirm RESTORE_PLAN
 ```
 
-Use the full UUID from the list. Resolve name collisions by renaming the active Bay first. Live restoration rechecks original folder identity and ownership. To **destroy the quarantined copy including protected checkpoints and pins**, review `bay trash purge UUID -n` separately, then `bay trash purge UUID --confirm PURGE_PLAN`. Never automatic. Byte counts sum entry lengths and allocated blocks, not guaranteed reclaimable space. Shared executable objects are collected separately. If cleanup was interrupted after the purge decision, `bay trash list` shows `purging` and the confirmation for retry; that decision cannot be undone.
+Use the full UUID from the list. Resolve name collisions by renaming the active Bay first. Each review lists affected groups and their revisions. A membership change requires fresh approval. Quarantine blocks those group backups until restoration or a membership update. Purge leaves the missing UUID in the selection; a new workspace with the same name cannot replace it automatically. Live restoration rechecks original folder identity and ownership. To **destroy the quarantined copy including protected checkpoints and pins**, review `bay trash purge UUID -n` separately, then `bay trash purge UUID --confirm PURGE_PLAN`. Never automatic. Byte counts sum entry lengths and allocated blocks, not guaranteed reclaimable space. Shared executable objects are collected separately. If cleanup was interrupted after the purge decision, `bay trash list` shows `purging` and the confirmation for retry; that decision cannot be undone.
 
 In `bay -i`, select a Bay and press **h** for History. Press **f** to see only the selected event type, such as `manual`, `stop` or `apply-matched`. **R** refreshes the filtered list; **f** again shows all points. If the last matching point expires, History shows all points and explains why. The selected stop shows its reason, including whether the operator explicitly requested a checkpoint. The CLI `--cause` filter matches the exact cause, not a label, and returns an empty array when none match.
 
@@ -1023,6 +1023,8 @@ bay group writers backend
 bay group update backend database worker -n
 bay group update backend database worker --confirm NEW_PLAN
 ```
+
+To forget just the selection, use `bay group remove backend -n` and then `bay group remove backend --confirm PLAN`. Review the group UUID, revision and member IDs. Removal works even if a member is quarantined or missing. It does not stop sessions, purge files or revoke grants. It also does not erase encrypted backups, but `group receipt` can no longer verify that original selection. Recreating the name gives it a new ID.
 
 Review `previous`, `proposed` and `plan_id` before confirming. `show` reports a membership revision, unavailable UUIDs, approved barriers and dependency IDs without exposing raw host paths. A declared dependency is not proof that its bytes are available. External writers and mount aliases are unknown; group Move is unsupported.
 

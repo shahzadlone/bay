@@ -90,6 +90,83 @@ impl Host {
 }
 
 #[test]
+fn removal_and_quarantine_are_reviewed_against_the_exact_selection() {
+    let h = Host::new();
+    let left = h.enroll("left");
+    let right = h.enroll("right");
+    let trash = |action: &str| -> Value {
+        serde_json::from_str(&h.ok(&["trash", action, &left, "-n"])).unwrap()
+    };
+    let stale = trash("put");
+    let group = h.create(&left);
+    h.reject(&[
+        "trash",
+        "put",
+        &left,
+        "--confirm",
+        stale["plan_id"].as_str().unwrap(),
+    ]);
+    h.reject(&["group", "remove", "space"]);
+    let first = h.group(&["remove", "space", "-n"]);
+    assert_eq!(first["previous"]["id"], group["id"]);
+    let update = h.group(&["update", "space", &left, &right, "-n"]);
+    h.group(&[
+        "update",
+        "space",
+        &left,
+        &right,
+        "--confirm",
+        update["plan_id"].as_str().unwrap(),
+    ]);
+    h.reject(&[
+        "group",
+        "remove",
+        "space",
+        "--confirm",
+        first["plan_id"].as_str().unwrap(),
+    ]);
+    let put = trash("put");
+    assert_eq!(put["review"]["groups"][0]["revision"], 2);
+    h.ok(&[
+        "trash",
+        "put",
+        &left,
+        "--confirm",
+        put["plan_id"].as_str().unwrap(),
+    ]);
+    let purge = trash("purge");
+    assert_eq!(purge["review"]["groups"][0]["id"], group["id"]);
+    let plan = h.group(&["remove", group["id"].as_str().unwrap(), "-n"]);
+    let token = plan["plan_id"].as_str().unwrap();
+    assert_eq!(
+        h.group(&["remove", "space", "--confirm", token])["removed"],
+        group["id"]
+    );
+    h.reject(&[
+        "trash",
+        "purge",
+        &left,
+        "--confirm",
+        purge["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(h.group(&["list"]), serde_json::json!([]));
+    let new = h.create(&right);
+    assert_ne!(new["id"], group["id"]);
+    h.reject(&["group", "remove", "space", "--confirm", token]);
+    let restore = trash("restore");
+    h.ok(&[
+        "trash",
+        "restore",
+        &left,
+        "--confirm",
+        restore["plan_id"].as_str().unwrap(),
+    ]);
+    for id in [&left, &right] {
+        h.ok(&["checkpoint", "verify", "--all", "--id", id]);
+    }
+}
+
+#[test]
 fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
     let host = Host::new();
     let base = host.dir.path();

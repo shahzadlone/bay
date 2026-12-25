@@ -45,6 +45,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay registry backfill -n               review missing workspace markers
   bay group create NAME MEMBER... -n     review a named selection of local Bays
   bay group update GROUP MEMBER... -n    review complete replacement membership
+  bay group remove GROUP -n              forget only the selection; --confirm PLAN
   bay group list | show GROUP            inspect identities and dependencies
   bay group check GROUP                  verify stopped Draft files, history and image pins
   bay group writers GROUP                check overlaps with other approved host writers

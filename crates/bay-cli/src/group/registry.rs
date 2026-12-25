@@ -97,6 +97,15 @@ impl Registry {
             Some(i) => self.groups[i] = group,
             None => self.groups.push(group),
         }
+        self.save(root)
+    }
+
+    pub fn remove(&mut self, root: &Path, index: usize) -> Result<()> {
+        self.groups.remove(index);
+        self.save(root)
+    }
+
+    fn save(&self, root: &Path) -> Result<()> {
         self.validate()?;
         let bytes = serde_json::to_vec(self)?;
         require!(
