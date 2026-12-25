@@ -59,6 +59,8 @@ struct Verify {
     all: bool,
     #[arg(long)]
     key: Option<PathBuf>,
+    #[arg(long, requires_all = ["all", "key", "include_session"])]
+    managed_key: Option<PathBuf>,
     #[arg(long)]
     include_session: bool,
     #[arg(long)]
@@ -120,7 +122,11 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     if args[0] == "checkpoint" {
         if args[1] == "verify" {
             let opts = Verify::try_parse_from(&args[1..])?;
-            open(opts.key.as_deref(), opts.ancestry)?.verify(&opts)
+            let custody = open(opts.key.as_deref(), opts.ancestry)?;
+            let managed = (opts.all && opts.include_session && custody.external)
+                .then(|| open(opts.managed_key.as_deref(), opts.ancestry))
+                .transpose()?;
+            custody.verify(&opts, managed.as_ref())
         } else if args[1] == "reset" {
             let opts = Reset::try_parse_from(&args[1..])?;
             let paired = cfg.workspace.source.is_some() && cfg.workspace.original().is_none();
@@ -434,7 +440,7 @@ pub(super) fn adapter(
 }
 
 impl Custody<'_> {
-    fn verify(&self, opts: &Verify) -> Result<()> {
+    fn verify(&self, opts: &Verify, managed: Option<&Custody<'_>>) -> Result<()> {
         let old = opts
             .ancestry
             .then(|| crate::fork::ancestor(self.ws))
@@ -448,41 +454,30 @@ impl Custody<'_> {
         )?;
         // Never silently substitute a local key for a supplied recovery key.
         // Mixed custody is opt-in, and still requires both keys to validate.
-        let local = if opts.all && opts.include_session && self.external {
-            let root = self.ws.parent().unwrap().parent().unwrap();
-            let id = uuid::Uuid::parse_str(source.file_name().unwrap().to_str().unwrap())
-                .map_err(|_| Error::Refused("invalid source UUID".into()))?;
-            let path = keys::path(root, id, false)?;
-            let input = Input::managed(&path)?;
-            let lease = input.reader()?;
-            Some((path, input, lease))
-        } else {
-            None
-        };
         let mut checked_external = false;
+        let mut checked_managed = false;
         let (points, sessions) = bay_history::verify_sessions(
             source,
             opts.point.as_deref(),
             &mut |workspace, operation, sealed| -> Result<()> {
-                let data = if let Some((path, _, _)) =
-                    local.as_ref().filter(|_| automatic::managed(sealed))
-                {
-                    automatic::open(path, workspace, kind, &cwd, sealed)?
+                let key = if let Some(key) = managed.filter(|_| automatic::managed(sealed)) {
+                    checked_managed = true;
+                    key
                 } else {
                     checked_external = true;
-                    self.decrypt(workspace, kind, &cwd, operation, sealed)?
+                    self
                 };
+                let data = key.decrypt(workspace, kind, &cwd, operation, sealed)?;
                 bay_entry::inspect_snapshot(&data, kind, &cwd)?;
                 Ok(())
             },
         )?;
-        if let Some((path, input, lease)) = local {
+        if let Some(key) = managed {
             require!(
-                checked_external,
-                "no externally keyed session; verify with --key alone"
+                checked_external && checked_managed,
+                "expected both managed and externally keyed sessions; verify with --key alone"
             );
-            input.check_reader(&lease)?;
-            input.check(&path)?;
+            key.check()?;
         }
         self.check()?;
         actions::output(

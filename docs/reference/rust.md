@@ -347,6 +347,14 @@ bay checkpoint verify --all --key "$keys/session" --ancestry --id recovered
 
 `--all` checks the entire chosen history, including Restore Undo data. At least one session must exist, and **every** saved session must open with that key and adapter context. A failed check gives no partial success report. If you changed keys or adapters over time, run the ordinary keyless `verify --all` for file integrity, then check each session point individually with its original key. Add `--adapter pi --cwd project:/` or `--adapter omp --cwd project:/backend` if the original entry has since changed. `--ancestry` checks the fork’s source history instead of its current saves. None of these checks verifies an independent backup.
 
+**Check mixed custody away from the original host.** If some sessions used automatic capture and others used one explicit key, check both separately backed-up keys in one pass without installing either:
+
+```sh
+bay checkpoint verify --all --include-session --key "$keys/explicit" --managed-key "$keys/exported"
+```
+
+Use the recovery copy from `bay checkpoint key --out` for `--managed-key`. An explicit managed copy never falls back to the local key. Both kinds of session must be present and authenticate; no partial report is printed. Omit `--managed-key` to use local managed custody instead. For a single kind use `--key` alone with the matching recovery copy. Verification does not restore any conversations.
+
 New session saves use a separate object namespace: identical project bytes cannot substitute for a missing encrypted component. Older session points remain readable at their original addresses. Once a new session point is saved, earlier builds cannot manage that history. Keep a verified pre-upgrade export and the matching installation; never downgrade in place.
 
 **Require a specific external key instead.** Stop the Bay. Use `bay entry status` to check which native OMP or Pi conversation is selected. Use `bay entry select UUID` first if necessary. The following strict request refuses a shell entry, VM guest, missing transcript or unsupported format rather than saving a partial result.

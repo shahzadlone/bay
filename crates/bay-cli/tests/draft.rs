@@ -270,8 +270,37 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
         &["--confirm", plan["plan_id"].as_str().unwrap()],
     ]
     .concat());
+    let mixed = [&verify[..], &["--key", other_key]].concat();
+    let offline = [&mixed[..], &["--managed-key", key]].concat();
+    let report = f.json(&mixed);
+    assert_eq!(report["verified_sessions"], 3);
+    f.bad(&[&mixed[..], &["--managed-key", other_key]].concat());
+    f.bad(&[
+        "checkpoint",
+        "verify",
+        "--all",
+        "--key",
+        other_key,
+        "--managed-key",
+        key,
+    ]);
+    f.bad(&[
+        "checkpoint",
+        "verify",
+        &first,
+        "--include-session",
+        "--key",
+        other_key,
+        "--managed-key",
+        key,
+    ]);
     fs::rename(&managed, root.join("withheld")).unwrap();
     f.bad(&verify);
+    f.bad(&mixed);
+    assert_eq!(f.json(&offline), report);
+    assert!(!managed.exists());
+    let swapped = f.run(&[&verify[..], &["--key", key, "--managed-key", other_key]].concat());
+    assert!(!swapped.status.success() && swapped.stdout.is_empty());
     f.bad(&restore);
     assert_eq!(
         f.json(&[&restore[..], &["--key", key]].concat())["conversation"],
@@ -334,6 +363,7 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
     fs::write(&note, "newer note").unwrap();
     f.ok(&["checkpoint", "reset", "--confirm", plan]);
     assert_eq!(f.json(&verify)["verified_sessions"], 1);
+    f.bad(&offline);
     assert_eq!(
         f.json(&["restore", "origin", "--session-only"])["conversation"],
         id
@@ -3268,6 +3298,7 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     );
     assert_eq!(f.json(&verify)["verified_points"], 1);
     for invalid in [
+        [&all[..], &["--include-session", "--managed-key", wrong]].concat(),
         vec!["checkpoint", "verify", "origin", "--key", key],
         vec!["checkpoint", "verify", "--key", key],
         vec!["checkpoint", "verify", "--all", "--key", wrong],
