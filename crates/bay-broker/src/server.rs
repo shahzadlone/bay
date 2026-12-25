@@ -1,3 +1,5 @@
+mod guest;
+
 use crate::policy::{Lease, Operation, Policy, Route, Service};
 use crate::{Error, Result, model};
 use http_body_util::{BodyExt, Full, Limited, combinators::UnsyncBoxBody};
@@ -10,6 +12,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use std::convert::Infallible;
 use std::fs::File;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
@@ -51,6 +54,7 @@ pub(crate) async fn serve(listener: UnixListener, policy: Policy, mut stop: ones
 // ownership of the upstream driver even after returning a streaming response.
 #[derive(Default)]
 struct Session {
+    fragment: AtomicBool,
     lease: OnceLock<(Lease, Arc<File>)>,
     upstream: OnceLock<JoinHandle<()>>,
 }
@@ -84,15 +88,14 @@ async fn session(stream: UnixStream, policy: Arc<Policy>) {
         .header_read_timeout(Duration::from_secs(15))
         .max_buf_size(MAX_HEAD)
         .keep_alive(false)
-        .serve_connection(TokioIo::new(stream), handler);
+        .serve_connection(
+            TokioIo::new(guest::Guest::new(stream, &state, &policy)),
+            handler,
+        );
     let revoked = async {
         loop {
             sleep(Duration::from_millis(50)).await;
-            if state
-                .lease
-                .get()
-                .is_some_and(|(lease, _)| !lease.live() || !policy.current())
-            {
+            if state.revoked(&policy) {
                 break;
             }
         }
@@ -140,17 +143,81 @@ fn single<'a>(headers: &'a HeaderMap, key: &str) -> Result<Option<&'a str>> {
         .transpose()
 }
 
+fn supported_framing(headers: &HeaderMap) -> bool {
+    match single(headers, "transfer-encoding") {
+        Ok(None) => true,
+        Ok(Some(value)) => {
+            value.eq_ignore_ascii_case("chunked") && !headers.contains_key(header::CONTENT_LENGTH)
+        }
+        Err(_) => false,
+    }
+}
+
+// Reconstruct only the protocol's media type. Do not pass through parameters,
+// duplicate fields, redirect instructions or another service's response.
+fn reply_type(
+    response: &Response<Incoming>,
+    service: &Service,
+    method: &Method,
+    secret: Option<&Bytes>,
+) -> Result<Option<&'static str>> {
+    let headers = response.headers();
+    if !response.status().is_success()
+        || headers.contains_key(header::LOCATION)
+        || headers.contains_key("refresh")
+        || headers.contains_key(header::CONTENT_ENCODING)
+        || !supported_framing(headers)
+    {
+        return Err(Error::Rejected);
+    }
+    let Some(value) = single(headers, "content-type").map_err(|_| Error::Rejected)? else {
+        return Ok(None);
+    };
+    if secret.is_some_and(|key| memchr::memmem::find(value.as_bytes(), key).is_some()) {
+        return Err(Error::Rejected);
+    }
+    let media = value.split(';').next().unwrap_or_default().trim();
+    let expected = match service {
+        Service::Model(_)
+            if method == Method::POST && media.eq_ignore_ascii_case("text/event-stream") =>
+        {
+            "text/event-stream"
+        }
+        Service::Model(_) => "application/json",
+        Service::Git(Operation::Fetch) if method == Method::GET => {
+            "application/x-git-upload-pack-advertisement"
+        }
+        Service::Git(Operation::Fetch) => "application/x-git-upload-pack-result",
+        Service::Git(Operation::Push) if method == Method::GET => {
+            "application/x-git-receive-pack-advertisement"
+        }
+        Service::Git(Operation::Push) => "application/x-git-receive-pack-result",
+    };
+    if !media.eq_ignore_ascii_case(expected) {
+        return Err(Error::Rejected);
+    }
+    Ok(Some(expected))
+}
+
 impl Session {
+    fn revoked(&self, policy: &Policy) -> bool {
+        self.lease
+            .get()
+            .is_some_and(|(lease, _)| !lease.live() || !policy.current())
+    }
+
     async fn forward(
         &self,
         policy: &Policy,
         request: Request<Incoming>,
     ) -> Result<Response<Payload>> {
         let (parts, body) = request.into_parts();
-        if parts.uri.scheme().is_some()
+        if self.fragment.load(Ordering::Relaxed)
+            || parts.uri.scheme().is_some()
             || parts.uri.authority().is_some()
             || single(&parts.headers, "host")? != Some(HOST)
             || parts.headers.contains_key(header::UPGRADE)
+            || !supported_framing(&parts.headers)
         {
             return Err(Error::Denied);
         }
@@ -184,17 +251,6 @@ impl Session {
             .as_ref()
             .map(|credential| credential.inject(upstream.headers_mut()))
             .transpose()?;
-        let transport = route.endpoint.connect().await?;
-        let (mut sender, connection) = hyper::client::conn::http1::Builder::new()
-            .max_buf_size(MAX_HEAD)
-            .handshake(TokioIo::new(transport))
-            .await?;
-        self.upstream.get_or_init(|| {
-            tokio::spawn(async move {
-                let _ = connection.await;
-                drop(hold);
-            })
-        });
         let operation = if catalog {
             "model.discover"
         } else {
@@ -208,22 +264,36 @@ impl Session {
         } else {
             None
         };
-        if !route.lease.live() || !policy.current() {
+        if self.revoked(policy) {
+            return Err(Error::Denied);
+        }
+        let transport = route.endpoint.connect().await?;
+        let (mut sender, connection) = hyper::client::conn::http1::Builder::new()
+            .max_buf_size(MAX_HEAD)
+            .handshake(TokioIo::new(transport))
+            .await?;
+        self.upstream.get_or_init(|| {
+            tokio::spawn(async move {
+                let _ = connection.await;
+                drop(hold);
+            })
+        });
+        if self.revoked(policy) {
             return Err(Error::Denied);
         }
         let response = timeout(Duration::from_secs(120), sender.send_request(upstream)).await??;
+        let content_type = reply_type(&response, &route.service, &parts.method, secret.as_ref());
         if let Some((audit, id)) = intent {
-            let result = if response.status().is_success() {
+            let result = if content_type.is_ok() {
                 "accepted"
             } else {
                 "rejected"
             };
             audit.record(id, result, scope)?;
         }
-        if !response.status().is_success()
-            || response.headers().contains_key(header::CONTENT_ENCODING)
-        {
-            return Err(Error::Rejected);
+        let content_type = content_type?;
+        if self.revoked(policy) {
+            return Err(Error::Denied);
         }
         if catalog {
             let Service::Model(model) = &route.service else {
@@ -254,13 +324,7 @@ impl Session {
         let mut reply = Response::builder()
             .status(response.status())
             .header(header::CACHE_CONTROL, "no-store");
-        if let Some(content_type) = response.headers().get(header::CONTENT_TYPE) {
-            if secret
-                .as_ref()
-                .is_some_and(|key| memchr::memmem::find(content_type.as_bytes(), key).is_some())
-            {
-                return Err(Error::Rejected);
-            }
+        if let Some(content_type) = content_type {
             reply = reply.header(header::CONTENT_TYPE, content_type);
         }
         if let Some(length) = response.body().size_hint().exact() {

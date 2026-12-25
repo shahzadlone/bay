@@ -52,7 +52,9 @@ impl Audit {
             .mode(0o600)
             .custom_flags((OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::NOCTTY).bits() as i32)
             .open(self.directory.join("broker-audit.jsonl"))?;
-        flock(&file, FlockOperation::LockExclusive)?;
+        // A busy journal must not stall revocation on the broker's sole I/O
+        // thread. A missing use-intent denies the request before disclosure.
+        flock(&file, FlockOperation::NonBlockingLockExclusive)?;
         let m = file.metadata()?;
         if !m.is_file()
             || m.uid() != uid

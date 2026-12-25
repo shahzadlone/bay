@@ -13,6 +13,7 @@ use std::io::{ErrorKind, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
@@ -63,6 +64,7 @@ pub(crate) enum Operation {
 pub(crate) struct Policy {
     pub trial: bool,
     routes: HashMap<String, Route>,
+    revoked: AtomicBool,
     source: Option<Approval>,
     settings: Option<Approval>,
     head: Option<Approval>,
@@ -500,6 +502,7 @@ impl TrialModel {
         let policy = Policy {
             trial: true,
             routes: HashMap::from([route]),
+            revoked: AtomicBool::new(false),
             source: Some(source),
             settings: Some(active.source),
             head,
@@ -538,6 +541,7 @@ impl Policy {
         Ok(Self {
             trial: false,
             routes,
+            revoked: AtomicBool::new(false),
             source,
             settings: active.map(|a| a.source),
             head,
@@ -546,9 +550,23 @@ impl Policy {
     }
 
     pub fn current(&self) -> bool {
-        self.source.as_ref().is_some_and(Approval::unchanged)
-            && self.settings.as_ref().is_none_or(Approval::unchanged)
-            && self.head.as_ref().is_none_or(Approval::unchanged)
+        if self.revoked.load(Ordering::Relaxed) {
+            return false;
+        }
+        let current = self.source.as_ref().is_some_and(|source| {
+            source.unchanged()
+                && source
+                    .path
+                    .parent()
+                    .is_some_and(|ws| available(ws).is_ok() && workspace(ws).is_ok())
+        }) && self.settings.as_ref().is_none_or(Approval::unchanged)
+            && self.head.as_ref().is_none_or(Approval::unchanged);
+        // A transient missing approval or migration fence is still a
+        // withdrawal. Only a fresh run may re-admit the workspace.
+        if !current {
+            self.revoked.store(true, Ordering::Relaxed);
+        }
+        current
     }
 
     pub fn route(&self, name: &str) -> Result<&Route> {

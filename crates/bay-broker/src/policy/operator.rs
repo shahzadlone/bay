@@ -216,15 +216,20 @@ impl Grant {
         }
     }
 
-    fn summary(&self, approved: bool) -> Value {
-        let (name, url, expires, credential) = self.fields();
-        let status = if unix_time() >= expires {
+    fn status(&self, approved: bool) -> &'static str {
+        let (_, _, expires, credential) = self.fields();
+        if unix_time() >= expires {
             "expired"
         } else if approved && credential.is_none_or(Credential::current) {
             "eligible"
         } else {
             "withheld"
-        };
+        }
+    }
+
+    fn summary(&self, approved: bool) -> Value {
+        let (name, url, expires, credential) = self.fields();
+        let status = self.status(approved);
         let mut value = json!({"name":name, "url":url, "expires":expires, "status":status,
             "header":credential.map(|c| c.header)});
         match self {
@@ -241,16 +246,49 @@ impl Grant {
     }
 }
 
-fn list(ws: &Path) -> Result<Value> {
+fn listed(ws: &Path) -> Result<(Vec<Grant>, bool)> {
     workspace(ws)?;
     let Some(Record { config, .. }) = Config::read(ws)? else {
-        return Ok(json!([]));
+        return Ok((Vec::new(), false));
     };
     config.validate()?;
     let approved = available(ws).is_ok() && config.matches(Active::load(ws)?.as_ref());
+    Ok((config.grants, approved))
+}
+
+fn list(ws: &Path) -> Result<Value> {
+    let (grants, approved) = listed(ws)?;
     Ok(Value::Array(
-        config.grants.iter().map(|g| g.summary(approved)).collect(),
+        grants.iter().map(|g| g.summary(approved)).collect(),
     ))
+}
+
+/// Saved authority for host displays, without destinations or credential references.
+pub struct RouteSummary {
+    pub name: String,
+    pub operation: &'static str,
+    pub expires: u64,
+    pub status: &'static str,
+}
+
+/// Inspect saved routes, not the policy admitted by any particular running broker.
+/// Eligibility checks the reference's metadata without reading its secret.
+pub fn routes(ws: &Path) -> Result<Vec<RouteSummary>> {
+    let (grants, approved) = listed(ws)?;
+    Ok(grants
+        .into_iter()
+        .map(|grant| {
+            let (_, operation, expires) = grant.scope();
+            let status = grant.status(approved);
+            let (Grant::Model { name, .. } | Grant::Git { name, .. }) = grant;
+            RouteSummary {
+                name,
+                operation,
+                expires,
+                status,
+            }
+        })
+        .collect())
 }
 
 /// Withdraw all saved routes, including approvals for an inactive workspace.

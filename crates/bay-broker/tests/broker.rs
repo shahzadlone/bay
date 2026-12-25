@@ -1,4 +1,4 @@
-use bay_broker::{Broker, Error, require_ungranted, run, start};
+use bay_broker::{Broker, Error, require_ungranted, routes, run, start};
 use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
@@ -117,6 +117,10 @@ fn model_rebuilt_for_exact_endpoint_and_no_other_route() {
         "/other/v1/chat/completions",
         "/local/v1/%63hat/completions",
         "/local/v1/chat/completions?x=1",
+        "/local/v1/chat/completions?",
+        "/local/v1/chat/completions#ignored",
+        "/local/v1/chat/completions#",
+        "/local/v1/chat/completions/../completions",
         "/local/v1/responses",
         "http://guest.invalid/local/v1/chat/completions",
     ] {
@@ -183,6 +187,8 @@ fn git_scopes_discovery_and_rpc_by_repository_and_operation() {
         discovery.replace("tiny", "tiny.git/../other"),
         discovery.replace("upload", "receive"),
         format!("{discovery}&other"),
+        format!("{discovery}#ignored"),
+        format!("{discovery}&service=git-receive-pack"),
         discovery.replace("origin", "publish"),
     ] {
         response(request(&broker, "GET", &path, "", ""), 403);
@@ -199,6 +205,126 @@ fn git_scopes_discovery_and_rpc_by_repository_and_operation() {
     );
     listener.set_nonblocking(true).unwrap();
     assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+}
+
+#[test]
+fn credentials_do_not_cross_redirects_or_ambiguous_response_headers() {
+    let root = tempdir().unwrap();
+    let ws = locked(root.path(), "balanced");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (_dir, token) = ephemeral("Bearer   Synthetic-Token");
+    grant_model(&ws, &listener, &token).unwrap();
+    let broker = start(&ws).unwrap();
+    let redirect = format!("Location: http://{}/private", other.local_addr().unwrap());
+    for (status, headers) in [
+        ("302 Found", redirect.as_str()),
+        ("308 Permanent Redirect", "Location: /other"),
+        ("200 OK", redirect.as_str()),
+        ("200 OK", "Refresh: 0; url=/other"),
+        ("200 OK", "Content-Type: text/html"),
+        (
+            "200 OK",
+            "Content-Type: application/json; key=Synthetic-Token",
+        ),
+        (
+            "200 OK",
+            "Content-Type: application/json\r\nContent-Type: text/event-stream",
+        ),
+    ] {
+        let client = model(&broker, CHAT, PROMPT);
+        let (mut upstream, head, _) = read_exact_upstream(&listener);
+        assert!(head.contains("authorization: Bearer   Synthetic-Token\r\n"));
+        write!(
+            upstream,
+            "HTTP/1.1 {status}\r\n{headers}\r\nContent-Length: 7\r\n\r\nprivate"
+        )
+        .unwrap();
+        let reply = response(client, 502);
+        assert!(
+            !reply.contains("private") && !reply.contains("Synthetic") && !reply.contains("/other")
+        );
+    }
+    let client = model(&broker, CHAT, PROMPT);
+    let (mut upstream, _, _) = read_upstream(&listener);
+    upstream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: Text/Event-Stream; charset=utf-8; tag=private\r\nTransfer-Encoding: chunked\r\nTrailer: X-Api-Key\r\n\r\na\r\ndata: ok\n\n\r\n0\r\nX-Api-Key: Synthetic-Token\r\n\r\n").unwrap();
+    let reply = response(client, 200);
+    assert!(reply.contains("text/event-stream\r\n") && reply.contains("data: ok"));
+    assert!(!reply.contains("private") && !reply.contains("Synthetic"));
+    for witness in [other, listener] {
+        witness.set_nonblocking(true).unwrap();
+        assert_eq!(witness.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    }
+}
+
+#[test]
+fn git_discovery_and_rpc_replies_must_match_the_granted_service() {
+    let ws = tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/team/tiny.git", listener.local_addr().unwrap());
+    approve(
+        ws.path(),
+        json!([
+            {"kind":"git","name":"read","url":url,"operation":"fetch","expires":now()+60},
+            {"kind":"git","name":"write","url":url,"operation":"push","expires":now()+60}
+        ]),
+    );
+    let broker = start(ws.path()).unwrap();
+    for (name, op, other) in [
+        ("read", "upload", "receive"),
+        ("write", "receive", "upload"),
+    ] {
+        let base = format!("/{name}/team/tiny.git");
+        for (method, path, suffix) in [
+            (
+                "GET",
+                format!("{base}/info/refs?service=git-{op}-pack"),
+                "advertisement",
+            ),
+            ("POST", format!("{base}/git-{op}-pack"), "result"),
+        ] {
+            for (returned, expected) in [(op, 200), (other, 502)] {
+                let client = if method == "GET" {
+                    request(&broker, method, &path, "Git-Protocol: version=2\r\n", "")
+                } else {
+                    let headers = format!("Content-Type: application/x-git-{op}-pack-request\r\n");
+                    request(&broker, method, &path, &headers, "0000")
+                };
+                let (mut upstream, _, _) = read_upstream(&listener);
+                let kind = format!("application/x-git-{returned}-pack-{suffix}");
+                write!(upstream, "HTTP/1.1 200 OK\r\nContent-Type: {kind}; tag=private\r\nContent-Length: 4\r\n\r\n0000").unwrap();
+                let reply = response(client, expected);
+                assert_eq!(reply.contains(&kind), expected == 200);
+                assert_eq!(reply.ends_with("0000"), expected == 200);
+                assert!(!reply.contains("private"));
+            }
+        }
+    }
+}
+
+#[test]
+fn rotation_stops_the_next_stream_write_without_waiting_for_an_idle_check() {
+    let root = tempdir().unwrap();
+    let ws = locked(root.path(), "balanced");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (_dir, token) = ephemeral("Bearer Synthetic-Token");
+    grant_model(&ws, &listener, &token).unwrap();
+    let broker = start(&ws).unwrap();
+    let mut client = BufReader::new(model(&broker, CHAT, PROMPT));
+    let (mut upstream, _, _) = read_upstream(&listener);
+    upstream
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: live\n\n")
+        .unwrap();
+    let mut text = String::new();
+    while !text.contains("data: live") {
+        assert!(client.read_line(&mut text).unwrap() > 0);
+    }
+    fs::remove_file(&token).unwrap();
+    let _ = upstream.write_all(b"data: private\n\n");
+    drop(upstream);
+    client.read_to_string(&mut text).unwrap();
+    assert!(!text.contains("private"));
+    assert_eq!(routes(&ws).unwrap()[0].status, "withheld");
 }
 
 #[test]
@@ -390,6 +516,7 @@ fn trial_models_cannot_delegate_other_services_or_reactivate_replaced_policy() {
     let path = "/local/v1/models";
     response(request(&start(&ws).unwrap(), "GET", path, "", ""), 403);
     response(request(&broker, "GET", "/local/v1/models?all", "", ""), 403);
+    response(request(&broker, "GET", "/local/v1/models#all", "", ""), 403);
     for (advertised, expected) in [("absent", 502), ("demo", 200)] {
         let probe = request(&broker, "GET", path, "Cookie: ignored\r\n", "");
         let (mut service, head, _) = read_upstream(&listener);
@@ -453,6 +580,17 @@ fn operator_injects_only_approved_header_and_withholds_other_scopes() {
     )
     .unwrap();
     command(&ws, &["list"]).unwrap();
+    let saved = routes(&ws).unwrap();
+    assert_eq!(
+        saved
+            .iter()
+            .map(|r| (r.name.as_str(), r.operation, r.status))
+            .collect::<Vec<_>>(),
+        [
+            ("local", "model.chat", "eligible"),
+            ("origin", "git.fetch", "eligible")
+        ]
+    );
     let broker = start(&ws).unwrap();
     let witness = thread::spawn(move || {
         let (mut chat, head, _) = read_exact_upstream(&listener);
@@ -495,6 +633,12 @@ fn operator_injects_only_approved_header_and_withholds_other_scopes() {
     fs::copy(&record, other.join("broker.json")).unwrap();
     fs::copy(ws.join("broker.lock"), other.join("broker.lock")).unwrap();
     response(model(&start(&other).unwrap(), CHAT, PROMPT), 403);
+    assert!(
+        routes(&other)
+            .unwrap()
+            .iter()
+            .all(|r| r.status == "withheld")
+    );
     let data = fs::read_to_string(&record).unwrap();
     assert!(!data.contains("SyNthetic"));
     let audit = fs::read_to_string(ws.join("broker-audit.jsonl")).unwrap();
@@ -522,7 +666,7 @@ fn operator_injects_only_approved_header_and_withholds_other_scopes() {
 
 #[test]
 fn operator_revoke_rotation_and_policy_change_cancel_active_streams() {
-    for change in ["revoke", "rotation", "revision"] {
+    for change in ["revoke", "rotation", "revision", "migration"] {
         let root = tempdir().unwrap();
         let ws = locked(root.path(), "balanced");
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -546,6 +690,7 @@ fn operator_revoke_rotation_and_policy_change_cancel_active_streams() {
         }
         match change {
             "revoke" => command(&ws, &["revoke", "local"]).unwrap(),
+            "migration" => put(&ws.join("migrating"), "moving"),
             "rotation" => {
                 fs::rename(&token, token.with_extension("old")).unwrap();
                 put(&token, "Bearer Replaced-Value");
@@ -558,8 +703,13 @@ fn operator_revoke_rotation_and_policy_change_cancel_active_streams() {
         }
         client.read_to_end(&mut Vec::new()).unwrap();
         let listener = witness.join().unwrap();
+        if change == "migration" {
+            assert!(start(&ws).is_err());
+            fs::remove_file(ws.join("migrating")).unwrap();
+        } else {
+            response(model(&start(&ws).unwrap(), CHAT, PROMPT), 403);
+        }
         response(model(&broker, CHAT, PROMPT), 403);
-        response(model(&start(&ws).unwrap(), CHAT, PROMPT), 403);
         listener.set_nonblocking(true).unwrap();
         assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
         command(&ws, &["revoke", "--all"]).unwrap();
@@ -598,7 +748,7 @@ fn host_journal_is_required_before_disclosure_and_split_echoes_are_blocked() {
     let root = tempdir().unwrap();
     let ws = locked(root.path(), "balanced");
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let (_dir, token) = ephemeral("Bearer SyNthetic-Only");
+    let (_dir, token) = ephemeral("Bearer   SyNthetic-Only");
     let audit = ws.join("broker-audit.jsonl");
     symlink(&token, &audit).unwrap();
     assert!(matches!(
@@ -606,10 +756,20 @@ fn host_journal_is_required_before_disclosure_and_split_echoes_are_blocked() {
         Err(Error::Audit)
     ));
     assert!(!ws.join("broker.json").exists());
-    assert_eq!(fs::read_to_string(&token).unwrap(), "Bearer SyNthetic-Only");
-    fs::remove_file(audit).unwrap();
+    assert_eq!(
+        fs::read_to_string(&token).unwrap(),
+        "Bearer   SyNthetic-Only"
+    );
+    fs::remove_file(&audit).unwrap();
     grant_model(&ws, &listener, &token).unwrap();
     let broker = start(&ws).unwrap();
+    let busy = File::open(audit).unwrap();
+    rustix::fs::flock(&busy, rustix::fs::FlockOperation::LockExclusive).unwrap();
+    response(model(&broker, CHAT, PROMPT), 502);
+    drop(busy);
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    listener.set_nonblocking(false).unwrap();
     let witness = thread::spawn(move || {
         let (mut upstream, _, _) = read_upstream(&listener);
         upstream.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\na\r\nsafe SyNth\r\n9\r\netic-Only\r\n0\r\n\r\n").unwrap();
@@ -661,6 +821,7 @@ fn migration_fences_grants_and_refuses_unrecognized_or_expired_routes() {
     assert!(require_ungranted(&ws).is_err());
     command(&ws, &["revoke", "--all"]).unwrap();
     approve(&ws, json!([local(&listener, now() - 1)]));
+    assert_eq!(routes(&ws).unwrap()[0].status, "expired");
     assert!(matches!(require_ungranted(&ws), Err(Error::Granted)));
     fs::write(ws.join("broker.json"), "{\"version\":99,\"grants\":[]}").unwrap();
     assert!(require_ungranted(&ws).is_err());
@@ -678,6 +839,10 @@ fn rejects_ambiguous_or_unbounded_approvals() {
         "https://a:b@example.org/v1",
         "https://example.org/v1/../v1",
         "https://example.org/%76",
+        "https://example.org/v1?other=",
+        "https://example.org/v1#other",
+        "https://example.org//v1",
+        "https://example.org/v1\\other",
         "https://169.254.169.254/v1",
         "https://[::ffff:127.0.0.1]/v1",
     ] {

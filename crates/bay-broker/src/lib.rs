@@ -41,7 +41,9 @@ mod policy;
 mod server;
 
 pub use policy::TrialModel;
-pub use policy::operator::{check_ungranted, require_ungranted, revoke_all, run};
+pub use policy::operator::{
+    RouteSummary, check_ungranted, require_ungranted, revoke_all, routes, run,
+};
 
 use policy::Policy;
 use std::fs::{self, Permissions};

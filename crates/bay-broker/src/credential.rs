@@ -176,7 +176,13 @@ impl Credential {
         let (key, offset) = match self.header {
             Header::Authorization => (
                 header::AUTHORIZATION,
-                bytes.iter().position(|&b| b == b' ').map_or(0, |i| i + 1),
+                // HTTP permits multiple spaces between an auth scheme and
+                // credentials. An endpoint might echo only the bare token.
+                bytes
+                    .iter()
+                    .position(|&b| b == b' ')
+                    .and_then(|i| bytes[i..].iter().position(|&b| b != b' ').map(|n| i + n))
+                    .unwrap_or(0),
             ),
             Header::ApiKey => (HeaderName::from_static("x-api-key"), 0),
         };
