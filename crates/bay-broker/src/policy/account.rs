@@ -4,8 +4,11 @@ use super::{Approval, Operation, Service};
 use crate::credential::{Header, Stamp};
 use crate::{Error, Result, verify};
 use serde::{Deserialize, Serialize};
-use std::os::unix::fs::MetadataExt;
+use sha2::{Digest, Sha256};
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
+
+const LIMIT: usize = 8192;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,6 +28,8 @@ pub(crate) struct Slot {
     pub name: String,
     path: PathBuf,
     stamp: Stamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    digest: Option<[u8; 32]>,
 }
 
 fn private_parent(path: &Path) -> bool {
@@ -38,7 +43,30 @@ fn private_parent(path: &Path) -> bool {
 
 impl Slot {
     pub(crate) fn current(&self) -> bool {
-        private_parent(&self.path)
+        // An in-place edit can preserve length and land in the same timestamp
+        // tick. Bind the nonsecret template bytes too, never the header value.
+        let Some(expected) = &self.digest else {
+            return false;
+        };
+        if !private_parent(&self.path) {
+            return false;
+        }
+        let Ok(file) = super::open(&self.path) else {
+            return false;
+        };
+        let Ok(metadata) = file.metadata() else {
+            return false;
+        };
+        if !super::private(&metadata)
+            || metadata.len() > LIMIT as u64
+            || Stamp::from(&metadata) != self.stamp
+        {
+            return false;
+        }
+        let mut buf = [0; LIMIT];
+        let bytes = &mut buf[..metadata.len() as usize];
+        file.read_exact_at(bytes, 0).is_ok()
+            && Sha256::digest(bytes).as_slice() == expected
             && self
                 .path
                 .symlink_metadata()
@@ -71,8 +99,8 @@ pub(super) fn resolve(ws: &Path, name: &str, service: &Service, ttl: u64) -> Res
         private_parent(&path),
         "account requires a private accounts directory",
     )?;
-    let (source, bytes) =
-        Approval::read(path.clone(), 8192)?.ok_or(Error::Invalid("missing account binding"))?;
+    let (source, bytes) = Approval::read(path.clone(), LIMIT as u64)?
+        .ok_or(Error::Invalid("missing account binding"))?;
     let invalid = || Error::Invalid("invalid account binding");
     let account: Account = toml::from_str(std::str::from_utf8(&bytes).map_err(|_| invalid())?)
         .map_err(|_| invalid())?;
@@ -93,6 +121,7 @@ pub(super) fn resolve(ws: &Path, name: &str, service: &Service, ttl: u64) -> Res
         name: name.to_owned(),
         path,
         stamp: Stamp::from(&source.metadata),
+        digest: Some(Sha256::digest(&bytes).into()),
     };
     verify(slot.current(), "account changed during review")?;
     Ok(Resolved {
@@ -101,4 +130,33 @@ pub(super) fn resolve(ws: &Path, name: &str, service: &Service, ttl: u64) -> Res
         header: account.header,
         credential_ref: account.credential_ref,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn equal_metadata_does_not_authorize_a_different_template() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let path = dir.path().join("work.toml");
+        let contents = b"operation='git.push'";
+        fs::write(&path, contents).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        // Model a coarse filesystem deterministically rather than racing its clock.
+        let mut slot = Slot {
+            name: "work".into(),
+            stamp: Stamp::from(&path.metadata().unwrap()),
+            path,
+            digest: Some(Sha256::digest(b"operation='git.read'").into()),
+        };
+        assert!(!slot.current());
+        slot.digest = Some(Sha256::digest(contents).into());
+        assert!(slot.current());
+        slot.digest = None;
+        assert!(!slot.current());
+    }
 }
