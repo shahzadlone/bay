@@ -594,7 +594,7 @@ def retained_drafts(base, state, run, terminal):
         print(f'{name}: two controller losses, setup Stop plus four cycles and {len(retained)} independently extracted points passed')
 
 
-def exercise(base, runsc, pi, soak, *, enrollment=False, joining=False):
+def exercise(base, runsc, pi, soak, *, enrollment=False, joining=False, pi_only=False):
     state = base / 'state'
     cwd = base / 'original'
     cwd.mkdir(mode=0o700)
@@ -838,9 +838,46 @@ def exercise(base, runsc, pi, soak, *, enrollment=False, joining=False):
             assert (private / '.bay/pi-active').read_text().strip() == resumed
         finally:
             run('stop', agent)
-        print('Pi: offline PTYs, encrypted History and native resume after protected reset passed')
+        # A missing managed key must not hide the externally keyed Beginning,
+        # regenerate a new key, or imply that the failed point has a session.
+        recovery_key = base / 'pi-managed.recovery'
+        approve('checkpoint', 'key', '--out', recovery_key)
+        custody = state / 'session-keys' / agent
+        custody.rename(base / 'withheld-custody')
+        failed = run('checkpoint', '--id', agent)
+        issue, = json.loads(run('checkpoint', 'list', '--session-issues', '--id', agent))
+        assert issue['id'] == failed and issue['session_issue'] == 'key' and not issue.get('session')
+        retained = json.loads(run('checkpoint', 'list', '--sessions', '--id', agent))
+        assert len(retained) == 2 and retained[-1]['protected']
+        def issue_review(fd, wait, screen):
+            def step(keys, marker):
+                screen.clear()
+                os.write(fd, keys)
+                wait(marker)
+            step(b'h!', b'Conversation capture issues')
+            wait(b'Conversation not saved (key)')
+            wait(b'ID: ' + failed.encode())
+            step(b'S', b'Encrypted conversation checkpoints')
+            wait(b'ID: ' + retained[0]['id'].encode())
+            wait(b'Session protected: exempt' if retained[0]['protected'] else b'Rolling session:')
+            visible = screen.rsplit(b'BAY / History', 1)[-1]
+            assert failed.encode() not in visible and resumed.encode() not in screen
+            step(b'!', b'Conversation capture issues')
+            step(b'!', b'Saved checkpoints only')
+            step(b'q', b'Workspaces')
+        terminal(['-i', '--id', agent], b'Workspaces', issue_review)
+        assert not custody.exists()
+        approve('checkpoint', 'key', 'recover', '--from', recovery_key)
+        run('checkpoint', 'verify', retained[0]['id'], '--include-session', '--id', agent)
+        fresh = run('checkpoint', '--id', agent)
+        assert json.loads(run('checkpoint', 'list', '--sessions', '--id', agent))[0]['id'] == fresh
+        assert json.loads(run('checkpoint', 'list', '--session-issues', '--id', agent)) == [issue]
+        print('Pi: offline PTYs, encrypted History, native resume, missing-key review and recovery passed')
 
     run('init')
+    if pi_only:
+        exercise_pi()
+        return
     # Separate library so later coverage can still start with an empty registry.
     env['BAY_HOME'] = str(base / 'creation')
     run('init')
@@ -2125,8 +2162,11 @@ if __name__ == '__main__':
     parser.add_argument('--joining', action='store_true', help='exercise enrollment, Live terminal joining and fork ancestry')
     parser.add_argument('--soak', action='store_true', help='measure detached CPU across a real one-minute idle expiry')
     parser.add_argument('--pi', type=Path, help='exercise a standalone Pi 1.9.1 executable')
+    parser.add_argument('--pi-only', action='store_true', help='run just the native Pi history and recovery drill')
     parser.add_argument('--bay', type=Path, default=BAY, help='test this built host executable')
     options = parser.parse_args()
+    if options.pi_only and (not options.pi or options.soak or options.runsc or options.group_recovery):
+        parser.error('--pi-only requires --pi without other scenarios')
     if (options.enrollment or options.joining) and (options.group_recovery or options.soak or options.pi
             or options.runsc or (options.enrollment and options.joining)):
         parser.error('--enrollment and --joining are standalone scenarios')
@@ -2144,7 +2184,7 @@ if __name__ == '__main__':
                 group_recovery(Path(temp), options.runsc)
             else:
                 exercise(Path(temp), options.runsc, options.pi, options.soak,
-                         enrollment=options.enrollment, joining=options.joining)
+                         enrollment=options.enrollment, joining=options.joining, pi_only=options.pi_only)
         finally:
             state = Path(temp) / 'state'
             if any(state.glob('workspaces/*/control.sock')):
