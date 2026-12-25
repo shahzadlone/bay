@@ -1,6 +1,7 @@
 pub(super) mod apply;
 mod conversation;
 mod recovery;
+pub(super) use recovery::prompt;
 
 pub(super) fn label() -> Result<Option<String>> {
     recovery::prompt(

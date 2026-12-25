@@ -413,7 +413,7 @@ fn snapshot(
                 format!("Exchange review failed: {}", e.to_string().escape_debug())
             });
     }
-    if matches!(action, "plan" | "help" | "routes") {
+    if matches!(action, "plan" | "help" | "routes" | "settings") {
         let selected = selection.index.map(|index| &inventory.items[index]);
         *notice = match details::show(root, selected, action) {
             Ok(()) => String::new(),
@@ -454,6 +454,14 @@ fn invoke(root: &Path, row: &Value, action: &str, selection: &Selection) -> Resu
             row["phase"] != "unknown" && row["phase"] == runtime::state(&ws),
             "Workspace state changed or unknown; review the refreshed row"
         );
+        if action == "rename" {
+            let label = selection
+                .label
+                .as_ref()
+                .ok_or_else(|| crate::Error::Refused("Missing reviewed name".into()))?;
+            args.push(label.clone());
+            return actions::stopped_at(root, &ws, &args, Some(cfg.generation));
+        }
         if matches!(action, "checkpoint" | "stop" | "checkpoint-stop") {
             let hash = selection.save_review.as_deref().ok_or_else(|| {
                 crate::Error::Refused("Checkpoint impact unknown; inspect History first".into())
@@ -584,7 +592,7 @@ pub(crate) fn browse(root: &Path, explicit: Option<&str>) -> Result<()> {
         }
         if !matches!(
             action,
-            "plan" | "help" | "routes" | "history" | "apply" | "absorb" | "receipts"
+            "plan" | "help" | "routes" | "settings" | "history" | "apply" | "absorb" | "receipts"
         ) {
             notice.clear();
             let row = &inventory.items[selection.index.unwrap()];
@@ -596,10 +604,34 @@ pub(crate) fn browse(root: &Path, explicit: Option<&str>) -> Result<()> {
                     _ => "Action failed",
                 };
                 notice = format!("{summary}: {}", reason.escape_debug());
+            } else if action == "rename" {
+                selection.query.clear();
+                notice = format!("Renamed · ID unchanged: {}", text(row, "id"));
             }
         }
         inventory.replace(Inventory::read(root), &mut selection, true);
     }
+}
+
+fn rename_prompt(root: &Path, row: &Value) -> Result<Option<String>> {
+    require!(
+        row["phase"] == "stopped",
+        "Stop the workspace before renaming"
+    );
+    let mut cfg = current(root, row)?;
+    let Some(next) = history::prompt(
+        "Rename workspace",
+        &format!("Keep ID {} and all history.", cfg.id),
+        "New name",
+    )?
+    else {
+        return Ok(None);
+    };
+    require!(next != cfg.name, "Choose a different name");
+    cfg.name = next;
+    cfg.validate()?;
+    crate::workspace::unique(root, &cfg.name, Some(cfg.id))?;
+    Ok(Some(cfg.name))
 }
 
 fn save_effect(
@@ -896,9 +928,18 @@ fn choose(
             _ if selected.is_some_and(|row| row["unavailable"] == true) => (),
             KeyCode::Char('p') => return Ok("plan"),
             KeyCode::Char('r') if key.modifiers.is_empty() => return Ok("routes"),
+            KeyCode::Char('i') if rust && key.modifiers.is_empty() => return Ok("settings"),
             KeyCode::Char('e') if rust && key.modifiers.is_empty() => return Ok("receipts"),
             _ if compact => (),
             KeyCode::Enter => pending = Some("open"),
+            KeyCode::Char('N') if rust => match rename_prompt(root, selected.unwrap()) {
+                Ok(Some(name)) => {
+                    selection.label = Some(name);
+                    pending = Some("rename");
+                }
+                Ok(None) => *notice = "Rename cancelled".into(),
+                Err(e) => *notice = format!("Cannot rename: {}", e.to_string().escape_debug()),
+            },
             KeyCode::Char('s') => pending = Some("start"),
             KeyCode::Char('S') => pending = Some("stop"),
             KeyCode::Char('c') => pending = Some("checkpoint"),

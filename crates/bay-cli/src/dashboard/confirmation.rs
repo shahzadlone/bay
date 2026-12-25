@@ -15,6 +15,9 @@ fn consequence(op: &str) -> &'static str {
     match op {
         "open" => "Resume the current terminal, or start the configured entry if none is running.",
         "start" => "Start the provider without opening an agent or terminal.",
+        "rename" => {
+            "Keep the UUID, folder, files and history. Existing service grants require fresh approval. The name search will clear."
+        }
         "watch" => "View terminal output only. Ctrl-] leaves the writer and the job running.",
         "stop" => "End this run, including unsaved process memory. Durable workspace files remain.",
         "checkpoint-stop" => {
@@ -52,7 +55,8 @@ fn summary(row: &Value, op: &str, label: Option<&str>, effect: &str) -> String {
     }
     body.push_str(consequence(op));
     if let Some(label) = label {
-        body.push_str(&format!("\nLabel: \"{}\"", label.escape_default()));
+        let field = if op == "rename" { "New name" } else { "Label" };
+        body.push_str(&format!("\n{field}: \"{}\"", label.escape_default()));
     }
     if !effect.is_empty() {
         body.push('\n');

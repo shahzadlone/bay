@@ -18,6 +18,8 @@ f   Cycle running, detached, stopped, attention, retired and all.
 m   Cycle Draft, Live and all. v cycles barriers. Filters combine with search.
 Esc   Clear all accepted filters. R refreshes local observations without fetching.
 n   Create a stopped Draft from the current unbound folder. Never opens it.
+N   Rename the selected stopped workspace without changing its ID.
+i   Compare approved settings and proposed sources. Does not adopt changes.
 p   Inspect the next open. A preview never authorizes an action.
 r   Review saved model and Git routes, status and expiry. No changes.
 Enter   Review opening or rejoining the selected workspace.
@@ -177,6 +179,76 @@ fn plan(root: &Path, row: &Value) -> Result<String> {
     ))
 }
 
+fn settings(root: &Path, row: &Value) -> Result<String> {
+    use std::fmt::Write;
+    let unavailable = |_| {
+        crate::Error::Refused("Cannot verify settings; inspect bay config explain --sources".into())
+    };
+    let cfg = current(root, row).map_err(unavailable)?;
+    let ws = root.join("workspaces").join(text(row, "id"));
+    let report = crate::config::explain_sources(root, &ws, &cfg, None).map_err(unavailable)?;
+    current(root, row).map_err(unavailable)?;
+    let mut out = format!(
+        "{} / {}\nApproved generation {} · {}\n",
+        cfg.name,
+        cfg.id,
+        cfg.generation,
+        if report["pending"] == true {
+            "Pending changes"
+        } else {
+            "No pending changes"
+        }
+    );
+    out.push_str("Approved -> proposed · source in brackets. No changes made.\n");
+    let keys = [
+        "network.mode",
+        "entry.kind",
+        "barrier.kind",
+        "updates.approval",
+        "lifecycle.on_detach",
+        "lifecycle.on_empty",
+        "lifecycle.idle_shutdown_minutes",
+        "checkpoints.frequency",
+        "checkpoints.retain",
+        "checkpoints.interval_minutes",
+        "checkpoints.include_session",
+        "checkpoints.encrypt_session",
+        "checkpoints.include_attachments",
+        "checkpoints.include_private_notes",
+        "checkpoints.allow_pinning",
+        "checkpoints.on_stop",
+        "checkpoints.on_open",
+        "checkpoints.on_handoff",
+        "checkpoints.before_write",
+    ];
+    for key in keys {
+        let (section, field) = key.split_once('.').unwrap();
+        let describe = |state: &str, origins: &str| {
+            let value = &report[state][section][field];
+            let source = report[origins][key].as_str().unwrap_or("unknown");
+            let label = value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned);
+            format!("{} [{}]", label.escape_default(), source.escape_default())
+        };
+        let active = describe("active", "active_sources");
+        let next = describe("candidate", "candidate_sources");
+        if active == next {
+            writeln!(out, "{key}: {active}").unwrap();
+        } else {
+            writeln!(out, "{key}: {active} -> {next}").unwrap();
+        }
+    }
+    for (section, field) in [("entry", "argv"), ("entry", "cwd"), ("barrier", "image")] {
+        if report["active"][section][field] != report["candidate"][section][field] {
+            writeln!(out, "{section}.{field}: changed (value hidden)").unwrap();
+        }
+    }
+    out.push_str("\nSelected settings only. Review every change before adoption:\n");
+    write!(out, "bay config refresh --id {} -n", cfg.id).unwrap();
+    Ok(out)
+}
+
 pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Result<()> {
     let summary;
     let (title, content) = match (action, selected) {
@@ -184,6 +256,10 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
         ("plan", Some(row)) => {
             summary = plan(root, row)?;
             ("Next open", summary.as_str())
+        }
+        ("settings", Some(row)) => {
+            summary = settings(root, row)?;
+            ("Settings", summary.as_str())
         }
         ("routes", Some(row)) => {
             summary = super::access::review(root, row)?;

@@ -158,6 +158,8 @@ A connection menu ignores input while the terminal reports it is unfocused. To a
 
 If a flush or required save fails, the supervisor resumes the workload. Check status, fix unreadable files or storage problems and retry. A finished batch cannot be resumed; check its result before rerunning it. If confirmation is lost, inspect status and history first. **Emergency Stop** bypasses the normal save and file flush. No Stop can recover an editor buffer never written to disk, guarantee application consistency or protect against loss of the storage device.
 
+In `bay -i`, press **i** to compare approved and proposed settings and their sources without adopting changes. Arguments, working directory and image values stay hidden. For the complete plan use `bay config refresh -n`. Press **N** on a stopped workspace to rename it. Type the new name, press **Enter**, review the old name, UUID and new name, then **y** to confirm or **Esc** to cancel. A rename preserves the folder and history, clears the name search and advances the approved generation. Review service grants again before use.
+
 In `bay -i`, **c** reviews an unnamed checkpoint. Press lowercase **l** for a labeled checkpoint instead. Type the label, press **Enter** to review it alongside estimated retention impact, then **y** to save. **Esc** cancels. A concurrent save invalidates the review. Neither option saves terminal memory or the private home. **C** is different: save once and stop.
 
 If space runs low, the review shows available bytes and inodes before **y**. A change across the warning threshold invalidates the review. At the reserve, Bay refuses the save rather than asking you to override it. Free space and retry. A Stop configured without a checkpoint does not require save space.

@@ -770,17 +770,17 @@ pub(crate) fn stopped_at(
         },
         "rename" if rest.len() == 1 => {
             let _guard = store::lock(root)?;
-            workspace::unique(root, &rest[0], Some(cfg.id))?;
-            let path = ws.join("bay.toml");
-            let original = store::read(&path)?;
-            require!(
-                config::digest_source(&original) == cfg.digest,
-                "review pending workspace edits before renaming"
-            );
-            let mut text: toml::Table = toml::from_str(&original)?;
             let mut updated = cfg;
             updated.name = rest[0].clone();
             updated.validate()?;
+            workspace::unique(root, &updated.name, Some(updated.id))?;
+            let path = ws.join("bay.toml");
+            let original = store::read(&path)?;
+            require!(
+                config::digest_source(&original) == updated.digest,
+                "review pending workspace edits before renaming"
+            );
+            let mut text: toml::Table = toml::from_str(&original)?;
             text.insert("name".into(), updated.name.clone().into());
             let new_text = toml::to_string_pretty(&text)?;
             updated.digest = config::digest_source(&new_text);
