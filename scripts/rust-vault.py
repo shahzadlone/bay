@@ -1,0 +1,135 @@
+#!/usr/bin/env -S python3 -I
+"""Exercise a real encrypted registry inside a private user and mount namespace."""
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import tempfile
+
+
+def exercise(base, bay, provider, storage_only):
+    root = base / 'test registry.bay-vault'
+    cipher = Path(str(root) + '.cipher')
+    env = dict(HOME=str(base), BAY_HOME=str(root), PATH='/usr/bin:/bin', LANG='C')
+    old = secrets.token_hex(32).encode() + b'\n'
+    new = secrets.token_hex(32).encode() + b'\n'
+
+    def run(*args, data=b'', fail=False, home=root):
+        # Only the mount fixture needs capability in the private namespace.
+        if storage_only and args[0] == bay:
+            args = ('setpriv', '--ambient-caps=-all', '--inh-caps=-all', '--bounding-set=-all', '--', *args)
+        result = subprocess.run(args, cwd=base, env=dict(env, BAY_HOME=str(home)), input=data,
+                                stderr=subprocess.PIPE, stdout=subprocess.PIPE, timeout=25)
+        if (result.returncode == 0) == fail:
+            raise RuntimeError((args, result.returncode, result.stderr.decode(errors='replace')[:400]))
+        return result.stdout.decode().strip()
+
+    @contextmanager
+    def mounted(target, storage, password):
+        run(provider, '-q', storage, target, data=password)
+        try:
+            yield
+        finally:
+            run('fusermount3', '-u', target)
+
+    regular = base / 'ordinary'
+    run(bay, 'init', '--encrypted', fail=True, home=regular)
+    assert not regular.exists()
+    run(bay, 'init', home=regular)
+    assert json.loads(run(bay, 'registry', 'storage', home=regular))['required_mount'] is None
+    for path in (root, cipher):
+        path.mkdir(mode=0o700)
+    run(provider, '-q', '-init', cipher, data=old)
+    run(bay, 'init', fail=True)
+    run(bay, 'init', home=cipher, fail=True)
+    run(bay, 'init', home=root / 'nested', fail=True)
+    assert not list(root.iterdir())
+    run(provider, '-q', cipher, root, data=new, fail=True)
+    marker = secrets.token_hex(32)
+    with mounted(root, cipher, old):
+        owner = run(bay, 'init', '--encrypted')
+        assert json.loads(run(bay, 'registry', 'storage'))['required_mount'] == 'fuse.gocryptfs'
+        run(bay, 'enroll', 'bad', '--from', cipher, '--quiesced', '--yes', fail=True)
+        ident = run(bay, 'enroll', 'private-project', '--empty', '--network', 'off', '--yes')
+        project = Path('workspaces') / ident / 'project' / 'sensitive-name'
+        if storage_only:
+            # The single-ID namespace cannot see the trusted root owner of /usr.
+            # Refusal is required here, not a substitute for a native agent run.
+            run(bay, 'exec', ident, '--', 'touch', 'unexpected', fail=True)
+            assert not (root / project.parent / 'unexpected').exists()
+            (root / project).write_text(marker)
+        else:
+            run(bay, 'exec', ident, '--', 'sh', '-ec', 'printf %s "$1" > sensitive-name', 'sh', marker)
+        assert (root / project).read_text() == marker
+        point = run(bay, 'checkpoint', '--id', ident, '--label', 'private-label')
+        (root / project).write_text('latest draft')
+        run(bay, 'checkpoint', 'verify', '--all', '--id', ident)
+        if storage_only:
+            alias = base / 'alias'
+            alias.mkdir()
+            run('mount', '--bind', root, alias)
+            try:
+                run(bay, 'owner', fail=True)
+            finally:
+                run('umount', alias)
+            nested = root / 'foreign'
+            nested.mkdir()
+            run('mount', '-t', 'tmpfs', 'tmpfs', nested)
+            try:
+                run(bay, 'owner', fail=True)
+            finally:
+                run('umount', nested)
+                nested.rmdir()
+    run(bay, 'owner', fail=True)
+    run(bay, 'init', fail=True)
+    assert not list(root.iterdir())
+    for path in cipher.rglob('*'):
+        contents = path.read_bytes() if path.is_file() else b''
+        for value in (owner, ident, marker, 'private-label', 'sensitive-name', 'private-project', 'latest draft'):
+            assert value not in path.name and value.encode() not in contents
+    run(provider, '-q', '-passwd', cipher, data=old + new)
+    run(provider, '-q', cipher, root, data=old, fail=True)
+    with mounted(root, cipher, new):
+        assert run(bay, 'owner') == owner
+        assert (root / project).read_text() == 'latest draft'
+        run(bay, 'checkpoint', 'verify', '--all', '--id', ident)
+    recovered = base / 'recovered.bay-vault'
+    recovered.mkdir(mode=0o700)
+    copy = Path(str(recovered) + '.cipher')
+    shutil.copytree(cipher, copy)
+    cipher.rename(base / 'withheld')
+    with mounted(recovered, copy, new):
+        assert run(bay, 'owner', home=recovered) == owner
+        assert (recovered / project).read_text() == 'latest draft'
+        run(bay, 'checkpoint', 'verify', '--all', '--id', ident, home=recovered)
+        plan = run(bay, 'restore', point, '--id', ident, '-n', home=recovered)
+        digest = json.loads(plan)['plan_id']
+        run(bay, 'restore', point, '--id', ident, '--confirm', digest, home=recovered)
+        assert (recovered / project).read_text() == marker
+    plain = base / 'plain.bay-vault'
+    plain.mkdir(mode=0o700)
+    storage = Path(str(plain) + '.cipher')
+    storage.mkdir(mode=0o700)
+    run(provider, '-q', '-init', '-plaintextnames', storage, data=old)
+    with mounted(plain, storage, old):
+        run(bay, 'init', '--encrypted', home=plain, fail=True)
+    print('Namespace: storage only, sandbox refused, alias and nested mount denied' if storage_only
+          else 'Native host: unprivileged Process write passed')
+    print('Encrypted registry: locked, wrong key and plaintext names refused; '
+          'password rotation, fresh mount, copied history and restore passed')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bay', type=Path, required=True)
+    parser.add_argument('--gocryptfs', type=Path, required=True)
+    parser.add_argument('--storage-only', action='store_true')
+    args = parser.parse_args()
+    if os.getuid() == 0 or args.storage_only != (Path('/proc/self/uid_map').read_text().split()[2] == '1'):
+        raise SystemExit('Use a non-root host, or unshare -mn --map-current-user --keep-caps with --storage-only')
+    with tempfile.TemporaryDirectory(prefix='bay-vault-') as tmp:
+        exercise(Path(tmp), args.bay.resolve(strict=True), args.gocryptfs.resolve(strict=True), args.storage_only)

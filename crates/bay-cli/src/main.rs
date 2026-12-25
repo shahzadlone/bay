@@ -27,6 +27,7 @@ mod tools;
 mod trash;
 mod trial;
 mod upgrade;
+mod vault;
 mod workspace;
 use error::{Error, Result};
 use std::{
@@ -39,6 +40,8 @@ use uuid::Uuid;
 
 const HELP: &str = "Bay · Rust Linux preview
   bay init | owner                       create or inspect a private registry
+  bay init --encrypted                   require unlocked NAME.bay-vault registry
+  bay registry storage                   inspect active storage requirement
   bay registry backfill -n               review missing workspace markers
   bay group create NAME MEMBER... -n     review a named selection of local Bays
   bay group update GROUP MEMBER... -n    review complete replacement membership
@@ -174,8 +177,12 @@ fn run(mut args: Vec<String>) -> Result<()> {
             return Ok(());
         }
         "verify" => return Ok(bay_transfer::run(Path::new(""), &args)?),
+        _ => (),
+    }
+    let root = store::root()?;
+    let mount = vault::admit(&root)?;
+    match cmd {
         "export" if args.iter().any(|a| a == "--all") => {
-            let root = store::root()?;
             store::owner(&root)?;
             return Ok(bay_msb::backup(&root, &args)?);
         }
@@ -184,7 +191,6 @@ fn run(mut args: Vec<String>) -> Result<()> {
                 .iter()
                 .any(|a| a == "--fork-prefix" || a.starts_with("--fork-prefix=")) =>
         {
-            let root = store::root()?;
             store::owner(&root)?;
             return Ok(bay_msb::backup(&root, &args)?);
         }
@@ -194,20 +200,25 @@ fn run(mut args: Vec<String>) -> Result<()> {
                     matches!(a.as_str(), "--as" | "--handoff") || a.starts_with("--as=")
                 }) =>
         {
-            let root = store::root()?;
             store::owner(&root)?;
             return Ok(bay_msb::backup(&root, &args)?);
         }
-        "group" => return group::run(&store::root()?, &args[1..]),
-        "combine" => return portable::combine(&store::root()?, &args),
+        "group" => return group::run(&root, &args[1..]),
+        "combine" => return portable::combine(&root, &args),
         "keygen" | "import" | "transfer" | "rekey" => {
-            return Ok(bay_transfer::run(&store::root()?, &args)?);
+            return Ok(bay_transfer::run(&root, &args)?);
         }
         _ => (),
     }
-    let root = store::root()?;
     if cmd == "init" {
-        require!(args.len() == 1, "usage: bay init");
+        require!(
+            args.len() == 1 || args[1..] == ["--encrypted"],
+            "usage: bay init [--encrypted]"
+        );
+        require!(
+            args.len() == 1 || mount.is_some(),
+            "set BAY_HOME to an unlocked NAME.bay-vault mount"
+        );
         println!("{}", store::init(&root)?);
         return Ok(());
     }
@@ -223,6 +234,11 @@ fn run(mut args: Vec<String>) -> Result<()> {
             );
             runtime::emergency_all(&root, &owner, flags.len() == 2)
         }
+        "registry" if args[1..] == ["storage"] => actions::output(&serde_json::json!({
+            "owner": owner,
+            "required_mount": mount.as_ref().map(|_| "fuse.gocryptfs"),
+            "scope": "registry",
+        })),
         "registry" if args.get(1).is_some_and(|verb| verb == "backfill") => {
             store::backfill(&root, &owner, &args[2..])
         }

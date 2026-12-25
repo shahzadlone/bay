@@ -68,7 +68,11 @@ struct Enroll {
 pub(crate) fn path(root: &Path, p: &Path) -> Result<PathBuf> {
     let abs = p.canonicalize()?;
     require!(
-        abs.is_dir() && !abs.starts_with(root) && !root.starts_with(&abs) && abs.parent().is_some(),
+        abs.is_dir()
+            && !abs.starts_with(root)
+            && !root.starts_with(&abs)
+            && abs.parent().is_some()
+            && crate::vault::backing(root).is_none_or(|cipher| !abs.starts_with(cipher)),
         "project and Bay state must be separate directories"
     );
     if let Some(home) = std::env::var_os("HOME") {

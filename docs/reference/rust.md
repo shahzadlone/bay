@@ -586,6 +586,31 @@ Import produces inert files, not a running clone or fresh authorization. Review 
 
 **Lost the backup receipt?** `bay verify --receipt --key "$lab/key" "$lab/demo.bay"` returns `verified` and `backup_sha256` after authenticating the complete archive. Save the digest separately. This identifies the bytes you have now, not whether they are the latest or the ones you originally approved. Supply `--sha256` from an independent record if available. Without `--receipt`, Verify prints the inventory alone.
 
+**Encrypted registry on Linux (opt-in).** For a new registry, use a private forward-mode [gocryptfs](https://github.com/rfjakob/gocryptfs) v2 filesystem with its default encrypted names. Install `gocryptfs` and FUSE 3 from your distribution. Keep the unlock passphrase in a separate password manager. The following paths are dedicated siblings in a trusted host directory, outside every project. Use a fresh location and absolute paths.
+
+```sh
+umask 077
+export BAY_HOME="$HOME/work.bay-vault"
+mkdir -m 700 "$BAY_HOME" "$BAY_HOME.cipher"
+gocryptfs -q -init "$BAY_HOME.cipher"       # once; keep recovery material separate
+gocryptfs -q "$BAY_HOME.cipher" "$BAY_HOME"
+bay init --encrypted
+bay registry storage
+```
+
+The reserved `.bay-vault` suffix makes even plain `bay init` refuse an unmounted directory. Set the same `BAY_HOME` in every host terminal. Do not use the backing directory as a project, change the mount name, use `-allow_other`, plaintext filenames, a different config path, mount aliases or nested mounts. `bay registry storage` reports the required provider (`null` means Bay does not require one). This checks mount identity and the default config, not the integrity of a malicious provider or privileged host.
+
+Stop all work and exit Bay clients before locking. Never force or lazily detach the mount. Repeat only the mount command to unlock. Change the password while unmounted:
+
+```sh
+fusermount3 -u "$BAY_HOME"
+gocryptfs -q -passwd "$BAY_HOME.cipher"
+```
+
+Password changes rewrap the filesystem key; they do not revoke old configuration copies or replace the data key. For an independent data key, create a fresh vault and use verified encrypted exports and reviewed forks. Never move a live registry or delete an old copy to test recovery. Copy the **entire unmounted** `.cipher` directory, including hidden files and configuration, for offline recovery. Test only in isolation with the source unavailable: a copy duplicates authority, not a second authorized writer.
+
+The filesystem protects files, names, history, undo data and indexes under the registry while locked. It does not hide sizes or timing, prevent rollback, protect an unlocked registry from the host user, encrypt external Live folders or cover external logs, temporary files or backups. Session encryption remains separate. This is not an in-place converter. Evaluate the provider on the intended host before use.
+
 **Rotate a recovery key without restoring the project.** Work offline with a full workspace or group backup. Generate a separate recovery key, then write a new archive:
 
 ```sh
