@@ -12,7 +12,7 @@ mkdir -p .build
 work=$(mktemp -d "$root/.build/rust-package.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 1' HUP INT TERM
-mkdir "$work/home" "$work/kit" "$work/check"
+mkdir "$work/home" "$work/kit"
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 export HOME="$work/home" CARGO_TARGET_DIR="$root/target" RUSTUP_AUTO_INSTALL=0
 export CARGO_PROFILE_RELEASE_STRIP=symbols
@@ -26,9 +26,17 @@ install -m 400 .build/rust-guest-image/shell.tar "$work/kit/shell.tar"
     cd "$work/kit"
     sha256sum bay shell.tar > SHA256SUMS
     tar --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner -cf ../preview.tar bay shell.tar SHA256SUMS
-    cd ../check
-    tar --no-same-owner -xf ../preview.tar
-    sha256sum -c SHA256SUMS
+)
+# Exercise the operator's exact no-clobber verification path. These local
+# build hashes are a consistency check, not independent signer approval.
+sha=$(sha256sum "$work/preview.tar")
+host=$(sha256sum "$work/kit/bay")
+guest=$(sha256sum "$work/kit/shell.tar")
+python3 -I scripts/rust-verify-kit.py "$work/preview.tar" \
+    --archive-sha256 "${sha%% *}" --host-sha256 "${host%% *}" \
+    --guest-sha256 "${guest%% *}" --out "$work/check"
+(
+    cd "$work/check"
     run() { env -i PATH=/usr/bin:/bin HOME="$work/home" BAY_HOME="$work/state" ./bay "$@"; }
     run version
     owner=$(run init)
@@ -38,7 +46,7 @@ install -m 400 .build/rust-guest-image/shell.tar "$work/kit/shell.tar"
     test "$(run image add --sha256 "${digest%% *}" shell.tar)" = "${digest%% *}"
 )
 python3 -I scripts/rust-workspaces.py --bay "$work/check/bay"
-sha=$(sha256sum "$work/preview.tar")
+test "$(sha256sum "$work/preview.tar")" = "$sha"
 out="$root/.build/bay-preview-linux-x86_64-${sha%% *}.tar"
 if ! ln -- "$work/preview.tar" "$out" 2>/dev/null; then
     test -f "$out" && test ! -L "$out" && cmp "$work/preview.tar" "$out" || exit 1
