@@ -7,6 +7,101 @@ use uuid::Uuid;
 
 pub const GROUP_INVENTORY: &str = "group_inventory_v1";
 pub const GROUP_CHECK: &str = "group_check_v1";
+pub const GROUP_WRITERS: &str = "group_writers_v1";
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupWriters {
+    pub schema: String,
+    pub group: Uuid,
+    pub revision: u64,
+    pub members: Vec<Uuid>,
+    pub writers: Vec<WriterReview>,
+    pub roots_complete: bool,
+    pub writer_closure: String,
+    pub move_supported: bool,
+    pub unknown: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WriterReview {
+    pub member: Uuid,
+    pub access: String,
+    pub root_observed: bool,
+    pub shared_with: Vec<Uuid>,
+    pub outside_selection: usize,
+}
+
+impl GroupWriters {
+    fn matches(&self, expected: &GroupInventory) -> bool {
+        use std::collections::{BTreeMap, BTreeSet};
+        let closure = if self.writers.iter().any(|w| w.outside_selection != 0) {
+            "outside_selection"
+        } else {
+            "unknown"
+        };
+        if self.schema != "bay.group.writers.v1"
+            || self.group != expected.id
+            || self.revision != expected.revision
+            || self.move_supported
+            || self.writer_closure != closure
+            || self.members.is_empty()
+            || self
+                .members
+                .iter()
+                .copied()
+                .ne(expected.members.iter().map(GroupMember::id))
+            || self.unknown
+                != [
+                    "external_writers",
+                    "mount_aliases",
+                    "current_writer_activity",
+                    "volume_generations",
+                ]
+        {
+            return false;
+        }
+        let mut writers = BTreeMap::new();
+        for writer in &self.writers {
+            if (self.roots_complete && !writer.root_observed)
+                || writers.insert(writer.member, writer).is_some()
+            {
+                return false;
+            }
+        }
+        let mut edges = BTreeSet::new();
+        for member in &expected.members {
+            let GroupMember::Registered {
+                id, dependencies, ..
+            } = member
+            else {
+                return false;
+            };
+            let mut originals = dependencies.iter().filter(|r| r.kind == "original");
+            let Some(original) = originals.next() else {
+                continue;
+            };
+            let Some(writer) = writers.remove(id) else {
+                return false;
+            };
+            if originals.next().is_some()
+                || !matches!(
+                    (original.access.as_str(), writer.access.as_str()),
+                    ("read_write", "live") | ("reviewed_exchange", "reviewed_exchange")
+                )
+            {
+                return false;
+            }
+            for other in &writer.shared_with {
+                if other == id || !edges.insert((*id, *other)) {
+                    return false;
+                }
+            }
+        }
+        writers.is_empty() && edges.iter().all(|(a, b)| edges.contains(&(*b, *a)))
+    }
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -174,10 +269,32 @@ where
     R: Read,
     W: Write,
 {
-    /// Compare against an inventory obtained from the same trusted registry.
-    /// Re-fetch it if a member's approved generation changed.
-    pub fn group_check(&mut self, owner: &str, expected: &GroupInventory) -> Result<GroupCheck> {
-        if !self.welcome.features.iter().any(|f| f == GROUP_CHECK) {
+    /// Observe potential overlaps, never permission to move or start a writer.
+    pub fn group_writers(
+        &mut self,
+        owner: &str,
+        expected: &GroupInventory,
+    ) -> Result<GroupWriters> {
+        let result: GroupWriters = self.group_report(
+            owner,
+            GROUP_WRITERS,
+            Action::GroupWriters {
+                owner: owner.to_owned(),
+                group: expected.id,
+                revision: expected.revision,
+            },
+        )?;
+        if !result.matches(expected) {
+            return Err(Error::Frame);
+        }
+        Ok(result)
+    }
+
+    fn group_report<T>(&mut self, owner: &str, feature: &str, action: Action) -> Result<T>
+    where
+        T: serde::de::DeserializeOwned,
+    {
+        if !self.welcome.features.iter().any(|f| f == feature) {
             return Err(Error::Unsupported);
         }
         if owner != self.welcome.owner {
@@ -185,24 +302,36 @@ where
         }
         let request = Request {
             request: Uuid::new_v4(),
-            action: Action::GroupCheck {
-                owner: owner.to_owned(),
-                group: expected.id,
-                revision: expected.revision,
-            },
+            action,
         };
         let (reply, bytes, err) = self.call(&request, &[])?;
         if reply.state != State::Ready {
             return Err(Error::Group(reply.state));
         }
-        let result: GroupCheck = serde_json::from_slice(&bytes)?;
         if !err.is_empty()
             || reply.replay
             || reply.target.is_some()
             || reply.receipt.is_some()
             || reply.bundle.is_some()
-            || !result.matches(expected)
         {
+            return Err(Error::Frame);
+        }
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    /// Compare against an inventory obtained from the same trusted registry.
+    /// Re-fetch it if a member's approved generation changed.
+    pub fn group_check(&mut self, owner: &str, expected: &GroupInventory) -> Result<GroupCheck> {
+        let result: GroupCheck = self.group_report(
+            owner,
+            GROUP_CHECK,
+            Action::GroupCheck {
+                owner: owner.to_owned(),
+                group: expected.id,
+                revision: expected.revision,
+            },
+        )?;
+        if !result.matches(expected) {
             return Err(Error::Frame);
         }
         Ok(result)
@@ -216,31 +345,16 @@ where
         group: Uuid,
         revision: u64,
     ) -> Result<GroupInventory> {
-        if !self.welcome.features.iter().any(|f| f == GROUP_INVENTORY) {
-            return Err(Error::Unsupported);
-        }
-        if owner != self.welcome.owner {
-            return Err(Error::Group(State::Stale));
-        }
-        let request = Request {
-            request: Uuid::new_v4(),
-            action: Action::GroupInventory {
+        let graph: GroupInventory = self.group_report(
+            owner,
+            GROUP_INVENTORY,
+            Action::GroupInventory {
                 owner: owner.to_owned(),
                 group,
                 revision,
             },
-        };
-        let (reply, bytes, err) = self.call(&request, &[])?;
-        if reply.state != State::Ready {
-            return Err(Error::Group(reply.state));
-        }
-        let graph: GroupInventory = serde_json::from_slice(&bytes)?;
-        if !err.is_empty()
-            || reply.replay
-            || reply.target.is_some()
-            || reply.receipt.is_some()
-            || reply.bundle.is_some()
-            || graph.move_supported
+        )?;
+        if graph.move_supported
             || graph.writer_closure != "unknown"
             || graph.schema != "bay.group.inventory.v1"
             || graph.id != group

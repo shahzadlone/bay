@@ -97,6 +97,68 @@ impl Pipe {
     }
 }
 #[test]
+fn group_writers_report_nested_access_without_disclosing_other_projects() {
+    let h = Host::new();
+    let owner = h.cli(&["owner"]);
+    let parent = h.dir.path().join("source");
+    let nested = parent.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    let enroll = |name, path: &std::path::Path| {
+        h.cli(&[
+            "enroll",
+            name,
+            "--from",
+            path.to_str().unwrap(),
+            "--quiesced",
+            "--allow-exchange",
+            "--yes",
+        ])
+    };
+    let first = enroll("outer", &parent);
+    let second = enroll("private-neighbor", &nested);
+    let select = |verb, member| {
+        let plan: serde_json::Value =
+            serde_json::from_str(&h.cli(&["group", verb, "team", "outer", member, "-n"])).unwrap();
+        let graph: serde_json::Value = serde_json::from_str(&h.cli(&[
+            "group",
+            verb,
+            "team",
+            "outer",
+            member,
+            "--confirm",
+            plan["plan_id"].as_str().unwrap(),
+        ]))
+        .unwrap();
+        graph["id"].as_str().unwrap().parse::<Uuid>().unwrap()
+    };
+    let id = select("create", "trial");
+    let mut pipe = h.pipe(&[], bay_execution::GROUP_WRITERS);
+    let graph = pipe.client.group_inventory(&owner, id, 1).unwrap();
+    let report = pipe.client.group_writers(&owner, &graph).unwrap();
+    assert_eq!(report.writer_closure, "outside_selection");
+    assert_eq!(report.writers.len(), 1);
+    assert_eq!(report.writers[0].member.to_string(), first);
+    assert_eq!(report.writers[0].outside_selection, 1);
+    assert!(report.writers[0].shared_with.is_empty());
+    assert!(!format!("{report:?}").contains(&second));
+    assert_eq!(select("update", "private-neighbor"), id);
+    assert!(pipe.client.group_writers(&owner, &graph).is_err());
+    let graph = pipe.client.group_inventory(&owner, id, 2).unwrap();
+    let report = pipe.client.group_writers(&owner, &graph).unwrap();
+    assert_eq!(report.writer_closure, "unknown");
+    assert_eq!(report.writers.len(), 2);
+    assert_eq!(report.writers[0].shared_with, [report.writers[1].member]);
+    fs::remove_dir(nested).unwrap();
+    assert!(
+        !pipe
+            .client
+            .group_writers(&owner, &graph)
+            .unwrap()
+            .roots_complete
+    );
+}
+
+#[test]
 fn group_graph_requires_owner_and_revision_but_never_starts_the_member() {
     let h = Host::new();
     let owner = h.cli(&["owner"]);
@@ -150,6 +212,16 @@ fn group_graph_requires_owner_and_revision_but_never_starts_the_member() {
         (owner.as_str(), 2, State::Stale, &[][..]),
         (owner.as_str(), 1, State::PolicyDenied, &b"unexpected"[..]),
     ] {
+        let (reply, out, err) = pipe.call(
+            Action::GroupWriters {
+                owner: expected.into(),
+                group: id,
+                revision,
+            },
+            data,
+        );
+        assert_eq!(reply.state, state);
+        assert!(out.is_empty() && err.is_empty());
         let (reply, out, err) = pipe.call(
             Action::GroupCheck {
                 owner: expected.into(),

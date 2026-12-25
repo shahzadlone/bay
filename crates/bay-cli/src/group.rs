@@ -151,12 +151,18 @@ pub(crate) fn memberships(root: &Path, id: Uuid) -> Result<Vec<serde_json::Value
         .collect())
 }
 
+pub(crate) enum Observation {
+    Inventory,
+    Check,
+    Writers,
+}
+
 pub(crate) fn observation(
     root: &Path,
     owner: &str,
     group: Uuid,
     revision: u64,
-    check: bool,
+    kind: Observation,
 ) -> Result<Option<Vec<u8>>> {
     let _registry = store::lock(root)?;
     let registry = Registry::load(root)?;
@@ -170,10 +176,10 @@ pub(crate) fn observation(
     else {
         return Ok(None);
     };
-    let report = if check {
-        serde_json::to_vec(&check::inspect(root, selected)?)?
-    } else {
-        serde_json::to_vec(&Inventory::inspect(root, selected)?)?
+    let report = match kind {
+        Observation::Check => serde_json::to_vec(&check::inspect(root, selected)?)?,
+        Observation::Inventory => serde_json::to_vec(&Inventory::inspect(root, selected)?)?,
+        Observation::Writers => serde_json::to_vec(&writers::inspect(root, selected)?)?,
     };
     Ok(Some(report))
 }

@@ -2,7 +2,8 @@
 //! No process inside a workspace receives this transport.
 mod group;
 pub use group::{
-    GROUP_CHECK, GROUP_INVENTORY, GroupCheck, GroupInventory, GroupMember, MemberCheck, Resource,
+    GROUP_CHECK, GROUP_INVENTORY, GROUP_WRITERS, GroupCheck, GroupInventory, GroupMember,
+    GroupWriters, MemberCheck, Resource, WriterReview,
 };
 mod progress;
 pub use progress::{TRANSFER_INSPECT, TransferPhase, TransferProgress};
@@ -59,6 +60,7 @@ pub const FEATURES: &[&str] = &[
     "trial_model",
     GROUP_INVENTORY,
     GROUP_CHECK,
+    GROUP_WRITERS,
 ];
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -114,6 +116,11 @@ pub enum Action {
         transfer: Uuid,
     },
     GroupInventory {
+        owner: String,
+        group: Uuid,
+        revision: u64,
+    },
+    GroupWriters {
         owner: String,
         group: Uuid,
         revision: u64,

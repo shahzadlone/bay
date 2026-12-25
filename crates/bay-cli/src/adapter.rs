@@ -179,26 +179,36 @@ pub(crate) fn trial_exec(root: &Path, id: Uuid, argv: Vec<String>) -> Result<()>
     }
 }
 fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) -> Result<()> {
-    let check_group = matches!(action, Action::GroupCheck { .. });
+    use crate::group::Observation;
     let id = match action {
         Action::TransferInspect { .. } => {
             response.meta.state = State::Unsupported;
             return Ok(());
         }
-        Action::GroupInventory {
-            owner,
+        Action::GroupWriters {
+            ref owner,
+            group,
+            revision,
+        }
+        | Action::GroupInventory {
+            ref owner,
             group,
             revision,
         }
         | Action::GroupCheck {
-            owner,
+            ref owner,
             group,
             revision,
         } => {
+            let kind = match action {
+                Action::GroupWriters { .. } => Observation::Writers,
+                Action::GroupCheck { .. } => Observation::Check,
+                _ => Observation::Inventory,
+            };
             if !input.is_empty() {
                 response.meta.state = State::PolicyDenied;
             } else if let Some(graph) =
-                crate::group::observation(root, &owner, group, revision, check_group)?
+                crate::group::observation(root, owner, group, revision, kind)?
             {
                 if graph.len() > api::MAX_DATA {
                     response.meta.state = State::Capacity;
