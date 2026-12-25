@@ -8,7 +8,7 @@ mod journal;
 pub(super) use journal::Journal;
 
 /// A provider-side withdrawal address, never an authorization or a bearer token.
-#[derive(Serialize, Deserialize)]
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
     pub id: Uuid,
@@ -38,9 +38,8 @@ pub type Report = BTreeMap<Uuid, State>;
 /// A trusted adapter returns this only after authenticated readback confirms
 /// the exact binding is absent. `evidence` pins the provider's retained proof.
 pub struct Confirmation {
-    pub grant: Uuid,
-    pub target: Target,
-    pub policy: Pin,
+    /// Resolve from the verified readback, including the issuer-scoped subject and role.
+    pub binding: Binding,
     pub evidence: Pin,
 }
 
@@ -129,7 +128,8 @@ impl Grants {
     ) -> Result<Report> {
         let ids = self.branch(caller, id)?;
         let root = self.withdrawn.get(&id).ok_or(Error::Denied)?;
-        if root.binding.target.route != Route::Provider(provider.identity()) {
+        let route = root.binding.target.route;
+        if route != Route::Provider(provider.identity()) {
             return Err(Error::Denied);
         }
         self.persist()?;
@@ -138,11 +138,18 @@ impl Grants {
             let entry = self.withdrawn.get_mut(&grant).ok_or(Error::Denied)?;
             if entry.state == State::Pending {
                 let binding = &entry.binding;
-                if let Some(proof) = provider.withdraw_and_verify(binding).filter(|proof| {
-                    proof.grant == grant
-                        && proof.policy == binding.policy
-                        && proof.target == binding.target
-                }) {
+                if binding.target.route != route || Route::Provider(provider.identity()) != route {
+                    self.persist()?;
+                    return Err(Error::Denied);
+                }
+                let reply = provider.withdraw_and_verify(binding);
+                // A reconnect during readback must not certify this binding
+                // or send the remaining descendants to another provider.
+                if Route::Provider(provider.identity()) != route {
+                    self.persist()?;
+                    return Err(Error::Denied);
+                }
+                if let Some(proof) = reply.filter(|proof| proof.binding == *binding) {
                     entry.state = State::Confirmed(proof.evidence);
                 }
             }

@@ -94,6 +94,18 @@ fn document(user: &Session, text: &str) -> search::Document {
     }
 }
 
+fn absent(binding: &withdrawal::Binding) -> withdrawal::Confirmation {
+    withdrawal::Confirmation {
+        binding: withdrawal::Binding {
+            id: binding.id,
+            subject: binding.subject,
+            target: binding.target.clone(),
+            policy: binding.policy.clone(),
+        },
+        evidence: Pin::digest(binding.id.as_bytes()),
+    }
+}
+
 #[test]
 fn bounded_search_reports_byte_ranges_not_symbol_identity() {
     use search::Method::{Exact, Token};
@@ -226,14 +238,9 @@ fn withdrawal_distinguishes_local_pending_and_confirmed_per_descendant() {
             if self.lost_reply && grant.id == id(7) {
                 return None;
             }
-            let mut proof = Confirmation {
-                grant: grant.id,
-                policy: grant.policy.clone(),
-                target: grant.target.clone(),
-                evidence: Pin::digest(grant.id.as_bytes()),
-            };
+            let mut proof = absent(grant);
             if self.lost_reply && grant.id == id(8) {
-                proof.target.workspace = id(900);
+                proof.binding.target.workspace = id(900);
             }
             Some(proof)
         }
@@ -282,6 +289,69 @@ fn withdrawal_distinguishes_local_pending_and_confirmed_per_descendant() {
 }
 
 #[test]
+fn downstream_readback_requires_the_exact_principal_and_a_stable_provider() {
+    use withdrawal::{Binding, Confirmation, Provider, State};
+
+    struct Directory {
+        provider: Uuid,
+        calls: Vec<Uuid>,
+        retry: bool,
+    }
+
+    impl Provider for Directory {
+        fn identity(&self) -> Uuid {
+            self.provider
+        }
+
+        fn withdraw_and_verify(&mut self, binding: &Binding) -> Option<Confirmation> {
+            self.calls.push(binding.id);
+            let mut proof = absent(binding);
+            if !self.retry {
+                match binding.id.as_u128() {
+                    11 => proof.binding.subject.issuer = id(91),
+                    12 => proof.binding.subject.role = Role::Runtime,
+                    13 => proof.binding.subject.subject = id(99),
+                    14 => self.provider = id(61),
+                    _ => {}
+                }
+            }
+            Some(proof)
+        }
+    }
+
+    let (owner, child, leaf) = (Session::new(1), Session::new(2), Session::new(3));
+    let mut grants = Grants::default();
+    grants.issue(&owner, child.grant(10)).unwrap();
+    for n in 11..=15 {
+        grants.delegate(&child, id(10), leaf.grant(n)).unwrap();
+    }
+    grants.withdraw(&owner, id(10)).unwrap();
+    let mut remote = Directory {
+        provider: id(60),
+        calls: Vec::new(),
+        retry: false,
+    };
+    assert!(matches!(
+        grants.reconcile(&owner, id(10), &mut remote),
+        Err(Error::Denied)
+    ));
+    assert_eq!(remote.calls, [id(10), id(11), id(12), id(13), id(14)]);
+    let report = grants.withdraw(&owner, id(10)).unwrap();
+    assert!(matches!(report[&id(10)], State::Confirmed(_)));
+    for n in 11..=15 {
+        assert_eq!(report[&id(n)], State::Pending);
+        assert!(matches!(grants.prepare(&leaf, leaf.edit(n)), Err(Error::Revoked)));
+    }
+    remote.calls.clear();
+    remote.provider = id(60);
+    remote.retry = true;
+    let done = grants.reconcile(&owner, id(10), &mut remote).unwrap();
+    assert_eq!(remote.calls, [id(11), id(12), id(13), id(14), id(15)]);
+    assert!(done.values().all(|s| matches!(s, State::Confirmed(_))));
+    assert!(grants.pending(&owner).is_empty());
+}
+
+#[test]
 fn durable_withdrawal_replays_only_uncertain_bindings_without_restoring_access() {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
@@ -294,8 +364,7 @@ fn durable_withdrawal_replays_only_uncertain_bindings_without_restoring_access()
             if binding.id == id(7) && self.0.len() == 2 {
                 return None;
             }
-            Some(Confirmation { grant: binding.id, target: binding.target.clone(),
-                policy: binding.policy.clone(), evidence: Pin::digest(binding.id.as_bytes()) })
+            Some(absent(binding))
         }
     }
     let dir = tempfile::tempdir().unwrap();
@@ -372,10 +441,8 @@ fn interrupted_provider_readback_is_reconciled_after_exit() {
                 std::process::exit(73);
             }
             Some(Confirmation {
-                grant: binding.id,
-                target: binding.target.clone(),
-                policy: binding.policy.clone(),
                 evidence: Pin::digest(b"verified absent"),
+                ..absent(binding)
             })
         }
     }
