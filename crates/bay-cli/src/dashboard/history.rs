@@ -124,6 +124,11 @@ fn storage(ws: &Path) -> Result<()> {
     )?;
     writeln!(
         out,
+        " Rolling only: {} (encoded bytes, not free space)\r",
+        details.rolling_only_bytes
+    )?;
+    writeln!(
+        out,
         " Undo only: {} ({} receipts)\r",
         details.undo_only_bytes, details.receipts
     )?;

@@ -1110,6 +1110,7 @@ def exercise(base, runsc, pi, soak):
         usage = json.loads(run('checkpoint', 'usage', '--id', ident))
         os.write(fd, b's')
         wait(b'History / Storage')
+        wait(f"Rolling only: {usage['rolling_only_bytes']}".encode())
         wait(f"Undo only: {usage['undo_only_bytes']} (2 receipts)".encode())
         wait(f"History blocks on disk: {usage['allocated_bytes']}".encode())
         wait(b'Any key returns')

@@ -208,6 +208,10 @@ fn reset_counts_retiring_records_once_and_preserves_undo() -> Result<()> {
             .len();
     }
     assert_eq!(impact.retiring_bytes, manifests);
+    let rolling = bay_history::usage(&ws)?.storage.unwrap().rolling_only_bytes;
+    let origin = impact.points.iter().find(|point| point.protected).unwrap();
+    let protected = ws.join("history/manifests").join(&origin.manifest_sha256);
+    assert_eq!(rolling, manifests - protected.metadata()?.len());
     assert_eq!(impact.receipts, 1);
     assert_eq!(impact.changes.modified, ["file"]);
     bay_history::reset(&ws, None, &impact.review)?;
@@ -218,6 +222,32 @@ fn reset_counts_retiring_records_once_and_preserves_undo() -> Result<()> {
     bay_history::materialize_receipt(&ws, &receipt.id, &dest)?;
     assert_eq!(fs::read(dest.join("file"))?, b"shared with undo");
     assert_eq!(fs::read(file)?, b"start");
+    Ok(())
+}
+
+#[test]
+fn rolling_estimate_counts_shared_objects_once_and_excludes_pinned_data() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let start = bay_history::usage(&ws)?.charged_bytes;
+    fs::write(ws.join("project/file"), "shared rolling data")?;
+    let point = save(&ws, "manual", None, Some(3))?;
+    save(&ws, "manual", None, Some(3))?;
+    let both = bay_history::usage(&ws)?;
+    assert_eq!(
+        both.storage.unwrap().rolling_only_bytes,
+        both.charged_bytes - start
+    );
+    pin(&ws, &point, true, false, Some(3))?;
+    let pinned = bay_history::usage(&ws)?;
+    let before = pinned.storage.unwrap().rolling_only_bytes;
+    assert!(before > 0 && before < pinned.charged_bytes - start);
+    let budget = bay_history::review_budget(&ws, Some(pinned.charged_bytes - before))?;
+    let after = bay_history::set_budget(&ws, &budget)?;
+    assert_eq!(after.charged_bytes, pinned.charged_bytes - before);
+    assert_eq!(
+        bay_history::usage(&ws)?.storage.unwrap().rolling_only_bytes,
+        0
+    );
     Ok(())
 }
 

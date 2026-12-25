@@ -26,6 +26,8 @@ pub struct Storage {
     /// st_blocks for the history root and its index, object and manifest stores.
     pub allocated_bytes: u64,
     pub undo_only_bytes: u64,
+    /// Encoded bytes with no pins, protection or Undo references.
+    pub rolling_only_bytes: u64,
     pub receipts: usize,
     pub cleanup_pending: bool,
     pub available_inodes: Option<u64>,
@@ -145,16 +147,32 @@ impl Store {
             }
         }
         if inventory {
-            usage.storage = Some(self.storage(&refs, space.available_inodes)?);
+            usage.storage = Some(self.storage(refs, charges, space.available_inodes)?);
         }
         Ok(usage)
     }
 
     fn storage(
         &self,
-        retained: &HashMap<String, Object>,
+        mut retained: HashMap<String, Object>,
+        charges: HashMap<String, Charge>,
         available_inodes: Option<u64>,
     ) -> Result<Storage> {
+        // Simulate retiring all remaining rolling points together. A chunk
+        // shared between them is counted once, unless Undo also needs it.
+        let mut rolling_only_bytes = 0;
+        for (id, charge) in charges {
+            if id == self.state.protected || self.state.pins.contains(&id) {
+                continue;
+            }
+            rolling_only_bytes = plus(rolling_only_bytes, charge.bytes)?;
+            for key in charge.objects {
+                let object = retained
+                    .get_mut(&key)
+                    .ok_or(Error::Invalid("invalid rolling object reference"))?;
+                object.references -= 1;
+            }
+        }
         let mut seen = HashSet::new();
         let mut manifests = HashSet::new();
         let mut undo_only_bytes = 0;
@@ -165,12 +183,17 @@ impl Store {
                     stored_bytes(&self.manifests, &receipt.undo)?,
                 )?;
                 for key in self.undo_tree(receipt)?.objects() {
-                    if !retained.contains_key(key) && !seen.contains(key) {
+                    if let Some(object) = retained.get_mut(key) {
+                        object.references = 1;
+                    } else if !seen.contains(key) {
                         seen.insert(key.to_owned());
                         undo_only_bytes = plus(undo_only_bytes, stored_bytes(&self.objects, key)?)?;
                     }
                 }
             }
+        }
+        for object in retained.values().filter(|object| object.references == 0) {
+            rolling_only_bytes = plus(rolling_only_bytes, object.bytes)?;
         }
         let mut blocks = self.dir.symlink_metadata()?.blocks();
         for dir in [&self.dir, &self.objects, &self.manifests] {
@@ -186,6 +209,7 @@ impl Store {
                 .checked_mul(512)
                 .ok_or(Error::Invalid("allocated size overflow"))?,
             undo_only_bytes,
+            rolling_only_bytes,
             receipts: self.state.receipts.len(),
             cleanup_pending: self.state.collect || self.dir.join("capture").try_exists()?,
             available_inodes,
