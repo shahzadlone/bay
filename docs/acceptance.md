@@ -956,6 +956,21 @@ Before production promotion, distinguish cold recovery from interruption of live
 
 ## Workspace and Trial release gates
 
+**W5/R1 · Partial · encrypted registry `caf7c59583`, recovery driver `e7169b1799`.** Linux x86-64. Stripped debug Bay SHA-256 `78923b264057575abc5da02e295b61e9ccf222540e25a55a205f1f067bf2dae8`; gocryptfs 2.7.0 `92ddfe570c14bae9f1f159751dd028ca0af7a302a45939092bc0d3fa27ef4840`. Private synthetic fixtures only.
+
+```sh
+unshare -mn --map-current-user --keep-caps -- python3 -IB scripts/rust-vault.py \
+  --storage-only --bay "$bay" --gocryptfs "$provider"
+python3 -IB scripts/rust-recovery.py --bay "$bay" --reboot --vault "$provider" --after-stop minimal
+python3 -IB scripts/rust-recovery.py --bay "$bay" --reboot --vault "$provider" --active-writer
+python3 -IB scripts/rust-recovery.py --bay "$bay" --reboot --vault "$provider" --after-stop minimal --guest-omp "$omp"
+```
+
+- Direct host FUSE mount refused (`EPERM`). In the isolated mount namespace Bay ran with capabilities dropped. Wrong passphrase, locked init, nested mount, bind alias, backing-directory enrollment and plaintext filenames refused. The single-ID map hid the root owner of `/usr`; Process execution correctly refused. A host fixture edit, password change, denial of the old password and extraction from a copied encrypted registry with the source withheld passed. No plaintext test markers or names found in backing data. Password change is not data-key rotation.
+- Three guarded, networkless Q35 drills used a separate Linux 6.18.67 kernel and unprivileged Process writer on ext4 with the encrypted mount. No host share. Minimal Stop immediately followed by QEMU loss retained both dirty roots and four verified trees with Bash and separately with the pinned offline OMP extension. OMP reopened from its saved tool without the original binary. Active loss after sync retained both writes and three verified trees. Plain Manual Stop control retained three. Guest disks and per-drill random unlock material were disposable. No inference, unsynced encrypted write guarantee, ordinary host mount approval, independent hardware or production nomination.
+
+**X1/I4 · Partial · `79f20ce8f4` / `068ebe7ff1`.** `cargo test --offline --locked -p bay-peers --lib` passed 24 tests. The additional `-- --ignored --exact tests::private_pair_requires_real_vera_and_pinc` passed with the optional real helpers. Consent tests covered withdrawal during preview, checkpoint and signed receipt work, expiry and stale direct-route revisions. The programmable policy crate's `--test boundary` passed 12 cases including mismatched downstream identity and retry. These are local checks, not disconnected-device custody.
+
 **W5/R1 · Partial · Linux Process Draft `b18b447f5b`.** `cargo test --locked --offline -p bay-cli --test draft managed_session_round_trip` verified three retained Pi sessions using an exported managed key and an explicit key after withholding the local custody directory. No key was installed. Missing or swapped keys, a bad managed copy despite a valid local key, single-kind histories and incompatible options refused mixed verification. The full Draft and CLI unit tests passed (83). This checks conversation recovery keys, not whole-store encryption, archive restoration or independent hardware.
 
 **W1/W4 · Partial · Linux Process Draft `4b815f25df`.** The 80×24 `scripts/rust-routes.py --bay target/debug/bay` drill now also exercises **u**. Deferral kept the original approval. Replacing the proposed retention count between `review` and `adopt` expired the review without updating the lock. A new review adopted the replacement while stopped. No launcher or service started. Full review intentionally prints arguments and paths on the host terminal; the **i** summary remains redacted. This is per-workspace adoption, not a global approval or a real-user pilot.
