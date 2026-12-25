@@ -65,7 +65,11 @@ pub(crate) fn choose(
     let name = &cfg.name;
     let blocked = disabled(status);
     let effect = match cfg.workspace.original() {
-        Some(path) => format!("Live Mode - Original Workspace: edits immediately change {path:?}."),
+        Some(path) => {
+            // Keep paging in terminal cells even with wide or bidi filenames.
+            let path = path.as_os_str().as_encoded_bytes().escape_ascii();
+            format!("Live Mode - Original Workspace: edits immediately change \"{path}\".")
+        }
         None => {
             "Draft Mode - Copy Workspace: edits change the shared copy, not the host until Apply."
                 .into()
@@ -86,8 +90,15 @@ pub(crate) fn choose(
     let mut visible = true;
     let mut focus = 3;
     let mut hover = None;
+    let mut previous = terminal::size()?;
     loop {
         let (width, height) = terminal::size()?;
+        if previous != (width, height) {
+            scroll = 0;
+            focus = 3;
+            hover = None;
+            previous = (width, height);
+        }
         let choice = hover.unwrap_or(focus);
         let mut help = CHOICES[choice].1.to_owned();
         if matches!(choice, 1 | 2) {
@@ -100,9 +111,10 @@ pub(crate) fn choose(
         }
         let available = usize::from(width.saturating_sub(2)).max(1);
         let page = usize::from(height.saturating_sub(11)).max(1);
-        let rows = help.chars().count().div_ceil(available);
+        let pages = help.len().div_ceil(available * page);
         let fits = width >= 40 && height >= 12;
-        scroll = scroll.min(rows.saturating_sub(page));
+        scroll = scroll.min(pages - 1);
+        let reviewed = scroll + 1 == pages;
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
         if !fits {
             write!(out, "Resize for terminal actions. Esc cancels.")?;
@@ -128,7 +140,7 @@ pub(crate) fn choose(
             writeln!(out, "\r")?;
             for (n, c) in help
                 .chars()
-                .skip(scroll * available)
+                .skip(scroll * page * available)
                 .take(page * available)
                 .enumerate()
             {
@@ -137,8 +149,8 @@ pub(crate) fn choose(
                 }
                 write!(out, "{c}")?;
             }
-            let hint = if rows > page {
-                "PgUp/Dn help · Resize to select"
+            let hint = if !reviewed {
+                "PgDn read more · Esc cancel"
             } else if blocked[choice].is_some() {
                 "Unavailable · Esc cancel"
             } else {
@@ -148,16 +160,25 @@ pub(crate) fn choose(
         }
         out.flush()?;
         match event::read()? {
-            Event::FocusLost => visible = false,
+            e @ (Event::FocusLost | Event::Resize(..) | Event::Paste(_)) => {
+                if matches!(e, Event::FocusLost) {
+                    visible = false;
+                }
+                scroll = 0;
+                hover = None;
+                focus = 3;
+            }
             Event::FocusGained => visible = true,
             Event::Key(k) if visible && k.kind == KeyEventKind::Press => {
                 match k.code {
                     KeyCode::PageUp => {
-                        scroll = scroll.saturating_sub(page);
+                        scroll = scroll.saturating_sub(1);
                         continue;
                     }
                     KeyCode::PageDown => {
-                        scroll = scroll.saturating_add(page);
+                        if fits && !reviewed {
+                            scroll += 1;
+                        }
                         continue;
                     }
                     _ => scroll = 0,
@@ -172,7 +193,7 @@ pub(crate) fn choose(
                     KeyCode::Down | KeyCode::Tab | KeyCode::Char('j') => focus = (focus + 1) % 4,
                     KeyCode::Enter
                         if fits
-                            && rows <= page
+                            && reviewed
                             && !mismatch
                             && blocked[focus].is_none()
                             && k.modifiers.is_empty()

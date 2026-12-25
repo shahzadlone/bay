@@ -561,7 +561,7 @@ def retained_drafts(base, state, run, terminal):
         print(f'{name}: two controller losses, setup Stop plus four cycles and {len(retained)} independently extracted points passed')
 
 
-def exercise(base, runsc, pi, soak, *, enrollment=False):
+def exercise(base, runsc, pi, soak, *, enrollment=False, joining=False):
     state = base / 'state'
     cwd = base / 'original'
     cwd.mkdir(mode=0o700)
@@ -933,7 +933,7 @@ def exercise(base, runsc, pi, soak, *, enrollment=False):
                 expect(token)
                 # Drain the selected help through its footer. Otherwise a
                 # split PTY read can satisfy the next frame with a stale hint.
-                if token != b'Resize to select':
+                if token != b'PgDn read more':
                     expect(b'Enter select')
             expect(b'Return to the calling terminal')
             expect(b'Enter select')
@@ -944,12 +944,18 @@ def exercise(base, runsc, pi, soak, *, enrollment=False):
             assert str(cwd).encode() in screen.replace(b'\r', b'').replace(b'\n', b'')
             step(b'\x1b[<35;6;7M', b'Return to the calling terminal')
             step(b'\r', b'Start a new prompt')
-            step(b'\x1b[O\r\x1b[I\x1b[200~\r\x1b[201~k', b'Ask the writer')
-            step(b'j', b'Start a new prompt')
-            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 14, 60, 0, 0))
-            step(b'k', b'Resize to select')
-            step(b'\r', b'Resize to select')
-            step(b'\x1b[6~', b'Resize to select')
+            step(b'\x1b[O\r\x1b[I\x1b[200~\r\x1b[201~', b'Return to the calling terminal')
+            step(b'k', b'Start a new prompt')
+            screen.clear()
+            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 13, 60, 0, 0))
+            # openpty has no controlling foreground group to notify via SIGWINCH.
+            step(b' ', b'Return to the calling terminal')
+            step(b'k', b'PgDn read more')
+            step(b'\r', b'PgDn read more')
+            step(b'\x1b[6~', b'PgDn read more')
+            step(b'\x1b[6~', b'Enter select')
+            assert b'change' in screen
+            step(b'\x1b[5~', b'PgDn read more')
             current = json.loads(run('terminals'))
             assert current['writer'] and not current['request_pending']
             assert not current['shells'] and not current['viewers']
@@ -958,10 +964,18 @@ def exercise(base, runsc, pi, soak, *, enrollment=False):
 
         def writer(master, expect, screen):
             terminal([], b'What would you like to do?', inspect_choices)
+            def paged_shell(fd, wait, buf):
+                wait(b'Enter select')
+                for keys, marker in [(b'k', b'PgDn read more'), (b'\x1b[6~', b'PgDn read more'),
+                                     (b'\x1b[6~', b'Enter select'), (b'\r', b'Ctrl-]')]:
+                    buf.clear()
+                    os.write(fd, keys)
+                    wait(marker)
+            terminal([], b'What would you like to do?', paged_shell, size=(13, 60))
             def add_shell(fd, wait, _):
                 os.write(fd, b'k\r')
                 wait(b'Ctrl-]')
-            for _ in range(4):
+            for _ in range(3):
                 terminal([], b'What would you like to do?', add_shell)
             def full(fd, wait, buf):
                 os.write(fd, b'k')
@@ -1011,6 +1025,8 @@ def exercise(base, runsc, pi, soak, *, enrollment=False):
     run('restore', 'origin', '--confirm', preview['plan_id'])
     assert (cwd / 'work').read_text() == 'before'
     print('Live: dashboard, PTY, detach, checkpoint, stop, host restore, sibling canary passed')
+    if joining:
+        return
 
     cwd = base / 'review'
     cwd.mkdir(mode=0o700)
@@ -2001,12 +2017,14 @@ if __name__ == '__main__':
     parser.add_argument('--runsc', type=Path, help='include the pinned gVisor runtime')
     parser.add_argument('--group-recovery', action='store_true', help='only exercise mixed-barrier group recovery')
     parser.add_argument('--enrollment', action='store_true', help='only exercise enrollment, naming and first open')
+    parser.add_argument('--joining', action='store_true', help='exercise enrollment through Live terminal joining')
     parser.add_argument('--soak', action='store_true', help='measure detached CPU across a real one-minute idle expiry')
     parser.add_argument('--pi', type=Path, help='exercise a standalone Pi 1.9.1 executable')
     parser.add_argument('--bay', type=Path, default=BAY, help='test this built host executable')
     options = parser.parse_args()
-    if options.enrollment and (options.group_recovery or options.soak or options.pi or options.runsc):
-        parser.error('--enrollment cannot be combined with other scenarios')
+    if (options.enrollment or options.joining) and (options.group_recovery or options.soak or options.pi
+            or options.runsc or (options.enrollment and options.joining)):
+        parser.error('--enrollment and --joining are standalone scenarios')
     BAY = options.bay.resolve(strict=True)
     if not __debug__ or os.getuid() == 0:
         raise SystemExit('use unprivileged Python without -O')
@@ -2020,7 +2038,8 @@ if __name__ == '__main__':
             if options.group_recovery:
                 group_recovery(Path(temp), options.runsc)
             else:
-                exercise(Path(temp), options.runsc, options.pi, options.soak, enrollment=options.enrollment)
+                exercise(Path(temp), options.runsc, options.pi, options.soak,
+                         enrollment=options.enrollment, joining=options.joining)
         finally:
             state = Path(temp) / 'state'
             if any(state.glob('workspaces/*/control.sock')):

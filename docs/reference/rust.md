@@ -148,7 +148,7 @@ Press **h** on a Rust workspace to browse its saved checkpoints. **j/k** or the 
 | Open separate shell | A different prompt with the same writable files and routes. Use `bay terminals` then `bay attach SHELL_UUID` to return. |
 | Cancel | No change. |
 
-Hover previews the full consequence without selecting it. Click to focus, then Enter to act. If the pointer previews another row, the first Enter only restores keyboard help. Control and separate-shell help identify the actual writable workspace. Unavailable options explain why. Page Up/Down scroll long help; resize before activating a choice whose explanation cannot fit. Escape cancels.
+Hover previews the full consequence without selecting it. Click to focus, then Enter to act. If the pointer previews another row, the first Enter only restores keyboard help. Control and separate-shell help identify the actual writable workspace. Unavailable options explain why. Use Page Down to read each page of long help. Enter can activate a choice only on its last page. Page Up goes back. Resizing, pasting or losing focus resets the choice to Cancel. Escape cancels.
 
 A connection menu ignores input while the terminal reports it is unfocused. To approve a handoff or the last writer's `on_detach = "stop"` prompt, the current writer must press plain **y** with the complete question visible. If the window is too small or changes size during review, the writer keeps control. Resize and retry with Ctrl-]. A declined handoff needs a new request.
 
@@ -1522,7 +1522,7 @@ python3 -I scripts/rust-pair.py --bay target/release/bay --probe "$probe" \
 
 The base drill qualifies a **test-only, Bay-mediated projection**, not automatic DefraDB replication or independent hardware failure. The `vm-lab` probe is not compiled into the regular bridge. The saved private receipt contains input hashes, link transitions and guard observations, not token files or guest disks.
 
-Add `--pinc "$BAY_PINC_BIN"` to run the actual `serve-status` and `poll` commands between fresh workspaces on the two guests. This stage also needs `/usr/bin/ldconfig`. Only public identities, clock alignment and readiness are coordinated through the consoles. The challenge and answer travel over the private virtual cable. The driver requires a recipient receipt and checks refusal on both ends after changing a helper or removing the grant.
+Add `--pinc "$BAY_PINC_BIN"` to run the actual `serve-status` and `poll` commands between fresh workspaces on the two guests. This stage also needs `/usr/bin/ldconfig`, Bubblewrap 0.13.1, Bash and the Process runtime libraries. The recipient checks five distinct replies: no repository, clean commit, untracked file, cleaned tree and unobservable filter configuration. Only the second and fourth observations may report `clean`. Only public identities, clock alignment and readiness are coordinated through the consoles. The challenge and answer travel over the private virtual cable. The driver requires a recipient receipt and checks refusal on both ends after changing a helper or removing the grant.
 
 The guest briefly holds both the boot archive and its expanded files in memory. The driver rejects combined fixture inputs above 560 MiB before starting either guest. Use stripped **copies** for large debug builds; never change an installed, pinned binary in place. For example, use `strip -o "$private/probe" "$probe"` and `strip -o "$private/bay-pinc" "$BAY_PINC_BIN"` and supply the copies to the driver. The drill records the digests of the binaries actually used.
 
