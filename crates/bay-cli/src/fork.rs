@@ -20,6 +20,9 @@ struct Args {
     /// Required for group kits, even if the kit contains only one workspace.
     #[arg(long, value_name = "UUID")]
     member: Option<Uuid>,
+    /// Recover files without verifying local image availability. Never change the barrier.
+    #[arg(long)]
+    defer_images: bool,
     archive: PathBuf,
     #[arg(long)]
     budget: Option<String>,
@@ -62,7 +65,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     };
     // History checks its workspace directory's UUID against the saved index.
     let old = scratch.path().join(source);
-    let prepared = prepare(root, &old, source, Some(&opts.name), false)?;
+    let prepared = prepare(root, &old, source, Some(&opts.name), opts.defer_images)?;
     let cfg = &prepared.cfg;
     let source_limit = prepared.source_limit;
     let limit = override_limit.unwrap_or(source_limit);
@@ -78,6 +81,10 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         "mode":"Draft Mode — Copy Workspace","entry":"shell","network":"off",
         "authority":"New UUID and Beginning. No host binding, grants, peer approvals or automatic agent. Review restored startup files before opening."
     });
+    if opts.defer_images {
+        receipt["defer_images"] = true.into();
+        receipt["image_verification_deferred"] = cfg.barrier.image.is_some().into();
+    }
     let plan = if let Some(group) = inventory.group {
         receipt["group"] = json!({"id":group.id,"revision":group.revision});
         receipt["writer_transfer"] = false.into();

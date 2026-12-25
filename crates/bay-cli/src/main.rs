@@ -138,7 +138,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay rekey --key OLD --new-key NEW --out NEW_ARCHIVE [--sha256 DIGEST] ARCHIVE
   bay export --key KEY --base ARCHIVE --out DELTA
   bay combine --key KEY --base ARCHIVE --delta DELTA --out NEW_ARCHIVE
-  bay fork NAME --key KEY ARCHIVE [--sha256 DIGEST] [--member UUID] [--budget SIZE|unlimited] [-n | --confirm PLAN]
+  bay fork NAME --key KEY ARCHIVE [--sha256 DIGEST] [--member UUID] [--defer-images] [--budget SIZE|unlimited] [-n | --confirm PLAN]
   bay ancestry [--verify | --receipts | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]] --id NAME
   bay export --key KEY --out ARCHIVE | import [--vm] --key KEY [--sha256 DIGEST] --out NEW_DIR ARCHIVE
   bay export VM_ID [--preserve-guest] --key KEY --out ARCHIVE

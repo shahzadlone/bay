@@ -696,7 +696,7 @@ mkdir -m 700 "$lab/before-restore"
 bay ancestry --id recovered RECEIPT_ID --out "$lab/before-restore" --receipt
 ```
 
-A fork has its own UUID, Beginning and offline shell. Even a Live backup opens as a private Draft. It restores project and private home, not permission to use a host directory, account, channel or startup command. Review private files for embedded secrets and executable startup hooks. Reinstall an exact pinned OCI image first if needed. Source checkpoints are separately browsable, not part of the fork's rolling retention. Keep the original archive: exporting a fork does not recursively archive its ancestors.
+A fork has its own UUID, Beginning and offline shell. Even a Live backup opens as a private Draft. It restores project and private home, not permission to use a host directory, account, channel or startup command. Review private files for embedded secrets and executable startup hooks. By default, reinstall the exact pinned image first. For file recovery without it, add `--defer-images` to both preview and confirmation. `image_verification_deferred: true` means the image pin was retained but local availability was not checked. You can verify history before reinstalling. Execution still needs the approved image; Bay never substitutes host tools. Source checkpoints are separately browsable, not part of the fork's rolling retention. Keep the original archive: exporting a fork does not recursively archive its ancestors.
 
 **Verify both histories after recovery.** On the stopped fork, `bay ancestry --id recovered --verify` reads the source checkpoints, including host components, sealed session bytes and Restore Undo data. It returns the source UUID and verified point count only after all checks pass. Plain `ancestry` lists metadata and can still succeed with a missing data file. `checkpoint verify --all` checks the fork’s own history instead. Neither check decrypts conversations or compares the current project. If inherited data fails, keep the fork and its latest edits intact and recover a separate copy from the original backup.
 
@@ -1059,6 +1059,8 @@ BAY_HOME="$disk/new-registry" bay group show backend
 BAY_HOME="$disk/new-registry" bay ancestry --id api
 ```
 
+A whole-group fork creates a **new directory**, not a mounted vault. Use trusted encrypted storage for its destination and staging parent. A reserved vault name, backing directory or path beneath either is refused. To restore into an already mounted Bay vault, use a separate `bay fork --member` for each selected workspace; this does not rebuild group membership.
+
 The preview authenticates and privately extracts the whole kit. Confirmation prepares all members before publishing the registry in one no-replace rename. Budget failures, unsupported barriers and collisions cannot publish a subset. Allow room for extracted files and each new Beginning. The group keeps its name and membership under new UUIDs. Each Bay starts offline with a shell, private files and separate ancestry. Reinstall tools and approve settings before use. If the reply is lost, inspect `group-fork.json` in the new registry for the old-to-new ID mapping. Never assume a failed reply means the output is absent.
 
 **Mixed barriers:** the new registry has no runtime images. By default missing images block recovery. Add `--defer-images` to both preview and confirmation to keep each original barrier and exact image pin without installing it. Review `members[].barrier` and `requires_image_install`. This is offline file recovery, not a boot test. Install the matching image in the **new** registry before opening an image-backed Bay. The flag never substitutes Process, imports a VM disk or grants access to an old registry. A changed flag requires a new approval.
@@ -1083,7 +1085,7 @@ bay fork api-recovered --key "$keys/recovery" --member "$uuid" "$disk/backend.ba
 bay ancestry --id api-recovered
 ```
 
-Bay checks **the entire encrypted kit**, including members you did not select, but extracts only the selected member. A different kit invalidates approval. As with a single-project fork, install the exact image first for an image-backed member. Bay preserves the barrier and refuses a missing or different image. You get a fresh offline identity and shell, independent Beginning and retained ancestry. The original group, bindings, peer channels and grants do not follow. This is a fork, not a handoff.
+Bay checks **the entire encrypted kit**, including members you did not select, but extracts only the selected member. A different kit invalidates approval. As with a single-project fork, install the exact image first or use `--defer-images` on both calls for offline file recovery. Bay preserves the barrier and refuses to run with a missing or different image. You get a fresh offline identity and shell, independent Beginning and retained ancestry. The original group, bindings, peer channels and grants do not follow. This is a fork, not a handoff.
 
 ## Rebuild a toolchain
 

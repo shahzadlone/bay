@@ -411,6 +411,8 @@ def group_recovery(base, runsc):
                     '--barrier', kind, *flags, '--yes')
         ids[kind] = ident
         (base / 'state/workspaces' / ident / 'project/work').write_text(kind)
+    single = base / 'container.bay'
+    run('export', '--id', ids['container'], '--key', key, '--out', single)
     approve('group', 'create', 'mixed', *ids.values())
     receipt = json.loads(approve('group', 'backup', 'mixed', '--key', key, '--out', kit))
     common = ['--key', key, '--sha256', receipt['backup_sha256'], kit]
@@ -437,15 +439,32 @@ def group_recovery(base, runsc):
             assert row['ok'] == (row['barrier'] == 'process') and row['verified_ancestry'] > 0
             assert row['image_verified'] is (None if row['barrier'] == 'process' else False)
         selected = ['fork', 'isolated', '--member', ids['container'], *common]
-        run(*selected, '-n', refused=True)
+        recovered = []
+        for source in (selected, ['fork', 'single', '--key', key, single]):
+            run(*source, '-n', refused=True)
+            delayed = json.loads(run(*source, '--defer-images', '-n'))
+            assert delayed['fork']['image_verification_deferred']
+            assert delayed['fork']['barrier']['image'] == digest
+            new = run(*source, '--defer-images', '--confirm', delayed['plan_id'])
+            assert new != ids['container']
+            run('ancestry', '--id', new, '--verify')
+            run('checkpoint', 'verify', '--all', '--id', new)
+            run('exec', new, '--', '/bin/bash', '-c', 'echo wrong > fallback', refused=True)
+            recovered.append(('container', new))
         for kind in ids:
             if kind != 'process':
                 run('exec', 'demo-' + kind, '--', '/bin/bash', '-c', 'echo wrong > fallback', refused=True)
         assert not any(fresh.glob('workspaces/*/project/fallback'))
         run(*install)
         assert json.loads(run('group', 'check', 'mixed'))['ok']
-        new = approve(*selected)
-        for kind, name in [(k, 'demo-' + k) for k in ids] + [('container', new)]:
+        selected[1] = 'strict'
+        delayed = json.loads(run(*selected, '--defer-images', '-n'))
+        strict = json.loads(run(*selected, '-n'))
+        assert strict['plan_id'] != delayed['plan_id']
+        run(*selected, '--confirm', delayed['plan_id'], refused=True)
+        run(*selected, '--defer-images', '--confirm', strict['plan_id'], refused=True)
+        new = run(*selected, '--confirm', strict['plan_id'])
+        for kind, name in [(k, 'demo-' + k) for k in ids] + recovered + [('container', new)]:
             assert json.loads(run('plan', '--id', name))['barrier'] == kind
             assert run('exec', name, '--', '/bin/bash', '-c', 'cat work') == kind
     finally:
