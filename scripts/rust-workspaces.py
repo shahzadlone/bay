@@ -1058,6 +1058,35 @@ def exercise(base, runsc, pi, soak, *, enrollment=False, joining=False):
     run('restore', 'origin', '--confirm', preview['plan_id'])
     assert (cwd / 'work').read_text() == 'before'
     print('Live: dashboard, PTY, detach, checkpoint, stop, host restore, sibling canary passed')
+    # Keep the original and the fork in separate registries. The two
+    # identically named origin points must never share mutation controls.
+    archive, key = base / 'ancestor.bay', base / 'ancestor.key'
+    run('keygen', key)
+    run('export', '--id', 'direct', '--key', key, '--out', archive)
+    env['BAY_HOME'] = str(base / 'fork-library')
+    run('init')
+    fork = ['fork', 'independent', '--key', key, archive]
+    ident = run(*fork, '--confirm', json.loads(run(*fork, '-n'))['plan_id'])
+    inherited = json.loads(run('ancestry', '--id', ident))
+    local = run('checkpoint', 'list', '--id', ident)
+    def ancestry(fd, wait, screen):
+        def step(keys, marker):
+            screen.clear()
+            os.write(fd, keys)
+            wait(marker)
+        step(b'h', b'BAY / History')
+        step(b'A', b'Label: detached')
+        assert inherited['source'].encode() in screen and b'metadata only' in screen
+        step(b'rpua', b'BAY / Ancestry')
+        step(b'q', b'BAY / History')
+        step(b'V', f"Verified inherited checkpoints: {len(inherited['points'])}".encode())
+        step(b'q', b'BAY / History')
+        step(b'q', b'Workspaces')
+    terminal(['-i', '--id', ident], b'Workspaces', ancestry)
+    assert run('checkpoint', 'list', '--id', ident) == local
+    assert json.loads(run('ancestry', '--id', ident)) == inherited
+    env['BAY_HOME'] = str(state)
+    print('History: fork ancestry browsed and verified independently without mutation')
     if joining:
         return
 
@@ -2050,7 +2079,7 @@ if __name__ == '__main__':
     parser.add_argument('--runsc', type=Path, help='include the pinned gVisor runtime')
     parser.add_argument('--group-recovery', action='store_true', help='only exercise mixed-barrier group recovery')
     parser.add_argument('--enrollment', action='store_true', help='only exercise enrollment, naming and first open')
-    parser.add_argument('--joining', action='store_true', help='exercise enrollment through Live terminal joining')
+    parser.add_argument('--joining', action='store_true', help='exercise enrollment, Live terminal joining and fork ancestry')
     parser.add_argument('--soak', action='store_true', help='measure detached CPU across a real one-minute idle expiry')
     parser.add_argument('--pi', type=Path, help='exercise a standalone Pi 1.9.1 executable')
     parser.add_argument('--bay', type=Path, default=BAY, help='test this built host executable')

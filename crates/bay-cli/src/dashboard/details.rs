@@ -28,7 +28,7 @@ Enter   Review opening or rejoining the selected workspace.
 s   Start without entering. w requests an output-only view.
 S   Review Stop. Durable files remain. Unsaved process memory is lost.
 c   Review a workspace save. l names a save. C requests a checkpoint before Stop.
-h   Browse history, compare, verify, pin or review recovery.
+h   Browse history. In a fork, A lists inherited points; V verifies ancestry.
 a   Review Apply from the private Draft to the host.
 e   Inspect exchange receipts. Select one and press u to review Undo.
 b   Review Absorb from the host into the private Draft.
@@ -269,19 +269,28 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
         }
         _ => return Ok(()),
     };
+    pager(title, content)
+}
+
+pub(super) fn pager(title: &str, content: &str) -> Result<()> {
     let mut offset = 0usize;
+    let mut lines = Vec::new();
+    let mut wrapped_at = 0;
     loop {
         let (cols, rows) = terminal::size()?;
         let width = usize::from(cols.saturating_sub(3)).max(1);
         let page = usize::from(rows.saturating_sub(4)).max(1);
-        let mut lines = Vec::new();
-        for line in content.lines() {
-            let mut rest = line;
-            while let Some((end, _)) = rest.char_indices().nth(width) {
-                lines.push(&rest[..end]);
-                rest = &rest[end..];
+        if width != wrapped_at {
+            lines.clear();
+            for line in content.lines() {
+                let mut rest = line;
+                while let Some((end, _)) = rest.char_indices().nth(width) {
+                    lines.push(&rest[..end]);
+                    rest = &rest[end..];
+                }
+                lines.push(rest);
             }
-            lines.push(rest);
+            wrapped_at = width;
         }
         let end = lines.len().saturating_sub(page);
         offset = offset.min(end);

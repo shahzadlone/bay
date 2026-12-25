@@ -172,6 +172,55 @@ fn verify(root: &Path, row: &Value, point: &Point) -> Result<()> {
     Ok(())
 }
 
+fn inherited(root: &Path, row: &Value, ws: &Path, verify: bool) -> Result<String> {
+    use std::fmt::Write;
+    let _lock = crate::store::lock(ws)?;
+    let cfg = current(root, row)?;
+    require!(
+        !ws.join("machine.json").try_exists()?,
+        "Stop the guest before inspecting ancestry"
+    );
+    require!(
+        ws.join("fork.json").try_exists()?,
+        "No inherited history for this workspace"
+    );
+    let old = crate::fork::ancestor(ws)?;
+    let source = old.file_name().unwrap().to_string_lossy();
+    if verify {
+        let count = bay_history::verify_all(&old)?;
+        return Ok(format!(
+            "Source: {source}\nVerified inherited checkpoints: {count}\nIncludes saved objects and Undo data. Conversations were not decrypted.\nCurrent workspace files and local checkpoints were not checked."
+        ));
+    }
+    let points = bay_history::list(&old)?;
+    let mut out = format!(
+        "Source: {source}\nRead-only · {} inherited checkpoints · metadata only\nOutside local retention. Return to History and press V to verify.\n\
+         Extract separately: bay ancestry --id {} POINT --out EMPTY_PRIVATE_DIR\n",
+        points.len(),
+        cfg.id
+    );
+    for point in points {
+        writeln!(
+            out,
+            "\n{} | {} | {} | {} bytes{}",
+            point.id.escape_default(),
+            point.cause.escape_default(),
+            point.coverage.escape_default(),
+            point.logical_bytes,
+            if point.session {
+                " | encrypted session"
+            } else {
+                ""
+            }
+        )
+        .unwrap();
+        if let Some(label) = point.label {
+            writeln!(out, "Label: {}", label.escape_default()).unwrap();
+        }
+    }
+    Ok(out)
+}
+
 fn draw(row: &Value, points: &[Point], at: usize, filtered: bool, message: &str) -> Result<usize> {
     let (width, height) = terminal::size()?;
     let p = &points[at];
@@ -242,7 +291,7 @@ fn draw(row: &Value, points: &[Point], at: usize, filtered: bool, message: &str)
         line(&format!(" Reason: {reason}{explicit}"))?;
     }
     line(
-        " j/k move  a Apply file  r restore  t path  u undo  d pair  s storage  f filter  p pin  v verify  R reload  Esc back",
+        " j/k move  A ancestry  V verify ancestry  a Apply file  r restore  t path  u undo  d pair  s storage  f filter  p pin  v verify  R reload  Esc back",
     )?;
     line(message)?;
     out.flush()?;
@@ -326,6 +375,21 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     .position(|p| p.manifest_sha256 == points[at].manifest_sha256)
                     .unwrap_or(0);
                 points = next;
+            }
+            KeyCode::Char(op @ ('A' | 'V')) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
+                if op == 'V' {
+                    draw(
+                        row,
+                        &points,
+                        at,
+                        filtered,
+                        " Verifying inherited checkpoints...",
+                    )?;
+                }
+                match inherited(root, row, &ws, op == 'V') {
+                    Ok(content) => super::details::pager("Ancestry", &content)?,
+                    Err(e) => message = format!(" Ancestry unavailable: {e}"),
+                }
             }
             KeyCode::Char('d') => {
                 if let Err(e) = recovery::compare(&ws, &points[at]) {
