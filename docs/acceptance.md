@@ -12,6 +12,14 @@
 
 **Process Live: offline evaluation only.** The packaged Live drill writes directly to the original, checks a sibling canary and restores files. It does not qualify brokered OMP in Live. Do not transfer the Draft verdict to Live.
 
+### Daily v3: independent transport and model scores
+
+**Partial · Linux x86-64 optimized host `f84f93ab00`, not an extracted kit or nomination.** Host SHA-256 `b5b2ad44d69a3c5d84d2a64d4b35786e67e2589ad9ba12cef3516c9a96a463ed`, OMP `a6a53f1c4f9df12cb8d0b26ab323add15ac4e8fb8e1f1f35edfeb81c00d5608b`. The [daily runner](../scripts/rust-daily.py) with `--daily-v3 --qwen3 MODEL` passed its Bay checks. The model failed the original parent prompt (`142` instead of `42`) and passed the nested prompt (`33`). In each case one upstream response matched the native assistant turn and terminal result. The strict historical scenario remains failed.
+
+Under private Herdr, the native write produced one receipt and changed only `triple.py`; three held-out inputs passed. The run checked child confinement, Git permissions, expiry and sibling denial, PTY loss, warm and cold resume, crash recovery, Apply/Absorb conflicts, Undo and encrypted conversation recovery without the source cache. The [route review PTY](../scripts/rust-routes.py) also passed. This is one host, not independent D0–D6 reproduction, a subscription or a release approval.
+
+Two earlier attempts on other binaries stopped at the unchanged memory-pressure gate (1.15 and 1.06 full avg10); the debug host also exceeded the 30-second enrollment deadline. None counted as a pass. The optimized run kept the 5 GiB scope, disabled swap for the scope and retained the original deadlines.
+
 ### Post-candidate admission checks
 
 #### Extracted kit · daily workflow and model attribution · D0–D6 Partial
