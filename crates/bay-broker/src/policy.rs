@@ -16,7 +16,7 @@ use std::io::{ErrorKind, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
@@ -78,6 +78,8 @@ pub(crate) struct Policy {
     settings: Option<Approval>,
     head: Option<Approval>,
     pub audit: Option<Audit>,
+    pub from_workspace: AtomicU64,
+    pub to_workspace: AtomicU64,
 }
 
 struct Record {
@@ -572,6 +574,8 @@ impl TrialModel {
             settings: Some(active.source),
             head,
             audit,
+            from_workspace: AtomicU64::new(0),
+            to_workspace: AtomicU64::new(0),
         };
         policy.route(selected)?;
         Ok((selection, policy))
@@ -619,6 +623,8 @@ impl Policy {
             settings: active.map(|a| a.source),
             head,
             audit,
+            from_workspace: AtomicU64::new(0),
+            to_workspace: AtomicU64::new(0),
         })
     }
 

@@ -77,7 +77,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay status | plan [ID] [--json] [--git]  inspect; --git probes a Rust workspace locally
   bay status [ID] --compact [--git] [--json]  one-line indicator or limited status for host clients
   bay status [ID] --tab-label        name and mode for a new tab; never rename existing tabs
-  bay resources [ID] [--storage] [--json]  inspect scope and host or measure disk use
+  bay resources [ID] [--storage | --traffic] [--json]  scope, disk use or broker counters
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
   bay open --id UUID --expect OWNER GENERATION    review a pinned host terminal launch
   bay herdr new|focus --socket PATH --workspace w1 --id UUID --expect OWNER GENERATION

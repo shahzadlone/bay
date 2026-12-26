@@ -63,6 +63,7 @@ def exercise(bay, root, delegated):
 
     def stopped():
         value = read()
+        assert json.loads(run('resources', 'meter', '--traffic', '--json'))['state'] == 'stopped'
         assert value['state'] == 'stopped' and value['scope'] is None and not (ws / 'scope').exists()
 
     api = runpy.run_path(str(Path(__file__).with_name('rust-adapter.py')))
@@ -136,7 +137,8 @@ def exercise(bay, root, delegated):
         assert storage()['project'] is None
     finally:
         nested.rmdir()
-    for bad in (['--storage', '--storage'], ['--json', '--json'], ['--bogus']):
+    for bad in (['--storage', '--storage'], ['--json', '--json'], ['--bogus'],
+                ['--traffic', '--storage'], ['--traffic', '--traffic']):
         denied = subprocess.run([bay, 'resources', ident, *bad], cwd=root, env=env,
                                 capture_output=True, timeout=5)
         assert denied.returncode and not denied.stdout
@@ -255,6 +257,10 @@ def exercise(bay, root, delegated):
                 print('Visible refresh CPU ticks (supervisor/viewer):', ticks(supervisor)-visible[0],
                       ticks(viewer)-visible[1], 'clock ticks/s:', os.sysconf('SC_CLK_TCK'))
                 keys(b'\x1b[D')
+                view(b'Frozen 1/2', b'Read only')
+                keys(b'b')
+                view(b'Broker traffic', b'Network off', b'Esc back')
+                keys(b'q')
                 view(b'Frozen 1/2', b'Read only')
                 for cancel in (b'\x03', b'\x1b', b'\x1b[O\x1b[I'):
                     keys(b's' + cancel)
@@ -390,6 +396,49 @@ def exercise(bay, root, delegated):
         (original / 'private-marker').touch()
         changed = live_indicator()['git']
         assert changed['ahead'] == changed['dirty'] == 1 and changed['behind'] == 0
+        relay = run('enroll', 'relay', '--empty', '--network', 'balanced', '--yes')
+        def traffic():
+            raw = run('resources', relay, '--traffic', '--json')
+            assert not any(text in raw for text in [str(root), 'private-marker', '127.0.0.1', 'curl'])
+            reading = json.loads(raw)
+            assert reading['workspace_id'] == relay and reading['state'] == 'observed', reading
+            assert set(reading) == {'schema', 'workspace_id', 'generation', 'monotonic_ms', 'run_epoch',
+                                    'state', 'from_workspace_bytes', 'to_workspace_bytes'}
+            return reading
+        for cycle in range(2):
+            with pane('open', relay) as (send, expect, _, _):
+                expect(b'Ctrl-]')
+                start = traffic()
+                assert not start['from_workspace_bytes'] and not start['to_workspace_bytes']
+                assert start['run_epoch'] == json.loads(run('resources', relay, '--json'))['run_epoch']
+                if cycle:
+                    assert start['run_epoch'] != observed['run_epoch']
+                send(b"curl -sS -o /dev/null -w 'status=%{http_code}' http://127.0.0.1:48891/private-marker\r")
+                expect(b'status=403')
+                time.sleep(1.05)
+                observed = traffic()
+                assert observed == traffic() and observed['run_epoch'] == start['run_epoch']
+                assert observed['from_workspace_bytes'] > 0 and observed['to_workspace_bytes'] > 0
+                with pane('-i', '--id', relay) as (keys, view, _, _):
+                    view(b'Enter open')
+                    keys(b'z')
+                    view(b'Resources / Latest', b'b traffic')
+                    keys(b'b')
+                    view(b'Broker traffic', observed['run_epoch'].encode(), b'From workspace', b'To workspace')
+                    keys(b'q')
+                    view(b'Resources / Latest')
+                    keys(b'q')
+                    view(b'Enter open')
+                    keys(b'q')
+                with pane('-i', '--plain', '--id', relay) as (keys, view, _, _):
+                    view(b'Read-only library', b'traffic')
+                    keys(b'traffic\r')
+                    view(observed['run_epoch'].encode(), b'not total network')
+                    keys(b'q\r')
+                send(b'\x1d')
+            run('stop', relay)
+            assert json.loads(run('resources', relay, '--traffic', '--json'))['state'] == 'stopped'
+        print('Broker traffic: denied request counted, cached, redacted and reset across cold reentry')
         print('Resources: stopped, cgroup CPU, two readers, freeze, live input, release and restart passed;',
               'memory controller:', first['scope']['memory_bytes'] is not None)
     finally:

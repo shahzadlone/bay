@@ -583,6 +583,7 @@ struct Run<'a> {
     cfg: Config,
     scope: Scope,
     samples: crate::resource_view::Collector,
+    traffic: Option<crate::resource_view::traffic::Reading>,
     broker: Option<bay_broker::Broker>,
     job: Option<(File, Child)>,
     one_shot: bool,
@@ -760,6 +761,23 @@ impl Run<'_> {
         };
         match op {
             "status" => writeln!(s, "{}", self.phase())?,
+            query if query.starts_with("traffic ") => {
+                require!(
+                    query
+                        == format!(
+                            "traffic {} {} {}",
+                            self.cfg.owner, self.cfg.id, self.cfg.generation
+                        ),
+                    "workspace changed"
+                );
+                let sample = crate::resource_view::traffic::Reading::current(
+                    &mut self.traffic,
+                    &self.cfg,
+                    self.scope.epoch,
+                    self.broker.as_ref(),
+                );
+                writeln!(s, "{}", serde_json::to_string(&sample)?)?;
+            }
             query if query.starts_with("resources ") => {
                 require!(
                     query
@@ -1057,6 +1075,7 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         empty: empty::Monitor::new(scope.epoch),
         scope,
         samples: Default::default(),
+        traffic: None,
         broker,
         writer: None,
         watchers: vec![],

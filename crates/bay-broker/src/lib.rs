@@ -134,6 +134,19 @@ impl Broker {
         })
     }
 
+    /// Bytes read from and written to this listener's workspace sockets,
+    /// including HTTP framing and refusals. Not upstream or delivery counts.
+    pub fn traffic(&self) -> Option<(u64, u64)> {
+        use std::sync::atomic::Ordering;
+        if self.worker.as_ref()?.is_finished() {
+            return None;
+        }
+        Some((
+            self.policy.from_workspace.load(Ordering::Relaxed),
+            self.policy.to_workspace.load(Ordering::Relaxed),
+        ))
+    }
+
     pub fn socket(&self) -> &Path {
         &self.path
     }

@@ -68,6 +68,9 @@ impl AsyncRead for Guest<'_> {
     ) -> Poll<io::Result<()>> {
         let start = buf.filled().len();
         ready!(Pin::new(&mut self.stream).poll_read(cx, buf))?;
+        self.policy
+            .from_workspace
+            .fetch_add((buf.filled().len() - start) as u64, Ordering::Relaxed);
         if matches!(self.line, Line::Done) {
             self.check()?;
         } else {
@@ -84,7 +87,11 @@ impl AsyncWrite for Guest<'_> {
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         self.check()?;
-        Pin::new(&mut self.stream).poll_write(cx, buf)
+        let written = ready!(Pin::new(&mut self.stream).poll_write(cx, buf))?;
+        self.policy
+            .to_workspace
+            .fetch_add(written as u64, Ordering::Relaxed);
+        Poll::Ready(Ok(written))
     }
 
     fn poll_write_vectored(
@@ -93,7 +100,11 @@ impl AsyncWrite for Guest<'_> {
         bufs: &[IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
         self.check()?;
-        Pin::new(&mut self.stream).poll_write_vectored(cx, bufs)
+        let written = ready!(Pin::new(&mut self.stream).poll_write_vectored(cx, bufs))?;
+        self.policy
+            .to_workspace
+            .fetch_add(written as u64, Ordering::Relaxed);
+        Poll::Ready(Ok(written))
     }
 
     fn is_write_vectored(&self) -> bool {

@@ -454,6 +454,23 @@ fn streams_cancel_on_expiry_unlink_and_drop() {
 }
 
 #[test]
+fn traffic_counts_actual_guest_stream_bytes_including_refusals_per_listener() {
+    let ws = tempdir().unwrap();
+    let broker = start(ws.path()).unwrap();
+    assert_eq!(broker.traffic(), Some((0, 0)));
+    let request = b"GET /denied HTTP/1.1\r\nHost: 127.0.0.1:48891\r\n\r\n";
+    let mut received = 0;
+    for i in 1..=2 {
+        let mut stream = UnixStream::connect(broker.socket()).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
+        stream.write_all(request).unwrap();
+        received += response(stream, 403).len() as u64;
+        assert_eq!(broker.traffic(), Some((i * request.len() as u64, received)));
+    }
+    assert_eq!(start(ws.path()).unwrap().traffic(), Some((0, 0)));
+}
+
+#[test]
 fn private_default_deny_and_no_new_grants_mid_run() {
     let ws = tempdir().unwrap();
     let empty = start(ws.path()).unwrap();

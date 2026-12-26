@@ -21,6 +21,7 @@ use std::{
 use uuid::Uuid;
 
 mod storage;
+pub(crate) mod traffic;
 mod trends;
 
 const PERIOD: Duration = Duration::from_secs(1);
@@ -70,11 +71,18 @@ pub(crate) fn sample(ws: &Path, cfg: &Config) -> Sample {
 pub(crate) fn report(ws: &Path, cfg: &Config, rest: &[String]) -> Result<()> {
     let json = rest.iter().any(|s| s == "--json");
     let disk = rest.iter().any(|s| s == "--storage");
+    let traffic = rest.iter().any(|s| s == "--traffic");
     require!(
-        rest.len() == usize::from(json) + usize::from(disk),
-        "usage: bay resources [ID] [--storage] [--json]"
+        rest.len() == usize::from(json) + usize::from(disk || traffic),
+        "usage: bay resources [ID] [--storage | --traffic] [--json]"
     );
-    let rows = if disk {
+    let rows = if traffic {
+        let reading = traffic::Reading::read(ws, cfg);
+        if json {
+            return crate::actions::output(&reading);
+        }
+        reading.lines()
+    } else if disk {
         let storage = storage::Storage::read(ws, cfg)?;
         if json {
             return crate::actions::output(&storage);
@@ -297,7 +305,7 @@ pub(crate) fn show(ws: &Path, cfg: &Config) -> Result<()> {
             write!(out, " Space freeze/resume  Left/Right sample  j/k rows")?;
             execute!(out, cursor::MoveTo(0, height - 1))?;
             let toggle = if chart { "values" } else { "trends" };
-            write!(out, " t {toggle}  s storage  R refresh  Esc  Read only")?;
+            write!(out, " t {toggle}  s storage  b traffic  R  Esc  Read only")?;
         }
         out.flush()?;
         drop(out);
@@ -315,6 +323,11 @@ pub(crate) fn show(ws: &Path, cfg: &Config) -> Result<()> {
             Event::Key(k) if k.kind == KeyEventKind::Press => match k.code {
                 KeyCode::Esc | KeyCode::Char('q') => return Ok(()),
                 KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => return Ok(()),
+                KeyCode::Char('b') if k.modifiers.is_empty() => {
+                    let reading = traffic::Reading::read(ws, cfg);
+                    crate::dashboard::pager("Broker traffic", &reading.lines().join("\n"))?;
+                    due = Instant::now();
+                }
                 KeyCode::Char('s') if k.modifiers.is_empty() => {
                     storage::Storage::show(ws, cfg)?;
                     due = Instant::now();
