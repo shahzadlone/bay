@@ -70,13 +70,20 @@ def accessibility(pid):
     return sorted({role for _, role in accessible_nodes(pid)})
 
 
-def capture(binary, out, scale, data):
+def capture(binary, out, scale, data, theme=None):
     import gi
     gi.require_version('Gdk', '3.0')
     from gi.repository import Gdk
     env = dict(os.environ, GDK_SCALE=str(scale), WINIT_X11_SCALE_FACTOR=str(scale),
                LIBGL_ALWAYS_SOFTWARE='1', WEBKIT_DISABLE_DMABUF_RENDERER='1', GTK_A11Y='1')
     label = f'{binary.name}-{scale}'
+    if theme:
+        label += '-' + theme
+        config = Path(env['HOME']) / theme
+        settings = config / 'gtk-3.0/settings.ini'
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(f'[Settings]\ngtk-theme-name={theme}\n')
+        env['XDG_CONFIG_HOME'] = str(config)
     def x(*args):
         return subprocess.check_output(['xdotool', *args], text=True, timeout=12).strip()
     with tempfile.TemporaryFile() as stream:
@@ -112,12 +119,28 @@ def capture(binary, out, scale, data):
                         ['tesseract', str(path), 'stdout', '--psm', layout], text=True, timeout=6,
                         env=dict(os.environ, OMP_THREAD_LIMIT='1')).lower()
                     if (not geometry or rect[2:] == geometry) and all(term in observed for term in expected):
+                        if theme:
+                            background = 255 if theme == 'HighContrast' else 0
+                            pixels = frame.get_pixels()
+                            def pixel(x, y):
+                                offset = y * frame.get_rowstride() + x * frame.get_n_channels()
+                                return pixels[offset:offset+3]
+                            assert pixel(rect[2]-10, rect[3]-10) == bytes([background])*3, (label, suffix)
+                            if suffix in ('down', 'focus', 'enter'):
+                                for x_pos, y_pos, focused in [(7, 270, suffix != 'focus'),
+                                                              (16, 143, suffix == 'focus')]:
+                                    shade = 255 - background if focused else background
+                                    assert pixel(x_pos, y_pos) == bytes([shade])*3, (label, suffix, x_pos)
+                            if suffix in ('start', 'down', 'focus', 'enter'):
+                                for y, selected in [(196, suffix == 'start'), (270, suffix != 'start')]:
+                                    shade = 255 - background if selected else background
+                                    assert pixel(190, y) == bytes([shade])*3, (label, suffix, y)
                         return rect[2:]
                 if time.monotonic() >= deadline or child.poll() is not None:
                     raise RuntimeError((label, suffix, expected, observed))
                 time.sleep(.12)
 
-        size = image('start', ['atlas', '768', 'process'])
+        size = image('start', ['atlas', '768', 'process'] + (['running', 'no flags'] if theme else []))
         try:
             pss = tree_kib(child.pid)
         except PermissionError:
@@ -127,6 +150,13 @@ def capture(binary, out, scale, data):
             image('down', ['birch', 'pending', 'container'])
             x('key', 'ctrl+f')
             time.sleep(.45)
+            if theme:
+                image('focus', ['birch', 'pending'])
+                x('key', 'Return')
+                time.sleep(.25)
+                image('enter', ['birch', 'pending', 'needs attention'])
+                x('key', 'ctrl+f')
+                time.sleep(.25)
             x('type', '--delay', '160', 'cobalt')
             image('search', ['cobalt', 'microvm'])
             x('key', 'Escape')
@@ -158,7 +188,9 @@ def capture(binary, out, scale, data):
 
 def arguments(argv):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--orca', action='store_true', help='require spoken selection and search focus via Orca')
+    drill = parser.add_mutually_exclusive_group()
+    drill.add_argument('--orca', action='store_true', help='require spoken selection and search focus via Orca')
+    drill.add_argument('--contrast', action='store_true', help='check GTK high contrast and inverse at 1x')
     parser.add_argument('out', type=Path)
     parser.add_argument('binary', type=Path, nargs='+')
     return parser.parse_args(argv)
@@ -195,8 +227,12 @@ def exercise(argv):
     for binary in args.binary:
         malformed=subprocess.run([binary.resolve()],input=b'{',capture_output=True,timeout=5)
         assert malformed.returncode != 0
-        for scale in (1,2):
-            capture(binary.resolve(),args.out,scale,data)
+        if args.contrast:
+            for theme in ('HighContrast', 'HighContrastInverse'):
+                capture(binary.resolve(), args.out, 1, data, theme)
+        else:
+            for scale in (1, 2):
+                capture(binary.resolve(), args.out, scale, data)
 
 def screen_reader(binaries, data):
     from contextlib import ExitStack

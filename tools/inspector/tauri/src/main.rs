@@ -64,13 +64,30 @@ fn announce(window: tauri::WebviewWindow, state: State<'_, Snapshot>, id: Option
     false
 }
 
+// WebKitGTK does not always map the GTK 3 desktop theme to prefers-contrast.
+// Only pass a fixed palette choice at startup, never the desktop setting itself.
+#[cfg(target_os = "linux")]
+fn contrast_script() -> &'static str {
+    use gtk::prelude::*;
+    let theme = gtk::Settings::default().and_then(|settings| settings.gtk_theme_name());
+    match theme.as_deref() {
+        Some("HighContrast") => "window.bayContrast = 'light';",
+        Some("HighContrastInverse") => "window.bayContrast = 'dark';",
+        _ => "",
+    }
+}
+
 fn main() -> Result<(), String> {
     let input = bay_inspector_model::read().map_err(|error| error.to_string())?;
     tauri::Builder::default()
         .manage(input)
         .invoke_handler(tauri::generate_handler![snapshot, announce])
         .setup(|app| {
-            WebviewWindowBuilder::new(app, "inspector", WebviewUrl::App("index.html".into()))
+            let builder =
+                WebviewWindowBuilder::new(app, "inspector", WebviewUrl::App("index.html".into()));
+            #[cfg(target_os = "linux")]
+            let builder = builder.initialization_script(contrast_script());
+            builder
                 .title("Bay Inspector")
                 .inner_size(1080.0, 740.0)
                 .prevent_overflow()

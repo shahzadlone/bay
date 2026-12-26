@@ -203,6 +203,51 @@ li::before {
   .configuration div { display: block; }
   #share { flex-wrap: wrap; }
 }
+:root[data-contrast="light"] { color-scheme: light; --paper: white; --ink: black; }
+:root[data-contrast="dark"] { color-scheme: dark; --paper: black; --ink: white; }
+:root[data-contrast]:not([data-contrast=""]) {
+  color: var(--ink);
+  background: var(--paper);
+  --cyan: var(--ink);
+  --mint: var(--ink);
+  --muted: var(--ink);
+  --line: var(--ink);
+}
+@media not (forced-colors: active) {
+  :root:is([data-contrast="light"], [data-contrast="dark"]) :is(#phase, #attention),
+  :root:is([data-contrast="light"], [data-contrast="dark"]) :is(body, aside, main, .capture, dl, .search, input, .warning, button, kbd) {
+    color: var(--ink);
+    background: var(--paper);
+    border-color: var(--ink);
+  }
+  :root:is([data-contrast="light"], [data-contrast="dark"]) .identity span {
+    font-size: 1rem;
+    border-radius: 0;
+    border-left: 2px solid currentColor;
+  }
+  :root:is([data-contrast="light"], [data-contrast="dark"]) .warning {
+    outline: 1px solid currentColor;
+  }
+  :root:is([data-contrast="light"], [data-contrast="dark"]) footer kbd {
+    font-weight: bold;
+    font-size: .86rem;
+    border: none;
+  }
+  :root:is([data-contrast="light"], [data-contrast="dark"]) button[aria-selected="true"] {
+    color: var(--paper);
+    background: var(--ink);
+  }
+  :root:is([data-contrast="light"], [data-contrast="dark"]) button[aria-selected="true"] small { color: inherit; }
+  :root:is([data-contrast="light"], [data-contrast="dark"]) button:hover { text-decoration: underline; }
+  :root:is([data-contrast="light"], [data-contrast="dark"]) :is(:focus-visible, .search:focus-within) {
+    outline: 3px double var(--ink);
+  }
+  :root:is([data-contrast="light"], [data-contrast="dark"]) input:focus { outline: 0; }
+  :root:is([data-contrast="light"], [data-contrast="dark"]) meter::-webkit-meter-bar {
+    background: var(--paper);
+    border: 1px solid var(--ink);
+  }
+}
 @media (forced-colors: active) {
   button[aria-selected="true"] { border: 3px solid Highlight; }
   li::before { border: 2px solid CanvasText; }

@@ -362,6 +362,8 @@ python3 -IB tools/inspector/compare.py --orca "$(mktemp -d)" \
 
 The reader drill uses synthetic data only. It checks Orca's speech output log, not audio-device playback. The enabled search field, focused option, selection and detail heading are checked separately through the application's accessibility tree. **Ctrl+F**, **Enter**, **Down**, **Up** announced name, Live/Draft, phase and attention. No-match search removed the selection and heading. Backspace restored the announcement without moving focus. Two identical labels were distinguishable by UUID. On Linux the local inspector can request an accessibility announcement only for a supplied snapshot row or a fixed empty state; it cannot supply arbitrary speech or control a Bay.
 
+**GTK contrast · Partial.** Run the same command with `--contrast` instead of `--orca`. On WebKitGTK build `59808e104e102d775aad5d0c1258188af476493f2072a0d927dcdd618a4ee6b1`, both GTK 3 `HighContrast` and `HighContrastInverse` at 1× passed OCR and screenshot checks. Pixel samples distinguished selection from focus through **Down → Ctrl+F → Enter**. Status labels, filtering, pointer selection, narrow layout and scrolling to Beginning passed. The default theme and Orca checks still passed separately. This does not qualify live theme updates, forced colors, high contrast at other scales, or the Iced view.
+
 ### Daily v3: independent transport and model scores
 
 #### D6 · Where the CPU time went

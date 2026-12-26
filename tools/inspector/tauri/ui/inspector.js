@@ -4,6 +4,13 @@ const byId = id => document.getElementById(id);
 const query = byId("query");
 const selection = byId("selection").firstChild;
 
+const contrast = window.matchMedia("(prefers-contrast: more)");
+function updateContrast() {
+  document.documentElement.dataset.contrast = window.bayContrast || (contrast.matches ? "dark" : "");
+}
+contrast.addEventListener("change", updateContrast);
+updateContrast();
+
 let lastMessage = "";
 let lastId = null;
 let announcement;
