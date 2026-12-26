@@ -15,6 +15,7 @@ CONTROLS = SCRIPTED + MODEL
 SOURCES = ('scripts/rust-daily.py', 'scripts/rust_daily_card.py', 'scripts/rust_git_probe.py',
            'scripts/rust_routes.py', 'scripts/rust_journal.py', 'scripts/rust_continuation.py',
            'scripts/rust_delegation.py', 'scripts/rust-workspaces.py', 'scripts/rust-inference.py',
+           'scripts/rust-gents.py',
            'tests/e2e/lab.py', 'tests/e2e/resume_fleet.py', 'tests/e2e/workload.py')
 LIMITS = ('memory.max', 'memory.swap.max', 'pids.max', 'cpu.max')
 
