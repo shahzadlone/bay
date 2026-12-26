@@ -290,11 +290,7 @@ pub fn verified_points(ws: &Path) -> Result<Vec<Point>> {
 /// Verify without materializing a second copy of the timeline for count-only callers.
 pub fn verify_all(ws: &Path) -> Result<usize> {
     let store = Store::read(ws)?;
-    let mut count = 0;
-    for (index, _) in store.retained() {
-        store.verify_index(index)?;
-        count += 1;
-    }
+    let count = store.verify_retained()?;
     store.verify_receipts()?;
     Ok(count)
 }

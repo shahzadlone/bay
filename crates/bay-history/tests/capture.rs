@@ -143,6 +143,59 @@ fn corrupted_object_or_manifest_cannot_modify_live_or_empty_review_root() -> Res
 }
 
 #[test]
+fn repeated_chunks_keep_multiplicity_and_a_short_tail() -> Result<()> {
+    let (tmp, ws) = workspace()?;
+    let path = ws.join("project/image");
+    let mut data = vec![0; 3 << 20];
+    data.extend_from_slice(b"last block");
+    fs::write(&path, &data)?;
+    save(&ws, "origin", None, None)?;
+    save(&ws, "manual", None, None)?;
+    assert_eq!(bay_history::verify_all(&ws)?, 2);
+    fs::remove_file(path)?;
+    let dest = tmp.path().join("review");
+    private(&dest)?;
+    materialize(&ws, "origin", &dest)?;
+    assert_eq!(fs::read(dest.join("image"))?, data);
+    for object in fs::read_dir(ws.join("history/objects"))? {
+        let path = object?.path();
+        let original = fs::read(&path)?;
+        fs::set_permissions(&path, Permissions::from_mode(0o600))?;
+        fs::write(&path, b"bad")?;
+        assert!(verify_protected(&ws).is_err());
+        assert!(bay_history::verify_all(&ws).is_err());
+        assert!(bay_history::verified_points(&ws).is_err());
+        fs::write(path, original)?;
+        verify_protected(&ws)?;
+        assert_eq!(bay_history::verify_all(&ws)?, 2);
+    }
+    Ok(())
+}
+
+#[test]
+fn duplicate_points_do_not_hide_a_damaged_later_tree() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    fs::write(ws.join("project/file"), b"same")?;
+    save(&ws, "origin", None, None)?;
+    save(&ws, "manual", None, None)?;
+    let objects = ws.join("history/objects");
+    let old = fs::read_dir(&objects)?.next().unwrap()?.path();
+    fs::write(ws.join("project/file"), b"changed")?;
+    let new = save(&ws, "manual", None, None)?;
+    let object = fs::read_dir(objects)?
+        .find(|e| e.as_ref().is_ok_and(|e| e.path() != old))
+        .unwrap()?
+        .path();
+    fs::set_permissions(&object, Permissions::from_mode(0o600))?;
+    fs::write(object, b"bad")?;
+    verify_protected(&ws)?;
+    assert!(verify(&ws, &new).is_err());
+    assert!(bay_history::verify_all(&ws).is_err());
+    assert!(bay_history::verified_points(&ws).is_err());
+    Ok(())
+}
+
+#[test]
 fn insertion_reuses_raw_chunks_and_survives_expiry() -> Result<()> {
     let (tmp, ws) = workspace()?;
     let path = ws.join("project/data");

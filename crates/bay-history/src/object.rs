@@ -260,19 +260,26 @@ impl Content {
         check(!self.chunks.is_empty(), "missing file content")?;
         let mut hash = Sha256::new();
         let mut remaining = self.size;
-        for chunk in &self.chunks {
+        // Adjacent references to the same immutable object need one verified
+        // read, but every occurrence contributes to the ordered file digest.
+        for run in self.chunks.chunk_by(PartialEq::eq) {
+            let chunk = &run[0];
+            let length = (chunk.len as u64)
+                .checked_mul(run.len() as u64)
+                .ok_or(crate::Error::Invalid("invalid chunk lengths"))?;
             check(
-                (chunk.len > 0 || self.size == 0 && self.chunks.len() == 1)
-                    && chunk.len as u64 <= remaining,
+                (chunk.len > 0 || self.size == 0 && self.chunks.len() == 1) && length <= remaining,
                 "invalid chunk lengths",
             )?;
             let bytes = chunk.read(dir, space)?;
             let raw = &bytes[bytes.len() - chunk.len as usize..];
-            if self.chunks.len() > 1 {
-                hash.update(raw);
+            for _ in run {
+                if self.chunks.len() > 1 {
+                    hash.update(raw);
+                }
+                out.write_all(raw)?;
             }
-            out.write_all(raw)?;
-            remaining -= chunk.len as u64;
+            remaining -= length;
         }
         let valid = if self.chunks.len() == 1 {
             self.sha256 == self.chunks[0].sha256

@@ -700,17 +700,41 @@ impl Store {
         Ok(m)
     }
 
-    pub fn verify_index(&self, index: usize) -> Result<()> {
-        let m = self.load(index)?;
-        Self::check_trees(&m)?;
-        self.check_objects(&m, std::io::sink())
+    // Under this one store lock, identical entry maps reference the exact
+    // same immutable file objects. Always revalidate manifest provenance
+    // and both computed tree digests. Never reuse session verification.
+    fn verify_snapshot(&self, m: &Manifest, previous: &mut [String; 2]) -> Result<()> {
+        Self::check_trees(m)?;
+        for (slot, (tree, digest)) in previous
+            .iter_mut()
+            .zip([(&m.tree, &m.tree_sha256), (&m.host, &m.host_sha256)])
+        {
+            if let (Some(tree), Some(digest)) = (tree, digest) {
+                if slot != digest {
+                    tree.verify(&self.objects)?;
+                    slot.clone_from(digest);
+                }
+            }
+        }
+        if let Some(session) = &m.session {
+            session.stream_from(&self.objects, m.session_space(), std::io::sink())?;
+        }
+        Ok(())
+    }
+
+    pub fn verify_retained(&self) -> Result<usize> {
+        let mut previous = Default::default();
+        let mut count = 0;
+        for (index, _) in self.retained() {
+            self.verify_snapshot(&self.load(index)?, &mut previous)?;
+            count += 1;
+        }
+        Ok(count)
     }
 
     pub fn verified_points(&self) -> Result<Vec<Point>> {
-        self.points(&mut |m, _| {
-            Self::check_trees(m)?;
-            self.check_objects(m, std::io::sink())
-        })
+        let mut previous = Default::default();
+        self.points(&mut |m, _| self.verify_snapshot(m, &mut previous))
     }
 
     fn read_session(&self, m: &Manifest) -> Result<Vec<u8>> {
