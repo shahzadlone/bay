@@ -252,6 +252,7 @@ pub(super) fn review(
             let review = actions::RestoreReview::undo(ws, &cfg, &receipt)?;
             (cfg, receipt.id, review)
         } else {
+            actions::check_protection(ws, point)?;
             let review = actions::RestoreReview::restore(ws, &cfg, &point.id, path.as_deref())?;
             require!(
                 review.changes.manifest_sha256 == point.manifest_sha256,

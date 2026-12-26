@@ -173,7 +173,7 @@ Alternatively, with an initialized registry, run bare `bay` in an unbound folder
 
 **Read-only library:** `bay -i --plain` (automatic for `TERM=dumb`) prints a snapshot and waits for a line. Add `--id ID` to select a particular Bay. Type `/text` to filter by name, ID or entry. Cycle `f` (state), `m` (mode) and `v` (barrier) to narrow the results. `/` clears **all** filters. Use `list` to repeat the snapshot and `r` to refresh without following a replacement name. `>` marks the selection. Inspect it with `plan`, `settings`, `routes`, `resources`, `storage` or `git`.
 
-Use `history` for saved checkpoint IDs, events, coverage, labels and protection. `history sessions` lists encrypted conversations; `history issues` lists failed conversation captures. These views inspect the index, not message contents or recovery integrity. No background refresh, cursor movement, launch or restore commands. Use `q` or Ctrl-D to leave. For scripts, use `bay list --json --git` instead. Nonempty `NO_COLOR` keeps the full-screen interface but disables styling.
+Use `history` for saved checkpoint IDs, events, coverage, labels and protection. Add one filter, for example `history protected`, `history beginning`, `history manual`, `history automatic` or `history pinned`. `history sessions` lists encrypted conversations; `history issues` lists failed conversation captures. These views inspect the index, not message contents or recovery integrity. No background refresh, cursor movement, launch or restore commands. Use `q` or Ctrl-D to leave. For scripts, use `bay list --json --git` instead. Nonempty `NO_COLOR` keeps the full-screen interface but disables styling.
 
 **Find one Bay by ID.** In either console, type `/` followed by the full workspace UUID **with its hyphens** and press Enter. A complete UUID matches only the displayed ID, even if another workspace has it in its name. A missing ID has no match. Shorter fragments still search names, IDs and entry types; check the selected ID before acting.
 
@@ -342,6 +342,16 @@ bay trash restore UUID --confirm RESTORE_PLAN
 Use the full UUID from the list. Resolve name collisions by renaming the active Bay first. Each review lists affected groups and their revisions. A membership change requires fresh approval. Quarantine blocks those group backups until restoration or a membership update. Purge leaves the missing UUID in the selection; a new workspace with the same name cannot replace it automatically. Live restoration rechecks original folder identity and ownership. To **destroy the quarantined copy including protected checkpoints and pins**, review `bay trash purge UUID -n` separately, then `bay trash purge UUID --confirm PURGE_PLAN`. Never automatic. Byte counts sum entry lengths and allocated blocks, not guaranteed reclaimable space. Shared executable objects are collected separately. If cleanup was interrupted after the purge decision, `bay trash list` shows `purging` and the confirmation for retry; that decision cannot be undone.
 
 In `bay -i`, select a Bay and press **h** for History. Press **f** to see only the selected event type, such as `manual`, `stop` or `apply-matched`. **R** refreshes the filtered list; **f** again shows all points. If the last matching point expires, History shows all points and explains why. The selected stop shows its reason, including whether the operator explicitly requested a checkpoint. The CLI `--cause` filter matches the exact cause, not a label, and returns an empty array when none match.
+
+| History key | Retained points | `bay checkpoint list` option |
+|---|---|---|
+| **P** | Current protected point | `--protected` |
+| **B** | Beginning of the current history, if retained | `--cause beginning` |
+| **m** | Manual saves, regardless of label | `--cause manual` |
+| **g** | Automatic events, including Stop (even explicitly requested) and matched Apply | `--automatic` |
+| **I** | Pinned points, whether protected or not | `--pinned` |
+
+Repeat a key to show all. Filters replace each other. Protection can move after a matching Apply; Beginning never redirects to the new point. If Beginning expired, the CLI returns an empty list and the full-screen view explains why it returned to all points. **P** filters; lowercase **p** reviews changing a pin.
 
 Use **Home** or **End** to select the newest or oldest matching checkpoint. Click a row to select it, or use the wheel over the list to move one point at a time. Moving the pointer alone never changes the recovery target. **?** lists History keys for the selected point. **Enter** opens details including exact Unix seconds; the list uses UTC. A saved conversation is evidence of storage, not a successful agent turn. Check the actual file changes and journal before repeating a request. After a file Restore, keep the printed receipt and use its `bay restore --undo RECEIPT -n` command, not the exchange Undo command. Reopen a replaced Live directory before continuing.
 

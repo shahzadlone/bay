@@ -166,6 +166,7 @@ pub(in crate::dashboard) fn review(
     row: &Value,
     ws: &Path,
     source: Source<'_>,
+    selected: Option<&bay_history::Point>,
 ) -> Result<String> {
     let absorb = matches!(source, Source::Host);
     let (width, height) = terminal::size()?;
@@ -203,17 +204,23 @@ pub(in crate::dashboard) fn review(
         ),
     };
     let policy = actions::BeforeWrite { ws, cfg: &cfg };
-    let paths = {
-        let _guard = runtime::offline(ws)?;
+    let guard = || {
+        let guard = runtime::offline(ws)?;
         current(root, row)?;
+        if let Some(point) = selected {
+            actions::check_protection(ws, point)?;
+        }
+        Ok::<_, Error>(guard)
+    };
+    let paths = {
+        let _guard = guard()?;
         bay_reconcile::changed_paths(ws, host, source, &policy)
     };
     let Some(path) = picker::choose(title, effect, paths)? else {
         return Ok(" Cancelled".into());
     };
     let preview = |sibling: Option<&str>| -> Result<bay_reconcile::FileReview> {
-        let _guard = runtime::offline(ws)?;
-        current(root, row)?;
+        let _guard = guard()?;
         Ok(bay_reconcile::review_file(
             ws,
             host,
@@ -225,8 +232,7 @@ pub(in crate::dashboard) fn review(
     };
     let decide = |lines: &[String], plan: &bay_reconcile::FileReview| {
         approve(lines, plan, absorb, &|| {
-            let _guard = runtime::offline(ws)?;
-            current(root, row)?;
+            let _guard = guard()?;
             Ok(plan.diff(ws, &policy)?)
         })
     };
@@ -282,6 +288,7 @@ pub(in crate::dashboard) fn review(
         ws,
         &[op.into(), "--confirm".into(), id.clone()],
         Some(cfg.generation),
+        selected,
     )?;
     let result = if absorb {
         "Absorbed into Draft"

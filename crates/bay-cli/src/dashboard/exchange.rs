@@ -130,6 +130,7 @@ fn undo(root: &Path, row: &Value, ws: &Path, cfg: &Config, record: &Receipt) -> 
         ws,
         &["undo".into(), "--confirm".into(), plan.id.clone()],
         Some(cfg.generation),
+        None,
     )?;
     Ok(format!("Undo committed. Receipt: {}", plan.id))
 }

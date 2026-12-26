@@ -53,7 +53,7 @@ pub(in crate::dashboard) fn browse(
 ) -> Result<()> {
     println!("Bay / Read-only library. /text filters by name, ID or entry. / clears. r refreshes.");
     println!(
-        "Cycle filters: f state, m mode, v barrier. Inspect history, history sessions or history issues."
+        "Cycle filters: f state, m mode, v barrier. Inspect history [protected | beginning | manual | automatic | pinned | sessions | issues]."
     );
     list(&inventory, &selection);
     let mut input = String::new();
@@ -85,7 +85,8 @@ pub(in crate::dashboard) fn browse(
             }
             "plan" | "settings" | "routes" | "audit" | "git" | "resources" | "storage"
             | "traffic" | "recovery" | "channels" | "history" | "history sessions"
-            | "history issues" => {
+            | "history issues" | "history protected" | "history pinned" | "history beginning"
+            | "history manual" | "history automatic" => {
                 let Some(row) = selection.index.map(|i| &inventory.items[i]) else {
                     println!("No selection. Use / followed by a full ID.");
                     continue;
@@ -97,7 +98,7 @@ pub(in crate::dashboard) fn browse(
                     continue;
                 }
                 let report = match command {
-                    "history" | "history sessions" | "history issues" => {
+                    cmd if cmd.starts_with("history") => {
                         if super::super::history::plain(root, row, command).is_err() {
                             println!("Cannot inspect this snapshot. Refresh with r.");
                         }

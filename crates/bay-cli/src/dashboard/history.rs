@@ -231,6 +231,11 @@ fn inherited(root: &Path, row: &Value, ws: &Path, verify: bool) -> Result<String
 enum Filter {
     All,
     Cause,
+    Protected,
+    Pinned,
+    Beginning,
+    Manual,
+    Automatic,
     Sessions,
     Issues,
 }
@@ -240,6 +245,11 @@ impl Filter {
         match self {
             Self::All => true,
             Self::Cause => candidate.cause == selected.cause,
+            Self::Protected => candidate.protected,
+            Self::Pinned => candidate.pinned,
+            Self::Beginning => candidate.cause == "beginning",
+            Self::Manual => candidate.cause == "manual",
+            Self::Automatic => candidate.automatic(),
             Self::Sessions => candidate.session,
             Self::Issues => candidate.session_issue.is_some(),
         }
@@ -258,6 +268,9 @@ fn help(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
          Esc or q        Back to the library.\n\n\
          Press the same filter again to show all.\n\
          f   Same event as the selected checkpoint.\n\
+         P   Protected now. B shows Beginning if retained.\n\
+         I   Pinned points, including a pinned protected point.\n\
+         m   Manual saves. g shows event saves, including Stop and matched Apply.\n\
          S   Checkpoints with encrypted conversations.\n\
          !   Conversation capture issues.\n",
     );
@@ -437,6 +450,11 @@ fn point_line(line: &mut String, point: &Point, marker: char, width: usize) {
 
 pub(super) fn plain(root: &Path, row: &Value, command: &str) -> Result<()> {
     let filter = match command {
+        "history protected" => Filter::Protected,
+        "history pinned" => Filter::Pinned,
+        "history beginning" => Filter::Beginning,
+        "history manual" => Filter::Manual,
+        "history automatic" => Filter::Automatic,
         "history sessions" => Filter::Sessions,
         "history issues" => Filter::Issues,
         "history" => Filter::All,
@@ -590,6 +608,11 @@ fn draw(row: &Value, points: &[Point], at: usize, filtered: Filter, message: &st
             write!(line, " Cause: {}   f show all", p.cause.escape_default()).unwrap();
             &line
         }
+        Filter::Protected => " Protected checkpoint   P show all",
+        Filter::Pinned => " Pinned checkpoints   I show all",
+        Filter::Beginning => " Beginning of this history   B show all",
+        Filter::Manual => " Manual saves   m show all",
+        Filter::Automatic => " Automatic event saves (includes Stop)   g show all",
         Filter::Sessions => " Encrypted conversation checkpoints   S show all",
         Filter::Issues => " Conversation capture issues   ! show all",
     };
@@ -677,14 +700,16 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             KeyCode::End => at = points.len() - 1,
             KeyCode::PageDown => at = (at + page).min(points.len() - 1),
             KeyCode::PageUp => at = at.saturating_sub(page),
-            KeyCode::Char('R' | 'f' | 'S' | '!' | 'p' | 'r' | 't' | 'u' | 'a') => {
+            KeyCode::Char(
+                'R' | 'f' | 'S' | '!' | 'P' | 'I' | 'B' | 'm' | 'g' | 'p' | 'r' | 't' | 'u' | 'a',
+            ) => {
                 if key.code == KeyCode::Char('a') {
                     let point = &points[at];
                     let source = bay_reconcile::Source::Checkpoint {
                         id: &point.id,
                         manifest: &point.manifest_sha256,
                     };
-                    message = match apply::review(root, row, &ws, source) {
+                    message = match apply::review(root, row, &ws, source, Some(point)) {
                         Ok(status) => status,
                         Err(e) => format!(" Apply failed: {e}"),
                     };
@@ -710,6 +735,11 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                 let mut next = load()?;
                 let requested = match key.code {
                     KeyCode::Char('f') => Some(Filter::Cause),
+                    KeyCode::Char('P') => Some(Filter::Protected),
+                    KeyCode::Char('I') => Some(Filter::Pinned),
+                    KeyCode::Char('B') => Some(Filter::Beginning),
+                    KeyCode::Char('m') => Some(Filter::Manual),
+                    KeyCode::Char('g') => Some(Filter::Automatic),
                     KeyCode::Char('S') => Some(Filter::Sessions),
                     KeyCode::Char('!') => Some(Filter::Issues),
                     _ => None,
@@ -727,6 +757,11 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                         next.retain(matches);
                     } else {
                         let reason = match filtered {
+                            Filter::Beginning => "Beginning expired".into(),
+                            Filter::Protected => "No protected checkpoint".into(),
+                            Filter::Pinned => "No pinned checkpoints".into(),
+                            Filter::Manual => "No retained manual saves".into(),
+                            Filter::Automatic => "No retained automatic saves".into(),
                             Filter::Sessions => "No retained conversations".into(),
                             Filter::Issues => "No recorded capture issues".into(),
                             _ => format!("No retained {} points", points[at].cause),

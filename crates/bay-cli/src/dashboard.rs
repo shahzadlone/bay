@@ -704,7 +704,7 @@ fn snapshot(
         } else {
             bay_reconcile::Source::Host
         };
-        *notice = history::apply::review(root, row, &ws, source)
+        *notice = history::apply::review(root, row, &ws, source, None)
             .unwrap_or_else(|e| format!("{action} failed: {}", e.to_string().escape_debug()));
     }
     if action == "history" {
@@ -736,7 +736,7 @@ fn invoke(root: &Path, row: &Value, action: &str, selection: &Selection) -> Resu
                 .as_ref()
                 .ok_or_else(|| crate::Error::Refused("Missing reviewed name".into()))?;
             args.push(label.clone());
-            return actions::stopped_at(root, &ws, &args, Some(cfg.generation));
+            return actions::stopped_at(root, &ws, &args, Some(cfg.generation), None);
         }
         if matches!(action, "checkpoint" | "stop" | "checkpoint-stop") {
             let hash = selection.save_review.as_deref().ok_or_else(|| {

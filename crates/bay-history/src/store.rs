@@ -148,6 +148,14 @@ pub struct Point {
     pub pinned: bool,
 }
 
+impl Point {
+    /// Event classification is independent of pinning and current protection.
+    /// Beginning is a baseline. An explicit Checkpoint & Stop is still a Stop.
+    pub fn automatic(&self) -> bool {
+        !matches!(self.cause.as_str(), "beginning" | "manual")
+    }
+}
+
 /// Read a short timeline without materializing labels, trees or conversations
 /// in the display contract. Not an integrity check of saved file contents.
 pub struct RecentEvent {

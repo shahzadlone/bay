@@ -127,7 +127,8 @@ impl RestoreReview {
             && changes.before_sha256 != changes.after_sha256)
             .then(|| bay_history::next_save(ws, cfg.checkpoints.limit()))
             .transpose()?;
-        let plan_id = review_id(cfg, kind, (source, &changes, &before_save))?;
+        let protected = bay_history::index_summary(ws)?.protected;
+        let plan_id = review_id(cfg, kind, (source, &changes, &before_save, protected))?;
         Ok(Self {
             changes,
             before_save,
@@ -525,7 +526,9 @@ pub(crate) fn pin_review(
         require!(
             points
                 .iter()
-                .any(|p| p.manifest_sha256 == point.manifest_sha256 && p.pinned == point.pinned),
+                .any(|p| p.manifest_sha256 == point.manifest_sha256
+                    && p.pinned == point.pinned
+                    && p.protected == point.protected),
             "History changed; reload before pinning"
         );
     }
@@ -809,9 +812,18 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         [cmd,..] if cmd=="create"=>return capture_command(ws,cfg,args),
         [flag,label] if flag=="--label"=>println!("{}",automatic::save(ws,cfg,"manual",Some(label),None)?),
         [cmd] if cmd=="list"=>return output(&bay_history::list(ws)?),
-        [cmd,flag] if cmd=="list" && matches!(flag.as_str(),"--sessions"|"--session-issues")=>{
+        [cmd,flag] if cmd=="list"=>{
+            type Matches = fn(&bay_history::Point) -> bool;
+            let matches: Matches = match flag.as_str() {
+                "--protected" => |p| p.protected,
+                "--pinned" => |p| p.pinned,
+                "--automatic" => bay_history::Point::automatic,
+                "--sessions" => |p| p.session,
+                "--session-issues" => |p| p.session_issue.is_some(),
+                _ => return Err(Error::Refused("checkpoint list [--cause CAUSE | --protected | --pinned | --automatic | --sessions | --session-issues]".into())),
+            };
             let mut points = bay_history::list(ws)?;
-            points.retain(|p| if flag=="--sessions" {p.session} else {p.session_issue.is_some()});
+            points.retain(matches);
             return output(&points)
         }
         [cmd,flag,cause] if cmd=="list" && flag=="--cause"=>{
@@ -1031,7 +1043,17 @@ fn verify_entry(ws: &Path, cfg: &Config) -> Result<()> {
 }
 
 pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
-    stopped_at(root, ws, args, None)
+    stopped_at(root, ws, args, None, None)
+}
+
+// Call under the workspace guard after interactive selection and again before
+// committing. A released checkpoint may still exist with identical contents.
+pub(crate) fn check_protection(ws: &Path, point: &bay_history::Point) -> Result<()> {
+    require!(
+        (bay_history::index_summary(ws)?.protected == point.id) == point.protected,
+        "Protection changed; reload History"
+    );
+    Ok(())
 }
 
 pub(crate) fn stopped_at(
@@ -1039,6 +1061,7 @@ pub(crate) fn stopped_at(
     ws: &Path,
     args: &[String],
     generation: Option<u64>,
+    selected: Option<&bay_history::Point>,
 ) -> Result<()> {
     let inspecting = args.first().is_some_and(|cmd| cmd == "entry")
         && !args
@@ -1061,6 +1084,9 @@ pub(crate) fn stopped_at(
         generation.is_none_or(|g| g == cfg.generation),
         "Workspace changed; review again"
     );
+    if let Some(point) = selected {
+        check_protection(ws, point)?;
+    }
     let cmd = args[0].as_str();
     let rest = &args[1..];
     if cfg.workspace.exchange && !matches!(cmd, "undo" | "resolve" | "apply" | "absorb") {

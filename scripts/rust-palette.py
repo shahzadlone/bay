@@ -174,6 +174,35 @@ def history_pointer(ui, ident):
     assert b'\x1b[?1003l' in ui.captured
 
 
+def protection_change(bay, base, env, run):
+    original = base / 'linked'
+    original.mkdir()
+    (original / 'note').write_text('first')
+    ident = run('enroll', 'bound', '--from', original, '--allow-exchange', '--quiesced', '--yes')
+    file = base / 'state/workspaces' / ident.decode() / 'project/note'
+    file.write_text('latest')
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident)
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'hP', b'Protected checkpoint', b'ID: origin')
+        ui.step(b't', b'Project-relative path')
+        apply = ('apply', '--id', ident)
+        plan = json.loads(run(*apply, '--path', 'note', '-n', '--json'))
+        run(*apply, '--confirm', plan['plan_id'])
+        ui.step(b'note' + ENTER, b'Protection changed', b'apply-matched')
+        assert file.read_text() == 'latest' and (original / 'note').read_text() == 'latest'
+        assert not json.loads(run('checkpoint', 'receipts', '--id', ident))
+        ui.step(b'B', b'Beginning of this history', b'ID: origin')
+        for _ in range(3):
+            run('checkpoint', '--id', ident)
+        ui.step(b'R', b'Beginning expired', b'Showing all')
+        ui.step(ESC, QUIT)
+    except BaseException:
+        ui.abort()
+        raise
+    ui.close()
+
+
 def history_pages(bay, base, env, run):
     ident = run('enroll', 'pages', '--empty', '--network', 'off', '--yes')
     listing = ('checkpoint', 'list', '--id', ident)
@@ -188,6 +217,11 @@ def history_pages(bay, base, env, run):
         ui.step(None, QUIT)
         ui.resize(60, 12)
         ui.step(b'h', b'History   1/8')
+        ui.step(b'P', b'Protected checkpoint', b'1/1', b'ID: origin')
+        ui.step(b'm', b'Manual saves', b'1/7')
+        ui.step(b'B', b'Beginning of this history', b'ID: origin')
+        ui.step(b'I', b'Pinned checkpoints', b'1/7')
+        ui.step(b'g', b'No retained automatic saves', b'1/8')
         ui.step(b'\x1b[F', b'History   8/8', b'ID: origin')
         ui.quiet(b'\x1b[<0;6;8M\x1b[<65;6;4M')
         ui.step(b'\x1b[OryY\x1b[<0;6;4M\x1b[I', b'History   8/8', b'ID: origin')
@@ -328,6 +362,11 @@ def plain(bay, base, env, ids, run):
             step(b'history\r', b'index only, not verified', point, b'Protected', b'"Pinned + encrypted session"')
             for view in (b'sessions', b'issues'):
                 assert point not in step(b'history ' + view + ENTER, b'No matching checkpoints')
+            for kind in (b'protected', b'beginning'):
+                assert point not in step(b'history ' + kind + ENTER, b'ID: origin')
+            assert b'ID: origin' not in step(b'history manual\r', point)
+            for kind in (b'pinned', b'automatic'):
+                step(b'history ' + kind + ENTER, b'No matching checkpoints')
             step(b'history reset\r', b'cannot launch')
             step(b'm\r', b'm:Draft', b'> ' + ids[1])
             step(b'v\r', b'm:Draft v:process', b'> ' + ids[1])
@@ -769,6 +808,7 @@ def exercise(bay, base):
     narrow_recovery(bay, base, env, run)
     narrow_exchange(bay, base, env, run)
     history_pages(bay, base, env, run)
+    protection_change(bay, base, env, run)
     print('Palette: keyboard, pointer, cancellation, resize, compact, stale row and read-only mixed History passed')
 
 

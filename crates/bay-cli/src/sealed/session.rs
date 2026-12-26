@@ -293,7 +293,7 @@ pub(crate) fn interactive(
             confirm: confirm.map(str::to_owned),
         },
     };
-    custody.restore(&request, Some(&point.manifest_sha256))
+    custody.restore(&request, Some(point))
 }
 
 impl<'a> Custody<'a> {
@@ -620,7 +620,11 @@ impl Custody<'_> {
         )
     }
 
-    fn restore(&self, opts: &Restore, expected: Option<&str>) -> Result<serde_json::Value> {
+    fn restore(
+        &self,
+        opts: &Restore,
+        expected: Option<&bay_history::Point>,
+    ) -> Result<serde_json::Value> {
         let cfg = self.cfg;
         let ws = self.ws;
         let old = opts
@@ -643,7 +647,8 @@ impl Custody<'_> {
             .find(|p| p.id == opts.point && p.session)
             .ok_or_else(|| Error::Refused("no retained conversation at this checkpoint".into()))?;
         require!(
-            expected.is_none_or(|hash| hash == point.manifest_sha256),
+            expected.is_none_or(|selected| selected.manifest_sha256 == point.manifest_sha256
+                && selected.protected == point.protected),
             "Checkpoint changed; reload History"
         );
         let operation = point.operation.as_deref().unwrap_or_default();
@@ -671,6 +676,7 @@ impl Custody<'_> {
             "session-restore-v1",
             (
                 &point.manifest_sha256,
+                point.protected,
                 &opts.new_bay,
                 &self.key.stamp,
                 &current,

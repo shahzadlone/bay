@@ -3003,6 +3003,80 @@ fn inherited_changes_are_visible_but_never_self_approve() {
 }
 
 #[test]
+fn a_released_conversation_needs_new_import_and_fork_approval() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let (uuid, _, journal, _) = managed_pi(&f);
+    let ws = f.root.join("workspaces").join(&uuid);
+    let apply = |value| {
+        fs::write(ws.join("project/hello"), value).unwrap();
+        let plan = f.json(&["apply", "--path", "hello", "-n", "--json"]);
+        f.ok(&["apply", "--confirm", plan["plan_id"].as_str().unwrap()]);
+    };
+    apply("first");
+    let protected = f.json(&["checkpoint", "list", "--protected"]);
+    let id = protected[0]["id"].as_str().unwrap();
+    let session = ["restore", id, "--session-only"];
+    let fork = ["restore", id, "--new-bay", "copy"];
+    let import = f.json(&session);
+    let branch = f.json(&fork);
+    apply("next");
+    assert_ne!(f.json(&["checkpoint", "list", "--protected"])[0]["id"], id);
+    for (args, preview) in [(&session[..], import), (&fork[..], branch)] {
+        f.bad(&[args, &["--confirm", preview["plan_id"].as_str().unwrap()]].concat());
+        assert_ne!(f.json(args)["plan_id"], preview["plan_id"]);
+    }
+    assert_eq!(fs::read_dir(journal.parent().unwrap()).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(f.root.join("workspaces")).unwrap().count(), 1);
+}
+
+#[test]
+fn protection_moves_without_relabeling_beginning_or_reusing_restore_consent() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let selected = |flag| f.json(&["checkpoint", "list", flag]);
+    assert_eq!(selected("--protected")[0]["id"], "origin");
+    assert_eq!(selected("--automatic"), serde_json::json!([]));
+    assert_eq!(selected("--pinned"), serde_json::json!([]));
+    let manual = f.ok(&["checkpoint", "--label", "stop"]);
+    let pin = f.json(&["checkpoint", "pin", &manual, "-n"]);
+    f.ok(&[
+        "checkpoint",
+        "pin",
+        &manual,
+        "--confirm",
+        pin["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(selected("--pinned")[0]["cause"], "manual");
+    fs::write(ws.join("project/hello"), "private").unwrap();
+    let restore = f.json(&["restore", "origin", "-n"]);
+    let apply = f.json(&["apply", "--path", "hello", "-n", "--json"]);
+    f.ok(&["apply", "--confirm", apply["plan_id"].as_str().unwrap()]);
+    let protected = selected("--protected");
+    assert_eq!(protected[0]["cause"], "apply-matched");
+    assert_eq!(selected("--automatic"), protected);
+    let origin = f.json(&["checkpoint", "list", "--cause", "beginning"]);
+    assert_eq!(origin[0]["id"], "origin");
+    assert_eq!(origin[0]["protected"], false);
+    f.bad(&[
+        "restore",
+        "origin",
+        "--confirm",
+        restore["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(read(&ws.join("project/hello")), "private");
+    f.bad(&["checkpoint", "list", "--automatic", "--pinned"]);
+    for _ in 0..3 {
+        f.ok(&["checkpoint"]);
+    }
+    assert_eq!(
+        f.json(&["checkpoint", "list", "--cause", "beginning"]),
+        serde_json::json!([])
+    );
+    assert_eq!(selected("--protected"), protected);
+    assert_eq!(selected("--pinned")[0]["id"], manual);
+}
+
+#[test]
 fn resetting_paired_history_requires_the_reviewed_host_and_draft() {
     let f = Fixture::new();
     let ws = f.enroll();
