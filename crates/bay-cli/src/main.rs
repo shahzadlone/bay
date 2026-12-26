@@ -98,6 +98,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter transfer --resume ID --key KEY --out DEST ARCHIVE    read-only observation pipe
   bay adapter advance --resume ID --sha256 SHA --key KEY --out DEST [--through-chunk N] [--bytes-per-second BYTES] ARCHIVE
   bay trial create | list | inspect | exec | import | promote | discard
+  bay trial compare UUID --path FILE [--text]   compare base, stopped Draft and result
   bay trial cleanup [UUID {-n | --confirm PLAN}]  find or finish interrupted discards
   bay wip save [--if-changed] | status   verified local Git bundle, separate from checkpoints
   bay wip publish --account SLOT --label LABEL (-n | --confirm PLAN)   create a private WIP ref

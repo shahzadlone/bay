@@ -132,6 +132,7 @@ def exercise(bay, base):
     alternative = commit()
     assert alternative == commit() and alternative not in {parent, left, right}
     execute(right, 'true', ok=False)
+    run('trial', 'compare', right, '--path', 'work', ok=False)
     run('exec', alternative, '--', 'bash', '-ec', 'test "$(cat work)" = right; test ! -e ~/note')
     outside = base / 'untouched'
     outside.write_bytes(b'keep')
@@ -214,6 +215,7 @@ def exercise(bay, base):
     expiring = approved(*create, '--ttl', '1')
     execute(expiring, 'sleep 10', ok=False)
     assert json.loads(run('trial', 'inspect', expiring))['expired']
+    run('trial', 'compare', expiring, '--path', 'work', ok=False)
     execute(expiring, 'true', ok=False)
     approved('discard', expiring)
     failed = approved(*create)
@@ -229,8 +231,35 @@ def exercise(bay, base):
     assert (ws / 'project/work').read_text() == 'start'
     branch = approved('create', '--path', 'src')
     result_dir = state / 'trials' / branch / 'project/src'
+    def compare(path, *flags):
+        return json.loads(run('trial', 'compare', branch, '--path', path, *flags))
+    assert compare('src/bin')['state'] == 'unchanged'
+    for flags in [(), ('--text',)]:
+        run('trial', 'compare', branch, '--path', 'private', *flags, ok=False)
+    (result_dir.parent / 'private').write_bytes(b'fixture')
+    run('trial', 'compare', branch, '--path', 'private', '--text', ok=False)
+    (result_dir.parent / 'added').write_bytes(b'fixture')
+    assert compare('added', '--text')['draft'] is None
+    (result_dir / 'zero').unlink()
+    removed = compare('src/zero', '--text')
+    assert removed['state'] == 'trial_changed' and removed['result'] is None
+    assert removed['base']['escaped_text'] == ''
+    (result_dir / 'zero').touch()
+    (result_dir / 'bin').write_bytes(b'\x00')
+    run('trial', 'compare', branch, '--path', 'src/bin', '--text', ok=False)
+    (result_dir / 'bin').write_bytes(b'\xff')
+    run('trial', 'compare', branch, '--path', 'src/bin', '--text', ok=False)
+    (result_dir / 'bin').write_bytes(b'a' * 65536)
+    assert compare('src/bin', '--text')['result']['bytes'] == 65536
+    (result_dir / 'bin').write_bytes(b'a' * 65537)
+    run('trial', 'compare', branch, '--path', 'src/bin', '--text', ok=False)
+    (result_dir / 'bin').write_bytes(b'\x1b[31m')
+    assert compare('src/bin', '--text')['result']['escaped_text'] == r'\u{1b}[31m'
     (result_dir / 'bin').write_bytes(b'revised')
     (result_dir / 'empty/new').write_bytes(b'new')
+    assert compare('src/empty/new')['base'] is None
+    assert compare('src/bin')['state'] == 'trial_changed'
+    assert 'escaped_text' not in compare('src/bin')['result']
     (result_dir / 'hidden').mkdir()
     (result_dir / 'hidden/file').touch()
     (result_dir / '.private').touch()
@@ -238,11 +267,16 @@ def exercise(bay, base):
     for refused in ['src/.private', 'src/../work', 'src//bin', '/src/bin', 'src/alias',
                     'src/hidden/file', 'src/empty', 'src/./bin']:
         run('trial', 'import', branch, '--path', refused, '-n', ok=False)
+        run('trial', 'compare', branch, '--path', refused, ok=False)
     change = ('import', branch, '--path', 'src/bin')
     prior = preview(*change)
     (nested / 'zero').write_bytes(b'sibling')
     run('trial', *change, '--confirm', prior, ok=False)
     (nested / 'bin').write_bytes(b'parent edit')
+    assert compare('src/zero')['state'] == 'parent_changed'
+    report = compare('src/bin', '--text')
+    assert report['state'] == 'conflict' and 'plan_id' not in report
+    assert [report[k]['escaped_text'] for k in ('base', 'draft', 'result')] == ['run', 'parent edit', 'revised']
     run('trial', *change, '-n', ok=False)
     (nested / 'bin').write_bytes(b'run')
     (nested / 'empty').rmdir()
@@ -254,6 +288,7 @@ def exercise(bay, base):
         previous = {r['id'] for r in json.loads(run('checkpoint', 'receipts'))}
         approved('import', branch, '--path', path)
         assert (ws / 'project' / path).read_bytes() == expected
+        assert compare(path)['state'] == 'matched'
         assert (nested / 'zero').read_bytes() == b'sibling'
         row, = [r for r in json.loads(run('checkpoint', 'receipts')) if r['id'] not in previous]
         undo = ('restore', '--undo', row['id'])

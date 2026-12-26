@@ -1,4 +1,5 @@
 //! Process Trials. The registry, not the agent, owns the lease.
+mod compare;
 use crate::{
     Error, Result, actions, adapter,
     config::{self, Config},
@@ -62,6 +63,15 @@ enum Command {
         id: Uuid,
         #[arg(last = true, required = true)]
         argv: Vec<String>,
+    },
+    /// Inspect one shared result against its starting version and stopped Draft.
+    Compare {
+        id: Uuid,
+        #[arg(long)]
+        path: String,
+        /// Include escaped UTF-8 contents (64 KiB per file).
+        #[arg(long)]
+        text: bool,
     },
     Import {
         id: Uuid,
@@ -754,6 +764,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         Command::Cleanup { id, review } => return cleanup(root, id, &review),
         Command::Inspect { id } => return actions::output(&status(root, id)?),
         Command::Exec { id, argv } => return adapter::trial_exec(root, id, argv),
+        Command::Compare { id, path, text } => return compare::run(root, id, &path, text),
         Command::Import { id, .. } | Command::Promote { id, .. } | Command::Discard { id, .. } => {
             id
         }

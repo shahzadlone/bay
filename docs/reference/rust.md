@@ -1302,9 +1302,14 @@ attempt=$(bay trial create --from latest --path src --path Cargo.toml --confirm 
 bay trial list
 bay trial inspect "$attempt"
 bay trial exec "$attempt" -- bash -ec 'printf "%s\n" reviewed > result.txt'
+bay trial compare "$attempt" --path result.txt
 bay trial import "$attempt" --path result.txt -n
 bay trial import "$attempt" --path result.txt --confirm "$import_id"
 ```
+
+**Compare before importing.** With the Trial and its original Draft stopped, `bay trial compare UUID --path src/lib.rs` shows size, mode and digest at creation (`base`), in the parent now (`draft`) and in the Trial (`result`). A missing file is `null`; a missing containing directory or an unsafe path stops the comparison. Select a shared file or an actual Trial result. A new top-level result that collides with an unshared Draft file is refused without reading that file. `unchanged` means all three agree. `matched` means both sides made the same change. `parent_changed` and `trial_changed` identify a one-sided edit; `conflict` means the two edits differ. This inspection grants no approval. A deleted file cannot be imported as a deletion.
+
+Add `--text` **only in a private terminal** to include all three escaped contents, including any private changes made in the parent. Each file must be UTF-8 without NUL and at most 64 KiB. Compare before lease expiry or promotion. This uses the Trial's own Beginning, not a rolling parent checkpoint.
 
 Use the `plan_id` from each separate preview. A new latest point invalidates an earlier approval. Once created, a Trial has an independent Beginning; rotating the parent history does not invalidate it. `import` accepts one regular file into a stopped Draft. For example, after selecting `src`, use `bay trial import "$attempt" --path src/lib.rs -n` to review just that file. An existing file must still match the shared input, including its permissions. A new file must be absent from the parent and either at the project root or in a directory shared at creation and still present. Hidden components, links and newly created directory trees are not imported. Promote instead to keep a larger result. Review changes to the parent or result again. Import preserves the reviewed file permissions, including executable bits. Bay stages the result under the parent's recovery journal and checks expiry immediately before replacing the Draft. If interrupted, run `bay checkpoint receipts` on the stopped parent before retrying. A committed import has a `trial:UUID` source and an Undo ID. Nothing reaches the original without Apply. For a Live parent or divergent work, keep an independent alternative instead:
 
