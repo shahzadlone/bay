@@ -281,7 +281,7 @@ fn inspect_inputs(
     for item in selection.entries() {
         let (top, relative) = item.path.split_once('/').unwrap_or((item.path, ""));
         budget = budget
-            .checked_sub(relative.len() + 32)
+            .checked_sub(relative.len() + api::trials::ENTRY_CHARGE)
             .ok_or_else(|| Error::Refused("Trial selection manifest too large".into()))?;
         let path = relative.to_owned();
         let mode = item.mode;
@@ -433,7 +433,10 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
     let trials = root.join("trials");
     store::dir(&trials)?;
     require!(
-        fs::read_dir(&trials)?.take(16).count() < 16,
+        fs::read_dir(&trials)?
+            .take(api::trials::MAX_RETAINED)
+            .count()
+            < api::trials::MAX_RETAINED,
         "Trial capacity reached; inspect and discard retained attempts"
     );
     initialize(root, &stage, id, "trial")?;
@@ -519,24 +522,37 @@ pub(crate) fn rows(root: &Path) -> Result<Vec<Value>> {
 }
 
 // The dashboard must not cache input manifests, tool pins or model destinations.
-pub(crate) struct Summary {
-    pub parent: Uuid,
-    pub expired: bool,
-    pub id: Uuid,
-    point: String,
-    expires: u64,
-    promoted: Option<Uuid>,
-    model: bool,
-    inputs: usize,
-    tools: usize,
+pub(crate) use api::trials::Summary;
+
+pub(crate) fn inventory(
+    root: &Path,
+    cfg: &Config,
+    monotonic_ms: u64,
+) -> Result<api::trials::Inventory> {
+    let _guard = store::DirectoryLock::Shared.acquire(root)?;
+    let observed_unix_ms = now()?;
+    let mut trials = retained(root, observed_unix_ms)?;
+    trials.retain(|entry| entry.parent == cfg.id);
+    let result = api::trials::Inventory {
+        workspace: cfg.id,
+        generation: cfg.generation,
+        monotonic_ms,
+        observed_unix_ms,
+        trials,
+    };
+    require!(
+        result.valid_for(cfg.id, cfg.generation, monotonic_ms),
+        "invalid Trial inventory"
+    );
+    Ok(result)
 }
 
 pub(crate) fn summaries(root: &Path) -> Result<Vec<Summary>> {
     let _guard = store::DirectoryLock::Shared.acquire(root)?;
-    retained(root)
+    retained(root, now()?)
 }
 
-fn retained(root: &Path) -> Result<Vec<Summary>> {
+fn retained(root: &Path, observed: u64) -> Result<Vec<Summary>> {
     let mut entries = Vec::new();
     for id in registrations(root)? {
         let (trial, promoted) = registration(root, id)?;
@@ -549,7 +565,7 @@ fn retained(root: &Path) -> Result<Vec<Summary>> {
             id,
             point: trial.point,
             expires: trial.expires,
-            expired: now()? >= trial.expires,
+            expired: observed >= trial.expires,
             promoted: promoted.then_some(trial.promotion),
             model: trial.model.is_some(),
             inputs: trial.inputs.len(),
@@ -563,7 +579,7 @@ fn retained(root: &Path) -> Result<Vec<Summary>> {
 pub(crate) fn overview(root: &Path, parent: Uuid) -> Result<String> {
     use std::fmt::Write;
     let _guard = store::DirectoryLock::Shared.acquire(root)?;
-    let entries = retained(root)?;
+    let entries = retained(root, now()?)?;
     let mut out = format!(
         "Parent {parent}\nProcess Trials · snapshot only. Expiry stops work, not storage.\n"
     );

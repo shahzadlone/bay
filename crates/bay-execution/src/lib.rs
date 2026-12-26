@@ -9,6 +9,7 @@ mod progress;
 pub mod resources;
 pub mod status;
 pub mod terminals;
+pub mod trials;
 pub use progress::{TRANSFER_ADVANCE, TRANSFER_INSPECT, TransferPhase, TransferProgress};
 mod pipes;
 mod transfer;
@@ -35,6 +36,8 @@ pub enum Error {
     Terminals(State),
     #[error("workspace status unavailable: {0:?}")]
     Status(State),
+    #[error("Trial inventory unavailable: {0:?}")]
+    Trials(State),
 }
 pub fn run(
     command: &mut std::process::Command,
@@ -120,6 +123,11 @@ pub struct Provision {
 #[derive(Deserialize, Serialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    Trials {
+        owner: String,
+        workspace: Uuid,
+        generation: u64,
+    },
     Status {
         owner: String,
         workspace: Uuid,

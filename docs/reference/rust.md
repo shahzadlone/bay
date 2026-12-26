@@ -1405,6 +1405,12 @@ A trusted host display can launch `bay adapter status UUID` and require `workspa
 
 A `status` request takes `owner`, `workspace`, `generation` and `git`, with empty binary input. The output wraps the [compact JSON](#actions-and-resources) in `status` alongside a host boot-clock `monotonic_ms` sampled before inspection. At two seconds the adapter returns `timed_out` without data; the same pipe can serve another request. The Rust client also rejects delayed or future readings. Refresh only while visible. A stale connection must be closed and the binding reviewed again, including after a rename. Do not infer pane ownership or grant control from a label.
 
+### Read-only Trial inventory
+
+Launch `bay adapter trials UUID` for one parent. Require `trial_inventory_v1` and call `client.trials(&owner, uuid, generation)` with the approved parent identity. The `trials` request carries `owner`, `workspace` and `generation`, with empty input. An empty list means no registered children, not that cleanup has finished. A failed inspection is **not** an empty list. Retry `capacity` on the same pipe when the registry writer finishes. Reconnect after a stale binding.
+
+Each child includes its UUID, base point, expiry (Unix milliseconds), expired flag, promotion reference if present, input and tool counts and whether model access was configured. No file names, content, tool names or provider addresses are returned. Expiry is evaluated at `observed_unix_ms`; the host and client reject samples aged two seconds on the boot clock. This is a snapshot, not permission to run a Trial, import results or dispose of it.
+
 ### Read-only Resources pipe
 
 For a local status display, launch `bay adapter resources UUID` with the **workspace UUID**, not its name. Require `bay_execution::resources::FEATURE` (`resources_v1`) at connection time. Use the trusted owner from `bay owner`, the UUID and the `generation` from `bay status UUID --json` to call `client.resources(&owner, uuid, generation)`. Send `{"op":"resources","owner":"…","workspace":"…","generation":1}` as the request's `action` with empty input. A `ready` reply carries the same typed JSON sample as `bay resources UUID --json` in its output frame. `ready` means the observation was delivered, **not** that a workload is running.

@@ -282,6 +282,87 @@ fn status_observers_pin_generation_and_cannot_opt_into_a_git_probe() {
 }
 
 #[test]
+fn trial_inventory_follows_only_the_original_parent_without_execution_rights() {
+    let host = Host::new();
+    let target = host.connect().inspect(host.id);
+    let id = host.id.to_string();
+    let mut pipe = host.pipe(&["trials", &id], bay_execution::trials::FEATURE);
+    let query = || Action::Trials {
+        workspace: host.id,
+        owner: target.owner.clone(),
+        generation: target.generation,
+    };
+    assert!(
+        pipe.client
+            .trials(&target.owner, host.id, target.generation)
+            .unwrap()
+            .trials
+            .is_empty()
+    );
+    let lock = fs::File::open(host.dir.path().join("state")).unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    let (busy, out, err) = pipe.call(query(), &[]);
+    assert_eq!(busy.state, State::Capacity);
+    assert!(out.is_empty() && err.is_empty());
+    drop(lock);
+    let other = host.cli(&["enroll", "other", "--empty", "--network", "off", "--yes"]);
+    let create = |parent: &str| {
+        let project = host
+            .dir
+            .path()
+            .join("state/workspaces")
+            .join(parent)
+            .join("project");
+        fs::write(project.join("private-filename"), "private-content").unwrap();
+        host.cli(&["checkpoint", "--id", parent]);
+        let mut args = vec![
+            "trial",
+            "create",
+            "--id",
+            parent,
+            "--path",
+            "private-filename",
+            "-n",
+        ];
+        let plan: serde_json::Value = serde_json::from_str(&host.cli(&args)).unwrap();
+        args.pop();
+        args.extend(["--confirm", plan["plan_id"].as_str().unwrap()]);
+        host.cli(&args)
+    };
+    let secret = create(&other);
+    let child = create(&id);
+    let reading = pipe
+        .client
+        .trials(&target.owner, host.id, target.generation)
+        .unwrap();
+    assert_eq!(reading.trials.len(), 1);
+    assert_eq!(reading.trials[0].id.to_string(), child);
+    assert_eq!(reading.trials[0].inputs, 1);
+    assert!(!reading.trials[0].expired);
+    let raw = String::from_utf8(pipe.call(query(), &[]).1).unwrap();
+    assert!(!raw.contains("private-") && !raw.contains(&secret) && !raw.contains(&other));
+    assert_eq!(
+        host.connect().call(query(), &[]).0.state,
+        State::Unsupported
+    );
+    for (action, data) in [
+        (query(), &b"x"[..]),
+        (Action::Inspect { workspace: host.id }, &[][..]),
+        (
+            exec(&target, Uuid::new_v4(), "touch forbidden", 1000),
+            &[][..],
+        ),
+    ] {
+        let (reply, out, err) = pipe.call(action, data);
+        assert_eq!(reply.state, State::PolicyDenied);
+        assert!(out.is_empty() && err.is_empty() && reply.target.is_none());
+    }
+    host.cli(&["rename", "renamed", "--id", &id]);
+    assert_eq!(pipe.call(query(), &[]).0.state, State::Stale);
+    assert!(!host.workspace().join("project/forbidden").exists());
+}
+
+#[test]
 fn terminal_observers_do_not_inherit_resource_or_batch_access() {
     use bay_execution::terminals::{FEATURE, Occupancy};
     let host = Host::new();
