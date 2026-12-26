@@ -725,6 +725,17 @@ bay tmux focus --socket "$socket" --session '$0' --id "$id" --expect "$owner" "$
 
 `focus` selects only the latest registered window for that socket, session and workspace. It cannot reattach a closed pane. Splitting, linking, replacing the pane, restarting tmux or changing the approved generation invalidates focus. After **Ctrl-]**, use `new` to review another attachment; closing a window is not Stop. Requires `/usr/bin/timeout` and `/usr/bin/tmux` or an explicit `--bin /trusted/path/to/tmux`. Only use a server and configuration you trust. The server controls the child environment and window hooks. The optional [private PTY drill](../../scripts/rust-tmux.py) uses a disposable socket, not your active server.
 
+**Zellij 0.46.1 on Linux.** Use a dedicated local session with one interactive client. Zellij routes actions to the last person who typed. Use your intended client first, then pass the absolute path of that server's socket, **not** its display name. If you don't know the socket, use `bay open` in your existing pane instead of guessing.
+
+```sh
+bay zellij new --socket "$socket" --id "$id" --expect "$owner" "$generation"
+bay zellij focus --socket "$socket" --id "$id" --expect "$owner" "$generation"
+```
+
+`new` opens a fresh single-pane tab for the same `open` review. `focus` requires the registered Bay process to still be alive. It checks tab metadata for other interactive clients, split or floating companions and synchronized input. Keep the session private: passive viewers can still see the screen. Zellij cannot lock the layout across these checks. Don't move panes or change clients during selection. Inspect the selected tab before typing, especially after an error. A restored layout cannot authorize a new entry. After closing, detaching or restarting, use `new`.
+
+The adapter runs `/usr/bin/zellij` (or `--bin /trusted/path/to/zellij`) with `/usr/bin/timeout` and a temporary private directory containing a hard link to just the selected socket. This avoids normal CLI discovery of unrelated sessions. The socket directory must be private, writable and support hard links and file creation timestamps. Long Unix socket paths can prevent launch. No fallback to an ambient server. The [private PTY rehearsal](../../scripts/rust-zellij.py) covers two clients on the same and different tabs, input synchronization, duplicate labels, cancellation, detach and restart.
+
 In `bay -i`, press **:** to search actions instead of memorizing shortcuts. Focus an action to see its effect. **Enter** uses the same permission checks and reviews as its shortcut; **Esc** cancels. On a short terminal, enlarge the pane before attempting a write.
 
 Press **z** to inspect the selected workspace. `bay resources NAME` prints one observation; `bay resources NAME --json` is the versioned read-only form. Neither starts the workspace. A stopped Bay has no live scope. Unavailable or missing readings are not zero. A private-kernel guest isn't a Process scope.

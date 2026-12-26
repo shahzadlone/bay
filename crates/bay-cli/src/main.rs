@@ -36,6 +36,7 @@ mod trial;
 mod upgrade;
 mod vault;
 mod workspace;
+mod zellij;
 use error::{Error, Result};
 use std::{
     env,
@@ -79,6 +80,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay open --id UUID --expect OWNER GENERATION    review a pinned host terminal launch
   bay herdr new|focus --socket PATH --workspace w1 --id UUID --expect OWNER GENERATION
   bay tmux new|focus --socket PATH --session '$0' --id UUID --expect OWNER GENERATION [--bin ABSOLUTE_TMUX]
+  bay zellij new|focus --socket PATH --id UUID --expect OWNER GENERATION [--bin ABSOLUTE_ZELLIJ]
   bay start | stop | emergency-stop ID   supervise or end a run
   bay stop [ID] --checkpoint             save once before stopping, even under Manual
   bay emergency-stop --all               stop owned terminals, batches and Trials (not VMs)
@@ -310,6 +312,8 @@ fn run(mut args: Vec<String>) -> Result<()> {
         "adapter" => adapter::serve(&root, owner, &args[1..]),
         "herdr" => herdr::run(&root, &args),
         "tmux" => tmux::run(&root, &args),
+        "zellij" => zellij::run(&root, &args),
+        "zellij-present" => zellij::present(&root, &args[1..]),
         "owner" if args.len() == 1 => {
             println!("{owner}");
             Ok(())
