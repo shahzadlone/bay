@@ -8,7 +8,41 @@
 
 ### D6 · Quiet-host handoff · evaluation only
 
-**The six-control decision is open.** The prior `bef43c0d` run below has two passes, a pressure refusal before model work and three missing controls. None transfers to this candidate. The new Linux x86-64 preview was built with `make rust-package` from host sources at `8085644d48` and extracted with [the kit verifier](../scripts/rust-verify-kit.py). No model sequence was retried on the pressured host. Compare against independently trusted inputs; these local hashes identify observations, not a signature.
+**No personal pilot.** Do not use the `5836fd84` kit for new qualification. Its evidence is historical, even if a run with that binary later completes. The following changes require a replacement host and fresh evidence:
+
+| Gate | What changed since `8085644d48` | What to test again on the replacement |
+|---|---|---|
+| D0, D1, D4 | Exact UUID selection, generation-bound launch and reviewed terminal entry (`73c0ae1`, `84df61f`, `ca5f31f`) | Stale selection, rename, cold start, warm attachment and interrupted continuation |
+| D1, D3 | Bound broker approvals for managed runs and Trials, account withdrawal and decision history (`d2d6869`, `caeb9f4`, `11f7751`) | Withheld old grants, model and Git allow/deny, withdrawal during a request and unresolved outcomes |
+| D0, D2 | Durable rename, profile adoption and exact home rollback set (`80a0444`, `3c00781`, `313ae0a`) | Interrupt each cutover; refuse stale recovery and preserve later private edits |
+| D2, D5 | Shared-object verification, single-use key reviews and key continuity (`8e2496f`, `d3c95a6`, `5a26658`) | Recover encrypted conversations with independent keys, test rolling expiry and repeat old → new → independent old rollback |
+| D4, D5 | Incomplete Git observation and narrow recovery reviews (`3eba4ed`, `9ba4452`, `6dd9ada`) | Unknown Git state, exact recovery scope, cancellation, host exchange and Undo |
+
+#### Replacement · `15b65315` · offline qualification only
+
+Use the Linux x86-64 **evaluation** archive below, not a current debug build. The first clean source export at `ccb933888a` failed to compile because the storage viewer module had not shipped. The corrected source `b0f4e526fdaca9ed5c514830a0473b8238793527` includes the module and keyboard action. `make rust-package` passed with frozen dependencies and Rust 1.85.1. [Verification](reference/rust.md#build-a-private-preview-kit) matched all three digests in a new private extraction. No signature was supplied. These are local observations, not independent authorization to install.
+
+| Input | SHA-256 |
+|---|---|
+| Archive | `095fdfc2e54577fc18a3a597d60d38620dd83f554a9c42f12a269176beab581d` |
+| Extracted Bay | `15b6531582ae785f0ee5e64e8ddbe41d4660c717ca8b07115f693217daf1260d` |
+| Shell image | `14c36f7167b1439befb1f2b270f6f640a22b8c2f3f4705deffc84c786180e516` |
+| Linux Process OMP 19.8.14 | `91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a` |
+| Six-control runner, frozen at `b0f4e526fd` | `afc755a47b0045ad7f094062c960622e6936d845dba2c03852a5d16441573384` |
+
+**What passed on this extraction** · Linux `7.3.8-1-cachyos`, isolated synthetic registries. Use the delegated scope in the [quiet-host procedure](#fresh-six-control-run) for each drill except storage, which creates its own bounded scope. Do not run the six controls as part of these offline checks.
+
+- **D0–D2:** `rust-review.py --bay "$KIT/bay" --sha256 "$host" --card "$checkout" --omp "$OMP" --out "$private/review.jsonl"` passed noncreating discovery, competing creators, refused launches, two separate Draft writers, nested offline OMP, controller interruption and verified cleanup. Use the frozen source directory as `checkout`, a fresh private directory and the dedicated fixture environment below.
+- **D2:** [Cold rollback](reference/rust.md#rehearse-an-upgrade-and-rollback) used `5836fd84` only as the previous controller. The prior, upgraded and independently rolled-back inventories matched. The later export matched its inert import separately. `rust-storage.py --bay "$KIT/bay"` passed reserve refusal, encrypted reset, group recovery and out-of-space cuts at backup, journal, lock and receipt.
+- **D0/D2:** [Settings interruption drill](../scripts/rust-settings-crash.py) at `4855e992e9`: `python3 -IB scripts/rust-settings-crash.py --bay "$KIT/bay" --sha256 "$host"`. Three rename and five profile publication cuts verified generation, both profile pins, preserved history and refusal to overwrite a later private edit. Requires Python-enabled GDB on Linux x86-64. These are process interruptions, not sudden power loss.
+- **D3–D5:** `rust-resources.py`, `rust-routes.py`, `rust-grace.py`, `rust-adapter.py` and `rust-palette.py` each passed with `--bay "$KIT/bay"`. The outer lab had memory accounting; the Bay workload scope reported no memory controller. The offline review timed prompts and checked anonymous-memory reclamation, not sustained performance under model load. `rust-exchange-crash.py --bay "$KIT/bay" --syscall` passed six forward, six Undo and four recovery cuts, plus ten stale refusals.
+- **Host CLI:** twelve selected [Draft tests](../crates/bay-cli/tests/draft.rs) passed with the harness compiled with `CARGO_BIN_EXE_bay` pointing to the extracted host. An independent Linux file-open watch observed that executable in each case. These covered key substitution and recovery after expiry, shell-branch export, inherited retention warnings, account and credential review, emergency withdrawal, decision history, rename, malformed preferences and shared tool verification and repair. The key cases used synthetic Pi records, not a model.
+
+**Still open:** all six controls on a quiet independent host, real model and nested correctness, measured overhead and memory reclamation on this host build, independent backup recovery, trusted distribution and operator review. None of the older timings, guest boots, model attempts or tool-specific results below qualify this binary. Keep the previous kit for rollback only. Do not share a registry between versions.
+
+### Historical evidence only · `5836fd84` · not a pilot candidate
+
+The earlier `bef43c0d` run below has two passes, a pressure refusal before model work and three missing controls. None transfers to `5836fd84` or any later host. This Linux x86-64 preview was built with `make rust-package` from host sources at `8085644d48` and extracted with [the kit verifier](../scripts/rust-verify-kit.py). No model sequence was retried on the pressured host. These local hashes identify observations, not a signature.
 
 | Input | SHA-256 |
 |---|---|
@@ -18,11 +52,11 @@
 | Linux Process OMP 19.8.14 | `91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a` |
 | Six-control runner at `165ba5769e` | `afc755a47b0045ad7f094062c960622e6936d845dba2c03852a5d16441573384` |
 
-**What the extracted host proved here.** All controls below used disposable registries. The model inputs are not needed to repeat the offline checks.
+**Archived test card.** The following results, commands and unfinished checks describe the retired kit at the time of measurement. Do not run them against it. For new evidence use the [replacement procedure](#fresh-six-control-run).
 
 | Gate | Observation | Still required |
 |---|---|---|
-| D0–D1 | `rust-review.py` with private Herdr: noncreating discovery, one winner among competing creators, bad lock, missing store, missing tool and denied user namespaces refused. Two Drafts wrote separately, including nested offline OMP. | Repeat real parent and child model requests and live route withdrawal on this kit. |
+| D0–D1 | `rust-review.py` with private Herdr: noncreating discovery, one winner among competing creators, bad lock, missing store, missing tool and denied user namespaces refused. Two Drafts wrote separately, including nested offline OMP. | Real parent and child model requests and live route withdrawal remained unverified. |
 | D2 | Same review: controller loss preserved the newer Draft, original, private note and retained history. `rust-storage.py` recovered after ENOSPC at backup, journal, lock and receipt. `rust-rollback.py` restored both archives, previous `bef43c0d` → candidate → independent previous-version fork. | Independent restore on the destination platform, not just another kernel here. |
 | D3–D4 | `rust-resources.py` and `rust-palette.py` passed scoped terminal, observer, identity and cancellation cases. Networkless guest restored encrypted OMP data without the source. | All six [daily controls](planning/daily-agent.md#d6-daily-use-decision-and-staged-adoption) including cold continuation and actual model edits; multi-tab pressure and outcome checks remain separate. |
 | D5 | `rust-exchange-crash.py --syscall`: 6 forward cuts, 6 Undo cuts, 4 recovery cuts and 10 stale refusals. | Verify the same protections through the full assisted workflow. |
@@ -70,12 +104,14 @@ A paired Beginning usually names the same immutable file objects twice. Bay stil
 
 </details>
 
+### Fresh six-control run
+
 <details>
-<summary>Run a fresh comparison on a quiet Linux host</summary>
+<summary>Run only the replacement on an independent quiet Linux host</summary>
 
 Use a dedicated unprivileged test account. Verify the archive, host and image first using the [independent-pin procedure](reference/rust.md#build-a-private-preview-kit). Set `KIT` to that extraction, `OMP` to the verified native executable, `MODEL` to the pinned Qwen3 1.7B Q8_0 GGUF and `BAY_E2E_FIXTURES` to an absolute trusted fixture directory with `bin/herdr`, `llama/llama-server` and its libraries. Require the same first-party test sources throughout. Validate tool provenance separately. Never use an existing Herdr server or a logged-in home. Use [the isolation and recovery checklist](planning/daily-agent.md#qualification-boundary) first.
 
-Prepare the [Process pilot prerequisites](reference/rust.md#reproduce-the-private-omp-pilot), including `cc`, `make` and `prlimit`. Use the trusted runner sources from `165ba5769e` (unchanged in `4fc0020308`). In Bash at the frozen checkout root, run once. Each step has its own scope. Any nonzero exit stops the sequence. Preserve that directory; never fill in the missing steps with another run. Do not change a guard or retry on pressure.
+Prepare the [Process pilot prerequisites](reference/rust.md#reproduce-the-private-omp-pilot), including `cc`, `make` and `prlimit`. Use the [replacement inputs](#replacement--15b65315--offline-qualification-only) and frozen runner sources from `b0f4e526fd`. In Bash at the frozen checkout root, run once. Each step has its own scope. Any nonzero exit stops the sequence. Preserve that directory; never fill in the missing steps with another run. Do not change a guard or retry on pressure.
 
 ```sh
 (
@@ -83,8 +119,11 @@ Prepare the [Process pilot prerequisites](reference/rust.md#reproduce-the-privat
   umask 077
   : "${KIT:?}" "${OMP:?}" "${MODEL:?}" "${BAY_E2E_FIXTURES:?}"
   for tool in cc make prlimit systemd-run; do command -v "$tool" >/dev/null; done
+  export BAY_E2E_FIXTURES
   python3 -IB - <<'PY'
 from hashlib import sha256
+from os import environ
+from pathlib import Path
 from runpy import run_path
 
 card = run_path('scripts/rust_daily_card.py')
@@ -93,9 +132,13 @@ for source in card['SOURCES']:
     runner.update(sha256((card['ROOT'] / source).read_bytes()).digest())
 if runner.hexdigest() != 'afc755a47b0045ad7f094062c960622e6936d845dba2c03852a5d16441573384':
     raise SystemExit('unexpected daily runner')
+server_dir = Path(environ['BAY_E2E_FIXTURES']) / 'llama'
+libraries = card['libraries']
+if libraries(server_dir) != '522a1533100c6dcefe8a7ac7fcedaa5815f71f7451704c0ed59d8c82783bf838':
+    raise SystemExit('unexpected model server libraries')
 PY
-  export BAY_E2E_FIXTURES
-  host=5836fd84d620731a568be47199c2d4984a49a8f2d50e6499b1c736d8b1a77de9
+  host=15b6531582ae785f0ee5e64e8ddbe41d4660c717ca8b07115f693217daf1260d
+  test "$(sha256sum < "$KIT/shell.tar" | cut -d' ' -f1)" = 14c36f7167b1439befb1f2b270f6f640a22b8c2f3f4705deffc84c786180e516
   test "$(sha256sum < "$KIT/bay" | cut -d' ' -f1)" = "$host"
   test "$(sha256sum < "$BAY_E2E_FIXTURES/bin/herdr" | cut -d' ' -f1)" = 14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d
   test "$(sha256sum < "$BAY_E2E_FIXTURES/llama/llama-server" | cut -d' ' -f1)" = b2a258d5aa30eb78174382fce65f3b7eb7248b3f5e5a68458a96b948818978e8
