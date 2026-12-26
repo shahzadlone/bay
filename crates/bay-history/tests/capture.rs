@@ -21,6 +21,37 @@ fn private(path: &Path) -> Result<()> {
 }
 
 #[test]
+fn trial_selection_checks_omitted_aliases_and_limits_before_extraction() -> Result<()> {
+    let (tmp, ws) = workspace()?;
+    let project = ws.join("project");
+    private(&project.join("a"))?;
+    private(&project.join("ab"))?;
+    fs::write(project.join("a/tool"), b"run")?;
+    fs::write(project.join("ab/secret"), b"exclude")?;
+    fs::write(project.join("ab/.env"), b"exclude")?;
+    fs::write(project.join("file"), b"one")?;
+    fs::hard_link(project.join("file"), project.join("second"))?;
+    symlink("a/tool", project.join("link"))?;
+    save(&ws, "origin", None, None)?;
+    let dest = tmp.path().join("trial");
+    private(&dest)?;
+    let select = |names: &[&str], limit| {
+        let roots = names.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        bay_history::materialize_trial(&ws, "origin", &dest, &roots, limit)
+    };
+    for name in ["file", "second", "link", "ab", "missing", "a/tool", "a"] {
+        assert!(select(&["a", name], 64).is_err());
+        assert!(fs::read_dir(&dest)?.next().is_none());
+    }
+    assert!(select(&["a"], 2).is_err());
+    assert!(fs::read_dir(&dest)?.next().is_none());
+    select(&["a"], 3)?;
+    assert_eq!(fs::read_dir(&dest)?.count(), 1);
+    assert_eq!(fs::read(dest.join("a/tool"))?, b"run");
+    Ok(())
+}
+
+#[test]
 fn extract_preserves_git_hardlinks_metadata_and_ignored_bytes_after_project_loss() -> Result<()> {
     let (tmp, ws) = workspace()?;
     let p = ws.join("project");

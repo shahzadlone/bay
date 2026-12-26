@@ -470,6 +470,44 @@ impl Tree {
         self.write_result(objects, path, bytes, mode)
     }
 
+    // Select before extraction, including both ends of every hard link in
+    // the check. Dropping an unselected alias must not make a file eligible.
+    pub(crate) fn trial_inputs(&mut self, paths: &[String], limit: u64) -> Result<()> {
+        let mut roots = HashSet::new();
+        for path in paths {
+            check(
+                !path.is_empty()
+                    && !path.starts_with('.')
+                    && !path.contains('/')
+                    && self.entries.contains_key(path)
+                    && roots.insert(path.as_str()),
+                "select distinct existing non-hidden top-level inputs",
+            )?;
+        }
+        check(!roots.is_empty(), "select at least one Trial input")?;
+        let selected = |path: &str| roots.contains(path.split('/').next().unwrap());
+        for (path, entry) in &self.entries {
+            if let Kind::Hardlink(target) = &entry.kind {
+                check(
+                    !selected(path) && !selected(target),
+                    "linked files cannot be Trial selections",
+                )?;
+            }
+            if selected(path) {
+                check(
+                    !path.split('/').any(|part| part.starts_with('.')),
+                    "hidden input in Trial selection",
+                )?;
+                check(
+                    !matches!(entry.kind, Kind::Symlink(_)),
+                    "Symbolic links may be in the workspace but cannot be Trial selections. Review and select the regular file instead.",
+                )?;
+            }
+        }
+        self.entries.retain(|p, _| p.is_empty() || selected(p));
+        check(self.bytes()? <= limit, "Trial input byte limit exceeded")
+    }
+
     /// Compose a complete replacement while retaining all unselected entries.
     /// Scope is an inventory key, not a pathname resolved through symlinks.
     pub fn select(&mut self, saved: Self, scope: &str) -> Result<crate::Preview> {

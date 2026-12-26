@@ -406,6 +406,22 @@ pub fn materialize(ws: &Path, id: &str, dest: &Path) -> Result<String> {
     Ok(store.manifest_digest(id)?.to_owned())
 }
 
+/// Verify the entire checkpoint, but never extract unselected project data
+/// into disposable Trial staging. No host component or conversation is copied.
+pub fn materialize_trial(
+    ws: &Path,
+    id: &str,
+    dest: &Path,
+    paths: &[String],
+    limit: u64,
+) -> Result<()> {
+    let store = extraction_store(ws, dest)?;
+    let mut tree = store.verified(id)?.into_workspace()?;
+    tree.trial_inputs(paths, limit)?;
+    tree.extract(&store.objects, dest, true)?;
+    Ok(())
+}
+
 pub fn materialize_host(ws: &Path, id: &str, dest: &Path) -> Result<()> {
     let store = extraction_store(ws, dest)?;
     store

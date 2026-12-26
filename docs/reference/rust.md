@@ -1292,7 +1292,9 @@ This checks unique node identities, crash recovery and refreshed private GraphQL
 
 To run a staged harness in a Trial, add `--tool gents` (or `omp` or `pi`) to **both** creation commands. Review the exact SHA-256 in the preview. Bay copies a pin, not the executable or the parent identity. A parent update does not change an existing Trial. Omit `--tool` to grant no staged binaries. Promotions copy project data only; install any required tools separately.
 
-For a stopped **Process** parent, select the checkpoint inputs explicitly. Each Trial receives a different UUID, a private copy of the selected project data, an empty home and, by default, no grants or network. It never runs the parent's entry command. The preview lists the selected manifests, including ignored files. Review them before confirmation. The current selection accepts non-hidden top-level files or trees with no hidden children, links or special files, up to 8 MiB combined. The checkpoint is materialized in private temporary storage during review, so allow space for the full tree.
+For a stopped **Process** parent, select the checkpoint inputs explicitly. Each Trial receives a different UUID, a private copy of the selected project data, an empty home and, by default, no grants or network. It never runs the parent's entry command. Review the selected manifests, including ignored files, before confirmation.
+
+Bay verifies the whole checkpoint but extracts only selected non-hidden top-level files and directories into private Trial staging. The total file payload is limited to 8 MiB. Hidden descendants and symbolic or hard links are refused, even if a hard link's other name is outside the selection.
 
 ```sh
 bay trial create --from latest --path src --path Cargo.toml -n

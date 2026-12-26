@@ -195,25 +195,10 @@ fn download(root: &Path, name: &str) -> Result<(Bundle, Vec<u8>)> {
     }
 }
 
-fn copy_inputs(source: &Path, project: &Path, paths: &[String]) -> Result<Vec<Bundle>> {
-    let mut bundles = Vec::new();
-    let mut total = 0;
+fn inspect_inputs(project: &Path, paths: &[String]) -> Result<Vec<Bundle>> {
+    let mut bundles = Vec::with_capacity(paths.len());
     for name in paths {
-        require!(visible(name), "select explicit non-hidden top-level inputs");
-        let (bundle, bytes) = download(source, name)?;
-        total += bytes.len();
-        require!(total <= api::MAX_DATA, "Trial inputs exceed 8 MiB");
-        for entry in &bundle.entries {
-            let path = match entry {
-                Entry::Directory { path, .. } | Entry::File { path, .. } => path,
-            };
-            require!(
-                !path.split('/').any(|part| part.starts_with('.')),
-                "hidden input in Trial selection"
-            );
-        }
-        api::upload(project, &bundle, &bytes)?;
-        bundles.push(bundle);
+        bundles.push(download(project, name)?.0);
     }
     require!(
         serde_json::to_vec(&bundles)?.len() <= api::MAX_META,
@@ -297,15 +282,19 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
         .find(|p| seed.from == "latest" || p.id == seed.from)
         .ok_or_else(|| Error::Refused("checkpoint unavailable".into()))?;
     let scratch = scratch(root)?;
-    let source = scratch.path().join("source");
-    store::dir(&source)?;
-    bay_history::materialize(&parent, &point.id, &source)?;
     let id = operation.unwrap_or_else(Uuid::new_v4);
     let stage = scratch.path().join(id.to_string());
     store::dir(&stage)?;
     let project = stage.join("project");
     store::dir(&project)?;
-    let inputs = copy_inputs(&source, &project, &seed.paths)?;
+    bay_history::materialize_trial(
+        &parent,
+        &point.id,
+        &project,
+        &seed.paths,
+        api::MAX_DATA as u64,
+    )?;
+    let inputs = inspect_inputs(&project, &seed.paths)?;
     let policy = config::digest(&cfg)?;
     let tools = stage_tools(&parent, &stage, &seed.tools)?;
     let model = seed
