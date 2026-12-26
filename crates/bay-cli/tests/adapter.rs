@@ -97,6 +97,63 @@ impl Pipe {
     }
 }
 #[test]
+fn batch_refuses_unsettled_custody_before_read_or_mutation() {
+    let host = Host::new();
+    let mut pipe = host.connect();
+    let id = host.id;
+    let target = pipe.inspect(id);
+    let ws = host.workspace();
+    fs::write(ws.join("project/data"), "private").unwrap();
+    let operation = Uuid::new_v4();
+    for marker in [
+        "updating",
+        "machine.json",
+        "migrating",
+        "scope",
+        "original.json",
+        "history/capture",
+        "history/restore-stage",
+    ] {
+        let file = ws.join(marker);
+        for dangling in [false, true] {
+            if dangling {
+                std::os::unix::fs::symlink("absent", &file).unwrap();
+            } else {
+                fs::write(&file, b"unsettled").unwrap();
+            }
+            for request in [
+                Action::Inspect { workspace: id },
+                Action::Download {
+                    target: target.clone(),
+                    path: "data".into(),
+                },
+                Action::Run {
+                    target: target.clone(),
+                    operation,
+                    task: Task::Checkpoint {},
+                },
+            ] {
+                let (reply, out, err) = pipe.call(request, &[]);
+                assert_eq!(reply.state, State::CleanupPending, "{marker}");
+                assert!(reply.target.is_none() && reply.receipt.is_none());
+                assert!(out.is_empty() && err.is_empty());
+                if dangling {
+                    assert_eq!(
+                        fs::read_link(&file).unwrap(),
+                        std::path::Path::new("absent")
+                    );
+                } else {
+                    assert_eq!(fs::read(&file).unwrap(), b"unsettled");
+                }
+                assert!(!ws.join("operations").join(operation.to_string()).exists());
+            }
+            fs::remove_file(&file).unwrap();
+        }
+    }
+    assert_eq!(pipe.inspect(id), target);
+}
+
+#[test]
 fn observing_new_configuration_retires_the_old_meter_even_after_rollback() {
     use bay_execution::{Error, resources::FEATURE};
     let host = Host::new();

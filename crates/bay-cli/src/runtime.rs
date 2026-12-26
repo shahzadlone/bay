@@ -121,9 +121,9 @@ pub(crate) struct Locks {
     _original: Option<File>,
 }
 
-/// Inspect only host-managed private state. Never settle a restore, clean up
-/// a previous supervisor or acquire authority over a Live project.
-pub(crate) fn inspect_entry(ws: &Path) -> Result<Locks> {
+/// Acquire a stopped workspace without settling a restore, cleaning up
+/// a previous supervisor or acquiring authority over a Live project.
+pub(crate) fn inspect_stopped(ws: &Path) -> Result<Locks> {
     let workspace = store::lock(ws)?;
     for marker in [
         "scope",
@@ -131,15 +131,16 @@ pub(crate) fn inspect_entry(ws: &Path) -> Result<Locks> {
         "updating",
         "migrating",
         "history/restore-stage",
+        "history/capture",
     ] {
         require!(
-            !ws.join(marker).try_exists()?,
-            "finish Stop or pending recovery before inspecting an entry"
+            !crate::workspace::present(&ws.join(marker))?,
+            "finish Stop or pending recovery before inspection"
         );
     }
     require!(
         !bay_history::index_summary(ws)?.interrupted,
-        "finish checkpoint recovery before inspecting an entry"
+        "finish checkpoint recovery before inspection"
     );
     Ok(Locks {
         workspace,

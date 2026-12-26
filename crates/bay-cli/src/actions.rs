@@ -1045,7 +1045,7 @@ pub(crate) fn stopped_at(
             .get(1)
             .is_some_and(|op| matches!(op.as_str(), "select" | "reset"));
     let lock = if inspecting {
-        runtime::inspect_entry(ws)
+        runtime::inspect_stopped(ws)
     } else {
         runtime::offline(ws)
     };

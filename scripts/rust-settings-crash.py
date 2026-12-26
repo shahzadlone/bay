@@ -1,11 +1,12 @@
 #!/usr/bin/env -S python3 -I
-"""Check rename, profile, kit and fork commit cuts in disposable Linux x86-64 registries."""
+"""Check settings, Restore and fork commit cuts in disposable Linux x86-64 registries."""
 import argparse
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import platform
+import runpy
 import subprocess
 import tempfile
 import tomllib
@@ -323,6 +324,10 @@ def entry_restore_cut(bay, base):
                                        cwd='/work/repo', timestamp='2026-01-01T00:00:00.000Z')) + '\n')
     run('entry', 'select', session, '--id', wid)
     assert json.loads(run('entry', 'verify', '--id', wid))['id'] == session
+    client = runpy.run_path(str(Path(__file__).with_name('rust-adapter.py')))
+    inspect = dict(op='inspect', workspace=wid)
+    with client['connect'](bay, env) as pipe:
+        target = client['call'](pipe, inspect)[0]['target']
     (ws / 'project/unfinished').write_text('uncommitted')
     restore = ['restore', 'origin', '--id', wid]
     plan = json.loads(run(*restore, '-n'))['plan_id']
@@ -340,7 +345,15 @@ def entry_restore_cut(bay, base):
                                 capture_output=True, timeout=5)
         assert result.returncode and b'pending recovery' in result.stderr
         assert not result.stdout and before == evidence()
-    run('checkpoint', 'list', '--id', wid)
+    with client['connect'](bay, env) as pipe:
+        for request in (inspect, dict(op='download', target=target, path='unfinished'),
+                        dict(op='run', target=target, task=dict(kind='checkpoint'),
+                             operation='00000000-0000-4000-8000-000000000002')):
+            reply, out, err = client['call'](pipe, request)
+            assert reply['state'] == 'cleanup_pending' and not out and not err, reply
+            assert before == evidence()
+        run('checkpoint', 'list', '--id', wid)
+        assert client['call'](pipe, inspect)[0]['target'] == target
     assert not stage.exists()
     assert json.loads(run('entry', 'verify', '--id', wid))['id'] == session
 

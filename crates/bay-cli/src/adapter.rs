@@ -464,11 +464,30 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         response.meta.state = State::Unsupported;
         return Ok(());
     }
-    let Ok(_guard) = runtime::offline(&ws) else {
-        response.meta.state = State::Capacity;
-        return Ok(());
+    // Even a stale client can send these requests. Do not recover an old
+    // supervisor or finish a host restore on the client's behalf.
+    let _guard = match runtime::inspect_stopped(&ws) {
+        Ok(lock) => lock,
+        Err(error) => {
+            response.meta.state = if matches!(error, crate::Error::Busy(_)) {
+                State::Capacity
+            } else {
+                State::CleanupPending
+            };
+            return Ok(());
+        }
     };
     let current = config::load(root, &ws)?;
+    if current != cfg {
+        response.meta.state = State::Stale;
+        return Ok(());
+    }
+    if crate::workspace::present(&ws.join("original.json"))?
+        || (current.workspace.exchange && bay_reconcile::ensure_ready(&ws).is_err())
+    {
+        response.meta.state = State::CleanupPending;
+        return Ok(());
+    }
     let access = is_trial
         .then(|| crate::trial::access(&ws, &current))
         .transpose()?;
@@ -483,10 +502,6 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
     } else {
         None
     };
-    if current.generation != cfg.generation {
-        response.meta.state = State::Stale;
-        return Ok(());
-    }
     match action {
         Action::Inspect { .. } => {
             response.meta.target = Some(active);
