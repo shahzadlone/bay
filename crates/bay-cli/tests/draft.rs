@@ -70,6 +70,73 @@ impl Fixture {
 }
 
 #[test]
+fn desktop_snapshot_never_exports_private_labels_paths_or_actions() {
+    let f = Fixture::new();
+    let args = ["desktop", "snapshot"];
+    assert_eq!(f.json(&args)["rows"], serde_json::json!([]));
+    let ws = f.enroll();
+    fs::write(
+        ws.join("project/private-code-canary"),
+        "private-bytes-canary",
+    )
+    .unwrap();
+    f.ok(&["checkpoint", "--label", "private-label-canary"]);
+    let raw = f.ok(&args);
+    for banned in [
+        "private-",
+        "binding",
+        "owner",
+        "control.sock",
+        "argv",
+        f.src.to_str().unwrap(),
+        f.root.to_str().unwrap(),
+    ] {
+        assert!(!raw.contains(banned));
+    }
+    let snapshot: bay_inspector_model::Snapshot = serde_json::from_str(&raw).unwrap();
+    snapshot.validate().unwrap();
+    let row = &snapshot.rows[0];
+    assert_eq!(row.id, ws.file_name().unwrap().to_str().unwrap());
+    assert_eq!(row.git, "Not inspected");
+    assert_eq!(row.mode, "Draft");
+    assert!(row.recent[0].contains("Manual") && row.recent[1].contains("protected"));
+    assert!(row.memory_percent.is_none());
+    let pending = ws.join("history/capture");
+    fs::write(&pending, "unfinished").unwrap();
+    let blocked = f.json(&args);
+    assert_eq!(blocked["rows"][0]["attention"], true);
+    assert_eq!(blocked["rows"][0]["recent"], serde_json::json!([]));
+    assert_eq!(fs::read_to_string(&pending).unwrap(), "unfinished");
+    fs::remove_file(pending).unwrap();
+    fs::write(ws.join("bay.lock"), "private-invalid").unwrap();
+    let unavailable = f.json(&args);
+    assert_eq!(unavailable["rows"][0]["id"], row.id);
+    assert_eq!(unavailable["rows"][0]["phase"], "unknown");
+    assert_eq!(unavailable["rows"][0]["attention"], true);
+    assert!(!ws.join("control.sock").exists());
+    f.bad(&["desktop", "snapshot", "--open"]);
+}
+
+#[test]
+fn desktop_snapshot_quarantines_contradictory_custody_by_id() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let second = f.ok(&["enroll", "second", "--empty", "--yes"]);
+    fs::write(ws.join("machine.json"), "private-custody").unwrap();
+    let view = f.json(&["desktop", "snapshot"]);
+    let rows = view["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["id"], second);
+    assert_eq!(rows[0]["phase"], "stopped");
+    assert_eq!(rows[1]["id"], ws.file_name().unwrap().to_str().unwrap());
+    assert_eq!(rows[1]["attention"], true);
+    assert_eq!(rows[1]["mode"], "Unavailable");
+    assert_eq!(
+        fs::read_to_string(ws.join("machine.json")).unwrap(),
+        "private-custody"
+    );
+}
+#[test]
 fn operator_guidance_before_and_after_binding() {
     let f = Fixture::new();
     let missing = f.root.with_file_name("not-mounted");

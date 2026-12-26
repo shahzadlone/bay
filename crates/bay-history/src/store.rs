@@ -100,6 +100,38 @@ pub struct Point {
     pub pinned: bool,
 }
 
+/// Read a short timeline without materializing labels, trees or conversations
+/// in the display contract. Not an integrity check of saved file contents.
+pub struct RecentEvent {
+    pub sequence: u64,
+    pub cause: String,
+    pub protected: bool,
+    pub pinned: bool,
+    pub session: bool,
+    pub incomplete: bool,
+}
+
+/// Return a count and at most five retained events under one nonblocking lock.
+pub fn recent_events(ws: &Path) -> Result<(usize, Vec<RecentEvent>)> {
+    let store = Store::open(ws, FlockOperation::NonBlockingLockShared)?;
+    if store.dir.join("capture").try_exists()? {
+        return Err(Error::Invalid("capture pending"));
+    }
+    let mut events = Vec::new();
+    for (index, _) in store.retained().rev().take(5) {
+        let m = store.load(index)?;
+        events.push(RecentEvent {
+            sequence: m.sequence,
+            cause: m.cause,
+            protected: m.id == store.state.protected,
+            pinned: store.state.pins.contains(&m.id),
+            session: m.session.is_some(),
+            incomplete: m.session_issue.is_some(),
+        });
+    }
+    Ok((store.retained_count(), events))
+}
+
 /// Conversation coverage for a workspace-bearing checkpoint. The caller
 /// authenticates the encrypted envelope before capture and again on restore.
 #[derive(Clone, Copy)]
@@ -537,6 +569,12 @@ impl Store {
         Self::open(ws, FlockOperation::LockExclusive)
     }
 
+    fn retained_count(&self) -> usize {
+        self.state.rolling.len()
+            + self.state.pins.len()
+            + usize::from(!self.state.pins.contains(&self.state.protected))
+    }
+
     pub(crate) fn summary(ws: &Path) -> Result<crate::IndexSummary> {
         let store = Self::open(ws, FlockOperation::NonBlockingLockShared)?;
         let (last, _) = store
@@ -547,9 +585,7 @@ impl Store {
         Ok(crate::IndexSummary {
             latest: state.events[last].id.clone(),
             protected: state.protected.clone(),
-            retained: state.rolling.len()
-                + state.pins.len()
-                + usize::from(!state.pins.contains(&state.protected)),
+            retained: store.retained_count(),
             interrupted: store.dir.join("capture").try_exists()?,
         })
     }

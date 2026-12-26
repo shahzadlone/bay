@@ -98,6 +98,16 @@ def exercise(bay, base):
             assert time.monotonic() < deadline, report
             time.sleep(.1)
         assert terminals(failed)['shutdown']['interrupted']
+        snapshot = run('desktop', 'snapshot')
+        assert 'blocker' not in snapshot and str(base) not in snapshot
+        rows = {r['id']: r for r in json.loads(snapshot)['rows']}
+        assert rows[failed.name]['attention'] and 'supervisor needs attention' in rows[failed.name]['settings']
+        assert rows[active.name]['phase'] == 'detached' and rows[active.name]['processes'].isdigit()
+        charge = json.loads(run('resources', active.name, '--json'))['scope']['memory_bytes']
+        if charge is None:
+            assert rows[active.name]['memory'] == 'Unavailable' and rows[active.name]['memory_percent'] is None
+        else:
+            assert rows[active.name]['memory'].endswith('MiB')
         terminal(failed, b'unlink blocker; exit\r')
         run('checkpoint', '--id', failed.name)
         run('stop', failed.name)

@@ -204,6 +204,7 @@ dependencies = [
  "bay-entry",
  "bay-execution",
  "bay-history",
+ "bay-inspector-model",
  "bay-msb",
  "bay-peers",
  "bay-portable",
@@ -306,6 +307,17 @@ dependencies = [
  "thiserror",
  "uuid",
  "zstd",
+]
+
+[[package]]
+name = "bay-inspector-model"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "uuid",
 ]
 
 [[package]]

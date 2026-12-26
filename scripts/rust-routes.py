@@ -132,6 +132,11 @@ max_ttl_seconds = 3600
         edited = prefs.parent / 'home/hidden-path'
         edited.chmod(0o600)
         edited.write_text('hidden-edit')
+        snapshot = run('desktop', 'snapshot')
+        assert 'hidden-path' not in snapshot and 'hidden-edit' not in snapshot
+        rows = {r['id']: r for r in json.loads(snapshot)['rows']}
+        assert rows[other]['attention'] and rows[other]['settings'] == 'current · managed file conflict'
+        assert rows[ident]['attention'] and 'required route unavailable' in rows[ident]['settings']
         frame(b'i', 'No pending changes', 'Managed files: conflict', 'bay status --id ' + other)
         library(b'q', other)
         frame(b'p', 'BAY / Next open', 'Managed files: conflict', 'bay status --id ' + other)

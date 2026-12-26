@@ -20,6 +20,7 @@ bay-sandbox = { path = "../bay-sandbox" }
 bay-profiles = { path = "../bay-profiles" }
 bay-broker = { path = "../bay-broker" }
 bay-history = { path = "../bay-history" }
+bay-inspector-model = { path = "../bay-inspector-model" }
 bay-reconcile = { path = "../bay-reconcile" }
 bay-catalog = { path = "../bay-catalog" }
 bay-msb = { path = "../bay-msb" }
