@@ -1,6 +1,8 @@
 #!/usr/bin/env -S python3 -IB
 """Local Git receive-pack rehearsal. No remote accounts, routes or ambient Git config."""
 import argparse
+import fcntl
+import runpy
 import hashlib
 import time
 from http.server import ThreadingHTTPServer
@@ -97,6 +99,29 @@ def exercise(base, private, bay, fmt):
         if not denied:
             return json.loads(raw)
 
+    console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+
+    def inspect(*expected, plain=False, busy=False):
+        flags = ['--plain'] if plain else []
+        ui = console(bay, base, dict(env, TERM='xterm', NO_COLOR='1'), '--id', wid, *flags)
+        requests = len(server.requests)
+        try:
+            ui.resize(100, 20)
+            ui.step(None, b'| q > ' if plain else b'q quit')
+            if plain:
+                frame = ui.step(b'wip\r', b'| q > ', *expected)
+                assert b'\x1b' not in frame
+            elif busy:
+                frame = ui.step(b'W', b'Git WIP unavailable', b'q quit')
+                assert b'verified' not in frame
+            else:
+                frame = ui.step(b'W', b'BAY / Git WIP', b'Esc back', wid.encode(), *expected)
+            for private_text in (url, marker, str(root), 'backup.toml', 'refs/heads/', '/interrupted', 'daily-'):
+                assert private_text.encode() not in frame
+            assert len(server.requests) == requests
+        finally:
+            ui.abort()
+
     with ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as server:
         server.root = base / 'server'
         server.lab = SimpleNamespace(env=env)
@@ -123,6 +148,13 @@ max_ttl_seconds = 600
         wip('save')
         shelf = root / 'wip' / wid
         old_baseline = (shelf / 'latest.json').read_bytes()
+        inspect(b'Local save #1 verified', b'No recorded attempt', b'Recurring policy: none')
+        fd = os.open(shelf, os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            inspect(busy=True)
+        finally:
+            os.close(fd)
         for label in ('../main', 'a/b', 'refs/heads/main', 'a.lock', 'a\n'):
             wip(*publish, label, '-n', denied=True)
         stale = wip(*publish, 'first', '-n')['plan_id']
@@ -145,12 +177,14 @@ max_ttl_seconds = 600
         confirm = [*publish, 'first', '--confirm', preview['plan_id']]
         result = wip(*confirm)
         assert result['publication'] == 'confirmed' and result['last_confirmed']['git_commit'] == saved['git_commit']
+        inspect(b'Confirmed at send time', b'Last acknowledged save: #2', plain=True)
         assert git('show', ref + ':data', cwd=remote) == 'approved'
         assert git('for-each-ref', '--format=%(refname)', cwd=remote) == ref
         git('fsck', '--strict', cwd=remote)
         wip(*confirm, denied=True)
         assert len(server.requests) == 2
         assert wip('save')['publication'] == 'not-attempted'
+        inspect(b'Local save #3 verified', b'No recorded attempt', b'Last acknowledged save: #2')
         git('update-ref', ref + '-taken', saved['git_commit'], cwd=remote)
         replay = wip(*publish, 'first-taken', '-n')['plan_id']
         wip(*publish, 'first-taken', '--confirm', replay, denied=True)
@@ -164,6 +198,7 @@ max_ttl_seconds = 600
             wip(*publish, 'interrupted', '--confirm', plan, denied=True)
         current = wip('status')
         assert current['publication'] == 'attempted-unconfirmed' and current['last_confirmed'] == second
+        inspect(b'Upload: Unconfirmed', b'Last acknowledged save: #3')
         assert current['last_attempt']['reference'].endswith('/interrupted')
         assert git('rev-parse', current['last_attempt']['reference'], cwd=remote) == second['git_commit']
         assert len(server.requests) == 7 and wip('save', '--if-changed')['outcome'] == 'unchanged'
@@ -218,6 +253,7 @@ max_ttl_seconds = 600
             path.write_bytes(saved_record)
             assert wip('status')['publication'] == 'attempted-unconfirmed'
         baseline.unlink()
+        inspect(b'Missing baseline', b'Do not resend')
         for remove_summary in (False, True):
             if remove_summary:
                 summary.unlink()
@@ -328,6 +364,7 @@ max_ttl_seconds = 600
         server.delay = False
         assert published['schedule']['next_allowed'] >= server.before_reply + 300
         assert published['publication'] == 'confirmed'
+        inspect(b'Confirmed at send time', b'Recurring policy: authorized; readiness not checked')
         assert 'reservations' in json.loads(summary.read_bytes())[1]
         sent_summary = summary.read_bytes()
         sent_baseline = baseline.read_bytes()
@@ -381,6 +418,7 @@ max_ttl_seconds = 600
         wip(*tick, denied=True)
         assert wip('status')['schedule']['state'] == 'paused'
         assert wip('status')['publication'] == 'attempted-unconfirmed'
+        inspect(b'Upload: Unconfirmed', b'Recurring policy: paused', plain=True)
         tick = authorize()
         wip('unschedule')
         wip(*tick, denied=True)
@@ -390,6 +428,7 @@ max_ttl_seconds = 600
         (project / 'data').write_text('local only')
         result = wip('save')
         assert result['publication'] == 'unavailable' and result['latest']['sequence'] > second['sequence']
+        inspect(b'Upload: Unavailable', b'Recurring policy: disabled')
         assert wip('save', '--if-changed')['outcome'] == 'unchanged'
         wip(*publish, 'unavailable', '-n', denied=True)
         assert not (root / 'workspaces' / wid / 'broker.json').exists()

@@ -1164,6 +1164,8 @@ After Stop, use `bay restore "$point" --id project -n` to review returning to th
 
 ### Recover work in progress as Git
 
+Press **W** in `bay -i`, search `:git wip`, or type `wip` in plain mode. Bay verifies the latest local bundle on demand and shows its save number, upload evidence and recurring policy without displaying host paths, account names, URLs or ref names. This can take time for a large bundle. Lowercase **w** is still Watch. An older acknowledged save does not cover a newer one. This view does not compare current edits, check a timer or contact a remote.
+
 A Git bundle is for recovering the working tree **and its reachable Git history** on another machine. It is not a workspace checkpoint or a copy of the private home. In a Process Bay with a committed repository at the root, pause writers, then use:
 
 ```sh

@@ -33,6 +33,7 @@ r   Review model, Git and package routes, status and expiry. No changes.
 A   Check broker audit space and unknown outcomes. No route names.
 K   Check sealed inputs for missing captures. Counts only.
 T   Inspect transition receipts on a stopped workspace. No private paths.
+W   Verify the latest Git WIP save and check local upload records. No network.
 t   List retained Trials for this parent, including expired and promoted attempts.
 o   Inspect peer channels and matching local limits without opening messages.
 O   Review checking the peer queue. Can retire expired or revoked offers.
@@ -545,6 +546,24 @@ fn trials(root: &Path, row: &Value) -> Result<String> {
     Ok(report)
 }
 
+fn wip(root: &Path, row: &Value) -> Result<String> {
+    let unavailable = |_| {
+        crate::Error::Refused(
+            "Git WIP unavailable. Refresh and inspect in a private host shell.".into(),
+        )
+    };
+    let _registry = crate::store::DirectoryLock::Shared
+        .acquire(root)
+        .map_err(unavailable)?;
+    let cfg = current(root, row).map_err(unavailable)?;
+    let report = crate::wip::overview(root, &cfg).map_err(unavailable)?;
+    require!(
+        current(root, row).map_err(unavailable)? == cfg,
+        "Workspace changed. Refresh first."
+    );
+    Ok(format!("Bay: {}\n{report}", cfg.id))
+}
+
 fn transitions(root: &Path, row: &Value) -> Result<String> {
     let ws = root.join("workspaces").join(text(row, "id"));
     let _guard = runtime::inspect_stopped(&ws).map_err(|_| {
@@ -637,6 +656,10 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
         ("trials", Some(row)) => {
             summary = trials(root, row)?;
             ("Trials", summary.as_str())
+        }
+        ("wip", Some(row)) => {
+            summary = wip(root, row)?;
+            ("Git WIP", summary.as_str())
         }
         ("transitions", Some(row)) => {
             summary = transitions(root, row)?;

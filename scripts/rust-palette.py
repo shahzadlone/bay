@@ -134,8 +134,10 @@ def review_times(ui, ident):
 
 
 def pointer(ui, ident):
-    ui.palette(b':', b'Review joining', b'Open', b'Inspect', b'Changes')
+    ui.palette(b':', b'Review joining', b'Open', b'Inspect', b'Git WIP')
     assert b'\x1b[?1003h' in ui.captured
+    ui.palette(b'\x1b[6~', b'Changes', b'Apply')
+    ui.palette(b'\x1b[5~', b'Review joining')
     ui.quiet()
     # SGR motion previews Start without stealing keyboard focus from Open.
     over_start = b'\x1b[<35;6;4M'
@@ -346,6 +348,9 @@ def compact(ui, ident):
         assert b'Confirm rename' not in ui.captured
     ui.resize(54, 10)
     ui.step(b'R', QUIT)
+    ui.palette(b':git wip', b'Verify local bundle', b'Enter select')
+    ui.step(ENTER, b'BAY / Git WIP', BACK, ident, b'No recorded Git WIP save')
+    ui.step(ESC, QUIT)
     ui.palette(b':settings', b'Compare proposed', b'Enter select')
     ui.step(ENTER, b'BAY / Settings', BACK, ident)
     ui.step(ESC, QUIT)
@@ -379,6 +384,7 @@ def plain(bay, base, env, ids, run):
             step(b'/\r', b'> ' + ids[1])
             step(b'r\r', b'atlas-other', b'> ' + ids[1])
             step(b'plan\r', ids[1], b'Edits stay in this copy')
+            step(b'wip\r', ids[1], b'No recorded Git WIP save')
             step(b'settings\r', ids[1], b'Approved generation', b'bay config refresh --id ' + ids[1])
             prefs = Path(env['BAY_HOME']) / 'workspaces' / ids[1].decode() / 'bay.toml'
             original = prefs.read_bytes()

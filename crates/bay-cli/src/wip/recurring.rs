@@ -107,6 +107,18 @@ pub(super) fn confirmation(dir: &Path, workspace: Uuid) -> Result<Option<String>
     Ok(None)
 }
 
+pub(super) fn overview(dir: &Path, workspace: Uuid) -> &'static str {
+    match read(dir) {
+        Ok(None) => "none",
+        Ok(Some(policy)) if policy.workspace == workspace => match policy.state {
+            State::Ready => "authorized; readiness not checked",
+            State::Paused => "paused",
+            State::Disabled => "disabled",
+        },
+        _ => "unavailable",
+    }
+}
+
 pub(super) fn status(dir: &Path) -> Value {
     match read(dir) {
         Ok(Some(p)) => json!({"id":p.id,"state":p.state,"account":p.account,"url":p.url,

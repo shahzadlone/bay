@@ -65,6 +65,12 @@ const ACTIONS: &[Action] = &[
     ),
     action(
         "Inspect",
+        "W",
+        "Git WIP",
+        "Verify local bundle and upload evidence. No network.",
+    ),
+    action(
+        "Inspect",
         "z",
         "Resources",
         "Read usage, host headroom and a minute of samples.",
@@ -341,7 +347,7 @@ impl Context<'_> {
             _ if row["unavailable"] == true => Some("Check bay.lock"),
             _ if !native && !matches!(key, "Enter" | "s" | "S") => Some("Not for legacy VMs"),
             "T" if phase != "stopped" => Some("Stop workspace first"),
-            "p" | "r" | "i" | "o" | "A" | "K" | "T" | "t" | "G" => {
+            "p" | "r" | "i" | "o" | "A" | "K" | "T" | "t" | "G" | "W" => {
                 (width < 40).then_some("Enlarge to 40 columns")
             }
             "z" => (width < 50 || height < 8).then_some("Enlarge to 50x8"),

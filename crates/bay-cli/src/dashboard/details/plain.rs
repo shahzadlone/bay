@@ -60,7 +60,7 @@ pub(in crate::dashboard) fn browse(
     let mut stdin = io::stdin().lock();
     loop {
         print!(
-            "list | /text | plan | history | git | resources | storage | traffic | recovery | settings | transitions | trials | groups | channels | routes | audit | sealed | r | q > "
+            "list | /text | plan | history | git | wip | resources | storage | traffic | recovery | settings | transitions | trials | groups | channels | routes | audit | sealed | r | q > "
         );
         io::stdout().flush()?;
         input.clear();
@@ -83,7 +83,7 @@ pub(in crate::dashboard) fn browse(
                 }
                 selection.filter(&inventory.items);
             }
-            "plan" | "settings" | "routes" | "audit" | "sealed" | "git" | "resources"
+            "plan" | "settings" | "routes" | "audit" | "sealed" | "git" | "wip" | "resources"
             | "storage" | "traffic" | "recovery" | "channels" | "transitions" | "trials"
             | "groups" | "history" | "history sessions" | "history issues"
             | "history protected" | "history pinned" | "history beginning" | "history manual"
@@ -123,6 +123,7 @@ pub(in crate::dashboard) fn browse(
                     )
                     .map(|(body, _)| body),
                     "settings" => super::settings(root, row),
+                    "wip" => super::wip(root, row),
                     "routes" => access::review(root, row),
                     "audit" => access::audit(root, row),
                     "sealed" => access::sealed(root, row),

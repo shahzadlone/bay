@@ -258,6 +258,60 @@ fn previous(dir: &Path, cfg: &Config) -> Result<Option<Save>> {
     Ok(Some(receipt.latest))
 }
 
+fn missing_baseline(dir: &Path, prior: Option<&Save>) -> Result<bool> {
+    Ok(prior.is_none()
+        && (workspace::present(&dir.join("schedule.json"))?
+            || workspace::present(&dir.join("publication.json"))?
+            || publish::inventory(dir)?.is_some()))
+}
+
+/// Explicit local inspection only. Never forward a URL, label, account,
+/// repository path, Git message or private diagnostic to a shared terminal.
+pub(crate) fn overview(root: &Path, cfg: &Config) -> Result<String> {
+    let shelf = root.join("wip");
+    let dir = shelf.join(cfg.id.to_string());
+    let empty = "No recorded Git WIP save. Checkpoints are separate.";
+    for path in [&shelf, &dir] {
+        if !workspace::present(path)? {
+            return Ok(empty.into());
+        }
+        store::private(path)?;
+    }
+    let _guard = store::DirectoryLock::Shared.acquire(&dir)?;
+    let prior = previous(&dir, cfg)?;
+    if missing_baseline(&dir, prior.as_ref())? {
+        return Ok("Missing baseline. Restore the verified shelf. Do not resend.".into());
+    }
+    let Some(save) = prior else {
+        return Ok(empty.into());
+    };
+    let publication = publish::status(&dir, Some(&save));
+    let sent = match publication
+        .as_ref()
+        .ok()
+        .and_then(|p| p["publication"].as_str())
+    {
+        Some("confirmed") => "Confirmed at send time. Remote not rechecked.",
+        Some("attempted-unconfirmed") => "Unconfirmed. Check the remote before another upload.",
+        Some("not-attempted") => "No recorded attempt for this save.",
+        _ => "Unavailable. Reconcile records before any upload.",
+    };
+    let schedule = recurring::overview(&dir, cfg.id);
+    let mut report = format!(
+        "Local save #{} verified ({} bytes)\nUpload: {sent}\nRecurring policy: {schedule}\n",
+        save.sequence, save.bytes
+    );
+    if let Ok(status) = &publication {
+        if let Some(number) = status["last_confirmed"]["sequence"].as_u64() {
+            use std::fmt::Write;
+            writeln!(report, "Last acknowledged save: #{number}").unwrap();
+        }
+    }
+    report.push_str("Not a checkpoint or a check of current edits.\nNo remote query. No timer check.\nPrivate details: bay wip status --id ");
+    report.push_str(&cfg.id.to_string());
+    Ok(report)
+}
+
 pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let (status, changed) = match args {
         [s, ..] if matches!(s.as_str(), "publish" | "schedule") => (true, false),
@@ -295,11 +349,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         return recurring::disable(&dir, cfg);
     }
     let prior = previous(&dir, cfg)?;
-    if prior.is_none()
-        && (workspace::present(&dir.join("schedule.json"))?
-            || workspace::present(&dir.join("publication.json"))?
-            || publish::inventory(&dir)?.is_some())
-    {
+    if missing_baseline(&dir, prior.as_ref())? {
         require!(
             args[0] == "status",
             "missing WIP baseline; restore the verified local shelf first"
