@@ -854,6 +854,112 @@ fn trash_keeps_private_history_and_never_changes_the_host() {
 }
 
 #[test]
+fn policy_audit_distinguishes_interrupted_intents_and_rejects_untrusted_rows() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let path = ws.join("broker-audit.jsonl");
+    let audit = ["policy", "audit"];
+    let unknown = ["policy", "audit", "--unknown"];
+    assert_eq!(f.json(&audit), serde_json::json!([]));
+    assert!(!path.exists());
+    f.ok(&[
+        "policy",
+        "grant-model",
+        "chat",
+        "--url",
+        "https://example.org/v1/chat/completions",
+        "--model",
+        "test",
+        "--ttl",
+        "5m",
+    ]);
+    f.ok(&["policy", "revoke", "chat"]);
+    let report = f.json(&audit);
+    assert_eq!(report[0]["outcome"], "approved");
+    assert_eq!(report[1]["outcome"], "revoked");
+    assert_eq!(f.json(&unknown), serde_json::json!([]));
+    assert!(!report.to_string().contains("example.org"));
+    let text = read(&path);
+    let mut lines = text.lines();
+    let intent = lines.next().unwrap();
+    let completion = lines.next().unwrap();
+    let revoked = lines.next().unwrap();
+    fs::write(&path, format!("{intent}\n{revoked}\n")).unwrap();
+    let unresolved = f.json(&unknown);
+    assert_eq!(unresolved[0]["outcome"], "unknown");
+    assert_eq!(unresolved[0]["correlation"], report[0]["correlation"]);
+    assert!(unresolved[0]["completed_at"].is_null());
+    assert_eq!(unresolved.as_array().unwrap().len(), 1);
+    fs::write(&path, format!("{intent}\n{revoked}\n{completion}\n")).unwrap();
+    assert_eq!(f.json(&audit), report);
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    for invalid in [
+        format!("{intent}\n{completion}"),
+        format!("{completion}\n"),
+        format!("{intent}\n{completion}\n{completion}\n"),
+        format!("{intent}\n{}\n", completion.replace("chat\"", "other\"")),
+        format!("{intent}\n{{\"secret\":\"do-not-print\"}}\n"),
+        format!(
+            "{}\n",
+            intent.replace(id, "00000000-0000-4000-8000-000000000001")
+        ),
+    ] {
+        fs::write(&path, invalid).unwrap();
+        let out = f.run(&unknown);
+        assert!(!out.status.success() && out.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("do-not-print"));
+    }
+    let mut all = serde_json::from_str::<Value>(revoked).unwrap();
+    for field in ["slot", "operation", "expires"] {
+        all[field] = Value::Null;
+    }
+    fs::write(&path, format!("{all}\n")).unwrap();
+    assert_eq!(f.json(&audit)[0]["outcome"], "revoked");
+    for field in ["epoch", "slot", "operation", "expires"] {
+        let mut damaged = all.clone();
+        damaged.as_object_mut().unwrap().remove(field);
+        fs::write(&path, format!("{damaged}\n")).unwrap();
+        f.bad(&audit);
+    }
+    fs::write(&path, text).unwrap();
+    let lock = ws.join("bay.lock");
+    let original = read(&lock);
+    for kind in ["microvm", "fullvm"] {
+        let mut cfg: toml::Table = toml::from_str(&original).unwrap();
+        cfg["barrier"]["kind"] = kind.into();
+        cfg["barrier"]
+            .as_table_mut()
+            .unwrap()
+            .insert("image".into(), "a".repeat(64).into());
+        cfg["network"]["mode"] = "off".into();
+        cfg["workspace"]["exchange"] = false.into();
+        fs::write(&lock, toml::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(f.json(&audit), report);
+        assert_eq!(f.json(&unknown), serde_json::json!([]));
+        f.bad(&["policy", "revoke", "--all"]);
+        f.bad(&[
+            "policy",
+            "grant-model",
+            "chat",
+            "--url",
+            "https://example.org/v1/chat/completions",
+            "--model",
+            "demo",
+            "--ttl",
+            "1m",
+        ]);
+    }
+    fs::write(lock, original).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    f.bad(&audit);
+    let held = ws.join("held");
+    fs::rename(&path, &held).unwrap();
+    fs::set_permissions(&held, fs::Permissions::from_mode(0o600)).unwrap();
+    std::os::unix::fs::symlink(held, path).unwrap();
+    f.bad(&audit);
+}
+
+#[test]
 fn route_review_binds_session_scope_and_survives_no_intervening_policy_change() {
     let f = Fixture::new();
     let ws = f.enroll();
