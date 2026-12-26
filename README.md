@@ -355,7 +355,7 @@ bay checkpoint unpin cp-018                      # Return it to normal retention
 
 A paired save captures both sides. In the [Rust preview](docs/reference/rust.md#encrypted-conversation-checkpoints), `bay checkpoint` and normal Stop automatically include the selected, saved host-managed OMP or Pi conversation. **+ encrypted session** means it was saved. A warning means the files were saved without the requested conversation. Save the recovery key separately with `bay checkpoint key --out /private/session.key -n`, then confirm the reviewed plan.
 
-In `bay -i` → History → **r**, choose Everything, Workspace only, Conversation only or Open as a new Bay. `bay restore POINT --session-only -n` previews a fresh conversation without switching away from the current one. Plain `bay restore POINT` still restores files only.
+In `bay -i` → History → **r**, **Workspace only** is selected first. Hover or move with `j`/`k` to compare Everything, Conversation only and Open as a new Bay. Click or press Enter to preview, not confirm. `bay restore POINT --session-only -n` previews a fresh conversation without switching away from the current one. Plain `bay restore POINT` still restores files only.
 
 To recover files, choose **one** destination and inspect the preview:
 

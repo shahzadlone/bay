@@ -3,7 +3,7 @@ use crate::{Result, sealed::session};
 use bay_history::Point;
 use crossterm::{
     cursor,
-    event::KeyCode,
+    event::{self, Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind},
     execute,
     terminal::{Clear, ClearType},
 };
@@ -25,20 +25,20 @@ enum Mode {
 
 const OPTIONS: &[(Mode, &str, [&str; 3])] = &[
     (
-        Mode::Everything,
-        "Everything",
-        [
-            "Import a fresh conversation, then replace workspace files.",
-            "The import stays even if file restore fails. It is not selected.",
-            "Live mode replaces host files. Stop external writers first.",
-        ],
-    ),
-    (
         Mode::Workspace,
         "Workspace only",
         [
             "Replace workspace files, including Git metadata, from this checkpoint.",
             "Leave conversations, the current selection and private home unchanged.",
+            "Live mode replaces host files. Stop external writers first.",
+        ],
+    ),
+    (
+        Mode::Everything,
+        "Everything",
+        [
+            "Import a fresh conversation, then replace workspace files.",
+            "The import stays even if file restore fails. It is not selected.",
             "Live mode replaces host files. Stop external writers first.",
         ],
     ),
@@ -62,6 +62,13 @@ const OPTIONS: &[(Mode, &str, [&str; 3])] = &[
     ),
 ];
 
+struct Pointer;
+impl Drop for Pointer {
+    fn drop(&mut self) {
+        let _ = execute!(io::stdout(), event::DisableMouseCapture);
+    }
+}
+
 fn choose(point: &Point) -> Result<Option<(Mode, &'static str)>> {
     let size @ (width, height) = terminal::size()?;
     require!(
@@ -69,6 +76,8 @@ fn choose(point: &Point) -> Result<Option<(Mode, &'static str)>> {
         "Enlarge terminal for restore options"
     );
     let mut out = io::stdout().lock();
+    let _pointer = Pointer;
+    execute!(out, event::EnableMouseCapture)?;
     let mut at = 0;
     loop {
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
@@ -82,13 +91,50 @@ fn choose(point: &Point) -> Result<Option<(Mode, &'static str)>> {
             writeln!(out, " {line}\r")?;
         }
         writeln!(out, " External key? Use the CLI with --key.\r")?;
-        write!(out, " j/k or arrows move / Enter preview / Esc cancel")?;
+        write!(
+            out,
+            " Hover or j/k for details / click or Enter previews / Esc cancels"
+        )?;
         out.flush()?;
-        match review_key(size)? {
-            Some(KeyCode::Down | KeyCode::Char('j')) => at = (at + 1).min(OPTIONS.len() - 1),
-            Some(KeyCode::Up | KeyCode::Char('k')) => at = at.saturating_sub(1),
-            Some(KeyCode::Enter) => return Ok(Some((mode, title))),
-            _ => return Ok(None),
+        loop {
+            let event = super::super::modal_event()?;
+            if terminal::size()? != size {
+                return Ok(None);
+            }
+            match event {
+                Event::Mouse(mouse) if mouse.modifiers.is_empty() => {
+                    let Some(index) = usize::from(mouse.row)
+                        .checked_sub(1)
+                        .filter(|index| *index < OPTIONS.len())
+                    else {
+                        continue;
+                    };
+                    if mouse.column >= width.saturating_sub(1) {
+                        continue;
+                    }
+                    match mouse.kind {
+                        MouseEventKind::Moved if at != index => at = index,
+                        MouseEventKind::Down(MouseButton::Left) => {
+                            let (choice, label, _) = OPTIONS[index];
+                            return Ok(Some((choice, label)));
+                        }
+                        _ => continue,
+                    }
+                }
+                Event::Key(key) if key.kind == KeyEventKind::Press && key.modifiers.is_empty() => {
+                    match key.code {
+                        KeyCode::Down | KeyCode::Char('j') => at = (at + 1).min(OPTIONS.len() - 1),
+                        KeyCode::Up | KeyCode::Char('k') => at = at.saturating_sub(1),
+                        KeyCode::Enter => return Ok(Some((mode, title))),
+                        _ => return Ok(None),
+                    }
+                }
+                Event::Key(_) | Event::Resize(..) | Event::Paste(_) | Event::FocusLost => {
+                    return Ok(None);
+                }
+                _ => continue,
+            }
+            break;
         }
     }
 }

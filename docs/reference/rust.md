@@ -356,7 +356,9 @@ bay restore POINT --include-session -n
 bay restore POINT --new-bay experiment -n
 ```
 
-In `bay -i`, press **h**, select a conversation point, press **r** and choose **Everything**, **Workspace only**, **Conversation only** or **Open as a new Bay**. Review each page; uppercase **Y** on the last page confirms. On the CLI substitute `--confirm PLAN_ID` for `-n`. A new Bay gets a private Draft, the source barrier, shell startup, network off, a fresh UUID and a new protected Beginning. Only the project and imported conversation travel, not home settings, installed agent tools or access grants. The new ID is selected only there. Review and configure the native entry before launching it. Use the original adapter and directory hints below to verify the new Beginning while its entry is a shell.
+In `bay -i`, press **h**, select a conversation point and press **r**. **Workspace only** is selected first, matching plain `bay restore`. Hover or move with the arrows or `j`/`k` to compare **Everything**, **Conversation only** and **Open as a new Bay**. Click or press Enter to start review. Only uppercase **Y** on the last page confirms. On the CLI substitute `--confirm PLAN_ID` for `-n`.
+
+A new Bay gets a private Draft, the source barrier, shell startup, network off, a fresh UUID and a new protected Beginning. Only the project and imported conversation travel, not home settings, installed agent tools or access grants. The new ID is selected only there. Review and configure the native entry before launching it. Use the original adapter and directory hints below to verify the new Beginning while its entry is a shell.
 
 Private notes are restored as `/home/dev/.bay/recovered-notes/NEW_ID`; the current `private-note` is never overwritten. `private_note_bytes` in the inventory marks a note-bearing snapshot (adapter version 5). Use `--key` on the CLI for separately keyed points. For a mixed history, `bay checkpoint verify --all --include-session --key "$keys/session"` uses the local managed key for automatic points and the supplied key for explicit ones. Without `--include-session`, `--key` tests only the supplied key, even if a local copy exists.
 
