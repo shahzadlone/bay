@@ -37,6 +37,26 @@
 **Cost.** Use the [phase procedure](#d6--where-the-cpu-time-went) below and omit `--phases "$fixture"` for the short session. Three samples, native → Draft, median / p95 wall ms: Git 9.44 / 10.21 → 8.86 / 9.77, incremental Rust 18.61 / 18.78 → 18.30 / 18.48, watcher 0.059 / 0.062 → 0.074 / 0.075. Whole-scope CPU including launch and Stop 159.56 → 201.60 ms (+26%). Warm edit CPU medians 32.41 → 31.51 ms repeated and 33.49 → 34.23 ms varied. This small sample cannot establish a general overhead percentage.
 
 <details>
+<summary>What costs time in a short session?</summary>
+
+Same `5836fd84` host, no runtime changes. Repeat the [guarded phase command](#d6--where-the-cpu-time-went) three times per fixture, alternating `repeated` and `varied`. Each invocation uses a fresh registry, native then Draft, one cold edit and three warm edits. Whole-scope CPU includes the driver and descendants. Each cell is **median / maximum** in ms across three invocations, not a fleet estimate.
+
+| Fixture | Boundary | Native CPU | Draft CPU | Native wall | Draft wall |
+|---|---|---:|---:|---:|---:|
+| Repeated | Launch to shell reply | 1.97 / 2.22 | 27.95 / 28.90 | 1.78 / 2.28 | 39.12 / 39.55 |
+| Repeated | First edit | 53.75 / 54.65 | 53.06 / 55.38 | 53.68 / 54.18 | 52.95 / 54.94 |
+| Repeated | Stop with save | — | 22.50 / 23.08 | — | 34.94 / 35.45 |
+| Varied | Launch to shell reply | 2.08 / 2.11 | 42.50 / 42.99 | 1.88 / 1.92 | 57.77 / 58.09 |
+| Varied | First edit | 54.67 / 54.82 | 53.63 / 55.34 | 54.30 / 54.33 | 53.43 / 54.85 |
+| Varied | Stop with save | — | 49.57 / 51.29 | — | 63.75 / 64.07 |
+
+`launch_to_shell` ends after a shell builtin answers, not when the PTY appears. The old `first_command` measured this handshake. `first_edit` includes starting Python, installing the watcher, replacing the source, observing the rename, Git status, hashing and Rust metadata compilation. Workload outputs matched, including the cold edit. `stop_after_edits` ends at ordinary Stop acknowledgment. The driver separately verified the new checkpoint, changed tree and Beginning parent before any later save. Native has no matching durable checkpoint operation.
+
+The measurable premium here was at the two ends of a session, not the first edit. Reattach to a trusted running Draft to avoid repeated launches; detach is **not** a durable Stop. The larger Git object also changes the varied fixture. These intervals exclude result collection and detach; adding them does not reproduce `bay exec` batch timing. The short-session target remains open.
+
+</details>
+
+<details>
 <summary>Run a fresh comparison on a quiet Linux host</summary>
 
 Use a dedicated unprivileged test account. Verify the archive, host and image first using the [independent-pin procedure](reference/rust.md#build-a-private-preview-kit). Set `KIT` to that extraction, `OMP` to the verified native executable, `MODEL` to the pinned Qwen3 1.7B Q8_0 GGUF and `BAY_E2E_FIXTURES` to an absolute trusted fixture directory with `bin/herdr`, `llama/llama-server` and its libraries. Require the same first-party test sources throughout. Validate tool provenance separately. Never use an existing Herdr server or a logged-in home. Use [the isolation and recovery checklist](planning/daily-agent.md#qualification-boundary) first.

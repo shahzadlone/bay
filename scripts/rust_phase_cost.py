@@ -41,10 +41,11 @@ def guarded(bay):
 
 
 def session(prefix, work, samples, env, src, measure):
-    # Step zero warms the exact same commands before the first measured edit.
-    script = ("def steps():\n    yield 0\n    for i in range(1, %d):\n"
+    # WORK drops step zero from its output. Keep the first edit in the
+    # native/Draft comparison even though it is outside the warm sample.
+    script = ("def steps():\n    yield 1\n    for i in range(2, %d):\n"
               "        print('STEP_READY', flush=True)\n        input()\n        yield i\n"
-              "    print('STEP_READY', flush=True)\n    input()\nSTEPS = steps()\n" % (samples + 1)) + work
+              "    print('STEP_READY', flush=True)\n    input()\nSTEPS = steps()\n" % (samples + 2)) + work
     (src / 'work.py').write_text(script)
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 32, 132, 0, 0))
@@ -75,14 +76,17 @@ def session(prefix, work, samples, env, src, measure):
         os.write(master, b"printf 'MEASURE_%s\\n' ONLINE\n")
         read_until(b'MEASURE_ONLINE')
 
+    def first_edit():
+        os.write(master, b"python3 -IB work.py && printf 'MEASURE_%s\\n' COMPLETE\n")
+        read_until(b'STEP_READY')
+
     def step():
         os.write(master, b'\n')
         read_until(b'STEP_READY')
 
     try:
         startup = measure(launch)
-        os.write(master, b"python3 -IB work.py && printf 'MEASURE_%s\\n' COMPLETE\n")
-        read_until(b'STEP_READY')
+        first = measure(first_edit)
         edits = [measure(step) for _ in range(samples)]
         os.write(master, b'\n')
         output = read_until(b'MEASURE_COMPLETE')
@@ -90,7 +94,7 @@ def session(prefix, work, samples, env, src, measure):
         os.write(master, b'exit\n' if native else b'\x1d')
         if proc.wait(timeout=8):
             raise RuntimeError('terminal did not retire cleanly')
-        return startup, edits, {key: [r[2] for r in rows] for key, rows in results.items()}
+        return startup, first, edits, {key: [r[2] for r in rows] for key, rows in results.items()}
     finally:
         try:
             if proc is not None and proc.returncode is None:
@@ -138,16 +142,20 @@ def phases(bay, ident, ws, src, env, run, samples, work, group, cpu_us, summary)
     expected = None
     for side, prefix, directory in [('native', ['/bin/bash', '--norc', '+m', '-i'], src),
                                     ('draft', [bay, 'open', '--id', ident], ws / 'project')]:
-        launch, rows, actual = session(prefix, work, samples, env, directory, measure)
+        launch, first, rows, actual = session(prefix, work, samples, env, directory, measure)
         if expected is not None and actual != expected:
             raise RuntimeError('native and Draft edit results differ')
         expected = actual
-        sides[side] = dict(first_command=launch, warm_edit=summarize(rows))
+        sides[side] = dict(launch_to_shell=launch, first_edit=first, warm_edit=summarize(rows))
     if 'incremental' not in expected:
         raise RuntimeError('provide --sysroot for incremental Rust')
     stop = measure(lambda: command('stop'))
-    if len(history()) != 2:
-        raise RuntimeError('expected Beginning and one Stop')
+    points = history()
+    if (len(points) != 2 or points[0]['cause'] != 'stop' or points[1]['cause'] != 'beginning'
+            or points[0]['parent'] != points[1]['id'] or points[0]['tree_sha256'] == points[1]['tree_sha256']):
+        raise RuntimeError('expected Beginning and one changed Stop')
+    # Verify the timed Stop outside its measurement, before any later saves.
+    command('checkpoint', 'verify', points[0]['id'])
     # Repeated saves of one unchanged tree isolate retained point count from
     # growth in unique project bytes. Verify all points outside each timing.
     series = []
