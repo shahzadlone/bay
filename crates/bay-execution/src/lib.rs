@@ -7,6 +7,7 @@ pub use group::{
 };
 mod progress;
 pub mod resources;
+pub mod terminals;
 pub use progress::{TRANSFER_ADVANCE, TRANSFER_INSPECT, TransferPhase, TransferProgress};
 mod pipes;
 mod transfer;
@@ -29,6 +30,8 @@ pub enum Error {
     Transfer(State),
     #[error("resource observation unavailable: {0:?}")]
     Resources(State),
+    #[error("terminal observation unavailable: {0:?}")]
+    Terminals(State),
 }
 pub fn run(
     command: &mut std::process::Command,
@@ -114,6 +117,11 @@ pub struct Provision {
 #[derive(Deserialize, Serialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    Terminals {
+        owner: String,
+        workspace: Uuid,
+        generation: u64,
+    },
     Resources {
         owner: String,
         workspace: Uuid,

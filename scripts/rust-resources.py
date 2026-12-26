@@ -68,11 +68,28 @@ def exercise(bay, root, delegated):
     api = runpy.run_path(str(Path(__file__).with_name('rust-adapter.py')))
     binding = dict(op='resources', workspace=ident, owner=run('owner'),
                    generation=json.loads(run('status', ident, '--json'))['generation'])
+    def occupancy(primary=None, viewers=0, epoch=None):
+        with api['connect'](bay, env, ['terminal_occupancy_v1'], ['terminals', ident]) as client:
+            result, data, err = api['call'](client, dict(binding, op='terminals'))
+            assert result['state'] == 'ready' and not err
+            value = json.loads(data)
+            assert value['workspace_id'] == ident and value['generation'] == binding['generation']
+            observed = value['occupancy']
+            if primary is None:
+                assert observed == {'state': 'stopped'}, observed
+            else:
+                assert observed == dict(state='observed', run_epoch=epoch or first['run_epoch'], primary=primary,
+                                        viewers=viewers, attached=0, shells=0,
+                                        request_pending=False, needs_attention=False), observed
+            denied, data, err = api['call'](client, binding)
+            assert denied['state'] == 'policy_denied' and not data and not err
+
     for required in ([], ['batch']):
         denied = subprocess.run([bay, 'adapter', 'resources', ident], env=env, cwd=root, timeout=5,
                                 input=api['frame'](1, dict(major=1, required=required)), capture_output=True)
         assert denied.returncode and not denied.stdout
     stopped()
+    occupancy()
     indicator = run('status', ident, '--compact', '--git')
     assert indicator.startswith('meter / Draft | process | stopped') and 'Git:' in indicator
     assert '\n' not in indicator and '\x1b' not in indicator and str(root) not in indicator
@@ -92,6 +109,25 @@ def exercise(bay, root, delegated):
             assert first['scope']['cpu_percent'] is None and first['scope']['cpu_us'] > 0
             assert read() == first, 'two clients got different samples in one period'
             assert json.loads(run('terminals', '--id', ident))['shutdown']['epoch'] == first['run_epoch']
+            occupancy('controlled')
+            with pane('watch', '--id', ident) as (leave, shown, _, _):
+                shown(b'private-marker')
+                occupancy('controlled', viewers=1)
+                with socket.socket(socket.AF_UNIX) as slow:
+                    directory = os.open(ws, os.O_DIRECTORY)
+                    try:
+                        slow.connect(f'/proc/self/fd/{directory}/control.sock')
+                    finally:
+                        os.close(directory)
+                    slow.settimeout(2)
+                    slow.sendall(f"occupancy {binding['owner']} {ident} {binding['generation']}".encode())
+                    time.sleep(.06)
+                    leave(b'\x1d')
+                    closed_at = time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1_000_000
+                    time.sleep(.04)
+                    slow.sendall(b'\n')
+                    prior = json.loads(slow.makefile('rb').readline())
+                    assert not prior['occupancy']['viewers'] or prior['monotonic_ms'] <= closed_at
             with socket.socket(socket.AF_UNIX) as control:
                 directory = os.open(ws, os.O_DIRECTORY)
                 try:
@@ -162,11 +198,14 @@ def exercise(bay, root, delegated):
                 assert second['scope']['memory_bytes'] < first['scope']['memory_bytes']
             send(b'\x1d')
         assert run('status', '--compact', ident) == 'meter / Draft | process | detached'
+        occupancy('detached')
         run('stop', 'meter')
         stopped()
+        occupancy()
         run('start', 'meter')
         fresh = read()
         assert fresh['run_epoch'] != first['run_epoch'] and fresh['scope']['cpu_percent'] is None
+        occupancy('absent', epoch=fresh['run_epoch'])
         run('stop', 'meter')
         stopped()
         print('Resources: stopped, cgroup CPU, two readers, freeze, live input, release and restart passed;',

@@ -125,6 +125,50 @@ fn observing_new_configuration_retires_the_old_meter_even_after_rollback() {
 }
 
 #[test]
+fn terminal_observers_do_not_inherit_resource_or_batch_access() {
+    use bay_execution::terminals::{FEATURE, Occupancy};
+    let host = Host::new();
+    let target = host.connect().inspect(host.id);
+    let mut pipe = host.pipe(&["terminals", &host.id.to_string()], FEATURE);
+    let observed = pipe
+        .client
+        .terminals(&target.owner, host.id, target.generation)
+        .unwrap();
+    assert_eq!(observed.occupancy, Occupancy::Stopped);
+    let request = || Action::Terminals {
+        workspace: host.id,
+        owner: target.owner.clone(),
+        generation: target.generation,
+    };
+    let resources = Action::Resources {
+        workspace: host.id,
+        owner: target.owner.clone(),
+        generation: target.generation,
+    };
+    for (op, input) in [
+        (request(), &b"x"[..]),
+        (resources, &[][..]),
+        (
+            exec(&target, Uuid::new_v4(), "touch forbidden", 1000),
+            &[][..],
+        ),
+    ] {
+        let (reply, out, err) = pipe.call(op, input);
+        assert_eq!(reply.state, State::PolicyDenied);
+        assert!(out.is_empty() && err.is_empty() && reply.target.is_none());
+    }
+    let mut meter = host.pipe(
+        &["resources", &host.id.to_string()],
+        bay_execution::resources::FEATURE,
+    );
+    assert_eq!(meter.call(request(), &[]).0.state, State::PolicyDenied);
+    host.cli(&["rename", "changed", "--id", &host.id.to_string()]);
+    assert_eq!(pipe.call(request(), &[]).0.state, State::Stale);
+    assert!(!host.workspace().join("control.sock").exists());
+    assert!(!host.workspace().join("project/forbidden").exists());
+}
+
+#[test]
 fn pinned_resources_are_read_only_and_retire_on_workspace_replacement() {
     use bay_execution::resources::{FEATURE, State as Reading};
     let host = Host::new();

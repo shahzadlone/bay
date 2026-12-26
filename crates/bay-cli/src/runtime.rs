@@ -3,8 +3,6 @@ mod control;
 mod durability;
 pub(crate) use durability::{finish, retired};
 mod empty;
-pub(crate) const MAX_VIEWERS: usize = 16;
-pub(crate) const MAX_SHELLS: usize = 4;
 use crate::clients::{self, Pending, Shell};
 use crate::{
     Error, Result,
@@ -12,6 +10,8 @@ use crate::{
     scope::Scope,
     store, terminal,
 };
+pub(crate) use bay_execution::terminals::{MAX_SHELLS, MAX_VIEWERS};
+use bay_execution::terminals::{Observation, Occupancy, Primary};
 use std::time::Instant;
 use std::{
     env,
@@ -79,6 +79,41 @@ pub(crate) fn state(ws: &Path) -> String {
         return "unknown".into();
     }
     "stopped".into()
+}
+
+fn observation(cfg: &Config, occupancy: Occupancy) -> Observation {
+    Observation {
+        workspace_id: cfg.id,
+        generation: cfg.generation,
+        monotonic_ms: bay_execution::resources::now_ms(),
+        occupancy,
+    }
+}
+
+pub(crate) fn terminals(ws: &Path, cfg: &Config) -> Observation {
+    if cfg.barrier.private_kernel() {
+        return observation(cfg, Occupancy::Unsupported);
+    }
+    let Ok(mut socket) = connect(ws) else {
+        return observation(
+            cfg,
+            if state(ws) == "stopped" {
+                Occupancy::Stopped
+            } else {
+                Occupancy::Unavailable
+            },
+        );
+    };
+    let query = format!("occupancy {} {} {}", cfg.owner, cfg.id, cfg.generation);
+    let _ = socket.set_read_timeout(Some(Duration::from_millis(500)));
+    request(&mut socket, &query)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Observation>(&s).ok())
+        .filter(|o| {
+            o.valid_for(cfg.id, cfg.generation, bay_execution::resources::now_ms())
+                && matches!(o.occupancy, Occupancy::Observed { .. })
+        })
+        .unwrap_or_else(|| observation(cfg, Occupancy::Unavailable))
 }
 
 pub(crate) struct Locks {
@@ -647,7 +682,7 @@ impl Run<'_> {
         }
     }
 
-    fn handle(&mut self, s: &mut UnixStream, op: &str) -> Result<bool> {
+    fn handle(&mut self, s: &mut UnixStream, op: &str, census_ms: u64) -> Result<bool> {
         let op = if let Some((hash, action)) = reviewed(op) {
             let hash = if matches!(action, "stop" | "checkpoint-stop") {
                 let (save, census) = hash.split_once(':').ok_or_else(|| {
@@ -689,6 +724,40 @@ impl Run<'_> {
                 );
                 let sample = self.samples.latest(self.cfg.id, &self.scope);
                 writeln!(s, "{}", serde_json::to_string(&sample)?)?;
+            }
+            query if query.starts_with("occupancy ") => {
+                require!(
+                    query
+                        == format!(
+                            "occupancy {} {} {}",
+                            self.cfg.owner, self.cfg.id, self.cfg.generation
+                        ),
+                    "workspace changed"
+                );
+                let primary = match (self.job.is_some(), self.writer.is_some()) {
+                    (true, true) => Primary::Controlled,
+                    (true, false) => Primary::Detached,
+                    _ => Primary::Absent,
+                };
+                let occupied = Occupancy::Observed {
+                    run_epoch: self.scope.epoch,
+                    primary,
+                    viewers: self.watchers.len(),
+                    shells: self.shells.len(),
+                    attached: self.shells.iter().filter(|sh| sh.stream.is_some()).count(),
+                    request_pending: self.pending.is_some(),
+                    needs_attention: self.problem.is_some(),
+                };
+                writeln!(
+                    s,
+                    "{}",
+                    serde_json::to_string(&Observation {
+                        workspace_id: self.cfg.id,
+                        generation: self.cfg.generation,
+                        monotonic_ms: census_ms,
+                        occupancy: occupied,
+                    })?
+                )?;
             }
             "stop-census" => writeln!(s, "{}", serde_json::to_string(&self.census()?)?)?,
             "terminals" => writeln!(
@@ -868,6 +937,13 @@ impl Run<'_> {
     fn serve(&mut self, listener: UnixListener) -> Result<()> {
         loop {
             let accept = self.wait_for_io(&listener)?;
+            // The request body may arrive slowly. Timestamp the client census,
+            // not the later serialization of that observation.
+            let census_ms = if accept {
+                bay_execution::resources::now_ms()
+            } else {
+                0
+            };
             self.pump()?;
             if self.maintain(&listener)? {
                 break;
@@ -880,7 +956,7 @@ impl Run<'_> {
                     self.timed_save(&listener)?;
                     continue;
                 };
-                match self.handle(&mut stream, &op) {
+                match self.handle(&mut stream, &op, census_ms) {
                     Ok(true) => break,
                     Ok(false) => (),
                     Err(e) => {

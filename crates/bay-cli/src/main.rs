@@ -78,6 +78,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay exec ID -- COMMAND ...             batch command on stopped workspace
   bay adapter                            private framed host stdio (v1)
   bay adapter resources UUID             read-only metrics for one pinned workspace
+  bay adapter terminals UUID             read-only terminal counts, no attachment rights
   bay adapter transfer --resume ID --key KEY --out DEST ARCHIVE    read-only observation pipe
   bay adapter advance --resume ID --sha256 SHA --key KEY --out DEST ARCHIVE    one chunk per request
   bay trial create | list | inspect | exec | import | promote | discard

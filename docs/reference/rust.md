@@ -1030,6 +1030,12 @@ For a local status display, launch `bay adapter resources UUID` with the **works
 
 The pipe accepts no execution, start, transfer or other workspace requests. Replacing the registered directory or changing its configuration retires the connection on observation. Recheck the UUID and generation and reconnect, never follow a changed name. Sample only when visible; use the host boot clock and run epoch, not a wall-clock timestamp. `stopped` and `unavailable` have no run counters. A stalled reader cannot keep a workload alive or force a backlog of measurements.
 
+### Read-only terminal occupancy
+
+Launch `bay adapter terminals UUID` separately and require `bay_execution::terminals::FEATURE` (`terminal_occupancy_v1`). Call `client.terminals(&owner, uuid, generation)` using the same trusted inputs. The `terminals` action has no binary input. Neither observation pipe can request the other's data.
+
+`observed` identifies the run epoch, primary terminal (`controlled`, `detached` or `absent`), number of viewers and extra shells, how many extra shells are attached, and whether a control request or supervisor problem needs attention. No shell IDs, leases, error text, terminal contents or process IDs. A missing primary does **not** prove an empty run. `stopped`, `unavailable` and `unsupported` carry no occupancy counts. The client rejects observations two seconds old or older. Refresh before showing a live state. This is not authority to attach, focus, stop or transfer a session.
+
 ### Harbor offline fixture
 
 The [Harbor provider](../../tools/harbor/bay_harbor.py) uses `import_path = "bay_harbor:BayEnvironment"` with `tools/harbor` on the trusted Python import path. Use Harbor 0.28.0, an empty environment definition, Linux and explicit `no-network`. Supply trusted host options `bay` (absolute executable), `registry` (private registry), `parent` (UUID), `point`, `paths`, `ttl` and `approval` (the exact Trial creation preview ID). Never accept these options from task content. A fresh instance provisions a separate Trial with the approved inputs. `stop(delete=False)` keeps the files until explicitly discarded, subject to expiry. `delete=True` authorizes disposal of that automated attempt, not the template.

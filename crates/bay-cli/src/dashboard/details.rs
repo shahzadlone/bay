@@ -37,41 +37,35 @@ b   Review Absorb from the host into the private Draft.
 Rust workspace history and transfer actions do not apply to legacy VMs.
 q   Leave the library. Quitting does not stop a workspace.";
 
-fn occupancy(ws: &Path, phase: &str) -> Result<String> {
-    match phase {
-        "stopped" => return Ok("Terminal: stopped".into()),
-        "detached" | "running" => (),
-        _ => return Ok("Terminal: unknown".into()),
+fn occupancy(ws: &Path, cfg: &crate::config::Config, phase: &str) -> String {
+    use bay_execution::terminals::{Occupancy, Primary};
+    if phase == "stopped" {
+        return "Terminal: stopped".into();
     }
-    #[derive(serde::Deserialize)]
-    struct Status {
-        primary: bool,
-        writer: bool,
-        viewers: usize,
-        shells: Vec<serde::de::IgnoredAny>,
-        request_pending: bool,
-        error: Option<serde::de::IgnoredAny>,
-    }
-    let reply = runtime::request(&mut runtime::connect(ws)?, "terminals")?;
-    let status: Status = serde_json::from_str(&reply)?;
-    let primary = match (status.primary, status.writer) {
-        (true, true) => "controlled",
-        (true, false) => "detached",
-        (false, false) => "no primary",
-        (false, true) => return Ok("Terminal: unknown".into()),
+    let Occupancy::Observed {
+        primary,
+        viewers,
+        shells,
+        request_pending,
+        needs_attention,
+        ..
+    } = runtime::terminals(ws, cfg).occupancy
+    else {
+        return "Terminal: unknown".into();
     };
-    let mut summary = format!(
-        "Terminal: {primary} · Viewers: {} · Extra shells: {}",
-        status.viewers,
-        status.shells.len()
-    );
-    if status.request_pending {
+    let primary = match primary {
+        Primary::Controlled => "controlled",
+        Primary::Detached => "detached",
+        Primary::Absent => "no primary",
+    };
+    let mut summary = format!("Terminal: {primary} · Viewers: {viewers} · Extra shells: {shells}");
+    if request_pending {
         summary.push_str(" · Control requested");
     }
-    if status.error.is_some() {
+    if needs_attention {
         summary.push_str("\nSupervisor needs attention · inspect bay terminals");
     }
-    Ok(summary)
+    summary
 }
 
 fn history(ws: &Path) -> String {
@@ -165,7 +159,7 @@ fn plan(root: &Path, row: &Value) -> Result<String> {
     };
     let next = block.map_or_else(|| next.to_owned(), |reason| format!("{next}\n{reason}"));
     let review = preference_state(root, &ws, &cfg);
-    let terminal = occupancy(&ws, &phase).unwrap_or_else(|_| "Terminal: unknown".into());
+    let terminal = occupancy(&ws, &cfg, &phase);
     let history = history(&ws);
     let conversation = conversation(&ws, &cfg, &phase)?;
     current(root, row)?;

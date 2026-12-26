@@ -139,7 +139,7 @@ impl Run<'_> {
                     self.pending.is_none() && self.watchers.is_empty() && self.shells.is_empty(),
                     "occupancy changed"
                 );
-                return self.handle(s, "stop");
+                return self.handle(s, "stop", bay_execution::resources::now_ms());
             }
             "grant" | "decline" => {
                 let p = self
