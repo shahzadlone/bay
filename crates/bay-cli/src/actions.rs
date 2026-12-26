@@ -1241,7 +1241,7 @@ pub(crate) fn stopped_at(
             }
             _ => {
                 return Err(Error::Refused(
-                    "config explain [--sources | SECTION.FIELD] | config refresh [-n | --confirm PLAN]".into(),
+                    "config explain [--sources | entry | barrier | SECTION.FIELD] | config refresh [-n | --confirm PLAN]".into(),
                 ));
             }
         },

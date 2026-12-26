@@ -566,6 +566,7 @@ struct Sources {
     winners: Origins,
     field: Option<String>,
     layers: Vec<serde_json::Value>,
+    inherited: Option<(toml::Value, serde_json::Value)>,
 }
 
 fn note_sources(sources: &mut Sources, name: &str, layer: &toml::Table) {
@@ -669,6 +670,20 @@ fn read_preferences(
             .any(|k| local.contains_key(*k)),
         "lock fields in workspace preferences"
     );
+    if let Some(section @ ("entry" | "barrier")) = trace.field.as_deref() {
+        if local.contains_key(section) {
+            // Capture the actual merged lower layers, not individual fields:
+            // removing an entry must never splice together unrelated commands.
+            let value = table
+                .get(section)
+                .ok_or_else(|| Error::Refused("missing inherited section".into()))?
+                .clone();
+            trace.inherited = Some((
+                value,
+                serde_json::to_value(section_sources(section, &trace.winners))?,
+            ));
+        }
+    }
     note_sources(trace, "bay.toml", &local);
     merge(&mut table, local);
     table.insert("profiles".into(), toml::Value::try_from(names)?);
@@ -840,6 +855,102 @@ fn retention_impact(
     )?)?)
 }
 
+fn section_sources<'a>(
+    section: &str,
+    origins: &'a Origins,
+) -> std::collections::BTreeMap<&'a str, &'a str> {
+    let mut fields: std::collections::BTreeMap<_, _> = origins
+        .iter()
+        .filter_map(|(key, source)| {
+            let (group, field) = key.split_once('.')?;
+            (group == section).then_some((field, source.as_str()))
+        })
+        .collect();
+    if section == "entry" {
+        for name in ["argv", "cwd"] {
+            fields.entry(name).or_insert("built-in");
+        }
+    }
+    fields
+}
+
+impl Entry {
+    pub(crate) fn projected_command(&self, barrier: &Barrier) -> Result<Vec<String>> {
+        let manual = barrier.kind == "microvm" && self.kind == "none";
+        if (manual || (barrier.private_kernel() && self.kind == "shell")) && self.argv.is_empty() {
+            let mut argv = vec!["/bin/sh".into()];
+            if manual || self.cwd != "project:/" {
+                argv.push("-i".into());
+            }
+            Ok(argv)
+        } else {
+            self.command()
+        }
+    }
+}
+
+fn entry_view(entry: &Entry, barrier: &Barrier) -> Result<serde_json::Value> {
+    Ok(
+        serde_json::json!({"kind":entry.kind,"argv":entry.argv,"cwd":entry.cwd,
+        "command":entry.projected_command(barrier)?,"directory":entry.path()?,"barrier":barrier.kind}),
+    )
+}
+
+fn barrier_view(barrier: &Barrier) -> serde_json::Value {
+    serde_json::json!({"kind":barrier.kind,"image":barrier.image})
+}
+
+fn explain_section(
+    root: &Path,
+    ws: &Path,
+    active: &Config,
+    section: &str,
+    mut trace: Sources,
+) -> Result<serde_json::Value> {
+    let text = store::read(&ws.join("bay.toml"))?;
+    let mut candidate = read_preferences(root, &text, active.generation, &mut trace)?;
+    let migration_required = candidate.barrier.kind != active.barrier.kind
+        || candidate.barrier.image != active.barrier.image;
+    // A new provider may have no image on this host. Do not reuse inventory
+    // from another image, or require the operator to install it to inspect it.
+    if !migration_required {
+        candidate
+            .barrier
+            .inventory
+            .clone_from(&active.barrier.inventory);
+        candidate.validate()?;
+    }
+    let pending = policy_changed(active, &mut candidate);
+    let view = |cfg: &Config| {
+        if section == "entry" {
+            entry_view(&cfg.entry, &cfg.barrier)
+        } else {
+            Ok(barrier_view(&cfg.barrier))
+        }
+    };
+    let inherited = if let Some((raw, origins)) = trace.inherited {
+        let value = if section == "entry" {
+            entry_view(&raw.try_into()?, &candidate.barrier)?
+        } else {
+            let barrier: Barrier = raw.try_into()?;
+            require!(
+                barrier.inventory.is_none(),
+                "image inventory is a resolved lock field"
+            );
+            barrier_view(&barrier)
+        };
+        serde_json::json!({"value":value,"sources":origins})
+    } else {
+        serde_json::Value::Null
+    };
+    Ok(serde_json::json!({
+        "id":active.id,"generation":active.generation,"pending":pending,"section":section,"migration_required":migration_required,
+        "active":view(active)?,"active_sources":active.origins.as_ref().map(|s|section_sources(section,s)),
+        "candidate":view(&candidate)?,"candidate_sources":section_sources(section,candidate.origins.as_ref().unwrap()),
+        "without_override":inherited,
+    }))
+}
+
 pub(crate) fn explain_sources(
     root: &Path,
     ws: &Path,
@@ -850,6 +961,9 @@ pub(crate) fn explain_sources(
         field: field.map(str::to_owned),
         ..Sources::default()
     };
+    if let Some(section @ ("entry" | "barrier")) = field {
+        return explain_section(root, ws, active, section, sources);
+    }
     if let Some(value) = field.and_then(implicit_layer) {
         sources
             .layers

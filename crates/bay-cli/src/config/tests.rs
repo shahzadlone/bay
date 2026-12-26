@@ -142,6 +142,96 @@ fn field_explanation_falls_back_to_preset_only_without_a_lower_duration() -> Res
 }
 
 #[test]
+fn whole_section_explanation_keeps_hidden_image_and_argv_out_of_the_candidate() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (root, ws) = registry(&dir)?;
+    let text = preferences_for("none") + "[barrier]\nkind='process'\n";
+    store::put(&ws.join("bay.toml"), text.as_bytes())?;
+    let mut active = resolve(&root, &text, 1)?;
+    active.origins = None;
+    let image = format!("sha256:{}", "a".repeat(64));
+    store::put(&root.join("defaults.toml"),format!("[entry]\nkind='exec'\nargv=['echo','inherited']\ncwd='project:/src'\n[barrier]\nkind='container'\nimage='{image}'\n").as_bytes())?;
+    let explain = |section| explain_sources(&root, &ws, &active, Some(section));
+    let entry = explain("entry")?;
+    assert_eq!(entry["pending"], false);
+    assert!(entry["active_sources"].is_null());
+    assert_eq!(entry["candidate"]["command"], serde_json::json!([]));
+    assert_eq!(entry["candidate"]["directory"], "/work/repo");
+    assert_eq!(
+        entry["without_override"]["value"]["command"],
+        serde_json::json!(["echo", "inherited"])
+    );
+    assert_eq!(
+        entry["without_override"]["value"]["directory"],
+        "/work/repo/src"
+    );
+    let barrier = explain("barrier")?;
+    assert!(barrier["candidate"]["image"].is_null());
+    assert!(barrier["candidate_sources"].get("image").is_none());
+    assert_eq!(barrier["without_override"]["value"]["image"], image);
+    assert_eq!(
+        barrier["without_override"]["sources"]["image"],
+        "defaults.toml"
+    );
+    assert_eq!(store::read(&ws.join("bay.toml"))?, text);
+    Ok(())
+}
+
+#[test]
+fn entry_and_barrier_previews_follow_the_proposed_provider_without_loading_images() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (root, ws) = registry(&dir)?;
+    let text = preferences_for("shell") + "[network]\nmode='off'\n";
+    let active = resolve(&root, &text, 1)?;
+    let image = "a".repeat(64);
+    let explain = |cfg: &Config, section| explain_sources(&root, &ws, cfg, Some(section));
+    for kind in ["microvm", "fullvm", "container", "gvisor"] {
+        let vm = matches!(kind, "microvm" | "fullvm");
+        let pin = if vm {
+            image.clone()
+        } else {
+            format!("sha256:{image}")
+        };
+        let local = format!("{text}[barrier]\nkind='{kind}'\nimage='{pin}'\n");
+        store::put(&ws.join("bay.toml"), local.as_bytes())?;
+        let to = explain(&active, "barrier")?;
+        assert_eq!(to["migration_required"], true);
+        assert_eq!(to["candidate"]["kind"], kind);
+        let mut provider = preferences(&root, &local, 2)?;
+        if !vm {
+            provider.barrier.inventory = Some(image.clone());
+        }
+        provider.validate()?;
+        let shell = if vm {
+            serde_json::json!(["/bin/sh"])
+        } else {
+            serde_json::json!(["/bin/bash", "-i"])
+        };
+        let entry = explain(&provider, "entry")?;
+        assert_eq!(entry["candidate"]["command"], shell);
+        assert_eq!(entry["without_override"]["value"]["command"], shell);
+        if kind == "microvm" {
+            for replacement in ["kind='shell'\ncwd='project:/src'", "kind='none'"] {
+                store::put(
+                    &ws.join("bay.toml"),
+                    local.replace("kind='shell'", replacement).as_bytes(),
+                )?;
+                assert_eq!(
+                    explain(&provider, "entry")?["candidate"]["command"],
+                    serde_json::json!(["/bin/sh", "-i"])
+                );
+            }
+        }
+        store::put(&ws.join("bay.toml"), text.as_bytes())?;
+        let back = explain(&provider, "barrier")?;
+        assert_eq!(back["migration_required"], true);
+        assert_eq!(back["candidate"]["kind"], "process");
+        assert_eq!(explain(&provider, "entry")?["active"]["command"], shell);
+    }
+    Ok(())
+}
+
+#[test]
 fn session_opt_outs_follow_policy_layers_and_never_permit_plaintext() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let (root, ws) = registry(&dir)?;

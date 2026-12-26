@@ -2152,6 +2152,33 @@ fn explain_attributes_current_inputs_without_rewriting_the_approved_lock() {
         open["without_override"],
         serde_json::json!({"source":"checkpoints.frequency","value":true})
     );
+    let entry = ["config", "explain", "entry"];
+    let current = f.json(&entry);
+    assert!(current["without_override"].is_null());
+    assert_eq!(
+        current["active"]["command"],
+        serde_json::json!(["/bin/bash", "-i"])
+    );
+    let pending = read(&local);
+    fs::write(
+        &local,
+        format!("{pending}\n[entry]\nkind='exec'\nargv=['echo','hello']\ncwd='project:/src'\n"),
+    )
+    .unwrap();
+    let section = f.json(&entry);
+    assert_eq!(section["candidate"]["directory"], "/work/repo/src");
+    assert_eq!(
+        section["candidate"]["command"],
+        serde_json::json!(["echo", "hello"])
+    );
+    assert_eq!(section["candidate_sources"]["kind"], "bay.toml");
+    assert_eq!(section["without_override"]["value"], current["active"]);
+    assert_eq!(
+        section["without_override"]["sources"]["kind"],
+        before["candidate"]["pins"][0]
+    );
+    assert_eq!(section["without_override"]["sources"]["argv"], "built-in");
+    fs::write(&local, pending).unwrap();
     let command = f.json(&["config", "explain", "entry.argv"]);
     assert_eq!(command["layers"], serde_json::json!([]));
     assert_eq!(command["candidate"], serde_json::json!([]));

@@ -168,12 +168,7 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     value["settings_review"] = review.into();
     value["checkpoints"] = cfg.checkpoints.effective();
     value["lifecycle"] = cfg.shutdown_summary();
-    value["entry_argv"] =
-        if cfg.barrier.private_kernel() && cfg.entry.kind == "shell" && cfg.entry.argv.is_empty() {
-            json!(["/bin/sh"])
-        } else {
-            json!(cfg.entry.command()?)
-        };
+    value["entry_argv"] = json!(cfg.entry.projected_command(&cfg.barrier)?);
     value["cwd"] = cfg.entry.path()?.into();
     let phase = text(&value, "phase");
     let block = exchange_block(ws, cfg, phase);

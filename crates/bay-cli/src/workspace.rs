@@ -606,7 +606,7 @@ fn create(
         writeln!(
             out,
             "Entry command: {:?}  /  cwd {:?}",
-            locked.entry.command()?,
+            locked.entry.projected_command(&locked.barrier)?,
             locked.entry.path()?
         )?;
         let policy = &locked.checkpoints;
@@ -634,7 +634,7 @@ fn create(
         writeln!(
             out,
             "Entry command: {:?} · cwd {:?}",
-            locked.entry.command()?,
+            locked.entry.projected_command(&locked.barrier)?,
             locked.entry.path()?
         )?;
     }
