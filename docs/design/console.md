@@ -6,6 +6,78 @@
 
 **Migration review:** display source and target machine, provider and mode separately. Show remap versus transfer, bytes to copy versus backup, unavailable tools, changed executable inputs, quarantined files, revoked routes, writer generation and recovery path. For a downgrade, focus Cancel; describe consequences on both hover and keyboard focus. If custody cannot be proven, disable Move and explain why a separately named [fork](portable-workspaces.md#distributed-custody) needs a new ID.
 
+## Interaction design · one workspace, several views
+
+**Direction, not a platform support claim.** Make the original folder and the agent's writable folder impossible to confuse. A first-time operator should answer three questions without looking up a command: *Where am I? What can change? How do I back out?* A returning operator should get directly back to the selected shell or conversation. No splash screen, forced tutorial, dashboard detour or animation delay on `bay`.
+
+### First open
+
+An ordinary line reader prints an Up arrow as `^[[A`. Fix this at the input boundary: one terminal event owner for the whole picker, not a line prompt with escape codes stripped afterwards. Keep the current CLI for explicit, noninteractive use. On a capable terminal, use one stable frame:
+
+| Step | What gets focus | What the operator learns |
+|---|---|---|
+| 1 · Name | Editable folder-derived suggestion. Enter keeps it; typing replaces it. | Exact source and suggested name are distinct. No need to type `.` or a UUID. Validate collisions again on submission. |
+| 2 · Workspace | Private Draft first. Arrow keys move the marker, Enter selects, Esc cancels. | **Draft — Copy Workspace** keeps work private. **Draft with exchange** permits separately reviewed Apply and Absorb. **Live — Original Workspace** edits and deletes host files immediately. These are two modes, not three barriers. Never remember Live as the next default. |
+| 3 · Review | Summary, then inspectable file inventory and full policy. | Show real writable location, network, entry, included ignored and Git files, external-writer warning, Beginning and space. A choice is not approval. Keep the explicit confirmation separate; neither key repeat, pasted text nor returning from a submenu should authorize a write. |
+
+`bay -i` **New from folder** creates stopped and returns to the selected row. **Empty Draft** has no host source. Bare `bay` in an unbound folder follows its narrower reviewed Draft path and opens only after creation. Do not offer options the current path cannot honor. Keep optional settings behind an explicit review instead of making every new user configure a barrier, shell, agent and profile. An invalid name should explain the rule and keep the edit. If inputs changed, discard the approval, explain which input changed and offer a new preview. Never carry approval across a resize that hides its consequences.
+
+### Visual language and motion
+
+- **Shape before color.** A small tide mark and Bay wordmark anchor the header. Use a quiet rule, a strong title, a short contextual sentence, then a consistent action strip. Reserve inverse or outlined rows and a leading pointer for the cursor. Use cyan for focus, green for verified success, amber for host writes or attention, red for failure. A stopped workspace is neutral, not an error. Never infer safety from green text.
+- **Native terminal first.** Preserve the user's background and font. No patched font, icon pack, theme, mouse, GPU graphics extension or external picker required. Distinguish current, selected, disabled and unavailable using words or shapes in monochrome. Respect nonempty `NO_COLOR`; keep a plain, line-oriented path for screen readers and limited terminals. Disable animated effects in plain mode. Keep structured output free of decorations and progress messages.
+- **Spend rows on decisions.** On a short 90×13 pane, reserve rows for the title, selected name, choices, focused consequence and keys. On larger terminals add details rather than inflating the logo. Use a single key strip with at most five primary actions; `?` reveals the rest. Label the actual next action: Open, Attach, Inspect or Review, never a generic Go. A focused Live warning outranks artwork, metrics and help. No horizontal scroll to find a safety warning.
+- **Progress, not decoration.** Only show activity once a real operation has lasted 200 ms. Prefer measured bytes, counts and phase names; when totals are unknown, use a small traveling wave at most 8 frames/s, never a guessed percentage. Announce completion after the durable receipt, not on submission. Stop on loss of visibility. Never animate a decision target, flash the whole screen, move selection under the user or clear a warning on a timer. Reduced motion replaces transitions with text and an explicit Refresh action. No animation timer at rest.
+- **Find rather than memorize.** Search by name first, then ID or known entry; show matched characters, preserve selection by UUID and use stable tie breaks. The proposed `:` palette has grouped, searchable verbs (Open, Inspect, Changes, History, Access, Settings). Show shortcuts and disabled reasons beside results. Keep review and execution separate. Escape restores the previous filter, selection and scroll. Never execute a fuzzy match from text alone. A pointer can focus and inspect, never silently accept a dangerous choice.
+
+### The same controller on every surface
+
+```mermaid
+flowchart LR
+    Term[CLI and keyboard console] --> API[Versioned host operations]
+    Desk[Desktop workspace view] --> API
+    Pane[Multiplexer picker] --> API
+    API --> Review[Review and authorization]
+    Review --> Run[Workspace and terminal owner]
+    Run --> Snap[Redacted observations]
+    Snap --> Term
+    Snap --> Desk
+    Snap --> Pane
+```
+
+Target a portable **client**, not identical sandbox support everywhere. Keep state transitions, labels, eligibility, focus, review data and observation age independent of Unix paths, terminal drawing and Linux cgroups. A client asks what the host supports. On Windows or macOS without a qualified local provider, identify the missing capability and offer only supported inspection or a separately authorized connection to a compatible host. Never launch a host shell in place of a barrier. Test Windows Terminal/ConPTY, macOS terminals, Linux terminals, SSH and small nested panes separately before advertising them. No remote service or listener enabled by default.
+
+| Surface | First useful release | Explicit boundary |
+|---|---|---|
+| Terminal | Three-step enrollment, library, contextual choices, readable review and error recovery. Then command palette, progress and Resources. | Own the terminal only while the console is foreground. Preserve the caller's terminal state. |
+| Herdr, Gentrix, tmux and Zellij | A compact status item and searchable picker. Show active Bay, mode, dirty/ahead state and attention. Select to focus a registered pane or open a new pane by stable ID. | Opt-in per integration. Use an argument vector, not shell interpolation. Never scrape panes, feed keystrokes, intercept unrelated shortcuts or equate closing a pane with Stop. Verify the binding before focusing. |
+| Desktop | Read-only library and selected-workspace inspector first. Narrow sidebar, status header, changes/history timeline, resource charts and command search. Then reviewed lifecycle operations; open an external terminal before considering a built-in emulator. | Local bundled UI, no remote content, no general shell/filesystem bridge. Use the same controller approvals, not a second registry. Separate trusted review from workload output. Support keyboard, scalable text, system contrast and screen readers. |
+
+### Resources · what is using my machine?
+
+A proposed **Resources** tab answers *what is busy, what is growing and what can I reclaim?* Show the selected workspace and its descendants separately from overall host headroom. Start with a compact current value, unit and age; expand into one minute of samples with a text equivalent. Use a common time cursor. Freeze the view without pausing the workload. Never treat observation as consent to stop, reclaim or raise a limit.
+
+| Signal | Definition and guardrail |
+|---|---|
+| CPU | Delta of CPU time divided by monotonic wall time; 100% means one logical core. Show scope and any quota. A reset or a new run needs two observations. |
+| Memory | Label charged, anonymous and file-cache bytes separately where available; show swap, limit and pressure independently. Don't sum overlapping scopes or imply a large limit is allocated RAM. |
+| Storage | Separate project, private home, history, shared tool store, free space and reserve. Label apparent vs allocated size. Reclaimable is unknown until established with sharing accounted for; do not sum reflinked trees as exclusive bytes. |
+| I/O and network | Show read/write rates and supported traffic counters. Broker traffic is not total network traffic. No destination, request body, command line, token, transcript or project path in the default stream. |
+| Work and recovery | Show active terminals, observed workers, current operation, last successful checkpoint and latest verified backup separately. Unknown work is not idle; detached is not stopped. |
+
+Sample a **visible selected** run at most once per second by default; keep the library's five-second refresh budget. Share one bounded collector per run across clients, with a 60-sample in-memory window and latest-value delivery for slow readers. Use `(workspace UUID, run epoch, source, monotonic sample time)` and explicit `observed / stale / unavailable / stopped` states. End the series on an epoch change. After two missed periods show last-known values with age, never a zero line. Discard late samples from prior runs. Stop detailed sampling when the last viewer leaves. No recursive disk walks, Git fetches or guest startup on a timer. Measure storage on demand or from existing accounting. Keep Linux [cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html) details in the provider. Report unsupported counters honestly on other hosts.
+
+### Implementation choices and references
+
+| Reference | Adopt | Avoid |
+|---|---|---|
+| [Charm Huh](https://github.com/charmbracelet/huh#accessibility) and [fzf](https://github.com/junegunn/fzf) | Grouped choices, accessible text forms, instant filtering and selection previews | A Go runtime or shell preview command just to pick an option |
+| [Lazygit](https://github.com/jesseduffield/lazygit/blob/master/docs/keybindings/Keybindings_en.md) and [bottom](https://github.com/ClementTsang/bottom#features) | Contextual help, separate refresh from network operations, inspect trends at a chosen time scale | Exposing every shortcut or graph at once |
+| [Crossterm](https://github.com/crossterm-rs/crossterm/tree/0.28) and [Ratatui](https://ratatui.rs/concepts/backends/) | Keep the existing Rust terminal backend first. Trial Ratatui's buffered layout and test backend when panels warrant it. Check Rust version, binary cost and use exactly one compatible Crossterm event queue. | Two independent raw-mode owners, a framework rewrite before fixing first use |
+| [TachyonFX](https://github.com/ratatui/tachyonfx) | Study small transitions for activity only, compare with a simple timed glyph | Mandatory rendering loop or shader dependency |
+| [Zellij permissions](https://zellij.dev/documentation/plugin-api-permissions) | Separate state visibility, pane creation and writing input | A status plugin granted terminal contents, environment or input access |
+| [Tauri capabilities](https://v2.tauri.app/security/capabilities/) and [Iced](https://github.com/iced-rs/iced) | Prototype the desktop inspector with Tauri's explicit per-window allowlist. Compare native Rust Iced on accessibility, startup, packaging, memory and software rendering before choosing. | A privileged webview, unnecessary network dependency or GUI requirement for `bay` |
+
 ## What belongs where
 
 | Need | Entry point | Authority |
