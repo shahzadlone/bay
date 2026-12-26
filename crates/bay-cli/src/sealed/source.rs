@@ -131,6 +131,10 @@ pub(super) fn outside(root: &Path, registry: &File, path: &Path) -> Result<()> {
 
 // Consult the host-only tracking metadata, never the tracked bytes.
 pub(super) fn profiles(root: &Path, path: &Path) -> Result<Option<File>> {
+    profile_guard(root, path, store::DirectoryLock::Exclusive)
+}
+
+fn profile_guard(root: &Path, path: &Path, mode: store::DirectoryLock) -> Result<Option<File>> {
     #[derive(Deserialize)]
     struct Tracked {
         version: u8,
@@ -141,7 +145,9 @@ pub(super) fn profiles(root: &Path, path: &Path) -> Result<Option<File>> {
         return Ok(None);
     }
     store::private(&base)?;
-    let lock = store::lock_directory(&base)?;
+    // Tracking changes take the catalog's exclusive lock. A verifier only
+    // reads these exclusions and keeps its shared guard for the key's lifetime.
+    let lock = mode.acquire(&base)?;
     for entry in fs::read_dir(base)? {
         let dir = entry?.path();
         store::private(&dir)?;
@@ -194,9 +200,18 @@ impl Input {
     }
 
     pub fn inspect(root: &Path, registry: &File, path: &Path) -> Result<Self> {
+        Self::inspect_with(root, registry, path, store::DirectoryLock::Exclusive)
+    }
+
+    pub fn inspect_with(
+        root: &Path,
+        registry: &File,
+        path: &Path,
+        mode: store::DirectoryLock,
+    ) -> Result<Self> {
         let mounts = fs::read_to_string("/proc/self/mountinfo")?;
         outside(root, registry, path)?;
-        let profiles = profiles(root, path)?;
+        let profiles = profile_guard(root, path, mode)?;
         let file = pin(path)?;
         let m = file.metadata()?;
         require!(

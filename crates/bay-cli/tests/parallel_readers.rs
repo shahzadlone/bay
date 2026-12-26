@@ -1,0 +1,215 @@
+use rustix::fs::{FlockOperation, flock};
+use serde_json::Value;
+use std::{
+    fs::{self, File, Permissions},
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    sync::Barrier,
+    thread,
+};
+
+const VERIFY: &[&str] = &["checkpoint", "verify", "--all", "--include-session"];
+
+struct Lab {
+    dir: tempfile::TempDir,
+    root: PathBuf,
+    source: PathBuf,
+}
+
+impl Lab {
+    fn new() -> Self {
+        let dir = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")
+            .unwrap();
+        let source = dir.path().join("source");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("note"), "base").unwrap();
+        fs::copy("/usr/bin/true", dir.path().join("program")).unwrap();
+        let root = dir.path().join("state");
+        let lab = Self { dir, root, source };
+        lab.ok(&["init"]);
+        lab
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", &self.root)
+            .current_dir(&self.source)
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let out = self.run(args);
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    fn refused(&self, args: &[&str]) -> String {
+        let out = self.run(args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty());
+        String::from_utf8(out.stderr).unwrap()
+    }
+
+    fn enroll(&self, name: &str) -> (String, String) {
+        let id = self.ok(&[
+            "enroll",
+            name,
+            "--from",
+            ".",
+            "--quiesced",
+            "--allow-exchange",
+            "--entry",
+            "pi",
+            "--pi-binary",
+            self.dir.path().join("program").to_str().unwrap(),
+            "--yes",
+        ]);
+        let sessions = self
+            .root
+            .join("workspaces")
+            .join(&id)
+            .join("home/.pi/agent/sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        let header = serde_json::json!({"type":"session","id":id,"version":3,"cwd":"/work/repo","timestamp":"2026-01-01T00:00:00.000Z"});
+        let message = serde_json::json!({"type":"message","id":"a","parentId":null,"message":{"role":"user","content":name}});
+        fs::write(
+            sessions.join(format!("2026-01-01T00-00-00-000Z_{id}.jsonl")),
+            format!("{header}\n{message}\n"),
+        )
+        .unwrap();
+        self.ok(&["entry", "select", &id, "--id", name]);
+        let point = self.ok(&["checkpoint", "--id", name]);
+        (id, point)
+    }
+}
+
+fn hold(path: &Path, mode: FlockOperation) -> File {
+    let guard = File::open(path).unwrap();
+    flock(&guard, mode).unwrap();
+    guard
+}
+
+#[test]
+fn independent_session_checks_share_registry_but_exclude_restore() {
+    let lab = Lab::new();
+    let (amber, point) = lab.enroll("amber");
+    let (birch, _) = lab.enroll("birch");
+    let restore: &[&str] = &["restore", &point, "--session-only", "--id", "amber"];
+    let preview: Value = serde_json::from_str(&lab.ok(&[restore, &["-n"]].concat())).unwrap();
+
+    // Keep a reader present throughout, even if the scheduler runs the two
+    // children serially. An exclusive verification would always fail here.
+    let reader = hold(&lab.root, FlockOperation::NonBlockingLockShared);
+    let start = Barrier::new(2);
+    thread::scope(|scope| {
+        for (name, expected) in [("amber", amber.as_str()), ("birch", birch.as_str())] {
+            let (lab, start) = (&lab, &start);
+            scope.spawn(move || {
+                start.wait();
+                let out = lab.ok(&[VERIFY, &["--id", name]].concat());
+                let verified: Value = serde_json::from_str(&out).unwrap();
+                assert_eq!(verified["workspace"], expected);
+                assert_eq!(verified["verified_points"], 2);
+                assert_eq!(verified["verified_sessions"], 1);
+            });
+        }
+    });
+    let approve = [
+        restore,
+        &["--confirm", preview["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    let error = lab.refused(&approve);
+    assert!(
+        error.contains("[registry_busy]") && error.contains("session restore did not run"),
+        "{error}"
+    );
+    let sessions = lab
+        .root
+        .join("workspaces")
+        .join(amber)
+        .join("home/.pi/agent/sessions");
+    assert_eq!(fs::read_dir(&sessions).unwrap().count(), 1);
+    drop(reader);
+    let fresh: Value = serde_json::from_str(&lab.ok(&[restore, &["-n"]].concat())).unwrap();
+    assert_eq!(fresh["plan_id"], preview["plan_id"]);
+    let result: Value = serde_json::from_str(&lab.ok(&approve)).unwrap();
+    assert_eq!(result["imported"], preview["new_id"]);
+    assert_eq!(fs::read_dir(sessions).unwrap().count(), 2);
+}
+
+#[test]
+fn writer_contention_is_not_a_verification_result() {
+    let lab = Lab::new();
+    let (id, _) = lab.enroll("amber");
+    let writer = hold(&lab.root, FlockOperation::NonBlockingLockExclusive);
+    for args in [
+        VERIFY,
+        &[
+            "checkpoint",
+            "verify",
+            "--all",
+            "--include-session",
+            "--id",
+            "amber",
+        ],
+    ] {
+        let error = lab.refused(args);
+        assert!(
+            error.contains("[registry_busy]") && error.contains("checkpoint verify did not run"),
+            "{error}"
+        );
+        assert!(!error.contains(lab.root.to_str().unwrap()));
+    }
+    drop(writer);
+    let workspace = hold(
+        &lab.root.join("workspaces").join(&id),
+        FlockOperation::NonBlockingLockShared,
+    );
+    assert!(lab.refused(VERIFY).contains("[workspace_busy]"));
+    drop(workspace);
+    let error = lab.refused(&["checkpoint", "verify", "origin", "--include-session"]);
+    assert!(
+        error.contains("no encrypted conversation") && !error.contains("_busy]"),
+        "{error}"
+    );
+
+    let key = lab.dir.path().join("recovery");
+    fs::copy(lab.root.join("session-keys").join(&id).join("key"), &key).unwrap();
+    fs::set_permissions(&key, Permissions::from_mode(0o600)).unwrap();
+    let external = [
+        "checkpoint",
+        "verify",
+        "--all",
+        "--key",
+        key.to_str().unwrap(),
+    ];
+    let profiles = lab.root.join("profiles");
+    fs::create_dir_all(&profiles).unwrap();
+    fs::set_permissions(&profiles, Permissions::from_mode(0o700)).unwrap();
+    let _reader = hold(&lab.root, FlockOperation::NonBlockingLockShared);
+    let catalog = hold(&profiles, FlockOperation::NonBlockingLockExclusive);
+    assert!(lab.refused(&external).contains("[profiles_busy]"));
+    drop(catalog);
+    let _catalog = hold(&profiles, FlockOperation::NonBlockingLockShared);
+    assert_eq!(lab.ok(&external), lab.ok(VERIFY));
+    let writer = File::options().write(true).open(&key).unwrap();
+    assert!(lab.refused(&external).contains("cannot exclude writers"));
+    drop(writer);
+    fs::write(&key, [0; 32]).unwrap();
+    let error = lab.refused(&external);
+    assert!(
+        error.contains("authentication failed") && !error.contains("_busy]"),
+        "{error}"
+    );
+}

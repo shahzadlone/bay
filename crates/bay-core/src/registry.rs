@@ -222,8 +222,8 @@ pub fn list(root: &Path) -> Result<Vec<Project>> {
     Registry::open(root)?.list()
 }
 
-/// Use an already pinned and exclusively locked root during binding changes.
-/// Opening the path again would contend with our own exclusive lease.
+/// Use an already pinned root. Hold a shared lock for inventory reads or an
+/// exclusive lock for binding changes; reopening would contend with the latter.
 pub fn list_locked(root: &File) -> Result<Vec<Project>> {
     Registry::from_root(checked(root.try_clone()?, "BAY_HOME", true)?)?.list()
 }

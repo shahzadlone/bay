@@ -112,21 +112,46 @@ pub(crate) fn discard(path: &Path) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum DirectoryLock {
+    Shared,
+    Exclusive,
+}
+
+impl DirectoryLock {
+    pub(crate) fn acquire(self, path: &Path) -> Result<File> {
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        let op = match self {
+            Self::Shared => FlockOperation::NonBlockingLockShared,
+            Self::Exclusive => FlockOperation::NonBlockingLockExclusive,
+        };
+        locked(file, path, op)
+    }
+}
+
 pub(crate) fn lock_directory(path: &Path) -> Result<File> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
-    locked(file, path)
+    DirectoryLock::Exclusive.acquire(path)
 }
 
 pub(crate) fn lock(path: &Path) -> Result<File> {
-    locked(File::open(path)?, path)
+    locked(
+        File::open(path)?,
+        path,
+        FlockOperation::NonBlockingLockExclusive,
+    )
 }
 
-fn locked(file: File, path: &Path) -> Result<File> {
-    flock(&file, FlockOperation::NonBlockingLockExclusive)
-        .map_err(|e| Error::Refused(format!("busy: {path:?} ({e})")))?;
+fn locked(file: File, path: &Path, op: FlockOperation) -> Result<File> {
+    flock(&file, op).map_err(|e| {
+        if e == rustix::io::Errno::AGAIN {
+            Error::Busy(path.to_owned())
+        } else {
+            Error::Os(e)
+        }
+    })?;
     Ok(file)
 }
 
@@ -160,8 +185,14 @@ pub(crate) fn read(path: &Path) -> Result<String> {
 }
 
 pub(crate) fn owner(path: &Path) -> Result<String> {
-    private(path)?;
-    let value = read(&path.join("owner"))?;
+    let value = private(path).and_then(|()| read(&path.join("owner"))).map_err(|error| {
+        match error {
+            Error::Io(e) if e.kind() == ErrorKind::NotFound => Error::Refused(format!(
+                "No Bay registry or owner marker at {path:?}. Check BAY_HOME and your storage mount first. Only for a new registry, run bay init."
+            )),
+            other => other,
+        }
+    })?;
     let id = value.trim();
     require!(
         id.len() == 32 && id.bytes().all(|x| x.is_ascii_hexdigit()),

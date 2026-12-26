@@ -104,59 +104,141 @@ struct Custody<'a> {
     external: bool,
 }
 
-pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
-    let registry = store::lock(root)?;
-    let _guard = runtime::offline(ws)?;
-    let cfg = config::load(root, ws)?;
-    require!(
-        !cfg.barrier.private_kernel()
-            || args[0] == "restore"
-            || args.get(1).is_some_and(|op| op == "verify"),
-        "use a normal checkpoint to capture the stopped guest conversation"
-    );
-    if cfg.workspace.exchange {
-        bay_reconcile::ensure_ready(ws)?;
-    }
-    let open =
-        |path: Option<&Path>, ancestry| Custody::acquire(root, ws, &cfg, &registry, path, ancestry);
-    if args[0] == "checkpoint" {
-        if args[1] == "verify" {
-            let opts = Verify::try_parse_from(&args[1..])?;
-            let custody = open(opts.key.as_deref(), opts.ancestry)?;
-            let managed = (opts.all && opts.include_session && custody.external)
-                .then(|| open(opts.managed_key.as_deref(), opts.ancestry))
-                .transpose()?;
-            custody.verify(&opts, managed.as_ref())
-        } else if args[1] == "reset" {
-            let opts = Reset::try_parse_from(&args[1..])?;
-            let paired = cfg.workspace.source.is_some() && cfg.workspace.original().is_none();
-            require!(
-                opts.review.key.is_some(),
-                "explicit session reset requires --key; use checkpoint reset for managed capture"
-            );
-            open(opts.review.key.as_deref(), false)?.capture(&opts.review, paired, None, true)
-        } else {
-            let opts = Create::try_parse_from(&args[1..])?;
-            let paired = opts.scope == "paired";
-            require!(
-                opts.quiesced || (!paired && cfg.workspace.original().is_none()),
-                "stop external writers and pass --quiesced for host reads"
-            );
-            require!(
-                opts.review.key.is_some(),
-                "explicit session capture requires --key; use checkpoint for managed capture"
-            );
-            open(opts.review.key.as_deref(), false)?.capture(
-                &opts.review,
-                paired,
-                opts.name.as_deref(),
-                false,
-            )
+#[derive(Clone, Copy)]
+pub(crate) enum Operation {
+    Verify,
+    Create,
+    Reset,
+    Restore,
+}
+
+impl Operation {
+    pub(crate) fn parse(args: &[String]) -> Option<Self> {
+        let rest = &args[1..];
+        match (args[0].as_str(), rest.first().map(String::as_str)) {
+            ("checkpoint", Some("verify"))
+                if rest.iter().any(|s| {
+                    matches!(s.as_str(), "--key" | "--include-session") || s.starts_with("--key=")
+                }) =>
+            {
+                Some(Self::Verify)
+            }
+            ("checkpoint", Some("create")) if rest.iter().any(|s| s == "--include-session") => {
+                Some(Self::Create)
+            }
+            ("checkpoint", Some("reset")) if rest.iter().any(|s| s == "--include-session") => {
+                Some(Self::Reset)
+            }
+            ("restore", _)
+                if rest.iter().any(|s| {
+                    matches!(
+                        s.as_str(),
+                        "--session-only" | "--include-session" | "--new-bay"
+                    ) || s.starts_with("--new-bay=")
+                }) =>
+            {
+                Some(Self::Restore)
+            }
+            _ => None,
         }
-    } else {
-        let opts = Restore::try_parse_from(args)?;
-        let custody = open(opts.review.key.as_deref(), opts.ancestry)?;
-        actions::output(&custody.restore(&opts, None)?)
+    }
+
+    fn busy(self, resource: &str) -> Error {
+        let action = match self {
+            Self::Verify => "checkpoint verify",
+            Self::Create => "checkpoint create",
+            Self::Reset => "checkpoint reset",
+            Self::Restore => "session restore",
+        };
+        let next = match self {
+            Self::Verify => "Wait for the other operation to finish, then retry verification.",
+            _ => "Check each workspace's state and preview again before confirming.",
+        };
+        Error::Refused(format!("{resource} busy: {action} did not run. {next}"))
+    }
+
+    pub(crate) fn registry_busy(self) -> Error {
+        self.busy("[registry_busy] Registry")
+    }
+
+    // Only verification reads the registry and key exclusions without
+    // publishing changes. Even then, offline reconciliation needs exclusive
+    // workspace and Live-source custody. Keep all guards through verification.
+    fn mode(self) -> store::DirectoryLock {
+        match self {
+            Self::Verify => store::DirectoryLock::Shared,
+            _ => store::DirectoryLock::Exclusive,
+        }
+    }
+
+    fn guards(self, root: &Path, ws: &Path) -> Result<(File, runtime::Locks)> {
+        let registry = self.mode().acquire(root).map_err(|e| match e {
+            Error::Busy(_) => self.registry_busy(),
+            other => other,
+        })?;
+        let guard = runtime::offline(ws).map_err(|e| match e {
+            Error::Busy(path) if path == ws => self.busy("[workspace_busy] Workspace"),
+            Error::Busy(_) => self.busy("[source_busy] Live source"),
+            other => other,
+        })?;
+        Ok((registry, guard))
+    }
+
+    pub(crate) fn run(self, root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+        let (registry, _guard) = self.guards(root, ws)?;
+        let cfg = config::load(root, ws)?;
+        require!(
+            !cfg.barrier.private_kernel() || matches!(self, Self::Restore | Self::Verify),
+            "use a normal checkpoint to capture the stopped guest conversation"
+        );
+        if cfg.workspace.exchange {
+            bay_reconcile::ensure_ready(ws)?;
+        }
+        let open = |path: Option<&Path>, ancestry| {
+            Custody::acquire(root, ws, &cfg, &registry, path, ancestry, self)
+        };
+        match self {
+            Self::Verify => {
+                let opts = Verify::try_parse_from(&args[1..])?;
+                let custody = open(opts.key.as_deref(), opts.ancestry)?;
+                let managed = (opts.all && opts.include_session && custody.external)
+                    .then(|| open(opts.managed_key.as_deref(), opts.ancestry))
+                    .transpose()?;
+                custody.verify(&opts, managed.as_ref())
+            }
+            Self::Reset => {
+                let opts = Reset::try_parse_from(&args[1..])?;
+                let paired = cfg.workspace.source.is_some() && cfg.workspace.original().is_none();
+                require!(
+                    opts.review.key.is_some(),
+                    "explicit session reset requires --key; use checkpoint reset for managed capture"
+                );
+                open(opts.review.key.as_deref(), false)?.capture(&opts.review, paired, None, true)
+            }
+            Self::Create => {
+                let opts = Create::try_parse_from(&args[1..])?;
+                let paired = opts.scope == "paired";
+                require!(
+                    opts.quiesced || (!paired && cfg.workspace.original().is_none()),
+                    "stop external writers and pass --quiesced for host reads"
+                );
+                require!(
+                    opts.review.key.is_some(),
+                    "explicit session capture requires --key; use checkpoint for managed capture"
+                );
+                open(opts.review.key.as_deref(), false)?.capture(
+                    &opts.review,
+                    paired,
+                    opts.name.as_deref(),
+                    false,
+                )
+            }
+            Self::Restore => {
+                let opts = Restore::try_parse_from(args)?;
+                let custody = open(opts.review.key.as_deref(), opts.ancestry)?;
+                actions::output(&custody.restore(&opts, None)?)
+            }
+        }
     }
 }
 
@@ -168,13 +250,12 @@ pub(crate) fn interactive(
     fork: Option<&str>,
     confirm: Option<&str>,
 ) -> Result<serde_json::Value> {
-    let registry = store::lock(root)?;
-    let _guard = runtime::offline(ws)?;
+    let (registry, _guard) = Operation::Restore.guards(root, ws)?;
     let cfg = config::load(root, ws)?;
     if cfg.workspace.exchange {
         bay_reconcile::ensure_ready(ws)?;
     }
-    let custody = Custody::acquire(root, ws, &cfg, &registry, None, false)?;
+    let custody = Custody::acquire(root, ws, &cfg, &registry, None, false, Operation::Restore)?;
     let request = Restore {
         point: point.id.clone(),
         session_only: !files && fork.is_none(),
@@ -200,9 +281,17 @@ impl<'a> Custody<'a> {
         registry: &File,
         requested: Option<&Path>,
         ancestry: bool,
+        op: Operation,
     ) -> Result<Self> {
         let (key, path) = match requested {
-            Some(path) => (Input::inspect(root, registry, path)?, path.to_path_buf()),
+            Some(path) => {
+                let key =
+                    Input::inspect_with(root, registry, path, op.mode()).map_err(|e| match e {
+                        Error::Busy(_) => op.busy("[profiles_busy] Profile catalog"),
+                        other => other,
+                    })?;
+                (key, path.to_path_buf())
+            }
             None => {
                 let source = if ancestry {
                     let old = crate::fork::ancestor(ws)?;
