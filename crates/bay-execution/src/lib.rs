@@ -6,6 +6,7 @@ pub use group::{
     GroupWriters, MemberCheck, Resource, WriterReview,
 };
 mod progress;
+pub mod resources;
 pub use progress::{TRANSFER_ADVANCE, TRANSFER_INSPECT, TransferPhase, TransferProgress};
 mod pipes;
 mod transfer;
@@ -26,6 +27,8 @@ pub enum Error {
     Group(State),
     #[error("transfer inspection unavailable: {0:?}")]
     Transfer(State),
+    #[error("resource observation unavailable: {0:?}")]
+    Resources(State),
 }
 pub fn run(
     command: &mut std::process::Command,
@@ -111,6 +114,11 @@ pub struct Provision {
 #[derive(Deserialize, Serialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    Resources {
+        owner: String,
+        workspace: Uuid,
+        generation: u64,
+    },
     TransferAdvance {
         owner: String,
         transfer: Uuid,

@@ -1,20 +1,20 @@
 use super::Limit;
+use bay_execution::resources::valid_epoch;
 use std::path::Path;
-use uuid::{Uuid, Variant};
-
-pub(super) fn epoch(id: Uuid) -> bool {
-    id.get_version_num() == 4 && id.get_variant() == Variant::RFC4122
-}
+use uuid::Uuid;
 
 pub(super) fn identity(path: &Path) -> Option<(&str, Uuid)> {
     let relative = path.to_str()?.strip_prefix("/sys/fs/cgroup/")?;
-    if relative.split('/').any(|part| matches!(part, "" | "." | "..")) {
+    if relative
+        .split('/')
+        .any(|part| matches!(part, "" | "." | ".."))
+    {
         return None;
     }
     let suffix = relative.rsplit('/').next()?.strip_prefix("bay-")?;
     let id = Uuid::parse_str(suffix).ok()?;
     let mut buf = Uuid::encode_buffer();
-    (epoch(id) && id.hyphenated().encode_lower(&mut buf) == suffix).then_some((relative, id))
+    (valid_epoch(id) && id.hyphenated().encode_lower(&mut buf) == suffix).then_some((relative, id))
 }
 
 pub(super) fn number(text: &str) -> Option<u64> {

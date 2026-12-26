@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import runpy
 import select
 import signal
 import socket
@@ -64,6 +65,13 @@ def exercise(bay, root, delegated):
         value = read()
         assert value['state'] == 'stopped' and value['scope'] is None and not (ws / 'scope').exists()
 
+    api = runpy.run_path(str(Path(__file__).with_name('rust-adapter.py')))
+    binding = dict(op='resources', workspace=ident, owner=run('owner'),
+                   generation=json.loads(run('status', ident, '--json'))['generation'])
+    for required in ([], ['batch']):
+        denied = subprocess.run([bay, 'adapter', 'resources', ident], env=env, cwd=root, timeout=5,
+                                input=api['frame'](1, dict(major=1, required=required)), capture_output=True)
+        assert denied.returncode and not denied.stdout
     stopped()
     indicator = run('status', ident, '--compact', '--git')
     assert indicator.startswith('meter / Draft | process | stopped') and 'Git:' in indicator
@@ -75,7 +83,11 @@ def exercise(bay, root, delegated):
             expect(b'private-marker')
             assert run('status', '--compact', '--id', ident) == 'meter / Draft | process | running'
             scope = Path((ws / 'scope').read_text())
-            first = read()
+            with api['connect'](bay, env, ['resources_v1'], ['resources', ident]) as client:
+                reply, data, err = api['call'](client, binding)
+                assert reply['state'] == 'ready' and not err and b'private-marker' not in data
+                first = json.loads(data)
+                assert read() == first, 'host client and CLI did not share a collector'
             assert first['state'] == 'observed' and first['run_epoch'] == scope.name.removeprefix('bay-'), first
             assert first['scope']['cpu_percent'] is None and first['scope']['cpu_us'] > 0
             assert read() == first, 'two clients got different samples in one period'

@@ -17,10 +17,21 @@ use std::{
 use uuid::Uuid;
 
 pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
+    let mut meter = None;
     let step;
     let read_only;
     let (observer, advance) = match args {
         [] => (None, None),
+        [cmd, id] if cmd == "resources" => {
+            let id = Uuid::parse_str(id)
+                .map_err(|_| crate::Error::Refused("expected workspace UUID".into()))?;
+            let ws = root.join("workspaces").join(id.to_string());
+            store::private(&ws)?;
+            let directory = std::fs::File::open(&ws)?;
+            let cfg = config::load(root, &ws)?;
+            meter = Some((ws, directory, cfg));
+            (None, None)
+        }
         [cmd, ..] if cmd == "transfer" => {
             read_only = bay_transfer::TransferObserver::bind(args)?;
             (Some(&read_only), None)
@@ -31,11 +42,14 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(crate::Error::Refused(
-                "expected adapter, adapter transfer or adapter advance".into(),
+                "expected adapter, adapter resources UUID, adapter transfer or adapter advance"
+                    .into(),
             ));
         }
     };
-    let features: &[&str] = if advance.is_some() {
+    let features: &[&str] = if meter.is_some() {
+        &[api::resources::FEATURE]
+    } else if advance.is_some() {
         &[api::TRANSFER_INSPECT, api::TRANSFER_ADVANCE]
     } else if observer.is_some() {
         &[api::TRANSFER_INSPECT]
@@ -60,6 +74,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     require!(
         hello.major == 1
             && (advance.is_none() || hello.required.iter().any(|s| s == api::TRANSFER_ADVANCE))
+            && (meter.is_none() || hello.required.iter().any(|s| s == api::resources::FEATURE))
             && hello
                 .required
                 .iter()
@@ -84,6 +99,39 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         stale = stale || !current().unwrap_or(false);
         if stale {
             response.meta.state = State::Stale;
+        } else if let Some((ws, directory, cfg)) = &meter {
+            let valid = || -> Result<bool> {
+                store::private(ws)?;
+                let pinned = directory.metadata()?;
+                let named = ws.symlink_metadata()?;
+                Ok((pinned.dev(), pinned.ino()) == (named.dev(), named.ino())
+                    && config::load(root, ws)? == *cfg)
+            };
+            response.meta.state = match req.action {
+                _ if !valid().unwrap_or(false) => {
+                    stale = true;
+                    State::Stale
+                }
+                Action::Resources {
+                    owner,
+                    workspace,
+                    generation,
+                } if bytes.is_empty() => {
+                    if owner != cfg.owner || workspace != cfg.id || generation != cfg.generation {
+                        State::Stale
+                    } else {
+                        let reading = crate::resource_view::sample(ws, cfg);
+                        if valid().unwrap_or(false) && current().unwrap_or(false) {
+                            response.out = serde_json::to_vec(&reading)?;
+                            State::Ready
+                        } else {
+                            stale = true;
+                            State::Stale
+                        }
+                    }
+                }
+                _ => State::PolicyDenied,
+            };
         } else if let Some(bound) = observer {
             response.meta.state = transfer_request(
                 root,
@@ -242,7 +290,9 @@ pub(crate) fn trial_exec(root: &Path, id: Uuid, argv: Vec<String>) -> Result<()>
 fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) -> Result<()> {
     use crate::group::Observation;
     let id = match action {
-        Action::TransferInspect { .. } | Action::TransferAdvance { .. } => {
+        Action::Resources { .. }
+        | Action::TransferInspect { .. }
+        | Action::TransferAdvance { .. } => {
             response.meta.state = State::Unsupported;
             return Ok(());
         }

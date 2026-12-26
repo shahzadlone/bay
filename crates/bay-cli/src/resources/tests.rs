@@ -52,8 +52,8 @@ fn only_canonical_private_scope_names_supply_epochs() {
 
 #[test]
 fn stopped_and_unknown_never_report_an_idle_scope() {
-    let stopped = Sample::stopped(ID);
-    let unknown = Sample::unavailable(ID, Reason::Unverified);
+    let stopped = stopped(ID);
+    let unknown = unavailable(ID, Reason::Unverified);
     assert_eq!(stopped.state, State::Stopped);
     assert_eq!(unknown.state, State::Unavailable);
     for mut sample in [stopped, unknown] {
@@ -178,5 +178,11 @@ fn partial_io_and_overflow_never_produce_a_rate() {
     assert_eq!(parse::io("8:0 rbytes=5 rbytes=6 wbytes=1"), None);
     let overflow = format!("8:0 rbytes={} wbytes=1\n8:1 rbytes=1 wbytes=2", u64::MAX);
     assert_eq!(parse::io(&overflow), None);
-    assert_eq!(per_second(Some(0), Some(u64::MAX), 1), None);
+    let mut prior = observed();
+    prior.scope.as_mut().unwrap().read_bytes = Some(0);
+    let mut next = prior;
+    next.monotonic_ms += 1;
+    next.scope.as_mut().unwrap().read_bytes = Some(u64::MAX);
+    next.rates(&prior);
+    assert_eq!(next.scope.unwrap().read_bytes_per_second, None);
 }

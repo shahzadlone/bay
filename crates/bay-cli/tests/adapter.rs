@@ -97,6 +97,104 @@ impl Pipe {
     }
 }
 #[test]
+fn observing_new_configuration_retires_the_old_meter_even_after_rollback() {
+    use bay_execution::{Error, resources::FEATURE};
+    let host = Host::new();
+    let target = host.connect().inspect(host.id);
+    let lock = host.workspace().join("bay.lock");
+    let original = fs::read(&lock).unwrap();
+    let mut pipe = host.pipe(&["resources", &host.id.to_string()], FEATURE);
+    host.cli(&["rename", "changed", "--id", &host.id.to_string()]);
+    let new = host.connect().inspect(host.id);
+    assert_ne!(new.generation, target.generation);
+    assert!(matches!(
+        pipe.client
+            .resources(&new.owner, new.workspace, new.generation),
+        Err(Error::Resources(State::Stale))
+    ));
+    fs::write(lock, original).unwrap();
+    assert!(matches!(
+        pipe.client
+            .resources(&target.owner, target.workspace, target.generation),
+        Err(Error::Resources(State::Stale))
+    ));
+    host.pipe(&["resources", &host.id.to_string()], FEATURE)
+        .client
+        .resources(&target.owner, target.workspace, target.generation)
+        .unwrap();
+}
+
+#[test]
+fn pinned_resources_are_read_only_and_retire_on_workspace_replacement() {
+    use bay_execution::resources::{FEATURE, State as Reading};
+    let host = Host::new();
+    let mut ordinary = host.connect();
+    let target = ordinary.inspect(host.id);
+    let action = || Action::Resources {
+        owner: target.owner.clone(),
+        workspace: host.id,
+        generation: target.generation,
+    };
+    assert_eq!(ordinary.call(action(), &[]).0.state, State::Unsupported);
+    let mut pipe = host.pipe(&["resources", &host.id.to_string()], FEATURE);
+    assert_eq!(pipe.client.welcome.features, [FEATURE]);
+    let observe = |pipe: &mut Pipe| {
+        pipe.client
+            .resources(&target.owner, host.id, target.generation)
+    };
+    let stopped = observe(&mut pipe).unwrap();
+    assert_eq!(stopped.state, Reading::Stopped);
+    assert!(stopped.scope.is_none() && stopped.run_epoch.is_none());
+    for (action, data) in [
+        (action(), &b"unexpected"[..]),
+        (Action::Inspect { workspace: host.id }, &[][..]),
+        (
+            exec(&target, Uuid::new_v4(), "touch unintended", 1000),
+            &[][..],
+        ),
+    ] {
+        let (reply, out, err) = pipe.call(action, data);
+        assert_eq!(reply.state, State::PolicyDenied);
+        assert!(out.is_empty() && err.is_empty() && reply.receipt.is_none());
+    }
+    for (owner, workspace, generation) in [
+        ("other", host.id, target.generation),
+        (&*target.owner, Uuid::new_v4(), target.generation),
+        (&*target.owner, host.id, target.generation + 1),
+    ] {
+        let (reply, out, _) = pipe.call(
+            Action::Resources {
+                owner: owner.into(),
+                workspace,
+                generation,
+            },
+            &[],
+        );
+        assert_eq!(reply.state, State::Stale);
+        assert!(out.is_empty());
+    }
+    assert_eq!(observe(&mut pipe).unwrap().state, Reading::Stopped);
+    let ws = host.workspace();
+    assert!(!ws.join("control.sock").exists() && !ws.join("project/unintended").exists());
+    let prior = ws.with_file_name("retired");
+    fs::rename(&ws, &prior).unwrap();
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().mode(0o700).create(&ws).unwrap();
+    fs::copy(prior.join("bay.lock"), ws.join("bay.lock")).unwrap();
+    assert!(matches!(
+        observe(&mut pipe),
+        Err(bay_execution::Error::Resources(State::Stale))
+    ));
+    fs::remove_file(ws.join("bay.lock")).unwrap();
+    fs::remove_dir(&ws).unwrap();
+    fs::rename(prior, ws).unwrap();
+    assert!(matches!(
+        observe(&mut pipe),
+        Err(bay_execution::Error::Resources(State::Stale))
+    ));
+}
+
+#[test]
 fn open_pipe_never_follows_registry_replacement_or_recovers_authority_implicitly() {
     let h = Host::new();
     let registry = h.dir.path().join("state");

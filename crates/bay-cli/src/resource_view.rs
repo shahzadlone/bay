@@ -2,7 +2,7 @@
 use crate::{
     Result,
     config::Config,
-    resources::{Limit, Reason, Sample, State, now_ms},
+    resources::{self, Limit, Reason, Sample, State, now_ms},
     runtime,
     scope::Scope,
 };
@@ -36,21 +36,21 @@ impl Collector {
                 return last;
             }
         }
-        let sample = Sample::active(id, scope, self.0.as_ref());
+        let sample = resources::active(id, scope, self.0.as_ref());
         self.0 = Some(sample);
         sample
     }
 }
 
-fn sample(ws: &Path, cfg: &Config) -> Sample {
+pub(crate) fn sample(ws: &Path, cfg: &Config) -> Sample {
     if cfg.barrier.private_kernel() {
-        return Sample::unavailable(cfg.id, Reason::Unsupported);
+        return resources::unavailable(cfg.id, Reason::Unsupported);
     }
     let Ok(mut stream) = runtime::connect(ws) else {
         return if runtime::state(ws) == "stopped" {
-            Sample::stopped(cfg.id)
+            resources::stopped(cfg.id)
         } else {
-            Sample::unavailable(cfg.id, Reason::Unverified)
+            resources::unavailable(cfg.id, Reason::Unverified)
         };
     };
     let request = format!("resources {} {} {}", cfg.owner, cfg.id, cfg.generation);
@@ -60,7 +60,7 @@ fn sample(ws: &Path, cfg: &Config) -> Sample {
         .and_then(|s| serde_json::from_str::<Sample>(&s).ok())
     {
         Some(value) if value.valid_for(cfg.id, now_ms()) => value.aged(now_ms()),
-        _ => Sample::unavailable(cfg.id, Reason::Unverified),
+        _ => resources::unavailable(cfg.id, Reason::Unverified),
     }
 }
 
@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn missed_samples_age_without_zeroing_or_mixing_runs() {
         let id = Uuid::new_v4();
-        let mut value = Sample::stopped(id);
+        let mut value = resources::stopped(id);
         value.state = State::Observed;
         value.run_epoch = Some(Uuid::new_v4());
         value.source = Some(Source::LinuxCgroupV2);
@@ -338,7 +338,7 @@ mod tests {
             value.monotonic_ms = n * 1000;
             window.push(value);
         }
-        let mut missed = Sample::unavailable(id, Reason::MissingCounters);
+        let mut missed = resources::unavailable(id, Reason::MissingCounters);
         missed.monotonic_ms = 64_000;
         window.push(missed);
         assert_eq!(window.0.len(), 60);
@@ -355,7 +355,7 @@ mod tests {
         assert_eq!(window.0, [next]);
         window.push(Sample {
             monotonic_ms: 66_000,
-            ..Sample::stopped(id)
+            ..resources::stopped(id)
         });
         assert_eq!(window.0.len(), 1);
         assert_eq!(window.0[0].state, State::Stopped);
