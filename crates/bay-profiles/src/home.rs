@@ -168,10 +168,54 @@ struct Intent {
 // Only files that are either absent or managed before this transaction can
 // appear in the intent. Rollback never needs to store a private home file.
 fn recover(ws: &Dir, home: &Dir, active: &Applied) -> Result<()> {
-    settle(ws, home, active, false).map(drop)
+    settlement(ws, home, active)?.commit(ws, home, active)
 }
 
-fn settle(ws: &Dir, home: &Dir, active: &Applied, preview: bool) -> Result<String> {
+struct Settlement {
+    intent: String,
+    rollback: Vec<(String, Option<Stamp>)>,
+}
+
+impl Settlement {
+    fn revision(&self) -> Result<String> {
+        let paths: Vec<_> = self.rollback.iter().map(|(path, _)| path).collect();
+        Ok(digest(&serde_json::to_vec(&(&self.intent, paths))?))
+    }
+
+    fn check(&self, ws: &Dir) -> Result<()> {
+        require(
+            digest(&ws.required(INTENT, 512 << 10)?) == self.intent,
+            "profile recovery intent changed",
+        )
+    }
+
+    fn commit(self, ws: &Dir, home: &Dir, active: &Applied) -> Result<()> {
+        self.check(ws)?;
+        // Only the exact set inspected for this revision can be rolled back.
+        let managed = active.managed();
+        for (path, after) in &self.rollback {
+            if &stamp(home, path)? != after {
+                return Err(Error::Conflict(path.clone()));
+            }
+            let (parent, leaf) = split(path);
+            let dir = home.create(parent)?;
+            match managed.get(path.as_str()) {
+                Some(e) => dir.write(
+                    leaf,
+                    e.text.as_bytes(),
+                    e.mode.permissions(),
+                    after.is_some(),
+                )?,
+                None => dir.remove(leaf)?,
+            }
+        }
+        active.verify(home)?;
+        self.check(ws)?;
+        ws.remove(INTENT)
+    }
+}
+
+fn settlement(ws: &Dir, home: &Dir, active: &Applied) -> Result<Settlement> {
     let raw = ws.required(INTENT, 512 << 10)?;
     let intent: Intent = serde_json::from_slice(&raw).map_err(|_| Error::Invalid(INTERRUPTED))?;
     let id = digest(&serde_json::to_vec(active)?);
@@ -189,42 +233,23 @@ fn settle(ws: &Dir, home: &Dir, active: &Applied, preview: bool) -> Result<Strin
                 return Err(Error::Conflict((*path).into()));
             }
         }
-        for (path, after) in &intent.changes {
-            safe_path(path)?;
+        for (path, after) in intent.changes {
+            safe_path(&path)?;
             let prior = managed.get(path.as_str()).copied();
-            let current = stamp(home, path)?;
+            let current = stamp(home, &path)?;
             if current == prior.map(Stamp::of) {
                 continue;
             }
-            if &current != after {
-                return Err(Error::Conflict(path.clone()));
+            if current != after {
+                return Err(Error::Conflict(path));
             }
-            rollback.push(path);
-        }
-        if !preview {
-            for path in &rollback {
-                let after = &intent.changes[*path];
-                if &stamp(home, path)? != after {
-                    return Err(Error::Conflict((*path).clone()));
-                }
-                let (parent, leaf) = split(path);
-                let dir = home.create(parent)?;
-                match managed.get(path.as_str()) {
-                    Some(e) => dir.write(
-                        leaf,
-                        e.text.as_bytes(),
-                        e.mode.permissions(),
-                        after.is_some(),
-                    )?,
-                    None => dir.remove(leaf)?,
-                }
-            }
+            rollback.push((path, after));
         }
     }
-    if !preview {
-        ws.remove(INTENT)?;
-    }
-    Ok(digest(&serde_json::to_vec(&(digest(&raw), rollback))?))
+    Ok(Settlement {
+        intent: digest(&raw),
+        rollback,
+    })
 }
 
 /// Inspect the durable home cutover without consulting a profile channel.
@@ -245,7 +270,7 @@ pub fn recover_home(ws: &Path, reviewed: Option<&Recovery>) -> Result<Recovery> 
         .ok_or(Error::Invalid("missing private home"))?;
     let active = Applied::load(&dir)?;
     let pending = if dir.inspect(INTENT)?.is_some() {
-        Some(settle(&dir, &home, &active, true)?)
+        Some(settlement(&dir, &home, &active)?)
     } else {
         active.verify(&home)?;
         None
@@ -254,13 +279,12 @@ pub fn recover_home(ws: &Path, reviewed: Option<&Recovery>) -> Result<Recovery> 
         pins: active.profiles.iter().map(Snapshot::reference).collect(),
         ledger_present: dir.inspect(LOCK)?.is_some(),
         accepted: digest(&serde_json::to_vec(&active)?),
-        pending,
+        pending: pending.as_ref().map(Settlement::revision).transpose()?,
     };
     if let Some(reviewed) = reviewed {
         require(&state == reviewed, "profile recovery review expired")?;
-        if state.pending.is_some() {
-            recover(&dir, &home, &active)?;
-            active.verify(&home)?;
+        if let Some(plan) = pending {
+            plan.commit(&dir, &home, &active)?;
         }
     }
     Ok(state)
