@@ -93,6 +93,20 @@ impl Capacity {
     pub const WRITE_RESERVE_BYTES: u64 = 1 << 20;
     pub const MIN_WRITE_INODES: u64 = 4;
 
+    /// Read the filesystem of an already approved, pinned directory.
+    pub fn for_directory(directory: &File) -> Result<Self> {
+        Self::from_stat(rustix::fs::fstatvfs(directory)?)
+    }
+
+    fn from_stat(stat: rustix::fs::StatVfs) -> Result<Self> {
+        check(stat.f_frsize > 0, "invalid filesystem block size")?;
+        Ok(Self {
+            available_bytes: stat.f_bavail.saturating_mul(stat.f_frsize),
+            available_inodes: (stat.f_files != 0).then_some(stat.f_favail),
+            block: stat.f_frsize,
+        })
+    }
+
     pub fn low(self) -> bool {
         self.available_bytes < 256 << 20 || self.available_inodes.is_some_and(|n| n < 256)
     }
@@ -139,13 +153,7 @@ fn storage_checks_inodes_and_whole_blocks_separately() {
 }
 
 pub fn capacity(path: &Path) -> Result<Capacity> {
-    let stat = rustix::fs::statvfs(path)?;
-    check(stat.f_frsize > 0, "invalid filesystem block size")?;
-    Ok(Capacity {
-        available_bytes: stat.f_bavail.saturating_mul(stat.f_frsize),
-        available_inodes: (stat.f_files != 0).then_some(stat.f_favail),
-        block: stat.f_frsize,
-    })
+    Capacity::from_stat(rustix::fs::statvfs(path)?)
 }
 
 // Data files are installed without replacement. Only the checksummed decision

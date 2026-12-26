@@ -210,12 +210,48 @@ fn trial_sizes(
 }
 
 #[derive(Serialize)]
+struct Headroom {
+    available_bytes: u64,
+    available_inodes: Option<u64>,
+    low_space: bool,
+}
+
+fn project_usage(
+    ws: &Path,
+    workspace: &File,
+    cfg: &Config,
+    scan: &mut Scan,
+) -> Option<(Option<Size>, Option<Headroom>)> {
+    let open = || match cfg.workspace.original() {
+        Some(original) => bay_history::original_directory(ws, original).ok(),
+        None => folder(workspace, c"project").ok(),
+    };
+    let dir = open()?;
+    let before = dir.metadata().ok()?;
+    let size = estimate(dir, scan);
+    let current = open()?;
+    let after = current.metadata().ok()?;
+    if (before.dev(), before.ino()) != (after.dev(), after.ino()) {
+        return None;
+    }
+    let space = bay_history::Capacity::for_directory(&current)
+        .ok()
+        .map(|c| Headroom {
+            available_bytes: c.available_bytes,
+            available_inodes: c.available_inodes,
+            low_space: c.low(),
+        });
+    Some((size, space))
+}
+
+#[derive(Serialize)]
 pub(super) struct Storage {
     schema: u8,
     workspace_id: Uuid,
     generation: u64,
     mode: String,
     project: Option<Size>,
+    project_filesystem: Option<Headroom>,
     private_home: Option<Size>,
     history: Option<Size>,
     shared_tool_store: Option<Size>,
@@ -271,13 +307,11 @@ impl Storage {
         };
         let local = available()?;
         let mut project = None;
+        let mut project_filesystem = None;
         let mut private_home = None;
         if local {
-            project = match cfg.workspace.original() {
-                Some(original) => bay_history::original_directory(ws, original).ok(),
-                None => folder(&workspace, c"project").ok(),
-            }
-            .and_then(|dir| estimate(dir, scan));
+            (project, project_filesystem) =
+                project_usage(ws, &workspace, cfg, scan).unwrap_or_default();
             private_home = folder(&workspace, c"home")
                 .ok()
                 .and_then(|dir| estimate(dir, scan));
@@ -291,7 +325,7 @@ impl Storage {
             Err(_) => None,
         };
         let retained_trials = trial_sizes(root, &registry, cfg.id, scan);
-        let space = bay_history::capacity(root)?;
+        let space = bay_history::Capacity::for_directory(&registry)?;
         require!(
             available()? == local,
             "Workspace custody changed; refresh before measuring"
@@ -302,6 +336,7 @@ impl Storage {
             generation: cfg.generation,
             mode: cfg.workspace.mode.clone(),
             project,
+            project_filesystem,
             private_home,
             history,
             shared_tool_store,
@@ -349,7 +384,21 @@ impl Storage {
             self.min_write_inodes
         ));
         if self.low_space {
-            rows.push("Low space or inodes. No automatic purge.".into());
+            rows.push("Registry low on space or inodes. No automatic purge.".into());
+        }
+        if let Some(space) = &self.project_filesystem {
+            rows.push(format!(
+                "Project available: {} | {} inodes",
+                bytes(Some(space.available_bytes)),
+                space
+                    .available_inodes
+                    .map_or_else(|| "unknown".into(), |n| n.to_string())
+            ));
+            if space.low_space {
+                rows.push("Project low on space or inodes. Save work carefully.".into());
+            }
+        } else {
+            rows.push("Project available: unknown".into());
         }
         rows.push("Shared blocks overlap. Do not add rows.".into());
         rows.push("Reclaimable: unknown. Host files only.".into());

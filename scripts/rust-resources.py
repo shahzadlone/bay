@@ -175,12 +175,36 @@ def exercise(bay, root, delegated):
     for entry in (marker, marker.with_suffix('.hard'), ws / 'project/link'):
         entry.unlink()
     assert storage()['project']['apparent_bytes'] < 1 << 20
+    # An unlinked inode still held open need not release its blocks. The walk
+    # reports directory entries, not all space attributable to a process.
+    with marker.open('wb') as held:
+        held.write(b'x' * (2 << 20))
+        held.flush()
+        linked = storage()
+        marker.unlink()
+        gone = storage()
+        assert os.fstat(held.fileno()).st_nlink == 0
+        assert linked['project']['apparent_bytes'] >= 2 << 20
+        assert gone['project']['apparent_bytes'] < 1 << 20
+        assert gone['reclaimable_bytes'] is None
+        assert gone['project_filesystem']['available_bytes'] > 0
     nested = ws / 'project/unreadable'
     nested.mkdir(mode=0o000)
     try:
-        assert storage()['project'] is None
+        unreadable = storage()
+        assert unreadable['project'] is None
+        assert unreadable['project_filesystem']['available_bytes'] > 0
     finally:
         nested.rmdir()
+    for marker_name in ('machine.json', 'migrating'):
+        custody = ws / marker_name
+        custody.touch(exist_ok=False)
+        try:
+            hidden = storage()
+            assert hidden['project'] is None and hidden['private_home'] is None
+            assert hidden['project_filesystem'] is None
+        finally:
+            custody.unlink()
     for bad in (['--storage', '--storage'], ['--json', '--json'], ['--bogus'],
                 ['--traffic', '--storage'], ['--traffic', '--traffic'], ['--recovery', '--traffic'],
                 ['--recovery', '--recovery']):
@@ -315,7 +339,7 @@ def exercise(bay, root, delegated):
                     keys(b's' + cancel)
                     assert b'Storage estimates' not in view(b'Frozen 1/2', b'Read only')
                 keys(b's')
-                view(b'Storage estimates', b'Private home', b'Shared tools', b'Checkpoint reserve', b'Esc back')
+                view(b'Storage estimates', b'Private home', b'Shared tools', b'Checkpoint reserve', b'Project available:', b'Esc back')
                 assert not select.select([master], [], [], 1.1)[0], 'storage resampled automatically'
                 keys(b'q')
                 view(b'Frozen 1/2', b'Read only')
@@ -466,7 +490,12 @@ def exercise(bay, root, delegated):
         (original / 'work').write_bytes(b'x' * 25000)
         live = run('enroll', 'live', '--from', str(original), '--live', '--quiesced', '--network', 'off', '--yes')
         def measure_live():
-            return json.loads(run('resources', live, '--json', '--storage'))['project']
+            report = json.loads(run('resources', live, '--json', '--storage'))
+            if report['project'] is None:
+                assert report['project_filesystem'] is None
+            else:
+                assert report['project_filesystem']['available_bytes'] > 0
+            return report['project']
         assert measure_live()['apparent_bytes'] >= 25000
         def live_indicator():
             raw = run('status', live, '--compact', '--json', '--git')
