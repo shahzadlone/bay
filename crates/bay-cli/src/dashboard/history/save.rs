@@ -107,13 +107,18 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path, named: bool) -> Result
         files_only = files;
     }
     let mut lines = vec![format!("Bay: {}", cfg.id)];
+    let source = if host.is_some() {
+        "Includes original folder. Stop external writers first."
+    } else {
+        "Private Draft only. Host folder not captured."
+    };
     if let Some(path) = host {
         lines.push(format!(
             "Original: {}",
             path.display().to_string().escape_default()
         ));
         lines.push("Stop all external writers first. Bay cannot pause other editors.".into());
-        if !confirm_pages(terminal::size()?, "Writers stopped", title, &lines)? {
+        if !confirm_pages(terminal::size()?, "Writers stopped", title, source, &lines)? {
             return Ok(None);
         }
     }
@@ -194,7 +199,7 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path, named: bool) -> Result
         lines.push(warning.into());
     }
     lines.push(format!("Review: {plan}"));
-    if !confirm_pages(terminal::size()?, "Save", title, &lines)? {
+    if !confirm_pages(terminal::size()?, "Save", title, source, &lines)? {
         return Ok(None);
     }
     opts.confirm = Some(plan.into());

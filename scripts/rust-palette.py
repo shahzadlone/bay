@@ -388,7 +388,7 @@ def mixed_history(bay, base, env, run):
         ui.resize(60, 12)
         ui.step(b'h', b'BAY / History')
         ui.step(b'j', saved)
-        choice = ui.step(b'r', b'Workspace only', b'Enlarge to 79x12', b'Esc cancels')
+        choice = ui.step(b'r', b'Workspace only', b'Conversation only', b'Esc cancels')
         assert all(len(line) < 60 for line in choice.splitlines())
         ui.step(ESC, saved)
         assert marker.read_text() == 'after'
@@ -397,6 +397,49 @@ def mixed_history(bay, base, env, run):
         ui.step(b'Y', b'Restored project')
         assert marker.read_text() == 'before' and not any(sessions.iterdir())
         assert selection == run('entry', 'status', '--id', ident)
+        ui.step(b'r', b'> Workspace only', b'Esc cancels')
+        for title in (b'Everything', b'Conversation only', b'Open as a new Bay'):
+            choice = ui.step(b'j', b'> ' + title, b'Esc cancels')
+            assert len(choice.splitlines()) <= 12
+            assert all(len(line) < 60 for line in choice.splitlines())
+        ui.step(b'k', b'> Conversation only')
+        ui.step(ENTER, b'Private home only', b'Space next page')
+        ui.step(b'Y', b'Cancelled')
+        assert not any(sessions.iterdir())
+        ui.step(b'rjj', b'> Conversation only')
+        key = ENTER
+        for _ in range(12):
+            frame = ui.step(key, b'Private home only', b'other key')
+            assert all(len(line) < 60 for line in frame.splitlines())
+            if b'Y confirm restore' in frame:
+                break
+            key = b' '
+        else:
+            raise AssertionError('missing session confirmation')
+        ui.step(b'Y', b'not selected')
+        assert len(list(sessions.rglob('*.jsonl'))) == 1
+        assert selection == run('entry', 'status', '--id', ident)
+        receipts = run('checkpoint', 'receipts', '--id', ident)
+        ui.step(b'rj', b'> Everything')
+        key = ENTER
+        for _ in range(12):
+            frame = ui.step(key, b'DRAFT: files match', b'other key')
+            assert b'replace private project' not in frame
+            if b'Y confirm restore' in frame:
+                break
+            key = b' '
+        else:
+            raise AssertionError('missing Everything confirmation')
+        ui.step(b'Y', b'Files unchanged', b'not selected')
+        assert len(list(sessions.rglob('*.jsonl'))) == 2
+        assert receipts == run('checkpoint', 'receipts', '--id', ident)
+        assert selection == run('entry', 'status', '--id', ident)
+        ui.step(b'c', b'History / Save', b'Esc cancels')
+        ui.step(ENTER, b'Include session if available', b'Esc cancels')
+        ui.step(b'j', b'> Files only')
+        ui.step(ENTER, b'Private Draft only', b'other key')
+        ui.step(ESC, b'Cancelled')
+        assert before == run('checkpoint', 'list', '--id', ident)
     finally:
         ui.abort()
 

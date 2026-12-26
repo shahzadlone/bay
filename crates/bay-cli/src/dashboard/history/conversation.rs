@@ -23,16 +23,6 @@ enum Mode {
     Fork,
 }
 
-const FILES_ONLY: &[(Mode, &str, [&str; 3])] = &[(
-    Mode::Workspace,
-    "Workspace only",
-    [
-        "Replace project files and Git metadata.",
-        "Keep private home, conversations and selection unchanged.",
-        "LIVE replaces host files. Stop external writers first.",
-    ],
-)];
-
 const OPTIONS: &[(Mode, &str, [&str; 3])] = &[
     (
         Mode::Workspace,
@@ -89,27 +79,41 @@ where
 {
     let size @ (width, height) = terminal::size()?;
     require!(
-        (width >= 79 || (width >= 60 && options.len() == 1)) && height >= 12,
+        width >= 60 && height >= 12,
         "Enlarge terminal to review options"
     );
     let mut out = io::stdout().lock();
     let _pointer = Pointer;
     execute!(out, event::EnableMouseCapture)?;
     let mut at = 0;
+    let room = usize::from(width - 2);
     loop {
+        let (mode, title, description) = options[at];
+        let joined;
+        let mut wrapped = Vec::new();
+        let lines = if description.iter().any(|line| line.len() > room) {
+            joined = description.join(" ");
+            super::super::details::wrap(&mut wrapped, &joined, room);
+            wrapped.as_slice()
+        } else {
+            &description[..]
+        };
+        require!(
+            lines.len() + options.len() + 3 <= usize::from(height),
+            "Enlarge terminal for the full description"
+        );
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
         writeln!(out, " BAY / {heading}\r")?;
         for (index, (_, label, _)) in options.iter().enumerate() {
             let marker = if index == at { '>' } else { ' ' };
             writeln!(out, " {marker} {label}\r")?;
         }
-        let (mode, title, description) = options[at];
-        for line in description {
+        for line in lines {
             writeln!(out, " {line}\r")?;
         }
         writeln!(out, " {hint}\r")?;
-        if options.len() == 1 {
-            write!(out, " Click or Enter previews / Esc cancels")?;
+        if width < 79 {
+            write!(out, " Hover or j/k · Click or Enter previews · Esc cancels")?;
         } else {
             write!(
                 out,
@@ -178,6 +182,8 @@ struct Preview {
 
 #[derive(Deserialize)]
 struct Files {
+    before_sha256: String,
+    after_sha256: String,
     added: Vec<String>,
     removed: Vec<String>,
     modified: Vec<String>,
@@ -197,12 +203,17 @@ fn file_details(
     original: Option<String>,
     save: Option<Save>,
 ) {
+    let unchanged = files.before_sha256 == files.after_sha256;
     if let Some(path) = original {
-        lines.push(format!(
-            "LIVE: replace host folder {}",
-            path.escape_default()
-        ));
+        let action = if unchanged {
+            "already matches"
+        } else {
+            "replace host folder"
+        };
+        lines.push(format!("LIVE: {action} {}", path.escape_default()));
         lines.push("Stop external writers first. Reopen the folder afterwards.".into());
+    } else if unchanged {
+        lines.push("DRAFT: private project already matches. Host untouched.".into());
     } else {
         lines.push("DRAFT: replace private project. Host folder untouched.".into());
     }
@@ -245,9 +256,23 @@ fn file_details(
 fn approve(title: &str, point: &Point, plan: Preview) -> Result<Option<String>> {
     let size @ (width, height) = terminal::size()?;
     require!(
-        width >= 79 && height >= 12,
+        width >= 60 && height >= 12,
         "Enlarge terminal for restore review"
     );
+    let destination = match (
+        plan.files
+            .as_ref()
+            .map(|f| f.before_sha256 != f.after_sha256),
+        plan.original.is_some(),
+        plan.fork_name.is_some(),
+    ) {
+        (Some(false), true, _) => "LIVE: files match. Stop external writers first.",
+        (Some(false), false, _) => "DRAFT: files match. Host unchanged.",
+        (Some(true), true, _) => "LIVE: replace host files. Stop external writers first.",
+        (Some(true), false, _) => "DRAFT: replace private project. Host unchanged.",
+        (_, _, true) => "New offline Draft. Original Bay unchanged.",
+        _ => "Private home only. Current selection unchanged.",
+    };
     let mut lines = vec![
         format!("Bay: {}", point.workspace),
         format!("Checkpoint: {}", point.id),
@@ -284,17 +309,18 @@ fn approve(title: &str, point: &Point, plan: Preview) -> Result<Option<String>> 
         file_details(&mut lines, files, plan.original, plan.before_save);
     }
     lines.push(format!("Review: {}", plan.plan_id));
-    Ok(confirm_pages(size, "Restore", title, &lines)?.then_some(plan.plan_id))
+    Ok(confirm_pages(size, "Restore", title, destination, &lines)?.then_some(plan.plan_id))
 }
 
 pub(super) fn confirm_pages(
     size: (u16, u16),
     action: &str,
     title: &str,
+    destination: &str,
     lines: &[String],
 ) -> Result<bool> {
     let (width, height) = size;
-    require!(width >= 79 && height >= 12, "Enlarge terminal for review");
+    require!(width >= 60 && height >= 12, "Enlarge terminal for review");
     let rows = super::super::exchange::wrap(lines.iter().map(String::as_str), width)?;
     let pages = rows.chunks(usize::from(height - 4));
     let total = pages.len();
@@ -302,6 +328,7 @@ pub(super) fn confirm_pages(
     for (index, page) in pages.enumerate() {
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
         writeln!(out, " BAY / {action} / {title}  {}/{total}\r", index + 1)?;
+        writeln!(out, " {destination}\r")?;
         for line in page {
             writeln!(out, " {line}\r")?;
         }
@@ -324,18 +351,10 @@ pub(super) fn confirm_pages(
 }
 
 pub(super) fn review(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<String> {
-    let (options, hint) = if terminal::size()?.0 < 79 {
-        (
-            FILES_ONLY,
-            "Enlarge to 79x12 for conversation or fork options.",
-        )
-    } else {
-        (OPTIONS, "External key? Use the CLI with --key.")
-    };
     let Some((mode, title)) = choose(
         &format!("Restore / Checkpoint #{}", point.sequence),
-        options,
-        hint,
+        OPTIONS,
+        "External key? Use the CLI with --key.",
     )?
     else {
         return Ok(" Cancelled".into());
@@ -370,9 +389,15 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path, point: &Point) -> Resu
     };
     let result = restore(Some(&id))?;
     if let Some(new_bay) = result["fork"].as_str() {
-        return Ok(format!(" Created Bay {new_bay}. Conversation selected."));
+        return Ok(format!(" Fork (chat selected): {new_bay}"));
     }
     let imported = super::text(&result, "imported");
-    let prefix = if files { "Restored files. " } else { "" };
-    Ok(format!(" {prefix}Imported {imported} (not selected)"))
+    let prefix = if !files {
+        ""
+    } else if result["files_restored"] == true {
+        "Restored files. "
+    } else {
+        "Files unchanged. "
+    };
+    Ok(format!(" {prefix}New (not selected): {imported}"))
 }
