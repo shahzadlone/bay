@@ -595,6 +595,8 @@ To stop monitoring, run `bay profile untrack --channel editor -n` and repeat wit
 
 **One approval for selected followers.** Individual review is the default. To participate, add `[updates]` with `approval = "followers"` to each host-managed `bay.toml` or its reviewed profile settings and approve that change individually. Override with `approval = "individual"`. Participation never installs future updates automatically.
 
+Use `bay config explain updates.approval` to check the approved rule, proposed rule and what removing a local override would restore. If Bay cannot read the proposal, **i** in the library or `settings` in plain mode still shows verified approved values. **Approved only** means comparison failed, not that the files agree. Run the displayed `bay config explain --id UUID --sources` in a private host shell for diagnostics, repair the inputs, then review again.
+
 ```sh
 bay profile refresh --followers team --dry-run
 bay profile refresh --followers team --confirm REVIEW_ID

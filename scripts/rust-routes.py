@@ -114,6 +114,19 @@ max_ttl_seconds = 3600
         library(b'q', other)
         prefs = state / 'workspaces' / other / 'bay.toml'
         approved = prefs.read_text()
+        lock = prefs.with_name('bay.lock')
+        prior = lock.read_bytes()
+        for invalid in ("hidden-argument = [", "[updates]\napproval='hidden-argument'"):
+            prefs.write_text(approved + '\n' + invalid)
+            frame(b'i', other, 'Proposed settings unavailable', 'Approved only',
+                  'updates.approval: individual [built-in]', 'network.mode: off', 'Esc back')
+            frame(b'\x1b[F', 'Diagnose in a private host shell', 'bay config explain')
+            library(b'q', other)
+            library(b'u', other, 'No preferences adopted')
+            assert lock.read_bytes() == prior
+        prefs.write_text(approved + "\n[updates]\napproval='followers'\n")
+        frame(b'i', 'individual [built-in] -> followers [bay.toml]', 'Pending changes')
+        library(b'q', other)
         preset = approved + "\n[lifecycle]\nempty_preset='gentrix'\n"
         prefs.write_text(preset)
         frame(b'i', 'Verified empty: stop immediately', 'stop after 600 s', 'gentrix preset', 'Esc back')
@@ -133,8 +146,6 @@ max_ttl_seconds = 3600
         # Full review intentionally prints argv outside the redacted pager.
         # Replace the sensitive fixture before authorizing a full review.
         prefs.write_text(approved + "\n[checkpoints]\nretain=17\n")
-        lock = prefs.with_name('bay.lock')
-        prior = lock.read_bytes()
         frame(b'u', other, 'scrollback', 'Type review')
         frame(b'\r', 'No preferences adopted', other)
         assert lock.read_bytes() == prior

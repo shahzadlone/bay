@@ -225,30 +225,37 @@ fn empty_delay(policy: &Value, origins: &Value) -> String {
 
 fn settings(root: &Path, row: &Value) -> Result<String> {
     use std::fmt::Write;
-    let unavailable = |_| {
-        crate::Error::Refused("Cannot verify settings; inspect bay config explain --sources".into())
-    };
+    let unavailable =
+        |_| crate::Error::Refused("Cannot verify approved settings; refresh the selection".into());
     let cfg = current(root, row).map_err(unavailable)?;
     let ws = root.join("workspaces").join(text(row, "id"));
-    let report = crate::config::explain_sources(root, &ws, &cfg, None).map_err(unavailable)?;
+    let report = crate::config::explain_sources(root, &ws, &cfg, None)
+        .unwrap_or_else(|_| crate::config::approved_settings(&cfg));
     current(root, row).map_err(unavailable)?;
+    let pending = report["pending"].as_bool();
     let mut out = format!(
         "{} / {}\nApproved generation {} · {}\n",
         cfg.name,
         cfg.id,
         cfg.generation,
-        if report["pending"] == true {
-            "Pending changes"
-        } else {
-            "No pending changes"
+        match pending {
+            Some(true) => "Pending changes",
+            Some(false) => "No pending changes",
+            None => "Proposed settings unavailable",
         }
     );
-    out.push_str("Approved -> proposed · source in brackets. No changes made.\n");
+    if pending.is_some() {
+        out.push_str("Approved -> proposed · source in brackets. No changes made.\n");
+    } else {
+        out.push_str("Approved only. Check host preferences and profiles. No changes made.\n");
+    }
     let active = empty_delay(&report["active_shutdown"], &report["active_sources"]);
-    let next = empty_delay(&report["candidate_shutdown"], &report["candidate_sources"]);
     write!(out, "Verified empty: {active}").unwrap();
-    if active != next {
-        write!(out, "\n  -> {next}").unwrap();
+    if pending.is_some() {
+        let next = empty_delay(&report["candidate_shutdown"], &report["candidate_sources"]);
+        if active != next {
+            write!(out, "\n  -> {next}").unwrap();
+        }
     }
     out.push('\n');
     let keys = [
@@ -283,12 +290,23 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
             format!("{} [{}]", label.escape_default(), source.escape_default())
         };
         let active = describe("active", "active_sources");
-        let next = describe("candidate", "candidate_sources");
-        if active == next {
-            writeln!(out, "{key}: {active}").unwrap();
-        } else {
-            writeln!(out, "{key}: {active} -> {next}").unwrap();
+        write!(out, "{key}: {active}").unwrap();
+        if pending.is_some() {
+            let next = describe("candidate", "candidate_sources");
+            if active != next {
+                write!(out, " -> {next}").unwrap();
+            }
         }
+        out.push('\n');
+    }
+    if pending.is_none() {
+        write!(
+            out,
+            "\nDiagnose in a private host shell:\nbay config explain --id {} --sources",
+            cfg.id
+        )
+        .unwrap();
+        return Ok(out);
     }
     // An explicit duration can mask a changed preset. Show that change
     // even if it won't take effect until the override is removed.

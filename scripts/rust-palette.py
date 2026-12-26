@@ -228,6 +228,15 @@ def plain(bay, base, env, ids, run):
             step(None, ids[0], ids[1], b'Read-only')
             step(b'plan\r', ids[1], b'Edits stay in this copy')
             step(b'settings\r', ids[1], b'Approved generation', b'bay config refresh --id ' + ids[1])
+            prefs = Path(env['BAY_HOME']) / 'workspaces' / ids[1].decode() / 'bay.toml'
+            original = prefs.read_bytes()
+            try:
+                prefs.write_bytes(b'private-argument = [')
+                frame = step(b'settings\r', b'Approved only', b'Proposed settings unavailable',
+                             b'updates.approval: individual', b'bay config explain --id ' + ids[1])
+                assert b'private-argument' not in frame and b'No pending changes' not in frame
+            finally:
+                prefs.write_bytes(original)
             step(b'git\r', ids[1], b'Not Git')
             step(b'resources\r', ids[1], b'Host available', b'No running scope')
             step(b'storage\r', ids[1], b'Apparent', b'Allocated', b'Draft copy', b'Shared tools')

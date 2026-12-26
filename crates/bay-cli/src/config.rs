@@ -627,7 +627,9 @@ fn settings(config: &Config) -> serde_json::Value {
     serde_json::json!({
         "barrier": {"kind": config.barrier.kind, "image": config.barrier.image},
         "entry": config.entry, "network": config.network, "checkpoints": config.checkpoints.effective(),
-        "lifecycle": config.lifecycle, "updates": config.updates, "profiles": config.profiles, "pins": config.pins,
+        "lifecycle": config.lifecycle,
+        "updates": {"approval": config.updates.as_ref().map_or(&Approval::Individual, |u| &u.approval)},
+        "profiles": config.profiles, "pins": config.pins,
     })
 }
 
@@ -692,7 +694,7 @@ impl Config {
 // unchanged preferences would invalidate approvals and flag settings drift.
 fn policy_source<'a>(origins: &'a Origins, key: &str) -> Option<&'a str> {
     origins.get(key).map(String::as_str).or_else(|| match key {
-        "lifecycle.empty_preset" => Some("built-in"),
+        "lifecycle.empty_preset" | "updates.approval" => Some("built-in"),
         "lifecycle.empty_grace_seconds" => Some("lifecycle.empty_preset"),
         _ => Checkpoints::SESSION_FIELDS
             .contains(&key)
@@ -705,6 +707,7 @@ fn policy_source<'a>(origins: &'a Origins, key: &str) -> Option<&'a str> {
 fn implicit_layer(key: &str) -> Option<serde_json::Value> {
     match key {
         "lifecycle.empty_preset" => Some("standalone".into()),
+        "updates.approval" => Some(serde_json::json!(Approval::Individual)),
         "lifecycle.on_detach" => Some(keep().into()),
         "lifecycle.idle_shutdown_minutes" | "checkpoints.interval_minutes" => Some(0.into()),
         "checkpoints.allow_pinning" => Some(enabled().into()),
@@ -783,21 +786,34 @@ pub(crate) fn explain_sources(
             "source": source, "layers": sources.layers, "without_override": without_override,
         }));
     }
-    let mut review = serde_json::json!({
-        "id": active.id, "generation": active.generation, "pending": pending,
-        "active": settings(active), "candidate": settings(&candidate), "candidate_sources": winners,
-        "active_sources": saved,
-        "active_shutdown": active.shutdown_summary(),
-        "candidate_shutdown": candidate.shutdown_summary(),
-    });
-    for field in ["candidate_sources", "active_sources"] {
-        if let Some(origins) = review[field].as_object_mut() {
-            for key in Checkpoints::SESSION_FIELDS {
-                origins.entry(key).or_insert_with(|| "built-in".into());
-            }
+    let mut review = approved_settings(active);
+    review["pending"] = pending.into();
+    review["candidate"] = settings(&candidate);
+    review["candidate_sources"] = display_sources(Some(winners));
+    review["candidate_shutdown"] = candidate.shutdown_summary();
+    Ok(review)
+}
+
+fn display_sources(saved: Option<&Origins>) -> serde_json::Value {
+    let mut sources = serde_json::json!(saved);
+    if let Some(origins) = sources.as_object_mut() {
+        for key in Checkpoints::SESSION_FIELDS
+            .into_iter()
+            .chain(["updates.approval"])
+        {
+            origins.entry(key).or_insert_with(|| "built-in".into());
         }
     }
-    Ok(review)
+    sources
+}
+
+pub(crate) fn approved_settings(active: &Config) -> serde_json::Value {
+    serde_json::json!({
+        "id": active.id, "generation": active.generation,
+        "active": settings(active),
+        "active_sources": display_sources(active.origins.as_ref()),
+        "active_shutdown": active.shutdown_summary(),
+    })
 }
 
 /// Compare policy inputs without opening a runtime image or installing files.

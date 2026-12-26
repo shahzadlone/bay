@@ -1099,6 +1099,26 @@ fn explain_attributes_current_inputs_without_rewriting_the_approved_lock() {
     );
     assert_eq!(before["active"]["checkpoints"]["on_open"], true);
     let local = ws.join("bay.toml");
+    let approval = ["config", "explain", "updates.approval"];
+    let individual = f.json(&approval);
+    assert_eq!(individual["active"], "individual");
+    assert_eq!(individual["source"], "built-in");
+    assert_eq!(before["active_sources"]["updates.approval"], "built-in");
+    let original = read(&local);
+    fs::write(
+        &local,
+        format!("{original}\n[updates]\napproval='followers'\n"),
+    )
+    .unwrap();
+    let opt_in = f.json(&approval);
+    assert_eq!(opt_in["active"], "individual");
+    assert_eq!(opt_in["candidate"], "followers");
+    assert_eq!(opt_in["pending"], true);
+    assert_eq!(
+        opt_in["without_override"],
+        serde_json::json!({"source":"built-in","value":"individual"})
+    );
+    fs::write(&local, original).unwrap();
     fs::write(
         &local,
         format!("{}\n[checkpoints]\nretain=2\non_open=false\n", read(&local)),
