@@ -1864,6 +1864,146 @@ fn remapping_a_draft_never_redirects_exchange_or_replays_a_review() {
 }
 
 #[test]
+fn clearing_a_shortcut_preserves_the_draft_and_reviews_remaining_bindings() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    fs::write(ws.join("project/hello"), "still private").unwrap();
+    let before = f.json(&["manifest"]);
+    let id = before["id"].as_str().unwrap();
+    let preview = ["remap", "--clear", "--id", id, "-n"];
+    let stale = f.json(&preview);
+    let other = f.ok(&["enroll", "second", "--from", ".", "--quiesced", "--yes"]);
+    let approve = |plan: &Value| {
+        f.run(&[
+            "remap",
+            "--clear",
+            "--id",
+            id,
+            "--confirm",
+            plan["plan_id"].as_str().unwrap(),
+        ])
+    };
+    assert!(!approve(&stale).status.success());
+    f.bad(&["remap", "--clear", "-n"]);
+    let plan = f.json(&preview);
+    assert_eq!(plan["transition"]["opening"]["bindings"][0]["id"], other);
+    let choice = f.json(&["default", "--id", id, "-n"]);
+    f.ok(&[
+        "default",
+        "--id",
+        id,
+        "--confirm",
+        choice["plan_id"].as_str().unwrap(),
+    ]);
+    assert!(!approve(&plan).status.success());
+    let fresh = f.json(&preview);
+    assert_eq!(
+        fresh["transition"]["opening"]["previous_folder_default"]["id"],
+        id
+    );
+    let response = approve(&fresh);
+    assert!(response.status.success(), "{response:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&response.stdout).unwrap(),
+        fresh["transition"]
+    );
+    assert!(!approve(&fresh).status.success());
+    f.bad(&preview);
+    assert_eq!(f.json(&["status", "--json"])["id"], other);
+    let after = f.json(&["manifest", "--id", id]);
+    assert_eq!(after["roots"], before["roots"]);
+    assert_eq!(after["history"], before["history"]);
+    assert_eq!(read(&f.src.join("hello")), "original");
+    let receipt = f.json(&["migrate", "receipts", "2", "--id", id]);
+    assert_eq!(receipt["source"], f.src.to_str().unwrap());
+    assert_eq!(receipt["exchange"], true);
+    assert!(receipt["binding"].is_null());
+    assert_eq!(
+        f.json(&["migrate", "receipts", "--id", id])[0]["operation"],
+        "remap"
+    );
+    let stale_default = f.run(&["open"]);
+    assert!(String::from_utf8_lossy(&stale_default.stderr).contains("no longer bound"));
+}
+
+#[test]
+fn clearing_nested_shortcut_binds_parent_default_and_non_retired_guests() {
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = Fixture::new();
+    f.enroll();
+    f.ok(&["enroll", "second", "--from", ".", "--quiesced", "--yes"]);
+    fs::create_dir(f.src.join("nested")).unwrap();
+    let inner = f.ok(&["enroll", "inner", "--from", "nested", "--quiesced", "--yes"]);
+    let choose = |name: &str| {
+        let plan = f.json(&["default", "--id", name, "-n"]);
+        f.ok(&[
+            "default",
+            "--id",
+            name,
+            "--confirm",
+            plan["plan_id"].as_str().unwrap(),
+        ]);
+    };
+    let preview = || f.json(&["remap", "--clear", "--id", &inner, "-n"]);
+    let reject = |prior: &Value| {
+        f.bad(&[
+            "remap",
+            "--clear",
+            "--id",
+            &inner,
+            "--confirm",
+            prior["plan_id"].as_str().unwrap(),
+        ])
+    };
+    choose("demo");
+    let first = preview();
+    choose("second");
+    reject(&first);
+    let second = preview();
+    assert_ne!(
+        first["transition"]["opening"]["fallback_default"]["id"],
+        second["transition"]["opening"]["fallback_default"]["id"]
+    );
+    let mut guest: Value =
+        serde_json::from_str(include_str!("../../bay-core/tests/fixtures/beta.json")).unwrap();
+    guest["owner"] = read(&f.root.join("owner")).trim().into();
+    guest["binding"] = serde_json::json!(f.src);
+    let file = f.root.join("projects/beta.json");
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&file)
+        .unwrap();
+    fs::write(&file, guest.to_string()).unwrap();
+    let active = preview();
+    assert_eq!(
+        active["transition"]["opening"]["legacy_bindings"][0][1],
+        "beta"
+    );
+    guest["phase"] = "retired".into();
+    fs::write(&file, guest.to_string()).unwrap();
+    reject(&active);
+    assert_eq!(second, preview());
+}
+
+#[test]
+fn a_live_original_must_keep_its_shortcut() {
+    let f = Fixture::new();
+    f.ok(&[
+        "enroll",
+        "direct",
+        "--from",
+        ".",
+        "--live",
+        "--quiesced",
+        "--yes",
+    ]);
+    f.bad(&["remap", "--clear", "-n"]);
+    assert_eq!(f.json(&["status", "--json"])["mode"], "original");
+}
+
+#[test]
 fn transition_receipts_refuse_substitution_and_ambiguous_generations() {
     let f = Fixture::new();
     let ws = f.enroll();

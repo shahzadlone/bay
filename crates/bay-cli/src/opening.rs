@@ -62,6 +62,38 @@ fn record(root: &Path, folder: &Path) -> Result<(PathBuf, Option<Choice>)> {
     Ok((file, choice))
 }
 
+/// Removing a shortcut may expose another binding, including an ancestor.
+pub(crate) fn remaining(root: &Path, folder: &Path, removed: Uuid) -> Result<serde_json::Value> {
+    let mut bindings = Vec::new();
+    for ws in store::workspaces(root)? {
+        let cfg = config::load(root, &ws)?;
+        if cfg.id != removed {
+            if let Some(path) = cfg.workspace.binding.filter(|p| folder.starts_with(p)) {
+                bindings.push((path, cfg.id, cfg.generation, cfg.name, cfg.workspace.mode));
+            }
+        }
+    }
+    bindings.sort_unstable();
+    let previous = record(root, folder)?.1;
+    // All paths are ancestors of the same folder, so the last is deepest.
+    let ancestor;
+    let default = match bindings.last() {
+        Some((path, ..)) if path != folder => {
+            ancestor = record(root, path)?.1;
+            ancestor.as_ref()
+        }
+        Some(_) => previous.as_ref(),
+        None => None,
+    };
+    Ok(serde_json::json!({
+        "bindings": bindings.into_iter().map(|(path, id, generation, name, mode)| {
+            serde_json::json!({"path":path,"id":id,"generation":generation,"name":name,"mode":mode})
+        }).collect::<Vec<_>>(),
+        "previous_folder_default": previous,
+        "fallback_default": default,
+    }))
+}
+
 pub(crate) fn choose(root: &Path, matches: &mut Vec<(PathBuf, Config)>) -> Result<()> {
     let Some(folder) = matches
         .first()

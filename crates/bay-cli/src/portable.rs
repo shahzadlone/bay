@@ -159,7 +159,7 @@ pub(crate) fn remap(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Re
     use std::os::unix::fs::MetadataExt;
     let [folder, options @ ..] = args else {
         return Err(crate::Error::Refused(
-            "remap DIR [-n | --confirm PLAN]".into(),
+            "remap DIR|--clear [-n | --confirm PLAN]".into(),
         ));
     };
     require!(
@@ -167,6 +167,34 @@ pub(crate) fn remap(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Re
         "remap requires a stopped Draft without pending updates"
     );
     let registry = crate::store::lock(root)?;
+    if folder == "--clear" {
+        let mut next = cfg.workspace.clone();
+        let previous = next
+            .binding
+            .take()
+            .ok_or_else(|| crate::Error::Refused("Draft has no folder shortcut".into()))?;
+        let mut opening = crate::opening::remaining(root, &previous, cfg.id)?;
+        let mut guests = bay_core::list_locked(&registry)?
+            .into_iter()
+            .filter(|vm| {
+                vm.phase != "retired" && !vm.binding.is_empty() && previous.starts_with(&vm.binding)
+            })
+            .map(|vm| (vm.binding, vm.id))
+            .collect::<Vec<_>>();
+        guests.sort_unstable();
+        opening["legacy_bindings"] = serde_json::to_value(guests)?;
+        let receipt = json!({
+            "workspace":cfg.id, "generation":cfg.generation+1, "previous":previous,
+            "binding":null, "source":cfg.workspace.source, "exchange":cfg.workspace.exchange,
+            "opening":opening,
+            "effect":"Remove shortcut only. Source and exchange unchanged. Open by ID. Bare bay may now select another binding or offer setup. Folder defaults are separate; clear stale choices with bay default --clear."
+        });
+        return crate::migration::change_workspace(ws, cfg, next, "remap", receipt, options);
+    }
+    require!(
+        !folder.starts_with('-'),
+        "expected DIR or --clear; prefix a dash-leading path with ./"
+    );
     let target = crate::workspace::path(root, Path::new(folder))?;
     let meta = fs::metadata(&target)?;
     require!(
