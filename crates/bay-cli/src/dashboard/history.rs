@@ -397,6 +397,80 @@ fn shortcuts(width: usize, stopped: bool, point: &Point) -> String {
     keys
 }
 
+fn point_line(line: &mut String, point: &Point, marker: char, width: usize) {
+    line.clear();
+    write!(
+        line,
+        " {marker} #{:<5} {}",
+        point.sequence,
+        point.cause.escape_default()
+    )
+    .unwrap();
+    let gap = 25usize.saturating_sub(line.len()).max(1);
+    write!(line, "{:gap$}{:<10}", "", point.coverage).unwrap();
+    if point.protected {
+        line.push_str(" Protected");
+    }
+    if point.pinned {
+        line.push_str(" Pinned");
+    }
+    if point.session {
+        line.push_str(if line.len() + " + encrypted session".len() <= width {
+            " + encrypted session"
+        } else {
+            " + chat"
+        });
+    } else if point.session_issue.is_some() {
+        line.push_str(if line.len() + " ! conversation not saved".len() <= width {
+            " ! conversation not saved"
+        } else {
+            " ! chat"
+        });
+    }
+    // Never let a long label displace or truncate the checkpoint state.
+    if let Some(label) = point.label.as_deref().filter(|_| line.len() + 7 <= width) {
+        write!(line, " \"{}\"", label.escape_default()).unwrap();
+    }
+}
+
+pub(super) fn plain(root: &Path, row: &Value, command: &str) -> Result<()> {
+    let filter = match command {
+        "history sessions" => Filter::Sessions,
+        "history issues" => Filter::Issues,
+        "history" => Filter::All,
+        _ => unreachable!(),
+    };
+    let cfg = current(root, row)?;
+    let ws = root.join("workspaces").join(text(row, "id"));
+    let points = bay_history::list(&ws)?;
+    let Some(first) = points.first() else {
+        return Err(crate::Error::Refused("No retained checkpoints".into()));
+    };
+    current(root, row)?;
+    let mut out = io::stdout().lock();
+    writeln!(out, "Retained checkpoints · index only, not verified")?;
+    if cfg.workspace.original().is_some() {
+        writeln!(
+            out,
+            "LIVE: Restore and Undo replace files in the host folder."
+        )?;
+    }
+    let mut line = String::new();
+    for point in &points {
+        if filter.includes(point, first) {
+            point_line(&mut line, point, ' ', usize::MAX);
+            writeln!(out, "{line}\n   ID: {}", point.id.escape_default())?;
+            if let Some(issue) = &point.session_issue {
+                writeln!(out, "   Issue: {}", issue.escape_default())?;
+            }
+        }
+    }
+    if line.is_empty() {
+        writeln!(out, "No matching checkpoints.")?;
+    }
+    Ok(())
+}
+
 fn draw(
     row: &Value,
     points: &[Point],
@@ -478,39 +552,7 @@ fn draw(
     for (i, point) in visible.iter().enumerate() {
         let selected = start + i == at;
         let marker = if selected { '>' } else { ' ' };
-        line.clear();
-        write!(
-            line,
-            " {marker} #{:<5} {}",
-            point.sequence,
-            point.cause.escape_default()
-        )
-        .unwrap();
-        let gap = 25usize.saturating_sub(line.len()).max(1);
-        write!(line, "{:gap$}{:<10}", "", point.coverage).unwrap();
-        if point.protected {
-            line.push_str(" Protected");
-        }
-        if point.pinned {
-            line.push_str(" Pinned");
-        }
-        if point.session {
-            line.push_str(if line.len() + " + encrypted session".len() <= width {
-                " + encrypted session"
-            } else {
-                " + chat"
-            });
-        } else if point.session_issue.is_some() {
-            line.push_str(if line.len() + " ! conversation not saved".len() <= width {
-                " ! conversation not saved"
-            } else {
-                " ! chat"
-            });
-        }
-        // Never let a long label displace or truncate the checkpoint state.
-        if let Some(label) = point.label.as_deref().filter(|_| line.len() + 5 <= width) {
-            write!(line, " {}", label.escape_default()).unwrap();
-        }
+        point_line(&mut line, point, marker, width);
         paint(3 + i, if selected { SELECTED } else { "" }, &line)?;
     }
     for (i, text) in details.lines().enumerate() {

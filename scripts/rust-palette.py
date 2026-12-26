@@ -2,11 +2,13 @@
 """Opt-in action palette rehearsal; only fresh offline Drafts, never start a run."""
 import argparse
 import fcntl
+import json
 import os
 from pathlib import Path
 import pty
 import re
 import select
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -209,12 +211,25 @@ def plain(bay, base, env, ids, run):
             step(b'storage\r', ids[1], b'Apparent', b'Allocated', b'Draft copy', b'Shared tools')
             step(b'routes\r', ids[1], b'No saved service routes.')
             step(b'stop\r', b'cannot launch')
+            point = json.loads(run('checkpoint', 'list', '--id', ids[1]))[0]['id'].encode()
+            step(b'history\r', b'index only, not verified', point, b'Protected', b'"Pinned + encrypted session"')
+            for view in (b'sessions', b'issues'):
+                assert point not in step(b'history ' + view + ENTER, b'No matching checkpoints')
+            step(b'history reset\r', b'cannot launch')
+            step(b'm\r', b'm:Draft', b'> ' + ids[1])
+            step(b'v\r', b'm:Draft v:process', b'> ' + ids[1])
+            step(b'f\r', b'f:running', b'No matching')
+            step(b'history\r', b'No selection')
+            step(b'r\r', b'f:running', b'No matching')
+            step(b'/other\r', b'No matching')
+            step(b'/\r', ids[0], ids[1])
             step(b'/absent\r', b'No matching')
             step(b'plan\r', b'No selection')
             assert ids[1] not in step(b'/' + ids[0] + ENTER, ids[0])
             run('rename', 'atlas-new', '--id', ids[0])
             step(b'plan\r', b'Cannot inspect')
             step(b'git\r', b'Cannot inspect')
+            assert point not in step(b'history\r', b'Cannot inspect')
             step(b'r\r', ids[0], b'atlas-new')
             step(b'plan\r', ids[0], b'atlas-new')
             run('rename', 'archive-' + ids[1].decode(), '--id', ids[0])
@@ -252,6 +267,40 @@ def plain(bay, base, env, ids, run):
     assert declined.returncode and not declined.stdout and b'needs a terminal' in declined.stderr
 
 
+def mixed_history(bay, base, env, run):
+    # Stage a local executable only to enroll. Never launch it or a model.
+    tool = base / 'program'
+    shutil.copy('/usr/bin/true', tool)
+    ident = run('enroll', 'coverage', '--empty', '--entry', 'pi', '--pi-binary', tool,
+                '--network', 'off', '--yes')
+    sessions = base / 'state/workspaces' / ident.decode() / 'home/.pi/agent/sessions'
+    sessions.mkdir(parents=True)
+    sid = '00000000-0000-4000-8000-000000000001'
+    path = sessions / f'2026-01-01T00-00-00-000Z_{sid}.jsonl'
+    header = dict(type='session', version=3, cwd='/work/repo', id=sid, timestamp='2026-01-01T00:00:00.000Z')
+    record = dict(type='message', id='a', parentId=None, message=dict(role='user', content='private-canary'))
+    path.write_text(f'{json.dumps(header)}\n{json.dumps(record)}\n')
+    run('entry', 'select', sid, '--id', ident)
+    saved = run('checkpoint', '--id', ident, '--label', 'covered')
+    path.rename(base / 'withheld')
+    missed = run('checkpoint', '--id', ident, '--label', 'missing')
+    before = run('checkpoint', 'list', '--id', ident)
+    ui = Console(bay, base, dict(env, TERM='dumb'), '--id', ident)
+    try:
+        prompt = b'| q > '
+        ui.step(None, prompt)
+        both = ui.step(b'history\r', saved, missed, b'Protected', prompt)
+        good = ui.step(b'history sessions\r', saved, b'+ encrypted session "covered"', prompt)
+        bad = ui.step(b'history issues\r', missed, b'! conversation not saved "missing"', b'Issue:', prompt)
+        assert missed not in good and saved not in bad
+        assert all(b'private-canary' not in frame and ESC not in frame for frame in (both, good, bad))
+        ui.send(b'q\r')
+        assert ui.process.wait(timeout=3) == 0
+        assert before == run('checkpoint', 'list', '--id', ident)
+    finally:
+        ui.abort()
+
+
 def exercise(bay, base):
     state = base / 'state'
     env = dict(HOME=str(base), BAY_HOME=str(state), PATH='/usr/bin:/bin', TERM='xterm-256color')
@@ -272,6 +321,7 @@ def exercise(bay, base):
     ids = [run('enroll', name, '--empty', '--network', 'off', '--yes')
            for name in ('atlas', 'atlas-other')]
     target = ids[1]
+    run('checkpoint', '--id', target, '--label', 'Pinned + encrypted session')
     before = [run('checkpoint', 'list', '--id', ident) for ident in ids]
     plain(bay, base, env, ids, run)
     # The selected name contains the complete UUID of a different Draft.
@@ -340,7 +390,8 @@ def exercise(bay, base):
     ui.close()
     assert [run('checkpoint', 'list', '--id', ident) for ident in ids] == before
     assert all(not (state / 'workspaces' / ident.decode() / 'control.sock').exists() for ident in ids)
-    print('Palette: keyboard, pointer, cancellation, resize, compact, stale row and no saves passed')
+    mixed_history(bay, base, env, run)
+    print('Palette: keyboard, pointer, cancellation, resize, compact, stale row and read-only mixed History passed')
 
 
 if __name__ == '__main__':

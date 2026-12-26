@@ -14,7 +14,8 @@ fn display(message: &str) {
 
 fn list(inventory: &Inventory, selection: &Selection) {
     println!(
-        "Workspace snapshot: name, barrier and mode, state, network, Git (use git to inspect)"
+        "Workspace snapshot: name, barrier and mode, state, network, Git (use git to inspect){}",
+        selection.filters
     );
     let mut found = false;
     for (i, row) in inventory.items.iter().enumerate() {
@@ -43,11 +44,16 @@ pub(in crate::dashboard) fn browse(
     mut selection: Selection,
 ) -> Result<()> {
     println!("Bay / Read-only library. /text filters by name, ID or entry. / clears. r refreshes.");
+    println!(
+        "Cycle filters: f state, m mode, v barrier. Inspect history, history sessions or history issues."
+    );
     list(&inventory, &selection);
     let mut input = String::new();
     let mut stdin = io::stdin().lock();
     loop {
-        print!("list | /text | plan | git | resources | storage | settings | routes | r | q > ");
+        print!(
+            "list | /text | plan | history | git | resources | storage | settings | routes | r | q > "
+        );
         io::stdout().flush()?;
         input.clear();
         if stdin.read_line(&mut input)? == 0 {
@@ -58,11 +64,19 @@ pub(in crate::dashboard) fn browse(
             "q" | "quit" => return Ok(()),
             "list" | "" => (),
             "r" => inventory.replace(Ok(Inventory::read(root)?), &mut selection, true),
-            query if query.starts_with('/') => {
-                selection.query = query[1..].trim().to_ascii_lowercase();
+            "f" | "m" | "v" => {
+                selection.filters.cycle(command.as_bytes()[0] as char);
                 selection.filter(&inventory.items);
             }
-            "plan" | "settings" | "routes" | "git" | "resources" | "storage" => {
+            query if query.starts_with('/') => {
+                selection.query = query[1..].trim().to_ascii_lowercase();
+                if selection.query.is_empty() {
+                    selection.filters = Default::default();
+                }
+                selection.filter(&inventory.items);
+            }
+            "plan" | "settings" | "routes" | "git" | "resources" | "storage" | "history"
+            | "history sessions" | "history issues" => {
                 let Some(row) = selection.index.map(|i| &inventory.items[i]) else {
                     println!("No selection. Use / followed by a full ID.");
                     continue;
@@ -74,6 +88,12 @@ pub(in crate::dashboard) fn browse(
                     continue;
                 }
                 let report = match command {
+                    "history" | "history sessions" | "history issues" => {
+                        if super::super::history::plain(root, row, command).is_err() {
+                            println!("Cannot inspect this snapshot. Refresh with r.");
+                        }
+                        continue;
+                    }
                     "resources" | "storage" => {
                         let args = (command == "storage").then(|| "--storage".to_owned());
                         let result = current(root, row).and_then(|cfg| {
