@@ -158,7 +158,12 @@ pub(super) fn profile_guard(
         let track = dir.join("tracked.json");
         if exists(&track)? {
             let binding: Tracked = serde_json::from_str(&store::read(&track)?)?;
-            require!(binding.version == 1, "unsupported profile source");
+            // A curated tree is reserved as a whole even though tracking
+            // opens only selected files. Never put a new sealed input there.
+            require!(
+                matches!(binding.version, 1 | 2),
+                "unsupported profile source"
+            );
             exclude(path, &binding.source)?;
         }
     }

@@ -24,18 +24,92 @@ pub(crate) struct Input {
     source: PathBuf,
 }
 
+fn curated(root: &Path, path: &Path) -> Result<Dir> {
+    let registry = std::path::absolute(root)?;
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    require(
+        !path.starts_with(&registry)
+            && !registry.starts_with(path)
+            && !home.is_some_and(|home| home.starts_with(path)),
+        "choose a curated directory separate from BAY_HOME, not your home directory",
+    )?;
+    check_source(path)?;
+    Dir::tree_root(path)
+}
+
+// safe_path limits recursion to DEPTH. Check directory replacement without
+// enumerating siblings or accepting a link or a mount anywhere below root.
+fn read_selected(dir: &Dir, name: &str, limit: usize) -> Result<Vec<u8>> {
+    let Some((component, rest)) = name.split_once('/') else {
+        let Member::File(fd) = dir.member(name)? else {
+            return Err(Error::Invalid("expected a managed file"));
+        };
+        return files::read(&fd, limit);
+    };
+    let Member::Directory(child) = dir.member(component)? else {
+        return Err(Error::Invalid("expected a profile directory"));
+    };
+    let before = child.tree_stamp()?;
+    let bytes = read_selected(&child, rest, limit)?;
+    require(
+        child.tree_stamp()? == before,
+        "profile directory changed during capture",
+    )?;
+    Ok(bytes)
+}
+
+// Never enumerate a tracked folder. Bind each name to a published managed
+// mapping before opening it, including after a channel rollback.
+pub(crate) fn tracked(
+    root: &Path,
+    path: &Path,
+    prefix: &str,
+    names: &[String],
+    old: &Bundle,
+) -> Result<Bundle> {
+    require(
+        !names.is_empty() && names.len() <= COUNT && names.windows(2).all(|w| w[0] < w[1]),
+        "select distinct managed files in the curated directory",
+    )?;
+    if !prefix.is_empty() {
+        safe_path(prefix)?;
+    }
+    let dir = curated(root, path)?;
+    let before = dir.tree_stamp()?;
+    let mut next = old.clone();
+    let mut remaining = TOTAL;
+    for name in names {
+        safe_path(name)?;
+        let to = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let index = next
+            .files
+            .binary_search_by(|e| e.to.cmp(&to))
+            .map_err(|_| Error::Invalid("publish each managed mapping before tracking"))?;
+        let entry = &mut next.files[index];
+        require(
+            entry.from == *name && entry.mode == Mode::Managed,
+            "tracking requires the original managed mapping",
+        )?;
+        let bytes = read_selected(&dir, name, TEXT.min(remaining))?;
+        remaining -= bytes.len();
+        *entry = Entry::from_bytes(bytes, name.clone(), to, Mode::Managed)?;
+    }
+    require(
+        dir.tree_stamp()? == before,
+        "profile directory changed during capture",
+    )?;
+    next.validate()?;
+    Ok(next)
+}
+
 impl Input {
     pub(crate) fn capture(self, root: &Path, old: &Bundle) -> Result<Bundle> {
         let path = std::path::absolute(&self.source)?;
-        let registry = std::path::absolute(root)?;
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        require(
-            !path.starts_with(&registry)
-                && !registry.starts_with(&path)
-                && !home.is_some_and(|home| home.starts_with(&path)),
-            "choose a curated directory separate from BAY_HOME, not your home directory",
-        )?;
-        check_source(&path)?;
+        let dir = curated(root, &path)?;
         if let Some(to) = &self.to {
             safe_path(to)?;
         }
@@ -57,7 +131,7 @@ impl Input {
             remaining: TOTAL,
             visited: 0,
         };
-        scan.walk(&Dir::tree_root(&path)?, "")?;
+        scan.walk(&dir, "")?;
         require(!scan.files.is_empty(), "no files in profile directory")?;
         require(
             scan.overrides.is_empty(),

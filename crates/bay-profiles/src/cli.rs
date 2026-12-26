@@ -70,6 +70,16 @@ enum Command {
         to: String,
         source: PathBuf,
     },
+    /// Follow exact managed mappings in a curated directory, never future files.
+    TrackTree {
+        #[command(flatten)]
+        review: tracking::Review,
+        #[arg(long)]
+        to: Option<String>,
+        #[arg(long = "file", required = true, value_name = "RELATIVE_FILE")]
+        files: Vec<String>,
+        source: PathBuf,
+    },
     /// Review and publish the latest tracked source to the local channel.
     Update(tracking::Review),
     /// Watch one tracked source in the foreground; never publish or install.
@@ -148,7 +158,21 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
     }
     match cmd {
         Command::Track { review, to, source } => {
-            return tracking::change(root, review, tracking::Action::Track(source, to), out);
+            return tracking::change(root, review, tracking::Action::Track(source, to, None), out);
+        }
+        Command::TrackTree {
+            review,
+            to,
+            mut files,
+            source,
+        } => {
+            files.sort_unstable();
+            return tracking::change(
+                root,
+                review,
+                tracking::Action::Track(source, to.unwrap_or_default(), Some(files)),
+                out,
+            );
         }
         Command::Update(review) => {
             return tracking::change(root, review, tracking::Action::Update, out);
@@ -274,6 +298,7 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
         }
         Command::Keygen { .. }
         | Command::Track { .. }
+        | Command::TrackTree { .. }
         | Command::Update(_)
         | Command::Untrack(_)
         | Command::Watch { .. } => unreachable!(),

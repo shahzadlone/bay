@@ -644,6 +644,18 @@ bay config refresh --id demo -n
 
 Review the diff before using its scope digest. Managed files follow approved updates; seeds initialize private files without replacing later user edits. Importing is a snapshot, not a watcher. Repeat the review after edits; removing a file from the input does not remove a previous mapping. Review adoption separately for an existing follower.
 
+**Follow several files as one update.** After publishing the curated directory, list only the managed files you want Bay to check. Repeat `--to PREFIX` if the import used a destination prefix. Each `--file` is relative to the curated directory, not to your home.
+
+```sh
+bay profile track-tree --channel daily --file editor/init.vim --file skills/review.md "$lab/curated" -n
+bay profile track-tree --channel daily --file editor/init.vim --file skills/review.md "$lab/curated" --confirm "$tracking_review"
+bay profile update --channel daily -n
+bay profile update --channel daily --confirm "$publication_review"
+bay config refresh --id demo -n
+```
+
+Only track a dedicated nonsecret directory. Keep sealed inputs and keys outside the **entire** directory. Bay checks the named files, not their siblings. Adding a new file does not expand the selection. Seeds cannot be tracked. A missing, linked or unsafe file blocks the whole update; no other file advances on its own. Review publication after an edit, then approve adoption in each Bay or an opted-in follower group. `watch` and `untrack` below apply to the selection as a unit. To change the selection, untrack first.
+
 ### Follow a host file without mounting it
 
 Use one local channel per tracked file. Start with a reviewed, ordinary UTF-8 configuration file, not an account file. The following example assumes `$lab/editor` already exists. Inspect the diff and use its last digest for `published`. Never use a project-controlled source for startup files.

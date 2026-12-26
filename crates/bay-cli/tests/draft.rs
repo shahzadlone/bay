@@ -2629,6 +2629,151 @@ fn config_recovery_binds_the_private_marker_and_never_adopts_newer_preferences()
 }
 
 #[test]
+fn tracked_tree_observes_exact_managed_files_and_publishes_them_together() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new();
+    let dir = f._dir.path().join("curated");
+    fs::create_dir_all(dir.join("editor/vim")).unwrap();
+    let a = dir.join("editor/vim/init");
+    let b = dir.join("instructions");
+    let seed = dir.join("theme");
+    fs::write(&a, "a1").unwrap();
+    fs::write(&b, "b1").unwrap();
+    fs::write(&seed, "dark").unwrap();
+    let src = dir.to_str().unwrap();
+    let diff = f.ok(&[
+        "profile",
+        "diff-tree",
+        "--channel",
+        "daily",
+        "--mode",
+        "managed",
+        "--seed",
+        "theme",
+        "--to",
+        "config",
+        src,
+    ]);
+    let pin = diff.split_whitespace().last().unwrap();
+    f.ok(&[
+        "profile",
+        "publish",
+        "--channel",
+        "daily",
+        "--approve-scope",
+        pin,
+    ]);
+    let id = f.ok(&[
+        "enroll",
+        "sample",
+        "--empty",
+        "--profile",
+        "@daily",
+        "--yes",
+    ]);
+    let home = f.root.join("workspaces").join(&id).join("home/config");
+    let track = [
+        "profile",
+        "track-tree",
+        "--channel",
+        "daily",
+        "--to",
+        "config",
+        "--file",
+        "editor/vim/init",
+        "--file",
+        "instructions",
+        src,
+    ];
+    let review = |cmd: &[&str]| {
+        f.ok(&[cmd, &["-n"]].concat())
+            .split_once("Review ID: ")
+            .unwrap()
+            .1
+            .to_owned()
+    };
+    let approve = |cmd: &[&str]| f.ok(&[cmd, &["--confirm", &review(cmd)]].concat());
+    for bad in ["theme", "../editor", "editor/vim/init", "missing"] {
+        let mut args = track;
+        args[9] = bad;
+        f.bad(&[&args[..], &["-n"]].concat());
+    }
+    let initial = review(&track);
+    f.bad(&[&track[..8], &[src, "--confirm", &initial]].concat());
+    approve(&track);
+    fs::write(&seed, "light").unwrap();
+    symlink(&a, dir.join("new")).unwrap();
+    assert_eq!(
+        f.json(&["plan", &id])["source_notices"],
+        serde_json::json!([])
+    );
+    let update = ["profile", "update", "--channel", "daily"];
+    let private_edit = "private-editor-revision-canary";
+    fs::write(&a, private_edit).unwrap();
+    let stale = review(&update);
+    fs::write(&b, "b2").unwrap();
+    f.bad(&[&update[..], &["--confirm", &stale]].concat());
+    let notice = f.ok(&["plan", &id]);
+    assert!(
+        notice.contains("source changed")
+            && !notice.contains(src)
+            && !notice.contains(private_edit)
+    );
+    fs::rename(dir.join("editor"), dir.join("away")).unwrap();
+    symlink("away", dir.join("editor")).unwrap();
+    f.bad(&[&update[..], &["-n"]].concat());
+    assert!(f.ok(&["plan", &id]).contains("unavailable"));
+    assert_eq!(f.ok(&["profile", "resolve", "@daily"]), pin);
+    fs::remove_file(dir.join("editor")).unwrap();
+    fs::rename(dir.join("away"), dir.join("editor")).unwrap();
+    approve(&update);
+    assert_eq!(read(&home.join("editor/vim/init")), "a1");
+    assert_eq!(read(&home.join("instructions")), "b1");
+    approve(&["config", "refresh", "--id", &id]);
+    assert_eq!(read(&home.join("editor/vim/init")), private_edit);
+    assert_eq!(read(&home.join("instructions")), "b2");
+    assert_eq!(read(&home.join("theme")), "dark");
+    assert!(!home.join("new").exists());
+    let current = f.ok(&["profile", "resolve", "@daily"]);
+    let demote = f.ok(&[
+        "profile",
+        "diff-file",
+        "--channel",
+        "daily",
+        "--mode",
+        "seed",
+        "--to",
+        "config/instructions",
+        b.to_str().unwrap(),
+    ]);
+    f.ok(&[
+        "profile",
+        "publish",
+        "--channel",
+        "daily",
+        "--approve-scope",
+        demote.split_whitespace().last().unwrap(),
+    ]);
+    fs::write(&b, "unapproved change").unwrap();
+    assert!(f.ok(&["plan", &id]).contains("unavailable"));
+    f.bad(&[&update[..], &["-n"]].concat());
+    f.ok(&["profile", "diff", "--channel", "daily", &current]);
+    f.ok(&[
+        "profile",
+        "publish",
+        "--channel",
+        "daily",
+        "--approve-scope",
+        &current,
+    ]);
+    assert!(f.ok(&["plan", &id]).contains("source changed"));
+    fs::remove_file(b).unwrap();
+    assert!(f.ok(&["plan", &id]).contains("unavailable"));
+    approve(&["profile", "untrack", "--channel", "daily"]);
+    assert_eq!(read(&home.join("instructions")), "b2");
+}
+
+#[test]
 fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
     use std::os::unix::fs::symlink;
     let f = Fixture::new();

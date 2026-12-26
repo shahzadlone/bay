@@ -185,6 +185,50 @@ fn audit_intent_is_required_before_input_access_and_never_implies_success() {
 }
 
 #[test]
+fn tracked_directory_excludes_sealed_inputs_without_blocking_other_sources() {
+    let lab = Lab::new("/usr/bin/false".into());
+    let tree = lab.dir.path().join("curated");
+    fs::create_dir(&tree).unwrap();
+    fs::write(tree.join("editor"), "set number").unwrap();
+    let diff = lab.ok(&[
+        "profile",
+        "diff-tree",
+        "--channel",
+        "daily",
+        "--mode",
+        "managed",
+        text(&tree),
+    ]);
+    lab.ok(&[
+        "profile",
+        "publish",
+        "--channel",
+        "daily",
+        "--approve-scope",
+        diff.split_whitespace().last().unwrap(),
+    ]);
+    let track = [
+        "profile",
+        "track-tree",
+        "--channel",
+        "daily",
+        "--file",
+        "editor",
+        text(&tree),
+    ];
+    let preview = lab.ok(&[&track[..], &["-n"]].concat());
+    lab.ok(&[
+        &track[..],
+        &["--confirm", preview.split_whitespace().last().unwrap()],
+    ]
+    .concat());
+    let private = tree.join(NAME);
+    write(&private);
+    lab.refuse(&private, None);
+    lab.plan();
+}
+
+#[test]
 fn refuses_unsafe_inputs_and_sibling_exposure() {
     let mut lab = Lab::new("/usr/bin/false".into());
     let dir = lab.dir.path();

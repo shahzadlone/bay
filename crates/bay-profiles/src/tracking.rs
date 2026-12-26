@@ -15,6 +15,7 @@ use std::{
 };
 
 const RECORD: &str = "tracked.json";
+const RECORD_LIMIT: usize = 128 << 10;
 
 #[derive(Args)]
 pub(super) struct Review {
@@ -39,6 +40,8 @@ struct Binding {
     channel: String,
     source: PathBuf,
     to: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    files: Vec<String>,
 }
 
 fn owner(root: &Path) -> Result<String> {
@@ -53,7 +56,7 @@ fn owner(root: &Path) -> Result<String> {
 
 impl Binding {
     fn read(dir: &Dir) -> Result<Option<Self>> {
-        dir.read(RECORD, 32768)?
+        dir.read(RECORD, RECORD_LIMIT)?
             .map(|raw| {
                 serde_json::from_slice(&raw).map_err(|_| Error::Invalid("invalid tracking record"))
             })
@@ -62,12 +65,24 @@ impl Binding {
 
     fn capture(&self, root: &Path, name: &str, channel: &Channel) -> Result<Bundle> {
         require(
-            self.version == 1
-                && self.owner == owner(root)?
+            self.owner == owner(root)?
                 && self.channel == name
                 && self.source.is_absolute()
                 && matches!(channel.state, Head::Local(Some(_))),
             "tracking requires the original local registry and channel",
+        )?;
+        if self.version == 2 {
+            return crate::model::tree::tracked(
+                root,
+                &self.source,
+                &self.to,
+                &self.files,
+                &channel.bundle,
+            );
+        }
+        require(
+            self.version == 1 && self.files.is_empty(),
+            "invalid tracking record",
         )?;
         safe_path(&self.to)?;
         let entry = channel
@@ -91,7 +106,7 @@ impl Binding {
 }
 
 pub(super) enum Action {
-    Track(PathBuf, String),
+    Track(PathBuf, String, Option<Vec<String>>),
     Update,
     Untrack,
 }
@@ -111,15 +126,20 @@ pub(super) fn change(
         .current(&name)?
         .ok_or(Error::Invalid("unpublished channel"))?;
     let (verb, binding, candidate) = match action {
-        Action::Track(source, to) => {
+        Action::Track(source, to, files) => {
             require(existing.is_none(), "untrack the existing source first")?;
             let binding = Binding {
-                version: 1,
+                version: if files.is_some() { 2 } else { 1 },
+                files: files.unwrap_or_default(),
                 owner: owner(root)?,
                 channel: name.clone(),
                 source,
                 to,
             };
+            require(
+                canonical(&binding)?.len() <= RECORD_LIMIT,
+                "tracking record too large",
+            )?;
             let next = binding.capture(root, &name, &channel)?;
             require(
                 next.id()? == current,
@@ -130,7 +150,7 @@ pub(super) fn change(
         Action::Update => {
             let binding = existing.ok_or(Error::Invalid("no tracked source"))?;
             let next = binding.capture(root, &name, &channel)?;
-            require(next.id()? != current, "tracked file already current")?;
+            require(next.id()? != current, "tracked files already current")?;
             ("update", binding, Some(next))
         }
         Action::Untrack => (
@@ -150,11 +170,27 @@ pub(super) fn change(
         &next,
     ))?);
     let Some(approval) = review.confirm else {
-        writeln!(
-            out,
-            "{verb} @{name}: {:?} -> {:?} (managed)\nPublished: {current}",
-            binding.source, binding.to
-        )?;
+        if binding.version == 2 {
+            writeln!(
+                out,
+                "{verb} @{name}: selected files only in {:?}\nPublished: {current}",
+                binding.source
+            )?;
+            for file in &binding.files {
+                let to = if binding.to.is_empty() {
+                    file.clone()
+                } else {
+                    format!("{}/{file}", binding.to)
+                };
+                writeln!(out, "  {file:?} -> {to:?} (managed)")?;
+            }
+        } else {
+            writeln!(
+                out,
+                "{verb} @{name}: {:?} -> {:?} (managed)\nPublished: {current}",
+                binding.source, binding.to
+            )?;
+        }
         if let Some(bundle) = candidate {
             bundle.review(&channel.bundle, out)?;
             writeln!(
@@ -165,12 +201,12 @@ pub(super) fn change(
         } else if verb == "track" {
             writeln!(
                 out,
-                "Allow host checks of this file only. No automatic publication or installation."
+                "Allow host checks of the listed files only. No automatic publication or installation."
             )?;
         } else {
             writeln!(
                 out,
-                "Stop checking the file. Keep all published and installed copies."
+                "Stop checking these sources. Keep all published and installed copies."
             )?;
         }
         writeln!(out, "Review ID: {plan}")?;
