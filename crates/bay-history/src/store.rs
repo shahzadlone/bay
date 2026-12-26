@@ -1,6 +1,6 @@
 use crate::object::{Content, Space, valid_object};
 use crate::restore::{Pending, Receipt};
-use crate::tree::{Tree, VerifiedFiles};
+use crate::tree::{Inventory, Tree, VerifiedFiles};
 use crate::{Error, Result, check, disk};
 use rustix::fs::{FlockOperation, flock};
 use serde::{Deserialize, Serialize};
@@ -1039,10 +1039,11 @@ impl Store {
             review.check_directories(&self.ws, host)?;
         }
         self.begin_capture()?;
-        let tree = if host_only {
-            None
+        let (tree, workspace_scan) = if host_only {
+            (None, None)
         } else {
-            Some(self.scan_workspace()?)
+            let (tree, scan) = self.scan_workspace()?;
+            (Some(tree), Some(scan))
         };
         let tree_sha256 = tree.as_ref().map(Tree::digest).transpose()?;
         if cause == "timer" {
@@ -1060,9 +1061,10 @@ impl Store {
                 break;
             }
         }
-        let paired = host
-            .map(|root| Tree::scan(root, Some(&self.objects)))
-            .transpose()?;
+        let (paired, host_scan) = host
+            .map(|root| Tree::capture(root, &self.objects))
+            .transpose()?
+            .unzip();
         let host_sha256 = paired.as_ref().map(Tree::digest).transpose()?;
         if let Some(review) = review {
             check(
@@ -1125,7 +1127,7 @@ impl Store {
         }
         // Re-open the sealed record and decode every referenced object before
         // publishing any retention decision, including for deduplicated data.
-        self.verified(&id)?;
+        let verified = self.verified(&id)?;
         let mut expired = !self.expire(retain).is_empty();
         if self.state.max_storage.is_some() {
             let usage = self.budget(Some(&id))?;
@@ -1135,19 +1137,35 @@ impl Store {
         if let Some(review) = review {
             review.check_directories(&self.ws, host)?;
         }
+        if let Some(scan) = workspace_scan {
+            scan.recheck(
+                &crate::original::project(&self.ws)?,
+                verified.workspace_tree()?,
+            )?;
+        }
+        if let Some(scan) = host_scan {
+            scan.recheck(
+                host.unwrap(),
+                verified
+                    .host
+                    .as_ref()
+                    .ok_or(Error::Invalid("missing captured host"))?,
+            )?;
+        }
+        drop(verified);
         self.publish(expired)?;
         self.finish_capture()
             .map_err(|e| Error::Cleanup(Box::new(e)))?;
         Ok(id)
     }
 
-    fn scan_workspace(&self) -> Result<Tree> {
+    fn scan_workspace(&self) -> Result<(Tree, Inventory)> {
         let project = crate::original::project(&self.ws)?;
         check(
             disk::mount(&project)? == disk::mount(&self.ws)?,
             "project is an unaccounted mount",
         )?;
-        let tree = Tree::scan(&project, Some(&self.objects))?;
+        let (tree, scan) = Tree::capture(&project, &self.objects)?;
         if project != self.ws.join("project") {
             let current = Tree::scan(&crate::original::project(&self.ws)?, None)?;
             check(
@@ -1155,7 +1173,7 @@ impl Store {
                 "original changed during checkpoint",
             )?;
         }
-        Ok(tree)
+        Ok((tree, scan))
     }
 
     pub fn stage_restore(

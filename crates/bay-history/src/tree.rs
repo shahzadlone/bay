@@ -228,10 +228,121 @@ fn a_full_verification_cache_still_checks_uncached_files() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn final_inventory_detects_late_edits_on_each_entry_kind() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("project");
+    let objects = tmp.path().join("objects");
+    disk::mkdir(&root)?;
+    disk::mkdir(&objects)?;
+    let file = root.join("a");
+    let alias = root.join("alias");
+    let link = root.join("link");
+    let empty = root.join("empty");
+    fs::write(&file, "initial")?;
+    fs::hard_link(&file, &alias)?;
+    symlink("a", &link)?;
+    disk::mkdir(&empty)?;
+    let capture = || Tree::capture(&root, &objects);
+    let (tree, stamp) = capture()?;
+    stamp.recheck(&root, &tree)?;
+    let (mut tree, stamp) = capture()?;
+    tree.root = Identity::of(&empty.symlink_metadata()?);
+    assert!(stamp.recheck(&root, &tree).is_err());
+    let (tree, stamp) = capture()?;
+    fs::write(&alias, "changed length")?;
+    assert!(stamp.recheck(&root, &tree).is_err());
+    let (tree, stamp) = capture()?;
+    fs::remove_file(&alias)?;
+    fs::copy(&file, &alias)?;
+    assert!(stamp.recheck(&root, &tree).is_err());
+    let (tree, stamp) = capture()?;
+    symlink("alias", root.join("new"))?;
+    fs::rename(root.join("new"), link)?;
+    assert!(stamp.recheck(&root, &tree).is_err());
+    let (tree, stamp) = capture()?;
+    disk::mkdir(&empty.join("new"))?;
+    assert!(stamp.recheck(&root, &tree).is_err());
+    Ok(())
+}
+
+// Ephemeral only. The ordered manifest already owns the path, mode and mtime.
+// A stamp detects writers missed by the caller's fence, not snapshot isolation.
+#[derive(PartialEq)]
+struct Stamp {
+    inode: u64,
+    links: u64,
+    size: u64,
+    changed: i64,
+    nanos: i64,
+}
+
+impl Stamp {
+    fn of(m: &Metadata) -> Self {
+        Self {
+            inode: m.ino(),
+            links: m.nlink(),
+            size: m.len(),
+            changed: m.ctime(),
+            nanos: m.ctime_nsec(),
+        }
+    }
+}
+
+pub(crate) struct Inventory {
+    mount: u64,
+    stamps: Vec<Stamp>,
+}
+
+impl Inventory {
+    pub(crate) fn recheck(self, root: &Path, tree: &Tree) -> Result<()> {
+        check(
+            self.stamps.len() == tree.entries.len(),
+            "checkpoint inventory mismatch",
+        )?;
+        // Children before parents: detect additions, removals and replacements
+        // in previously visited directories, including initially empty ones.
+        for ((name, entry), stamp) in tree.entries.iter().zip(self.stamps).rev() {
+            let path = if name.is_empty() {
+                root.to_owned()
+            } else {
+                root.join(name)
+            };
+            let now = path.symlink_metadata()?;
+            check(
+                now.dev() == tree.root.dev
+                    && (!name.is_empty() || now.ino() == tree.root.ino)
+                    && Stamp::of(&now) == stamp
+                    && now.mode() & 0o777 == entry.mode
+                    && now.mtime() == entry.seconds
+                    && now.mtime_nsec() == entry.nanos
+                    && disk::mount(&path)? == self.mount,
+                "project entry changed during checkpoint",
+            )?;
+        }
+        Ok(())
+    }
+}
+
 impl Tree {
+    pub fn scan(root: &Path, objects: Option<&Path>) -> Result<Self> {
+        Self::scan_inner(root, objects, None)
+    }
+
+    pub(crate) fn capture(root: &Path, objects: &Path) -> Result<(Self, Inventory)> {
+        let mut stamps = Vec::new();
+        let mount = disk::mount(root)?;
+        let tree = Self::scan_inner(root, Some(objects), Some(&mut stamps))?;
+        Ok((tree, Inventory { mount, stamps }))
+    }
+
     // Requires an externally fenced root. Inventory hardlink groups and mounts
     // before reading any file bytes, including those of externally linked files.
-    pub fn scan(root: &Path, objects: Option<&Path>) -> Result<Self> {
+    fn scan_inner(
+        root: &Path,
+        objects: Option<&Path>,
+        stamps: Option<&mut Vec<Stamp>>,
+    ) -> Result<Self> {
         let root_meta = root.symlink_metadata()?;
         check(
             root_meta.is_dir(),
@@ -244,6 +355,12 @@ impl Tree {
         while let Some(name) = pending.pop() {
             let path = root.join(&name);
             let meta = metadata(&path, identity.dev, mount)?;
+            if name.is_empty() {
+                check(
+                    Identity::of(&meta) == identity,
+                    "project root changed before inventory",
+                )?;
+            }
             if meta.is_dir() {
                 for item in fs::read_dir(&path)? {
                     let leaf = item?
@@ -283,6 +400,9 @@ impl Tree {
             links.values().all(|(_, n)| *n == 0),
             "hardlink escapes project",
         )?;
+        if let Some(stamps) = stamps {
+            stamps.extend(inventory.values().map(Stamp::of));
+        }
         let mut entries = Entries::new();
         let mut writer = Writer::new(objects);
         for (name, meta) in inventory {
