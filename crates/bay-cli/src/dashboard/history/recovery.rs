@@ -11,18 +11,23 @@ use std::{
     path::Path,
 };
 
+fn comparison_size() -> Result<(u16, u16)> {
+    let size @ (width, height) = terminal::size()?;
+    require!(
+        width >= 79 && height >= 12,
+        "Enlarge to 79x12 for comparison"
+    );
+    Ok(size)
+}
+
 fn display(
     target: &str,
     source: &str,
     plan: &Preview,
     approval: Option<&actions::RestoreReview>,
 ) -> Result<bool> {
-    let (width, height) = terminal::size()?;
-    let cols = usize::from(width.saturating_sub(1));
-    require!(
-        cols >= 78 && height >= 12,
-        "Enlarge terminal to see the full comparison"
-    );
+    let (width, height) = comparison_size()?;
+    let cols = usize::from(width - 1);
     // Keep the destination warning on every page. Long source and target
     // names are reviewed in full before the first changed path.
     let long_target = target.len() > cols;
@@ -157,7 +162,14 @@ pub(in crate::dashboard) fn prompt(
 ) -> Result<Option<String>> {
     let (width, height) = terminal::size()?;
     require!(
-        width >= 79 && height >= 6,
+        width >= 60 && height >= 6,
+        "Enlarge terminal for text entry"
+    );
+    let mut lines = Vec::new();
+    let heading = format!("BAY / {title}\n{effect}\n{field}. Enter previews / Esc cancels");
+    super::super::details::wrap(&mut lines, &heading, usize::from(width - 3));
+    require!(
+        lines.len() + 2 <= usize::from(height),
         "Enlarge terminal for text entry"
     );
     let mut input = String::new();
@@ -165,9 +177,9 @@ pub(in crate::dashboard) fn prompt(
     let mut out = io::stdout().lock();
     loop {
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
-        writeln!(out, " BAY / {title}\r")?;
-        writeln!(out, " {effect}\r")?;
-        writeln!(out, " {field}. Enter previews / Esc cancels\r")?;
+        for line in &lines {
+            writeln!(out, " {line}\r")?;
+        }
         // Keep consuming text inside this modal. An overflow must never turn
         // the tail of a path or label into library shortcuts.
         let room = usize::from(width - 8);
@@ -211,6 +223,7 @@ pub(super) fn review(
     point: &Point,
     operation: char,
 ) -> Result<String> {
+    comparison_size()?;
     let undo = operation == 'u';
     let path = if operation == 't' {
         let Some(path) = choose_path(

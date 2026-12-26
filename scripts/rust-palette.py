@@ -175,10 +175,31 @@ def compact(ui, ident):
     for width in (60, 78):
         ui.resize(width, 12)
         ui.step(b'R', QUIT)
-        for key in (b':rename', b':label'):
-            ui.palette(key, b'Disabled: Enlarge to 79x12')
-            ui.quiet(ENTER)
+        for key, field, effect in ((b':rename', b'New name', ident), (b':label', b'Label', b'conversation.')):
+            ui.palette(key, b'Enter select')
+            prompt = ui.step(ENTER, effect, field, b'Esc cancels', b' > ')
+            assert all(len(line) < width for line in SGR.sub(b'', MOVE.sub(b'', prompt)).splitlines())
+            frame = ui.step(b'review-only' + ENTER, b'BAY / Review', ident, b'Esc')
+            pages = [frame]
+            while b'Page Down' in frame:
+                assert len(pages) < 10
+                frame = ui.step(b'\x1b[6~', b'BAY / Review', ident, b'Esc')
+                pages.append(frame)
+            assert b'Confirm ' in frame and field + b': "review-only"' in b''.join(pages)
             ui.step(ESC, QUIT)
+        ui.step(b'h', b'BAY / History')
+        ui.step(b't', b'Enlarge to 79x12')
+        ui.step(ESC, QUIT)
+        ui.step(b'l', b'Name checkpoint')
+        ui.step('界'.encode(), b'\\u{754c}')
+        ui.quiet(b'\x1b[O\ry')
+        ui.step(b'\x1b[I', QUIT)
+        ui.step(b'N', ident, b'New name')
+        ui.resize(width - 1, 11)
+        # This PTY has no foreground process group. The next key must
+        # detect the size change even without a delivered SIGWINCH.
+        ui.step(b'x', QUIT, b'Read only')
+        assert b'Confirm rename' not in ui.captured
     ui.resize(54, 10)
     ui.step(b'R', QUIT)
     ui.palette(b':settings', b'Compare proposed', b'Enter select')

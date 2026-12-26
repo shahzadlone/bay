@@ -262,7 +262,7 @@ impl Context<'_> {
             "z" => (width < 50 || height < 8).then_some("Enlarge to 50x8"),
             "a" | "b" if row["mode"] == "original" => Some("Drafts only"),
             "a" | "b" if row["exchange"] != true => Some("Exchange disabled"),
-            "a" | "b" | "e" | "l" | "N" if width < 79 || height < 12 => Some("Enlarge to 79x12"),
+            "a" | "b" | "e" if width < 79 || height < 12 => Some("Enlarge to 79x12"),
             _ if view.compact() => Some("Enlarge to 60x12"),
             "a" | "b" | "N" | "u" if phase != "stopped" => Some("Stop workspace first"),
             "u" if row["settings_review"] == "current" => Some("No pending changes"),
