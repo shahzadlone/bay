@@ -946,6 +946,31 @@ The final `.` puts `.git` at the private project root, where `bay -i` can observ
 
 After Stop, use `bay restore "$point" --id project -n` to review returning to the clone. Restoring local Git state neither rewinds a remote branch nor revives a revoked grant. To publish deliberately, separately grant `--operation push` under another route name and use its broker URL explicitly. A push grant is not branch-scoped. Local ahead/behind counts cannot prove remote publication. Keep a verified independent backup for private files and conversations.
 
+### Recover work in progress as Git
+
+A Git bundle is for recovering the working tree **and its reachable Git history** on another machine. It is not a workspace checkpoint or a copy of the private home. In a Process Bay with a committed repository at the root, pause writers, then use:
+
+```sh
+bay wip save --id project
+bay wip status --id project
+bay wip save --id project --if-changed
+```
+
+`save` captures current working files, deletions, executable bits, symlink targets and nonignored untracked files into a synthetic child of HEAD. The current index determines **membership** (including force-added files), not bytes. It leaves the branch, real index, checkpoint list and remote alone. An ignored file may still be tracked or present in earlier commits. Do not share a bundle on the assumption that `.gitignore` removes history.
+
+The offline observer has read-only project access and a private scratch index. It reimports the bundle without the source objects and runs strict Git verification. Capture compares the parent and tree again and rejects a changed run. This is a sampled view, not a freeze of external editors. Stop first for otherwise busy projects. The command also works stopped without starting a run. Unsupported repositories (including shallow clones, linked worktrees, configured filters, hidden index entries and submodules) or bundles over 512 MiB can fail; keep normal checkpoints for complete recovery.
+
+The JSON result identifies the latest local sequence, commit and digest. `status` checks the local receipt and bundle; it does not contact a remote. `--if-changed` skips rebuilding for the same parent and working tree. Use it for a tick from a trusted host timer. Nothing is scheduled by default. Older bundles stay under `$BAY_HOME/wip/UUID/` independently of rolling checkpoints. They are **not encrypted by this command**. Keep a separate protected copy and its expected SHA-256. To recover, verify the digest, clone the reported absolute bundle path into a fresh folder and compare HEAD with `latest.git_commit`:
+
+```sh
+sha256sum -- "$bundle"
+git clone --no-local --template= -- "$bundle" recovered
+git -C recovered rev-parse HEAD
+git -C recovered fsck --strict
+```
+
+The [disposable recovery drill](../../scripts/rust-wip.py) checks Git SHA-1 and SHA-256 repositories, Draft and Live, ignored and staged changes, and damaged receipts and bundles. With `--cuts` and a debug build it also changes supervisor epochs during capture and limits the test process's observed space without filling a host disk.
+
 ## OMP and network access
 
 The default shell lets you start tools yourself. To stage an approved OMP executable and have Bay select a conversation, enroll a **new** project:

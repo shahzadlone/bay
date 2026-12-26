@@ -1,0 +1,172 @@
+#!/usr/bin/env -S python3 -IB
+"""Exercise synthetic Git WIP recovery without credentials or network."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+def exercise(base, bay, live, fmt, cuts):
+    root = base / 'private'
+    project = base / 'repo'
+    project.mkdir(parents=True)
+    env = dict(BAY_HOME=str(root), HOME=str(base), PATH='/usr/bin:/bin', GIT_CONFIG_NOSYSTEM='1',
+               GIT_CONFIG_GLOBAL='/dev/null', GIT_ALLOW_PROTOCOL='file', GIT_TERMINAL_PROMPT='0')
+
+    def run(*args, cwd=project, denied=False):
+        result = subprocess.run(args, env=env, cwd=cwd, text=True, capture_output=True, timeout=14)
+        if (result.returncode == 0) == denied:
+            raise RuntimeError((args, result.stdout, result.stderr))
+        return result.stdout.strip()
+
+    def git(*args, cwd=project):
+        return run('/usr/bin/git', '-c', 'user.name=Bay', '-c', 'user.email=test@example.invalid', *args, cwd=cwd)
+
+    git('init', '--template=', '-q', '-b', 'main', '--object-format=' + fmt)
+    for name in ('tracked', 'remove', 'script', 'formerly-tracked'):
+        (project / name).write_text('original\n')
+    (project / '.gitignore').write_text('private\n')
+    (project / '.git/info').mkdir(exist_ok=True)
+    (project / '.git/info/exclude').write_text('excluded\n')
+    git('add', '-A')
+    git('commit', '-qm', 'base')
+    head = git('rev-parse', 'HEAD')
+    run(bay, 'init')
+    ident = run(bay, 'enroll', 'test', '--from', '.', '--quiesced', '--live' if live else '--allow-exchange', '--yes')
+    ws = root / 'workspaces' / ident
+    tree = project if live else ws / 'project'
+
+    def wip(*args):
+        return json.loads(run(bay, 'wip', *args, '--id', ident))
+
+    assert wip('status')['outcome'] == 'empty'
+    history = run(bay, 'checkpoint', 'list', '--id', ident)
+    git('rm', '--cached', 'formerly-tracked', cwd=tree)
+    (tree / 'formerly-tracked').write_text('never capture these bytes')
+    (tree / '.gitignore').write_text('private\nformerly-tracked\nforced\n')
+    git('config', 'core.ignoreCase', 'true', cwd=tree)
+    (tree / 'PRIVATE').write_text('ignored by folded pattern')
+    (tree / 'forced').write_text('only staged')
+    git('add', '--force', 'forced', cwd=tree)
+    (tree / 'forced').write_text('current bytes')
+    (tree / 'tracked').write_text('staged\n')
+    git('add', '--', 'tracked', cwd=tree)
+    index = (tree / '.git/index').read_bytes()
+    (tree / 'tracked').write_text('working\n')
+    (tree / 'remove').unlink()
+    (tree / 'script').chmod(0o700)
+    (tree / 'new file').write_bytes(b'\x00\xff')
+    (tree / 'private').write_text('ignore-me')
+    (tree / 'excluded').write_text('ignore-too')
+    (tree / 'link').symlink_to('tracked')
+    result = wip('save', '--if-changed')
+    assert result['outcome'] == 'saved' and result['publication'] == 'not-attempted'
+    receipt = result['latest']
+    bundle = Path(result['bundle'])
+    assert hashlib.sha256(bundle.read_bytes()).hexdigest() == receipt['bundle_sha256']
+    assert receipt['sequence'] == 1 and receipt['parent'] == head
+    assert (tree / '.git/index').read_bytes() == index and git('rev-parse', 'HEAD', cwd=tree) == head
+    assert run(bay, 'checkpoint', 'list', '--id', ident) == history
+    assert json.loads(run(bay, 'status', '--id', ident, '--json'))['phase'] == 'stopped'
+    recovered = base / 'recovered'
+    git('clone', '--no-local', '--template=', str(bundle), str(recovered))
+    git('fsck', '--strict', cwd=recovered)
+    assert git('rev-parse', 'HEAD', cwd=recovered) == receipt['git_commit']
+    assert git('rev-parse', 'HEAD^', cwd=recovered) == head
+    assert (recovered / 'tracked').read_text() == 'working\n'
+    assert (recovered / 'script').stat().st_mode & 0o100
+    assert (recovered / 'new file').read_bytes() == b'\x00\xff'
+    assert os.readlink(recovered / 'link') == 'tracked'
+    assert not any((recovered / f).exists() for f in ('private', 'PRIVATE', 'formerly-tracked', 'excluded', 'remove'))
+    assert (recovered / 'forced').read_text() == 'current bytes'
+    record = bundle.parent / 'latest.json'
+    original = record.read_bytes()
+    for key in ('tree', 'parent', 'git_commit', 'sequence'):
+        damaged = json.loads(original)
+        damaged['latest'][key] = 2 if key == 'sequence' else 'e' * len(head)
+        record.write_text(json.dumps(damaged))
+        run(bay, 'wip', 'status', '--id', ident, denied=True)
+        run(bay, 'wip', 'save', '--if-changed', '--id', ident, denied=True)
+    record.write_bytes(original)
+    (tree / 'tracked').touch()
+    (tree / 'private').write_text('still ignored')
+    assert wip('save', '--if-changed')['outcome'] == 'unchanged'
+    assert wip('status')['latest'] == receipt
+    git('config', 'filter.unsafe.clean', 'false', cwd=tree)
+    run(bay, 'wip', 'save', '--id', ident, denied=True)
+    git('config', '--unset', 'filter.unsafe.clean', cwd=tree)
+    git('update-index', '--assume-unchanged', 'tracked', cwd=tree)
+    run(bay, 'wip', 'save', '--id', ident, denied=True)
+    git('update-index', '--no-assume-unchanged', 'tracked', cwd=tree)
+    assert wip('status')['latest'] == receipt
+    def cut(symbol, commands, expected, *extra, skip=0):
+        before = set(bundle.parent.iterdir())
+        script = base / 'cut.gdb'
+        script.write_text(f'''set pagination off
+set confirm off
+set disable-randomization off
+break {symbol}
+ignore 1 {skip}
+commands
+silent
+{commands}
+continue
+end
+run
+''')
+        cutenv = dict(env, BAY_TEST_BINARY=str(bay), BAY_TEST_ID=ident)
+        result = subprocess.run(['gdb', '-nx', '-batch', '-iex', 'set auto-load off', '-x', script,
+                                 '--args', bay, 'wip', 'save', '--id', ident, *extra],
+                                env=cutenv, cwd=base, capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0 and expected in result.stderr, (result.stdout[-700:], result.stderr[-900:])
+        assert wip('status')['latest'] == receipt
+        assert set(bundle.parent.iterdir()) == before
+
+    try:
+        run(bay, 'start', ident)
+        if cuts:
+            restart = '''disable 1
+python
+import subprocess, os
+for op in ('stop', 'start'):
+    subprocess.run([os.environ['BAY_TEST_BINARY'], op, os.environ['BAY_TEST_ID']], check=True, timeout=9)
+end'''
+            cut('bay::wip::sample', restart, 'workspace changed during Git recovery', '--if-changed')
+            (tree / 'tracked').write_text('must not persist on a stale run')
+            cut('bay::wip::capture', restart, 'workspace changed during Git recovery')
+            # Constrain only the inferior's statvfs observation; never fill a host volume.
+            (tree / 'large').write_bytes(os.urandom(32768))
+            cut('bay_history::disk::Capacity::check_write',
+                'set variable self.available_bytes = 1052672', '1 MiB reserve')
+            (tree / 'large').unlink()
+            cut('bay_history::disk::Capacity::check_write',
+                'set variable self.available_bytes = 1048576', '1 MiB reserve', skip=2)
+        (tree / 'tracked').write_text('new bytes\n')
+        assert wip('save', '--if-changed')['latest']['sequence'] == 2
+        assert wip('save', '--if-changed')['outcome'] == 'unchanged'
+        run(bay, 'stop', ident)
+    finally:
+        run(bay, 'emergency-stop', '--all')
+    damaged = Path(wip('status')['bundle'])
+    assert damaged != bundle and bundle.exists()
+    damaged.write_bytes(b'broken')
+    for args in [('status',), ('save', '--if-changed')]:
+        run(bay, 'wip', *args, '--id', ident, denied=True)
+    assert hashlib.sha256(bundle.read_bytes()).hexdigest() == receipt['bundle_sha256']
+    print(fmt, 'Live' if live else 'Draft', 'verified independent recovery, local ticks, active save and corruption refusal')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bay', type=lambda p: Path(p).resolve(strict=True), required=True)
+    parser.add_argument('--cuts', action='store_true', help='GDB: restart and capacity-boundary faults (debug host)')
+    args = parser.parse_args()
+    if not __debug__ or not os.getuid():
+        parser.error('requires unprivileged Linux and asserts')
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(prefix='bay-wip-', dir='/tmp') as lab:
+        exercise(Path(lab) / 'a', args.bay, False, 'sha1', args.cuts)
+        exercise(Path(lab) / 'b', args.bay, True, 'sha256', False)

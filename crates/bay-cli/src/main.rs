@@ -35,6 +35,7 @@ mod trash;
 mod trial;
 mod upgrade;
 mod vault;
+mod wip;
 mod workspace;
 mod zellij;
 use error::{Error, Result};
@@ -93,6 +94,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter transfer --resume ID --key KEY --out DEST ARCHIVE    read-only observation pipe
   bay adapter advance --resume ID --sha256 SHA --key KEY --out DEST ARCHIVE    one chunk per request
   bay trial create | list | inspect | exec | import | promote | discard
+  bay wip save [--if-changed] | status   verified local Git bundle, separate from checkpoints
   bay checkpoint [--save-anyway] [--label TEXT]   save a recovery point
   bay checkpoint create --scope workspace|host|paired [--quiesced] [--files-only] [--name TEXT] [-n | --confirm PLAN]
   bay checkpoint create --include-session --key KEY [--scope workspace|paired] [--quiesced] [-n | --confirm PLAN]
@@ -381,7 +383,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
         "list" => dashboard::list(&root, &args[1..]),
         "-i" | "--interactive" => dashboard::browse(&root, &args[1..]),
         "open" | "start" | "stop" | "emergency-stop" | "shell" | "exec" | "watch" | "attach"
-        | "terminals" | "capacity" | "resources" | "status" | "plan" | "checkpoint"
+        | "terminals" | "capacity" | "resources" | "status" | "plan" | "checkpoint" | "wip"
         | "ancestry" | "restore" | "peer" | "sealed" | "policy" | "migrate" | "mode"
         | "manifest" | "task" | "recipe" | "remap" | "exchange" | "entry" | "rename" | "config"
         | "profile" | "apply" | "absorb" | "undo" | "resolve" | "export" | "observe" => {
@@ -534,6 +536,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
                 actions::output(&records)
             }
         }
+        "wip" => wip::run(root, &ws, &cfg, rest),
         "sealed" => sealed::run(root, &ws, &args),
         "checkpoint" if rest.first().is_some_and(|s| s == "key") => {
             sealed::keys::run(root, &ws, rest)
