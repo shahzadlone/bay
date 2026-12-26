@@ -104,7 +104,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay restore --undo RECEIPT [-n | --confirm PLAN]
   bay entry status|reset|select UUID      manage native conversation or exec receipt
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
-  bay policy list | revoke NAME|--all
+  bay policy list | revoke NAME|--account SLOT|--all
   bay policy grant-package NAME --url URL --sha256 HEX --ttl TTL {-n | --confirm PLAN}
   bay policy grant-model NAME --model ID (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]
   bay policy grant-git NAME --operation fetch|push (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]

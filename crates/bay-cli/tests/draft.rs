@@ -1025,6 +1025,25 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
             .unwrap()
             .contains("fixture-secret")
     );
+    let mut alternate = grant;
+    alternate[2] = "alternate";
+    let second = f.json(&[&alternate[..], &["-n"]].concat());
+    f.ok(&[
+        &alternate[..],
+        &["--confirm", second["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    f.ok(&[
+        "policy",
+        "grant-model",
+        "work",
+        "--model",
+        "demo",
+        "--ttl",
+        "5m",
+        "--url",
+        "https://api.example.org/v1/chat/completions",
+    ]);
     publish("operation='git.fetch'\nurl='https://example.org/team/project.git'");
     for id in ["demo", other.as_str()] {
         assert_eq!(
@@ -1032,7 +1051,33 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
             "withheld"
         );
     }
-    f.ok(&["policy", "revoke", "chat"]);
+    fs::remove_file(&slot).unwrap();
+    let revoke = ["policy", "revoke", "--account", "work"];
+    let before = f.json(&["policy", "list"]);
+    f.bad(&["policy", "revoke", "--account", "unknown"]);
+    f.bad(&[&revoke[..], &["--all"]].concat());
+    f.bad(&[&revoke[..], &["chat"]].concat());
+    assert_eq!(f.json(&["policy", "list"]), before);
+    f.ok(&revoke);
+    f.bad(&revoke);
+    let remaining = f.json(&["policy", "list"]);
+    assert_eq!(remaining, serde_json::json!([before[2]]));
+    assert_eq!(remaining[0]["name"], "work");
+    assert_eq!(remaining[0]["status"], "eligible");
+    assert_eq!(
+        f.json(&["policy", "list", "--id", &other])[0]["account"],
+        "work"
+    );
+    let audit = read(&ws.join("broker-audit.jsonl"));
+    let withdrawn: Vec<_> = audit
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["decision"] == "revoked")
+        .map(|row| row["slot"].clone())
+        .collect();
+    assert_eq!(withdrawn, vec!["chat", "alternate"]);
+    assert!(!audit.contains("fixture-secret") && !audit.contains("host-only"));
+    publish("operation='git.fetch'\nurl='https://example.org/team/project.git'");
     f.bad(&preview);
     let mut fetch = [
         "policy",

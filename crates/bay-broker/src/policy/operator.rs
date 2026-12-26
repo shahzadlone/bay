@@ -39,8 +39,10 @@ enum Command {
         operation: Operation,
     },
     Revoke {
-        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        #[arg(required_unless_present_any = ["all", "account"], conflicts_with_all = ["all", "account"])]
         name: Option<String>,
+        #[arg(long, conflicts_with = "all")]
+        account: Option<String>,
         #[arg(long)]
         all: bool,
     },
@@ -318,17 +320,23 @@ pub fn routes(ws: &Path) -> Result<Vec<RouteSummary>> {
 
 /// Withdraw all saved routes, including approvals for an inactive workspace.
 pub fn revoke_all(ws: &Path) -> Result<()> {
-    revoke(ws, None, &lock(ws)?)
+    revoke(ws, Withdrawal::All, &lock(ws)?)
 }
 
-fn revoke(ws: &Path, name: Option<&str>, guard: &File) -> Result<()> {
+enum Withdrawal<'a> {
+    All,
+    Name(&'a str),
+    Account(&'a str),
+}
+
+fn revoke(ws: &Path, target: Withdrawal<'_>, guard: &File) -> Result<()> {
     let Record {
         mut config, source, ..
     } = match Config::read(ws) {
         Ok(Some(record)) => record,
-        Ok(None) if name.is_none() => return fence(guard, None),
+        Ok(None) if matches!(target, Withdrawal::All) => return fence(guard, None),
         Ok(None) => return Err(Error::Denied),
-        Err(_) if name.is_none() => {
+        Err(_) if matches!(target, Withdrawal::All) => {
             // A malformed record must not prevent emergency withdrawal. Never
             // follow a link or republish a single byte of an unknown format.
             let path = ws.join(FILE);
@@ -342,27 +350,39 @@ fn revoke(ws: &Path, name: Option<&str>, guard: &File) -> Result<()> {
         Err(error) => return Err(error),
     };
     let audit = config.audit(ws, false);
-    let removed = if let Some(name) = name {
-        let i = config
-            .grants
-            .iter()
-            .position(|g| g.fields().0 == name)
-            .ok_or(Error::Denied)?;
-        Some(config.grants.remove(i))
-    } else {
+    let removed = if matches!(target, Withdrawal::All) {
         config.grants.clear();
-        None
+        Vec::new()
+    } else {
+        // Match the saved alias, not today's binding. Withdrawal must work
+        // even after an account was rotated, removed or made unreadable.
+        let (removed, retained): (Vec<_>, Vec<_>) = config.grants.into_iter().partition(|grant| {
+            let (name, _, _, credential) = grant.fields();
+            match target {
+                Withdrawal::Name(route) => name == route,
+                Withdrawal::Account(alias) => credential
+                    .and_then(|c| c.slot.as_ref())
+                    .is_some_and(|slot| slot.name == alias),
+                Withdrawal::All => unreachable!(),
+            }
+        });
+        if removed.is_empty() {
+            return Err(Error::Denied);
+        }
+        config.grants = retained;
+        removed
     };
     if config.version == 2 {
         config.revision = Some(config.digest()?);
     }
     publish(ws, &config, Some(&source), guard)?;
     if let Some(log) = audit {
-        log.record(
-            Uuid::new_v4(),
-            "revoked",
-            removed.as_ref().map(Grant::scope),
-        )?;
+        if removed.is_empty() {
+            log.record(Uuid::new_v4(), "revoked", None)?;
+        }
+        for grant in removed {
+            log.record(Uuid::new_v4(), "revoked", Some(grant.scope()))?;
+        }
     }
     Ok(())
 }
@@ -564,7 +584,7 @@ pub fn run(ws: &Path, args: &[String]) -> Result<()> {
         "expected policy command",
     )?;
     let command = Command::try_parse_from(args).map_err(|_| Error::Invalid(
-        "policy list | revoke NAME|--all | grant-package NAME --url URL --sha256 HEX --ttl DURATION {-n | --confirm PLAN} | grant-model NAME --model ID | grant-git NAME --operation fetch|push; model and Git require --ttl DURATION with --account NAME {-n | --confirm PLAN} or --url URL [--header Authorization|X-Api-Key --credential-ref PATH] [-n | --confirm PLAN]",
+        "policy list | revoke NAME|--account SLOT|--all | grant-package NAME --url URL --sha256 HEX --ttl DURATION {-n | --confirm PLAN} | grant-model NAME --model ID | grant-git NAME --operation fetch|push; model and Git require --ttl DURATION with --account NAME {-n | --confirm PLAN} or --url URL [--header Authorization|X-Api-Key --credential-ref PATH] [-n | --confirm PLAN]",
     ))?;
     if let Command::List = command {
         let value = list(ws)?;
@@ -575,7 +595,15 @@ pub fn run(ws: &Path, args: &[String]) -> Result<()> {
         return Ok(());
     }
     match command {
-        Command::Revoke { name, .. } => revoke(ws, name.as_deref(), &lock(ws)?),
+        Command::Revoke { name, account, all } => {
+            let target = match (name.as_deref(), account.as_deref(), all) {
+                (Some(route), None, false) => Withdrawal::Name(route),
+                (None, Some(alias), false) => Withdrawal::Account(alias),
+                (None, None, true) => Withdrawal::All,
+                _ => return Err(Error::Denied),
+            };
+            revoke(ws, target, &lock(ws)?)
+        }
         command => grant(ws, command),
     }
 }
