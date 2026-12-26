@@ -267,6 +267,62 @@ def exercise(bay, base, stop_review):
         assert termios.tcgetattr(slave) == initial
         assert [run('checkpoint', 'list', '--id', ident) for ident in ids] == before
         assert not any(state.glob('workspaces/*/control.sock'))
+        host = base / 'original'
+        host.mkdir()
+        (host / 'file').write_text('before')
+        paired = run('enroll', 'exchange', '--from', host, '--allow-exchange', '--quiesced', '--yes')
+        process = subprocess.Popen([bay, '-i', '--id', paired], stdin=slave, stdout=slave,
+                                   stderr=slave, env=env, cwd=base)
+        captured.clear()
+        expect(b'Workspaces', paired.encode())
+        send(b'hc')
+        expect(b'History / Save', b'> Workspace')
+        send(b'\x1b[<35;5;4M')
+        expect(b'> Paired', b'Neither side is copied')
+        send(b'\r')
+        expect(b'Y confirm writers stopped', bytes(host))
+        send(b'n')
+        expect(b'Cancelled')
+        send(b'cjj\rY')
+        expect(b'Y confirm save', b'Save both complete project trees')
+        (host / 'file').write_text('changed')
+        send(b'Y')
+        expect(b'capture review changed')
+        assert len(json.loads(run('checkpoint', 'list', '--id', paired))) == 1
+        for keys, scope in [(b'cj\r', 'host'), (b'cjj\r', 'paired')]:
+            send(keys)
+            expect(b'Y confirm writers stopped')
+            send(b'Y')
+            expect(b'Y confirm save', b'Files only.', b'Expiring by count:')
+            send(b'Y')
+            expect(b'Saved ' + scope.encode() + b':')
+            point = json.loads(run('checkpoint', 'list', '--id', paired))[0]
+            assert point['coverage'] == scope and not point['protected']
+        assert (host / 'file').read_text() == 'changed'
+        assert (state / 'workspaces' / paired / 'project/file').read_text() == 'before'
+        send(b'qq')
+        assert process.wait(5) == 0
+        direct = base / 'direct'
+        direct.mkdir()
+        live = run('enroll', 'direct', '--from', direct, '--live', '--quiesced', '--yes')
+        opts = ['checkpoint', 'create', '--scope', 'workspace', '--id', live]
+        assert subprocess.run([bay, *opts, '-n'], cwd=base, env=env, capture_output=True).returncode
+        plan = json.loads(run(*opts, '--quiesced', '-n'))
+        assert plan['original'] == str(direct) and plan['mode'] == 'original'
+        process = subprocess.Popen([bay, '-i', '--id', live], stdin=slave, stdout=slave,
+                                   stderr=slave, env=env, cwd=base)
+        captured.clear()
+        expect(b'Workspaces', live.encode())
+        send(b'hC\r')
+        expect(b'Y confirm writers stopped', bytes(direct))
+        send(b'Y')
+        expect(b'Label.')
+        send(b'known good\r')
+        expect(b'Live: save the original', b'Label: known good', b'Y confirm save')
+        send(b'Y')
+        expect(b'Saved workspace:', b'known good')
+        send(b'qq')
+        assert process.wait(5) == 0
         if stop_review:
             live_stop(bay, base, env, run('enroll', 'active', '--empty', '--yes'), run)
     finally:

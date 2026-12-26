@@ -1,6 +1,7 @@
 pub(super) mod apply;
 mod conversation;
 mod recovery;
+mod save;
 pub(super) use recovery::prompt;
 
 pub(super) fn label() -> Result<Option<String>> {
@@ -317,7 +318,7 @@ fn draw(
         line(&format!(" Reason: {reason}{explicit}"))?;
     }
     line(
-        " j/k move  A ancestry  V verify ancestry  a Apply file  r restore  t path  u undo  d pair  s storage  f filter  p pin  v verify  R reload  Esc back",
+        " j/k move  c save  C named save  A ancestry  V verify ancestry  a Apply file  r restore  t path  u undo  d pair  s storage  f filter  p pin  v verify  R reload  Esc back",
     )?;
     line(message)?;
     out.flush()?;
@@ -349,6 +350,18 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => return Ok(()),
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => return Ok(()),
+            KeyCode::Char(op @ ('c' | 'C')) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
+                match save::review(root, row, &ws, op == 'C') {
+                    Ok(Some(status)) => {
+                        points = load()?;
+                        filtered = Filter::All;
+                        at = 0;
+                        message = status;
+                    }
+                    Ok(None) => message = " Cancelled".into(),
+                    Err(e) => message = format!(" Save failed: {e}"),
+                }
+            }
             KeyCode::Down | KeyCode::Char('j') => at = (at + 1).min(points.len() - 1),
             KeyCode::Up | KeyCode::Char('k') => at = at.saturating_sub(1),
             KeyCode::PageDown => at = (at + page).min(points.len() - 1),

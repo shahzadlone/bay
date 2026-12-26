@@ -74,7 +74,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter advance --resume ID --sha256 SHA --key KEY --out DEST ARCHIVE    one chunk per request
   bay trial create | list | inspect | exec | import | promote | discard
   bay checkpoint [--save-anyway] [--label TEXT]   save a recovery point
-  bay checkpoint create --scope host|paired --quiesced [--name TEXT] [-n | --confirm PLAN]
+  bay checkpoint create --scope workspace|host|paired [--quiesced] [--files-only] [--name TEXT] [-n | --confirm PLAN]
   bay checkpoint create --include-session --key KEY [--scope workspace|paired] [--quiesced] [-n | --confirm PLAN]
   bay checkpoint extract ID --out NEW_DIRECTORY [--host | --receipt]   recover files separately
   bay checkpoint list [--cause CAUSE | --sessions | --session-issues]

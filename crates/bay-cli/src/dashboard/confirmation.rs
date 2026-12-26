@@ -24,7 +24,7 @@ fn consequence(op: &str) -> &'static str {
             "Save one stop checkpoint even under Manual. Stop only if capture succeeds. Unsaved process memory will be lost."
         }
         "checkpoint" => {
-            "Pause Bay writers and save workspace files, not terminal memory or private home."
+            "Pause Bay writers and save workspace files, not terminal memory or the full private home."
         }
         _ => unreachable!(),
     }
@@ -100,7 +100,10 @@ pub(super) fn review(
             writeln!(out, " {line}\r")?;
         }
         if page + 1 == total && !acknowledged {
-            writeln!(out, " Disconnect other clients? d to acknowledge, Esc cancels\r")?;
+            writeln!(
+                out,
+                " Disconnect other clients? d to acknowledge, Esc cancels\r"
+            )?;
         } else if page + 1 == total {
             writeln!(out, " Confirm {op}? y to continue, Esc to cancel\r")?;
         } else {

@@ -236,39 +236,91 @@ fn extract(ws: &Path, cfg: &Config, id: &str, dest: &Path, options: &[String]) -
     Ok(())
 }
 
-fn capture_host(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
-    #[derive(clap::Parser)]
-    struct Options {
-        #[arg(long, value_parser = ["host", "paired"])]
-        scope: String,
-        #[arg(long)]
-        name: Option<String>,
-        #[arg(long)]
-        quiesced: bool,
-        #[arg(short = 'n', long, conflicts_with = "confirm")]
-        dry_run: bool,
-        #[arg(long)]
-        confirm: Option<String>,
-    }
+#[derive(clap::Parser)]
+pub(crate) struct CaptureOptions {
+    #[arg(long, value_parser = ["workspace", "host", "paired"])]
+    pub scope: String,
+    #[arg(long)]
+    pub name: Option<String>,
+    #[arg(long)]
+    pub quiesced: bool,
+    #[arg(long)]
+    pub files_only: bool,
+    #[arg(short = 'n', long, conflicts_with = "confirm")]
+    pub dry_run: bool,
+    #[arg(long)]
+    pub confirm: Option<String>,
+}
+
+fn capture_command(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     use clap::Parser;
-    let opts = Options::try_parse_from(args).map_err(|e| Error::Refused(e.to_string()))?;
+    let opts = CaptureOptions::try_parse_from(args).map_err(|e| Error::Refused(e.to_string()))?;
+    let result = capture_review(ws, cfg, &opts)?;
+    if let Some(id) = result.as_str() {
+        println!("{id}");
+        Ok(())
+    } else {
+        output(&result)
+    }
+}
+
+// Caller owns the stopped workspace lock. Never keep it while waiting for input.
+pub(crate) fn capture_review(
+    ws: &Path,
+    cfg: &Config,
+    opts: &CaptureOptions,
+) -> Result<serde_json::Value> {
+    let workspace = opts.scope == "workspace";
+    let paired = opts.scope == "paired";
     require!(
-        opts.quiesced,
+        opts.quiesced || (workspace && cfg.workspace.original().is_none()),
         "stop external writers and pass --quiesced before capturing the host"
     );
-    require!(
-        cfg.workspace.exchange && cfg.workspace.original().is_none(),
-        "host capture requires an exchange-enabled Draft"
-    );
-    let host = cfg
-        .workspace
-        .source
-        .as_deref()
-        .ok_or_else(|| Error::Refused("no host source".into()))?;
+    let host = if workspace {
+        None
+    } else {
+        require!(
+            (paired || opts.scope == "host")
+                && cfg.workspace.exchange
+                && cfg.workspace.original().is_none(),
+            "host capture requires an exchange-enabled Draft"
+        );
+        Some(
+            cfg.workspace
+                .source
+                .as_deref()
+                .ok_or_else(|| Error::Refused("no host source".into()))?,
+        )
+    };
+    let comparison = host
+        .map(|path| bay_reconcile::comparison_base(ws, path))
+        .transpose()?;
+    let generation = comparison.as_ref().map(|(_, generation, _)| *generation);
+    let base = comparison.as_ref().map(|(_, _, base)| base);
     let path = ws.join("history");
-    let (_guard, generation, base) = bay_reconcile::comparison_base(ws, host)?;
-    let paired = opts.scope == "paired";
-    let review = bay_history::review_host(ws, host, paired)?;
+    let review = match host {
+        Some(host) => bay_history::review_host(ws, host, paired)?,
+        None => bay_history::review_session(ws, None)?,
+    };
+    let with_session = (workspace || paired)
+        && !opts.files_only
+        && cfg.checkpoints.include_session
+        && matches!(cfg.entry.kind.as_str(), "omp" | "pi");
+    use sha2::{Digest, Sha256};
+    let session = if with_session {
+        automatic::snapshot(ws, cfg)
+    } else {
+        Ok(None)
+    };
+    let digest = session
+        .as_ref()
+        .map(|data| {
+            data.as_deref().map(|bytes| {
+                let hash: [u8; 32] = Sha256::digest(bytes).into();
+                hash
+            })
+        })
+        .map_err(|_| "unavailable");
     let retention = bay_history::next_save(ws, cfg.checkpoints.limit())?;
     let space = bay_history::capacity(&path)?;
     space.check_write(1)?;
@@ -279,53 +331,79 @@ fn capture_host(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         (
             host,
             generation,
-            &base,
+            base,
             &review,
             &opts.name,
+            opts.files_only,
+            with_session,
+            digest,
             &retention,
             space.low(),
         ),
     )?;
-    let Some(approval) = opts.confirm else {
-        return output(&serde_json::json!({
+    let Some(approval) = &opts.confirm else {
+        let selected = if let Ok(Some(data)) = &session {
+            Some(serde_json::json!({
+                "adapter": cfg.entry.kind,
+                "id": bay_entry::inspect_snapshot(data, &cfg.entry.kind, &cfg.entry.path()?)?,
+                "inventory": bay_entry::snapshot_summary(data)?,
+            }))
+        } else {
+            None
+        };
+        return Ok(serde_json::json!({
             "plan_id":hash, "scope":opts.scope, "name":opts.name, "host":host,
+            "mode":cfg.workspace.mode, "original":cfg.workspace.original(), "selected":selected,
+            "session_if_available":with_session,
+            "conversation": match &session {
+                Ok(Some(_)) => "selected",
+                Err(_) => "unavailable",
+                Ok(None) if with_session => "none selected",
+                Ok(None) => "excluded",
+            },
+            "attachments":with_session && cfg.checkpoints.include_attachments,
+            "private_notes":with_session && cfg.checkpoints.include_private_notes,
             "comparison_generation":generation, "base_sha256":base, "capture":review,
             "retention":retention,
             "storage":{"path":path, "available_bytes":space.available_bytes,
                 "available_inodes":space.available_inodes, "low":space.low(),
                 "warning":space.low().then_some("Low checkpoint space. Confirm only to save anyway. The hard reserve still applies.")},
-            "effect":if paired {
-                "Save both complete project trees including ignored files and Git metadata, plus the configured encrypted conversation if available. Retention applies. No full home, transfer or change of protection."
+            "effect":if workspace && cfg.workspace.original().is_some() {
+                "Live: save the original host folder including ignored files and Git metadata. Retention applies. No full home, transfer or change of protection."
+            } else if workspace {
+                "Save workspace files including ignored files and Git metadata. Retention applies. No full home, transfer or change of protection."
+            } else if paired {
+                "Save both complete project trees including ignored files and Git metadata. Retention applies. No full home, transfer or change of protection."
             } else {
                 "Save only the original host project including ignored files and Git metadata. Retention applies. No Draft, private home, transfer or change of protection."
             }
         }));
     };
     require!(
-        approval == hash,
-        "host capture review changed; preview again"
+        approval == &hash,
+        "checkpoint capture review changed; preview again"
     );
     if space.low() {
         warn_space(&path, space);
     }
-    let operation = format!("{}:{generation}:{base}:{hash}", opts.scope);
-    let capture = if paired {
-        automatic::capture(ws, cfg)
-    } else {
-        automatic::Capture::Files
+    let operation = match &comparison {
+        Some((_, generation, base)) => format!("{}:{generation}:{base}:{hash}", opts.scope),
+        None => format!("workspace:{hash}"),
     };
-    let id = bay_history::save_reviewed_with_session(
-        ws,
-        Some(host),
-        &review,
-        &operation,
-        opts.name.as_deref(),
-        cfg.checkpoints.limit(),
-        capture.view(),
-    )?;
-    println!("{id}");
+    let capture = automatic::from_snapshot(ws, cfg, session);
+    let id = automatic::append_optional(&capture, &|session| {
+        bay_history::save_reviewed_with_session(
+            ws,
+            host,
+            &review,
+            &operation,
+            opts.name.as_deref(),
+            cfg.checkpoints.limit(),
+            session,
+        )
+    })?;
     after_save(&path);
-    Ok(())
+    Ok(serde_json::Value::String(id))
 }
 
 #[derive(Serialize)]
@@ -635,7 +713,7 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let retain = cfg.checkpoints.limit();
     match args {
         []=>println!("{}",automatic::save(ws,cfg,"manual",None,None)?),
-        [cmd,..] if cmd=="create"=>return capture_host(ws,cfg,args),
+        [cmd,..] if cmd=="create"=>return capture_command(ws,cfg,args),
         [flag,label] if flag=="--label"=>println!("{}",automatic::save(ws,cfg,"manual",Some(label),None)?),
         [cmd] if cmd=="list"=>return output(&bay_history::list(ws)?),
         [cmd,flag] if cmd=="list" && matches!(flag.as_str(),"--sessions"|"--session-issues")=>{

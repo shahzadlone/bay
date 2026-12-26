@@ -69,11 +69,18 @@ impl Drop for Pointer {
     }
 }
 
-fn choose(point: &Point) -> Result<Option<(Mode, &'static str)>> {
+pub(super) fn choose<T>(
+    heading: &str,
+    options: &[(T, &'static str, [&str; 3])],
+    hint: &str,
+) -> Result<Option<(T, &'static str)>>
+where
+    T: Copy,
+{
     let size @ (width, height) = terminal::size()?;
     require!(
         width >= 79 && height >= 12,
-        "Enlarge terminal for restore options"
+        "Enlarge terminal to review options"
     );
     let mut out = io::stdout().lock();
     let _pointer = Pointer;
@@ -81,16 +88,16 @@ fn choose(point: &Point) -> Result<Option<(Mode, &'static str)>> {
     let mut at = 0;
     loop {
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
-        writeln!(out, " BAY / Restore / Checkpoint #{}\r", point.sequence)?;
-        for (index, (_, label, _)) in OPTIONS.iter().enumerate() {
+        writeln!(out, " BAY / {heading}\r")?;
+        for (index, (_, label, _)) in options.iter().enumerate() {
             let marker = if index == at { '>' } else { ' ' };
             writeln!(out, " {marker} {label}\r")?;
         }
-        let (mode, title, description) = OPTIONS[at];
+        let (mode, title, description) = options[at];
         for line in description {
             writeln!(out, " {line}\r")?;
         }
-        writeln!(out, " External key? Use the CLI with --key.\r")?;
+        writeln!(out, " {hint}\r")?;
         write!(
             out,
             " Hover or j/k for details / click or Enter previews / Esc cancels"
@@ -105,7 +112,7 @@ fn choose(point: &Point) -> Result<Option<(Mode, &'static str)>> {
                 Event::Mouse(mouse) if mouse.modifiers.is_empty() => {
                     let Some(index) = usize::from(mouse.row)
                         .checked_sub(1)
-                        .filter(|index| *index < OPTIONS.len())
+                        .filter(|index| *index < options.len())
                     else {
                         continue;
                     };
@@ -115,7 +122,7 @@ fn choose(point: &Point) -> Result<Option<(Mode, &'static str)>> {
                     match mouse.kind {
                         MouseEventKind::Moved if at != index => at = index,
                         MouseEventKind::Down(MouseButton::Left) => {
-                            let (choice, label, _) = OPTIONS[index];
+                            let (choice, label, _) = options[index];
                             return Ok(Some((choice, label)));
                         }
                         _ => continue,
@@ -123,7 +130,7 @@ fn choose(point: &Point) -> Result<Option<(Mode, &'static str)>> {
                 }
                 Event::Key(key) if key.kind == KeyEventKind::Press && key.modifiers.is_empty() => {
                     match key.code {
-                        KeyCode::Down | KeyCode::Char('j') => at = (at + 1).min(OPTIONS.len() - 1),
+                        KeyCode::Down | KeyCode::Char('j') => at = (at + 1).min(options.len() - 1),
                         KeyCode::Up | KeyCode::Char('k') => at = at.saturating_sub(1),
                         KeyCode::Enter => return Ok(Some((mode, title))),
                         _ => return Ok(None),
@@ -263,32 +270,52 @@ fn approve(title: &str, point: &Point, plan: Preview) -> Result<Option<String>> 
         file_details(&mut lines, files, plan.original, plan.before_save);
     }
     lines.push(format!("Review: {}", plan.plan_id));
+    Ok(confirm_pages(size, "Restore", title, &lines)?.then_some(plan.plan_id))
+}
+
+pub(super) fn confirm_pages(
+    size: (u16, u16),
+    action: &str,
+    title: &str,
+    lines: &[String],
+) -> Result<bool> {
+    let (width, height) = size;
+    require!(width >= 79 && height >= 12, "Enlarge terminal for review");
     let rows = super::super::exchange::wrap(lines.iter().map(String::as_str), width)?;
     let pages = rows.chunks(usize::from(height - 4));
     let total = pages.len();
     let mut out = io::stdout().lock();
     for (index, page) in pages.enumerate() {
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
-        writeln!(out, " BAY / Restore / {title}  {}/{total}\r", index + 1)?;
+        writeln!(out, " BAY / {action} / {title}  {}/{total}\r", index + 1)?;
         for line in page {
             writeln!(out, " {line}\r")?;
         }
         if index + 1 == total {
-            write!(out, " Y confirm restore / any other key cancels")?;
+            write!(
+                out,
+                " Y confirm {} / any other key cancels",
+                action.to_ascii_lowercase()
+            )?;
             out.flush()?;
-            return Ok((review_key(size)? == Some(KeyCode::Char('Y'))).then_some(plan.plan_id));
+            return Ok(review_key(size)? == Some(KeyCode::Char('Y')));
         }
         write!(out, " Space next page / any other key cancels")?;
         out.flush()?;
         if review_key(size)? != Some(KeyCode::Char(' ')) {
-            return Ok(None);
+            return Ok(false);
         }
     }
-    Ok(None)
+    Ok(false)
 }
 
 pub(super) fn review(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<String> {
-    let Some((mode, title)) = choose(point)? else {
+    let Some((mode, title)) = choose(
+        &format!("Restore / Checkpoint #{}", point.sequence),
+        OPTIONS,
+        "External key? Use the CLI with --key.",
+    )?
+    else {
         return Ok(" Cancelled".into());
     };
     let (files, fork) = match mode {

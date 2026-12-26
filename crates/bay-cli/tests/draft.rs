@@ -102,6 +102,30 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
     fs::write(&note, "private note").unwrap();
     fs::write(ws.join("home/excluded"), "not selected").unwrap();
     f.ok(&["entry", "select", id]);
+    let scoped = ["checkpoint", "create", "--scope", "paired", "--quiesced"];
+    let scoped_plan = f.json(&scoped);
+    assert_eq!(scoped_plan["selected"]["id"], id);
+    assert_eq!(
+        scoped_plan["selected"]["inventory"]["private_note_bytes"],
+        12
+    );
+    assert!(!scoped_plan.to_string().contains("private transcript"));
+    let approve = [
+        &scoped[..],
+        &["--confirm", scoped_plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    fs::write(
+        &journal,
+        bytes.replace("private transcript", "changed transcript"),
+    )
+    .unwrap();
+    f.bad(&approve);
+    fs::write(&journal, &bytes).unwrap();
+    fs::write(&note, "changed note").unwrap();
+    f.bad(&approve);
+    fs::write(&note, "private note").unwrap();
+    f.bad(&[&approve[..], &["--files-only"]].concat());
     let first = f.ok(&["checkpoint"]);
     let second = f.ok(&["checkpoint", "--label", "second"]);
     let ciphertext = bay_history::session_bytes(&ws, &first).unwrap();

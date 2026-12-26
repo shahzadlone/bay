@@ -431,6 +431,12 @@ Use `--adapter omp --cwd project:/backend` for OMP started under `backend`. Add 
 
 ### Host and paired checkpoints
 
+In History, **C** names a scoped save. The review shows the selected adapter, conversation ID and inventory, never transcript text. A different selection, journal or included note invalidates that review. When the optional conversation alone would exceed the budget, Bay saves the reviewed files with a `budget` warning if they fit.
+
+**Choose coverage in History.** Stop the Bay, open `bay -i`, press **h**, then **c**. Hover or use **j/k** to compare Workspace, Host and Paired. Workspace saves the current project (the original in Live Mode). Only an exchange-enabled Draft offers separate Host and Paired saves. For original files, stop outside writers and confirm the path first. For a managed OMP or Pi entry choose whether to include the selected session if available, or choose **Files only** for this point. Host-only never includes a conversation. Review expiry and space, then press **Y** on the final page. Esc cancels. Check the new row for conversation coverage or a warning.
+
+For the same reviewed workspace capture without a conversation, use `bay checkpoint create --scope workspace --files-only -n`, then repeat with `--confirm PLAN_ID` instead of `-n`. Live also requires `--quiesced`. `--files-only` works on paired saves too. It does not remove project files that contain sensitive data or change automatic capture preferences. For strict conversation capture use `--include-session --key KEY`.
+
 **Before saving Host or Paired**, read `storage` and `retention` in the preview. `expiring` lists the rolling IDs the count limit would remove. A byte budget can remove more once the new data is known. Free bytes and inodes describe the host history store, not a guarantee that the capture fits. Confirming a low-space preview means **Save anyway**. Crossing the warning threshold invalidates the preview. A confirmation never overrides the hard reserve. Bay repeats the warning on stderr if space is still low after saving.
 
 **Save only the original.** Stop the exchange-enabled Draft and external writers. To preserve the authorized host project without capturing the private copy, review the path and use the plan ID from the first command:

@@ -711,6 +711,12 @@ fn save_effect(
         "One Stop checkpoint"
     };
     let mut effect = format!("{cause} · {summary} (estimate){occupancy}");
+    if cfg.checkpoints.include_session && matches!(cfg.entry.kind.as_str(), "omp" | "pi") {
+        effect.push_str(&format!(
+            "\nEncrypted conversation if available. Attachments: {}. Private notes: {}.",
+            cfg.checkpoints.include_attachments, cfg.checkpoints.include_private_notes
+        ));
+    }
     if !next.expiring_sessions.is_empty() {
         effect.push_str(&format!(
             "\r\n Encrypted sessions expiring by count: {}. Cancel to review in History.",

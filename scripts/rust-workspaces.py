@@ -890,6 +890,47 @@ def exercise(base, runsc, pi, soak, *, enrollment=False, joining=False, pi_only=
         fresh = run('checkpoint', '--id', agent)
         assert json.loads(run('checkpoint', 'list', '--sessions', '--id', agent))[0]['id'] == fresh
         assert json.loads(run('checkpoint', 'list', '--session-issues', '--id', agent)) == [issue]
+        def coverage(fd, wait, screen):
+            def step(keys, marker):
+                screen.clear()
+                os.write(fd, keys)
+                wait(marker)
+            step(b'c', b'Encrypted conversation if available')
+            step(b'nhc', b'History / Save')
+            step(b'j', b'Unavailable: requires an exchange-enabled Draft')
+            step(b'\x1b', b'Cancelled')
+            step(b'c\r', b'Include session if available')
+            step(b'j\r', b'Files only. No conversation capture.')
+            wait(b'Y confirm save')
+            step(b'Y', b'Saved workspace:')
+            latest = json.loads(run('checkpoint', 'list', '--id', agent))[0]
+            assert not latest.get('session') and not latest.get('session_issue')
+            step(b'c\r\r', b'Encrypted session if available.')
+            wait(resumed.encode())
+            wait(b'transcript_bytes')
+            wait(b'Y confirm save')
+            run('entry', 'select', fork, '--id', agent)
+            step(b'Y', b'capture review changed')
+            run('entry', 'select', resumed, '--id', agent)
+            step(b'c\r\r', b'Y confirm save')
+            step(b'Y', b'Saved workspace:')
+            recent = json.loads(run('checkpoint', 'list', '--id', agent))
+            assert recent[0]['session'] and recent[1] == latest
+            run('checkpoint', 'verify', recent[0]['id'], '--include-session', '--id', agent)
+            step(b'q', b'Workspaces')
+        terminal(['-i', '--id', agent], b'Workspaces', coverage)
+        approve('checkpoint', 'budget', '65536')
+        note = private / 'private-note'
+        note.write_text(''.join(hashlib.sha256(str(i).encode()).hexdigest() for i in range(3072)))
+        args = ['checkpoint', 'create', '--scope', 'workspace']
+        plan = json.loads(run(*args, '--id', agent, '-n'))
+        assert plan['selected']['inventory']['private_note_bytes'] == note.stat().st_size
+        prior = json.loads(run('checkpoint', 'list', '--id', agent))[0]
+        saved_id = run(*args, '--id', agent, '--confirm', plan['plan_id'])
+        saved = json.loads(run('checkpoint', 'list', '--id', agent))
+        assert saved[0]['id'] == saved_id and saved[0]['sequence'] == prior['sequence'] + 1
+        assert saved[0]['session_issue'] == 'budget' and not saved[0].get('session')
+        assert saved[-1]['protected']
         print('Pi: offline PTYs, encrypted History, native resume, missing-key review and recovery passed')
 
     run('init')

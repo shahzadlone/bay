@@ -149,7 +149,11 @@ pub(super) fn encrypt(
 }
 
 pub(crate) fn capture(ws: &Path, cfg: &Config) -> Capture {
-    let result = match snapshot(ws, cfg) {
+    from_snapshot(ws, cfg, snapshot(ws, cfg))
+}
+
+pub(crate) fn from_snapshot(ws: &Path, cfg: &Config, session: Result<Option<Vec<u8>>>) -> Capture {
+    let result = match session {
         Ok(None) => Capture::Files,
         Ok(Some(data)) => seal(ws, cfg, &data).unwrap_or(Capture::Incomplete("key")),
         Err(_) => Capture::Incomplete("unavailable"),
@@ -180,6 +184,13 @@ pub(crate) fn save(
             session,
         )
     };
+    append_optional(&capture, &append)
+}
+
+type Append<'capture, 'callback> =
+    dyn Fn(SessionCapture<'capture>) -> bay_history::Result<String> + 'callback;
+
+pub(crate) fn append_optional<'a>(capture: &'a Capture, append: &Append<'a, '_>) -> Result<String> {
     match append(capture.view()) {
         Err(bay_history::Error::Budget { .. }) if matches!(capture, Capture::Sealed(_)) => {
             eprintln!("Warning: checkpoint budget excludes conversation; saving files only");
