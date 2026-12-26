@@ -520,13 +520,16 @@ fn managed_key_rotation_resumes_only_the_reviewed_pair_on_either_side_of_rename(
     ]);
     let committed = read(&marker);
     let digest = committed.rsplit(':').next().unwrap();
-    for (installed, loss) in [
-        (true, 0),
-        (false, 0),
-        (true, 1),
-        (false, 1),
-        (true, 2),
-        (false, 2),
+    let stage = directory.join("key.next");
+    for (installed, loss, staged) in [
+        (true, 0, None),
+        (false, 0, Some(0)),
+        (false, 0, Some(17)),
+        (false, 0, Some(32)),
+        (true, 1, None),
+        (false, 1, Some(11)),
+        (true, 2, None),
+        (false, 2, None),
     ] {
         if !installed {
             fs::remove_file(&local).unwrap();
@@ -553,7 +556,17 @@ fn managed_key_rotation_resumes_only_the_reviewed_pair_on_either_side_of_rename(
             old,
             "-n",
         ]);
+        if let Some(n) = staged {
+            fs::write(&stage, b"unrelated").unwrap();
+            fs::set_permissions(&stage, fs::Permissions::from_mode(0o400)).unwrap();
+            f.bad(&[&rotate[..], &["-n"]].concat());
+            assert_eq!(fs::read(&stage).unwrap(), b"unrelated");
+            fs::remove_file(&stage).unwrap();
+            fs::write(&stage, &fs::read(&replacement).unwrap()[..n]).unwrap();
+            fs::set_permissions(&stage, fs::Permissions::from_mode(0o400)).unwrap();
+        }
         let result = approve_key(&f, &rotate);
+        assert!(!stage.exists());
         assert_eq!(result["resume"], true);
         assert_eq!(result["already_installed"], installed && loss == 0);
         assert_eq!(result["recover_missing"], loss != 0);

@@ -12,10 +12,11 @@ import tempfile
 import tomllib
 
 
-def interrupt(base, env, command, leaf, *, workspace_marker=None):
+def interrupt(base, env, command, leaf, *, workspace_marker=None, publication=None, move_backup=False):
     # Stop at syscall return. rename uses RSI for the destination; renameat
     # and renameat2 use R10. Match a named commit, never a guessed call count.
     script = base / 'cut.gdb'
+    refused = 'if $_exitcode == 1\nquit 0\nend' if move_backup else ''
     script.write_text(f'''set confirm off
 set disable-randomization off
 set language c
@@ -38,23 +39,33 @@ if marker:
             dest = fp.read(37)
     except FileNotFoundError:
         dest = b""
-gdb.set_convenience_variable("matched", int(bool(dest) and name.split(b"/")[-1] == dest + b"\\0"))
+matched = bool(dest) and name.split(b"/")[-1] == dest + b"\\0"
+publication = {publication!r}
+if matched and publication:
+    parent, prefix = publication
+    matched = name.split(b"/")[-2:-1] == [parent]
+    if matched and prefix:
+        with open(name[:-1], "rb") as fp:
+            matched = fp.read(len(prefix)) == prefix
+gdb.set_convenience_variable("matched", int(matched))
   end
   if $matched
     echo completed publication\\n
-    kill
-    quit 0
+    {"python import os; os.rename('previous', 'displaced')" if move_backup else "kill"}
+    {"continue" if move_backup else "quit 0"}
   end
 end
 continue
 end
 run
+{refused}
 quit 1
 ''')
     result = subprocess.run(['gdb', '-nx', '-batch', '-iex', 'set auto-load off', '-x', script,
                              '--args', *command], cwd=base, env=env, capture_output=True,
                             text=True, timeout=20)
-    if result.returncode or 'completed publication' not in result.stdout or 'killed' not in result.stdout:
+    expected = 'sealed input changed' in result.stderr if move_backup else 'killed' in result.stdout
+    if result.returncode or 'completed publication' not in result.stdout or not expected:
         raise RuntimeError((leaf, result.stdout, result.stderr))
 
 
@@ -304,7 +315,7 @@ def kit_cut(bay, base, cut):
     run('exec', ident, '--', '/bin/sh', '-ec', 'test "$(cat ~/.vimrc)" = approved && test ! -e canary')
 
 
-def entry_restore_cut(bay, base):
+def journal_fixture(bay, base):
     root = base / 'registry'
     env = dict(HOME=str(base), BAY_HOME=str(root), PATH='/usr/bin:/bin', LC_ALL='C', DEBUGINFOD_URLS='')
 
@@ -324,6 +335,64 @@ def entry_restore_cut(bay, base):
                                        cwd='/work/repo', timestamp='2026-01-01T00:00:00.000Z')) + '\n')
     run('entry', 'select', session, '--id', wid)
     assert json.loads(run('entry', 'verify', '--id', wid))['id'] == session
+    return env, run, wid, ws, session
+
+
+def rotation_cut(bay, base, phase):
+    env, run, wid, ws, _ = journal_fixture(bay, base)
+    root = Path(env['BAY_HOME'])
+    key_dir = root / 'session-keys' / wid
+    old, new, outer, archive = [base / name for name in ('previous', 'next', 'outer', 'kit')]
+    first = run('checkpoint', '--id', wid)
+    export = ['checkpoint', 'key', '--id', wid, '--out', old]
+    run(*export, '--confirm', json.loads(run(*export, '-n'))['plan_id'])
+    run('keygen', new)
+    rotate = ['checkpoint', 'key', 'rotate', '--id', wid, '--previous', old, '--next', new]
+    plan = json.loads(run(*rotate, '-n'))['plan_id']
+    command = [bay, *rotate, '--confirm', plan]
+    target = {'cursor': (b'key-reviews', b''), 'pending': (b'key-identities', b'rotating-v1:'),
+              'committed': (b'key-identities', b'rotated-v1:')}
+    displaced = phase == 'displaced'
+    interrupt(base, env, command, 'key' if phase == 'installed' else wid,
+              publication=target.get('pending' if displaced else phase), move_backup=displaced)
+    if displaced:
+        assert not old.exists() and (key_dir / 'key.next').read_bytes() == new.read_bytes()
+        (base / 'displaced').rename(old)
+    assert (key_dir / 'key').read_bytes() == (new if phase in ('installed', 'committed') else old).read_bytes()
+    stale = subprocess.run(command, cwd=base, env=env, capture_output=True, timeout=10)
+    assert stale.returncode == 1 and not stale.stdout
+    run('checkpoint', 'verify', first, '--id', wid, '--key', old)
+    if phase != 'committed':
+        fresh = json.loads(run(*rotate, '-n'))
+        assert fresh['plan_id'] != plan and fresh['review']['resume'] == (phase != 'cursor')
+        run(*rotate, '--confirm', fresh['plan_id'])
+    assert [p.name for p in key_dir.iterdir()] == ['key']
+    assert (key_dir / 'key').read_bytes() == new.read_bytes()
+    second = run('checkpoint', '--id', wid)
+    run('checkpoint', 'verify', second, '--id', wid, '--key', new)
+    run('keygen', outer)
+    run('export', '--id', wid, '--key', outer, '--out', archive)
+    # Destroy the disposable source, including every local key, before opening the kit.
+    import shutil
+    shutil.rmtree(root)
+    run('init')
+    fork = ['fork', 'offline', '--key', outer, archive]
+    recovered = run(*fork, '--confirm', json.loads(run(*fork, '-n'))['plan_id'])
+    assert recovered != wid and not ws.exists()
+    imported = set()
+    for point, key, wrong in [(first, old, new), (second, new, old)]:
+        args = ['restore', point, '--id', recovered, '--session-only', '--ancestry', '--key']
+        denied = subprocess.run([bay, *args, wrong, '-n'], cwd=base, env=env, capture_output=True, timeout=10)
+        assert denied.returncode == 1 and not denied.stdout and b'authentication failed' in denied.stderr, denied
+        review = json.loads(run(*args, key, '-n'))
+        result = json.loads(run(*args, key, '--confirm', review['plan_id']))
+        assert result['imported'] == review['new_id'] and not result['files_restored']
+        imported.add(result['imported'])
+    assert len(imported) == 2 and not (root / 'session-keys').exists()
+
+
+def entry_restore_cut(bay, base):
+    env, run, wid, ws, session = journal_fixture(bay, base)
     client = runpy.run_path(str(Path(__file__).with_name('rust-adapter.py')))
     inspect = dict(op='inspect', workspace=wid)
     with client['connect'](bay, env) as pipe:
@@ -362,6 +431,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, required=True)
     parser.add_argument('--sha256', required=True)
+    parser.add_argument('--rotation', action='store_true', help='only interrupt managed key rotation')
     args = parser.parse_args()
     if not __debug__ or not os.getuid() or platform.system() != 'Linux' or platform.machine() != 'x86_64':
         parser.error('requires unprivileged Linux x86-64 without -O')
@@ -369,6 +439,12 @@ def main():
     if sha256(bay.read_bytes()).hexdigest() != args.sha256:
         parser.error('unexpected host digest')
     os.umask(0o077)
+    if args.rotation:
+        for phase in ('cursor', 'pending', 'displaced', 'installed', 'committed'):
+            with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+                rotation_cut(bay, Path(tmp), phase)
+            print('rotation', phase, 'recovered both generations without source custody', flush=True)
+        return
     with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
         entry_restore_cut(bay, Path(tmp))
     print('entry status and verify refused interrupted Restore without recovery')

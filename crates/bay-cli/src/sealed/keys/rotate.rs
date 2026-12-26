@@ -3,12 +3,14 @@
 use super::{Identity, consume, cursor, exists, locate, source, target, witness};
 use crate::{Result, actions, config, runtime, store};
 use clap::Parser;
+use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags, openat, renameat_with, unlinkat};
 use serde_json::json;
-use std::fs::{File, Permissions};
+use std::fs::File;
 use std::io;
-use std::os::{fd::AsRawFd, unix::fs::PermissionsExt};
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 const PENDING: &str = "rotating-v1:";
 
@@ -68,6 +70,85 @@ impl<'a> Held<'a> {
     }
 }
 
+// A process cut may leave a prefix of the replacement in this reserved slot.
+// Never unlink a symlink, an unrelated file, or a stage from another rotation.
+struct Stage {
+    input: source::Input,
+    reader: File,
+}
+
+impl Stage {
+    fn inspect(path: &Path, next: &Held<'_>) -> Result<Self> {
+        let input = source::Input::replacement(path)?;
+        let reader = input.reader()?;
+        let mut actual = Zeroizing::new([0u8; 32]);
+        let mut expected = Zeroizing::new([0u8; 32]);
+        let n = input.stamp.len as usize;
+        reader.read_exact_at(&mut actual[..n], 0)?;
+        next.reader.read_exact_at(&mut expected[..n], 0)?;
+        require!(actual == expected, "unrecognized key staging data");
+        input.check_reader(&reader)?;
+        input.check(path)?;
+        Ok(Self { input, reader })
+    }
+
+    fn complete(self, parent: &File, path: &Path) -> Result<Option<Self>> {
+        self.input.check_reader(&self.reader)?;
+        self.input.check(path)?;
+        if self.input.stamp.len == 32 {
+            return Ok(Some(self));
+        }
+        unlinkat(parent, "key.next", AtFlags::empty())?;
+        Ok(None)
+    }
+}
+
+fn install(
+    parent: &File,
+    path: &Path,
+    previous: Option<Stage>,
+    local: Option<&Held<'_>>,
+    old: &Held<'_>,
+    next: &mut Held<'_>,
+) -> Result<()> {
+    let stage = match previous
+        .map(|s| s.complete(parent, path))
+        .transpose()?
+        .flatten()
+    {
+        Some(stage) => stage,
+        None => {
+            let mut file = File::from(openat(
+                parent,
+                "key.next",
+                OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC,
+                Mode::RUSR,
+            )?);
+            require!(
+                io::copy(&mut next.reader, &mut file)? == 32,
+                "replacement changed"
+            );
+            file.sync_all()?;
+            drop(file);
+            Stage::inspect(path, next)?
+        }
+    };
+    require!(stage.input.stamp.len == 32, "incomplete replacement");
+    stage.reader.sync_all()?;
+    next.check()?;
+    stage.input.check_reader(&stage.reader)?;
+    stage.input.check(path)?;
+    let flags = if let Some(local) = local {
+        local.check()?;
+        RenameFlags::empty()
+    } else {
+        RenameFlags::NOREPLACE
+    };
+    old.check()?;
+    renameat_with(parent, "key.next", parent, "key", flags)?;
+    Ok(())
+}
+
 pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let opts = Rotate::try_parse_from(args)?;
     let registry = store::lock(root)?;
@@ -110,6 +191,13 @@ pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
             || (resume && (installed || local.is_none())),
         "local key missing or changed; recover the current key before rotating"
     );
+    let stage_path = dir.join("key.next");
+    let stage = if exists(&stage_path)? {
+        require!(resume && !installed, "unexpected key staging file");
+        Some(Stage::inspect(&stage_path, &next)?)
+    } else {
+        None
+    };
     let review = json!({
         "action": "rotate_managed_key", "workspace":id, "recover_missing":local.is_none(),
         "previous":opts.previous, "next":opts.next, "resume":resume, "already_installed":installed,
@@ -126,6 +214,7 @@ pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         local.as_ref().map(|k| &k.input.stamp),
         &old.input.stamp,
         &next.input.stamp,
+        stage.as_ref().map(|s| &s.input.stamp),
         &pending,
     ))?;
     let (current, level) = locate(root, &registry, id, false)?;
@@ -150,29 +239,12 @@ pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     } else {
         target(root, &registry, id, true)?.0
     };
-    let pinned = PathBuf::from(format!("/proc/self/fd/{}", parent.as_raw_fd()));
     if !installed {
-        let mut temp = tempfile::NamedTempFile::new_in(&pinned)?;
-        require!(
-            io::copy(&mut next.reader, temp.as_file_mut())? == 32,
-            "replacement changed"
-        );
-        temp.as_file()
-            .set_permissions(Permissions::from_mode(0o400))?;
-        temp.as_file().sync_all()?;
-        next.check()?;
-        old.check()?;
         require!(store::read(&marker)? == saved, "key identity changed");
         if !resume {
             store::put(&marker, pending.as_bytes())?;
         }
-        if let Some(local) = &local {
-            local.check()?;
-            temp.persist(pinned.join("key")).map_err(|e| e.error)?;
-        } else {
-            temp.persist_noclobber(pinned.join("key"))
-                .map_err(|e| e.error)?;
-        }
+        install(&parent, &stage_path, stage, local.as_ref(), &old, &mut next)?;
     }
     parent.sync_all()?;
     let verified = Held::new(id, &key, source::Input::managed(&key)?)?;

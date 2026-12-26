@@ -174,13 +174,21 @@ pub(super) struct Input {
 impl Input {
     // Only for the registry path selected by keys::path, never a --key argument.
     pub fn managed(path: &Path) -> Result<Self> {
+        Self::custody(path, "key")
+    }
+
+    pub fn replacement(path: &Path) -> Result<Self> {
+        Self::custody(path, "key.next")
+    }
+
+    fn custody(path: &Path, name: &str) -> Result<Self> {
         let parent = path
             .parent()
             .ok_or_else(|| crate::Error::Refused("missing managed key directory".into()))?;
         store::private(parent)?;
         let file = File::from(openat2(
             File::open(parent)?,
-            "key",
+            name,
             OFlags::PATH | OFlags::CLOEXEC,
             Mode::empty(),
             ResolveFlags::BENEATH | ResolveFlags::NO_XDEV | ResolveFlags::NO_SYMLINKS,
@@ -190,9 +198,12 @@ impl Input {
             m.is_file()
                 && m.nlink() == 1
                 && m.uid() == rustix::process::geteuid().as_raw()
-                && matches!(m.mode() & 0o7777, 0o400 | 0o600)
-                && m.len() == 32,
-            "expected a private, standalone 32-byte managed key"
+                && if name == "key.next" {
+                    m.mode() & 0o7777 == 0o400 && m.len() <= 32
+                } else {
+                    matches!(m.mode() & 0o7777, 0o400 | 0o600) && m.len() == 32
+                },
+            "expected a private, standalone managed key"
         );
         let input = Self {
             pin: file,
