@@ -37,7 +37,7 @@ fn trial_selection_checks_omitted_aliases_and_limits_before_extraction() -> Resu
     private(&dest)?;
     let select = |names: &[&str], limit| {
         let roots = names.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        bay_history::materialize_trial(&ws, "origin", &dest, &roots, limit)
+        bay_history::trial_selection(&ws, "origin", &roots, limit)
     };
     for name in ["file", "second", "link", "ab", "missing", "a/tool", "a"] {
         assert!(select(&["a", name], 64).is_err());
@@ -45,7 +45,15 @@ fn trial_selection_checks_omitted_aliases_and_limits_before_extraction() -> Resu
     }
     assert!(select(&["a"], 2).is_err());
     assert!(fs::read_dir(&dest)?.next().is_none());
-    select(&["a"], 3)?;
+    let selection = select(&["a"], 3)?;
+    let entries = selection
+        .entries()
+        .map(|entry| (entry.path, entry.file.map(|f| f.0)))
+        .collect::<Vec<_>>();
+    assert_eq!(entries, [("a", None), ("a/tool", Some(3))]);
+    assert!(fs::read_dir(&dest)?.next().is_none());
+    assert!(select(&["a"], 3)?.extract(&project).is_err());
+    selection.extract(&dest)?;
     assert_eq!(fs::read_dir(&dest)?.count(), 1);
     assert_eq!(fs::read(dest.join("a/tool"))?, b"run");
     Ok(())

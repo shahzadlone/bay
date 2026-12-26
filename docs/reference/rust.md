@@ -1294,7 +1294,7 @@ To run a staged harness in a Trial, add `--tool gents` (or `omp` or `pi`) to **b
 
 For a stopped **Process** parent, select the checkpoint inputs explicitly. Each Trial receives a different UUID, a private copy of the selected project data, an empty home and, by default, no grants or network. It never runs the parent's entry command. Review the selected manifests, including ignored files, before confirmation.
 
-Bay verifies the whole checkpoint but extracts only selected non-hidden top-level files and directories into private Trial staging. The total file payload is limited to 8 MiB. Hidden descendants and symbolic or hard links are refused, even if a hard link's other name is outside the selection.
+Preview verifies the whole checkpoint and reports `input_files` and `input_bytes` from its manifest without extracting files. These count regular files and their logical bytes, not allocated disk space or the Trial's own Beginning checkpoint. Only after confirmation does Bay extract the selected non-hidden top-level files and directories into private staging and compare them with the review. The total file payload is limited to 8 MiB. Hidden descendants and symbolic or hard links are refused, even if a hard link's other name is outside the selection.
 
 ```sh
 bay trial create --from latest --path src --path Cargo.toml -n

@@ -45,10 +45,30 @@ def exercise(bay, base):
     (ws / 'home/private').write_text('omit')
     (state / 'defaults.toml').write_text('[entry]\nkind="exec"\nargv=["false"]\n')
     create = ('create', '--from', 'latest', '--path', 'work')
+    stamp = state.stat().st_mtime_ns
     old = preview(*create)
-    assert not (state / 'trials').exists()
+    assert not (state / 'trials').exists() and state.stat().st_mtime_ns == stamp
+    nested = ws / 'project/src'
+    nested.mkdir()
+    (nested / 'empty').mkdir()
+    (nested / 'zero').touch()
+    (nested / 'bin').write_bytes(b'run')
+    (nested / 'bin').chmod(0o751)
     run('checkpoint', '--label', 'new')
+    stamp = state.stat().st_mtime_ns
     run('trial', *create, '--confirm', old, ok=False)
+    assert state.stat().st_mtime_ns == stamp
+    both = (*create, '--path', 'src')
+    receipt = json.loads(run('trial', *both, '-n'))
+    assert state.stat().st_mtime_ns == stamp
+    info = receipt['review']
+    assert info['input_bytes'] == 8 and info['input_files'] == 3
+    assert [entry['path'] for entry in info['inputs']] == ['work', 'src']
+    selected = run('trial', *both, '--confirm', receipt['plan_id'])
+    contents = state / 'trials' / selected / 'project/src'
+    assert (contents / 'empty').is_dir() and (contents / 'zero').stat().st_size == 0
+    assert (contents / 'bin').read_bytes() == b'run' and (contents / 'bin').stat().st_mode & 0o777 == 0o751
+    approved('discard', selected)
     run('trial', 'create', '--path', '.secret', '-n', ok=False)
     readonly = ws / 'project/readonly'
     readonly.mkdir()

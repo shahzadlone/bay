@@ -508,6 +508,24 @@ impl Tree {
         check(self.bytes()? <= limit, "Trial input byte limit exceeded")
     }
 
+    pub(crate) fn trial_entries(&self) -> impl Iterator<Item = crate::TrialEntry<'_>> {
+        self.entries
+            .iter()
+            .filter(|(path, _)| !path.is_empty())
+            .map(|(path, entry)| {
+                let file = match &entry.kind {
+                    Kind::File(content) => Some((content.size, content.sha256.as_str())),
+                    Kind::Directory => None,
+                    _ => unreachable!("trial_inputs rejects links"),
+                };
+                crate::TrialEntry {
+                    path,
+                    mode: entry.mode,
+                    file,
+                }
+            })
+    }
+
     /// Compose a complete replacement while retaining all unselected entries.
     /// Scope is an inventory key, not a pathname resolved through symlinks.
     pub fn select(&mut self, saved: Self, scope: &str) -> Result<crate::Preview> {

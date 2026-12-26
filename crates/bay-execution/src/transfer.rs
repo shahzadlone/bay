@@ -125,6 +125,26 @@ fn check_size(bundle: &Bundle) -> io::Result<()> {
         .map_err(|_| invalid("transfer manifest exceeds 48 KiB"))
 }
 
+impl Bundle {
+    /// Apply the transfer descriptor rules to verified checkpoint metadata,
+    /// without opening a filesystem tree or requiring a payload.
+    pub fn check_descriptors(&self) -> crate::Result<()> {
+        validate(&self.path)?;
+        check_size(self)?;
+        if self.entries.is_empty() {
+            return Err(invalid("empty transfer").into());
+        }
+        for (index, entry) in self.entries.iter().enumerate() {
+            entry.check_parent(&self.entries[..index])?;
+            match entry {
+                Entry::Directory { mode, .. } => check_mode(*mode, true)?,
+                Entry::File { mode, .. } => check_mode(*mode, false)?,
+            }
+        }
+        Ok(())
+    }
+}
+
 fn project(root: &Path) -> io::Result<File> {
     let dir = File::from(sys::openat2(
         sys::CWD,

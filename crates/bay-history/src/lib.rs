@@ -406,20 +406,47 @@ pub fn materialize(ws: &Path, id: &str, dest: &Path) -> Result<String> {
     Ok(store.manifest_digest(id)?.to_owned())
 }
 
-/// Verify the entire checkpoint, but never extract unselected project data
-/// into disposable Trial staging. No host component or conversation is copied.
-pub fn materialize_trial(
-    ws: &Path,
+/// Verified selection, not a plaintext staging directory. Keep the workspace
+/// stopped and locked through review or extraction.
+pub struct TrialSelection<'a> {
+    ws: &'a Path,
+    objects: PathBuf,
+    tree: Tree,
+}
+
+pub struct TrialEntry<'a> {
+    pub path: &'a str,
+    pub mode: u32,
+    /// File length and SHA-256, or None for directories.
+    pub file: Option<(u64, &'a str)>,
+}
+
+pub fn trial_selection<'a>(
+    ws: &'a Path,
     id: &str,
-    dest: &Path,
     paths: &[String],
     limit: u64,
-) -> Result<()> {
-    let store = extraction_store(ws, dest)?;
+) -> Result<TrialSelection<'a>> {
+    let store = Store::read(ws)?;
     let mut tree = store.verified(id)?.into_workspace()?;
     tree.trial_inputs(paths, limit)?;
-    tree.extract(&store.objects, dest, true)?;
-    Ok(())
+    Ok(TrialSelection {
+        ws,
+        objects: store.objects,
+        tree,
+    })
+}
+
+impl TrialSelection<'_> {
+    pub fn entries(&self) -> impl Iterator<Item = TrialEntry<'_>> {
+        self.tree.trial_entries()
+    }
+
+    pub fn extract(self, dest: &Path) -> Result<()> {
+        check_destination(self.ws, dest)?;
+        self.tree.extract(&self.objects, dest, true)?;
+        Ok(())
+    }
 }
 
 pub fn materialize_host(ws: &Path, id: &str, dest: &Path) -> Result<()> {
@@ -449,6 +476,11 @@ pub fn materialize_receipt(ws: &Path, id: &str, dest: &Path) -> Result<()> {
 
 fn extraction_store(ws: &Path, dest: &Path) -> Result<Store> {
     let store = Store::read(ws)?;
+    check_destination(ws, dest)?;
+    Ok(store)
+}
+
+fn check_destination(ws: &Path, dest: &Path) -> Result<()> {
     disk::private_dir(dest)?;
     check(
         dest.canonicalize()? == dest,
@@ -457,8 +489,7 @@ fn extraction_store(ws: &Path, dest: &Path) -> Result<Store> {
     check(
         !dest.starts_with(ws) && !ws.starts_with(dest),
         "review destination overlaps workspace",
-    )?;
-    Ok(store)
+    )
 }
 
 /// Returns the exact rolling IDs that will expire (or did expire).

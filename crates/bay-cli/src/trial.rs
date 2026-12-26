@@ -202,16 +202,53 @@ fn download(root: &Path, name: &str) -> Result<(Bundle, Vec<u8>)> {
     }
 }
 
-fn inspect_inputs(project: &Path, paths: &[String]) -> Result<Vec<Bundle>> {
-    let mut bundles = Vec::with_capacity(paths.len());
-    for name in paths {
-        bundles.push(download(project, name)?.0);
+fn inspect_inputs(
+    selection: &bay_history::TrialSelection<'_>,
+    paths: &[String],
+) -> Result<(Vec<Bundle>, u64, usize)> {
+    let indices: std::collections::HashMap<_, _> = paths
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.as_str(), i))
+        .collect();
+    let mut bundles: Vec<_> = paths
+        .iter()
+        .map(|path| Bundle {
+            path: path.clone(),
+            entries: Vec::new(),
+        })
+        .collect();
+    let (mut bytes, mut files) = (0, 0);
+    let mut budget = api::MAX_META;
+    for item in selection.entries() {
+        let (top, relative) = item.path.split_once('/').unwrap_or((item.path, ""));
+        budget = budget
+            .checked_sub(relative.len() + 32)
+            .ok_or_else(|| Error::Refused("Trial selection manifest too large".into()))?;
+        let path = relative.to_owned();
+        let mode = item.mode;
+        let entry = if let Some((size, hash)) = item.file {
+            bytes += size;
+            files += 1;
+            Entry::File {
+                path,
+                mode,
+                bytes: size,
+                sha256: hash.to_owned(),
+            }
+        } else {
+            Entry::Directory { path, mode }
+        };
+        bundles[indices[top]].entries.push(entry);
+    }
+    for bundle in &bundles {
+        bundle.check_descriptors()?;
     }
     require!(
         serde_json::to_vec(&bundles)?.len() <= api::MAX_META,
         "Trial selection manifest too large"
     );
-    Ok(bundles)
+    Ok((bundles, bytes, files))
 }
 fn tool_pins(ws: &Path) -> Result<std::collections::BTreeMap<String, String>> {
     let mut pins = std::collections::BTreeMap::new();
@@ -241,9 +278,8 @@ pub(crate) fn verify_tools(ws: &Path, cfg: &Config) -> Result<()> {
     Ok(())
 }
 
-fn stage_tools(
+fn review_tools(
     parent: &Path,
-    stage: &Path,
     names: &[String],
 ) -> Result<std::collections::BTreeMap<String, String>> {
     let mut reviewed = std::collections::BTreeMap::new();
@@ -252,9 +288,19 @@ fn stage_tools(
             bay_sandbox::tools::NAMES.contains(&name.as_str()) && !reviewed.contains_key(name),
             "unknown or duplicate Trial tool"
         );
-        let digest = bay_sandbox::tools::installed_digest(parent, name)?.ok_or_else(|| {
-            Error::Refused("install the selected tool in the parent first".into())
-        })?;
+        let digest = bay_sandbox::tools::shared_digest(parent, name)?
+            .ok_or_else(|| Error::Refused("Trial tools must use the shared tool store".into()))?;
+        reviewed.insert(name.clone(), digest);
+    }
+    Ok(reviewed)
+}
+
+fn stage_tools(
+    parent: &Path,
+    stage: &Path,
+    tools: &std::collections::BTreeMap<String, String>,
+) -> Result<()> {
+    for (name, digest) in tools {
         let pin = store::read(&parent.join("tools").join(name))?;
         let dir = stage.join("tools");
         store::dir(&dir)?;
@@ -263,9 +309,12 @@ fn stage_tools(
         let file = File::open(&path)?;
         file.set_permissions(fs::Permissions::from_mode(0o400))?;
         file.sync_all()?;
-        reviewed.insert(name.clone(), digest);
+        require!(
+            bay_sandbox::tools::declared_digest(stage, name)?.as_ref() == Some(digest),
+            "Trial tool changed during staging"
+        );
     }
-    Ok(reviewed)
+    Ok(())
 }
 struct Seed {
     id: Option<String>,
@@ -288,29 +337,18 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
         .into_iter()
         .find(|p| seed.from == "latest" || p.id == seed.from)
         .ok_or_else(|| Error::Refused("checkpoint unavailable".into()))?;
-    let scratch = scratch(root)?;
-    let id = operation.unwrap_or_else(Uuid::new_v4);
-    let stage = scratch.path().join(id.to_string());
-    store::dir(&stage)?;
-    let project = stage.join("project");
-    store::dir(&project)?;
-    bay_history::materialize_trial(
-        &parent,
-        &point.id,
-        &project,
-        &seed.paths,
-        api::MAX_DATA as u64,
-    )?;
-    let inputs = inspect_inputs(&project, &seed.paths)?;
+    let selection =
+        bay_history::trial_selection(&parent, &point.id, &seed.paths, api::MAX_DATA as u64)?;
+    let (inputs, input_bytes, input_files) = inspect_inputs(&selection, &seed.paths)?;
     let policy = config::digest(&cfg)?;
-    let tools = stage_tools(&parent, &stage, &seed.tools)?;
+    let tools = review_tools(&parent, &seed.tools)?;
     let model = seed
         .model
         .as_deref()
         .map(|name| bay_broker::TrialModel::review(&parent, name))
         .transpose()?;
     let mut details = json!({"action":"create","parent":cfg.id,"policy":policy,"point":point.id,
-        "digest":point.manifest_sha256,"inputs":inputs,"ttl_seconds":seed.ttl,"tools":tools,
+        "digest":point.manifest_sha256,"inputs":inputs,"input_bytes":input_bytes,"input_files":input_files,"ttl_seconds":seed.ttl,"tools":tools,
         "effect":"Offline Process copy. Includes selected ignored files and only explicitly named read-only tools. No home data, grants, automatic entry or host binding."});
     if let Some(route) = &model {
         details["model"] = json!(route);
@@ -319,6 +357,20 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
     let Some(hash) = review(&request, details)? else {
         return Ok(());
     };
+    let scratch = scratch(root)?;
+    let id = operation.unwrap_or_else(Uuid::new_v4);
+    let stage = scratch.path().join(id.to_string());
+    store::dir(&stage)?;
+    let project = stage.join("project");
+    store::dir(&project)?;
+    selection.extract(&project)?;
+    for bundle in &inputs {
+        require!(
+            download(&project, &bundle.path)?.0 == *bundle,
+            "staged Trial differs from reviewed inputs"
+        );
+    }
+    stage_tools(&parent, &stage, &tools)?;
     let _registry = store::lock(root)?;
     let trials = root.join("trials");
     store::dir(&trials)?;
