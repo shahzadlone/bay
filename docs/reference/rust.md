@@ -74,7 +74,9 @@ python3 -I scripts/rust-rollback.py \
   --receipt "$parent/rollback.json"
 ```
 
-The drill substitutes another valid backup made with the same key and project identity after preview. Both the old approval and the wrong archive pin must fail before a new review can succeed. `--receipt` writes a new private file only after the temporary registries are gone. Compare `prior`, `candidate` and `rollback` inventory digests; separately compare `later` with `inert`. The receipt has no file names, contents or keys. The drill deletes its synthetic backups. For a real upgrade, keep both backups; a receipt cannot restore anything.
+The drill substitutes another valid backup made with the same key and project identity after preview. Both the old approval and the wrong archive pin must fail before a new review can succeed. Both versions verify inherited objects and extract a pinned tree distinct from Beginning and current work. `occupied_fork_name` means the second fork was refused because the name was taken, not that the approval was consumed.
+
+`--receipt` writes a new private file after temporary registries are gone and both executable digests are checked again. Compare `prior`, `candidate` and `rollback` inventory digests; separately compare `later` with `inert`. The receipt has no file names, contents or keys. The drill deletes its synthetic backups. For a real upgrade, keep both backups; a receipt cannot restore anything.
 
 ### What does Process cost?
 

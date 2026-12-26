@@ -8,7 +8,7 @@
 
 ### D6 · Quiet-host handoff · evaluation only
 
-**No personal pilot.** Do not use the `5836fd84` kit for new qualification. Its evidence is historical, even if a run with that binary later completes. The following changes require a replacement host and fresh evidence:
+**No personal pilot.** Use [the replacement kit](#replacement--15b65315--offline-qualification-only) for evaluation. Do not qualify `5836fd84` for daily use even if a later run completes. The changes below explain why prior evidence cannot transfer.
 
 | Gate | What changed since `8085644d48` | What to test again on the replacement |
 |---|---|---|
@@ -39,6 +39,21 @@ Use the Linux x86-64 **evaluation** archive below, not a current debug build. Th
 - **Host CLI:** twelve selected [Draft tests](../crates/bay-cli/tests/draft.rs) passed with the harness compiled with `CARGO_BIN_EXE_bay` pointing to the extracted host. An independent Linux file-open watch observed that executable in each case. These covered key substitution and recovery after expiry, shell-branch export, inherited retention warnings, account and credential review, emergency withdrawal, decision history, rename, malformed preferences and shared tool verification and repair. The key cases used synthetic Pi records, not a model.
 
 **Still open:** all six controls on a quiet independent host, real model and nested correctness, measured overhead and memory reclamation on this host build, independent backup recovery, trusted distribution and operator review. None of the older timings, guest boots, model attempts or tool-specific results below qualify this binary. Keep the previous kit for rollback only. Do not share a registry between versions.
+
+#### D6 · Same-host reproduction and remaining operator steps
+
+**Byte-identical, not just functionally equivalent.** A second export of `b0f4e526fd` in a different directory started with empty host and guest targets and reused the locked dependency caches. `CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=5 make rust-package` passed including the extracted workspace controls. `cmp` matched the complete tarball, GNU host and guest `shell.tar` against the first kit. Both runs shared this Linux machine, toolchain and cache trust. No independent builder has attested either artifact.
+
+Build inputs: Rust/Cargo 1.85.1 (LLVM 19.1.7), GCC 16.2.1, GNU ld 2.47, GNU tar 1.35, Python 3.14.10. `Cargo.lock` SHA-256 `bd144323b799c3907028be6f4dc9ccc68d4920f3c34c5ade23c2b9eb41844679`. See [offline package prerequisites](reference/rust.md#build-a-private-preview-kit).
+
+A disposable test signer verified the rebuilt archive. The verifier refused the wrong namespace, principal, each mismatched digest, writable trust policy and occupied output, with no overwrite. This is **not** a project signature. Both copies passed the [rollback drill](reference/rust.md#rehearse-an-upgrade-and-rollback) at `dc4afce9dd` against the previous host, including a distinct pinned tree, four separate registry owners and the expected refusal messages. A duplicate fork name does not prove single-use approval. Supplying the archive digest instead of the host digest failed before a receipt was created.
+
+**Operator sequence — stop at the first failed gate:**
+
+1. On a separately trusted machine, obtain the pinned source and toolchain independently. Build from empty targets and verify all three hashes without executing a mismatched artifact. Record any difference as a new candidate, not evidence for this one. Before distributing a kit, provision an independently trusted release principal and [verify its signature](reference/rust.md#check-an-operator-signature).
+2. Use a dedicated unprivileged account with no personal registry, credentials or existing Herdr server. Restore a synthetic encrypted backup on that destination from a separate copy, with keys delivered separately. Compare the original inventories, history, private notes and conversation; verify no inherited grants or host binding. Rehearse rollback with separate registries and retain both archives.
+3. Under the unchanged guard, run the [six controls](#fresh-six-control-run) once as one set. Retain failures and cleanup outcomes. Review both arithmetic verdicts, actual edits, child isolation, cold continuation and cost against the ordinary-folder baseline. No pressure retries or pooling receipts from different attempts.
+4. Seek explicit operator review against the [daily acceptance criteria](planning/daily-agent.md#d6-daily-use-decision-and-staged-adoption). Only after approval and [segregation of unrestricted agents](operator-boundaries.md) consider one backed-up, low-value **Draft**. No automatic Live, account access or fleet rollout.
 
 #### D2/D4 · `15b65315` · cold recovery and reentry · Partial
 
