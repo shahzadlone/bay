@@ -156,6 +156,17 @@ def exercise(bay, root, delegated):
         assert set(data) == {'schema', 'workspace_id', 'generation', 'name', 'mode', 'barrier',
                              'phase', 'settings_review', 'attention', 'exchange_blocked', 'git_state', 'git'}
         assert data['workspace_id'] == ident and data['mode'] == 'copy' and data['barrier'] == 'process'
+        feature = 'workspace_status_git_v1' if extra else 'workspace_status_v1'
+        with api['connect'](bay, env, [feature], ['status', ident, *extra]) as client:
+            reply, body, err = api['call'](client, dict(binding, op='status', git=bool(extra)))
+            assert reply['state'] == 'ready' and not err and b'private-marker' not in body
+            snapshot = json.loads(body)
+            assert snapshot['monotonic_ms'] <= time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1000000
+            status = snapshot['status']
+            if extra:
+                assert status['git'].pop('observed_at') and data['git']['observed_at']
+                status['git']['observed_at'] = data['git']['observed_at']
+            assert status == data
         return data
     default = status()
     assert default['git_state'] == 'not_requested' and default['git'] is None and not default['attention']

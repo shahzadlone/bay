@@ -22,14 +22,25 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     let read_only;
     let (observer, advance) = match args {
         [] => (None, None),
-        [cmd, id] if matches!(cmd.as_str(), "resources" | "terminals") => {
+        [cmd, id, options @ ..] if matches!(cmd.as_str(), "resources" | "terminals" | "status") => {
+            let feature = match (cmd.as_str(), options) {
+                ("resources", []) => api::resources::FEATURE,
+                ("terminals", []) => api::terminals::FEATURE,
+                ("status", []) => api::status::FEATURE,
+                ("status", [flag]) if flag == "--git" => api::status::GIT_FEATURE,
+                _ => {
+                    return Err(crate::Error::Refused(
+                        "unexpected observer arguments".into(),
+                    ));
+                }
+            };
             let id = Uuid::parse_str(id)
                 .map_err(|_| crate::Error::Refused("expected workspace UUID".into()))?;
             let ws = root.join("workspaces").join(id.to_string());
             store::private(&ws)?;
             let directory = std::fs::File::open(&ws)?;
             let cfg = config::load(root, &ws)?;
-            meter = Some((ws, directory, cfg, cmd == "terminals"));
+            meter = Some((ws, directory, cfg, [feature]));
             (None, None)
         }
         [cmd, ..] if cmd == "transfer" => {
@@ -42,15 +53,13 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(crate::Error::Refused(
-                "expected adapter, adapter resources UUID, adapter terminals UUID, adapter transfer or adapter advance"
+                "expected adapter, adapter resources UUID, adapter terminals UUID, adapter status UUID [--git], adapter transfer or adapter advance"
                     .into(),
             ));
         }
     };
-    let features: &[&str] = if matches!(meter, Some((_, _, _, true))) {
-        &[api::terminals::FEATURE]
-    } else if meter.is_some() {
-        &[api::resources::FEATURE]
+    let features: &[&str] = if let Some((_, _, _, features)) = &meter {
+        features
     } else if advance.is_some() {
         &[api::TRANSFER_INSPECT, api::TRANSFER_ADVANCE]
     } else if observer.is_some() {
@@ -101,7 +110,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         stale = stale || !current().unwrap_or(false);
         if stale {
             response.meta.state = State::Stale;
-        } else if let Some((ws, directory, cfg, terminals)) = &meter {
+        } else if let Some((ws, directory, cfg, [feature])) = &meter {
             let valid = || -> Result<bool> {
                 store::private(ws)?;
                 let pinned = directory.metadata()?;
@@ -109,13 +118,13 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 Ok((pinned.dev(), pinned.ino()) == (named.dev(), named.ino())
                     && config::load(root, ws)? == *cfg)
             };
-            response.meta.state = match (terminals, req.action) {
+            response.meta.state = match (*feature, req.action) {
                 _ if !valid().unwrap_or(false) => {
                     stale = true;
                     State::Stale
                 }
                 (
-                    false,
+                    api::resources::FEATURE,
                     Action::Resources {
                         owner,
                         workspace,
@@ -123,24 +132,70 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     },
                 )
                 | (
-                    true,
+                    api::terminals::FEATURE,
                     Action::Terminals {
                         owner,
                         workspace,
                         generation,
                     },
+                )
+                | (
+                    api::status::FEATURE,
+                    Action::Status {
+                        owner,
+                        workspace,
+                        generation,
+                        git: false,
+                    },
+                )
+                | (
+                    api::status::GIT_FEATURE,
+                    Action::Status {
+                        owner,
+                        workspace,
+                        generation,
+                        git: true,
+                    },
                 ) if bytes.is_empty() => {
                     if owner != cfg.owner || workspace != cfg.id || generation != cfg.generation {
                         State::Stale
                     } else {
-                        let reading = if *terminals {
-                            serde_json::to_vec(&runtime::terminals(ws, cfg))?
-                        } else {
-                            serde_json::to_vec(&crate::resource_view::sample(ws, cfg))?
+                        let started =
+                            matches!(*feature, api::status::FEATURE | api::status::GIT_FEATURE)
+                                .then(api::resources::now_ms);
+                        let reading = match *feature {
+                            api::terminals::FEATURE => {
+                                Some(serde_json::to_vec(&runtime::terminals(ws, cfg))?)
+                            }
+                            api::resources::FEATURE => {
+                                Some(serde_json::to_vec(&crate::resource_view::sample(ws, cfg))?)
+                            }
+                            _ => crate::dashboard::indicator_snapshot(
+                                root,
+                                ws,
+                                cfg,
+                                *feature == api::status::GIT_FEATURE,
+                            )
+                            .ok()
+                            .map(|status| {
+                                serde_json::to_vec(&serde_json::json!({
+                                    "monotonic_ms":started, "status":status
+                                }))
+                            })
+                            .transpose()?,
                         };
-                        if valid().unwrap_or(false) && current().unwrap_or(false) {
-                            response.out = reading;
-                            State::Ready
+                        if let Some(reading) = reading
+                            .filter(|_| valid().unwrap_or(false) && current().unwrap_or(false))
+                        {
+                            if started.is_some_and(|start| {
+                                api::resources::now_ms().saturating_sub(start)
+                                    >= api::status::MAX_AGE_MS
+                            }) {
+                                State::TimedOut
+                            } else {
+                                response.out = reading;
+                                State::Ready
+                            }
                         } else {
                             stale = true;
                             State::Stale
@@ -309,6 +364,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
     let id = match action {
         Action::Resources { .. }
         | Action::Terminals { .. }
+        | Action::Status { .. }
         | Action::TransferInspect { .. }
         | Action::TransferAdvance { .. } => {
             response.meta.state = State::Unsupported;

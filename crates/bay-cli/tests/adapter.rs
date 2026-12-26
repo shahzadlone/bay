@@ -125,6 +125,106 @@ fn observing_new_configuration_retires_the_old_meter_even_after_rollback() {
 }
 
 #[test]
+fn status_observers_pin_generation_and_cannot_opt_into_a_git_probe() {
+    use bay_execution::status::{FEATURE, GIT_FEATURE};
+    let host = Host::new();
+    let mut ordinary = host.connect();
+    let target = ordinary.inspect(host.id);
+    let request = |git| Action::Status {
+        owner: target.owner.clone(),
+        workspace: host.id,
+        generation: target.generation,
+        git,
+    };
+    assert_eq!(
+        ordinary.call(request(false), &[]).0.state,
+        State::Unsupported
+    );
+    let id = host.id.to_string();
+    let mut limited = host.pipe(&["status", &id], FEATURE);
+    let read = |pipe: &mut Pipe, git| {
+        pipe.client
+            .status(&target.owner, host.id, target.generation, git)
+    };
+    assert_eq!(limited.client.welcome.features, [FEATURE]);
+    let first = read(&mut limited, false).unwrap();
+    assert_eq!(first.status.name, "trial");
+    assert_eq!(first.status.git_state, "not_requested");
+    assert!(first.status.git.is_none());
+    assert!(read(&mut limited, true).is_err());
+    let mut git = host.pipe(&["status", &id, "--git"], GIT_FEATURE);
+    let mut observed = read(&mut git, true).unwrap();
+    assert_eq!(observed.status.git.as_ref().unwrap().kind, "none");
+    let now = observed.monotonic_ms;
+    let valid = |value: &bay_execution::status::Observation, age| {
+        value.valid_for(host.id, target.generation, true, now + age)
+    };
+    assert!(valid(&observed, 1999));
+    assert!(!valid(&observed, 2000));
+    assert!(!observed.valid_for(host.id, target.generation, true, now - 1));
+    observed.status.exchange_blocked = true;
+    observed.status.attention = true;
+    for barrier in ["microvm", "fullvm"] {
+        observed.status.barrier = barrier.into();
+        assert!(!valid(&observed, 0));
+    }
+    observed.status.barrier = "process".into();
+    assert!(valid(&observed, 0));
+    observed.status.exchange_blocked = false;
+    observed.status.attention = false;
+    observed.status.git.as_mut().unwrap().dirty = 1;
+    assert!(!valid(&observed, 0));
+    observed.status.git.as_mut().unwrap().dirty = 0;
+    observed.status.name.push('\n');
+    assert!(!valid(&observed, 0));
+    assert_eq!(git.call(request(false), &[]).0.state, State::PolicyDenied);
+    for (action, input) in [
+        (request(true), &[][..]),
+        (request(false), &b"x"[..]),
+        (Action::Inspect { workspace: host.id }, &[][..]),
+        (
+            Action::Terminals {
+                owner: target.owner.clone(),
+                workspace: host.id,
+                generation: target.generation,
+            },
+            &[][..],
+        ),
+        (
+            exec(&target, Uuid::new_v4(), "touch forbidden", 1000),
+            &[][..],
+        ),
+    ] {
+        let (reply, out, err) = limited.call(action, input);
+        assert_eq!(reply.state, State::PolicyDenied);
+        assert!(out.is_empty() && err.is_empty());
+    }
+    for (owner, workspace, generation) in [
+        ("wrong", host.id, target.generation),
+        (&*target.owner, Uuid::new_v4(), target.generation),
+        (&*target.owner, host.id, target.generation + 1),
+    ] {
+        let (reply, out, _) = limited.call(
+            Action::Status {
+                owner: owner.into(),
+                workspace,
+                generation,
+                git: false,
+            },
+            &[],
+        );
+        assert_eq!(reply.state, State::Stale);
+        assert!(out.is_empty());
+    }
+    assert!(read(&mut limited, false).is_ok());
+    host.cli(&["rename", "changed", "--id", &id]);
+    assert_eq!(limited.call(request(false), &[]).0.state, State::Stale);
+    assert_eq!(git.call(request(true), &[]).0.state, State::Stale);
+    assert!(!host.workspace().join("control.sock").exists());
+    assert!(!host.workspace().join("project/forbidden").exists());
+}
+
+#[test]
 fn terminal_observers_do_not_inherit_resource_or_batch_access() {
     use bay_execution::terminals::{FEATURE, Occupancy};
     let host = Host::new();
