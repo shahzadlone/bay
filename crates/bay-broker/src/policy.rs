@@ -439,7 +439,7 @@ impl Config {
 
     fn matches(&self, active: Option<&Active>) -> bool {
         match active {
-            Some(a) => a.balanced && self.binding.as_ref().is_none_or(|b| *b == a.binding),
+            Some(a) => a.balanced && self.binding.as_ref() == Some(&a.binding),
             None => self.version == 1,
         }
     }
@@ -539,9 +539,17 @@ impl TrialModel {
 }
 
 impl Policy {
-    pub fn load(ws: &Path) -> Result<Self> {
+    pub fn load(ws: &Path, generation: Option<u64>) -> Result<Self> {
         available(ws)?;
         let active = Active::load(ws)?;
+        if let Some(expected) = generation {
+            verify(
+                active
+                    .as_ref()
+                    .is_some_and(|a| a.balanced && a.binding.generation == expected),
+                "missing or changed balanced workspace lock",
+            )?;
+        }
         let mut routes = HashMap::new();
         let mut source = None;
         let mut audit = None;

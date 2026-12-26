@@ -39,9 +39,9 @@ fn expired_and_withheld_are_not_live_and_targets_stay_private() -> Result<()> {
     let file = ws.join("broker.json");
     store::put(&file, &policy)?;
     let page = review(&root, &row)?;
-    assert!(page.contains(&format!("chat · model.chat · eligible · expiry {later}")));
+    assert!(page.contains(&format!("chat · model.chat · withheld · expiry {later}")));
     assert!(page.contains("read · git.fetch · expired · expiry 1\n"));
-    assert!(page.contains("publish · git.push · eligible"));
+    assert!(page.contains("publish · git.push · withheld"));
     assert!(page.contains("not live access"));
     for private in ["hidden-model", "hidden.example", "project.git"] {
         assert!(!page.contains(private));

@@ -590,7 +590,84 @@ fn trial_models_cannot_delegate_other_services_or_reactivate_replaced_policy() {
         {"kind":"git","name":"origin","operation":"fetch","expires":expiry,"url":"https://example.org/repo.git"},
         {"kind":"model","name":"old","model":"demo","expires":now()-1,"url":"http://127.0.0.1:8080/v1/chat/completions"}
     ]);
-    approve(&ws, grants.clone());
+    approve(&ws, grants);
+    assert!(TrialModel::review(&ws, "local").is_err());
+    assert!(bay_broker::start_managed(&ws, 2).is_err());
+    let lock = ws.join("bay.lock");
+    let held = ws.join("held");
+    fs::rename(&lock, &held).unwrap();
+    assert!(bay_broker::start_managed(&ws, 1).is_err());
+    assert_eq!(routes(&ws).unwrap()[0].status, "withheld");
+    fs::rename(&held, &lock).unwrap();
+    response(
+        model(&bay_broker::start_managed(&ws, 1).unwrap(), CHAT, PROMPT),
+        403,
+    );
+    let saved = routes(&ws).unwrap();
+    assert_eq!(saved[0].status, "withheld");
+    assert_eq!(saved[3].status, "expired");
+    command(&ws, &["revoke", "--all"]).unwrap();
+    let url = format!(
+        "http://{}/v1/chat/completions",
+        listener.local_addr().unwrap()
+    );
+    command(
+        &ws,
+        &[
+            "grant-model",
+            "local",
+            "--model",
+            "demo",
+            "--url",
+            &url,
+            "--ttl",
+            "5m",
+        ],
+    )
+    .unwrap();
+    command(
+        &ws,
+        &[
+            "grant-model",
+            "hosted",
+            "--model",
+            "x",
+            "--url",
+            "https://example.org/v1/chat/completions",
+            "--ttl",
+            "5m",
+        ],
+    )
+    .unwrap();
+    command(
+        &ws,
+        &[
+            "grant-git",
+            "origin",
+            "--operation",
+            "fetch",
+            "--url",
+            "https://example.org/repo.git",
+            "--ttl",
+            "5m",
+        ],
+    )
+    .unwrap();
+    command(
+        &ws,
+        &[
+            "grant-model",
+            "old",
+            "--model",
+            "demo",
+            "--url",
+            &url,
+            "--ttl",
+            "1s",
+        ],
+    )
+    .unwrap();
+    thread::sleep(Duration::from_secs(1));
     for name in ["hosted", "origin", "missing", "old"] {
         assert!(TrialModel::review(&ws, name).is_err());
     }
@@ -625,8 +702,10 @@ fn trial_models_cannot_delegate_other_services_or_reactivate_replaced_policy() {
         .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: live\n\n")
         .unwrap();
     assert!(client.read(&mut [0; 64]).unwrap() > 0);
-    fs::remove_file(ws.join("broker.json")).unwrap();
-    approve(&ws, grants);
+    let record = ws.join("broker.json");
+    let saved = fs::read_to_string(&record).unwrap();
+    fs::remove_file(&record).unwrap();
+    put(&record, &saved);
     assert_eq!(upstream.read(&mut [0]).unwrap(), 0);
     assert!(start_trial(&ws, &reviewed).is_err());
     let other = locked(root.path(), "balanced");

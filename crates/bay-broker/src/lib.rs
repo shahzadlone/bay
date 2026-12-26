@@ -1,8 +1,9 @@
 //! A balanced run gets one private Unix stream socket. Bind only the socket
 //! into the sandbox and relay `127.0.0.1:48891` to it; do not mount its parent.
 //!
-//! The operator approves routes in `broker.json` directly under the trusted
-//! workspace directory, **outside** the project, home, checkpoints and exports.
+//! In managed Bay workspaces, use [`run`] to approve routes bound to `bay.lock`.
+//! Unbound version-1 records are withheld. Only standalone brokers without
+//! a workspace lock accept the following legacy `broker.json` format.
 //! Use a regular, single-link `0600` file owned by the operator. Example (replace
 //! the example expiry with Unix seconds at most 24 hours in the future):
 //!
@@ -128,9 +129,14 @@ impl Drop for Broker {
     }
 }
 
-/// Start a fresh, default-deny relay for an operator-owned balanced workspace.
+/// Standalone relay. Use `start_managed` for Bay workspace launches.
 pub fn start(ws: &Path) -> Result<Broker> {
-    launch(Policy::load(ws)?)
+    launch(Policy::load(ws, None)?)
+}
+
+/// A lost workspace lock must never select the standalone policy format.
+pub fn start_managed(ws: &Path, generation: u64) -> Result<Broker> {
+    launch(Policy::load(ws, Some(generation))?)
 }
 
 pub fn start_trial(parent: &Path, approved: &TrialModel) -> Result<Broker> {

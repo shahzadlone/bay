@@ -16,7 +16,7 @@ fn consequence(op: &str) -> &'static str {
         "open" => "Resume the current terminal, or start the configured entry if none is running.",
         "start" => "Start the provider without opening an agent or terminal.",
         "rename" => {
-            "Keep UUID, folder, files and history. Review grants: legacy grants may remain active. Clear name search."
+            "Keep UUID, folder, files and history. A changed name requires fresh route approvals. Clear name search."
         }
         "watch" => "View terminal output only. Ctrl-] leaves the writer and the job running.",
         "stop" => "End this run, including unsaved process memory. Durable workspace files remain.",

@@ -190,7 +190,7 @@ pub(crate) fn prepare(ws: &Path, cfg: &Config) -> Result<(Scope, Option<bay_brok
     preflight(cfg, crate::image::runtime(ws, cfg)?.as_deref())?;
     let scope = Scope::create(ws)?;
     let broker = if cfg.network.mode == "balanced" {
-        Some(bay_broker::start(ws)?)
+        Some(bay_broker::start_managed(ws, cfg.generation)?)
     } else {
         None
     };

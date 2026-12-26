@@ -271,7 +271,9 @@ fn listed(ws: &Path) -> Result<(Vec<Grant>, bool)> {
         return Ok((Vec::new(), false));
     };
     config.validate()?;
-    let approved = available(ws).is_ok() && config.matches(Active::load(ws)?.as_ref());
+    // Operator displays describe managed runs, never standalone relays.
+    let approved = available(ws).is_ok()
+        && Active::load(ws)?.is_some_and(|active| config.matches(Some(&active)));
     Ok((config.grants, approved))
 }
 
