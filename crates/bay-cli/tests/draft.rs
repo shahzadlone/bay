@@ -1276,6 +1276,64 @@ fn trash_keeps_private_history_and_never_changes_the_host() {
 }
 
 #[test]
+fn policy_audit_capacity_measures_the_validated_snapshot_only() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let path = ws.join("broker-audit.jsonl");
+    let args = ["policy", "audit", "--capacity"];
+    let limit = 16 << 20;
+    assert_eq!(f.json(&args)["state"], "absent");
+    assert!(!path.exists());
+    f.bad(&["policy", "audit", "--unknown", "--capacity"]);
+    f.ok(&[
+        "policy",
+        "grant-model",
+        "private-route",
+        "--url",
+        "https://example.org/v1/chat/completions",
+        "--model",
+        "test",
+        "--ttl",
+        "5m",
+    ]);
+    let original = read(&path);
+    let capacity = f.json(&args);
+    assert_eq!(
+        capacity,
+        serde_json::json!({
+            "schema":1, "workspace_id":id, "state":"normal", "used_bytes":original.len(),
+            "limit_bytes":limit, "remaining_bytes":limit-original.len(), "decisions":1, "unknown":0
+        })
+    );
+    assert_eq!(read(&path), original);
+    let mut intent = original.lines().next().unwrap().as_bytes().to_vec();
+    for (remaining, state) in [
+        (limit / 8 + 1, "normal"),
+        (limit / 8, "low"),
+        (1024, "low"),
+        (1023, "exhausted"),
+        (1, "exhausted"),
+        (0, "exhausted"),
+    ] {
+        intent.resize(limit - remaining - 1, b' ');
+        intent.push(b'\n');
+        fs::write(&path, &intent).unwrap();
+        let capacity = f.json(&args);
+        assert_eq!(capacity["state"], state);
+        assert_eq!(capacity["unknown"], 1);
+        assert_eq!(capacity["remaining_bytes"], remaining);
+        intent.pop();
+    }
+    intent.extend_from_slice(b" \n");
+    fs::write(&path, intent).unwrap();
+    f.bad(&args);
+    fs::write(&path, b"malformed\n").unwrap();
+    let failure = f.run(&args);
+    assert!(!failure.status.success() && failure.stdout.is_empty());
+}
+
+#[test]
 fn policy_audit_distinguishes_interrupted_intents_and_rejects_untrusted_rows() {
     let f = Fixture::new();
     let ws = f.enroll();

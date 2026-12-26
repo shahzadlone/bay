@@ -122,7 +122,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay entry verify                        check selected OMP/Pi package without saving
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
   bay policy list | revoke NAME|--account SLOT|--all
-  bay policy audit [--unknown]            inspect local broker decisions
+  bay policy audit [--unknown | --capacity]  broker decisions or journal space
   bay policy grant-package NAME --url URL --sha256 HEX --ttl TTL {-n | --confirm PLAN}
   bay policy grant-model NAME --model ID (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]
   bay policy grant-git NAME --operation fetch|push (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]

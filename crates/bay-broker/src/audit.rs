@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 pub(crate) const MAX_BYTES: u64 = 16 << 20;
+// Includes newline. Fields are fixed tags, integers, UUIDs, a hex revision
+// and at most 64 unescaped ASCII bytes for a route name.
+pub(crate) const MAX_RECORD_BYTES: usize = 1024;
 
 pub(crate) struct Audit {
     directory: PathBuf,
@@ -44,6 +47,9 @@ impl Audit {
             "consumer":"workspace", "slot":grant.map(|g| g.0), "operation":grant.map(|g| g.1), "expires":grant.map(|g| g.2),
         })).map_err(|_| Error::Audit)?;
         line.push(b'\n');
+        if line.len() > MAX_RECORD_BYTES {
+            return Err(Error::Audit);
+        }
         self.append(uid, &line).map_err(|_| Error::Audit)
     }
 
