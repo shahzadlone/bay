@@ -14,6 +14,25 @@ from rust_reattach import auxiliary, pane, stream
 NAMES = ('amber', 'birch', 'cobalt')
 
 
+def second_prompt(text, marker, *, allow_missing):
+    """Stop can precede OMP's next durable user entry, even after visible output."""
+    messages = [json.loads(line).get('message', {}) for line in text.splitlines()]
+    first, = [i for i, msg in enumerate(messages) if msg.get('role') == 'assistant'
+              and msg.get('stopReason') == 'stop' and 'end-first-' + marker in json.dumps(msg)]
+    prompt = 'second-' + marker
+    count = 0
+    for msg in messages[first + 1:]:
+        if msg.get('role') != 'user':
+            continue
+        content = msg.get('content')
+        if isinstance(content, list):
+            content = ''.join(part['text'] for part in content if part.get('type') == 'text')
+        if content == prompt:
+            count += 1
+    require(count == 1 or (allow_missing and count == 0), 'missing or repeated second user prompt')
+    return count == 1
+
+
 def exercise(lab, endpoint, omp, configure, *, stop_active):
     lab.registry = 'daily'
     root = lab.stores['daily'] = lab.root / 'private'
@@ -43,7 +62,7 @@ def exercise(lab, endpoint, omp, configure, *, stop_active):
     release = threading.Event()
     disconnected = threading.Event()
     held = threading.Event()
-    first_points = {}
+    first_journals = {}
     requests = []
     extras = []
 
@@ -124,20 +143,19 @@ def exercise(lab, endpoint, omp, configure, *, stop_active):
         require(report['verified_sessions'] == 1, 'missing session verification')
         return point['id']
 
-    def recover(name, point):
-        source, = (homes[name] / 'sessions').rglob('*.jsonl')
-        original = source.read_bytes()
+    def recover(name, point, expected, *, latest):
+        sessions = homes[name] / 'sessions'
+        previous = {p: p.read_bytes() for p in sessions.rglob('*.jsonl')}
         command = ['restore', point, '--session-only', '--id', name]
         plan = json.loads(lab.bay(*command, '-n').stdout)
         require(plan['conversation'] == selected[name], 'wrong source')
         fresh = json.loads(lab.bay(*command, '--confirm', plan['plan_id']).stdout)['imported']
-        paths = list((homes[name] / 'sessions').rglob('*.jsonl'))
-        require(len(paths) == 2 and fresh != selected[name], 'duplicate or missing restore')
-        restored, = [p for p in paths if p.name.endswith(fresh + '.jsonl')]
-        verify_import(original, restored, selected[name], fresh)
-        if name == 'amber':
+        restored, = set(sessions.rglob('*.jsonl')).difference(previous)
+        require(restored.name.endswith(fresh + '.jsonl') and fresh == plan['new_id'], 'review identity drift')
+        verify_import(expected, restored, selected[name], fresh)
+        if latest and name == 'amber':
             check_interruption(restored.read_text())
-        require(source.read_bytes() == original and fresh == plan['new_id'], 'source or review identity drift')
+        require(all(p.read_bytes() == data for p, data in previous.items()), 'existing journal changed')
         note = workspaces[name] / 'home/.bay/recovered-notes' / fresh
         require(note.read_text().strip() == marks[name] and
                 (workspaces[name] / 'home/private-note').read_bytes() == note.read_bytes(), 'private notes lost')
@@ -203,11 +221,24 @@ def exercise(lab, endpoint, omp, configure, *, stop_active):
             points = dict(zip(NAMES, pool.map(verify_point, NAMES), strict=True))
         if cycle == 'first':
             first_points = points
+            for name in NAMES:
+                path, = (homes[name] / 'sessions').rglob('*.jsonl')
+                first_journals[name] = path.read_bytes()
         else:
             require(all(points[name] != first_points[name] for name in NAMES), 'reused first Stop')
             check_interruption(journal('amber'))
-            imports = [recover(name, points[name]) for name in NAMES]
-            require(len(set(imports + list(selected.values()))) == 6, 'reused import identity')
+            imports = []
+            for name in NAMES:
+                path, = (homes[name] / 'sessions').rglob('*.jsonl')
+                current = path.read_bytes()
+                authorized_stop = stop_active and name == 'amber'
+                recorded = second_prompt(current, marks[name], allow_missing=authorized_stop)
+                if authorized_stop:
+                    print('Authorized Stop: second user prompt', 'journaled' if recorded else 'not journaled')
+                imports.append(recover(name, points[name], current, latest=True))
+                imports.append(recover(name, first_points[name], first_journals[name], latest=False))
+            require(len(set(imports + list(selected.values()))) == 3 * len(NAMES), 'reused import identity')
+            print('Verified both Stop generations, six fresh imports and three unchanged selections')
         require(all(requests.count(token) == 1 for token in tokens.values()), 'duplicate primary turn')
         require(not getattr(endpoint, 'failure', None) and endpoint.requests == len(requests) + len(extras),
                 'unexpected provider request or wrong credential')

@@ -25,6 +25,24 @@ def reply(text):
 
 
 class DailyArithmetic(unittest.TestCase):
+    def test_held_stream_is_not_evidence_of_a_durable_user_turn(self):
+        from rust_tabs import second_prompt
+
+        def journal(*entries):
+            return ''.join(json.dumps(entry) + '\n' for entry in entries)
+
+        first = journal(dict(message=reply('end-first-a')))
+        user = dict(message=dict(role='user', content=[dict(type='text', text='second-a')]))
+        partial = dict(message=dict(reply('begin-second-a'), stopReason='error'))
+        for extra in ('', journal(dict(type='title', title='second-a')), journal(partial)):
+            self.assertFalse(second_prompt(first + extra, 'a', allow_missing=True))
+            with self.assertRaises(RuntimeError):
+                second_prompt(first + extra, 'a', allow_missing=False)
+        for extra in (journal(user), journal(user, partial)):
+            self.assertTrue(second_prompt(first + extra, 'a', allow_missing=False))
+        with self.assertRaises(RuntimeError):
+            second_prompt(first + journal(user, user), 'a', allow_missing=True)
+
     def test_stale_frame_cannot_prove_idle_tab_labels(self):
         from rust_tab_model import check_frame
         pending = ['amber / Draft     birch / Draft     cobalt / Draft', ' fixtures │ 21 times 2?', ' 42 │ working']
