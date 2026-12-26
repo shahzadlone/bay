@@ -69,16 +69,16 @@ fn process_inode(pid: u32) -> Result<u64> {
 const VIEW: &str = "#{session_id} #{window_id} #{pane_id} #{pane_pid} #{pane_dead} #{window_panes} #{window_linked} #{session_grouped} #{session_attached}";
 
 impl Server {
-    fn connect(args: &Args) -> Result<Self> {
+    fn connect(path: &Path, bin: &Path, session: &str) -> Result<Self> {
         require!(
-            args.bin.is_absolute() && number(&args.session, '$'),
+            bin.is_absolute() && number(session, '$'),
             "use an absolute tmux binary and session ID such as '$0'"
         );
-        let socket = mux::socket(&args.socket)?;
+        let socket = mux::socket(path)?;
         Ok(Self {
-            bin: args.bin.clone(),
+            bin: bin.to_owned(),
             socket,
-            session: args.session.clone(),
+            session: session.to_owned(),
         })
     }
 
@@ -153,7 +153,33 @@ impl Server {
         })
     }
 
-    fn focus(&self, view: &Window) -> Result<()> {
+    fn create(&self, argv: &[&str]) -> Result<Window> {
+        // Evaluate the topology in the server queue, not just before the
+        // client request. -F never invokes a shell. Quote each tmux word
+        // separately so new-window still receives an argv, not a script.
+        let mut create = String::from("new-window");
+        for word in argv {
+            require!(!word.chars().any(char::is_control), "invalid tmux argument");
+            create.push_str(" '");
+            create.push_str(&word.replace('\'', "'\\''"));
+            create.push('\'');
+        }
+        let condition = format!(
+            "#{{==:#{{session_id}} #{{session_grouped}} #{{session_attached}},{} 0 1}}",
+            self.session
+        );
+        self.view(&[
+            "if-shell",
+            "-F",
+            "-t",
+            &format!("{}:", self.session),
+            &condition,
+            &create,
+            "display-message -p changed",
+        ])
+    }
+
+    fn observe(&self, view: &Window) -> Result<()> {
         require!(
             view.session == self.session && number(&view.window, '@') && number(&view.pane, '%'),
             "invalid tmux registration"
@@ -165,6 +191,12 @@ impl Server {
             active == *view,
             "tmux pane changed; review a new window instead"
         );
+        Ok(())
+    }
+
+    fn focus(&self, view: &Window) -> Result<()> {
+        let window = format!("{}:{}", self.session, view.window);
+        let pane = format!("{window}.{}", view.pane);
         // Compare again in the server queue, not just in the host process.
         // -F evaluates a tmux format immediately (never a shell command).
         // Only canonical numeric IDs enter the tmux command language.
@@ -196,22 +228,92 @@ fn literal(path: &Path) -> Result<&str> {
         .ok_or_else(|| Error::Refused("unsupported tmux launch path".into()))
 }
 
+pub(crate) fn identity(target: &mux::External, session: &str) -> Result<String> {
+    Server::connect(&target.socket, &target.executable(), session)?.identity()
+}
+
+fn record_path(root: &Path, socket: &Path, session: &str, id: Uuid) -> Result<PathBuf> {
+    Ok(root
+        .join("tmux")
+        .join(config::digest(&(socket, session, id))?))
+}
+
+pub(crate) fn registered(
+    root: &Path,
+    target: &mux::External,
+    session: &str,
+    id: Uuid,
+    binding: &str,
+) -> Result<(String, String)> {
+    store::private(&root.join("tmux"))?;
+    let r: Registration = serde_json::from_str(&store::read(&record_path(
+        root,
+        &target.socket,
+        session,
+        id,
+    )?)?)?;
+    require!(
+        r.binding == binding
+            && r.server == target.identity
+            && r.view.session == session
+            && number(&r.view.window, '@')
+            && number(&r.view.pane, '%'),
+        "stale registration"
+    );
+    Ok((
+        config::digest(&r)?,
+        format!("Window: {} | Pane: {}", r.view.window, r.view.pane),
+    ))
+}
+
+pub(crate) fn apply(
+    root: &Path,
+    target: &mux::External,
+    session: &str,
+    plan: &mux::Review,
+) -> Result<()> {
+    let args = Args {
+        action: plan.action,
+        id: plan.id,
+        expect: plan.expect.clone(),
+        bin: target.executable(),
+        socket: target.socket.clone(),
+        session: session.to_owned(),
+    };
+    execute(root, &args, Some((target, plan))).map(|_| ())
+}
+
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
-    let args = Args::try_parse_from(args)?;
+    actions::output(&execute(root, &Args::try_parse_from(args)?, None)?)
+}
+
+fn execute(
+    root: &Path,
+    args: &Args,
+    review: Option<(&mux::External, &mux::Review)>,
+) -> Result<serde_json::Value> {
     let load = || mux::selection(root, args.id, &args.expect);
     let (cfg, binding) = load()?;
-    let server = Server::connect(&args)?;
+    let server = Server::connect(&args.socket, &args.bin, &args.session)?;
     let identity = server.identity()?;
+    if let Some((target, plan)) = review {
+        require!(
+            identity == target.identity && binding == plan.binding && load()?.1 == binding,
+            "tmux target changed"
+        );
+    }
     let dir = root.join("tmux");
-    let path = dir.join(config::digest(&(&args.socket, &args.session, cfg.id))?);
+    let path = record_path(root, &args.socket, &args.session, cfg.id)?;
     let registration = match args.action {
         Action::New => {
             store::dir(&dir)?;
             let exe = env::current_exe()?;
             let label = clients::tab_label(&cfg);
             require!(!label.contains([';', '#', '\\']), "unsupported tmux label");
-            let view = server.view(&[
-                "new-window",
+            if let Some((target, _)) = review {
+                target.check()?;
+            }
+            let view = server.create(&[
                 "-dP",
                 "-F",
                 VIEW,
@@ -242,15 +344,31 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         }
         Action::Focus => {
             store::private(&dir)?;
-            serde_json::from_str(&store::read(&path)?)?
+            let current: Registration = serde_json::from_str(&store::read(&path)?)?;
+            if let Some((_, plan)) = review {
+                require!(
+                    plan.focus == Some(config::digest(&current)?),
+                    "tmux registration changed"
+                );
+            }
+            current
         }
     };
     require!(
-        registration.server == identity && registration.binding == binding && load()?.1 == binding,
+        registration.server == identity && registration.binding == binding,
         "stale tmux registration; review a new window instead"
     );
+    server.observe(&registration.view)?;
+    let current: Registration = serde_json::from_str(&store::read(&path)?)?;
+    require!(
+        config::digest(&registration)? == config::digest(&current)? && load()?.1 == binding,
+        "tmux selection changed"
+    );
+    if let Some((target, _)) = review {
+        target.check()?;
+    }
     server.focus(&registration.view)?;
-    actions::output(
-        &serde_json::json!({"workspace":cfg.id,"generation":cfg.generation,"focused":registration.view,"created":matches!(args.action, Action::New)}),
+    Ok(
+        serde_json::json!({"workspace":cfg.id,"generation":cfg.generation,"focused":registration.view,"created":matches!(args.action, Action::New)}),
     )
 }

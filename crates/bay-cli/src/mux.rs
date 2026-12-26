@@ -2,8 +2,9 @@
 use crate::{Error, Result, config, store};
 use std::{
     fs::{self, File},
+    os::fd::AsRawFd,
     os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
-    path::Path,
+    path::{Path, PathBuf},
 };
 use uuid::Uuid;
 
@@ -28,6 +29,126 @@ pub(super) fn socket(path: &Path) -> Result<File> {
         "expected an operator-owned socket"
     );
     Ok(socket)
+}
+
+/// A single trusted command-line multiplexer for this dashboard invocation.
+/// Keep the executable and socket identities pinned, not just their names.
+pub(crate) struct External {
+    pub socket: PathBuf,
+    pub bin: PathBuf,
+    pub identity: String,
+    pub session: Option<String>,
+    binary: fs::Metadata,
+    executable: File,
+    endpoint: File,
+}
+
+impl External {
+    pub fn new(path: PathBuf, bin: PathBuf, session: Option<String>) -> Result<Self> {
+        let endpoint = socket(&path)?;
+        let executable = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH)
+            .open(&bin)?;
+        let binary = executable.metadata()?;
+        require!(
+            bin.is_absolute() && binary.is_file(),
+            "expected a trusted absolute binary"
+        );
+        let mut target = Self {
+            socket: path,
+            bin,
+            session,
+            identity: String::new(),
+            binary,
+            executable,
+            endpoint,
+        };
+        target.identity = if let Some(session) = &target.session {
+            crate::tmux::identity(&target, session)?
+        } else {
+            crate::zellij::identity(&target)?
+        };
+        target.check()?;
+        Ok(target)
+    }
+
+    pub fn executable(&self) -> PathBuf {
+        format!(
+            "/proc/{}/fd/{}",
+            std::process::id(),
+            self.executable.as_raw_fd()
+        )
+        .into()
+    }
+
+    pub fn check(&self) -> Result<()> {
+        let pinned = self.endpoint.metadata()?;
+        let active = socket(&self.socket)?.metadata()?;
+        let binary = self.bin.metadata()?;
+        require!(
+            pinned.dev() == active.dev()
+                && pinned.ino() == active.ino()
+                && binary.dev() == self.binary.dev()
+                && binary.ino() == self.binary.ino()
+                && binary.ctime() == self.binary.ctime()
+                && binary.ctime_nsec() == self.binary.ctime_nsec(),
+            "multiplexer changed"
+        );
+        Ok(())
+    }
+
+    pub fn prepare(&self, root: &Path, cfg: &config::Config, action: Action) -> Result<Review> {
+        self.check()?;
+        let expect = vec![cfg.owner.clone(), cfg.generation.to_string()];
+        let (selected, binding) = selection(root, cfg.id, &expect)?;
+        require!(selected == *cfg, "workspace changed");
+        let mut effect = format!(
+            "Socket: {}\nClient: {}",
+            self.socket.as_os_str().as_encoded_bytes().escape_ascii(),
+            self.bin.as_os_str().as_encoded_bytes().escape_ascii()
+        );
+        if let Some(session) = self.session.as_ref() {
+            effect.push_str(&format!("\nSession: {session}"));
+        }
+        let focus = if matches!(action, Action::Focus) {
+            let (digest, label) = if let Some(session) = self.session.as_ref() {
+                crate::tmux::registered(root, self, session, cfg.id, &binding)?
+            } else {
+                crate::zellij::registered(root, self, cfg.id, &binding)?
+            };
+            effect.push_str(&format!("\n{label}"));
+            Some(digest)
+        } else {
+            None
+        };
+        Ok(Review {
+            id: cfg.id,
+            expect,
+            binding,
+            action,
+            focus,
+            effect,
+        })
+    }
+
+    pub fn apply(&self, root: &Path, plan: &Review) -> Result<()> {
+        self.check()?;
+        if let Some(session) = &self.session {
+            crate::tmux::apply(root, self, session, plan)
+        } else {
+            crate::zellij::apply(root, self, plan)
+        }
+    }
+}
+
+pub(crate) struct Review {
+    pub id: Uuid,
+    pub expect: Vec<String>,
+    pub binding: String,
+    pub action: Action,
+    pub focus: Option<String>,
+    pub effect: String,
 }
 
 pub(super) fn selection(

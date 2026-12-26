@@ -1,12 +1,16 @@
-//! Herdr is opt-in for the lifetime of this dashboard, never discovered from a client environment.
+//! One opt-in target for the lifetime of this dashboard. Never discover a session.
 use super::{Inventory, Monitor, confirmation, current};
-use crate::{Result, herdr::Target, mux::Action};
+use crate::{
+    Result, herdr,
+    mux::{self, Action},
+};
 use clap::Parser;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
 #[command(name = "bay -i")]
+#[command(group(clap::ArgGroup::new("external").args(["tmux_socket","zellij_socket"])))]
 pub(super) struct Options {
     #[arg(long)]
     pub id: Option<String>,
@@ -16,9 +20,32 @@ pub(super) struct Options {
     herdr_socket: Option<PathBuf>,
     #[arg(long, requires = "herdr_socket")]
     herdr_workspace: Option<String>,
+    #[arg(long, requires="tmux_session", conflicts_with_all=["herdr_socket","zellij_socket","plain"])]
+    tmux_socket: Option<PathBuf>,
+    #[arg(long, requires = "tmux_socket")]
+    tmux_session: Option<String>,
+    #[arg(long, conflicts_with_all=["herdr_socket","plain"])]
+    zellij_socket: Option<PathBuf>,
+    #[arg(long, requires = "external")]
+    mux_bin: Option<PathBuf>,
 }
 
-pub(super) type Destination = std::result::Result<Target, &'static str>;
+pub(super) enum Destination {
+    Herdr(herdr::Target),
+    External(Box<mux::External>),
+    Disabled(&'static str, &'static str),
+}
+
+impl Destination {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Herdr(_) => "Herdr",
+            Self::External(t) if t.session.is_some() => "tmux",
+            Self::External(_) => "Zellij",
+            Self::Disabled(name, _) => name,
+        }
+    }
+}
 
 impl Options {
     pub(super) fn parse(args: &[String]) -> Result<Self> {
@@ -28,15 +55,31 @@ impl Options {
     }
 
     pub(super) fn destination(self) -> Destination {
-        let (Some(socket), Some(workspace)) = (self.herdr_socket, self.herdr_workspace) else {
-            return Err("No Herdr target; see ?");
+        if let (Some(socket), Some(workspace)) = (self.herdr_socket, self.herdr_workspace) {
+            return herdr::Target::connect(socket, workspace)
+                .map(Destination::Herdr)
+                .unwrap_or(Destination::Disabled("Herdr", "Herdr target unavailable"));
+        }
+        let (socket, name, default) = if let Some(path) = self.tmux_socket {
+            (path, "tmux", "/usr/bin/tmux")
+        } else if let Some(path) = self.zellij_socket {
+            (path, "Zellij", "/usr/bin/zellij")
+        } else {
+            return Destination::Disabled("Herdr", "No Herdr target; see ?");
         };
-        Target::connect(socket, workspace).map_err(|_| "Herdr target unavailable")
+        mux::External::new(
+            socket,
+            self.mux_bin.unwrap_or_else(|| default.into()),
+            self.tmux_session,
+        )
+        .map(|target| Destination::External(Box::new(target)))
+        .unwrap_or(Destination::Disabled(name, "Target unavailable"))
     }
 }
 
 pub(super) struct Hint<'a> {
     pub workspace: &'a str,
+    pub name: &'static str,
     unavailable: Option<&'static str>,
     registered: bool,
 }
@@ -44,20 +87,31 @@ pub(super) struct Hint<'a> {
 impl<'a> Hint<'a> {
     pub(super) fn new(destination: &'a Destination, root: &Path, row: Option<&Value>) -> Self {
         match destination {
-            Err(reason) => Self {
+            Destination::Disabled(name, reason) => Self {
+                name,
                 workspace: "",
                 unavailable: Some(reason),
                 registered: false,
             },
-            Ok(target) => {
+            _ => {
                 let selected = row
                     .filter(|r| r["version"] == 2 && r["unavailable"] != true)
                     .and_then(|r| current(root, r).ok());
                 Self {
-                    workspace: target.workspace(),
+                    name: destination.name(),
+                    workspace: match destination {
+                        Destination::Herdr(t) => t.workspace(),
+                        Destination::External(t) => {
+                            t.session.as_deref().unwrap_or("private socket")
+                        }
+                        _ => unreachable!(),
+                    },
                     unavailable: selected.is_none().then_some("Refresh the selection"),
-                    registered: selected
-                        .is_some_and(|cfg| target.prepare(root, &cfg, Action::Focus).is_ok()),
+                    registered: selected.is_some_and(|cfg| match destination {
+                        Destination::Herdr(t) => t.prepare(root, &cfg, Action::Focus).is_ok(),
+                        Destination::External(t) => t.prepare(root, &cfg, Action::Focus).is_ok(),
+                        _ => false,
+                    }),
                 }
             }
         }
@@ -78,8 +132,34 @@ pub(super) fn review(
     monitor: &mut Monitor<'_, '_>,
 ) -> Result<String> {
     let target = match destination {
-        Ok(target) => target,
-        Err(reason) => return Ok((*reason).into()),
+        Destination::Herdr(target) => target,
+        Destination::Disabled(_, reason) => return Ok((*reason).into()),
+        Destination::External(target) => {
+            let name = destination.name();
+            let (action, verb) = if key == 'F' {
+                (Action::Focus, "focus-pane")
+            } else if target.session.is_some() {
+                (Action::New, "tmux-new")
+            } else {
+                (Action::New, "zellij-new")
+            };
+            let plan = match current(root, row).and_then(|cfg| target.prepare(root, &cfg, action)) {
+                Ok(plan) => plan,
+                Err(_) => {
+                    return Ok(format!(
+                        "{name} target changed or unavailable; reopen the dashboard"
+                    ));
+                }
+            };
+            let effect = format!("Destination: {name}\n{}", plan.effect);
+            if !confirmation::review(row, verb, None, &effect, false, inventory, monitor)? {
+                return Ok(format!("{name} action cancelled"));
+            }
+            return Ok(match target.apply(root, &plan) {
+                Ok(()) => format!("{name} pane focused"),
+                Err(_) => format!("{name} not confirmed. Check the target before retrying."),
+            });
+        }
     };
     let (action, verb) = if key == 'H' {
         (Action::New, "herdr-new")

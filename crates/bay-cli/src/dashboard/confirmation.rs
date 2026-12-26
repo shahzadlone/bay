@@ -15,6 +15,11 @@ fn consequence(op: &str) -> &'static str {
     match op {
         "open" => "Resume the current terminal, or start the configured entry if none is running.",
         "start" => "Start the provider without opening an agent or terminal.",
+        "tmux-new" => "Create a dedicated tmux window. Type open there to start or join.",
+        "zellij-new" => "Create a private Zellij tab. Type open there to start or join.",
+        "focus-pane" => {
+            "Focus the registered pane. No new window or input. Check focus before typing."
+        }
         "herdr-new" => {
             "Create and focus a new Herdr tab. Review again inside it; type open there to start or join."
         }

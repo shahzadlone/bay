@@ -101,6 +101,27 @@ class Console:
         os.close(self.slave)
 
 
+def mux_review(bay, base, env, ident, provider, flags, *, focus=False, refuse=False):
+    """Drive a full approval without ever writing to the multiplexer PTY."""
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident, *flags)
+    try:
+        ui.step(None, QUIT)
+        ui.resize(100, 24)
+        key = b':focus existing' if focus else b':open in ' + provider.lower()
+        ui.palette(key, provider + b' target:', b'Draft: private copy')
+        prompt = b'Confirm focus-pane' if focus else b'Confirm ' + provider.lower() + b'-new'
+        frame = ui.step(ENTER, prompt, ident.encode(), b'Destination: ' + provider, b'Socket:', b'Client:')
+        if focus:
+            assert b'Pane:' in frame
+        ui.step(ESC, provider + b' action cancelled')
+        ui.step(b'F' if focus else b'H', prompt)
+        ui.step(b'y', provider + (b' not confirmed' if refuse else b' pane focused'))
+        ui.close()
+    except BaseException:
+        ui.abort()
+        raise
+
+
 def review_times(ui, ident):
     # Scripted PTY turnaround, not a claim about human typing speed.
     for keys in (b'c', b':checkpoint\r'):

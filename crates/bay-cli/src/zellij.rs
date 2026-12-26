@@ -118,17 +118,17 @@ struct Server {
 }
 
 impl Server {
-    fn open(args: &Args) -> Result<Self> {
-        require!(args.bin.is_absolute(), "use an absolute Zellij binary");
-        let socket = mux::socket(&args.socket)?;
+    fn open(path: &Path, bin: &Path) -> Result<Self> {
+        require!(bin.is_absolute(), "use an absolute Zellij binary");
+        let socket = mux::socket(path)?;
         let meta = socket.metadata()?;
         let dir = tempfile::Builder::new()
             .prefix("bz-")
-            .tempdir_in(args.socket.parent().unwrap())?;
+            .tempdir_in(path.parent().unwrap())?;
         let contract = dir.path().join("contract_version_1");
         store::dir(&contract)?;
         let alias = contract.join("bay");
-        fs::hard_link(&args.socket, &alias)?;
+        fs::hard_link(path, &alias)?;
         let linked = alias.symlink_metadata()?;
         require!(
             (meta.dev(), meta.ino()) == (linked.dev(), linked.ino()),
@@ -137,7 +137,7 @@ impl Server {
         let identity = config::digest(&(meta.dev(), meta.ino(), meta.created()?))?;
         let server = Self {
             dir,
-            bin: args.bin.clone(),
+            bin: bin.to_owned(),
             identity,
         };
         require!(
@@ -242,24 +242,87 @@ impl Server {
     }
 }
 
+pub(crate) fn identity(target: &mux::External) -> Result<String> {
+    let server = Server::open(&target.socket, &target.executable())?;
+    server.check_viewer(None)?;
+    Ok(server.identity)
+}
+
+fn record_path(root: &Path, socket: &Path, id: Uuid) -> Result<PathBuf> {
+    Ok(root.join("zellij").join(config::digest(&(socket, id))?))
+}
+
+pub(crate) fn registered(
+    root: &Path,
+    target: &mux::External,
+    id: Uuid,
+    binding: &str,
+) -> Result<(String, String)> {
+    store::private(&root.join("zellij"))?;
+    let r: Receipt = serde_json::from_str(&store::read(&record_path(root, &target.socket, id)?)?)?;
+    require!(
+        r.binding == binding && r.server == target.identity,
+        "stale registration"
+    );
+    Ok((
+        config::digest(&r)?,
+        format!("Tab: {} | Pane: terminal_{}", r.tab, r.presenter.pane),
+    ))
+}
+
+pub(crate) fn apply(root: &Path, target: &mux::External, plan: &mux::Review) -> Result<()> {
+    let args = Args {
+        action: plan.action,
+        id: plan.id,
+        expect: plan.expect.clone(),
+        bin: target.executable(),
+        socket: target.socket.clone(),
+    };
+    execute(root, &args, Some((target, plan))).map(|_| ())
+}
+
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
-    let args = Args::try_parse_from(args)?;
+    actions::output(&execute(root, &Args::try_parse_from(args)?, None)?)
+}
+
+fn execute(
+    root: &Path,
+    args: &Args,
+    review: Option<(&mux::External, &mux::Review)>,
+) -> Result<serde_json::Value> {
     let load = || mux::selection(root, args.id, &args.expect);
     let (cfg, binding) = load()?;
-    let server = Server::open(&args)?;
+    let server = Server::open(&args.socket, &args.bin)?;
+    if let Some((target, plan)) = review {
+        require!(
+            server.identity == target.identity && binding == plan.binding && load()?.1 == binding,
+            "Zellij target changed"
+        );
+    }
     let dir = root.join("zellij");
-    let path = dir.join(config::digest(&(&args.socket, cfg.id))?);
+    let path = record_path(root, &args.socket, cfg.id)?;
     let receipt: Receipt = match args.action {
         Action::New => {
             server.check_viewer(None)?;
             store::dir(&dir)?;
+            require!(load()?.1 == binding, "Zellij selection changed");
+            if let Some((target, _)) = review {
+                target.check()?;
+            }
             let receipt = server.create(root, &cfg, &binding)?;
             store::put(&path, &serde_json::to_vec(&receipt)?)?;
             receipt
         }
         Action::Focus => {
             store::private(&dir)?;
-            serde_json::from_str(&store::read(&path)?)?
+            let current: Receipt = serde_json::from_str(&store::read(&path)?)?;
+            if let Some((_, plan)) = review {
+                require!(
+                    plan.focus == Some(config::digest(&current)?),
+                    "Zellij registration changed"
+                );
+            }
+            current
         }
     };
     let presenter = &receipt.presenter;
@@ -271,6 +334,16 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         "stale Zellij view; review a new tab instead"
     );
     server.check_viewer(Some(receipt.tab))?;
+    let current: Receipt = serde_json::from_str(&store::read(&path)?)?;
+    require!(
+        config::digest(&receipt)? == config::digest(&current)?
+            && load()?.1 == binding
+            && process(presenter.pid)? == presenter.inode,
+        "Zellij selection changed"
+    );
+    if let Some((target, _)) = review {
+        target.check()?;
+    }
     let pane = format!("terminal_{}", presenter.pane);
     server.call(&["--session", "bay", "action", "focus-pane-id", &pane])?;
     require!(
@@ -278,7 +351,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             && process(presenter.pid)? == presenter.inode,
         "Zellij focus not confirmed"
     );
-    actions::output(
-        &json!({"workspace":cfg.id,"generation":cfg.generation,"created":matches!(args.action,Action::New),"tab":receipt.tab,"pane":pane}),
+    Ok(
+        json!({"workspace":cfg.id,"generation":cfg.generation,"created":matches!(args.action,Action::New),"tab":receipt.tab,"pane":pane}),
     )
 }

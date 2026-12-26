@@ -151,6 +151,30 @@ const ACTIONS: &[Action] = &[
         "Focus only. No new tab or input.",
     ),
     action(
+        "tmux",
+        "H",
+        "Open in tmux",
+        "New window. Type open there to start or join.",
+    ),
+    action(
+        "tmux",
+        "F",
+        "Focus existing pane",
+        "Focus only. No new window or input.",
+    ),
+    action(
+        "Zellij",
+        "H",
+        "Open in Zellij",
+        "New tab. Type open there to start or join.",
+    ),
+    action(
+        "Zellij",
+        "F",
+        "Focus existing pane",
+        "Focus only. No new tab or input.",
+    ),
+    action(
         "Library",
         "n",
         "New from folder",
@@ -303,10 +327,11 @@ struct Picker {
 }
 
 impl Picker {
-    fn filter(&mut self) {
+    fn filter(&mut self, provider: &str) {
         self.results.clear();
-        self.results
-            .extend(ACTIONS.iter().filter(|a| a.matches(&self.query)));
+        self.results.extend(ACTIONS.iter().filter(|a| {
+            (!matches!(a.key, "H" | "F") || a.group == provider) && a.matches(&self.query)
+        }));
         // A shortcut takes priority over incidental letters in other verbs.
         // Preserve case: s starts and S stops. Text alone never dispatches.
         self.focus = self
@@ -409,7 +434,16 @@ impl Picker {
                 };
                 view.at(bottom - 1).span(
                     CYAN,
-                    format_args!("{marker}Herdr workspace: {}", context.target.workspace),
+                    format_args!(
+                        "{marker}{} {}: {}",
+                        context.target.name,
+                        if context.target.name == "Herdr" {
+                            "workspace"
+                        } else {
+                            "target"
+                        },
+                        context.target.workspace
+                    ),
                 );
                 if self.hover.is_some() {
                     hint = "Enter restores focus  Esc back";
@@ -460,7 +494,7 @@ pub(super) fn show(
     let _pointer = Pointer;
     execute!(io::stdout(), event::EnableMouseCapture)?;
     let mut picker = Picker::default();
-    picker.filter();
+    picker.filter(context.target.name);
     loop {
         picker.draw(&mut view, &context, page)?;
         // Read without a refresh timer, but keep focus transitions in Monitor.
@@ -522,11 +556,11 @@ pub(super) fn show(
             KeyCode::End => picker.focus = last,
             KeyCode::Backspace => {
                 picker.query.pop();
-                picker.filter();
+                picker.filter(context.target.name);
             }
             KeyCode::Char(c) if !c.is_control() => {
                 picker.query.push(c);
-                picker.filter();
+                picker.filter(context.target.name);
             }
             KeyCode::Enter if !preview => {
                 if let Some(action) = picker

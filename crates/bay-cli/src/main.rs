@@ -71,6 +71,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay                                    open from a binding or offer creation
   bay -i | --interactive [--id ID] [--plain]  browse workspaces; --plain is read-only
   bay -i [--id ID] --herdr-socket PATH --herdr-workspace w1   opt in to Herdr actions
+  bay -i [--id ID] --tmux-socket PATH --tmux-session '$0' [--mux-bin PATH]
+  bay -i [--id ID] --zellij-socket PATH [--mux-bin PATH]
   bay list [--json] [--runtime] [--git]  JSON skips runtime checks unless --runtime or --git
   bay desktop snapshot [--git]           frozen read-only display for registered Rust Bays
   bay terminals | attach UUID            inspect terminals or rejoin an extra shell

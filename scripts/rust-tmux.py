@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import runpy
 import select
 import struct
 import subprocess
@@ -40,10 +41,8 @@ def server(base, env, cmd):
         proc.wait(5)
 
 
-def exercise(base, bay, tmux):
+def exercise(base, bay, tmux, env):
     socket = base / 'private.sock'
-    env = dict(HOME=str(base), BAY_HOME=str(base / 'private registry'), PATH='/usr/bin:/bin',
-               TERM='xterm-256color', LC_ALL='C', SHELL='/bin/sh')
     cmd = [tmux, '-S', socket]
 
     def run(*argv, refused=False):
@@ -67,6 +66,13 @@ def exercise(base, bay, tmux):
     def current():
         return mux('display-message', '-p', '-t', '$0:', '#{window_id}')
 
+    review = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['mux_review']
+    flags = ['--tmux-socket', socket, '--tmux-session', '$0', '--mux-bin', tmux]
+    for bad in (flags + ['--zellij-socket', socket], flags + ['--plain'],
+                flags + ['--herdr-socket', socket, '--herdr-workspace', 'w1'], flags[:2], flags[-2:]):
+        assert 'error:' in subprocess.run([bay, '-i', *bad], env=env, cwd=base, text=True,
+                                          capture_output=True, timeout=4).stderr
+
     with server(base, env, cmd) as (terminal, see):
         mux('rename-window', '-t', '$0:@0', 'demo / Draft')
         os.write(terminal, b'RETURNED-TO-BASE\r')
@@ -77,8 +83,9 @@ def exercise(base, bay, tmux):
             wrong[index] = value
             action('new', wrong, refused=True)
         assert current() == '@0' and mux('display-message', '-p', '-t', '$0:', '#{session_windows}') == '1'
-        cancelled = action('new')
+        review(bay, base, env, wid, b'tmux', flags)
         see(b'Type open')
+        cancelled = action('focus')
         os.write(terminal, b'\r')
         see(b'RETURNED-TO-BASE')
         assert current() == '@0'
@@ -89,7 +96,9 @@ def exercise(base, bay, tmux):
         see(b'Type open')
         mux('rename-window', '-t', view['window'], 'mine')
         mux('select-window', '-t', '$0:@0')
-        assert current() == '@0' and action('focus') == view and current() == view['window']
+        assert current() == '@0'
+        review(bay, base, env, wid, b'tmux', flags, focus=True)
+        assert current() == view['window'] and action('focus') == view
         assert mux('display-message', '-p', '-t', '$0:', '#{window_name}') == 'mine'
         see(b'Type open')
         os.write(terminal, b'open\r')
@@ -101,7 +110,8 @@ def exercise(base, bay, tmux):
         assert current() == '@0'
         action('focus', refused=True)
         assert 'detached' in run(bay, 'status', wid, '--compact')
-        run(bay, 'stop', wid)
+        run(bay, 'emergency-stop', '--all')
+        assert json.loads(run(bay, 'status', wid, '--json'))['phase'] == 'stopped'
         stale = action('new')
         see(b'Type open')
         mux('select-window', '-t', '$0:@0')
@@ -110,6 +120,33 @@ def exercise(base, bay, tmux):
         wrapper = base / 'interleave'
         raced = options.copy()
         raced[5] = wrapper
+        registration, = (Path(env['BAY_HOME']) / 'tmux').iterdir()
+        saved = registration.read_bytes()
+        wrapper.write_text(f'''#!/usr/bin/python3 -IB
+import os, sys
+if sys.argv[4] == 'display-message' and 'pane_pid' in sys.argv[-1]:
+    with open({str(registration)!r}, 'w') as f:
+        f.write('{{}}')
+os.execv({str(tmux)!r}, [{str(tmux)!r}, *sys.argv[1:]])
+''')
+        wrapper.chmod(0o700)
+        action('focus', raced, refused=True)
+        assert registration.read_bytes() == b'{}' and current() == '@0'
+        registration.write_bytes(saved)
+        # Replace the approved client during the pane observation. A later
+        # dispatch must not execute the replacement, even for readback.
+        substitute = base / 'replacement'
+        marker = base / 'ran-replacement'
+        substitute.write_text(f"#!/bin/sh\n/usr/bin/touch {marker}\nexit 1\n")
+        substitute.chmod(0o700)
+        wrapper.write_text(f'''#!/usr/bin/python3 -IB
+import os, sys
+if sys.argv[4] == 'display-message' and 'pane_pid' in sys.argv[-1]:
+    os.replace({str(substitute)!r}, {str(wrapper)!r})
+os.execv({str(tmux)!r}, [{str(tmux)!r}, *sys.argv[1:]])
+''')
+        review(bay, base, env, wid, b'tmux', [*flags[:-1], wrapper], focus=True, refuse=True)
+        assert not substitute.exists() and not marker.exists() and current() == '@0'
         for mutation in (['split-window', '-d'], ['respawn-pane', '-k']):
             change = [*mutation, '-t', stale['pane'], '/bin/cat', '-u']
             wrapper.write_text(f'''#!/usr/bin/python3 -IB
@@ -147,6 +184,18 @@ os.execv(tmux, [tmux, *sys.argv[1:]])
         mux('new-window', '-d', '-n', 'renamed / Draft', '/bin/cat', '-u')
         action('focus', refused=True)
         assert current() == '@0'
+        wrapper.write_text(f'''#!/usr/bin/python3 -IB
+import os, subprocess, sys
+tmux = {str(tmux)!r}
+if sys.argv[4] in ('if-shell', 'new-window'):
+    subprocess.run([tmux, *sys.argv[1:4], 'new-session', '-d', '-t', 'test', '-s', 'grouped'], check=True)
+os.execv(tmux, [tmux, *sys.argv[1:]])
+''')
+        before = mux('list-windows', '-t', 'test', '-F', '#{window_id}')
+        raced[-1] = '2'
+        action('new', raced, refused=True)
+        assert mux('display-message', '-p', '-t', 'test:', '#{session_grouped}') == '1'
+        assert mux('list-windows', '-t', 'test', '-F', '#{window_id}') == before
     print('tmux: reviewed argv, duplicate labels, cancel, focus, detach, respawn, rename and restart passed')
 
 
@@ -159,9 +208,10 @@ if __name__ == '__main__':
         parser.error('requires an unprivileged Linux user without -O')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix='bay-tmux-', dir='/tmp') as lab:
+        env = dict(HOME=lab, BAY_HOME=str(Path(lab) / "private 'registry' $HOME"), PATH='/usr/bin:/bin',
+                   TERM='xterm-256color', LC_ALL='C', SHELL='/bin/sh')
         try:
-            exercise(Path(lab), args.bay, args.tmux)
+            exercise(Path(lab), args.bay, args.tmux, env)
         finally:
-            env = dict(HOME=lab, BAY_HOME=str(Path(lab) / 'private registry'), PATH='/usr/bin:/bin')
             if (Path(env['BAY_HOME']) / 'owner').is_file():
                 subprocess.run([args.bay, 'emergency-stop', '--all'], env=env, cwd=lab, check=True, timeout=10)

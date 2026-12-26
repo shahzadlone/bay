@@ -16,7 +16,7 @@ use std::{
 
 const HELP: &str = "j/k or arrows   Select a workspace. Home/End jump to the first/last match.
 :   Search actions. Move to read the effect; Enter chooses, Esc cancels.
-H / F   Open in Herdr or focus the registered pane. Requires --herdr-socket and --herdr-workspace. New tabs ask separately before starting.
+H / F   Open or focus the registered pane. Choose one trusted target with --herdr-socket and --herdr-workspace, --tmux-socket and --tmux-session, or --zellij-socket. New views ask again before starting.
 z   Show Resources. Space freezes only this view, not the workload.
 /   Search names, IDs and entry types. Enter keeps the filter. Esc cancels editing.
 f   Cycle running, detached, stopped, attention, retired and all.

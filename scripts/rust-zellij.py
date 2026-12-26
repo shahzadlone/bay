@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import pty
 import re
+import runpy
 import select
 import socket
 import struct
@@ -115,6 +116,8 @@ def exercise(base, bay, binary):
         addresses = base / 'addresses'
         addresses.mkdir(0o700)
         sock = addresses / 'selected'
+        review = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['mux_review']
+        flags = ['--zellij-socket', sock, '--mux-bin', binary]
         with server(base, env, binary) as (fd, see, actual):
             os.link(actual, sock)
             original = json.loads(control('current-tab-info', '--json'))['tab_id']
@@ -124,11 +127,11 @@ def exercise(base, bay, binary):
                 trap = sock.parent / 'unrelated'
                 other.bind(str(trap))
                 other.listen(1)
-                view = action('new', sock)
+                review(bay, base, operator, wid, b'Zellij', flags)
+                see('Type open', wid)
                 assert not select.select([other], [], [], 0)[0]
                 trap.unlink()
-            assert view['tab'] != original
-            see('Type open', wid)
+            assert json.loads(control('current-tab-info', '--json'))['tab_id'] != original
             os.write(fd, b'\r')
             see('fixture>')
             action('focus', sock, True)
@@ -139,9 +142,32 @@ def exercise(base, bay, binary):
             control('go-to-tab-by-id', str(original))
             see('fixture>')
             control('toggle-active-sync-tab', '--tab-id', str(view['tab']))
+            review(bay, base, operator, wid, b'Zellij', flags, focus=True, refuse=True)
             action('focus', sock, True)
             assert json.loads(control('current-tab-info', '--json'))['tab_id'] == original
             control('toggle-active-sync-tab', '--tab-id', str(view['tab']))
+            # Change the receipt after validation but before focus. The real
+            # server must remain on the original tab.
+            receipt, = (base / 'private registry/zellij').iterdir()
+            saved = receipt.read_bytes()
+            wrapper = base / 'interleave'
+            wrapper.write_text(f'''#!/usr/bin/python3 -IB
+import os, sys
+if 'list-tabs' in sys.argv:
+    with open({str(receipt)!r}, 'w') as f:
+        f.write('{{}}')
+os.execv({str(binary)!r}, [{str(binary)!r}, *sys.argv[1:]])
+''')
+            wrapper.chmod(0o700)
+            run(bay, 'zellij', 'focus', '--socket', sock, *options[:-1], wrapper, refused=True)
+            assert receipt.read_bytes() == b'{}'
+            receipt.write_bytes(saved)
+            assert json.loads(control('current-tab-info', '--json'))['tab_id'] == original
+            review(bay, base, operator, wid, b'Zellij', flags, focus=True)
+            assert json.loads(control('current-tab-info', '--json'))['tab_id'] == view['tab']
+            see('Type open', wid)
+            control('go-to-tab-by-id', str(original))
+            see('fixture>')
             assert action('focus', sock)['pane'] == view['pane']
             see('Type open', wid)
             assert json.loads(control('current-tab-info', '--json'))['name'] == 'Review later'

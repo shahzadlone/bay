@@ -728,7 +728,16 @@ Select a Bay, press **:** and search `herdr`. Check the displayed name, mode and
 - **F · Focus existing pane** selects the last matching registered pane. It sends no keys and never creates a replacement. A registration is not proof the pane is still usable; Bay checks the pane on confirmation.
 - Review the destination socket, Herdr workspace and, for Focus, tab and pane. Page Down through short reviews; **y** confirms only on the final page. Esc, resizing or losing focus cancels. After a server restart, reopen the dashboard with a newly trusted target.
 
-Without those flags the actions are disabled. A missing server doesn't prevent ordinary dashboard use. Plain mode remains read-only. The dashboard never chooses a server from ambient settings.
+**Alternative targets.** Choose exactly one private server at dashboard startup. For example, use the session ID `'$0'` literally, not the shell's `$0` or the tmux session name:
+
+```sh
+bay -i --tmux-socket "$private_tmux_socket" --tmux-session '$0'
+bay -i --zellij-socket "$private_zellij_socket"
+```
+
+Search `tmux` or `Zellij` instead of `herdr`. **H** creates a tmux window or Zellij tab for separate `open` approval. **F** focuses the reviewed registration without entering text. The review shows the client executable and socket. Use `--mux-bin /absolute/trusted/client` for a client outside `/usr/bin`. This runs host code even to inspect the target; never select a project-provided binary. Use one attached client, an ungrouped tmux session or a dedicated Zellij server, and avoid simultaneous layout edits. Restart the dashboard if the socket or client changes.
+
+Without a target the actions are disabled. A missing server doesn't prevent ordinary dashboard use. Plain mode remains read-only. The dashboard never chooses a server from ambient settings.
 
 For a standalone launcher, take the UUID and generation from `bay status --compact --json --id NAME`, and the owner from `bay owner`. Review these values before passing them to an integration.
 
