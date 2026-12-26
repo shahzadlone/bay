@@ -20,6 +20,7 @@ pub(super) enum Operation {
     Capture,
     Export,
     Withdraw,
+    Verify,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -92,10 +93,17 @@ pub(super) fn list(root: &Path, id: Uuid) -> Result<Vec<Decision>> {
 // Bind approval to all prior attempts for this revision. Even removing the
 // destination after a lost response cannot turn the old plan into a new grant.
 pub(super) fn cursor(root: &Path, id: Uuid, revision: Uuid) -> Result<String> {
+    operation_cursor(root, id, revision, Operation::Export)
+}
+
+pub(super) fn operation_cursor(
+    root: &Path,
+    id: Uuid,
+    revision: Uuid,
+    op: Operation,
+) -> Result<String> {
     let mut events = list(root, id)?;
-    events.retain(|e| {
-        e.operation == Operation::Export && e.revision == revision && e.outcome != Outcome::Denied
-    });
+    events.retain(|e| e.operation == op && e.revision == revision && e.outcome != Outcome::Denied);
     config::digest(&events)
 }
 

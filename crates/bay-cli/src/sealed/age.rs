@@ -1,4 +1,4 @@
-use super::{Capture, LIMIT, source};
+use super::{LIMIT, source};
 use crate::Result;
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
 use sha2::{Digest, Sha256};
@@ -11,7 +11,7 @@ use std::{
 };
 
 const HELPER_MAX: u64 = 64 << 20;
-const PADDED: u64 = LIMIT + 256;
+pub(super) const PADDED: u64 = LIMIT + 256;
 pub(super) const ENVELOPE_MAX: u64 = PADDED + (16 << 10);
 
 // Only native recipients. No plugin selection, SSH, identities or key files.
@@ -31,7 +31,7 @@ pub(super) fn recipient(key: &str) -> Result<()> {
     Ok(())
 }
 
-fn digest(file: &mut File, limit: u64) -> Result<String> {
+pub(super) fn digest(file: &mut File, limit: u64) -> Result<String> {
     file.rewind()?;
     let mut hash = Sha256::new();
     require!(
@@ -42,13 +42,13 @@ fn digest(file: &mut File, limit: u64) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-fn immutable(file: &File) -> Result<()> {
+pub(super) fn immutable(file: &File) -> Result<()> {
     let flags = SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL;
     Ok(fcntl_add_seals(file, flags)?)
 }
 
-pub(super) fn helper(opts: &Capture, input: &source::Input) -> Result<File> {
-    let pin = source::pin(&opts.age)?;
+pub(super) fn helper(path: &Path, expected: &str, input: &source::Input) -> Result<File> {
+    let pin = source::pin(path)?;
     let meta = pin.metadata()?;
     input.distinct(&meta)?;
     require!(
@@ -56,7 +56,7 @@ pub(super) fn helper(opts: &Capture, input: &source::Input) -> Result<File> {
             && meta.mode() & 0o6022 == 0
             && meta.mode() & 0o100 != 0
             && meta.len() <= HELPER_MAX
-            && bay_core::valid_digest(&opts.age_sha256),
+            && bay_core::valid_digest(expected),
         "expected a trusted age executable and lowercase SHA-256 pin"
     );
     // Pin an immutable copy, not just a pathname or even a writable inode.
@@ -70,17 +70,16 @@ pub(super) fn helper(opts: &Capture, input: &source::Input) -> Result<File> {
     )?;
     immutable(&binary)?;
     require!(
-        digest(&mut binary, HELPER_MAX)? == opts.age_sha256,
+        digest(&mut binary, HELPER_MAX)? == expected,
         "age pin mismatch"
     );
     Ok(binary)
 }
 
-fn command(binary: &File, key: &str, output: &File) -> Result<Command> {
+pub(super) fn command(binary: &File, output: &File) -> Result<Command> {
     let mut cmd = Command::new(format!("/proc/self/fd/{}", binary.as_raw_fd()));
     cmd.env_clear()
         .current_dir("/")
-        .args(["--encrypt", "--recipient", key])
         .stdin(Stdio::piped())
         .stdout(output.try_clone()?)
         .stderr(Stdio::null());
@@ -152,7 +151,9 @@ pub(super) fn encrypt(
         MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
     )?);
     let file = input.reader()?;
-    let mut child = command(&binary, recipient, &output)?.spawn()?;
+    let mut child = command(&binary, &output)?
+        .args(["--encrypt", "--recipient", recipient])
+        .spawn()?;
     let written = stream(child.stdin.take().unwrap(), &file, header);
     let status = child.wait()?;
     input.check_reader(&file)?;

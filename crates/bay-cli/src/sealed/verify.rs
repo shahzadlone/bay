@@ -1,0 +1,270 @@
+//! Prove recoverability, not a grant to read or publish the payload.
+use super::{
+    LIMIT, Revision, age,
+    audit::{self, Intent, Operation},
+    receipts, source,
+};
+use crate::{Error, Result, actions, config};
+use clap::Parser;
+use rustix::fs::{MemfdFlags, memfd_create};
+use serde_json::json;
+use std::{
+    fs::File,
+    io::{self, Read, Seek, Write},
+    os::{fd::AsRawFd, unix::process::CommandExt},
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+#[derive(Parser)]
+struct Verify {
+    revision: Uuid,
+    #[arg(long)]
+    identity: PathBuf,
+    #[arg(long)]
+    age: PathBuf,
+    #[arg(long)]
+    age_sha256: String,
+    #[arg(
+        short = 'n',
+        long,
+        required_unless_present = "confirm",
+        conflicts_with = "confirm"
+    )]
+    dry_run: bool,
+    #[arg(long)]
+    confirm: Option<String>,
+}
+
+fn invalid() -> Error {
+    Error::Refused("sealed verification failed; inspect identity and revision privately".into())
+}
+
+// Supply exactly one native identity, never a plugin, SSH, prompt or keyring.
+fn native(bytes: &[u8]) -> Result<&[u8]> {
+    let mut lines = bytes
+        .split(|b| *b == b'\n')
+        .filter(|line| !line.is_empty() && !line.starts_with(b"#"));
+    let key = lines.next().ok_or_else(invalid)?;
+    let data = key
+        .strip_prefix(b"AGE-SECRET-KEY-1")
+        .or_else(|| key.strip_prefix(b"AGE-SECRET-KEY-PQ-1"))
+        .ok_or_else(invalid)?;
+    if lines.next().is_some()
+        || data.is_empty()
+        || !data
+            .iter()
+            .all(|b| b"QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L".contains(b))
+    {
+        return Err(invalid());
+    }
+    Ok(key)
+}
+
+fn ciphertext(path: &Path, expected: &str) -> Result<File> {
+    let mut file = File::from(memfd_create(
+        "bay-ciphertext",
+        MemfdFlags::ALLOW_SEALING | MemfdFlags::CLOEXEC,
+    )?);
+    let source = source::read_handle(&source::pin(path)?)?;
+    io::copy(&mut source.take(age::ENVELOPE_MAX + 1), &mut file)?;
+    age::immutable(&file)?;
+    if age::digest(&mut file, age::ENVELOPE_MAX)? != expected {
+        return Err(invalid());
+    }
+    Ok(file)
+}
+
+fn decrypt(binary: &File, ciphertext: &File, key: &[u8]) -> Result<File> {
+    let mut output = File::from(memfd_create(
+        "bay-verify",
+        MemfdFlags::ALLOW_SEALING | MemfdFlags::CLOEXEC,
+    )?);
+    let mut cmd = age::command(binary, &output)?;
+    let fd = ciphertext.as_raw_fd();
+    cmd.args(["--decrypt", "--identity", "-"])
+        .arg(format!("/proc/self/fd/{fd}"));
+    // SAFETY: async-signal-safe syscall after the common close-on-exec sweep.
+    // Only the sealed ciphertext survives; the identity travels on stdin.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn()?;
+    let written = child.stdin.take().unwrap().write_all(key);
+    let status = child.wait()?;
+    if written.is_err() || !status.success() {
+        return Err(invalid());
+    }
+    age::immutable(&output)?;
+    output.rewind()?;
+    Ok(output)
+}
+
+fn check(mut output: File, row: &super::Receipt) -> Result<()> {
+    if output.metadata()?.len() != age::PADDED {
+        return Err(invalid());
+    }
+    // Do not buffer ahead into the payload. Authenticate via age, then
+    // inspect only the binding and padding around the exact byte range.
+    let mut bytes = Zeroizing::new([0u8; 256]);
+    for byte in bytes.iter_mut() {
+        output.read_exact(std::slice::from_mut(byte))?;
+        if *byte == b'\n' {
+            break;
+        }
+    }
+    let end = bytes.iter().position(|b| *b == b'\n').ok_or_else(invalid)?;
+    let line = &bytes[..end];
+    let header: serde_json::Value = serde_json::from_slice(line).map_err(|_| invalid())?;
+    let length = header["length"]
+        .as_u64()
+        .filter(|len| *len <= LIMIT)
+        .ok_or_else(invalid)?;
+    let expected = json!({"version":1,"workspace":row.workspace,"slot":row.slot,"revision":row.revision,"length":length,"portable":row.portable});
+    if serde_json::to_vec(&expected)? != line {
+        return Err(invalid());
+    }
+    output.seek(io::SeekFrom::Current(length as i64))?;
+    let mut padding = Zeroizing::new([0u8; 8192]);
+    loop {
+        let n = output.read(&mut padding[..])?;
+        if n == 0 {
+            return Ok(());
+        }
+        if padding[..n].iter().any(|b| *b != 0) {
+            return Err(invalid());
+        }
+    }
+}
+
+fn prove(
+    root: &Path,
+    cfg: &config::Config,
+    opts: &Verify,
+    rev: &Revision,
+    binary: File,
+    input: &source::Input,
+) -> Result<()> {
+    let row = &rev.receipt;
+    let path = root
+        .join("sealed")
+        .join(cfg.id.to_string())
+        .join(rev.name(&cfg.owner)?)
+        .join("record.age");
+    let encrypted = ciphertext(&path, &row.ciphertext_sha256)?;
+    // This one-shot host command will process a private key. Do not leave
+    // the parent eligible for a core dump, even on abnormal termination.
+    // SAFETY: PR_SET_DUMPABLE takes an integer flag, no pointers.
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
+        return Err(invalid());
+    }
+    let mut lease = input.reader()?;
+    let mut bytes = Zeroizing::new(vec![0; input.stamp.len as usize]);
+    lease.read_exact(&mut bytes)?;
+    input.check_reader(&lease)?;
+    let output = decrypt(&binary, &encrypted, native(&bytes)?)?;
+    check(output, row)?;
+    input.check_reader(&lease)?;
+    input.check(&opts.identity)?;
+    if age::verify(&path)? != row.ciphertext_sha256 {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+pub(super) fn run(
+    root: &Path,
+    registry: &File,
+    cfg: &config::Config,
+    args: &[String],
+) -> Result<()> {
+    let opts=Verify::try_parse_from(args).map_err(|_|Error::Refused("sealed verify REVISION --identity ABS --age ABS --age-sha256 HEX {-n | --confirm PLAN}".into()))?;
+    let revision = receipts(root, cfg.id)?
+        .into_iter()
+        .find(|r| r.receipt.revision == opts.revision)
+        .ok_or_else(|| Error::Refused("sealed revision not found".into()))?;
+    let input = source::Input::inspect(root, registry, &opts.identity)?;
+    require!(
+        input.stamp.len <= 16384,
+        "expected one native age identity up to 16 KiB"
+    );
+    let binary = age::helper(&opts.age, &opts.age_sha256, &input)?;
+    let review = json!({"action":"sealed_verify","workspace":cfg.id,"revision":opts.revision,"ciphertext_sha256":revision.receipt.ciphertext_sha256,"recipient_sha256":revision.receipt.recipient_sha256,"age_sha256":opts.age_sha256,"effect":"Use one private identity on this host to authenticate the complete record. No plaintext release, export or guest grant."});
+    let cursor = audit::operation_cursor(root, cfg.id, opts.revision, Operation::Verify)?;
+    let plan = config::digest(&(
+        cfg,
+        &review,
+        &revision,
+        &opts.identity,
+        &input.stamp,
+        &opts.age,
+        cursor,
+    ))?;
+    let Some(approval) = &opts.confirm else {
+        return actions::output(&json!({"plan_id":plan,"review":review}));
+    };
+    if approval != &plan {
+        Intent::denied(root, cfg, opts.revision, Operation::Verify)?;
+        return Err(Error::Refused("sealed verification review expired".into()));
+    }
+    let intent = Intent::begin(root, cfg, opts.revision, Operation::Verify)?;
+    prove(root, cfg, &opts, &revision, binary, &input).map_err(|_| invalid())?;
+    intent.complete()?;
+    actions::output(&json!({"revision":opts.revision,"verified":true}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sealed::Receipt;
+    #[test]
+    fn authenticated_content_must_belong_to_this_receipt_and_have_exact_padding() {
+        let row = Receipt {
+            version: 1,
+            workspace: Uuid::from_u128(1),
+            generation: 1,
+            slot: "schema".into(),
+            revision: Uuid::from_u128(2),
+            captured_unix: 123,
+            recipient_sha256: String::new(),
+            age_sha256: String::new(),
+            ciphertext_sha256: String::new(),
+            portable: false,
+        };
+        let mut header = json!({"version":1,"workspace":row.workspace,"slot":"schema","revision":row.revision,"length":LIMIT,"portable":false});
+        let inspect = |header: &serde_json::Value, size: u64, tail: u8| {
+            let mut f = tempfile::tempfile().unwrap();
+            writeln!(f, "{header}").unwrap();
+            f.write_all(&[0xff]).unwrap();
+            f.set_len(size).unwrap();
+            f.seek(io::SeekFrom::End(-1)).unwrap();
+            f.write_all(&[tail]).unwrap();
+            f.rewind().unwrap();
+            check(f, &row)
+        };
+        assert!(inspect(&header, age::PADDED, 0).is_ok());
+        assert!(inspect(&header, age::PADDED, 1).is_err());
+        assert!(inspect(&header, age::PADDED - 1, 0).is_err());
+        assert!(inspect(&header, age::PADDED + 1, 0).is_err());
+        for (field, value) in [
+            ("workspace", json!(row.revision)),
+            ("revision", json!(row.workspace)),
+            ("slot", json!("other")),
+            ("portable", json!(true)),
+            ("length", json!(0)),
+            ("length", json!(LIMIT + 1)),
+            ("version", json!(2)),
+        ] {
+            let previous = header[field].take();
+            header[field] = value;
+            assert!(inspect(&header, age::PADDED, 0).is_err(), "{field}");
+            header[field] = previous;
+        }
+    }
+}

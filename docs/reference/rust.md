@@ -1338,6 +1338,15 @@ Preview checks metadata without reading the input. The path and public recipient
 
 Every capture creates a separate revision in `$BAY_HOME/sealed/UUID`. No reader or guest grant is created. Neither a checkpoint nor a workspace or group backup includes these records. `manifest` shows the excluded count and an inventory digest. Group inventory uses opaque dependency IDs. Trash and purge retain the separate records; export what you need **before** retiring the workspace. Keep recovery identities separately.
 
+**Prove you still have the right key.** Stop the workspace. Use one native, unencrypted `age-keygen` identity (at most 16 KiB, same location and permission rules as capture) and a trusted, independently pinned `age` executable. No plugins, SSH keys or key bundles.
+
+```sh
+bay sealed verify REVISION --id api --identity /private/recovery.key --age /usr/bin/age --age-sha256 "$pin" -n
+bay sealed verify REVISION --id api --identity /private/recovery.key --age /usr/bin/age --age-sha256 "$pin" --confirm PLAN
+```
+
+Preview checks identity metadata, not key bytes. Compare the recipient and ciphertext digests with your trusted records. Confirmation consumes one attempt, even on a wrong key. Bay authenticates the complete local envelope and checks the workspace, revision, slot, portability, length and padding. Success returns just the revision and `verified: true`. No plaintext file, reader permission or export is created. The trusted host and helper process plaintext in memory; this is not protection from the host, memory inspection or swap. Verification also works on local-only and export-withdrawn revisions. It says nothing about an external backup. If verification fails after access begins, `sealed audit` shows an incomplete attempt (`unknown`); inspect privately, then use a new preview.
+
 For an independently recoverable copy, add `--portable` to **both** capture commands. Then approve the exact revision and a new file in a private folder outside Bay and its projects:
 
 ```sh

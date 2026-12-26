@@ -7,6 +7,7 @@ pub(crate) mod keys;
 pub(crate) mod kit;
 pub(crate) mod session;
 mod source;
+mod verify;
 
 use crate::{Error, Result, actions, config, store};
 use clap::Parser;
@@ -213,7 +214,7 @@ fn capture(root: &Path, registry: &File, cfg: &config::Config, opts: Capture) ->
     require!(bay_core::valid_id(&opts.slot), "invalid sealed slot name");
     age::recipient(&opts.recipient)?;
     let input = source::Input::inspect(root, registry, &opts.from)?;
-    let helper = age::helper(&opts, &input)?;
+    let helper = age::helper(&opts.age, &opts.age_sha256, &input)?;
     let base = root.join("sealed");
     let previous = inventory(root, cfg.id)?;
     let recipient = config::digest_source(&opts.recipient);
@@ -273,6 +274,10 @@ fn capture(root: &Path, registry: &File, cfg: &config::Config, opts: Capture) ->
 
 pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let registry = store::lock(root)?;
+    if args.get(1).is_some_and(|action| action == "verify") {
+        let _workspace = crate::runtime::inspect_stopped(ws)?;
+        return verify::run(root, &registry, &config::load(root, ws)?, &args[1..]);
+    }
     let _workspace = store::lock(ws)?;
     let cfg = config::load(root, ws)?;
     match args.get(1).map(String::as_str) {
@@ -288,7 +293,7 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
             capture(root, &registry, &cfg, opts)
         }
         _ => Err(Error::Refused(
-            "expected sealed capture, list, audit, export or withdraw".into(),
+            "expected sealed capture, list, audit, verify, export or withdraw".into(),
         )),
     }
 }

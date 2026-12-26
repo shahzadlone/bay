@@ -258,6 +258,131 @@ fn identity(keygen: &Path, dest: &Path) -> String {
     String::from_utf8(public.stdout).unwrap().trim().to_owned()
 }
 
+#[test]
+#[ignore = "set BAY_TEST_AGE_DIR to a trusted directory containing age and age-keygen"]
+fn native_age_proves_recovery_without_export_or_key_replay() {
+    let tools = PathBuf::from(std::env::var_os("BAY_TEST_AGE_DIR").unwrap());
+    let mut lab = Lab::new(tools.join("age"));
+    let key = lab.dir.path().join("operator-identity");
+    let wrong = lab.dir.path().join("another-identity");
+    lab.key = identity(&tools.join("age-keygen"), &key);
+    identity(&tools.join("age-keygen"), &wrong);
+    let output = lab.capture(&lab.input, Some(&lab.plan()));
+    assert!(output.status.success());
+    let rows = lab.list();
+    let revision = rows[0]["revision"].as_str().unwrap();
+    let args = |file: &PathBuf, flags: &[&str]| {
+        let mut args = vec![
+            "sealed",
+            "verify",
+            revision,
+            "--id",
+            &lab.id,
+            "--identity",
+            text(file),
+            "--age",
+            text(&lab.binary),
+            "--age-sha256",
+            &lab.digest,
+        ];
+        args.extend_from_slice(flags);
+        lab.run(&args)
+    };
+    let review = |file: &PathBuf| {
+        let out = args(file, &["-n"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!String::from_utf8_lossy(&out.stdout).contains(text(file)));
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        v["plan_id"].as_str().unwrap().to_owned()
+    };
+    let before = lab.audit();
+    let watcher =
+        inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC).unwrap();
+    inotify::add_watch(&watcher, &key, inotify::WatchFlags::ACCESS).unwrap();
+    let plan = review(&key);
+    for marker in [
+        "scope",
+        "machine.json",
+        "migrating",
+        "updating",
+        "history/restore-stage",
+    ] {
+        let path = lab.root.join("workspaces").join(&lab.id).join(marker);
+        fs::write(&path, b"pending").unwrap();
+        assert!(!args(&key, &["-n"]).status.success());
+        assert!(!args(&key, &["--confirm", &plan]).status.success());
+        assert!(path.exists());
+        fs::remove_file(&path).unwrap();
+    }
+    assert_eq!(before, lab.audit());
+    assert!(!args(&key, &["--confirm", &review(&wrong)]).status.success());
+    let mut buf = [0; 128];
+    assert_eq!(
+        rustix::io::read(&watcher, &mut buf[..]),
+        Err(rustix::io::Errno::AGAIN)
+    );
+    let result = args(&key, &["--confirm", &plan]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&result.stdout).unwrap(),
+        serde_json::json!({"revision":revision,"verified":true})
+    );
+    assert!(rustix::io::read(&watcher, &mut buf[..]).is_ok());
+    assert!(!args(&key, &["--confirm", &plan]).status.success());
+    assert_eq!(
+        rustix::io::read(&watcher, &mut buf[..]),
+        Err(rustix::io::Errno::AGAIN)
+    );
+    let expired = review(&key);
+    let bad = review(&wrong);
+    let denied = args(&wrong, &["--confirm", &bad]);
+    assert!(!denied.status.success() && denied.stdout.is_empty());
+    assert!(!args(&key, &["--confirm", &expired]).status.success());
+    let unknown = lab
+        .audit()
+        .into_iter()
+        .filter(|e| e["operation"] == "verify" && e["outcome"] == "unknown")
+        .count();
+    assert_eq!(unknown, 1);
+    assert_eq!(rows, lab.list());
+    let stale = review(&key);
+    let secret = fs::read(&key).unwrap();
+    fs::write(
+        &key,
+        [secret.as_slice(), b"\nAGE-PLUGIN-CANARY-1XXX\n"].concat(),
+    )
+    .unwrap();
+    assert!(!args(&key, &["--confirm", &stale]).status.success());
+    assert!(!args(&key, &["--confirm", &review(&key)]).status.success());
+    fs::write(&key, &secret).unwrap();
+    let writer = File::options().write(true).open(&key).unwrap();
+    assert!(!args(&key, &["--confirm", &review(&key)]).status.success());
+    drop(writer);
+    assert!(args(&key, &["--confirm", &review(&key)]).status.success());
+    assert!(
+        !lab.run(&[
+            "sealed",
+            "export",
+            revision,
+            "--id",
+            &lab.id,
+            "--out",
+            text(&lab.dir.path().join("secret.age")),
+            "-n"
+        ])
+        .status
+        .success()
+    );
+}
+
 fn decrypt(binary: &Path, identity: &Path, record: &Path) -> Output {
     Command::new(binary)
         .env_clear()
@@ -498,6 +623,23 @@ fn native_age_verifies_binary_binding_history_and_tamper_refusal() {
             &["--confirm", fresh["plan_id"].as_str().unwrap()],
         ]
         .concat();
+        let verify = [
+            "sealed",
+            "verify",
+            revision,
+            "--id",
+            &lab.id,
+            "--identity",
+            text(&key),
+            "--age",
+            text(&lab.binary),
+            "--age-sha256",
+            &lab.digest,
+        ];
+        let prepare = || -> Value {
+            serde_json::from_str(&lab.ok(&[&verify[..], &["-n"]].concat())).unwrap()
+        };
+        let check_before = prepare();
         let result = lab.ok(&revoke);
         assert_eq!(lab.ok(&revoke), result);
         assert_eq!(
@@ -513,6 +655,23 @@ fn native_age_verifies_binary_binding_history_and_tamper_refusal() {
         assert!(retired["export_withdrawn_unix"].is_u64());
         assert_eq!(retired["ciphertext_sha256"], row["ciphertext_sha256"]);
         assert!(lab.list().contains(&retired));
+        assert!(
+            !lab.run(
+                &[
+                    &verify[..],
+                    &["--confirm", check_before["plan_id"].as_str().unwrap()]
+                ]
+                .concat()
+            )
+            .status
+            .success()
+        );
+        let current = prepare();
+        lab.ok(&[
+            &verify[..],
+            &["--confirm", current["plan_id"].as_str().unwrap()],
+        ]
+        .concat());
         let fresh_export = [&redirected[..7], &["-n"]].concat();
         assert!(!lab.run(&fresh_export).status.success());
         assert!(

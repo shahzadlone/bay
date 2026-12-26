@@ -225,6 +225,7 @@ dependencies = [
  "toml",
  "uuid",
  "vt100",
+ "zeroize",
 ]
 
 [[package]]
