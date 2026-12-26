@@ -343,8 +343,9 @@ def git_observations(run, terminal, state):
             os.write(fd, b'/git-observation\r')
             wait(ident.encode())
             if label == 'unknown':
-                wait(b'off        unknown')
+                wait(b'Repository: unknown')
                 frame = screen.rsplit(b'\x1b[2J', 1)[-1]
+                assert ident.encode() in frame and b'Network: off' in frame
                 assert b'Git observed:' not in frame and b'clean' not in frame
             else:
                 wait(label.encode())
