@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import pty
 import select
+import socket
 import subprocess
 import tempfile
 import time
@@ -105,7 +106,22 @@ def exercise(bay, base):
         assert terminals(delayed)['primary']
         start = time.monotonic()
         terminal(delayed, b'exit\r')
-        points = wait_stopped(delayed, 8)
+        deadline = start + 6
+        while (delayed / 'control.sock').exists():
+            assert time.monotonic() < deadline, 'stale requests prevented empty shutdown'
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(2)
+                try:
+                    client.connect(str(delayed / 'control.sock'))
+                    client.sendall(b'selected stale open\n')
+                    reply = client.recv(1024)
+                except (FileNotFoundError, ConnectionRefusedError, ConnectionResetError, BrokenPipeError):
+                    break
+                if not reply:
+                    break
+                assert b'settings changed' in reply
+            time.sleep(.1)
+        points = wait_stopped(delayed, 2)
         assert time.monotonic() - start >= 3
         assert [p['cause'] for p in points] == ['stop', 'beginning'] and points[0]['reason'] == 'empty'
         assert run('exec', delayed.name, '--', '/usr/bin/cat', 'marker') == 'saved'

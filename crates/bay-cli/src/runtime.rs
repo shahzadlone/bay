@@ -205,10 +205,7 @@ pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
         other => other,
     })?;
     let active = config::load(ws.parent().unwrap().parent().unwrap(), ws)?;
-    require!(
-        active.generation == cfg.generation,
-        "workspace settings changed; retry"
-    );
+    require!(&active == cfg, "workspace settings changed; retry");
     let (scope, broker) = prepare(ws, cfg)?;
     if cfg.checkpoints.open() {
         crate::sealed::automatic::save(ws, cfg, "open", None, None)?;
@@ -252,7 +249,7 @@ pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn launch(ws: &Path, cfg: &Config) -> Result<UnixStream> {
+fn launch(ws: &Path, cfg: &Config, pin: &str) -> Result<UnixStream> {
     if let Ok(s) = connect(ws) {
         return Ok(s);
     }
@@ -261,6 +258,7 @@ fn launch(ws: &Path, cfg: &Config) -> Result<UnixStream> {
     let fd: std::os::fd::OwnedFd = child.into();
     cmd.args(["__serve", &cfg.id.to_string()])
         .env_clear()
+        .env("BAY_LAUNCH_PIN", pin)
         .env("BAY_HOME", ws.parent().unwrap().parent().unwrap())
         .current_dir("/")
         .stdin(Stdio::null())
@@ -449,8 +447,13 @@ pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
             );
         }
     }
-    let mut s = if matches!(op, "open" | "shell" | "start") {
-        launch(ws, cfg)?
+    let pin = if matches!(op, "open" | "shell" | "start" | "watch") {
+        Some(config::digest(cfg)?)
+    } else {
+        None
+    };
+    let mut s = if let Some(pin) = pin.as_deref().filter(|_| op != "watch") {
+        launch(ws, cfg, pin)?
     } else if matches!(op, "stop" | "checkpoint-stop") {
         match connect(ws) {
             Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound && state(ws) == "stopped" => {
@@ -464,7 +467,10 @@ pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
         connect(ws)?
     };
     s.set_read_timeout(None)?;
-    let reply = request(&mut s, op)?;
+    let reply = match pin {
+        Some(pin) => request(&mut s, &format!("selected {pin} {op}"))?,
+        None => request(&mut s, op)?,
+    };
     if stopping(op) {
         wait_for_shutdown(ws)?;
     }
@@ -930,7 +936,7 @@ impl Run<'_> {
         Ok(fds[0].revents != 0)
     }
 
-    fn serve(&mut self, listener: UnixListener) -> Result<()> {
+    fn serve(&mut self, listener: UnixListener, launch_pin: &str) -> Result<()> {
         loop {
             let accept = self.wait_for_io(&listener)?;
             // The request body may arrive slowly. Timestamp the client census,
@@ -948,20 +954,23 @@ impl Run<'_> {
                 let (mut stream, _) = listener.accept()?;
                 stream.set_read_timeout(Some(Duration::from_millis(250)))?;
                 stream.set_write_timeout(Some(Duration::from_millis(250)))?;
-                let Ok(op) = message(&mut stream) else {
-                    self.timed_save(&listener)?;
-                    continue;
-                };
-                match self.handle(&mut stream, &op, census_ms) {
-                    Ok(true) => break,
-                    Ok(false) => (),
-                    Err(e) => {
-                        let _ = writeln!(stream, "err {}", e.to_string().replace('\n', " "));
-                        if matches!(op.as_str(), "open" | "shell")
-                            && self.job.is_none()
-                            && self.shells.is_empty()
-                        {
-                            break;
+                if let Ok(op) = message(&mut stream) {
+                    let selected = match selected(&op) {
+                        Some((pin, _)) if pin != launch_pin => Err(Error::Refused(
+                            "workspace settings changed; review again".into(),
+                        )),
+                        Some((_, action)) => Ok(action),
+                        None => Ok(op.as_str()),
+                    };
+                    let opening = matches!(selected, Ok("open" | "shell"));
+                    match selected.and_then(|action| self.handle(&mut stream, action, census_ms)) {
+                        Ok(true) => break,
+                        Ok(false) => (),
+                        Err(e) => {
+                            let _ = writeln!(stream, "err {}", e.to_string().replace('\n', " "));
+                            if opening && self.job.is_none() && self.shells.is_empty() {
+                                break;
+                            }
                         }
                     }
                 }
@@ -977,9 +986,20 @@ impl Run<'_> {
     }
 }
 
+fn selected(op: &str) -> Option<(&str, &str)> {
+    op.strip_prefix("selected ")?
+        .split_once(' ')
+        .filter(|(_, action)| matches!(*action, "open" | "shell" | "start" | "watch"))
+}
+
 pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
     let lock = offline(ws)?;
     let cfg = config::load(root, ws)?;
+    let launch_pin = config::digest(&cfg)?;
+    require!(
+        env::var("BAY_LAUNCH_PIN").ok().as_ref() == Some(&launch_pin),
+        "workspace settings changed; review again"
+    );
     let (scope, broker) = prepare(ws, &cfg)?;
     let sock = endpoint(&lock.workspace);
     let listener = UnixListener::bind(&sock)?;
@@ -1004,7 +1024,7 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         last_save: Instant::now(),
         problem: None,
     };
-    let result = run.serve(listener);
+    let result = run.serve(listener, &launch_pin);
     drop(run);
     fs::remove_file(sock)?;
     lock.workspace.sync_all()?;

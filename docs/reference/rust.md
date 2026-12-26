@@ -97,6 +97,8 @@ The batch comparison includes launching and tearing down the barrier each time. 
 
 ## First open · Draft Mode — Copy Workspace
 
+Start, Open, Shell and Watch carry the selected settings through to the supervisor. If another terminal adopts settings or migrates the workspace between selection and startup, review the refreshed workspace instead of retrying blindly. After upgrading Bay, stop an older supervisor with `bay stop UUID` before opening it again if it rejects the new request format.
+
 Use unprivileged x86-64 Linux, the pinned Rust toolchain, `/usr/bin/bwrap` 0.13.1, user namespaces, seccomp and a delegated cgroup v2 user session. Use a local filesystem and a short private path for Unix sockets. A refusal is not a request to launch the agent outside Bay.
 
 ```sh

@@ -444,7 +444,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         ))
         || (ws.join("machine.json").try_exists()? && matches!(cmd, "stop" | "emergency-stop"))
     {
-        return machine::handle(root, &ws, &args, None);
+        return machine::handle(root, &ws, &cfg, &args, None);
     }
     require!(
         !vm || !matches!(cmd, "watch" | "terminals" | "attach" | "policy"),
@@ -551,18 +551,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         "emergency-stop" if rest == ["--revoke"] => runtime::stop_and_revoke(&ws, &cfg),
         "open" | "watch" | "shell" | "start" | "stop" | "emergency-stop" => {
             require!(rest.is_empty(), "unexpected arguments");
-            if matches!(cmd, "watch" | "shell" | "open") {
-                require!(
-                    io::stdin().is_terminal() && io::stdout().is_terminal(),
-                    "use a terminal or bay exec"
-                );
-            }
-            if cmd == "open" {
-                if let Some(approved) = workspace::offer(root, &ws, &cfg)? {
-                    return runtime::client(&ws, &approved, cmd);
-                }
-            }
-            runtime::client(&ws, &cfg, cmd)
+            terminal_action(root, &ws, &cfg, cmd)
         }
         "exec" => {
             require!(
@@ -591,6 +580,21 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         }
         _ => actions::stopped(root, &ws, &args),
     }
+}
+
+fn terminal_action(root: &Path, ws: &Path, cfg: &config::Config, cmd: &str) -> Result<()> {
+    if matches!(cmd, "watch" | "shell" | "open") {
+        require!(
+            io::stdin().is_terminal() && io::stdout().is_terminal(),
+            "use a terminal or bay exec"
+        );
+    }
+    if cmd == "open" {
+        if let Some(approved) = workspace::offer(root, ws, cfg)? {
+            return runtime::client(ws, &approved, cmd);
+        }
+    }
+    runtime::client(ws, cfg, cmd)
 }
 
 fn vm(root: &Path, mut args: Vec<String>, id: &str) -> Result<()> {

@@ -333,7 +333,9 @@ impl Drop for Screen {
 }
 
 fn current(root: &Path, row: &Value) -> Result<Config> {
-    let ws = root.join("workspaces").join(text(row, "id"));
+    let base = root.join("workspaces");
+    store::private(&base)?;
+    let ws = base.join(text(row, "id"));
     store::private(&ws)?;
     let cfg = config::load(root, &ws)?;
     require!(
@@ -579,10 +581,19 @@ fn invoke(root: &Path, row: &Value, action: &str, selection: &Selection) -> Resu
                 return actions::manual_save(root, &ws, &cfg, &args, false, Some(hash));
             }
             if cfg.barrier.private_kernel() || ws.join("machine.json").try_exists()? {
-                return crate::machine::handle(root, &ws, &args, Some(hash));
+                return crate::machine::handle(root, &ws, &cfg, &args, Some(hash));
             }
             return runtime::client(&ws, &cfg, &format!("reviewed {hash} {action}"));
         }
+        require!(
+            matches!(action, "open" | "start" | "watch"),
+            "Unknown terminal action"
+        );
+        if cfg.barrier.private_kernel() {
+            require!(action != "watch", "VM Draft does not support Watch");
+            return crate::machine::handle(root, &ws, &cfg, &args, None);
+        }
+        crate::terminal_action(root, &ws, &cfg, action)
     } else {
         let project = bay_core::resolve(root, Some(text(row, "id")))?;
         require!(
@@ -592,10 +603,8 @@ fn invoke(root: &Path, row: &Value, action: &str, selection: &Selection) -> Resu
                 && row["phase"] == project.phase,
             "Workspace changed; review the refreshed row"
         );
-        return crate::vm(root, args, &project.id);
+        crate::vm(root, args, &project.id)
     }
-    args.extend(["--id".into(), text(row, "id").into()]);
-    crate::dispatch(root, args, false)
 }
 
 fn initial(items: &[Value], explicit: Option<&str>) -> Result<Option<usize>> {

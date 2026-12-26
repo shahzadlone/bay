@@ -209,6 +209,18 @@ def exercise(bay, base, stop_review):
         send(b'n')
         expect(b'1/2  /atlas', first.encode(), b'q quit')
 
+        send(b's')
+        expect(b'Confirm start?', first.encode())
+        first_ws.parent.chmod(0o750)
+        try:
+            send(b'y')
+            expect(b'Inventory unavailable')
+            assert not (first_ws / 'control.sock').exists()
+        finally:
+            first_ws.parent.chmod(0o700)
+        send(b'R')
+        expect(b'> atlas-one', first.encode(), b'Enter open')
+
         # A missing registered workspace fails inventory validation. Keep the
         # old list read-only across two missed observations, then recover in place.
         first_ws.rename(base / 'missing')
@@ -394,6 +406,9 @@ def live_stop(bay, base, env, ident, run):
 
             previous = census()['shutdown']
             assert previous['reason'] == 'idle'
+            for op in (b'open', b'shell', b'start', b'watch'):
+                assert b'settings changed' in connect(b'selected stale ' + op).recv(1024)
+            assert not census()['primary']
             assert b'occupancy changed' in connect(b'reviewed invalid:stale stop').recv(1024)
             current = census()['shutdown']
             assert current['reason'] == 'idle' and current['epoch'] == previous['epoch']

@@ -278,10 +278,17 @@ fn configured_entry(cfg: &Config) -> bool {
     cfg.entry.kind != "shell" || !cfg.entry.argv.is_empty() || cfg.entry.cwd != "project:/"
 }
 
-pub(crate) fn handle(root: &Path, ws: &Path, args: &[String], review: Option<&str>) -> Result<()> {
+pub(crate) fn handle(
+    root: &Path,
+    ws: &Path,
+    selected: &Config,
+    args: &[String],
+    review: Option<&str>,
+) -> Result<()> {
     let guard = store::lock(ws)?;
     crate::migration::recover(ws)?;
     let cfg = config::load(root, ws)?;
+    require!(&cfg == selected, "workspace settings changed; review again");
     let command = args[0].as_str();
     let rest = &args[1..];
     if let Some(hash) = review {
