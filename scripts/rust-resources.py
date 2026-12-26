@@ -165,6 +165,22 @@ def exercise(bay, root, delegated):
                       ticks(viewer)-visible[1], 'clock ticks/s:', os.sysconf('SC_CLK_TCK'))
                 keys(b'\x1b[D')
                 view(b'Frozen 1/2', b'Read only')
+                keys(b't')
+                graph = view(b'Frozen 1/2', b'Cursor', b'Run RAM', b'Available', b't values', b'Read only')
+                assert b'private-marker' not in graph and b'1s per column' in graph
+                keys(b'\x1b[C')
+                view(b'Frozen 2/2', b'peak', b't values', b'Read only')
+                fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 8, 50, 0, 0))
+                os.kill(viewer, signal.SIGWINCH)
+                view(b'Frozen 2/2', b'Cursor', b'Run CPU', b'Read only')
+                keys(b'jj')
+                view(b'Frozen 2/2', b'Cursor', b'age ', b'\x1b[5;1H Run RAM',
+                     b'\x1b[6;1H    at ^ ', b'peak', b'Read only')
+                fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 21, 80, 0, 0))
+                os.kill(viewer, signal.SIGWINCH)
+                view(b'Frozen 2/2', b'Cursor', b'Available', b'Read only')
+                keys(b't')
+                view(b'Frozen 2/2', b'Run CPU', b't trends', b'Read only')
                 for mode in ('frozen', 'unfocused'):
                     if mode == 'unfocused':
                         # Resume first: focus loss alone must suspend collection.

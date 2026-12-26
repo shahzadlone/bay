@@ -205,6 +205,7 @@ def plain(bay, base, env, ids, run):
             step(b'plan\r', ids[1], b'Edits stay in this copy')
             step(b'settings\r', ids[1], b'Approved generation', b'bay config refresh --id ' + ids[1])
             step(b'git\r', ids[1], b'Not Git')
+            step(b'resources\r', ids[1], b'Host available', b'No running scope')
             step(b'routes\r', ids[1], b'No saved service routes.')
             step(b'stop\r', b'cannot launch')
             step(b'/absent\r', b'No matching')

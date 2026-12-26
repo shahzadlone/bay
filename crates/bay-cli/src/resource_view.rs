@@ -20,6 +20,8 @@ use std::{
 };
 use uuid::Uuid;
 
+mod trends;
+
 const PERIOD: Duration = Duration::from_secs(1);
 const WINDOW: usize = 60;
 
@@ -220,6 +222,7 @@ pub(crate) fn show(ws: &Path, cfg: &Config) -> Result<()> {
     let mut offset = 0usize;
     let mut scroll = 0usize;
     let mut frozen = false;
+    let mut chart = false;
     loop {
         let (width, height) = terminal::size()?;
         let limit = usize::from(width.saturating_sub(2));
@@ -254,9 +257,15 @@ pub(crate) fn show(ws: &Path, cfg: &Config) -> Result<()> {
         }
         let len = window.0.len();
         let reading = window.0[len - 1 - offset].aged(now_ms());
-        let rows = lines(&reading);
+        let rows = if chart {
+            trends::render(&window, offset, limit)
+        } else {
+            lines(&reading)
+        };
         let page = usize::from(height.saturating_sub(3));
         scroll = scroll.min(rows.len().saturating_sub(page));
+        let pinned = if chart { 3 } else { 0 };
+        let visible = rows[..pinned].iter().chain(rows[pinned + scroll..].iter());
         let mode = if frozen { "Frozen" } else { "Latest" };
         let mut out = io::stdout().lock();
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
@@ -268,14 +277,15 @@ pub(crate) fn show(ws: &Path, cfg: &Config) -> Result<()> {
                 cfg.name.escape_default()
             );
             write!(out, " {:.limit$}", title)?;
-            for (i, row) in rows.iter().skip(scroll).take(page).enumerate() {
+            for (i, row) in visible.take(page).enumerate() {
                 execute!(out, cursor::MoveTo(0, i as u16 + 1))?;
                 write!(out, " {row:.limit$}")?;
             }
             execute!(out, cursor::MoveTo(0, height - 2))?;
             write!(out, " Space freeze/resume  Left/Right sample  j/k rows")?;
             execute!(out, cursor::MoveTo(0, height - 1))?;
-            write!(out, " R refresh  Esc back   Read only")?;
+            let toggle = if chart { "values" } else { "trends" };
+            write!(out, " t {toggle}  R refresh  Esc back   Read only")?;
         }
         out.flush()?;
         drop(out);
@@ -293,6 +303,10 @@ pub(crate) fn show(ws: &Path, cfg: &Config) -> Result<()> {
             Event::Key(k) if k.kind == KeyEventKind::Press => match k.code {
                 KeyCode::Esc | KeyCode::Char('q') => return Ok(()),
                 KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => return Ok(()),
+                KeyCode::Char('t') if k.modifiers.is_empty() => {
+                    chart = !chart;
+                    scroll = 0;
+                }
                 KeyCode::Left => {
                     frozen = true;
                     offset = (offset + 1).min(len - 1);
@@ -321,6 +335,50 @@ pub(crate) fn show(ws: &Path, cfg: &Config) -> Result<()> {
 mod tests {
     use super::*;
     use crate::resources::{Metrics, Source};
+
+    #[test]
+    fn trends_align_gaps_zero_and_the_selected_reading() {
+        let mut window = Window::default();
+        let mut reading = resources::stopped(Uuid::new_v4());
+        reading.run_epoch = Some(Uuid::new_v4());
+        reading.state = State::Observed;
+        for (ms, cpu) in [(1000, Some(0.)), (2000, Some(50.)), (4100, Some(100.))] {
+            reading.monotonic_ms = ms;
+            reading.scope = Some(Metrics {
+                cpu_percent: cpu,
+                ..Default::default()
+            });
+            window.push(reading);
+        }
+        for width in [48, 78] {
+            let rows = trends::render(&window, 1, width);
+            assert!(rows[3].ends_with("_5?9"));
+            assert_eq!(rows[1].find('^'), rows[3].find('5'));
+            assert!(rows[4].contains("at ^ 50.0%   peak 100.0%"));
+            assert!(rows[5].ends_with("????"));
+            assert!(rows[3].len() <= width);
+        }
+    }
+
+    #[test]
+    fn cropped_and_same_second_readings_keep_the_minute_peak() {
+        let mut window = Window::default();
+        let mut value = resources::stopped(Uuid::new_v4());
+        for (ms, busy) in [(1000, 75.), (1100, 50.), (60_200, 25.)] {
+            value.monotonic_ms = ms;
+            value.host.cpu_busy_percent = Some(busy);
+            window.push(value);
+        }
+        for offset in 0..3 {
+            let rows = trends::render(&window, offset, 48);
+            assert!(rows[12].contains("peak 75.0%"));
+            assert!(rows.last().unwrap().contains(if offset == 0 {
+                "0s hidden"
+            } else {
+                "22s hidden"
+            }));
+        }
+    }
 
     #[test]
     fn missed_samples_age_without_zeroing_or_mixing_runs() {

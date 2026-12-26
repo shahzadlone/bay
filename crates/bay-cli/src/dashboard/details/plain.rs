@@ -1,5 +1,5 @@
 //! Cooked terminal, explicit refresh, no action dispatch or terminal controls.
-use super::super::{Inventory, Selection, access, line, observe, text};
+use super::super::{Inventory, Selection, access, current, line, observe, text};
 use crate::Result;
 use std::{
     io::{self, BufRead, Write},
@@ -47,7 +47,7 @@ pub(in crate::dashboard) fn browse(
     let mut input = String::new();
     let mut stdin = io::stdin().lock();
     loop {
-        print!("list | /text | plan | git | settings | routes | r | q > ");
+        print!("list | /text | plan | git | resources | settings | routes | r | q > ");
         io::stdout().flush()?;
         input.clear();
         if stdin.read_line(&mut input)? == 0 {
@@ -71,7 +71,7 @@ pub(in crate::dashboard) fn browse(
                     selection.filter(&inventory.items);
                 }
             }
-            "plan" | "settings" | "routes" | "git" => {
+            "plan" | "settings" | "routes" | "git" | "resources" => {
                 let Some(row) = selection.index.map(|i| &inventory.items[i]) else {
                     println!("No selection. Use / followed by a full ID.");
                     continue;
@@ -83,6 +83,15 @@ pub(in crate::dashboard) fn browse(
                     continue;
                 }
                 let report = match command {
+                    "resources" => {
+                        if let Ok(cfg) = current(root, row) {
+                            let ws = root.join("workspaces").join(id);
+                            crate::resource_view::report(&ws, &cfg, &[])?;
+                        } else {
+                            println!("Cannot inspect this snapshot. Refresh with r.");
+                        }
+                        continue;
+                    }
                     "plan" => super::plan(root, row),
                     "settings" => super::settings(root, row),
                     "routes" => access::review(root, row),
