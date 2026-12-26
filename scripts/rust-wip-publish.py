@@ -121,6 +121,8 @@ max_ttl_seconds = 600
         wip(*publish, 'test', '-n', ident=off, denied=True)
         wip(*publish, 'test', '-n', denied=True)
         wip('save')
+        shelf = root / 'wip' / wid
+        old_baseline = (shelf / 'latest.json').read_bytes()
         for label in ('../main', 'a/b', 'refs/heads/main', 'a.lock', 'a\n'):
             wip(*publish, label, '-n', denied=True)
         stale = wip(*publish, 'first', '-n')['plan_id']
@@ -150,8 +152,8 @@ max_ttl_seconds = 600
         assert len(server.requests) == 2
         assert wip('save')['publication'] == 'not-attempted'
         git('update-ref', ref + '-taken', saved['git_commit'], cwd=remote)
-        plan = wip(*publish, 'first-taken', '-n')['plan_id']
-        wip(*publish, 'first-taken', '--confirm', plan, denied=True)
+        replay = wip(*publish, 'first-taken', '-n')['plan_id']
+        wip(*publish, 'first-taken', '--confirm', replay, denied=True)
         assert len(server.requests) == 3 and git('rev-parse', ref + '-taken', cwd=remote) == saved['git_commit']
         plan = wip(*publish, 'second', '-n')['plan_id']
         second = wip(*publish, 'second', '--confirm', plan)['last_confirmed']
@@ -165,11 +167,83 @@ max_ttl_seconds = 600
         assert current['last_attempt']['reference'].endswith('/interrupted')
         assert git('rev-parse', current['last_attempt']['reference'], cwd=remote) == second['git_commit']
         assert len(server.requests) == 7 and wip('save', '--if-changed')['outcome'] == 'unchanged'
-        shelf = root / 'wip' / wid
         records = [json.loads(path.read_text()) for path in shelf.glob('ref-*.json')]
         assert {r['attempt']['reference'].split('/')[-1]: r['status'] for r in records} == {
             'first': 'confirmed', 'first-taken': 'attempted-unconfirmed',
             'second': 'confirmed', 'interrupted': 'attempted-unconfirmed'}
+        # No recurring policy yet. Missing evidence must not make a send look
+        # fresh or allow a new baseline at sequence 1.
+        summary = shelf / 'publication.json'
+        baseline = shelf / 'latest.json'
+        summary_bytes = summary.read_bytes()
+        baseline_bytes = baseline.read_bytes()
+        baseline.write_bytes(old_baseline)
+        assert wip('status')['publication'] == 'unavailable'
+        wip('save', denied=True)
+        wip(*publish, 'fresh', '-n', denied=True)
+        assert baseline.read_bytes() == old_baseline
+        inconsistent = json.loads(old_baseline)
+        inconsistent['latest']['sequence'] = current['latest']['sequence']
+        inconsistent['checksum'] = hashlib.sha256(
+            json.dumps(inconsistent['latest'], separators=(',', ':')).encode()).hexdigest()
+        baseline.write_text(json.dumps(inconsistent))
+        assert wip('status')['publication'] == 'unavailable'
+        wip('save', denied=True)
+        baseline.write_bytes(baseline_bytes)
+        # A matching summary and reservation set from another shelf is not
+        # evidence for this workspace, even with a newer local save.
+        other = root / 'wip' / off
+        for _ in range(current['latest']['sequence']):
+            wip('save', ident=off)
+        for original in [summary, *shelf.glob('ref-*.json')]:
+            (other / original.name).write_bytes(original.read_bytes())
+        assert wip('status', ident=off)['publication'] == 'unavailable'
+        local = wip('save', ident=off)
+        assert local['outcome'] == 'saved' and local['publication'] == 'unavailable'
+        for label in ('first-taken', 'second', 'interrupted'):
+            path = next(p for p in shelf.glob('ref-*.json')
+                        if json.loads(p.read_text())['attempt']['reference'].endswith('/' + label))
+            saved_record = path.read_bytes()
+            path.unlink()
+            assert wip('status')['publication'] == 'unavailable'
+            wip(*publish, label, '-n', denied=True)
+            wip(*publish, 'fresh', '-n', denied=True)
+            if label == 'first-taken':
+                wip(*publish, label, '--confirm', replay, denied=True)
+            else:
+                changed = json.loads(saved_record)
+                changed['status'] = 'confirmed' if label == 'interrupted' else 'attempted-unconfirmed'
+                path.write_text(json.dumps(changed))
+                assert wip('status')['publication'] == 'unavailable'
+            path.write_bytes(saved_record)
+            assert wip('status')['publication'] == 'attempted-unconfirmed'
+        baseline.unlink()
+        for remove_summary in (False, True):
+            if remove_summary:
+                summary.unlink()
+            missing = wip('status')
+            assert missing['outcome'] == 'missing-baseline' and missing['publication'] == 'unavailable'
+            wip('save', denied=True)
+            assert not baseline.exists()
+        baseline.write_bytes(baseline_bytes)
+        assert wip('status')['publication'] == 'unavailable'
+        assert wip('save', '--if-changed')['outcome'] == 'unchanged'
+        wip(*publish, 'fresh', '-n', denied=True)
+        summary.write_bytes(summary_bytes)
+        assert wip('status') == current and len(server.requests) == 7
+        legacy = json.loads(summary_bytes)[1]
+        del legacy['reservations']
+        checksum = hashlib.sha256(json.dumps(legacy, separators=(',', ':')).encode()).hexdigest()
+        summary.write_text(json.dumps([checksum, legacy]))
+        assert wip('status') == current
+        legacy_plan = wip(*publish, 'upgrade', '-n')['plan_id']
+        old_ref = next(p for p in shelf.glob('ref-*.json')
+                       if json.loads(p.read_text())['attempt']['reference'].endswith('/first-taken'))
+        old_ref.rename(base / 'hold-reservation')
+        wip(*publish, 'upgrade', '--confirm', legacy_plan, denied=True)
+        (base / 'hold-reservation').rename(old_ref)
+        assert wip(*publish, 'upgrade', '-n')['plan_id'] == legacy_plan
+        assert len(server.requests) == 7
         server.drop = False
 
         def denied(label, count):
@@ -247,11 +321,50 @@ max_ttl_seconds = 600
         assert wip(*tick)['outcome'] == 'unchanged'
         assert len(server.requests) == before
         (project / 'tracked-new').write_text('tomorrow')
+        prior_summary = summary.read_bytes()
+        prior_refs = set(shelf.glob('ref-*.json'))
         server.delay = True
         published = wip(*tick)
         server.delay = False
         assert published['schedule']['next_allowed'] >= server.before_reply + 300
         assert published['publication'] == 'confirmed'
+        assert 'reservations' in json.loads(summary.read_bytes())[1]
+        sent_summary = summary.read_bytes()
+        sent_baseline = baseline.read_bytes()
+        summary.unlink()
+        baseline.write_bytes(old_baseline)
+        wip('save', denied=True)
+        assert baseline.read_bytes() == old_baseline
+        baseline.write_bytes(sent_baseline)
+        summary.write_bytes(prior_summary)
+        new_ref, = set(shelf.glob('ref-*.json')) - prior_refs
+        new_ref.rename(base / 'sent-reservation')
+        assert wip('status')['publication'] == 'unavailable'
+        wip(*publish, 'fresh', '-n', denied=True)
+        wip(*schedule, '300', '-n', denied=True)
+        summary.write_bytes(sent_summary)
+        (base / 'sent-reservation').rename(new_ref)
+        archive = base / 'saved-publication'
+        archive.mkdir()
+        for path in [summary, *shelf.glob('ref-*.json')]:
+            path.rename(archive / path.name)
+        assert wip('status')['publication'] == 'unavailable'
+        wip(*publish, 'fresh', '-n', denied=True)
+        wip(*schedule, '300', '-n', denied=True)
+        sent_policy = policy_file.read_bytes()
+        legacy_policy = json.loads(sent_policy)[1]
+        del legacy_policy['last_confirmed']
+        checksum = hashlib.sha256(json.dumps(legacy_policy, separators=(',', ':')).encode()).hexdigest()
+        policy_file.write_text(json.dumps([checksum, legacy_policy]))
+        assert wip('status')['publication'] == 'unavailable'
+        wip('unschedule')
+        disabled = wip('status')
+        assert disabled['publication'] == 'unavailable' and disabled['schedule']['state'] == 'disabled'
+        wip(*publish, 'fresh', '-n', denied=True)
+        policy_file.write_bytes(sent_policy)
+        for path in archive.iterdir():
+            path.rename(shelf / path.name)
+        assert wip('status')['publication'] == 'confirmed'
         label = published['schedule']['last_label']
         assert label.startswith(f"daily-{published['latest']['sequence']:020}-") and len(label) == 59
         assert git('show', published['last_confirmed']['reference'] + ':tracked-new', cwd=remote) == 'tomorrow'

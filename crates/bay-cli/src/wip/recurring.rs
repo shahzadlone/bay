@@ -53,6 +53,8 @@ struct Schedule {
     credential: bay_broker::ContentPin,
     state: State,
     last_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_confirmed: Option<String>,
 }
 
 fn read(dir: &Path) -> Result<Option<Schedule>> {
@@ -69,12 +71,40 @@ fn read(dir: &Path) -> Result<Option<Schedule>> {
 }
 
 impl Schedule {
+    fn preserve_confirmation(&mut self) {
+        if self.last_confirmed.is_none() && self.next_allowed > 0 && self.state == State::Ready {
+            self.last_confirmed.clone_from(&self.last_label);
+        }
+    }
+
     fn put(&self, dir: &Path) -> Result<()> {
         store::put(
             &dir.join("schedule.json"),
             &serde_json::to_vec(&(config::digest(self)?, self))?,
         )
     }
+}
+
+pub(super) fn confirmation(dir: &Path, workspace: Uuid) -> Result<Option<String>> {
+    let Some(policy) = read(dir)? else {
+        return Ok(None);
+    };
+    require!(
+        policy.workspace == workspace,
+        "WIP schedule belongs to another workspace"
+    );
+    if policy.last_confirmed.is_some() {
+        return Ok(policy.last_confirmed);
+    }
+    // Legacy paused schedules can name a later failed attempt instead.
+    if policy.next_allowed > 0 && policy.state == State::Ready {
+        require!(
+            policy.last_label.is_some(),
+            "missing scheduled WIP confirmation"
+        );
+        return Ok(policy.last_label);
+    }
+    Ok(None)
 }
 
 pub(super) fn status(dir: &Path) -> Value {
@@ -92,6 +122,7 @@ pub(super) fn disable(dir: &Path, cfg: &Config) -> Result<()> {
             policy.workspace == cfg.id,
             "WIP schedule belongs to another workspace"
         );
+        policy.preserve_confirmation();
         policy.state = State::Disabled;
         policy.put(dir)?;
     }
@@ -152,6 +183,7 @@ pub(super) fn schedule(
         credential: destination.pin()?,
         state: State::Ready,
         last_label: None,
+        last_confirmed: None,
     };
     policy.put(dir)?;
     actions::output(
@@ -194,6 +226,9 @@ pub(super) fn tick(
     if policy.next_allowed > now()? {
         return super::report(dir, Some(save), "saved-too-early");
     }
+    // Verify the previous successful send before replacing its label.
+    publish::status(dir, Some(save))?;
+    policy.preserve_confirmation();
     let nonce = Uuid::new_v4().simple().to_string();
     let label = format!("{}{:020}-{nonce}", policy.prefix, save.sequence);
     // Kill at any point after this write leaves a paused schedule. No later
@@ -211,6 +246,7 @@ pub(super) fn tick(
     );
     let review = config::digest(&("scheduled-v1", &policy, save))?;
     publish::send(dir, save, route, &label, review, Some(&policy.credential))?;
+    policy.last_confirmed = Some(label);
     policy.next_allowed = now()? + policy.interval_seconds;
     policy.state = State::Ready;
     policy.put(dir)?;

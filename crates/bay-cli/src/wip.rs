@@ -226,8 +226,7 @@ fn report(dir: &Path, save: Option<&Save>, outcome: &str) -> Result<()> {
     }));
     report["outcome"] = json!(outcome);
     report["schedule"] = recurring::status(dir);
-    if save.is_none() && !report["schedule"].is_null() {
-        report["outcome"] = json!("missing-baseline");
+    if outcome == "missing-baseline" {
         report["publication"] = json!("unavailable");
     }
     report["latest"] = json!(save);
@@ -296,11 +295,16 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         return recurring::disable(&dir, cfg);
     }
     let prior = previous(&dir, cfg)?;
-    if prior.is_none() && args[0] != "status" {
+    if prior.is_none()
+        && (workspace::present(&dir.join("schedule.json"))?
+            || workspace::present(&dir.join("publication.json"))?
+            || publish::inventory(&dir)?.is_some())
+    {
         require!(
-            !workspace::present(&dir.join("schedule.json"))?,
+            args[0] == "status",
             "missing WIP baseline; restore the verified local shelf first"
         );
+        return report(&dir, None, "missing-baseline");
     }
     if args[0] == "tick" {
         recurring::check(&dir, cfg, &args[2])?;
@@ -358,6 +362,9 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     {
         revalidate()?;
         return report(&dir, prior.as_ref(), "unchanged");
+    }
+    if let Some(previous) = &prior {
+        publish::check_baseline(&dir, previous)?;
     }
     let sequence = prior
         .map_or(0, |s| s.sequence)
