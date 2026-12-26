@@ -288,8 +288,11 @@ pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
             "Use one private identity on this host to authenticate the complete record. No plaintext release, export or guest grant.",
         )
     };
-    let review = json!({"action":action,"workspace":cfg.id,"source":revision.binding.workspace,"restored_kit":revision.restored,"revision":opts.revision,"ciphertext_sha256":revision.ciphertext_sha256,"recipient_sha256":revision.recipient_sha256,"age_sha256":opts.age_sha256,"effect":effect});
-    let cursor = audit::operation_cursor(root, cfg.id, opts.revision, operation)?;
+    let mut review = json!({"action":action,"workspace":cfg.id,"source":revision.binding.workspace,"restored_kit":revision.restored,"revision":opts.revision,"ciphertext_sha256":revision.ciphertext_sha256,"recipient_sha256":revision.recipient_sha256,"age_sha256":opts.age_sha256,"effect":effect});
+    let (cursor, budget) = audit::operation_cursor(root, cfg.id, opts.revision, operation)?;
+    if let Some(budget) = budget {
+        review["validation_budget"] = json!(budget);
+    }
     let plan = config::digest(&(
         cfg,
         &review,

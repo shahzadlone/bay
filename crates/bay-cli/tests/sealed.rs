@@ -431,6 +431,24 @@ fn native_age_validation_returns_one_boolean_per_approved_record() {
         }
         out
     };
+    let budget = || -> Value {
+        let raw = lab.ok(&["sealed", "audit", "--budget", revision, "--id", &lab.id]);
+        assert!(!raw.contains("secret-field") && !raw.contains(text(&key)));
+        serde_json::from_str(&raw).unwrap()
+    };
+    assert_eq!(budget()["remaining"], 8);
+    assert!(
+        !lab.run(&[
+            "sealed",
+            "audit",
+            "--budget",
+            "00000000-0000-4000-8000-000000000000",
+            "--id",
+            &lab.id
+        ])
+        .status
+        .success()
+    );
     let preview = |data: &str| -> String {
         let out = call(data, &["-n"]);
         assert!(
@@ -439,6 +457,7 @@ fn native_age_validation_returns_one_boolean_per_approved_record() {
             String::from_utf8_lossy(&out.stderr)
         );
         let plan: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(plan["review"]["validation_budget"], budget());
         plan["plan_id"].as_str().unwrap().to_owned()
     };
     let valid = r#"{"secret-field":"test-value","ok":true,"n":42}"#;
@@ -456,6 +475,7 @@ fn native_age_validation_returns_one_boolean_per_approved_record() {
     );
     let plan = preview(valid);
     assert!(!call(wrong, &["--confirm", &plan]).status.success());
+    assert_eq!(budget()["remaining"], 8);
     let writer = File::options().write(true).open(&key).unwrap();
     assert!(!call(valid, &["--confirm", &plan]).status.success());
     drop(writer);
@@ -487,6 +507,15 @@ fn native_age_validation_returns_one_boolean_per_approved_record() {
         assert!(!call(data, &["--confirm", &approval]).status.success());
     }
     assert!(!call(valid, &["-n"]).status.success());
+    assert_eq!(
+        budget(),
+        serde_json::json!({"revision":revision,"limit":8,"completed":7,"unknown":1,"remaining":0})
+    );
+    let unresolved: Vec<Value> =
+        serde_json::from_str(&lab.ok(&["sealed", "audit", "--unknown", "--id", &lab.id])).unwrap();
+    assert_eq!(unresolved.len(), 1);
+    assert_eq!(unresolved[0]["outcome"], "unknown");
+    assert_eq!(unresolved[0]["revision"], revision);
     assert_eq!(
         lab.audit()
             .iter()

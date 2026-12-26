@@ -1490,6 +1490,8 @@ A successful operation prints only `true` or `false`; an error is **not** a nega
 
 This is a stopped, host-only operation. No guest route, network request, persistent grant, or use of inert kit records. Even one answer can reveal private information. Bay permits at most **eight** validation attempts per local revision, counting incomplete attempts after durable intent. Rejection before intent does not spend a use. The count lives in the host audit history; it cannot survive rollback of that history. A recovery proof is separate and cannot authorize validation.
 
+**Before spending an attempt**, check `review.validation_budget` in the validation preview. `remaining` includes the attempt being reviewed. Use `bay sealed audit --budget REVISION --id api` to check the same counts without a record or key, even after exhaustion. `unknown` attempts count against the limit; denied requests do not. `bay sealed audit --unknown --id api` lists incomplete decisions for all sealed operations. Neither command retries anything.
+
 For an independently recoverable copy, add `--portable` to **both** capture commands. Then approve the exact revision and a new file in a private folder outside Bay and its projects:
 
 ```sh

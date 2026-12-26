@@ -282,7 +282,7 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let cfg = config::load(root, ws)?;
     match args.get(1).map(String::as_str) {
         Some("list") if args.len() == 2 => actions::output(&receipts(root, cfg.id)?),
-        Some("audit") if args.len() == 2 => actions::output(&audit::list(root, cfg.id)?),
+        Some("audit") => audit::inspect(root, cfg.id, &args[2..]),
         Some("export") => export::run(root, &registry, &cfg, &args[1..]),
         Some("withdraw") => export::withdraw(root, &cfg, &args[1..]),
         Some("capture") => {

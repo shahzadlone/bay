@@ -94,7 +94,65 @@ pub(super) fn list(root: &Path, id: Uuid) -> Result<Vec<Decision>> {
 // Bind approval to all prior attempts for this revision. Even removing the
 // destination after a lost response cannot turn the old plan into a new grant.
 pub(super) fn cursor(root: &Path, id: Uuid, revision: Uuid) -> Result<String> {
-    operation_cursor(root, id, revision, Operation::Export)
+    Ok(operation_cursor(root, id, revision, Operation::Export)?.0)
+}
+
+const VALIDATION_LIMIT: usize = 8;
+
+#[derive(Serialize)]
+pub(super) struct Budget {
+    revision: Uuid,
+    limit: usize,
+    completed: usize,
+    unknown: usize,
+    remaining: usize,
+}
+
+fn attempts(root: &Path, id: Uuid, revision: Uuid, op: Operation) -> Result<Vec<Decision>> {
+    let mut events = list(root, id)?;
+    events.retain(|e| e.operation == op && e.revision == revision && e.outcome != Outcome::Denied);
+    Ok(events)
+}
+
+fn validation_budget(revision: Uuid, events: &[Decision]) -> Budget {
+    let unknown = events
+        .iter()
+        .filter(|e| e.outcome == Outcome::Unknown)
+        .count();
+    Budget {
+        revision,
+        limit: VALIDATION_LIMIT,
+        completed: events.len() - unknown,
+        unknown,
+        remaining: VALIDATION_LIMIT.saturating_sub(events.len()),
+    }
+}
+
+pub(super) fn inspect(root: &Path, id: Uuid, args: &[String]) -> Result<()> {
+    use crate::actions::output;
+    match args {
+        [] => output(&list(root, id)?),
+        [flag] if flag == "--unknown" => {
+            let mut events = list(root, id)?;
+            events.retain(|event| event.outcome == Outcome::Unknown);
+            output(&events)
+        }
+        [flag, value] if flag == "--budget" => {
+            let revision = Uuid::try_parse(value)
+                .map_err(|_| Error::Refused("expected sealed revision UUID".into()))?;
+            require!(
+                super::receipts(root, id)?
+                    .iter()
+                    .any(|row| row.receipt.revision == revision),
+                "expected a retained local sealed revision"
+            );
+            let events = attempts(root, id, revision, Operation::Validate)?;
+            output(&validation_budget(revision, &events))
+        }
+        _ => Err(Error::Refused(
+            "sealed audit [--unknown | --budget REVISION]".into(),
+        )),
+    }
 }
 
 pub(super) fn operation_cursor(
@@ -102,14 +160,14 @@ pub(super) fn operation_cursor(
     id: Uuid,
     revision: Uuid,
     op: Operation,
-) -> Result<String> {
-    let mut events = list(root, id)?;
-    events.retain(|e| e.operation == op && e.revision == revision && e.outcome != Outcome::Denied);
+) -> Result<(String, Option<Budget>)> {
+    let events = attempts(root, id, revision, op)?;
+    let budget = (op == Operation::Validate).then(|| validation_budget(revision, &events));
     require!(
-        op != Operation::Validate || events.len() < 8,
+        budget.as_ref().is_none_or(|b| b.remaining > 0),
         "validation budget exhausted for this sealed revision"
     );
-    config::digest(&events)
+    Ok((config::digest(&events)?, budget))
 }
 
 pub(super) struct Intent {
