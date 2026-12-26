@@ -10,6 +10,9 @@ pub(crate) struct Screen {
     // At most three bytes of a scalar or one incomplete escape sequence.
     partial: Vec<u8>,
     string: Option<u8>,
+    osc: [u8; 20],
+    used: usize,
+    activity: Option<char>,
     discard_csi: bool,
 }
 
@@ -47,9 +50,22 @@ impl Screen {
                 // OSC can grow without bound in a std-enabled VTE parser. No
                 // string payload is needed to paint cells. ST starts with ESC.
                 if matches!(byte, 0x18 | 0x1a | 0x1b) || (kind == b']' && byte == 7) {
+                    if kind == b']' && matches!(byte, 7 | 0x1b) {
+                        if let [b'0'..=b'2', b';', prefix @ ..] | [b';', prefix @ ..] =
+                            &self.osc[..self.used]
+                        {
+                            self.activity = super::title::activity(prefix);
+                        }
+                    }
+                    self.osc[..self.used].fill(0);
+                    self.used = 0;
                     self.string = None;
                     begin = i;
                 } else {
+                    if kind == b']' && self.used < self.osc.len() {
+                        self.osc[self.used] = byte;
+                        self.used += 1;
+                    }
                     continue;
                 }
             }
@@ -113,6 +129,11 @@ impl Screen {
             return Ok(());
         };
         let screen = parser.screen();
+        if let Some(glyph) = self.activity {
+            // Send a synthesized marker to the client's title filter. Never
+            // forward the original title, which may contain the user's text.
+            write!(out, "\x1b]2;π {glyph} \x07")?;
+        }
         if screen.alternate_screen() {
             // Exit only on a temporary copy. The actual application can switch
             // back after reattach and expects its former screen and cursor.
@@ -126,7 +147,7 @@ impl Screen {
         match self.string {
             // An inert OSC consumes the remaining bytes through BEL or ST;
             // other strings terminate on ST only. Never replay a title/query.
-            Some(b']') => out.write_all(b"\x1b]99999;"),
+            Some(b']') => super::title::resume(&self.osc[..self.used], out),
             Some(_) => out.write_all(b"\x1b^"),
             None if self.discard_csi => out.write_all(b"\x1b[? ?"),
             None => out.write_all(&self.partial),
@@ -165,6 +186,65 @@ mod tests {
                 assert_eq!(actual.bracketed_paste(), want.bracketed_paste());
             }
         }
+    }
+
+    #[test]
+    fn rejoin_mid_selector_cannot_reissue_a_terminal_query() {
+        for query in [b"\x1b]10;?\x07", b"\x1b]11;?\x07"] {
+            for split in 2..query.len() {
+                let mut screen = Screen::default();
+                screen.process(&query[..split]);
+                let mut frame = Vec::new();
+                screen.repaint(&mut frame).unwrap();
+                frame.extend_from_slice(&query[split..]);
+                let mut client = super::super::title::Title::new("amber".into());
+                let mut out = Vec::new();
+                client.forward(&frame, &mut out).unwrap();
+                assert!(!out.windows(query.len()).any(|s| s == query));
+            }
+        }
+    }
+
+    #[test]
+    fn idle_title_transition_survives_rejoin_at_every_byte() {
+        for title in ["\x1b];π > private\x07", "\x1b]2;π ⠹ private\x1b\\"] {
+            for split in 0..=title.len() {
+                let mut screen = Screen::default();
+                screen.process(b"\x1b]0;previous\x07");
+                screen.process(&title.as_bytes()[..split]);
+                let mut frame = Vec::new();
+                screen.repaint(&mut frame).unwrap();
+                assert!(!String::from_utf8_lossy(&frame).contains("private"));
+                let mut client = super::super::title::Title::new("amber".into());
+                let mut out = Vec::new();
+                client.forward(&frame, &mut out).unwrap();
+                client
+                    .forward(&title.as_bytes()[split..], &mut out)
+                    .unwrap();
+                let expected = if title.ends_with('\x07') {
+                    "amber > Bay"
+                } else {
+                    "amber ⠹ Bay"
+                };
+                let painted = String::from_utf8_lossy(&out);
+                assert!(
+                    painted.contains(expected) && !painted.contains("private"),
+                    "{split}: {painted:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn warm_rejoin_preserves_activity_without_replaying_private_titles() {
+        let mut screen = Screen::default();
+        for byte in "\x1b]2;π ⠹ private/path\x1b\\\x1b]10;?\x07".as_bytes() {
+            screen.process(std::slice::from_ref(byte));
+        }
+        let mut frame = Vec::new();
+        screen.repaint(&mut frame).unwrap();
+        assert!(frame.starts_with("\x1b]2;π ⠹ \x07".as_bytes()));
+        assert!(!String::from_utf8_lossy(&frame).contains("private"));
     }
 
     #[test]

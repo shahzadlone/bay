@@ -24,6 +24,51 @@ enum State {
     End,
 }
 
+pub(super) fn activity(prefix: &[u8]) -> Option<char> {
+    // An incomplete selector in a repaint is wrapped in a title so its
+    // continuation can never issue a query on the newly attached terminal.
+    let prefix = match prefix {
+        [b';', b'0'..=b'2', b';', rest @ ..] | [b';', b';', rest @ ..] => rest,
+        _ => prefix,
+    };
+    let tail = prefix.strip_prefix("π ".as_bytes())?;
+    let end = tail.iter().position(|&x| x == b' ')?;
+    let item = std::str::from_utf8(&tail[..end]).ok()?;
+    let glyph = item.chars().next()?;
+    matches!(glyph, '>' | '!' | ':' | '\u{2800}'..='\u{28ff}').then_some(glyph)
+}
+
+// Reconstruct only the public part of an unfinished title. In particular, a
+// join after the marker needs no bytes from the prompt that follows it.
+pub(super) fn resume(osc: &[u8], out: &mut impl Write) -> io::Result<()> {
+    let prefix = match osc {
+        [] | [b'0'..=b'2'] => {
+            out.write_all(b"\x1b]2;;")?;
+            return out.write_all(osc);
+        }
+        [b'0'..=b'2', b';', rest @ ..] | [b';', rest @ ..] => rest,
+        _ => return out.write_all(b"\x1b]99999;"),
+    };
+    out.write_all(b"\x1b]2;")?;
+    if let Some(marker) = activity(prefix) {
+        return write!(out, "π {marker} ");
+    }
+    if "π ".as_bytes().starts_with(prefix)
+        || matches!(
+            prefix.strip_prefix("π ".as_bytes()),
+            Some(
+                [b'>' | b'!' | b':']
+                    | [0xe2]
+                    | [0xe2, 0xa0..=0xa3]
+                    | [0xe2, 0xa0..=0xa3, 0x80..=0xbf]
+            )
+        )
+    {
+        return out.write_all(prefix);
+    }
+    out.write_all(b"|")
+}
+
 impl Title {
     pub fn new(label: String) -> Self {
         Self {
@@ -36,15 +81,7 @@ impl Title {
 
     pub fn set(&self, out: &mut impl Write) -> io::Result<()> {
         let prefix = &self.glyph[..self.used];
-        let marker = prefix.strip_prefix("π ".as_bytes()).and_then(|tail| {
-            let end = tail.iter().position(|&x| x == b' ')?;
-            let item = std::str::from_utf8(&tail[..end]).ok()?;
-            matches!(
-                item.chars().next()?,
-                '>' | '!' | ':' | '\u{2800}'..='\u{28ff}'
-            )
-            .then(|| item.chars().next().unwrap())
-        });
+        let marker = activity(prefix);
         write!(
             out,
             "\x1b]2;{} {} Bay\x07",
