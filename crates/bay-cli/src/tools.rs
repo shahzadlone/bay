@@ -59,7 +59,7 @@ impl Inventory {
             for marker in ["scope", "control.sock", "machine.json"] {
                 require!(
                     matches!(ws.join(marker).symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound),
-                    "stop and recover all workspaces before restoring tools"
+                    "stop and recover all workspaces before verifying or restoring tools"
                 );
             }
         }
@@ -106,6 +106,9 @@ fn stamp(m: &Metadata) -> (u64, u64, i64, i64) {
 }
 
 pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
+    if args == ["verify"] {
+        return verify(root);
+    }
     if let [verb, pin, flag, source, approval @ ..] = args {
         if verb == "restore" && flag == "--from" {
             return restore(root, owner, pin, Path::new(source), approval);
@@ -121,7 +124,7 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(Error::Refused(
-                "tool list | tool prune SHA256 | tool restore SHA256 --from FILE (review changes with -n)".into(),
+                "tool list | tool verify | tool prune SHA256 | tool restore SHA256 --from FILE (review changes with -n)".into(),
             ));
         }
     };
@@ -182,6 +185,40 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
     rustix::fs::unlinkat(&dir, pin.as_str(), rustix::fs::AtFlags::empty())?;
     dir.sync_all()?;
     actions::output(&json!({"removed":pin,"bytes":meta.len()}))
+}
+
+fn verify(root: &Path) -> Result<()> {
+    let _registry = store::lock(root)?;
+    let inventory = Inventory::scan(root, true)?;
+    let objects = root.join("tool-store");
+    let store = present(&objects);
+    let mut rows = BTreeMap::new();
+    let mut complete = true;
+    for (digest, mut pins) in inventory.pins {
+        pins.sort_unstable();
+        let state = match &store {
+            Err(_) => "unverified",
+            Ok(false) => "missing",
+            Ok(true)
+                if objects
+                    .join(&digest)
+                    .symlink_metadata()
+                    .is_err_and(|error| error.kind() == ErrorKind::NotFound) =>
+            {
+                "missing"
+            }
+            Ok(true) if bay_sandbox::tools::verify_object(&objects, &digest).is_ok() => "verified",
+            Ok(true) => "unverified",
+        };
+        complete &= state == "verified";
+        rows.insert(digest, json!({"state":state,"pins":pins}));
+    }
+    actions::output(&rows)?;
+    require!(
+        complete,
+        "shared tools incomplete; restore missing objects and investigate unverified entries"
+    );
+    Ok(())
 }
 
 fn restore(root: &Path, owner: &str, pin: &str, source: &Path, approval: &[String]) -> Result<()> {

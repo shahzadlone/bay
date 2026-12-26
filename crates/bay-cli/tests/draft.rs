@@ -2553,6 +2553,51 @@ fn quarantined_tool_pins_hold_until_explicit_purge() {
 }
 
 #[test]
+fn tool_verify_reports_all_missing_and_changed_objects_even_with_multiple_consumers() {
+    let f = Fixture::new();
+    assert_eq!(f.json(&["tool", "verify"]), serde_json::json!({}));
+    for name in ["east", "west"] {
+        f.ok(&[
+            "enroll",
+            name,
+            "--empty",
+            "--omp-binary",
+            "/usr/bin/true",
+            "--pi-binary",
+            "/usr/bin/false",
+            "--gents-binary",
+            "/usr/bin/printf",
+            "--yes",
+        ]);
+    }
+    let recipe: toml::Table = toml::from_str(&f.ok(&["recipe", "--id", "east"])).unwrap();
+    let digest = |name: &str| recipe["tools"][name].as_str().unwrap();
+    let store = f.root.join("tool-store");
+    let verify = ["tool", "verify"];
+    let clean = f.json(&verify);
+    for name in ["omp", "pi", "gents"] {
+        assert_eq!(clean[digest(name)]["state"], "verified");
+        assert_eq!(clean[digest(name)]["pins"].as_array().unwrap().len(), 2);
+    }
+    fs::remove_file(store.join(digest("omp"))).unwrap();
+    fs::set_permissions(store.join(digest("pi")), fs::Permissions::from_mode(0o700)).unwrap();
+    let result = f.run(&verify);
+    assert!(!result.status.success());
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report[digest("omp")]["state"], "missing");
+    assert_eq!(report[digest("pi")]["state"], "unverified");
+    assert_eq!(report[digest("gents")]["state"], "verified");
+    assert!(!store.join(digest("omp")).exists());
+    fs::set_permissions(&store, fs::Permissions::from_mode(0o755)).unwrap();
+    let result = f.run(&verify);
+    assert!(!result.status.success());
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    for name in ["omp", "pi", "gents"] {
+        assert_eq!(report[digest(name)]["state"], "unverified");
+    }
+}
+
+#[test]
 fn offline_tool_restore_requires_exact_bytes_and_the_reviewed_pin_set() {
     let f = Fixture::new();
     let source = "/usr/bin/true";
@@ -2671,6 +2716,12 @@ fn shared_tools_are_private_and_replacement_invalidates_every_reference() {
     fs::write(&source, altered).unwrap();
     fs::set_permissions(&source, fs::Permissions::from_mode(0o500)).unwrap();
     fs::rename(&source, object).unwrap();
+    let result = f.run(&["tool", "verify"]);
+    assert!(!result.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()[&pin]["state"],
+        "unverified"
+    );
     for project in ["first", "second"] {
         f.bad(&["recipe", "--id", project]);
         f.bad(&["manifest", "--id", project]);

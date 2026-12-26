@@ -88,7 +88,7 @@ pub fn stage(store: &Path, stage: &Path, name: &str, input: File, digest: &str) 
     }
     let dir = private_store(store)?;
     let path = Path::new(digest);
-    let mut file = match below(&dir, path, READ) {
+    let file = match below(&dir, path, READ) {
         Ok(file) => file,
         Err(Errno::NOENT) => {
             let tmp = staged_object(store, input, digest)?;
@@ -105,10 +105,7 @@ pub fn stage(store: &Path, stage: &Path, name: &str, input: File, digest: &str) 
         }
         Err(e) => return Err(e.into()),
     };
-    let before = object(&file)?;
-    if hash(&mut file)? != digest || object(&file)? != before {
-        return Err(Error::StagedTool);
-    }
+    let before = verify_bytes(file, digest)?;
     File::open(store)?.sync_all()?;
     publish(stage, name, digest, before)
 }
@@ -127,6 +124,23 @@ fn staged_object(store: &Path, mut input: File, digest: &str) -> Result<tempfile
         return Err(Error::StagedTool);
     }
     Ok(tmp)
+}
+
+/// Verify one shared object from scratch, including its launch-time metadata.
+pub fn verify_object(store: &Path, digest: &str) -> Result<()> {
+    if !valid(digest) {
+        return Err(Error::StagedTool);
+    }
+    let dir = private_store(store)?;
+    verify_bytes(below(&dir, Path::new(digest), READ)?, digest).map(drop)
+}
+
+fn verify_bytes(mut file: File, digest: &str) -> Result<Stamp> {
+    let before = object(&file)?;
+    if hash(&mut file)? != digest || object(&file)? != before {
+        return Err(Error::StagedTool);
+    }
+    Ok(before)
 }
 
 /// Restore independent bytes without replacing any object or changing a pin.

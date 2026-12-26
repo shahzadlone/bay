@@ -1319,6 +1319,8 @@ The second command previews rollback after removal or an upgrade. This requires 
 
 New OMP, Pi and Gents installations share one executable per SHA-256 in `$BAY_HOME/tool-store`. Each workspace gets a private pin, not a writable link. Process, Container and gVisor open the approved object read-only. The host account and registry are trusted: Bay compares device, inode, size and change time at launch and rehashes changed objects. Missing or corrupt objects block launch. Stop affected workspaces and restore the exact verified bytes under the original digest with mode `0500`; never edit a running object. Recipe inspection rehashes the bytes. Old standalone installations remain private until replaced. No automatic object deletion or cross-account sharing.
 
+**Check shared executables offline.** After stopping all runs, `bay tool verify` rehashes each referenced shared executable once, not once per Bay. The JSON groups pins by digest. `verified` means the object passed the local content, ownership and mode checks, not that the publisher is trustworthy. `missing` means no file was found. `unverified` means Bay could not verify the existing path. Either problem returns a nonzero exit status after reporting all digests. An unreadable pin or busy workspace prevents a complete inventory. This check excludes unreferenced objects, private standalone executables and tools inside VM images.
+
 **Recover a missing executable.** Stop all Bays and Trials in the registry. Use a digest from an independently verified recipe and a matching binary from your offline bundle. Review every listed workspace, Trial and trashed Bay: restoring the object makes it available to all those pins. This does not launch anything or change permissions granted to the tools.
 
 ```sh
