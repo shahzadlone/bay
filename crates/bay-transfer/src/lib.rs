@@ -112,6 +112,8 @@ pub enum Error {
     Space,
     #[error("transfer ID, source generation, destination or private staging does not match")]
     Transfer,
+    #[error("transfer exceeds the authorized chunk range")]
+    ProgressLimit,
     #[error("transfer chunk failed its length or checksum check; staging not published")]
     Chunk,
 }

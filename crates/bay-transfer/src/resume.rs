@@ -113,24 +113,28 @@ impl Progress {
 /// a transfer, resume it or select another receipt from a client request.
 pub struct TransferObserver(Args);
 
+#[derive(clap::Parser)]
+#[command(name = "bay adapter transfer")]
+struct Binding {
+    #[arg(long)]
+    key: PathBuf,
+    #[arg(long)]
+    out: PathBuf,
+    #[arg(long)]
+    resume: Uuid,
+    #[arg(long)]
+    sha256: Option<String>,
+    archive: PathBuf,
+}
+
 impl TransferObserver {
     pub fn bind(args: &[String]) -> Result<Self> {
         use clap::Parser;
-        #[derive(Parser)]
-        #[command(name = "bay adapter transfer")]
-        struct Binding {
-            #[arg(long)]
-            key: PathBuf,
-            #[arg(long)]
-            out: PathBuf,
-            #[arg(long)]
-            resume: Uuid,
-            #[arg(long)]
-            sha256: Option<String>,
-            archive: PathBuf,
-        }
-        let host = Binding::try_parse_from(args)?;
-        Ok(Self(Args {
+        Ok(Self::new(Binding::try_parse_from(args)?))
+    }
+
+    fn new(host: Binding) -> Self {
+        Self(Args {
             key: host.key,
             out: host.out,
             archive: host.archive,
@@ -142,7 +146,7 @@ impl TransferObserver {
             inspect: true,
             bytes_per_second: None,
             max_chunks: None,
-        }))
+        })
     }
 
     pub fn matches(&self, id: Uuid) -> bool {
@@ -156,11 +160,34 @@ impl TransferObserver {
 
 /// Explicit launcher authority for one already pinned journal. Never offered
 /// by the read-only transfer observer.
-pub struct TransferStep(TransferObserver);
+pub struct TransferStep {
+    observer: TransferObserver,
+    through_chunk: Option<NonZeroU64>,
+}
+
+fn required_chunk(offset: u64, size: u64) -> u64 {
+    if offset == size {
+        size.div_ceil(CHUNK)
+    } else {
+        offset / CHUNK + 1
+    }
+}
 
 impl TransferStep {
     pub fn bind(args: &[String]) -> Result<Self> {
-        let mut observer = TransferObserver::bind(args)?;
+        use clap::Parser;
+        #[derive(Parser)]
+        #[command(name = "bay adapter advance")]
+        struct Advance {
+            #[command(flatten)]
+            host: Binding,
+            #[arg(long)]
+            through_chunk: Option<NonZeroU64>,
+            #[arg(long)]
+            bytes_per_second: Option<NonZeroU64>,
+        }
+        let opts = Advance::try_parse_from(args)?;
+        let mut observer = TransferObserver::new(opts.host);
         if !observer
             .0
             .sha256
@@ -170,15 +197,19 @@ impl TransferStep {
             return Err(Error::WrongDigest);
         }
         observer.0.max_chunks = NonZeroU64::new(1);
-        Ok(Self(observer))
+        observer.0.bytes_per_second = opts.bytes_per_second;
+        Ok(Self {
+            observer,
+            through_chunk: opts.through_chunk,
+        })
     }
 
     pub fn observer(&self) -> &TransferObserver {
-        &self.0
+        &self.observer
     }
 
     pub fn advance(&self, root: &Path, expected: u64) -> Result<Option<Vec<u8>>> {
-        let args = &self.0.0;
+        let args = &self.observer.0;
         let key = storage::key(&args.key)?;
         let plan = Plan::new(root, args)?;
         let stage = Stage::resume(&plan, &key, false)?;
@@ -197,7 +228,16 @@ impl TransferStep {
         if expected != offset {
             return Ok(None);
         }
-        let progress = stage.publish_step(&plan, args, &key)?;
+        // Absolute ceiling survives reconnect. A staged final chunk still
+        // needs its own authorization before publishing, even at exact MiB.
+        let requested = required_chunk(offset, plan.size);
+        if self
+            .through_chunk
+            .is_some_and(|limit| requested > limit.get())
+        {
+            return Err(Error::ProgressLimit);
+        }
+        let progress = stage.publish_step(&plan, args, &key, present)?;
         let observed = Progress::new(
             plan.id,
             plan.size,
@@ -494,8 +534,7 @@ impl Stage {
         Ok(keep)
     }
 
-    fn copy(&mut self, plan: &Plan, args: &Args) -> Result<Progress> {
-        let present = self.payload.metadata()?.len();
+    fn copy(&mut self, plan: &Plan, args: &Args, present: u64) -> Result<Progress> {
         if present > plan.size {
             return Err(Error::Chunk);
         }
@@ -603,11 +642,17 @@ impl Stage {
         Ok(())
     }
 
-    fn publish_step(mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Progress> {
+    fn publish_step(
+        mut self,
+        plan: &Plan,
+        args: &Args,
+        key: &[u8; 32],
+        present: u64,
+    ) -> Result<Progress> {
         let progress = if self.published {
             Progress::new(plan.id, plan.size, plan.size, plan.size)
         } else {
-            self.copy(plan, args)?
+            self.copy(plan, args, present)?
         };
         if progress.missing_bytes == 0 {
             self.finish(plan, args, key)?;
@@ -655,5 +700,19 @@ pub(super) fn transfer(root: &Path, args: &Args) -> Result<Progress> {
     if observe || args.cancel {
         return stage.inspect(&plan, args, &key);
     }
-    stage.publish_step(&plan, args, &key)
+    let present = stage.payload.metadata()?.len();
+    stage.publish_step(&plan, args, &key, present)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CHUNK, required_chunk};
+
+    #[test]
+    fn publication_requires_the_last_chunk_not_an_extra_one() {
+        assert_eq!(required_chunk(CHUNK, CHUNK), 1);
+        assert_eq!(required_chunk(CHUNK, CHUNK + 1), 2);
+        assert_eq!(required_chunk(CHUNK + 1, CHUNK + 1), 2);
+        assert_eq!(required_chunk(2 * CHUNK, 2 * CHUNK), 2);
+    }
 }

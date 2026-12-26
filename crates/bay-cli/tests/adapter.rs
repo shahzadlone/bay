@@ -682,6 +682,12 @@ fn group_graph_requires_owner_and_revision_but_never_starts_the_member() {
 
 #[test]
 fn advancing_a_pinned_copy_is_offset_bound_across_reconnects() {
+    for staged in [false, true] {
+        advance_pinned_copy(staged);
+    }
+}
+
+fn advance_pinned_copy(fully_staged: bool) {
     use bay_execution::{TRANSFER_ADVANCE, TRANSFER_INSPECT, TransferPhase};
     use std::os::unix::fs::PermissionsExt;
     let h = Host::new();
@@ -729,8 +735,26 @@ fn advancing_a_pinned_copy_is_offset_bound_across_reconnects() {
         h.connect().call(action(&owner), &[]).0.state,
         State::Unsupported
     );
+    for option in ["--through-chunk", "--bytes-per-second"] {
+        for (kind, number) in [("transfer", "1"), ("advance", "0")] {
+            let result = h
+                .command()
+                .args(["adapter", kind])
+                .args(&args[1..])
+                .args([option, number])
+                .output()
+                .unwrap();
+            assert!(!result.status.success() && result.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&result.stderr).contains(option));
+        }
+    }
     args[0] = "advance";
-    let mut step = h.pipe(&args, TRANSFER_ADVANCE);
+    let bounded = [
+        &args[..],
+        &["--through-chunk", "2", "--bytes-per-second", "4194304"],
+    ]
+    .concat();
+    let mut step = h.pipe(&bounded, TRANSFER_ADVANCE);
     assert_eq!(step.call(action("foreign"), &[]).0.state, State::Stale);
     assert_eq!(
         step.call(action(&owner), b"extra").0.state,
@@ -740,6 +764,7 @@ fn advancing_a_pinned_copy_is_offset_bound_across_reconnects() {
     let mut staged = fs::OpenOptions::new().append(true).open(&payload).unwrap();
     staged.write_all(&bytes[1 << 20..(1 << 20) + 13]).unwrap();
     drop(staged);
+    let start = Instant::now();
     assert_eq!(
         step.client
             .advance_transfer(&owner, &prior)
@@ -747,16 +772,61 @@ fn advancing_a_pinned_copy_is_offset_bound_across_reconnects() {
             .verified_bytes,
         2 << 20
     );
-    drop(step);
-    let mut step = h.pipe(&args, TRANSFER_ADVANCE);
+    assert!(start.elapsed() >= Duration::from_millis(249));
+    for mut limited in [step, h.pipe(&bounded, TRANSFER_ADVANCE)] {
+        let observed = limited.client.inspect_transfer(&owner, transfer).unwrap();
+        assert_eq!(observed.verified_bytes, 2 << 20);
+        assert!(matches!(
+            limited.client.advance_transfer(&owner, &observed),
+            Err(bay_execution::Error::Transfer(State::PolicyDenied))
+        ));
+        assert_eq!(payload.metadata().unwrap().len(), 2 << 20);
+    }
+    let mut torn = fs::OpenOptions::new().append(true).open(&payload).unwrap();
+    torn.write_all(&bytes[2 << 20..(2 << 20) + 27]).unwrap();
+    drop(torn);
+    let mut capped = h.pipe(&bounded, TRANSFER_ADVANCE);
+    let partial = capped.client.inspect_transfer(&owner, transfer).unwrap();
+    assert!(matches!(
+        capped.client.advance_transfer(&owner, &partial),
+        Err(bay_execution::Error::Transfer(State::PolicyDenied))
+    ));
+    let maximum = u64::MAX.to_string();
+    let expanded = [
+        &args[..],
+        &["--through-chunk", &maximum, "--bytes-per-second", &maximum],
+    ]
+    .concat();
+    let mut step = h.pipe(&expanded, TRANSFER_ADVANCE);
     assert_eq!(step.call(action(&owner), &[]).0.state, State::Stale);
-    assert_eq!(payload.metadata().unwrap().len(), 2 << 20);
+    assert_eq!(payload.metadata().unwrap().len(), (2 << 20) + 27);
     assert!(!out.exists());
     let progress = step.client.inspect_transfer(&owner, transfer).unwrap();
     let next = step.client.advance_transfer(&owner, &progress).unwrap();
     assert_eq!(next.verified_bytes, 3 << 20);
     assert!(!out.exists());
-    let complete = step.client.advance_transfer(&owner, &next).unwrap();
+    if !fully_staged {
+        let complete = step.client.advance_transfer(&owner, &next).unwrap();
+        assert_eq!(complete.phase, TransferPhase::Complete);
+        assert!(step.client.advance_transfer(&owner, &next).is_err());
+        assert_eq!(fs::read(out).unwrap(), bytes);
+        return;
+    }
+    let mut staged = fs::OpenOptions::new().append(true).open(&payload).unwrap();
+    staged.write_all(&bytes[3 << 20..]).unwrap();
+    staged.sync_all().unwrap();
+    drop(staged);
+    let mut limited = h.pipe(&bounded, TRANSFER_ADVANCE);
+    let staged = limited.client.inspect_transfer(&owner, transfer).unwrap();
+    assert_eq!(staged.phase, TransferPhase::Staged);
+    assert!(matches!(
+        limited.client.advance_transfer(&owner, &staged),
+        Err(bay_execution::Error::Transfer(State::PolicyDenied))
+    ));
+    assert!(!out.exists());
+    let exact = [&args[..], &["--through-chunk", "4"]].concat();
+    let mut step = h.pipe(&exact, TRANSFER_ADVANCE);
+    let complete = step.client.advance_transfer(&owner, &staged).unwrap();
     assert_eq!(complete.phase, TransferPhase::Complete);
     assert!(step.client.advance_transfer(&owner, &next).is_err());
     assert_eq!(fs::read(out).unwrap(), bytes);

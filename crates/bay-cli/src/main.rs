@@ -93,7 +93,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter terminals UUID             read-only terminal counts, no attachment rights
   bay adapter status UUID [--git]        read-only compact status; Git opt-in at launch
   bay adapter transfer --resume ID --key KEY --out DEST ARCHIVE    read-only observation pipe
-  bay adapter advance --resume ID --sha256 SHA --key KEY --out DEST ARCHIVE    one chunk per request
+  bay adapter advance --resume ID --sha256 SHA --key KEY --out DEST [--through-chunk N] [--bytes-per-second BYTES] ARCHIVE
   bay trial create | list | inspect | exec | import | promote | discard
   bay wip save [--if-changed] | status   verified local Git bundle, separate from checkpoints
   bay wip publish --account SLOT --label LABEL (-n | --confirm PLAN)   create a private WIP ref

@@ -262,6 +262,7 @@ fn transfer_request(
             State::Ready
         }
         Ok(None) => State::Stale,
+        Err(bay_transfer::Error::ProgressLimit) => State::PolicyDenied,
         Err(_) => State::SetupFailed,
     }
 }
