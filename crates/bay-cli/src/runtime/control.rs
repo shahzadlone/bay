@@ -27,7 +27,7 @@ impl Run<'_> {
             "terminal unavailable or viewer limit reached"
         );
         writeln!(s, "attached {}", Uuid::new_v4())?;
-        s.write_all(self.tail.make_contiguous())?;
+        self.screen.repaint(s)?;
         self.watchers.push(s.try_clone()?);
         // A replacement viewer can leave the count unchanged between reviews.
         self.admissions += 1;
@@ -37,7 +37,7 @@ impl Run<'_> {
         let token = Uuid::new_v4();
         let socket = s.try_clone()?;
         writeln!(s, "attached {token}")?;
-        s.write_all(self.tail.make_contiguous())?;
+        self.screen.repaint(s)?;
         self.writer = Some(socket);
         self.lease = token;
         Ok(())
@@ -60,14 +60,20 @@ impl Run<'_> {
                 self.capture("reattach", None)?;
             }
             let shell = self.shells.iter_mut().find(|sh| sh.id == id).unwrap();
+            writeln!(s, "attached {id}")?;
+            shell.screen.repaint(s)?;
             shell.stream = Some(s.try_clone()?);
             self.admissions += 1;
-            writeln!(s, "attached {id}")?;
             return Ok(false);
         }
         if choice == "leaving" {
             if let Some(shell) = self.shells.iter_mut().find(|sh| sh.id == id) {
                 require_writer(shell.stream.as_ref(), s)?;
+                terminal::drain_input(
+                    shell.stream.as_mut().unwrap(),
+                    &mut shell.master,
+                    &mut shell.screen,
+                )?;
                 shell.stream = None;
                 writeln!(s, "detach")?;
                 return Ok(false);
@@ -105,6 +111,7 @@ impl Run<'_> {
                 let id = Uuid::new_v4();
                 self.shells.push(Shell {
                     id,
+                    screen: Default::default(),
                     master,
                     child,
                     stream: Some(s.try_clone()?),
@@ -112,6 +119,9 @@ impl Run<'_> {
                 writeln!(s, "attached {id}")?;
             }
             "leaving" => {
+                if let Some((master, _)) = &mut self.job {
+                    terminal::drain_input(self.writer.as_mut().unwrap(), master, &mut self.screen)?;
+                }
                 if let Some(p) = &self.pending {
                     writeln!(s, "host client {} request {}", p.pid, p.id)?;
                 } else if self.cfg.lifecycle.on_detach == "stop"

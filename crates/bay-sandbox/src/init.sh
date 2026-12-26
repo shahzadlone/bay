@@ -12,7 +12,7 @@ if [[ -n ${BAY_BROKER_URL-} ]]; then
     (
         if [[ $handshake != -1 ]]; then exec {handshake}>&-; fi
         exec /opt/bay/libexec/relay TCP4-LISTEN:48891,bind=127.0.0.1,fork,max-children=32 UNIX-CONNECT:/run/bay/model.sock
-    ) </dev/null &
+    ) </dev/null 2>/dev/null &
     relay=$!
     # Wait for LISTEN in this otherwise empty network namespace without
     # opening a spurious connection to the broker or consuming a request.

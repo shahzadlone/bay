@@ -1,5 +1,8 @@
+mod screen;
+mod title;
 use crate::Result;
 use crossterm::terminal as tty;
+pub(crate) use screen::Screen;
 use std::{
     fs::File,
     io::{self, IsTerminal, Read, Write},
@@ -30,7 +33,7 @@ pub(crate) fn open(mut command: Command, omp: Option<&std::path::Path>) -> Resul
             &mut slave,
             std::ptr::null_mut(),
             std::ptr::null(),
-            &size((100, 30)),
+            &size(screen::INITIAL),
         ) != 0
         {
             return Err(io::Error::last_os_error().into());
@@ -98,6 +101,12 @@ pub(crate) fn wait(fds: &mut [libc::pollfd], millis: i32) -> Result<()> {
 struct Raw;
 impl Drop for Raw {
     fn drop(&mut self) {
+        // A disappearing PTY can leave a partial string, alternate screen,
+        // hidden cursor or mouse reporting active in the operator terminal.
+        let mut output = io::stdout().lock();
+        let _ = output.write_all(b"\x18\x1b[?2026l\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b[?25h\x1b[0m");
+        let _ = output.write_all(b"\x1b[23;2t");
+        let _ = output.flush();
         let _ = tty::disable_raw_mode();
     }
 }
@@ -108,6 +117,7 @@ pub(crate) fn attach(
     ws: &std::path::Path,
     lease: uuid::Uuid,
     on_detach: bool,
+    label: String,
 ) -> Result<()> {
     require!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
@@ -123,11 +133,15 @@ pub(crate) fn attach(
     let mut last = (0, 0);
     let mut buf = [0; 8192];
     let mut input = io::stdin().lock();
-    let mut output = io::stdout().lock();
+    let mut output = io::BufWriter::new(io::stdout().lock());
+    let mut title = title::Title::new(label);
+    output.write_all(b"\x1b[22;2t")?;
+    title.set(&mut output)?;
+    output.flush()?;
     loop {
         if !watch {
             let now = tty::size()?;
-            if now != last {
+            if now != last && now.0 != 0 && now.1 != 0 {
                 let (x, y) = (now.0.to_be_bytes(), now.1.to_be_bytes());
                 stream.write_all(&[0, x[0], x[1], y[0], y[1]])?;
                 last = now;
@@ -139,7 +153,7 @@ pub(crate) fn attach(
             if n == 0 {
                 break;
             }
-            output.write_all(&buf[..n])?;
+            title.forward(&buf[..n], &mut output)?;
             output.flush()?;
         }
         if tty_ready {
@@ -147,32 +161,52 @@ pub(crate) fn attach(
             if n == 0 {
                 break;
             }
-            if buf[..n].contains(&0x1d) {
-                if watch || crate::clients::leave(ws, lease, on_detach)? {
-                    break;
-                }
-                continue;
-            }
-            if !watch {
+            let len = buf[..n].iter().position(|b| *b == 0x1d).unwrap_or(n);
+            if !watch && len != 0 {
                 stream.write_all(&[1])?;
-                stream.write_all(&(n as u32).to_be_bytes())?;
-                stream.write_all(&buf[..n])?;
+                stream.write_all(&(len as u32).to_be_bytes())?;
+                stream.write_all(&buf[..len])?;
+            }
+            if len != n && (watch || crate::clients::leave(ws, lease, on_detach)?) {
+                break;
             }
         }
     }
     Ok(())
 }
 
-pub(crate) fn forward(stream: &mut UnixStream, master: &mut File) -> Result<()> {
+// Detach is authorized over a different socket. Consume all earlier frames
+// before releasing this lease, but never let a producer monopolize the loop.
+pub(crate) fn drain_input(
+    stream: &mut UnixStream,
+    master: &mut File,
+    screen: &mut Screen,
+) -> Result<()> {
+    for _ in 0..128 {
+        if !ready(stream.as_raw_fd(), -1, 0)?.0 {
+            return Ok(());
+        }
+        forward(stream, master, screen)?;
+    }
+    require!(
+        !ready(stream.as_raw_fd(), -1, 0)?.0,
+        "Input still queued; retry detach"
+    );
+    Ok(())
+}
+
+pub(crate) fn forward(
+    stream: &mut UnixStream,
+    master: &mut File,
+    screen: &mut Screen,
+) -> Result<()> {
     let mut header = [0; 5];
     stream.read_exact(&mut header)?;
     let [op, a, b, c, d] = header;
     if op == 0 {
-        return resize(
-            master,
-            u16::from_be_bytes([a, b]),
-            u16::from_be_bytes([c, d]),
-        );
+        let (cols, rows) = (u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]));
+        screen.resize(cols, rows)?;
+        return resize(master, cols, rows);
     }
     let n = u32::from_be_bytes([a, b, c, d]) as usize;
     require!(op == 1 && n <= 8192, "bad terminal frame");

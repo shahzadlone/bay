@@ -117,9 +117,15 @@ fn full(bytes: Bytes) -> Payload {
 
 fn rejection(error: Error) -> Response<Payload> {
     let (status, message) = match error {
-        Error::Denied => (StatusCode::FORBIDDEN, "route not granted"),
+        Error::Denied => (
+            StatusCode::FORBIDDEN,
+            "route not granted. Review routes on the host (bay -i, r), then restart after approval.",
+        ),
         Error::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "request too large"),
-        _ => (StatusCode::BAD_GATEWAY, "service unavailable"),
+        _ => (
+            StatusCode::BAD_GATEWAY,
+            "service unavailable. Check the upstream connection on the host.",
+        ),
     };
     let mut response = Response::new(full(Bytes::from_static(message.as_bytes())));
     *response.status_mut() = status;

@@ -164,7 +164,11 @@ pub(crate) fn prepare(ws: &Path, cfg: &Config) -> Result<(Scope, Option<bay_brok
 
 pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
     require!(!argv.is_empty(), "exec needs a command after --");
-    let _lock = offline(ws)?;
+    let _lock = offline(ws).map_err(|error| match error {
+        Error::Busy(path) if path == ws && matches!(state(ws).as_str(), "running" | "detached") =>
+            Error::Refused(format!("Workspace busy. Use bay open --id {0} to join, or bay stop {0} before batch execution.", cfg.id)),
+        other => other,
+    })?;
     let active = config::load(ws.parent().unwrap().parent().unwrap(), ws)?;
     require!(
         active.generation == cfg.generation,
@@ -400,8 +404,31 @@ pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
         println!("{status}");
         return Ok(());
     }
+    if op == "open"
+        && cfg.entry.kind == "omp"
+        && cfg.barrier.kind == "process"
+        && state(ws) == "stopped"
+    {
+        let readiness = match bay_broker::routes(ws) {
+            Ok(routes) => crate::dashboard::omp_readiness(ws, &routes),
+            Err(_) => "Model routes unverified. Inspect policy on the host.",
+        };
+        eprintln!(
+            "{readiness}\nHost: bay -i → r for routes. Private provider: docs/reference/rust.md.\nWhen stopped: bay shell --id {} skips OMP, not the approved network policy.",
+            cfg.id
+        );
+    }
     let mut s = if matches!(op, "open" | "shell" | "start") {
         launch(ws, cfg)?
+    } else if matches!(op, "stop" | "checkpoint-stop") {
+        match connect(ws) {
+            Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound && state(ws) == "stopped" => {
+                return Err(Error::Refused(
+                    "Already stopped. No checkpoint was created.".into(),
+                ));
+            }
+            result => result?,
+        }
     } else {
         connect(ws)?
     };
@@ -480,7 +507,7 @@ struct Run<'a> {
     writer: Option<UnixStream>,
     watchers: Vec<UnixStream>,
     admissions: u64,
-    tail: std::collections::VecDeque<u8>,
+    screen: terminal::Screen,
     lease: Uuid,
     pending: Option<Pending>,
     shells: Vec<Shell>,
@@ -741,8 +768,7 @@ impl Run<'_> {
             match master.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    self.tail.extend(&buf[..n]);
-                    self.tail.drain(..self.tail.len().saturating_sub(32768));
+                    self.screen.process(&buf[..n]);
                     if self
                         .writer
                         .as_mut()
@@ -766,7 +792,7 @@ impl Run<'_> {
         }
         if let Some(writer) = &mut self.writer {
             if terminal::ready(writer.as_raw_fd(), -1, 0)?.0
-                && terminal::forward(writer, master).is_err()
+                && terminal::forward(writer, master, &mut self.screen).is_err()
             {
                 self.writer = None;
             }
@@ -778,7 +804,7 @@ impl Run<'_> {
                     self.problem = Some(format!("Could not record one-shot exit: {e}"));
                 }
             }
-            self.tail.clear();
+            self.screen = terminal::Screen::default();
             self.job = None;
             self.writer = None;
             self.watchers.clear();
@@ -884,7 +910,7 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         admissions: 0,
         job: None,
         one_shot: false,
-        tail: Default::default(),
+        screen: Default::default(),
         lease: Uuid::new_v4(),
         pending: None,
         shells: vec![],

@@ -22,6 +22,7 @@ pub(crate) struct Pending {
 }
 pub(crate) struct Shell {
     pub id: Uuid,
+    pub screen: terminal::Screen,
     pub master: File,
     pub child: Child,
     pub stream: Option<UnixStream>,
@@ -32,6 +33,7 @@ impl Shell {
         let mut buf = [0; 8192];
         match self.master.read(&mut buf) {
             Ok(n) if n > 0 => {
+                self.screen.process(&buf[..n]);
                 if self
                     .stream
                     .as_mut()
@@ -49,7 +51,7 @@ impl Shell {
         }
         if let Some(stream) = &mut self.stream {
             if terminal::ready(stream.as_raw_fd(), -1, 0)?.0
-                && terminal::forward(stream, &mut self.master).is_err()
+                && terminal::forward(stream, &mut self.master, &mut self.screen).is_err()
             {
                 self.stream = None;
             }
@@ -79,12 +81,18 @@ pub(crate) fn notify(
     if let Some(path) = cfg.workspace.original() {
         eprintln!("Edits change {path:?} immediately");
     }
+    let mode = if cfg.workspace.original().is_some() {
+        "LIVE"
+    } else {
+        "Draft"
+    };
     terminal::attach(
         s.try_clone()?,
         viewer,
         ws,
         token,
         cfg.lifecycle.on_detach == "stop",
+        format!("{} / {mode}", cfg.name.escape_default()),
     )
 }
 

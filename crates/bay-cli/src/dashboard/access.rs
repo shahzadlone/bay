@@ -7,6 +7,23 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub(crate) fn omp_readiness(ws: &Path, routes: &[bay_broker::RouteSummary]) -> &'static str {
+    if bay_sandbox::tools::installed_file(ws, "omp").is_err() {
+        return "OMP staging unverified; check the installed tool.";
+    }
+    let mut models = routes
+        .iter()
+        .filter(|r| r.operation == "model.chat")
+        .peekable();
+    if models.peek().is_none() {
+        "OMP staged · no model route. Provider not verified."
+    } else if models.any(|r| r.status == "eligible") {
+        "OMP staged · model route eligible on next run. Provider not verified."
+    } else {
+        "OMP staged · no eligible model route. Provider not verified."
+    }
+}
+
 pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
     require!(row["version"] == 2, "No route review for legacy VMs");
     // A concurrent lock edit can produce a parse error containing private inputs.
@@ -34,6 +51,14 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
         out.push_str("Network off: no broker on the next start.\n");
     } else {
         out.push_str("Balanced allows brokered routes, not open Internet.\n");
+    }
+    if cfg.entry.kind == "omp" && cfg.barrier.kind == "process" {
+        writeln!(
+            out,
+            "{}\nPrivate provider setup: docs/reference/rust.md\nWhen stopped: bay shell --id {id} skips OMP. Same network policy.",
+            omp_readiness(&ws, &routes)
+        )
+        .unwrap();
     }
     if routes.is_empty() {
         out.push_str("\nNo saved service routes.");
