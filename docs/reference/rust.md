@@ -1347,6 +1347,23 @@ bay sealed verify REVISION --id api --identity /private/recovery.key --age /usr/
 
 Preview checks identity metadata, not key bytes. Compare the recipient and ciphertext digests with your trusted records. Confirmation consumes one attempt, even on a wrong key. Bay authenticates the complete local envelope and checks the workspace, revision, slot, portability, length and padding. Success returns just the revision and `verified: true`. No plaintext file, reader permission or export is created. The trusted host and helper process plaintext in memory; this is not protection from the host, memory inspection or swap. Verification also works on local-only and export-withdrawn revisions. It says nothing about an external backup. If verification fails after access begins, `sealed audit` shows an incomplete attempt (`unknown`); inspect privately, then use a new preview.
 
+**Use a private rule without giving it to the project.** A host operator can validate one flat JSON record against a local sealed `record-v1` rule. This is not general JSON Schema. For example, capture the following private file as above:
+
+```json
+{"type":"object","properties":{"title":{"type":"string"},"count":{"type":"integer"}},"required":["title"],"additionalProperties":false}
+```
+
+Review the exact input yourself before approving. In a trusted host terminal, redirect the same record twice:
+
+```sh
+bay sealed validate REVISION --id api --identity /private/recovery.key --age /usr/bin/age --age-sha256 "$pin" -n < record.json
+bay sealed validate REVISION --id api --identity /private/recovery.key --age /usr/bin/age --age-sha256 "$pin" --confirm PLAN < record.json
+```
+
+A successful operation prints only `true` or `false`; an error is **not** a negative verdict. Each confirmation covers the exact bytes, even whitespace. Rules and records are each limited to 64 KiB and 128 distinct nonempty field names (128 UTF-8 bytes each). Use exactly the object form shown, with optional `required` naming distinct declared properties. Each property has only `type`: `string`, `integer` (signed 64-bit JSON integer), `boolean` or `null`. Nested records, arrays, floating-point literals, duplicate keys, references, plugins and unknown rule keywords are unsupported. Extra record fields produce `false`.
+
+This is a stopped, host-only operation. No guest route, network request, persistent grant, or use of inert kit records. Even one answer can reveal private information. Bay permits at most **eight** validation attempts per local revision, counting incomplete attempts after durable intent. Rejection before intent does not spend a use. The count lives in the host audit history; it cannot survive rollback of that history. A recovery proof is separate and cannot authorize validation.
+
 For an independently recoverable copy, add `--portable` to **both** capture commands. Then approve the exact revision and a new file in a private folder outside Bay and its projects:
 
 ```sh

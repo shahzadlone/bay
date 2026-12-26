@@ -21,6 +21,7 @@ pub(super) enum Operation {
     Export,
     Withdraw,
     Verify,
+    Validate,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -104,6 +105,10 @@ pub(super) fn operation_cursor(
 ) -> Result<String> {
     let mut events = list(root, id)?;
     events.retain(|e| e.operation == op && e.revision == revision && e.outcome != Outcome::Denied);
+    require!(
+        op != Operation::Validate || events.len() < 8,
+        "validation budget exhausted for this sealed revision"
+    );
     config::digest(&events)
 }
 

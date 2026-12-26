@@ -5,6 +5,7 @@ pub(crate) mod automatic;
 mod export;
 pub(crate) mod keys;
 pub(crate) mod kit;
+mod schema;
 pub(crate) mod session;
 mod source;
 mod verify;
@@ -273,11 +274,10 @@ fn capture(root: &Path, registry: &File, cfg: &config::Config, opts: Capture) ->
 }
 
 pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
-    let registry = store::lock(root)?;
-    if args.get(1).is_some_and(|action| action == "verify") {
-        let _workspace = crate::runtime::inspect_stopped(ws)?;
-        return verify::run(root, &registry, &config::load(root, ws)?, &args[1..]);
+    if matches!(args.get(1).map(String::as_str), Some("verify" | "validate")) {
+        return verify::run(root, ws, &args[1..]);
     }
+    let registry = store::lock(root)?;
     let _workspace = store::lock(ws)?;
     let cfg = config::load(root, ws)?;
     match args.get(1).map(String::as_str) {
@@ -293,7 +293,7 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
             capture(root, &registry, &cfg, opts)
         }
         _ => Err(Error::Refused(
-            "expected sealed capture, list, audit, verify, export or withdraw".into(),
+            "expected sealed capture, list, audit, verify, validate, export or withdraw".into(),
         )),
     }
 }

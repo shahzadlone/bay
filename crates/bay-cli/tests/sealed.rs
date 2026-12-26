@@ -383,6 +383,128 @@ fn native_age_proves_recovery_without_export_or_key_replay() {
     );
 }
 
+#[test]
+#[ignore = "set BAY_TEST_AGE_DIR to a trusted directory containing age and age-keygen"]
+fn native_age_validation_returns_one_boolean_per_approved_record() {
+    let tools = PathBuf::from(std::env::var_os("BAY_TEST_AGE_DIR").unwrap());
+    let mut lab = Lab::new(tools.join("age"));
+    let key = lab.dir.path().join("fixture-key");
+    lab.key = identity(&tools.join("age-keygen"), &key);
+    let schema = r#"{"type":"object","properties":{"secret-field":{"type":"string"},"ok":{"type":"boolean"},"n":{"type":"integer"}},"required":["secret-field"],"additionalProperties":false}"#;
+    fs::write(&lab.input, schema).unwrap();
+    let captured = lab.capture(&lab.input, Some(&lab.plan()));
+    assert!(captured.status.success());
+    let rows = lab.list();
+    let revision = rows[0]["revision"].as_str().unwrap();
+    let cmd = [
+        "sealed",
+        "validate",
+        revision,
+        "--id",
+        &lab.id,
+        "--identity",
+        text(&key),
+        "--age",
+        text(&lab.binary),
+        "--age-sha256",
+        &lab.digest,
+    ];
+    let call = |record: &str, options: &[&str]| {
+        use std::io::{Seek, Write};
+        let mut input = tempfile::tempfile().unwrap();
+        input.write_all(record.as_bytes()).unwrap();
+        input.rewind().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", &lab.root)
+            .current_dir(lab.dir.path())
+            .args(cmd)
+            .args(options)
+            .stdin(input)
+            .output()
+            .unwrap();
+        for data in [&out.stdout, &out.stderr] {
+            let s = String::from_utf8_lossy(data);
+            assert!(
+                !s.contains("secret-field") && !s.contains("test-value") && !s.contains(text(&key))
+            );
+        }
+        out
+    };
+    let preview = |data: &str| -> String {
+        let out = call(data, &["-n"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let plan: Value = serde_json::from_slice(&out.stdout).unwrap();
+        plan["plan_id"].as_str().unwrap().to_owned()
+    };
+    let valid = r#"{"secret-field":"test-value","ok":true,"n":42}"#;
+    let wrong = r#"{"secret-field":1}"#;
+    for malformed in [r#"{"n":1,"n":2}"#, r#"{"a":[]}"#, &" ".repeat(65537)] {
+        assert!(!call(malformed, &["-n"]).status.success());
+    }
+    let mut verify = cmd;
+    verify[1] = "verify";
+    let proof: Value = serde_json::from_str(&lab.ok(&[&verify[..], &["-n"]].concat())).unwrap();
+    assert!(
+        !call(valid, &["--confirm", proof["plan_id"].as_str().unwrap()])
+            .status
+            .success()
+    );
+    let plan = preview(valid);
+    assert!(!call(wrong, &["--confirm", &plan]).status.success());
+    let writer = File::options().write(true).open(&key).unwrap();
+    assert!(!call(valid, &["--confirm", &plan]).status.success());
+    drop(writer);
+    assert_eq!(
+        lab.audit()
+            .iter()
+            .filter(|row| row["operation"] == "validate" && row["outcome"] == "unknown")
+            .count(),
+        1
+    );
+    for (data, answer) in [
+        (valid, "true"),
+        (wrong, "false"),
+        ("{}", "false"),
+        (r#"{"secret-field":"test-value","x":null}"#, "false"),
+    ]
+    .into_iter()
+    .cycle()
+    .take(7)
+    {
+        let approval = preview(data);
+        let out = call(data, &["--confirm", &approval]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), answer);
+        assert!(!call(data, &["--confirm", &approval]).status.success());
+    }
+    assert!(!call(valid, &["-n"]).status.success());
+    assert_eq!(
+        lab.audit()
+            .iter()
+            .filter(|row| row["operation"] == "validate" && row["outcome"] == "completed")
+            .count(),
+        7
+    );
+    let audit = lab.ok(&["sealed", "audit", "--id", &lab.id]);
+    assert!(
+        !audit.contains("secret-field") && !audit.contains("test-value") && !audit.contains(&plan)
+    );
+    lab.ok(&[
+        &verify[..],
+        &["--confirm", proof["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+}
+
 fn decrypt(binary: &Path, identity: &Path, record: &Path) -> Output {
     Command::new(binary)
         .env_clear()

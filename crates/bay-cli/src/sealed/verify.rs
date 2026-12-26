@@ -191,7 +191,7 @@ impl Target {
     }
 }
 
-fn check(mut output: File, row: &Binding) -> Result<()> {
+fn check(mut output: File, row: &Binding) -> Result<(File, u64)> {
     if output.metadata()?.len() != age::PADDED {
         return Err(invalid());
     }
@@ -220,7 +220,8 @@ fn check(mut output: File, row: &Binding) -> Result<()> {
     loop {
         let n = output.read(&mut padding[..])?;
         if n == 0 {
-            return Ok(());
+            output.seek(io::SeekFrom::Start((end + 1) as u64))?;
+            return Ok((output, length));
         }
         if padding[..n].iter().any(|b| *b != 0) {
             return Err(invalid());
@@ -228,32 +229,45 @@ fn check(mut output: File, row: &Binding) -> Result<()> {
     }
 }
 
-fn prove(opts: &Verify, target: &Target, binary: File, input: &source::Input) -> Result<()> {
+fn prove(
+    opts: &Verify,
+    target: &Target,
+    binary: File,
+    input: &source::Input,
+) -> Result<(File, u64)> {
     let encrypted = ciphertext(&target.path, &target.ciphertext_sha256)?;
-    // This one-shot host command will process a private key. Do not leave
-    // the parent eligible for a core dump, even on abnormal termination.
-    // SAFETY: PR_SET_DUMPABLE takes an integer flag, no pointers.
-    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
-        return Err(invalid());
-    }
     let mut lease = input.reader()?;
     let mut bytes = Zeroizing::new(vec![0; input.stamp.len as usize]);
     lease.read_exact(&mut bytes)?;
     input.check_reader(&lease)?;
     let output = decrypt(&binary, &encrypted, native(&bytes)?)?;
-    check(output, &target.binding)?;
+    let verified = check(output, &target.binding)?;
     input.check_reader(&lease)?;
     input.check(&opts.identity)?;
-    target.check_digest()
+    target.check_digest()?;
+    Ok(verified)
 }
 
-pub(super) fn run(
-    root: &Path,
-    registry: &File,
-    cfg: &config::Config,
-    args: &[String],
-) -> Result<()> {
-    let opts=Verify::try_parse_from(args).map_err(|_|Error::Refused("sealed verify REVISION [--kit-source UUID --slot SLOT --ciphertext-sha256 HEX] --identity ABS --age ABS --age-sha256 HEX {-n | --confirm PLAN}".into()))?;
+pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+    let opts=Verify::try_parse_from(args).map_err(|_|Error::Refused("sealed verify|validate REVISION --identity ABS --age ABS --age-sha256 HEX {-n | --confirm PLAN}".into()))?;
+    // Protect both preview input and key material in this one-shot command.
+    // SAFETY: PR_SET_DUMPABLE takes an integer flag, no pointers.
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
+        return Err(invalid());
+    }
+    // Do not hold an operator lock while waiting for a pipe to finish.
+    let fixture = if args[0] == "validate" {
+        require!(
+            opts.kit_source.is_none(),
+            "restored records are inert; verification only"
+        );
+        Some(super::schema::Fixture::read()?)
+    } else {
+        None
+    };
+    let registry = &crate::store::lock(root)?;
+    let _workspace = crate::runtime::inspect_stopped(ws)?;
+    let cfg = &config::load(root, ws)?;
     let revision = Target::select(root, cfg, &opts)?;
     let input = source::Input::inspect(root, registry, &opts.identity)?;
     require!(
@@ -261,8 +275,21 @@ pub(super) fn run(
         "expected one native age identity up to 16 KiB"
     );
     let binary = age::helper(&opts.age, &opts.age_sha256, &input)?;
-    let review = json!({"action":"sealed_verify","workspace":cfg.id,"source":revision.binding.workspace,"restored_kit":revision.restored,"revision":opts.revision,"ciphertext_sha256":revision.ciphertext_sha256,"recipient_sha256":revision.recipient_sha256,"age_sha256":opts.age_sha256,"effect":"Use one private identity on this host to authenticate the complete record. No plaintext release, export or guest grant."});
-    let cursor = audit::operation_cursor(root, cfg.id, opts.revision, Operation::Verify)?;
+    let (operation, action, effect) = if fixture.is_some() {
+        (
+            Operation::Validate,
+            "sealed_validate",
+            "One record-v1 validation, boolean only. Consumes one of eight attempts. Each answer can reveal private rules.",
+        )
+    } else {
+        (
+            Operation::Verify,
+            "sealed_verify",
+            "Use one private identity on this host to authenticate the complete record. No plaintext release, export or guest grant.",
+        )
+    };
+    let review = json!({"action":action,"workspace":cfg.id,"source":revision.binding.workspace,"restored_kit":revision.restored,"revision":opts.revision,"ciphertext_sha256":revision.ciphertext_sha256,"recipient_sha256":revision.recipient_sha256,"age_sha256":opts.age_sha256,"effect":effect});
+    let cursor = audit::operation_cursor(root, cfg.id, opts.revision, operation)?;
     let plan = config::digest(&(
         cfg,
         &review,
@@ -270,19 +297,25 @@ pub(super) fn run(
         &opts.identity,
         &input.stamp,
         &opts.age,
+        fixture.as_ref().map(|(_, digest)| digest),
         cursor,
     ))?;
     let Some(approval) = &opts.confirm else {
         return actions::output(&json!({"plan_id":plan,"review":review}));
     };
     if approval != &plan {
-        Intent::denied(root, cfg, opts.revision, Operation::Verify)?;
-        return Err(Error::Refused("sealed verification review expired".into()));
+        Intent::denied(root, cfg, opts.revision, operation)?;
+        return Err(Error::Refused("sealed operation review expired".into()));
     }
-    let intent = Intent::begin(root, cfg, opts.revision, Operation::Verify)?;
-    prove(&opts, &revision, binary, &input).map_err(|_| invalid())?;
+    let intent = Intent::begin(root, cfg, opts.revision, operation)?;
+    let (output, length) = prove(&opts, &revision, binary, &input).map_err(|_| invalid())?;
+    let result = if let Some((record, _)) = fixture {
+        json!(record.matches(output, length).ok_or_else(invalid)?)
+    } else {
+        json!({"revision":opts.revision,"verified":true})
+    };
     intent.complete()?;
-    actions::output(&json!({"revision":opts.revision,"verified":true}))
+    actions::output(&result)
 }
 
 #[cfg(test)]
