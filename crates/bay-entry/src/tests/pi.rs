@@ -134,6 +134,36 @@ fn cold_launch_checks_discovery_and_markers_without_creating_or_removing_state()
 }
 
 #[test]
+fn cold_pi_checks_parent_permissions_and_does_not_follow_stale_links() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir()?;
+    let ws = dir.path();
+    let sessions = ws.join(SESSIONS);
+    let parent = sessions.parent().unwrap();
+    fs::create_dir_all(parent)?;
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o500))?;
+    assert!(check_launch(ws, "pi", CWD).is_err());
+    assert!(!sessions.exists());
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+    let pointer = ws.join(ACTIVE);
+    let state = pointer.parent().unwrap();
+    fs::create_dir(state)?;
+    let target = state.join("unrelated");
+    fs::write(&target, "untouched")?;
+    symlink("unrelated", &pointer)?;
+    fs::set_permissions(state, fs::Permissions::from_mode(0o500))?;
+    assert!(check_launch(ws, "pi", CWD).is_err());
+    fs::set_permissions(state, fs::Permissions::from_mode(0o700))?;
+    check_launch(ws, "pi", CWD)?;
+    assert_eq!(fs::read_link(&pointer)?, Path::new("unrelated"));
+    assert_eq!(fs::read_to_string(&target)?, "untouched");
+    prepare(ws, "pi", &[], CWD)?;
+    assert!(!pointer.is_symlink());
+    assert_eq!(fs::read_to_string(target)?, "untouched");
+    Ok(())
+}
+
+#[test]
 fn cold_switch_checks_both_harnesses_without_retiring_either() -> Result<()> {
     let dir = tempdir()?;
     let ws = dir.path();

@@ -127,17 +127,23 @@ pub(super) fn retire(ws: &File, commit: bool) -> Result<()> {
 
 pub(super) fn check_launch(ws: &File, cwd: &str) -> Result<()> {
     let selected = previous(ws, cwd)?;
-    let state = history::below(ws, Path::new(STATE), history::DIRECTORY)?;
-    if let Some(dir) = state {
-        if !selected.as_ref().is_some_and(|s| s.observing)
-            && history::below(&dir, Path::new(POINTER), rustix::fs::OFlags::PATH)?
-                .is_some_and(|file| file.metadata().map_or(true, |meta| meta.is_dir()))
-        {
-            return Err(Error::Pointer);
+    if let Some(dir) = history::preview_dir(ws, STATE)? {
+        history::writable_dir(&dir)?;
+        if !selected.as_ref().is_some_and(|s| s.observing) {
+            // launch unlinks a stale marker itself, not its target.
+            use rustix::fs::OFlags;
+            if let Some(marker) =
+                history::below(&dir, Path::new(POINTER), OFlags::PATH | OFlags::NOFOLLOW)?
+            {
+                if marker.metadata()?.is_dir() {
+                    return Err(Error::Pointer);
+                }
+            }
         }
     }
     if selected.is_none() {
-        if let Some(dir) = history::below(ws, Path::new(Pi.root()), history::DIRECTORY)? {
+        if let Some(dir) = history::preview_dir(ws, Pi.root())? {
+            history::writable_dir(&dir)?;
             history::check_pi_sessions(&dir)?;
         }
     }

@@ -61,6 +61,35 @@ pub(super) fn below(dir: &File, path: &Path, flags: OFlags) -> Result<Option<Fil
     }
 }
 
+/// A cold preview may inspect the nearest existing parent but must never
+/// materialize private state. Check effective access, including ACLs.
+pub(super) fn writable_dir(dir: &File) -> Result<()> {
+    use rustix::fs::{Access, accessat};
+    accessat(
+        dir,
+        ".",
+        Access::WRITE_OK | Access::EXEC_OK,
+        AtFlags::EACCESS,
+    )?;
+    Ok(())
+}
+
+pub(super) fn preview_dir(ws: &File, path: &str) -> Result<Option<File>> {
+    let path = Path::new(path);
+    if let Some(dir) = below(ws, path, DIRECTORY)? {
+        return Ok(Some(dir));
+    }
+    for parent in path.ancestors().skip(1) {
+        if parent.as_os_str().is_empty() {
+            writable_dir(ws)?;
+        } else if let Some(dir) = below(ws, parent, DIRECTORY)? {
+            writable_dir(&dir)?;
+            break;
+        }
+    }
+    Ok(None)
+}
+
 pub(super) fn private_dir(ws: &File, path: &str) -> Result<File> {
     if let Some(dir) = below(ws, Path::new(path), DIRECTORY)? {
         return Ok(dir);
