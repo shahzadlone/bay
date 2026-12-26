@@ -1342,6 +1342,8 @@ Promotion preserves the whole current project in a new offline Draft, not the Tr
 
 **Find a parent's Trials.** Select the parent in `bay -i` and press **t** (lowercase), search `:trials`, or enter `trials` in `--plain`. The snapshot lists retained attempts by lease deadline, with their UUID, base checkpoint, input and tool counts, requested network and any promotion ID. It hides input names and model addresses. A lease deadline is not permission to run. Expired and promoted attempts still occupy space until discarded. Use `bay trial inspect UUID` in a private terminal to review the full metadata.
 
+**Interrupted while creating or promoting?** First check `bay trial list` and `bay list --json` for a published result. Then use `bay trial cleanup --staged` to list inactive staging attempts. The staging UUID is **not** the destination UUID. Review `bay trial cleanup --staged UUID -n` and confirm with `bay trial cleanup --staged UUID --confirm PLAN` to remove that attempt’s remaining private copy, not a published result. If interrupted again, preview again. Active copies are locked. Unmarked, replaced or otherwise unverified directories are preserved; this command never sweeps old `.attempt-*` paths. Staging is temporary storage, not a checkpoint or a resume mechanism.
+
 ### Give one Trial a local model
 
 Use a balanced Process parent with a trusted Chat Completions server on `127.0.0.1` and no credentials. Approve a short-lived route in the parent, then review the exact model, URL, discovery scope and expiry with the selected inputs and tools:

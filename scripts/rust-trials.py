@@ -1,6 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """Offline Process Trial independence and review drill, with no inherited state."""
 import argparse
+import fcntl
 import json
 import os
 import resource
@@ -10,6 +11,49 @@ import subprocess
 import tempfile
 import time
 import uuid
+
+
+def staged_recovery(run, state, destination):
+    def identity(path):
+        meta = path.stat()
+        return [meta.st_dev, meta.st_ino]
+
+    for published in (False, True):
+        attempt = str(uuid.uuid4())
+        wrapper = state / 'trial-staging' / attempt
+        payload = wrapper / destination
+        payload.mkdir(parents=True)
+        receipt = dict(owner=run('owner'), attempt=attempt, destination=destination,
+                       directory=identity(wrapper), payload=identity(payload))
+        (wrapper / 'lease.json').write_text(json.dumps(receipt))
+        if published:
+            payload.rmdir()
+        else:
+            (payload / 'input').write_text('staged bytes')
+        listing = ('trial', 'cleanup', '--staged')
+        args = (*listing, attempt)
+        fd = os.open(wrapper, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            assert json.loads(run(*listing)) == []
+            run(*args, '-n', ok=False)
+        finally:
+            os.close(fd)
+        assert json.loads(run(*listing)) == [attempt]
+        plan = json.loads(run(*args, '-n'))['plan_id']
+        if not published:
+            hidden = state / 'moved'
+            payload.rename(hidden)
+            payload.mkdir()
+            (payload / 'keep').write_text('replacement')
+            run(*args, '--confirm', plan, ok=False)
+            assert (payload / 'keep').read_text() == 'replacement'
+            (payload / 'keep').unlink()
+            payload.rmdir()
+            hidden.rename(payload)
+            plan = json.loads(run(*args, '-n'))['plan_id']
+        assert run(*args, '--confirm', plan) == attempt
+        assert not wrapper.exists() and (state / 'trials' / destination).is_dir()
 
 
 def exercise(bay, base):
@@ -37,6 +81,8 @@ def exercise(bay, base):
     run('init')
     assert json.loads(run('trial', 'cleanup')) == []
     run('trial', 'cleanup', '-n', ok=False)
+    assert json.loads(run('trial', 'cleanup', '--staged')) == []
+    run('trial', 'cleanup', '--staged', '-n', ok=False)
     (source / 'work').write_text('start')
     (source / 'private').write_text('omit')
     (source / '.secret').write_text('omit')
@@ -77,7 +123,8 @@ def exercise(bay, base):
     try:
         saved = run('checkpoint', '--label', 'read-only')
         run('trial', 'create', '--from', saved, '--path', 'readonly', '-n', ok=False)
-        assert not list(state.glob('.attempt-*'))
+        assert not any((state / 'trial-staging').iterdir())
+        assert json.loads(run('trial', 'cleanup', '--staged')) == []
         assert (readonly / 'private').read_bytes() == b'not a trial'
         assert readonly.stat().st_mode & 0o777 == 0o555
     finally:
@@ -137,6 +184,13 @@ def exercise(bay, base):
     outside = base / 'untouched'
     outside.write_bytes(b'keep')
     outside.chmod(0o400)
+    staged_recovery(run, state, left)
+    unmarked = state / 'trial-staging' / left
+    unmarked.mkdir()
+    (unmarked / 'keep').write_text('not a Bay lease')
+    run('trial', 'cleanup', '--staged', left, '-n', ok=False)
+    assert json.loads(run('trial', 'cleanup', '--staged')) == []
+    assert (unmarked / 'keep').read_text() == 'not a Bay lease'
     for ident in (left, right):
         retired = state / 'retired-trials' / ident
         tree = state / 'trials' / ident / 'home' / ('d/' * 255)

@@ -1,5 +1,6 @@
 //! Process Trials. The registry, not the agent, owns the lease.
 mod compare;
+mod staging;
 use crate::{
     Error, Result, actions, adapter,
     config::{self, Config},
@@ -53,6 +54,9 @@ enum Command {
     /// Find interrupted discards or review removing a retired remainder.
     Cleanup {
         id: Option<Uuid>,
+        /// Inspect unpublished staging remnants instead of retired Trials.
+        #[arg(long)]
+        staged: bool,
         #[command(flatten)]
         review: Approval,
     },
@@ -158,13 +162,6 @@ pub(crate) fn access(ws: &Path, cfg: &Config) -> Result<Access> {
         model: trial.model,
         parent: trial.parent,
     })
-}
-fn scratch(root: &Path) -> Result<crate::fork::Scratch> {
-    let stage = tempfile::Builder::new()
-        .prefix(".attempt-")
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in(root)?;
-    Ok(crate::fork::Scratch(stage))
 }
 fn review(request: &Approval, details: Value) -> Result<Option<String>> {
     let hash = config::digest(&details)?;
@@ -415,10 +412,9 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
     let Some(hash) = review(&request, details)? else {
         return Ok(());
     };
-    let scratch = scratch(root)?;
     let id = operation.unwrap_or_else(Uuid::new_v4);
-    let stage = scratch.path().join(id.to_string());
-    store::dir(&stage)?;
+    let scratch = staging::Scratch::create(root, id)?;
+    let stage = scratch.payload();
     let project = stage.join("project");
     store::dir(&project)?;
     selection.extract(&project)?;
@@ -686,12 +682,12 @@ fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approva
     if review(&request, details)?.is_none() {
         return Ok(());
     }
-    let scratch = scratch(root)?;
-    let stage = scratch.path().join(id.to_string());
-    store::dir(&stage)?;
+    let scratch = staging::Scratch::create(root, id)?;
+    let stage = scratch.payload();
     let result = stage.join("project");
     store::dir(&result)?;
     let status = std::process::Command::new("/usr/bin/cp")
+        .stdin(scratch.copy_guard()?)
         .env_clear()
         .args(["--archive", "--one-file-system", "--reflink=auto", "--"])
         .arg(project.join("."))
@@ -777,7 +773,16 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             );
         }
         Command::List => return actions::output(&rows(root)?),
-        Command::Cleanup { id, review } => return cleanup(root, id, &review),
+        Command::Cleanup {
+            id,
+            staged: true,
+            review,
+        } => return staging::cleanup(root, id, &review),
+        Command::Cleanup {
+            id,
+            staged: false,
+            review,
+        } => return cleanup(root, id, &review),
         Command::Inspect { id } => return actions::output(&status(root, id)?),
         Command::Exec { id, argv } => return adapter::trial_exec(root, id, argv),
         Command::Compare { id, path, text } => return compare::run(root, id, &path, text),
