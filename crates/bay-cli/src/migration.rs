@@ -109,7 +109,7 @@ fn target(root: &Path, opts: &Options) -> Result<Barrier> {
     match (opts.barrier.as_str(),opts.oci.as_deref()){
         ("process",None)=>Ok(Barrier{kind:opts.barrier.clone(),image:None,inventory:None}),
         ("container"|"gvisor",Some(id))=>Ok(Barrier{kind:opts.barrier.clone(),image:Some(id.into()),inventory:Some(image::resolve(root,id)?.1)}),
-        _=>Err(Error::Refused("choose process, container|gvisor --oci sha256:… or microvm --image HEX; no fallback to another engine".into()))
+        _=>Err(Error::Refused("choose process, container|gvisor --oci sha256:… or microvm|fullvm --image HEX; no fallback to another engine".into()))
     }
 }
 
@@ -275,9 +275,11 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         !prefs.contains_key("peers"),
         "remove peer channels and approve the change before migration"
     );
+    let local = |provider: &str| matches!(provider, "process" | "container" | "gvisor");
+    let manual = cfg.entry.kind == "none" && local(&cfg.barrier.kind) && local(&opt.barrier);
     require!(
-        cfg.entry.kind == "shell" && cfg.entry.argv.is_empty(),
-        "select the default shell before switching toolchains"
+        cfg.entry.argv.is_empty() && (cfg.entry.kind == "shell" || manual),
+        "select the default shell before switching toolchains; manual entry is portable only between Process, Container and gVisor"
     );
     bay_profiles::verify_pins(ws, &cfg.pins)?;
     bay_history::verify_all(ws)?;
@@ -319,6 +321,8 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         "backup_binding":binding,
         "workspace":cfg.id,"generation":updated.generation,"source":cfg.barrier,
         "target":updated.barrier,"network":"off","exchange":false,"mode":"copy",
+        "entry":updated.entry,
+        "previous_access":{"network":cfg.network.mode,"exchange":cfg.workspace.exchange},
         "backup":opt.out,"key_path":opt.key,"state":tree,"startup_review":startup,
         "strategy":if updated.barrier.private_kernel() {"private-volume-import"} else if cfg.barrier.private_kernel() {"verified-cold-volume"} else {"local-remap"},
         "preserved":["/work/repo","/home/dev","history","profiles","binding"],

@@ -1715,6 +1715,8 @@ Files you put in the project or private home remain ordinary mutable data. Bay n
 
 `history.policy` shows effective triggers and retention. `history.retention` includes the byte budget and a fingerprint of the actual rolling order. A budget change or a pin and release that changes eviction order invalidates an earlier migration preview even when the project bytes and displayed timeline are unchanged.
 
+**Keep manual startup.** A Draft with `entry.kind = "none"` can move between Process, Container and gVisor or replace its OCI image without changing that preference. Check `transition.entry` for the retained working directory and `transition.previous_access` for the network and exchange permissions being turned off. After the switch, `bay open` brings up the runtime without opening a terminal or agent. Use `bay shell` when ready. A move involving a VM still needs the default shell. Switch custom commands and harnesses to the default shell before migration, then verify the new toolchain before re-enabling them.
+
 Use `bay remap --id demo /new/shortcut -n` then repeat with `--confirm PLAN_ID` to change where bare `bay` finds that Draft. This changes neither its data nor its Apply destination. The target directory must already exist. Live originals cannot be rebound this way.
 
 Check both ends before confirming. `transition.opening` shows what remains at the old folder **after** moving, including a new parent shortcut if you move up a level. `transition.destination` shows which ancestor bindings the new shortcut would hide **before** moving. Bindings are ordered outermost first. Changed choices invalidate the review. A destination already bound to another Bay or inside a non-retired legacy VM binding is refused. Folder defaults stay put. If a previous default remains at an otherwise unbound destination, review `bay default --clear -n` there, confirm it separately, then preview the move again.
@@ -1732,7 +1734,7 @@ bay image add --oci "$layout" --digest "$digest"
 bay migrate --id demo --barrier container --oci "$digest" --key "$lab/key" --out "$lab/before-container.bay" -n
 ```
 
-Use a stopped, ungranted shell Draft without peer channels. Repeat with `--confirm PLAN_ID` instead of `-n` after review. The destination runs offline. The UUID, files and history stay together; live memory does not migrate. Return with `--barrier process`, omitting `--oci` and choosing a new backup path. A changed image or stale review is not approval.
+Use a stopped Draft with the default shell or manual startup, no grants and no peer channels. Repeat with `--confirm PLAN_ID` instead of `-n` after review. The destination runs offline. The UUID, files and history stay together; live memory does not migrate. Return with `--barrier process`, omitting `--oci` and choosing a new backup path. A changed image or stale review is not approval.
 
 To rebuild a Container or gVisor Draft, use its current barrier and a different imported image digest. Review the new toolchain and startup files; changing the image requires a new review. Returning to the previous image is another migration with a separate backup. An identical provider and image is not a rebuild. Process uses host tools, so use a [reviewed tool recipe](#rebuild-a-toolchain) and cold relaunch instead. Export a separate backup before changing a recipe; recipe changes do not advance the provider generation.
 
