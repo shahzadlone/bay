@@ -8,6 +8,8 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+pub(crate) const MAX_BYTES: u64 = 16 << 20;
+
 pub(crate) struct Audit {
     directory: PathBuf,
     id: Uuid,
@@ -60,7 +62,7 @@ impl Audit {
             || m.uid() != uid
             || m.mode() & 0o7777 != 0o600
             || m.nlink() != 1
-            || m.len() + line.len() as u64 > 16 << 20
+            || m.len() + line.len() as u64 > MAX_BYTES
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }

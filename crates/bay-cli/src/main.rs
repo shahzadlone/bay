@@ -105,6 +105,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay entry status|reset|select UUID      manage native conversation or exec receipt
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
   bay policy list | revoke NAME|--account SLOT|--all
+  bay policy audit [--unknown]            inspect local broker decisions
   bay policy grant-package NAME --url URL --sha256 HEX --ttl TTL {-n | --confirm PLAN}
   bay policy grant-model NAME --model ID (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]
   bay policy grant-git NAME --operation fetch|push (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]
@@ -452,7 +453,8 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         return machine::handle(root, &ws, &cfg, &args, None);
     }
     require!(
-        !vm || !matches!(cmd, "watch" | "terminals" | "attach" | "policy"),
+        !vm || !matches!(cmd, "watch" | "terminals" | "attach" | "policy")
+            || (cmd == "policy" && rest.first().is_some_and(|verb| verb == "audit")),
         "microVM Draft supports open, shell, start, exec and stop; no process terminal or network grants"
     );
     if let Some(op) = session {

@@ -1,4 +1,5 @@
 pub(crate) mod account;
+mod decisions;
 pub(crate) mod operator;
 
 use crate::audit::Audit;
@@ -149,6 +150,13 @@ pub(crate) fn unix_time() -> u64 {
         .as_secs()
 }
 
+fn route_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+}
+
 impl Grant {
     fn fields(&self) -> (&str, &str, u64, Option<&Credential>) {
         match self {
@@ -174,13 +182,7 @@ impl Grant {
 
     fn validate(&self) -> Result<Endpoint> {
         let (name, url, _, _) = self.fields();
-        verify(
-            (1..=64).contains(&name.len())
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
-            "invalid grant name",
-        )?;
+        verify(route_name(name), "invalid grant name")?;
         let endpoint = Endpoint::parse(url)?;
         match self {
             Self::Package { sha256, .. } => verify(

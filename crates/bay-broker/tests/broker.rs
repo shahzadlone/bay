@@ -811,6 +811,8 @@ fn operator_injects_only_approved_header_and_withholds_other_scopes() {
             && audit.contains("accepted")
             && audit.contains("rejected")
     );
+    command(&ws, &["audit"]).unwrap();
+    command(&ws, &["audit", "--unknown"]).unwrap();
     for forbidden in ["SyNthetic", "GUEST-ONLY", token.to_str().unwrap(), "hello"] {
         assert!(!audit.contains(forbidden));
     }

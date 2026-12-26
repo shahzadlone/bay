@@ -20,6 +20,10 @@ use uuid::Uuid;
 #[command(name = "policy", disable_help_subcommand = true)]
 enum Command {
     List,
+    Audit {
+        #[arg(long)]
+        unknown: bool,
+    },
     GrantModel {
         #[command(flatten)]
         options: Options,
@@ -584,8 +588,11 @@ pub fn run(ws: &Path, args: &[String]) -> Result<()> {
         "expected policy command",
     )?;
     let command = Command::try_parse_from(args).map_err(|_| Error::Invalid(
-        "policy list | revoke NAME|--account SLOT|--all | grant-package NAME --url URL --sha256 HEX --ttl DURATION {-n | --confirm PLAN} | grant-model NAME --model ID | grant-git NAME --operation fetch|push; model and Git require --ttl DURATION with --account NAME {-n | --confirm PLAN} or --url URL [--header Authorization|X-Api-Key --credential-ref PATH] [-n | --confirm PLAN]",
+        "policy list | audit [--unknown] | revoke NAME|--account SLOT|--all | grant-package NAME --url URL --sha256 HEX --ttl DURATION {-n | --confirm PLAN} | grant-model NAME --model ID | grant-git NAME --operation fetch|push; model and Git require --ttl DURATION with --account NAME {-n | --confirm PLAN} or --url URL [--header Authorization|X-Api-Key --credential-ref PATH] [-n | --confirm PLAN]",
     ))?;
+    if let Command::Audit { unknown } = command {
+        return super::decisions::inspect(ws, unknown);
+    }
     if let Command::List = command {
         let value = list(ws)?;
         let mut out = io::stdout().lock();
