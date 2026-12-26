@@ -209,7 +209,8 @@ if test "$phase" = cut; then
     if grep -qw bayinflight=1 /proc/cmdline; then
         report unsynced-project inventory "$project"
     else
-        echo "BAY durable ${reply:-}"
+        # Detach can likewise restore a title. No guest sync after Stop.
+        printf '\nBAY durable %s\n' "${reply:-}"
     fi
     # No unmount. The host must terminate this QEMU instance, not the guest shell.
     sleep 60

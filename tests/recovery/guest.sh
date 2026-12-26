@@ -75,7 +75,9 @@ bay() { LD_LIBRARY_PATH=/lab /bay "$@"; }
 report() {
     name=$1; shift
     result=$("$@" | tr -d '\n')
-    printf 'BAY %s %s\n' "$name" "$result"
+    # A concurrently attached client can leave an unterminated OSC title
+    # on this serial line. Frame each record after computing the payload.
+    printf '\nBAY %s %s\n' "$name" "$result"
 }
 
 # Compute independently of both Bay and the host Python walker. The synthetic
