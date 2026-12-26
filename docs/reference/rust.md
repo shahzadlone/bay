@@ -1319,6 +1319,16 @@ The second command previews rollback after removal or an upgrade. This requires 
 
 New OMP, Pi and Gents installations share one executable per SHA-256 in `$BAY_HOME/tool-store`. Each workspace gets a private pin, not a writable link. Process, Container and gVisor open the approved object read-only. The host account and registry are trusted: Bay compares device, inode, size and change time at launch and rehashes changed objects. Missing or corrupt objects block launch. Stop affected workspaces and restore the exact verified bytes under the original digest with mode `0500`; never edit a running object. Recipe inspection rehashes the bytes. Old standalone installations remain private until replaced. No automatic object deletion or cross-account sharing.
 
+**Recover a missing executable.** Stop all Bays and Trials in the registry. Use a digest from an independently verified recipe and a matching binary from your offline bundle. Review every listed workspace, Trial and trashed Bay: restoring the object makes it available to all those pins. This does not launch anything or change permissions granted to the tools.
+
+```sh
+bay tool restore "$sha256" --from "$disk/toolkit/$sha256" -n
+bay tool restore "$sha256" --from "$disk/toolkit/$sha256" --confirm "$plan_id"
+bay tool list
+```
+
+Repeat for each missing digest. Restore checks the staged copy again before publishing it. It never replaces an existing file or link, repairs a damaged pin, or changes the selected version. If the destination is occupied, preserve and investigate it separately. A complete `tool list` requires every referenced executable to be available.
+
 **Free a shared executable.** Stop all workspaces and Trials in this registry first. Make sure all storage is present. `bay tool list` reports logical bytes and the workspace/Trial IDs and command names pinning each digest. Pick one object with an empty `pins` list. Keep an independently verified copy for rollback: external recipes, backups and offline registries do not count as pins.
 
 ```sh

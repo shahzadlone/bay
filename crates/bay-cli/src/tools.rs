@@ -28,18 +28,18 @@ fn present(path: &Path) -> Result<bool> {
 }
 
 impl Inventory {
-    fn scan(root: &Path) -> Result<Self> {
+    fn scan(root: &Path, repair: bool) -> Result<Self> {
         let mut inventory = Self::default();
         store::private(&root.join("workspaces"))?;
         for ws in store::workspaces(root)? {
-            inventory.record(root, &ws, false)?;
+            inventory.record(root, &ws, false, repair)?;
         }
         let trash = root.join("trash");
         if present(&trash)? {
             for item in fs::read_dir(trash)? {
                 let path = item?.path();
                 store::private(&path)?;
-                inventory.record(root, &path, false)?;
+                inventory.record(root, &path, false, repair)?;
             }
         }
         let trials = root.join("trials");
@@ -47,14 +47,22 @@ impl Inventory {
             for item in fs::read_dir(trials)? {
                 let path = item?.path();
                 store::private(&path)?;
-                inventory.record(root, &path, true)?;
+                inventory.record(root, &path, true, repair)?;
             }
         }
         Ok(inventory)
     }
 
-    fn record(&mut self, root: &Path, ws: &Path, attempt: bool) -> Result<()> {
+    fn record(&mut self, root: &Path, ws: &Path, attempt: bool, repair: bool) -> Result<()> {
         self.guards.push(store::lock(ws)?);
+        if repair {
+            for marker in ["scope", "control.sock", "machine.json"] {
+                require!(
+                    matches!(ws.join(marker).symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound),
+                    "stop and recover all workspaces before restoring tools"
+                );
+            }
+        }
         let cfg = config::load(root, ws)?;
         let tools = ws.join("tools");
         let installed = present(&tools)?;
@@ -70,7 +78,12 @@ impl Inventory {
                 .file_name()
                 .into_string()
                 .map_err(|_| Error::Refused("unknown tool pin".into()))?;
-            if let Some(pin) = bay_sandbox::tools::shared_digest(ws, &name)? {
+            let digest = if repair {
+                bay_sandbox::tools::declared_digest(ws, &name)?
+            } else {
+                bay_sandbox::tools::shared_digest(ws, &name)?
+            };
+            if let Some(pin) = digest {
                 let kind = if attempt {
                     "trial"
                 } else if ws.parent().is_some_and(|p| p.ends_with("trash")) {
@@ -93,6 +106,11 @@ fn stamp(m: &Metadata) -> (u64, u64, i64, i64) {
 }
 
 pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
+    if let [verb, pin, flag, source, approval @ ..] = args {
+        if verb == "restore" && flag == "--from" {
+            return restore(root, owner, pin, Path::new(source), approval);
+        }
+    }
     let (target, confirm) = match args {
         [verb] if verb == "list" => (None, None),
         [verb, pin, flag] if verb == "prune" && matches!(flag.as_str(), "-n" | "--dry-run") => {
@@ -103,12 +121,12 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(Error::Refused(
-                "tool list | tool prune SHA256 {-n | --confirm PLAN}".into(),
+                "tool list | tool prune SHA256 | tool restore SHA256 --from FILE (review changes with -n)".into(),
             ));
         }
     };
     let _registry = store::lock(root)?;
-    let inventory = Inventory::scan(root)?;
+    let inventory = Inventory::scan(root, false)?;
     let objects = root.join("tool-store");
     let exists = present(&objects)?;
     let Some(pin) = target else {
@@ -164,4 +182,48 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
     rustix::fs::unlinkat(&dir, pin.as_str(), rustix::fs::AtFlags::empty())?;
     dir.sync_all()?;
     actions::output(&json!({"removed":pin,"bytes":meta.len()}))
+}
+
+fn restore(root: &Path, owner: &str, pin: &str, source: &Path, approval: &[String]) -> Result<()> {
+    let confirm = match approval {
+        [flag] if matches!(flag.as_str(), "-n" | "--dry-run") => None,
+        [flag, plan] if flag == "--confirm" => Some(plan),
+        _ => {
+            return Err(Error::Refused(
+                "review with -n before --confirm PLAN".into(),
+            ));
+        }
+    };
+    require!(bay_core::valid_digest(pin), "expected SHA-256");
+    let (input, hash) = recipe::inspect(source)?;
+    require!(hash == pin, "artifact pin mismatch");
+    let _registry = store::lock(root)?;
+    let mut inventory = Inventory::scan(root, true)?;
+    let pins = inventory
+        .pins
+        .get_mut(pin)
+        .ok_or_else(|| Error::Refused("no workspace pins this tool".into()))?;
+    pins.sort_unstable();
+    let objects = root.join("tool-store");
+    // Creating the store changes its parent, retiring a missing-store review
+    // even if the entire store subsequently disappears again.
+    let directory = if present(&objects)? {
+        ("store", stamp(&objects.metadata()?))
+    } else {
+        ("registry", stamp(&root.metadata()?))
+    };
+    require!(
+        matches!(objects.join(pin).symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound),
+        "tool destination occupied or unreadable; never overwrite it"
+    );
+    let plan = config::digest(&("restore-tool-v1", owner, pin, &pins, directory))?;
+    let review = json!({"sha256":pin, "bytes":input.metadata()?.len(), "pins":pins,
+        "effect":"Restore this missing executable for every listed pin. No changes to settings or grants."});
+    let Some(approval) = confirm else {
+        return actions::output(&json!({"plan_id":plan,"restore":review}));
+    };
+    require!(*approval == plan, "tool restore review expired");
+    store::dir(&objects)?;
+    bay_sandbox::tools::restore(&objects, input, pin)?;
+    actions::output(&review)
 }

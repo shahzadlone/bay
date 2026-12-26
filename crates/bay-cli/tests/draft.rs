@@ -2553,6 +2553,88 @@ fn quarantined_tool_pins_hold_until_explicit_purge() {
 }
 
 #[test]
+fn offline_tool_restore_requires_exact_bytes_and_the_reviewed_pin_set() {
+    let f = Fixture::new();
+    let source = "/usr/bin/true";
+    let enroll = |name: &str| f.ok(&["enroll", name, "--empty", "--omp-binary", source, "--yes"]);
+    let first = enroll("first");
+    let second = enroll("second");
+    let recipe = f.ok(&["recipe", "--id", &first]);
+    let table = toml::from_str::<toml::Table>(&recipe).unwrap();
+    let pin = table["tools"]["omp"].as_str().unwrap();
+    let store = f.root.join("tool-store");
+    let object = store.join(pin);
+    let preview = ["tool", "restore", pin, "--from", source, "-n"];
+    f.bad(&preview);
+    fs::remove_file(&object).unwrap();
+    fs::remove_dir(&store).unwrap();
+    f.bad(&["tool", "list"]);
+    f.bad(&["tool", "restore", pin, "--from", "/usr/bin/false", "-n"]);
+    let plan = f.json(&preview);
+    assert!(!store.exists());
+    assert_eq!(plan["restore"]["pins"].as_array().unwrap().len(), 2);
+    let stale = [
+        "tool",
+        "restore",
+        pin,
+        "--from",
+        source,
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ];
+    let second_dir = f.root.join("workspaces").join(&second);
+    let saved = second_dir.join("tools/omp");
+    let held = second_dir.join("held");
+    fs::rename(&saved, &held).unwrap();
+    f.bad(&stale);
+    assert!(!store.exists());
+    fs::rename(held, saved).unwrap();
+    f.ok(&stale);
+    assert_eq!(f.ok(&["recipe", "--id", &first]), recipe);
+    fs::remove_file(&object).unwrap();
+    fs::remove_dir(&store).unwrap();
+    f.bad(&stale);
+    assert!(!store.exists());
+    fs::DirBuilder::new().create(&store).unwrap();
+    fs::set_permissions(&store, fs::Permissions::from_mode(0o700)).unwrap();
+    std::os::unix::fs::symlink("absent", &object).unwrap();
+    f.bad(&preview);
+    assert!(object.is_symlink());
+    fs::remove_file(&object).unwrap();
+    let review = f.json(&preview);
+    let command = [
+        "tool",
+        "restore",
+        pin,
+        "--from",
+        source,
+        "--confirm",
+        review["plan_id"].as_str().unwrap(),
+    ];
+    for name in ["machine.json", "scope", "control.sock"] {
+        let marker = second_dir.join(name);
+        fs::write(&marker, "unresolved").unwrap();
+        f.bad(&command);
+        assert!(!object.exists());
+        fs::remove_file(marker).unwrap();
+    }
+    let lock = fs::File::open(&second_dir).unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    f.bad(&command);
+    drop(lock);
+    f.ok(&command);
+    f.bad(&command);
+    assert_eq!(fs::read(&object).unwrap(), fs::read(source).unwrap());
+    assert_eq!(
+        object.metadata().unwrap().permissions().mode() & 0o777,
+        0o500
+    );
+    for id in [&first, &second] {
+        assert_eq!(f.ok(&["recipe", "--id", id]), recipe);
+    }
+}
+
+#[test]
 fn shared_tools_are_private_and_replacement_invalidates_every_reference() {
     use sha2::{Digest, Sha256};
     let f = Fixture::new();

@@ -82,7 +82,7 @@ fn private_store(path: &Path) -> Result<File> {
 
 /// `store` and `stage` are private operator directories, never guest paths.
 /// A concurrent publisher of the same digest wins only after verification.
-pub fn stage(store: &Path, stage: &Path, name: &str, mut input: File, digest: &str) -> Result<()> {
+pub fn stage(store: &Path, stage: &Path, name: &str, input: File, digest: &str) -> Result<()> {
     if !NAMES.contains(&name) || !valid(digest) {
         return Err(Error::StagedTool);
     }
@@ -91,18 +91,7 @@ pub fn stage(store: &Path, stage: &Path, name: &str, mut input: File, digest: &s
     let mut file = match below(&dir, path, READ) {
         Ok(file) => file,
         Err(Errno::NOENT) => {
-            let mut tmp = tempfile::NamedTempFile::new_in(store)?;
-            input.rewind()?;
-            if io::copy(&mut input.take(MAX + 1), &mut tmp)? > MAX {
-                return Err(Error::StagedTool);
-            }
-            tmp.as_file()
-                .set_permissions(Permissions::from_mode(0o500))?;
-            tmp.as_file().sync_all()?;
-            object(tmp.as_file())?;
-            if hash(tmp.as_file_mut())? != digest {
-                return Err(Error::StagedTool);
-            }
+            let tmp = staged_object(store, input, digest)?;
             match tmp.persist_noclobber(store.join(path)) {
                 Ok(file) => {
                     File::open(store)?.sync_all()?;
@@ -122,6 +111,35 @@ pub fn stage(store: &Path, stage: &Path, name: &str, mut input: File, digest: &s
     }
     File::open(store)?.sync_all()?;
     publish(stage, name, digest, before)
+}
+
+fn staged_object(store: &Path, mut input: File, digest: &str) -> Result<tempfile::NamedTempFile> {
+    let mut tmp = tempfile::NamedTempFile::new_in(store)?;
+    input.rewind()?;
+    if io::copy(&mut input.take(MAX + 1), &mut tmp)? > MAX {
+        return Err(Error::StagedTool);
+    }
+    tmp.as_file()
+        .set_permissions(Permissions::from_mode(0o500))?;
+    tmp.as_file().sync_all()?;
+    object(tmp.as_file())?;
+    if hash(tmp.as_file_mut())? != digest {
+        return Err(Error::StagedTool);
+    }
+    Ok(tmp)
+}
+
+/// Restore independent bytes without replacing any object or changing a pin.
+pub fn restore(store: &Path, input: File, digest: &str) -> Result<()> {
+    if !valid(digest) {
+        return Err(Error::StagedTool);
+    }
+    private_store(store)?;
+    staged_object(store, input, digest)?
+        .persist_noclobber(store.join(digest))
+        .map_err(|e| e.error)?;
+    File::open(store)?.sync_all()?;
+    Ok(())
 }
 
 fn publish(dir: &Path, name: &str, digest: &str, stamp: Stamp) -> Result<()> {
@@ -159,7 +177,17 @@ pub fn shared_digest(ws: &Path, name: &str) -> Result<Option<String>> {
     Ok(pin)
 }
 
-fn resolved(ws: &Path, root: &File, path: &str) -> Result<Option<(File, Option<String>)>> {
+/// For offline repair only. Checks the pin record, not the referenced object.
+pub fn declared_digest(ws: &Path, name: &str) -> Result<Option<String>> {
+    if !NAMES.contains(&name) {
+        return Err(Error::StagedTool);
+    }
+    let (_, pin) =
+        descriptor(&directory(ws)?, &format!("tools/{name}"))?.ok_or(Error::StagedTool)?;
+    Ok(pin.map(|p| p.sha256))
+}
+
+fn descriptor(root: &File, path: &str) -> Result<Option<(File, Option<Pin>)>> {
     let descriptor = match below(root, Path::new(path), READ) {
         Ok(f) => f,
         Err(Errno::NOENT) => return Ok(None),
@@ -179,15 +207,27 @@ fn resolved(ws: &Path, root: &File, path: &str) -> Result<Option<(File, Option<S
     {
         return Err(Error::StagedTool);
     }
-    let pin: Pin = serde_json::from_reader(descriptor.take(513)).map_err(|_| Error::StagedTool)?;
+    let pin: Pin =
+        serde_json::from_reader((&descriptor).take(513)).map_err(|_| Error::StagedTool)?;
+    if !valid(&pin.sha256) {
+        return Err(Error::StagedTool);
+    }
+    Ok(Some((descriptor, Some(pin))))
+}
+
+fn resolved(ws: &Path, root: &File, path: &str) -> Result<Option<(File, Option<String>)>> {
+    let Some((file, pin)) = descriptor(root, path)? else {
+        return Ok(None);
+    };
+    let Some(pin) = pin else {
+        return Ok(Some((file, None)));
+    };
+    drop(file);
     let base = ws
         .parent()
         .filter(|p| p.ends_with("workspaces") || p.ends_with("trials") || p.ends_with("trash"))
         .and_then(Path::parent)
         .ok_or(Error::StagedTool)?;
-    if !valid(&pin.sha256) {
-        return Err(Error::StagedTool);
-    }
     let dir = private_store(&base.join("tool-store"))?;
     let mut file = below(&dir, Path::new(&pin.sha256), READ)?;
     let stamp = object(&file)?;
