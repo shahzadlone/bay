@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
+import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +27,11 @@ def sha(path):
         return hashlib.file_digest(fp, 'sha256').hexdigest()
 
 
+def libraries(directory):
+    manifest = [(path.name, sha(path)) for path in sorted(directory.glob('*.so*')) if path.is_file()]
+    return hashlib.sha256(json.dumps(manifest).encode()).hexdigest()
+
+
 def inputs(args, fixtures):
     runner = hashlib.sha256()
     for name in SOURCES:
@@ -34,7 +41,10 @@ def inputs(args, fixtures):
     if not args.withdrawal_only:
         result['herdr'] = sha(fixtures / 'bin/herdr')
     if args.qwen3:
-        result.update(model=sha(args.qwen3), server=sha(fixtures / 'llama/llama-server'))
+        result.update(model=sha(args.qwen3), server=sha(fixtures / 'llama/llama-server'),
+                      libraries=libraries(fixtures / 'llama'))
+    if args.tracked_edit_only or args.delegation_only:
+        result.update(cc=sha(Path('/usr/bin/cc')), make=sha(Path('/usr/bin/make')))
     return result
 
 
@@ -42,6 +52,7 @@ def limits():
     group = Path('/sys/fs/cgroup') / Path('/proc/self/cgroup').read_text().strip().split('::')[-1].lstrip('/')
     values = {key: (group / key).read_text().strip() for key in LIMITS}
     values['affinity'] = ','.join(map(str, sorted(os.sched_getaffinity(0))))
+    values.update(kernel=os.uname().release, architecture=os.uname().machine, python=sys.version.split()[0])
     return values
 
 
@@ -53,6 +64,7 @@ def emit(fp, data):
 class Outcome:
     def __init__(self):
         self.scores = {}
+        self.challenge = None
         self.cleanup = 'unverified'
         self.guard = None
 
@@ -88,7 +100,10 @@ def record(path, expected, scenario, observe):
     initial, bounds = observe()
     if initial['bay'] != expected:
         raise ValueError('unexpected daily host digest')
-    header = dict(protocol='bay-daily-1', scenario=scenario, inputs=initial, limits=bounds)
+    if scenario == 'session-continuation-only':
+        outcome.challenge = secrets.SystemRandom().sample(range(101, 999), 6)
+    header = dict(protocol='bay-daily-2', scenario=scenario, inputs=initial, limits=bounds,
+                  challenge=outcome.challenge)
     with open(path, 'x', opener=lambda path, flags: os.open(path, flags, 0o600)) as fp:
         emit(fp, header)
         try:
@@ -125,12 +140,20 @@ def aggregate(paths, expected):
         if len(data) > 16384 or not data.endswith(b'\n'):
             raise ValueError('incomplete or oversized receipt')
         head, end = [json.loads(line, object_pairs_hook=unique) for line in data.splitlines()]
-        if not isinstance(head, dict) or set(head) != {'protocol', 'scenario', 'inputs', 'limits'} or head['protocol'] != 'bay-daily-1':
+        if (not isinstance(head, dict) or set(head) != {'protocol', 'scenario', 'inputs', 'limits', 'challenge'}
+                or head['protocol'] != 'bay-daily-2'):
             raise ValueError('unknown daily receipt')
         scenario = head['scenario']
         if scenario not in CONTROLS or scenario in seen:
             raise ValueError('unknown or repeated control')
         seen.add(scenario)
+        challenge = head['challenge']
+        if scenario == 'session-continuation-only':
+            if (not isinstance(challenge, list) or len(challenge) != 6
+                    or not all(type(n) is int and 101 <= n < 999 for n in challenge) or len(set(challenge)) != 6):
+                raise ValueError('invalid continuation challenge')
+        elif challenge is not None:
+            raise ValueError('unexpected challenge')
         if not isinstance(end, dict) or set(end) != {'result', 'cleanup', 'scores'} or end['result'] != 'passed' or end['cleanup'] != 'complete':
             raise ValueError('scenario or cleanup not verified')
         validate_scores(scenario, end['scores'])
@@ -139,7 +162,9 @@ def aggregate(paths, expected):
         if scenario != 'withdrawal-only':
             fields.add('herdr')
         if scenario in MODEL:
-            fields.update(('model', 'server'))
+            fields.update(('model', 'server', 'libraries'))
+        if scenario in ('delegation-only', 'tracked-edit-only'):
+            fields.update(('cc', 'make'))
         facts = head['inputs']
         if not isinstance(facts, dict) or facts.keys() != fields or facts['bay'] != expected:
             raise ValueError('wrong host or missing fixture')
@@ -147,7 +172,7 @@ def aggregate(paths, expected):
             if not isinstance(value, str) or not re.fullmatch('[0-9a-f]{64}', value) or common.setdefault(name, value) != value:
                 raise ValueError('mixed or malformed daily inputs')
         bounds = head['limits']
-        if (not isinstance(bounds, dict) or set(bounds) != {*LIMITS, 'affinity'}
+        if (not isinstance(bounds, dict) or set(bounds) != {*LIMITS, 'affinity', 'kernel', 'architecture', 'python'}
                 or not all(isinstance(value, str) and value for value in bounds.values())
                 or common.setdefault('limits', bounds) != bounds):
             raise ValueError('missing or mixed resource limits')

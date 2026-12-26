@@ -1915,6 +1915,13 @@ class DailyLab(Lab):
             routes = self.bay('policy', 'list', '--id', ident, dest=dest)
             require(json.loads(routes.stdout) == [], 'routes remain')
 
+    def final_admission(self):
+        # No workload remains; inspect cumulative events, not a fresh ramp.
+        sample = self.resources()
+        if sample['scope_oom_kills']:
+            self.guard_failure = ('foreground', sample)
+            raise RuntimeError('scope OOM during daily control')
+
     def remove_registry(self, dest):
         self.retire(dest)
         shutil.rmtree(self.stores[dest])
@@ -1965,6 +1972,7 @@ def continuation(lab, args):
             options['strict'] = True
         if args.session_continuation_only:
             options['recover_session'] = True
+            options['challenge'] = lab.challenge
         result = exercise(lab, bridge, backend, PROBE, generations, **options)
     if recovery:
         # Leaving the bridge closes HTTP, not the model process. End both
@@ -2076,6 +2084,7 @@ def main():
         os.environ['BAY_E2E_RUN_ROOT'] = root
         lab = DailyLab(args)
         lab.scores = outcome.scores
+        lab.challenge = outcome.challenge
         lab.qwen3 = args.qwen3
         lab.daily_v3 = args.daily_v3
         lab.daily_v2 = args.daily_v2 or args.daily_v3
@@ -2139,6 +2148,10 @@ def main():
                 finally:
                     close_daily(lab)
                 outcome.cleanup = 'retired'
+                # The monitor has joined and helpers are gone. A scope OOM
+                # since its last tick must still invalidate this control.
+                if lab.guard_failure is None:
+                    lab.final_admission()
             finally:
                 outcome.guard = lab.guard_failure
             require(outcome.guard is None, 'resource admission failed')

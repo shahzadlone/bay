@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import runpy
 import shutil
+import socket
+import subprocess
 import threading
 import tempfile
 import unittest
@@ -32,12 +34,85 @@ class DailyCard(unittest.TestCase):
             if name != 'withdrawal-only':
                 inputs['herdr'] = '5' * 64
             if name in card['MODEL']:
-                inputs.update(model='6' * 64, server='7' * 64)
+                inputs.update(model='6' * 64, server='7' * 64, libraries='8' * 64)
+            if name in ('delegation-only', 'tracked-edit-only'):
+                inputs.update(cc='9' * 64, make='a' * 64)
             return inputs, {'memory.max': '5368709120', 'memory.swap.max': '0', 'pids.max': '512',
-                            'cpu.max': '400000 100000', 'affinity': '0,2,4,6'}
+                            'cpu.max': '400000 100000', 'affinity': '0,2,4,6',
+                            'kernel': 'linux', 'architecture': 'x86_64', 'python': '3.13.0'}
 
         self.receipt = self.base / (name + '.jsonl')
         return card['record'](self.receipt, self.digest, name, observe)
+
+    def test_failed_graceful_stop_reaps_both_helpers(self):
+        lab = object.__new__(daily['DailyLab'])
+        lab.stopping = threading.Event()
+        lab.guard_error = lab.guard = lab.desktop = None
+        lab.stores = {name: self.base / name for name in ('s', 'd')}
+        lab.sock = self.base / 'test.sock'
+        lab.herd = [self.base / 'missing']
+        lab.env = {}
+        lab.registry = 's'
+        lab.root = self.base
+        lab.model_lock = lock = self.host.open('rb')
+        lab.log = io.StringIO()
+        lab.lock = threading.Lock()
+        lab.start = 0
+        with socket.socket(socket.AF_UNIX) as sock, subprocess.Popen(['/bin/sleep', '8']) as one, \
+                subprocess.Popen(['/bin/sleep', '8']) as two:
+            sock.bind(str(lab.sock))
+            lab.herdr, lab.model = one, two
+            with self.assertRaisesRegex(RuntimeError, 'Herdr shutdown'):
+                lab.close()
+            self.assertIsNotNone(one.returncode)
+            self.assertIsNotNone(two.returncode)
+            self.assertTrue(lock.closed)
+
+    def test_inflight_guard_rejection_survives_clean_teardown(self):
+        lab = object.__new__(daily['Lab'])
+        lab.stopping = threading.Event()
+        lab.stores = {name: self.base / name for name in ('s', 'd')}
+        lab.guard_failure = lab.guard_error = None
+        lab.herdr = lab.model = lab.desktop = lab.model_lock = None
+        lab.log = io.StringIO()
+        lab.lock = threading.Lock()
+        lab.start = 0
+        entered = threading.Event()
+
+        def late_sample():
+            entered.set()
+            if not lab.stopping.wait(2):
+                raise TimeoutError()
+            return dict(available_mib=8000, disk_free_mib=8000, memory_full_avg10=1.5)
+
+        def monitor():
+            with contextlib.suppress(RuntimeError):
+                lab.admit()
+
+        lab.resources = late_sample
+        lab.guard = threading.Thread(target=monitor)
+        lab.guard.start()
+        self.assertTrue(entered.wait(2))
+        lab.close()
+        self.assertFalse(lab.guard.is_alive())
+        self.assertEqual(lab.guard_failure[0], 'watchdog')
+        self.assertIn('"errors": []', lab.log.getvalue())
+
+    def test_oom_after_last_monitor_tick_invalidates_receipt(self):
+        lab = object.__new__(daily['DailyLab'])
+        lab.resources = lambda: {'scope_oom_kills': 1}
+        with self.assertRaisesRegex(RuntimeError, 'scope OOM'):
+            lab.final_admission()
+        self.assertEqual(lab.guard_failure, ('foreground', {'scope_oom_kills': 1}))
+
+    def test_library_contents_and_names_pin_the_model_runtime(self):
+        path = self.base / 'libmodel.so.1'
+        path.write_bytes(b'one')
+        one = card['libraries'](self.base)
+        path.write_bytes(b'two')
+        two = card['libraries'](self.base)
+        path.rename(self.base / 'libmodel.so.2')
+        self.assertEqual(len({one, two, card['libraries'](self.base)}), 3)
 
     def test_failure_is_private_and_cannot_be_replaced(self):
         with self.assertRaises(RuntimeError), self.record('withdrawal-only'):
@@ -122,9 +197,22 @@ class DailyCard(unittest.TestCase):
         for files in (paths[:-1], paths + paths[:1]):
             with self.assertRaises(ValueError):
                 compare(files, host)
+        for name, field in [('tracked-edit-only', 'cc'), ('delegation-only', 'make'),
+                            ('session-continuation-only', 'challenge')]:
+            path = self.base / (name + '.jsonl')
+            original = path.read_text()
+            head, end = map(json.loads, original.splitlines())
+            if field == 'challenge':
+                head[field] = [120] * 6
+            else:
+                head['inputs'][field] = 'b' * 64
+            path.write_text(json.dumps(head) + '\n' + json.dumps(end) + '\n')
+            with self.assertRaises(ValueError):
+                compare(paths, host)
+            path.write_text(original)
         daily = self.base / 'daily-v3.jsonl'
         source = daily.read_text()
-        for change in ('runner', 'model', 'bay', 'omp', 'cleanup', 'limits', 'scores', 'duplicate', 'truncated'):
+        for change in ('runner', 'model', 'libraries', 'bay', 'omp', 'cleanup', 'limits', 'scores', 'duplicate', 'truncated'):
             head, end = map(json.loads, source.splitlines())
             if change in head['inputs']:
                 head['inputs'][change] = 'a' * 64

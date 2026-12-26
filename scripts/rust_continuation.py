@@ -75,7 +75,8 @@ def verified_writes(messages, filename):
     return calls
 
 
-def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_session=False, fingerprint=None):
+def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_session=False, fingerprint=None,
+             challenge=None):
     root = lab.root
     source = root / 'coding-source'
     source.mkdir()
@@ -141,7 +142,7 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
     journal = None
     log = lab.evidence / 'model.log'
     names = ['triple', 'scale', 'convert', 'multiply']
-    factors = secrets.SystemRandom().sample(range(101, 999), 2 * (len(names) - 1))
+    factors = challenge if challenge is not None else secrets.SystemRandom().sample(range(101, 999), 2 * (len(names) - 1))
     for index, name in enumerate(names):
         if index:
             grant()
