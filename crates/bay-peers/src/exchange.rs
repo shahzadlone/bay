@@ -61,6 +61,8 @@ pub(crate) struct Record {
     state: State,
     pub key: Option<Key>,
     staged_receipt: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    cancellation_requested: bool,
 }
 
 impl Record {
@@ -72,12 +74,17 @@ impl Record {
     fn view(&self, actor: Uuid) -> Value {
         let e = &self.envelope;
         // A staged receipt is not a read notification or an automatic reply.
-        let state =
-            if actor == e.source.id && matches!(self.state, State::Received | State::Rejected) {
-                State::Staged
-            } else {
-                self.state
-            };
+        let state = if actor != e.source.id {
+            self.state
+        } else if self.cancellation_requested || self.state == State::Cancelled {
+            State::Cancelled
+        } else if self.staged_receipt.is_some() {
+            // Expiry or revocation of an untouched offer must look the same
+            // as expiry or revocation after a private receiver decision.
+            State::Staged
+        } else {
+            self.state
+        };
         json!({
             "exchange_id": e.exchange_id, "source": e.source.id, "target": e.target.id,
             "channel": e.channel, "type": e.kind, "expires_at": e.expires_at,
@@ -253,6 +260,7 @@ impl Store {
             state: State::PendingLocal,
             key: Some(key),
             staged_receipt: None,
+            cancellation_requested: false,
         };
         let mut view = record.preview(source.revision.id, text, plan);
         if note.kind == Kind::Files {
@@ -396,19 +404,28 @@ impl Store {
             }
             Action::Cancel(id) | Action::Reject(id) => {
                 let record = self.journal.items.get_mut(&id).ok_or(Error::Replay)?;
-                if !record.envelope.pair(a, b) || record.key.is_none() {
+                if !record.envelope.pair(a, b) {
                     return Err(Error::Replay);
                 }
-                let state = match action {
-                    Action::Cancel(_) if record.envelope.source.id == a => State::Cancelled,
+                match action {
+                    Action::Cancel(_) if record.envelope.source.id == a => {
+                        // Acknowledge closing the sender's offer, not whether
+                        // the recipient could still act on it.
+                        if record.key.is_some() {
+                            record.retire(State::Cancelled);
+                        } else if record.staged_receipt.is_some() {
+                            record.cancellation_requested = true;
+                        } else {
+                            return Err(Error::Replay);
+                        }
+                    }
                     Action::Reject(_)
                         if record.envelope.target.id == a && record.state == State::Staged =>
                     {
-                        State::Rejected
+                        record.retire(State::Rejected);
                     }
                     _ => return Err(Error::Replay),
-                };
-                record.retire(state);
+                }
                 Ok(record.view(a))
             }
             Action::List => Ok(Value::Array(

@@ -392,6 +392,50 @@ fn rejection_retires_staged_custody_without_a_reply() {
     ));
 }
 
+#[test]
+fn sender_cannot_distinguish_receiver_decisions_when_closing_an_offer() -> Result<()> {
+    for decision in ["received", "rejected", "untouched"] {
+        for cutoff in ["cancelled", "expired", "revoked"] {
+            let p = Pair::new();
+            let (id, release) = p.prepare();
+            let staged = p.act(p.a, Action::Release(id, Some(&release)), 101)?;
+            match decision {
+                "received" => {
+                    let review = p.act(p.b, Action::Receive(id, None), 102)?;
+                    p.act(p.b, Action::Receive(id, review["plan_id"].as_str()), 103)?;
+                }
+                "rejected" => {
+                    p.act(p.b, Action::Reject(id), 102)?;
+                }
+                _ => {}
+            }
+            if cutoff == "revoked" {
+                let path = p.ws(p.b).join("bay.lock");
+                let old = fs::read_to_string(&path)?;
+                put(
+                    &path,
+                    old.replace("generation = 1", "generation = 2").as_bytes(),
+                );
+            }
+            let now = if cutoff == "expired" { 160 } else { 104 };
+            assert_eq!(p.act(p.a, Action::List, now)?[0], staged);
+            let mut closed = staged;
+            closed["state"] = "cancelled".into();
+            assert_eq!(p.act(p.a, Action::Cancel(id), now)?, closed);
+            assert_eq!(p.act(p.a, Action::Cancel(id), now)?, closed);
+            assert_eq!(p.act(p.a, Action::List, now)?[0], closed);
+            let outcome = if decision == "untouched" {
+                cutoff
+            } else {
+                decision
+            };
+            assert_eq!(p.act(p.b, Action::List, now)?[0]["state"], outcome);
+            assert!(p.act(p.b, Action::Receive(id, None), now).is_err());
+        }
+    }
+    Ok(())
+}
+
 fn staged_file() -> Result<(Pair, Uuid, u64)> {
     let p = Pair::new();
     let a = p.ws(p.a);

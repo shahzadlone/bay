@@ -1590,6 +1590,14 @@ bay peer --id "$receiver" receive "$sender" "$exchange" --confirm "$receiver_pla
 
 The first review produces an exchange ID and release plan. The receiver independently reviews the staged note. Receipt does not write a project file or execute text. The default is local custody with no external service.
 
+```sh
+bay peer --id "$sender" list "$receiver"
+bay peer --id "$receiver" list "$sender"
+bay peer --id "$sender" cancel "$receiver" "$exchange"
+```
+
+A sender sees `staged` as a historical receipt, not a live inbox status. Check `expires_at` separately. Neither expiry nor a policy change reveals whether the receiver acted. Cancel closes any remaining local offer. For a staged exchange, `cancelled` acknowledges the sender's request even if the recipient already acted. It cannot recall bytes, reverse an import or overwrite the recipient's decision.
+
 ### Offer a saved file to another Draft
 
 Both stopped local Drafts must approve the **same** exact `share/NAME` path on a `files.v1` channel. Use the other UUID on each side, `out` on the sender and `in` on the recipient. Create the real `share` directory inside each Draft first. Only the sender should have the named file. Save a checkpoint there before preparing the offer.
@@ -1637,7 +1645,7 @@ Only the host operator selects the module file. Bay checks both pins before runn
 
 Inspect the entire result: a module can echo its input. Use the same **release** and **receive** reviews as above. Neither review reruns the worker. Cancelling a pending projection affects only the note, not the input file.
 
-Instead of receiving, the recipient can run `bay peer --id "$receiver" reject "$sender" "$exchange"` without opening the note. Rejection discards the sealed note and invalidates pending Receive approvals. Only the recipient sees `rejected`; the sender's list still shows `staged`, just as after acceptance. The sender alone can run `bay peer --id "$sender" cancel "$receiver" "$exchange"` before a decision. Neither operation recalls a previously displayed preview. Earlier controllers that don't recognize `rejected` cannot read that journal while the record remains; upgrade before using Reject.
+Instead of receiving, the recipient can run `bay peer --id "$receiver" reject "$sender" "$exchange"` without opening the note. Rejection discards the sealed note and invalidates pending Receive approvals. Only the recipient sees `rejected`; the sender's list still shows `staged`, just as after acceptance. Neither Reject nor Cancel recalls a previously displayed preview. Upgrade every controller before using these operations. Earlier readers that do not recognize `rejected` or `cancellation_requested` cannot read a journal containing those records.
 
 ## Pair two stopped Drafts for Git status
 

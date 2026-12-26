@@ -22,7 +22,8 @@ fn expiry_at_delivery_or_display_retires_custody_before_returning() -> Result<()
             p.act(actor, Action::List, 159),
             Err(Error::Rollback)
         ));
-        assert_eq!(p.act(p.a, Action::List, 160)?[0]["state"], "expired");
+        let expected = if released { "staged" } else { "expired" };
+        assert_eq!(p.act(p.a, Action::List, 160)?[0]["state"], expected);
         let inbox = p.act(p.b, Action::List, 160)?;
         if released {
             assert_eq!(inbox[0]["state"], "expired");
