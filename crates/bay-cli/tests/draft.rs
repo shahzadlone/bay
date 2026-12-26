@@ -2438,6 +2438,8 @@ fn remapping_a_draft_never_redirects_exchange_or_replays_a_review() {
     ]);
     assert_eq!(changed["source"], f.src.to_str().unwrap());
     assert_eq!(changed["binding"], target.to_str().unwrap());
+    assert_eq!(changed["destination"]["bindings"][0]["id"], before["id"]);
+    assert_eq!(changed["opening"]["bindings"], serde_json::json!([]));
     f.bad(&["manifest"]);
     let after = f.json(&["manifest", "--id", "demo"]);
     assert_eq!(before["roots"], after["roots"]);
@@ -2514,6 +2516,82 @@ fn clearing_a_shortcut_preserves_the_draft_and_reviews_remaining_bindings() {
     );
     let stale_default = f.run(&["open"]);
     assert!(String::from_utf8_lossy(&stale_default.stderr).contains("no longer bound"));
+    let clear = f.json(&["remap", "--id", &other, "--clear", "-n"]);
+    f.ok(&[
+        "remap",
+        "--id",
+        &other,
+        "--clear",
+        "--confirm",
+        clear["plan_id"].as_str().unwrap(),
+    ]);
+    let refused = f.run(&["remap", "--id", id, ".", "-n"]);
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("default --clear"));
+    let reset = f.json(&["default", "--clear", "-n"]);
+    f.ok(&[
+        "default",
+        "--clear",
+        "--confirm",
+        reset["plan_id"].as_str().unwrap(),
+    ]);
+    let restore = f.json(&["remap", "--id", id, ".", "-n"]);
+    assert!(restore["transition"]["opening"].is_null());
+    f.ok(&[
+        "remap",
+        "--id",
+        id,
+        ".",
+        "--confirm",
+        restore["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(f.json(&["status", "--json"])["id"], id);
+}
+
+#[test]
+fn remapping_detects_a_replaced_parent_without_needing_the_old_folder() {
+    let f = Fixture::new();
+    f.enroll();
+    let choice = f.json(&["default", "--id", "demo", "-n"]);
+    f.ok(&[
+        "default",
+        "--id",
+        "demo",
+        "--confirm",
+        choice["plan_id"].as_str().unwrap(),
+    ]);
+    fs::create_dir(f.src.join("nested")).unwrap();
+    let inner = f.ok(&["enroll", "inner", "--from", "nested", "--quiesced", "--yes"]);
+    fs::create_dir(f.src.join("../destination")).unwrap();
+    let preview = || f.json(&["remap", "../destination", "--id", &inner, "-n"]);
+    let before = preview();
+    let original = f.src.with_file_name("original");
+    fs::rename(&f.src, &original).unwrap();
+    fs::create_dir(&f.src).unwrap();
+    fs::rename(original.join("nested"), f.src.join("nested")).unwrap();
+    let after = preview();
+    let old = &before["transition"]["opening"];
+    let new = &after["transition"]["opening"];
+    assert_eq!(old["fallback_default"], new["fallback_default"]);
+    assert_eq!(old["fallback_default_valid"], true);
+    assert_eq!(new["fallback_default_valid"], false);
+    f.bad(&[
+        "remap",
+        "../destination",
+        "--id",
+        &inner,
+        "--confirm",
+        before["plan_id"].as_str().unwrap(),
+    ]);
+    fs::remove_dir(f.src.join("nested")).unwrap();
+    let clear = f.json(&["remap", "--clear", "--id", &inner, "-n"]);
+    f.ok(&[
+        "remap",
+        "--clear",
+        "--id",
+        &inner,
+        "--confirm",
+        clear["plan_id"].as_str().unwrap(),
+    ]);
 }
 
 #[test]
@@ -2545,9 +2623,27 @@ fn clearing_nested_shortcut_binds_parent_default_and_non_retired_guests() {
             prior["plan_id"].as_str().unwrap(),
         ])
     };
+    fs::create_dir(f.src.join("destination")).unwrap();
+    let moving = || f.json(&["remap", "destination", "--id", &inner, "-n"]);
     choose("demo");
     let first = preview();
+    let prior_move = moving();
     choose("second");
+    f.bad(&[
+        "remap",
+        "destination",
+        "--id",
+        &inner,
+        "--confirm",
+        prior_move["plan_id"].as_str().unwrap(),
+    ]);
+    let moved = moving();
+    for side in ["opening", "destination"] {
+        assert_ne!(
+            prior_move["transition"][side]["fallback_default"]["id"],
+            moved["transition"][side]["fallback_default"]["id"]
+        );
+    }
     reject(&first);
     let second = preview();
     assert_ne!(
@@ -2567,6 +2663,7 @@ fn clearing_nested_shortcut_binds_parent_default_and_non_retired_guests() {
         .unwrap();
     fs::write(&file, guest.to_string()).unwrap();
     let active = preview();
+    f.bad(&["remap", "destination", "--id", &inner, "-n"]);
     assert_eq!(
         active["transition"]["opening"]["legacy_bindings"][0][1],
         "beta"
@@ -2575,6 +2672,25 @@ fn clearing_nested_shortcut_binds_parent_default_and_non_retired_guests() {
     fs::write(&file, guest.to_string()).unwrap();
     reject(&active);
     assert_eq!(second, preview());
+    assert_eq!(moved, moving());
+    fs::create_dir_all(f.src.join("parent/child")).unwrap();
+    let nested = f.ok(&[
+        "enroll",
+        "nested",
+        "--from",
+        "parent/child",
+        "--quiesced",
+        "--yes",
+    ]);
+    let plan = f.json(&["remap", "parent", "--id", &nested, "-n"]);
+    let nearest = plan["transition"]["opening"]["bindings"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
+    assert_eq!(nearest["id"], nested);
+    assert_eq!(nearest["generation"], 2);
+    assert!(plan["transition"]["opening"]["fallback_default"].is_null());
 }
 
 #[test]

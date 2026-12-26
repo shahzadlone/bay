@@ -121,33 +121,124 @@ fn record(root: &Path, folder: &Path) -> Result<(PathBuf, Option<Choice>)> {
     Ok((file, choice))
 }
 
-/// Removing a shortcut may expose another binding, including an ancestor.
-pub(crate) fn remaining(root: &Path, folder: &Path, removed: Uuid) -> Result<serde_json::Value> {
+#[derive(Serialize)]
+struct Binding {
+    path: PathBuf,
+    id: Uuid,
+    generation: u64,
+    name: String,
+    mode: String,
+}
+
+/// Review the old folder after a move and the destination before the move.
+/// Both views must come from the same locked registry scan.
+pub(crate) fn shortcuts(
+    root: &Path,
+    current: &Config,
+    target: Option<&Path>,
+    guests: &[bay_core::Project],
+) -> Result<(serde_json::Value, serde_json::Value)> {
+    let old = current.workspace.binding.as_deref();
     let mut bindings = Vec::new();
     for ws in store::workspaces(root)? {
         let cfg = config::load(root, &ws)?;
-        if cfg.id != removed {
-            if let Some(path) = cfg.workspace.binding.filter(|p| folder.starts_with(p)) {
-                bindings.push((path, cfg.id, cfg.generation, cfg.name, cfg.workspace.mode));
+        if let Some(path) = cfg.workspace.binding {
+            if [old, target]
+                .into_iter()
+                .flatten()
+                .any(|p| p.starts_with(&path))
+            {
+                require!(
+                    Some(path.as_path()) != target,
+                    "directory bound to another workspace"
+                );
+                bindings.push(Binding {
+                    path,
+                    id: cfg.id,
+                    generation: cfg.generation,
+                    name: cfg.name,
+                    mode: cfg.workspace.mode,
+                });
             }
         }
     }
-    bindings.sort_unstable();
+    let destination = if let Some(path) = target {
+        require!(
+            !guests.iter().any(|p| p.phase != "retired"
+                && !p.binding.is_empty()
+                && path.starts_with(&p.binding)),
+            "directory overlaps a legacy VM binding; choose a different shortcut"
+        );
+        require!(
+            record(root, path)?.1.is_none(),
+            "review bay default --clear in the destination before remapping"
+        );
+        remaining(root, path, &bindings, guests)?
+    } else {
+        serde_json::Value::Null
+    };
+    bindings.retain(|b| b.id != current.id);
+    if let Some(path) = target.filter(|path| old.is_some_and(|p| p.starts_with(path))) {
+        bindings.push(Binding {
+            path: path.to_owned(),
+            id: current.id,
+            generation: current.generation + 1,
+            name: current.name.clone(),
+            mode: current.workspace.mode.clone(),
+        });
+    }
+    let opening = old
+        .map(|p| remaining(root, p, &bindings, guests))
+        .transpose()?
+        .unwrap_or_default();
+    Ok((opening, destination))
+}
+
+fn remaining(
+    root: &Path,
+    folder: &Path,
+    all: &[Binding],
+    guests: &[bay_core::Project],
+) -> Result<serde_json::Value> {
+    let mut bindings: Vec<_> = all.iter().filter(|b| folder.starts_with(&b.path)).collect();
+    bindings.sort_unstable_by_key(|b| (&b.path, b.id));
+    let mut legacy: Vec<_> = guests
+        .iter()
+        .filter(|vm| {
+            vm.phase != "retired" && !vm.binding.is_empty() && folder.starts_with(&vm.binding)
+        })
+        .map(|vm| (&vm.binding, &vm.id))
+        .collect();
+    legacy.sort_unstable();
     let previous = record(root, folder)?.1;
     // All paths are ancestors of the same folder, so the last is deepest.
     let ancestor;
     let default = match bindings.last() {
-        Some((path, ..)) if path != folder => {
-            ancestor = record(root, path)?.1;
+        Some(binding) if binding.path != folder => {
+            ancestor = record(root, &binding.path)?.1;
             ancestor.as_ref()
         }
         Some(_) => previous.as_ref(),
         None => None,
     };
+    // A folder can disappear or be replaced without changing its saved
+    // choice. Report that separately; do not require it to exist for --clear.
+    let valid = if let (Some(choice), Some(nearest)) = (default, bindings.last()) {
+        Some(
+            choice.owner == store::owner(root)?
+                && choice.folder == nearest.path
+                && identity(&nearest.path).is_ok_and(|id| id == choice.directory)
+                && bindings
+                    .iter()
+                    .any(|b| b.path == nearest.path && b.id == choice.id && b.mode == "copy"),
+        )
+    } else {
+        None
+    };
     Ok(serde_json::json!({
-        "bindings": bindings.into_iter().map(|(path, id, generation, name, mode)| {
-            serde_json::json!({"path":path,"id":id,"generation":generation,"name":name,"mode":mode})
-        }).collect::<Vec<_>>(),
+        "bindings": bindings,
+        "fallback_default_valid": valid,
+        "legacy_bindings": legacy,
         "previous_folder_default": previous,
         "fallback_default": default,
     }))

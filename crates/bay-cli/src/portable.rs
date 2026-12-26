@@ -173,16 +173,8 @@ pub(crate) fn remap(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Re
             .binding
             .take()
             .ok_or_else(|| crate::Error::Refused("Draft has no folder shortcut".into()))?;
-        let mut opening = crate::opening::remaining(root, &previous, cfg.id)?;
-        let mut guests = bay_core::list_locked(&registry)?
-            .into_iter()
-            .filter(|vm| {
-                vm.phase != "retired" && !vm.binding.is_empty() && previous.starts_with(&vm.binding)
-            })
-            .map(|vm| (vm.binding, vm.id))
-            .collect::<Vec<_>>();
-        guests.sort_unstable();
-        opening["legacy_bindings"] = serde_json::to_value(guests)?;
+        let guests = bay_core::list_locked(&registry)?;
+        let (opening, _) = crate::opening::shortcuts(root, cfg, None, &guests)?;
         let receipt = json!({
             "workspace":cfg.id, "generation":cfg.generation+1, "previous":previous,
             "binding":null, "source":cfg.workspace.source, "exchange":cfg.workspace.exchange,
@@ -201,22 +193,16 @@ pub(crate) fn remap(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Re
         cfg.workspace.binding.as_ref() != Some(&target),
         "directory already bound"
     );
-    for other in crate::store::workspaces(root)? {
-        if other != ws {
-            require!(
-                config::load(root, &other)?.workspace.binding.as_ref() != Some(&target),
-                "directory bound to another workspace"
-            );
-        }
-    }
-    require!(
-        !bay_core::list_locked(&registry)?
-            .iter()
-            .any(|p| !p.binding.is_empty() && Path::new(&p.binding) == target),
-        "directory bound to a VM"
-    );
+    let guests = bay_core::list_locked(&registry)?;
+    let (opening, destination) = crate::opening::shortcuts(root, cfg, Some(&target), &guests)?;
     let mut next = cfg.workspace.clone();
     next.binding = Some(target.clone());
-    let receipt = json!({"workspace":cfg.id,"generation":cfg.generation+1,"previous":cfg.workspace.binding,"binding":target,"directory":[meta.dev(),meta.ino()],"effect":"Shortcut only. No file copy, host access, source or exchange change.","source":cfg.workspace.source,"exchange":cfg.workspace.exchange});
+    let receipt = json!({
+        "workspace":cfg.id,"generation":cfg.generation+1,"previous":cfg.workspace.binding,
+        "binding":target,"directory":[meta.dev(),meta.ino()],
+        "opening":opening,"destination":destination,
+        "effect":"Shortcut only. Review fallback at the old folder and displaced ancestors at the destination. Folder defaults do not move. No file copy, host access, source or exchange change.",
+        "source":cfg.workspace.source,"exchange":cfg.workspace.exchange
+    });
     crate::migration::change_workspace(ws, cfg, next, "remap", receipt, options)
 }
