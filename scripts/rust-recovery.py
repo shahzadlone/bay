@@ -673,10 +673,9 @@ def main():
         try:
             run(lab, args)
         finally:
-            lab.stopping.set()
-            if lab.guard:
-                lab.guard.join(timeout=3)
+            lab.stop_guard()
             lab.log.close()
+        lab.verify_guard()
         receipt = Path(tempfile.mkdtemp(prefix='recovery-proof-', dir=ROOT / '.build'))
         shutil.copyfile(lab.evidence / 'events.jsonl', receipt / 'events.jsonl')
         if args.omp:

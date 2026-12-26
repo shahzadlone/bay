@@ -290,12 +290,11 @@ def main():
             lab.admit()
             require(not list(lab.stores['s'].glob('workspaces/*/scope')), 'remaining writer')
         finally:
-            lab.stopping.set()
-            if lab.guard:
-                lab.guard.join(timeout=3)
+            lab.stop_guard()
             lab.log.close()
             shutil.copyfile(lab.evidence / 'events.jsonl', proof / 'events.jsonl')
             print('Saved evidence:', proof)
+        lab.verify_guard()
 
 
 if __name__ == '__main__':

@@ -494,11 +494,10 @@ def main():
                        check=True, timeout=60)
         lab.admit()
     finally:
-        lab.stopping.set()
-        if lab.guard:
-            lab.guard.join()
+        lab.stop_guard()
         lab.log.close()
         shutil.rmtree(lab.root)
+    lab.verify_guard()
 
 
 if __name__ == '__main__':

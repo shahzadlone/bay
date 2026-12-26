@@ -823,9 +823,7 @@ def exercise(lab, scenario, legacy):
 
 
 def cleanup(lab):
-    lab.stopping.set()
-    if lab.guard:
-        lab.guard.join(timeout=3)
+    lab.stop_guard()
     for dest, root in lab.stores.items():
         if not (root / 'projects').exists():
             continue
@@ -901,7 +899,7 @@ def main():
         finally:
             cleanup(lab)
             cleaned = True
-        require(not lab.guard_error, lab.guard_error)
+        lab.verify_guard()
         passed = True
     finally:
         lab.note('result', passed=passed, cleaned=cleaned)

@@ -322,13 +322,22 @@ class Lab:
             if shot.returncode==0:
                 (self.evidence/('failure-'+p+'-'+pane.replace(':','-')+'.screen.txt')).write_text(shot.stdout)
 
-    def close(self):
+    def stop_guard(self):
         self.stopping.set()
-        errors=[]
         if self.guard:
             self.guard.join(timeout=3)
             if self.guard.is_alive():
-                errors.append('resource monitor still running')
+                self.guard_error = 'resource monitor still running'
+                return False
+        return True
+
+    def verify_guard(self):
+        require(self.guard_failure is None and not self.guard_error, self.guard_error or 'resource admission failed')
+
+    def close(self):
+        errors=[]
+        if not self.stop_guard():
+            errors.append('resource monitor still running')
         for dest in ('s','d'):
             if not self.stores[dest].is_dir():
                 continue

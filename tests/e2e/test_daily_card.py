@@ -96,6 +96,8 @@ class DailyCard(unittest.TestCase):
         lab.close()
         self.assertFalse(lab.guard.is_alive())
         self.assertEqual(lab.guard_failure[0], 'watchdog')
+        with self.assertRaisesRegex(RuntimeError, 'pressure gate'):
+            lab.verify_guard()
         self.assertIn('"errors": []', lab.log.getvalue())
 
     def test_oom_after_last_monitor_tick_invalidates_receipt(self):

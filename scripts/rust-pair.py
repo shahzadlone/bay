@@ -410,14 +410,13 @@ def run(lab, args):
         lab.admit()
         lab.note('pair-verified', transport='PINC', policy='Vera', projection='DefraDB.rs')
     finally:
-        lab.stopping.set()
-        if lab.guard:
-            lab.guard.join(timeout=3)
+        lab.stop_guard()
         for child in processes.values():
             if child.poll() is None:
                 child.kill()
             child.wait(timeout=6)
         lab.log.close()
+    lab.verify_guard()
 
 
 def main():

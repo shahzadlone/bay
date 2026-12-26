@@ -12,7 +12,6 @@ from pathlib import Path
 import runpy
 import signal
 import stat
-import tempfile
 
 
 def exercise(lab, args, card, report):
@@ -184,24 +183,38 @@ def main():
     args.omp = args.omp.resolve(strict=True)
     args.image, args.scenario, args.work_pilot = args.omp, 'daily', False
     card = runpy.run_path(str(args.card / 'scripts/rust-daily.py'))
-    from lab import Lab, digest, require
+    from lab import digest, require
     require(digest(args.bay) == args.sha256, 'unexpected host digest')
-    with tempfile.TemporaryDirectory(dir='/tmp', prefix='br-') as tmp, args.out.open('x') as report:
-        os.environ['BAY_E2E_RUN_ROOT'] = tmp
-        lab = Lab(args)
-        lab.fleet = True
-        def interrupt(*_):
-            raise RuntimeError(lab.guard_error or 'interrupted')
-        signal.signal(signal.SIGTERM, interrupt)
-        print(json.dumps(dict(host=args.sha256, omp=digest(args.omp), runner=digest(Path(__file__)),
-                              daily=digest(args.card / 'scripts/rust-daily.py'))), file=report, flush=True)
-        try:
-            lab.begin_guard()
-            exercise(lab, args, card, report)
-            lab.admit()
-        finally:
-            card['close_daily'](lab)
+    from rust_daily_card import Outcome
+    outcome = Outcome()
+    with args.out.open('x') as report:
+        with card['daily_root'](outcome) as tmp:
+            os.environ['BAY_E2E_RUN_ROOT'] = tmp
+            lab = card['DailyLab'](args)
+            run_review(lab, args, card, report, outcome)
+        require(outcome.cleanup == 'complete', 'unverified lab cleanup')
         print(json.dumps(dict(result='passed', cleanup='complete')), file=report)
+
+
+def run_review(lab, args, card, report, outcome):
+    from lab import digest
+    lab.fleet = True
+
+    def interrupt(*_):
+        raise RuntimeError(lab.guard_error or 'interrupted')
+
+    signal.signal(signal.SIGTERM, interrupt)
+    print(json.dumps(dict(host=args.sha256, omp=digest(args.omp), runner=digest(Path(__file__)),
+                          daily=digest(args.card / 'scripts/rust-daily.py'))), file=report, flush=True)
+    try:
+        lab.begin_guard()
+        exercise(lab, args, card, report)
+        lab.admit()
+    finally:
+        card['close_daily'](lab)
+        outcome.cleanup = 'retired'
+    lab.verify_guard()
+    lab.final_admission()
 
 
 if __name__ == '__main__':
