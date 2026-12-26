@@ -193,6 +193,7 @@ mod tests {
         for query in [b"\x1b]10;?\x07", b"\x1b]11;?\x07"] {
             for split in 2..query.len() {
                 let mut screen = Screen::default();
+                screen.process("\x1b]2;π ⠹ busy\x07".as_bytes());
                 screen.process(&query[..split]);
                 let mut frame = Vec::new();
                 screen.repaint(&mut frame).unwrap();
@@ -201,6 +202,14 @@ mod tests {
                 let mut out = Vec::new();
                 client.forward(&frame, &mut out).unwrap();
                 assert!(!out.windows(query.len()).any(|s| s == query));
+                let painted = String::from_utf8_lossy(&out);
+                assert!(
+                    painted
+                        .rsplit_once("\x1b]2;")
+                        .unwrap()
+                        .1
+                        .starts_with("amber ⠹ Bay\x07")
+                );
             }
         }
     }

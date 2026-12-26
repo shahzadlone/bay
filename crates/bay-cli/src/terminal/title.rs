@@ -81,6 +81,13 @@ impl Title {
 
     pub fn set(&self, out: &mut impl Write) -> io::Result<()> {
         let prefix = &self.glyph[..self.used];
+        // A pending selector recovered as a wrapped title can turn out to
+        // be a query (e.g. OSC 10). Leave the previous title untouched.
+        if prefix.starts_with(b";")
+            && !matches!(prefix, [b';', b'0'..=b'2', b';', ..] | [b';', b';', ..])
+        {
+            return Ok(());
+        }
         let marker = activity(prefix);
         write!(
             out,
