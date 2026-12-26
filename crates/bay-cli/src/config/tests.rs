@@ -47,6 +47,51 @@ fn legacy_locks_keep_their_approval_and_gain_encrypted_native_defaults() -> Resu
 }
 
 #[test]
+fn effective_empty_delay_tracks_hidden_presets_and_inactive_overrides() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (root, ws) = registry(&dir)?;
+    let text = preferences_for("shell") + "[lifecycle]\n";
+    let active = resolve(&root, &text, 1)?;
+    let defaults = root.join("defaults.toml");
+    store::put(&defaults, b"[lifecycle]\nempty_preset='gentrix'\n")?;
+    let review = |local: &str| -> Result<serde_json::Value> {
+        store::put(&ws.join("bay.toml"), format!("{text}{local}").as_bytes())?;
+        explain_sources(&root, &ws, &active, None)
+    };
+    let preset = review("")?;
+    assert_eq!(preset["active_shutdown"]["effective_seconds"], 0);
+    assert_eq!(preset["candidate_shutdown"]["effective_seconds"], 600);
+    assert_eq!(
+        preset["candidate_sources"]["lifecycle.empty_preset"],
+        "defaults.toml"
+    );
+    let zero = review("empty_grace_seconds=0\n")?;
+    assert_eq!(zero["candidate_shutdown"]["effective_seconds"], 0);
+    assert_eq!(zero["candidate_shutdown"]["source"], "explicit");
+    assert_eq!(zero["candidate_shutdown"]["preset"], "gentrix");
+    let inactive = review("on_empty='keep'\nempty_grace_seconds=30\nidle_shutdown_minutes=1\n")?;
+    assert_eq!(inactive["candidate_shutdown"]["idle_shutdown_minutes"], 1);
+    assert!(inactive["candidate_shutdown"]["effective_seconds"].is_null());
+    assert_eq!(inactive["candidate_shutdown"]["requested_seconds"], 30);
+    assert_eq!(
+        inactive["candidate_shutdown"]["inactive_reason"],
+        "on_empty=keep"
+    );
+    assert_eq!(inactive["active_shutdown"], preset["active_shutdown"]);
+    let mut guest = active;
+    guest.network.mode = "off".into();
+    guest.barrier.image = Some("a".repeat(64));
+    for kind in ["microvm", "fullvm"] {
+        guest.barrier.kind = kind.into();
+        guest.validate()?;
+        let summary = guest.shutdown_summary();
+        assert!(summary["effective_seconds"].is_null());
+        assert_eq!(summary["inactive_reason"], "guest_managed");
+    }
+    Ok(())
+}
+
+#[test]
 fn session_opt_outs_follow_policy_layers_and_never_permit_plaintext() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let (root, ws) = registry(&dir)?;

@@ -114,6 +114,17 @@ max_ttl_seconds = 3600
         library(b'q', other)
         prefs = state / 'workspaces' / other / 'bay.toml'
         approved = prefs.read_text()
+        preset = approved + "\n[lifecycle]\nempty_preset='gentrix'\n"
+        prefs.write_text(preset)
+        frame(b'i', 'Verified empty: stop immediately', 'stop after 600 s', 'gentrix preset', 'Esc back')
+        library(b'q', other)
+        prefs.write_text(preset + "empty_grace_seconds=0\n")
+        frame(b'i', 'Verified empty: stop immediately', '0 s explicit', 'Esc back')
+        frame(b'\x1b[F', 'explicit seconds take priority')
+        library(b'q', other)
+        prefs.write_text(preset + "on_empty='keep'\nempty_grace_seconds=30\nidle_shutdown_minutes=1\n")
+        frame(b'i', 'empty rule disabled', 'idle Stop after 1 min', '30 s explicit', 'Esc back')
+        library(b'q', other)
         prefs.write_text(approved + "\n[checkpoints]\nretain=17\n[entry]\nkind='exec'\n"
                          "argv=['echo','hidden-argument']\n")
         frame(b'i', 'BAY / Settings', other, 'Pending changes', '17 [bay.toml]', 'Esc back')

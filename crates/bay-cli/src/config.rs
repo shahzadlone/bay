@@ -288,6 +288,15 @@ impl Barrier {
     }
 }
 impl Config {
+    pub(crate) fn shutdown_summary(&self) -> serde_json::Value {
+        let mut policy = self.lifecycle.summary();
+        if self.barrier.private_kernel() {
+            policy["effective_seconds"] = serde_json::Value::Null;
+            policy["inactive_reason"] = "guest_managed".into();
+        }
+        policy
+    }
+
     pub fn validate(&self) -> Result<()> {
         require!(
             self.schema == 1 && self.generation > 0,
@@ -742,6 +751,8 @@ pub(crate) fn explain_sources(
         "id": active.id, "generation": active.generation, "pending": pending,
         "active": settings(active), "candidate": proposed, "candidate_sources": winners,
         "active_sources": saved,
+        "active_shutdown": active.shutdown_summary(),
+        "candidate_shutdown": candidate.shutdown_summary(),
     });
     for field in ["candidate_sources", "active_sources"] {
         if let Some(origins) = review[field].as_object_mut() {

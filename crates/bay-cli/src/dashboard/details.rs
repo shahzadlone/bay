@@ -161,10 +161,12 @@ fn plan(root: &Path, row: &Value) -> Result<String> {
     let conversation = conversation(&ws, &cfg, &phase)?;
     current(root, row)?;
     let policy = &cfg.lifecycle;
-    let empty = if policy.on_empty == "stop" {
+    let empty = if cfg.barrier.private_kernel() {
+        "not monitored by host".into()
+    } else if policy.on_empty == "stop" {
         format!("stop after {} s", policy.grace())
     } else {
-        "keep running".into()
+        "empty rule disabled".into()
     };
     let idle = match policy.idle_shutdown_minutes {
         0 => "off".into(),
@@ -189,6 +191,38 @@ fn plan(root: &Path, row: &Value) -> Result<String> {
     ))
 }
 
+fn empty_delay(policy: &Value, origins: &Value) -> String {
+    let explicit = policy["requested_seconds"].as_u64();
+    let preset = policy["preset"].as_str().unwrap();
+    let (rule, key) = if let Some(seconds) = explicit {
+        (
+            format!("{seconds} s explicit"),
+            "lifecycle.empty_grace_seconds",
+        )
+    } else {
+        (format!("{preset} preset"), "lifecycle.empty_preset")
+    };
+    let source = origins[key].as_str().unwrap_or_else(|| {
+        if explicit.is_none() && preset == "standalone" && origins.is_object() {
+            "built-in"
+        } else {
+            "unknown"
+        }
+    });
+    if policy["inactive_reason"] == "guest_managed" {
+        return "not monitored by host".into();
+    }
+    let effect = match policy["effective_seconds"].as_u64() {
+        Some(0) => "stop immediately".into(),
+        Some(n) => format!("stop after {n} s"),
+        None => match policy["idle_shutdown_minutes"].as_u64() {
+            Some(n) if n > 0 => format!("empty rule disabled; idle Stop after {n} min"),
+            _ => "empty rule disabled".into(),
+        },
+    };
+    format!("{effect} ({rule} [{}])", source.escape_default())
+}
+
 fn settings(root: &Path, row: &Value) -> Result<String> {
     use std::fmt::Write;
     let unavailable = |_| {
@@ -210,6 +244,13 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
         }
     );
     out.push_str("Approved -> proposed · source in brackets. No changes made.\n");
+    let active = empty_delay(&report["active_shutdown"], &report["active_sources"]);
+    let next = empty_delay(&report["candidate_shutdown"], &report["candidate_sources"]);
+    write!(out, "Verified empty: {active}").unwrap();
+    if active != next {
+        write!(out, "\n  -> {next}").unwrap();
+    }
+    out.push('\n');
     let keys = [
         "network.mode",
         "entry.kind",
@@ -248,6 +289,18 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
         } else {
             writeln!(out, "{key}: {active} -> {next}").unwrap();
         }
+    }
+    // An explicit duration can mask a changed preset. Show that change
+    // even if it won't take effect until the override is removed.
+    if report["active_shutdown"]["preset"] != report["candidate_shutdown"]["preset"]
+        && report["candidate_shutdown"]["source"] == "explicit"
+    {
+        writeln!(
+            out,
+            "Preset: {} -> {} (explicit seconds take priority)",
+            report["active_shutdown"]["preset"], report["candidate_shutdown"]["preset"]
+        )
+        .unwrap();
     }
     for (section, field) in [("entry", "argv"), ("entry", "cwd"), ("barrier", "image")] {
         if report["active"][section][field] != report["candidate"][section][field] {
