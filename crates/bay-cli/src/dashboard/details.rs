@@ -132,7 +132,7 @@ fn conversation(ws: &Path, cfg: &crate::config::Config, phase: &str) -> Result<S
     ))
 }
 
-fn plan(root: &Path, row: &Value) -> Result<String> {
+fn plan(root: &Path, row: &Value, route_help: &str) -> Result<String> {
     require!(
         row["version"] == 2,
         "For a legacy VM use bay plan with its ID"
@@ -147,7 +147,8 @@ fn plan(root: &Path, row: &Value) -> Result<String> {
     let block = super::exchange_block(&ws, &cfg, &phase);
     let managed = super::Managed::inspect(root, &ws, &cfg, &phase);
     let guidance;
-    let next = match decision(&phase, block.is_some(), &managed) {
+    let routes = crate::config::RouteCheck::inspect(&ws, &cfg, &phase);
+    let next = match decision(&phase, block.is_some(), &managed, &routes) {
         _ if block.is_some() => "Inspect exchange receipts with bay exchange receipts --id ID.",
         "inspect_profiles_before_open" => {
             guidance = format!(
@@ -157,6 +158,7 @@ fn plan(root: &Path, row: &Value) -> Result<String> {
             );
             &guidance
         }
+        "inspect_routes_before_open" => route_help,
         "verify_before_cold_open" => "Verify before a cold open.",
         "attach_or_start_entry" => {
             "Rejoin the terminal if present; otherwise use the configured entry."
@@ -164,7 +166,11 @@ fn plan(root: &Path, row: &Value) -> Result<String> {
         "verify_guest_before_reentry" => "Verify guest custody before re-entry.",
         _ => "Reconcile runtime state before opening.",
     };
-    let next = block.map_or_else(|| next.to_owned(), |reason| format!("{next}\n{reason}"));
+    let mut next = block.map_or_else(|| next.to_owned(), |reason| format!("{next}\n{reason}"));
+    if let Some(message) = routes.message() {
+        next.push('\n');
+        next.push_str(message);
+    }
     let review = preference_state(root, &ws, &cfg);
     let terminal = occupancy(&ws, &cfg, &phase);
     let history = history(&ws);
@@ -385,7 +391,11 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
             return crate::resource_view::show(&ws, &cfg);
         }
         ("plan", Some(row)) => {
-            summary = plan(root, row)?;
+            summary = plan(
+                root,
+                row,
+                "Cold open blocked. Esc, then r to review service routes.",
+            )?;
             ("Next open", summary.as_str())
         }
         ("settings", Some(row)) => {

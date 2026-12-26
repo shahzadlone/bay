@@ -1028,6 +1028,8 @@ The list names dependencies, **not permissions**. Approve each endpoint separate
 
 `bay group check` reports `required_route_unavailable` when a stopped member lacks eligible saved routes. The group client only sees the reason, not the route or credential. Explicit offline enrollment and offline migrations pin an empty list even if your defaults require a service.
 
+`bay plan` and full `bay status --json` show `required_routes`: `not_required`, `eligible`, `blocked`, `unavailable` or `not_checked`. The last means the workspace isn't known to be stopped. Saved routes can't tell you what an existing supervisor admitted. **Next open** (`p`) points to **Service routes** (`r`) when a cold launch is blocked. Resolve interrupted exchanges and managed file conflicts first.
+
 Before a fresh launch or new terminal, Bay checks the run's actual broker policy and credential pins. A missing, expired, revoked or wrong-operation route blocks launch even for shell and batch commands. Press **r** in `bay -i` to check saved eligibility without reading credential contents. This does not test the provider. Revocation cuts off requests, not an existing process; reattaching does not reissue a grant. For offline recovery, stop first, explicitly clear the requirements and set `mode = "off"` in private preferences, then review and confirm `bay config refresh` from the host.
 
 The default shell lets you start tools yourself. To stage an approved OMP executable and have Bay select a conversation, enroll a **new** project:

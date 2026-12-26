@@ -113,7 +113,11 @@ pub(in crate::dashboard) fn browse(
                         }
                         continue;
                     }
-                    "plan" => super::plan(root, row),
+                    "plan" => super::plan(
+                        root,
+                        row,
+                        "Cold open blocked. Type routes to review service routes.",
+                    ),
                     "settings" => super::settings(root, row),
                     "routes" => access::review(root, row),
                     _ => observe(root, row).map(|(git, when)| {

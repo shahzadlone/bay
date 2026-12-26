@@ -116,6 +116,10 @@ max_ttl_seconds=300
         assert json.loads(run(bay, 'policy', *forbidden, '--id', balanced, '-n'))['plan_id']
         grant(*forbidden, '-n', denied=True)
     assert not (ws / 'broker.json').exists()
+    assert json.loads(run(bay,'plan',ident))['required_routes'] == 'blocked'
+    (ws / 'broker.json').write_text('malformed')
+    assert json.loads(run(bay,'plan',ident))['required_routes'] == 'unavailable'
+    (ws / 'broker.json').unlink()
     inside('touch', 'unexpected', denied=True)
     run(bay, 'start', ident, denied=True)
     assert not (ws / 'project/unexpected').exists()
@@ -199,6 +203,8 @@ max_ttl_seconds=300
         for args in [model, repo + ['fetch']]:
             grant(*args, '--confirm', json.loads(grant(*args, '-n'))['plan_id'])
         assert all(r['status'] == 'eligible' for r in json.loads(grant('list')))
+        warm = json.loads(run(bay, 'status', '--id', ident, '--json'))
+        assert warm['required_routes'] == 'not_checked' and warm['decision'] == 'attach_or_start_entry'
         master, slave = pty.openpty()
         try:
             child = subprocess.Popen([bay, 'open', ident], stdin=slave, stdout=slave, stderr=slave,

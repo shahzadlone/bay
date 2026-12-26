@@ -446,6 +446,53 @@ pub(crate) fn eligible(routes: &[bay_broker::RouteSummary], spec: &str) -> bool 
     })
 }
 
+/// Metadata-only cold-start check. A running listener may have admitted an
+/// entirely different policy, so never use this for warm attachment.
+#[derive(Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RouteCheck {
+    NotRequired,
+    NotChecked,
+    Eligible,
+    Blocked,
+    Unavailable,
+}
+
+impl RouteCheck {
+    pub(crate) fn inspect(ws: &Path, cfg: &Config, phase: &str) -> Self {
+        let Some(required) = cfg.network.required.as_ref().filter(|r| !r.is_empty()) else {
+            return Self::NotRequired;
+        };
+        if phase != "stopped" {
+            return Self::NotChecked;
+        }
+        let Ok(routes) = bay_broker::routes(ws) else {
+            return Self::Unavailable;
+        };
+        if required.iter().all(|spec| eligible(&routes, spec)) {
+            Self::Eligible
+        } else {
+            Self::Blocked
+        }
+    }
+
+    pub(crate) fn blocked(&self) -> bool {
+        matches!(self, Self::Blocked | Self::Unavailable)
+    }
+
+    pub(crate) fn message(&self) -> Option<&'static str> {
+        match self {
+            Self::NotRequired => None,
+            Self::NotChecked => Some("Required routes: live admission not checked."),
+            Self::Eligible => {
+                Some("Required routes: eligible for launch checks. Provider not verified.")
+            }
+            Self::Blocked => Some("Required route missing, expired, withheld or wrong operation."),
+            Self::Unavailable => Some("Cannot verify required service routes."),
+        }
+    }
+}
+
 fn replaces_section(key: &str, value: &toml::Value) -> bool {
     key == "entry" || key == "barrier" && value.get("kind").is_some()
 }

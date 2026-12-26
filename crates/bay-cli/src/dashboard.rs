@@ -176,7 +176,9 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     let phase = text(&value, "phase");
     let block = exchange_block(ws, cfg, phase);
     let managed = Managed::inspect(root, ws, cfg, phase);
-    value["decision"] = decision(phase, block.is_some(), &managed).into();
+    let routes = config::RouteCheck::inspect(ws, cfg, phase);
+    value["decision"] = decision(phase, block.is_some(), &managed, &routes).into();
+    value["required_routes"] = json!(routes);
     value["managed_files"] = managed.label().into();
     if let Managed::Conflict(path) = &managed {
         value["managed_conflict"] = path.as_str().into();
@@ -200,6 +202,12 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
         text(&value, "settings_review")
     );
     println!("{}", cfg.checkpoints);
+    if let Some(message) = routes.message() {
+        println!("{message}");
+        if routes.blocked() {
+            println!("Cold open blocked. Check bay policy list --id {}", cfg.id);
+        }
+    }
     match managed {
         Managed::Conflict(path) if block.is_none() => println!(
             "Managed file conflict. Keep stopped. Preview if safe:\nbay profile repair ./{path} --id {} -n",
@@ -243,10 +251,16 @@ fn exchange_block(ws: &Path, cfg: &Config, phase: &str) -> Option<String> {
     }
 }
 
-fn decision(phase: &str, exchange_blocked: bool, managed: &Managed) -> &'static str {
+fn decision(
+    phase: &str,
+    exchange_blocked: bool,
+    managed: &Managed,
+    routes: &config::RouteCheck,
+) -> &'static str {
     match phase {
         _ if exchange_blocked => "reconcile_before_open",
         _ if managed.blocked() => "inspect_profiles_before_open",
+        _ if routes.blocked() => "inspect_routes_before_open",
         "running" | "detached" => "attach_or_start_entry",
         "VM custody" => "verify_guest_before_reentry",
         "stopped" => "verify_before_cold_open",

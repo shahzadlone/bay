@@ -24,6 +24,9 @@ def exercise(bay, base, private, pi):
         return result.stdout.strip()
 
     run('init')
+    defaults = state / 'defaults.toml'
+    defaults.write_text('[network]\nrequired = ["local:model.chat"]\n')
+    defaults.chmod(0o600)
     entry = ['--pi-binary', pi.resolve(strict=True), '--entry', 'pi'] if pi else []
     ident = run('enroll', 'project', '--empty', '--network', 'balanced', '--yes', *entry,
                 timeout=30 if pi else 5)
@@ -94,6 +97,9 @@ max_ttl_seconds = 3600
 
     try:
         library(b'', ident, '> project')
+        assert json.loads(run('plan', '--id', ident))['required_routes'] == 'eligible'
+        frame(b'p', 'BAY / Next open', 'eligible for launch checks', 'Provider not verified.')
+        library(b'q', ident)
         frame(b'?', 'Review model, Git and package routes', 'Esc back')
         library(b'q', ident)
         ready = ('Pi staged', 'model route eligible on next run', 'Provider not verified.', 'skips Pi') if pi else ()
@@ -110,6 +116,11 @@ max_ttl_seconds = 3600
               'package.download · eligible', 'Esc back')
         library(b'q', ident)
         header.unlink()
+        report = json.loads(run('plan', '--id', ident))
+        assert report['decision'] == 'inspect_routes_before_open' and report['required_routes'] == 'blocked'
+        assert 'Cold open blocked' in run('status', '--id', ident)
+        frame(b'p', 'BAY / Next open', 'Cold open blocked', 'Esc, then r', 'Required route missing')
+        library(b'\x1b', ident)
         unavailable = ('Pi staged', 'no eligible model route', 'Provider not verified.') if pi else ()
         frame(b'r', 'model.chat · withheld', 'git.fetch · withheld', 'git.push · eligible',
               'package.download · eligible', 'Esc back', *unavailable)
@@ -132,6 +143,9 @@ max_ttl_seconds = 3600
             frame(b'', 'routes | r | q >', fd=reader)
             frame(b'plan\n', 'Managed files: conflict', 'bay status --id ' + other,
                   'routes | r | q >', fd=reader)
+            frame(f'/{ident}\n'.encode(), 'routes | r | q >', fd=reader)
+            frame(b'plan\n', 'Type routes to review', 'routes | r | q >', fd=reader)
+            frame(b'routes\n', 'model.chat', 'withheld', 'routes | r | q >', fd=reader)
             os.write(reader, b'q\n')
             assert plain.wait(5) == 0
         finally:
