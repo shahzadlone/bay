@@ -160,6 +160,14 @@ def history_pointer(ui, ident):
     frame = ui.step(b'w', b'Saved workspace files', b'saved-path', BACK)
     assert b'saved-body' not in frame
     ui.step(ESC, b'BAY / History   1/2')
+    frame = ui.step(b'x', b'Read saved workspace text', b'Private data', b'Esc cancels')
+    assert b'saved-body' not in frame
+    ui.step(ESC, b'BAY / History   1/2')
+    ui.step(b'x', b'Read saved workspace text')
+    frame = ui.step(b'saved-path\r', b'Saved workspace text', br'1 | saved-body\u{1b}[31m\n',
+                    br'2 | next\u{202e}', BACK)
+    assert b'saved-body\x1b' not in frame and '\u202e'.encode() not in frame
+    ui.step(ESC, b'BAY / History   1/2')
     ui.quiet(b'\x1b[<35;6;5M\x1b[<0;6;3M\x1b[<0;6;6M')
     ui.step(b'\x1b[<0;6;5M', b'BAY / History   2/2', b'ID: origin')
     ui.quiet(b'\x1b[<0;6;5m\x1b[<0;6;5M')
@@ -509,6 +517,10 @@ def narrow_recovery(bay, base, env, run):
         project = source if live else base / 'state/workspaces' / ident.decode() / 'project'
         item = project / name
         item.write_text('edited')
+        if not live:
+            save = ('checkpoint', 'create', '--id', ident, '--scope', 'paired', '--quiesced')
+            run(*save, '--confirm', json.loads(run(*save, '-n'))['plan_id'])
+            item.write_text('unsaved')
         warning = b'LIVE: replace host folder' if live else b'DRAFT: replace private project'
         ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident)
         try:
@@ -516,6 +528,17 @@ def narrow_recovery(bay, base, env, run):
             ui.resize(width, 12)
             ui.step(b'h', b'BAY / History')
             if not live:
+                ui.step(b'X', b'Read saved host text', b'Esc cancels')
+                frame = ui.step(name.encode() + ENTER, b'Saved host text', b'1 | original', BACK)
+                assert b'edited' not in frame and b'unsaved' not in frame
+                ui.step(ESC, b'BAY / History')
+                ui.step(b'x', b'Read saved workspace text', b'Esc cancels')
+                frame = ui.step(name.encode() + ENTER, b'Saved workspace text', b'1 | edited', BACK)
+                assert b'original' not in frame and b'unsaved' not in frame
+                ui.step(ESC, b'BAY / History')
+                assert item.read_text() == 'unsaved'
+                item.write_text('edited')
+                ui.step(b'j', b'ID: origin')
                 frame = ui.step(b'd', b'Saved host -> saved Draft', b'Any key returns', b'No Apply or Restore')
                 assert all(len(line) < width for line in frame.splitlines())
                 ui.step(b'Y', b'BAY / History')
@@ -822,7 +845,7 @@ def exercise(bay, base):
            for name in ('atlas', 'atlas-other')]
     target = ids[1]
     saved_path = state / 'workspaces' / target.decode() / 'project/saved-path'
-    saved_path.write_text('saved-body')
+    saved_path.write_text('saved-body\x1b[31m\nnext\u202e')
     run('checkpoint', '--id', target, '--label', 'Pinned + encrypted session')
     saved_path.unlink()
     before = [run('checkpoint', 'list', '--id', ident) for ident in ids]

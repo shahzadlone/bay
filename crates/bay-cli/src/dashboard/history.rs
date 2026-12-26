@@ -292,9 +292,11 @@ fn help(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
         }
         if point.tree_sha256.is_some() {
             keys.push_str("w   Browse saved workspace paths (no contents).\n");
+            keys.push_str("x   Read one saved workspace text file by path.\n");
         }
         if point.host_sha256.is_some() {
             keys.push_str("W   Browse saved host paths (no contents).\n");
+            keys.push_str("X   Read one saved host text file by path.\n");
         }
         if point.coverage == "paired" {
             keys.push_str("d   Compare the saved host and Draft.\n");
@@ -381,15 +383,49 @@ fn summary(p: &Point, live: bool, message: &str) -> String {
     out
 }
 
-fn browse(root: &Path, row: &Value, ws: &Path, point: &Point, host: bool) -> Result<()> {
-    let saved = {
-        let _lock = crate::runtime::inspect_stopped(ws)?;
-        current(root, row)?;
-        bay_history::browse(ws, &point.id, host, Some(&point.manifest_sha256))?
+fn browse(root: &Path, row: &Value, ws: &Path, point: &Point, op: char) -> Result<()> {
+    let host = op.is_ascii_uppercase();
+    let side = if host { "host" } else { "workspace" };
+    let path = if matches!(op, 'x' | 'X') {
+        require!(
+            if host {
+                point.host_sha256.is_some()
+            } else {
+                point.tree_sha256.is_some()
+            },
+            "No saved {side} component"
+        );
+        let Some(path) = recovery::choose_path(
+            &format!("Read saved {side} text / {}", point.id),
+            "Private data may appear in terminal logs. UTF-8 up to 64 KiB. No links or Git metadata.",
+        )?
+        else {
+            return Ok(());
+        };
+        Some(path)
+    } else {
+        None
     };
+    let guard = crate::runtime::inspect_stopped(ws)?;
+    current(root, row)?;
+    let saved = bay_history::browse(ws, &point.id, host, Some(&point.manifest_sha256))?;
+    if let Some(path) = path {
+        let body = saved.text(&path)?;
+        drop(guard);
+        let mut content = format!(
+            "Checkpoint {}\n{} ({} bytes)\n",
+            point.id,
+            path.escape_default(),
+            body.len()
+        );
+        for (i, line) in body.split_inclusive('\n').enumerate() {
+            writeln!(content, "{:>5} | {}", i + 1, line.escape_default()).unwrap();
+        }
+        return pager(&format!("Saved {side} text"), &content);
+    }
+    drop(guard);
     let mut out = Vec::new();
     let omitted = saved.inventory(&mut out, 256)?;
-    let side = if host { "host" } else { "workspace" };
     let title = format!("Saved {side} files");
     let mut content = format!("Checkpoint {} · type / mode / bytes / path\n", point.id);
     if omitted != 0 {
@@ -845,8 +881,10 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     Err(e) => message = format!(" Ancestry unavailable: {e}"),
                 }
             }
-            KeyCode::Char(op @ ('w' | 'W')) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
-                if let Err(e) = browse(root, row, &ws, &points[at], op == 'W') {
+            KeyCode::Char(op @ ('w' | 'W' | 'x' | 'X'))
+                if (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
+            {
+                if let Err(e) = browse(root, row, &ws, &points[at], op) {
                     message = format!(" Saved files unavailable: {e}");
                 }
             }

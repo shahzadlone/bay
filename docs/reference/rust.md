@@ -392,7 +392,9 @@ When the approved policy saves before Restore, Bay stages the current tree befor
 
 Check `before_save` in the `-n` output. `null` means no automatic save, including when the trees already match. Otherwise `expiring` lists checkpoint IDs that would leave the rolling history by count. A `byte_budget` can expire additional points once the actual size is known. History shows these IDs before the file changes. A change to the rolling order, pins, protected point or budget invalidates an outstanding save review. Preview again before confirming.
 
-**Browse without restoring.** Stop the Bay first. In History press **w** for saved workspace files or **W** for the saved host side. The first 256 entries include the root, modes, file lengths and escaped names, never link targets or contents. For the full list or a single file, use a private host terminal:
+**Browse without restoring.** Stop the Bay first. In History press **w** for saved workspace files or **W** for the saved host side. The first 256 entries include the root, modes, file lengths and escaped names, never link targets or contents.
+
+**Read one file in a private terminal.** Press **x** for workspace text or **X** for host text. Type its original relative path and press Enter to reveal the saved version, or Esc to cancel. Each numbered line escapes control characters, including a trailing `\n` if present. Contents may be recorded by your terminal. Outside the console:
 
 ```sh
 bay checkpoint browse POINT
