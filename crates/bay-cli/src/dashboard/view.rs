@@ -11,11 +11,11 @@ use std::{
     io::{self, Write as _},
 };
 
-const PLAIN: &str = "";
-const CYAN: &str = "\x1b[1;38;5;45m";
+pub(super) const PLAIN: &str = "";
+pub(super) const CYAN: &str = "\x1b[1;38;5;45m";
 const BLUE: &str = "\x1b[38;5;39m";
-const AMBER: &str = "\x1b[38;5;214m";
-const SELECTED: &str = "\x1b[1;38;2;175;255;223;48;2;24;71;83m";
+pub(super) const AMBER: &str = "\x1b[38;5;214m";
+pub(super) const SELECTED: &str = "\x1b[1;38;2;175;255;223;48;2;24;71;83m";
 const KEY: &str = "\x1b[1;30;48;5;39m";
 
 pub(super) struct View {
@@ -27,11 +27,21 @@ pub(super) struct View {
 
 // Each line has its own cell budget. Names and IDs are ASCII. Escape paths at
 // the call site and never let arbitrary input add controls or wide cells.
-struct Line<'a> {
+pub(super) struct Line<'a> {
     output: &'a mut String,
     left: usize,
     color: bool,
     clipped: bool,
+}
+
+pub(super) fn shorten(label: &str, width: usize) -> std::borrow::Cow<'_, str> {
+    if label.chars().count() <= width {
+        return label.into();
+    }
+    let tail = width / 2;
+    let end = label.char_indices().rev().nth(tail - 1).unwrap().0;
+    let head = width - tail - 1;
+    format!("{label:.head$}…{}", &label[end..]).into()
 }
 
 impl fmt::Write for Line<'_> {
@@ -56,7 +66,7 @@ impl fmt::Write for Line<'_> {
 }
 
 impl Line<'_> {
-    fn span(&mut self, style: &str, args: fmt::Arguments<'_>) {
+    pub(super) fn span(&mut self, style: &str, args: fmt::Arguments<'_>) {
         if self.left == 0 {
             return;
         }
@@ -101,7 +111,12 @@ impl View {
         self.previous.clear();
     }
 
-    fn at(&mut self, row: usize) -> Line<'_> {
+    pub(super) fn begin(&mut self) {
+        self.frame.clear();
+        write!(self.frame, "{}{}", MoveTo(0, 0), Clear(ClearType::All)).unwrap();
+    }
+
+    pub(super) fn at(&mut self, row: usize) -> Line<'_> {
         let gutter = if self.size.0 >= 60 { 2 } else { 0 };
         write!(self.frame, "{}", MoveTo(gutter, row as u16)).unwrap();
         Line {
@@ -122,8 +137,7 @@ impl View {
         searching: bool,
     ) -> io::Result<()> {
         let (cols, rows) = (usize::from(self.size.0), usize::from(self.size.1));
-        self.frame.clear();
-        write!(self.frame, "{}{}", MoveTo(0, 0), Clear(ClearType::All)).unwrap();
+        self.begin();
         if cols < 34 || rows < 7 {
             let hint = if searching {
                 "Esc cancel · Enter keep"
@@ -257,6 +271,10 @@ impl View {
             };
             self.keys(footer, hints, searching);
         }
+        self.publish()
+    }
+
+    pub(super) fn publish(&mut self) -> io::Result<()> {
         // The observer can complete a whole sweep of off-screen Git checks.
         // Only publish changed frames, except after explicit input or a modal.
         if self.frame != self.previous {
@@ -355,16 +373,7 @@ impl View {
             _ => line.left - 18,
         };
         let tone = if selected { SELECTED } else { tone };
-        let clipped;
-        let label = if label.chars().count() > width {
-            let tail = width / 2;
-            let end = label.char_indices().rev().nth(tail - 1).unwrap().0;
-            let head = width - tail - 1;
-            clipped = format!("{label:.head$}…{}", &label[end..]);
-            &clipped
-        } else {
-            label
-        };
+        let label = shorten(label, width);
         line.span(tone, format_args!(" {mark} {label:<width$}  {phase:<13}"));
         if line.left >= 8 {
             line.span(tone, format_args!("{mode:<8}"));
@@ -532,7 +541,14 @@ impl View {
     fn keys(&mut self, y: usize, hints: &[&str], searching: bool) {
         let compact = self.compact();
         let mut line = self.at(y);
-        let reserve = if searching { 0 } else { 19 };
+        let minimal = !searching && hints.first() == Some(&"Read only") && line.left < 41;
+        let reserve = if searching {
+            0
+        } else if minimal {
+            9
+        } else {
+            29
+        };
         for (i, key) in hints.iter().enumerate() {
             if line.left < key.len() + 3 + reserve {
                 break;
@@ -547,9 +563,12 @@ impl View {
             }
         }
         if !searching {
-            let gap = line.left.saturating_sub(17);
+            let gap = line.left.saturating_sub(if minimal { 9 } else { 27 });
             line.span(PLAIN, format_args!("{:gap$}", ""));
-            line.span(KEY, format_args!(" ? keys "));
+            if !minimal {
+                line.span(CYAN, format_args!(": actions "));
+                line.span(KEY, format_args!(" ? keys "));
+            }
             line.span(CYAN, format_args!("   q quit"));
         }
     }

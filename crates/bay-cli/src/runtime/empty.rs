@@ -38,10 +38,10 @@ pub(super) struct Monitor {
 }
 
 impl Monitor {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(epoch: Uuid) -> Self {
         let last = Sample::read();
         Self {
-            epoch: Uuid::new_v4(),
+            epoch,
             prior_work: false,
             interrupted: false,
             since: Some(last.now),
@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn grace_only_after_work_and_never_shortened_by_idle() {
         let policy = policy("idle_shutdown_minutes=1");
-        let mut run = Monitor::new();
+        let mut run = Monitor::new(Uuid::new_v4());
         let t = run.last;
         run.busy();
         for i in 0..600 {
@@ -134,7 +134,7 @@ mod tests {
     fn interrupted_monitor_needs_fresh_work() {
         let policy = policy("");
         for suspend in [true, false] {
-            let mut run = Monitor::new();
+            let mut run = Monitor::new(Uuid::new_v4());
             let t = run.last;
             assert!(!run.armed(&policy));
             run.busy();
@@ -157,13 +157,13 @@ mod tests {
     #[test]
     fn explicit_zero_keep_and_monitor_restart() {
         let zero = policy("empty_grace_seconds=0");
-        let mut run = Monitor::new();
+        let mut run = Monitor::new(Uuid::new_v4());
         run.busy();
         assert_eq!(run.verified(&zero), Some("empty"));
         let mut keep = policy("");
         keep.on_empty = "keep".into();
         assert!(!run.armed(&keep));
-        let restarted = Monitor::new();
+        let restarted = Monitor::new(Uuid::new_v4());
         assert_ne!(run.epoch, restarted.epoch);
         assert!(!restarted.armed(&zero));
     }

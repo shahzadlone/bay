@@ -18,6 +18,8 @@ mod opening;
 mod portable;
 mod qemu;
 mod recipe;
+mod resource_view;
+mod resources;
 mod runtime;
 mod scope;
 mod sealed;
@@ -66,6 +68,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay terminals | attach UUID            inspect terminals or rejoin an extra shell
   bay capacity ID                        inspect VM capacity
   bay status | plan [ID] [--json] [--git]  inspect; --git probes a Rust workspace locally
+  bay status [ID] --compact [--git]  one-line host indicator for a terminal or status bar
+  bay resources [ID] [--json]  sample the running scope and host without starting anything
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
   bay start | stop | emergency-stop ID   supervise or end a run
   bay stop [ID] --checkpoint             save once before stopping, even under Manual
@@ -349,10 +353,12 @@ fn run(mut args: Vec<String>) -> Result<()> {
             _ => Err(Error::Refused("usage: bay -i [--id ID]".into())),
         },
         "open" | "start" | "stop" | "emergency-stop" | "shell" | "exec" | "watch" | "attach"
-        | "terminals" | "capacity" | "status" | "plan" | "checkpoint" | "ancestry" | "restore"
-        | "peer" | "sealed" | "policy" | "migrate" | "mode" | "manifest" | "task" | "recipe"
-        | "remap" | "exchange" | "entry" | "rename" | "config" | "profile" | "apply" | "absorb"
-        | "undo" | "resolve" | "export" | "observe" => dispatch(&root, args, bare),
+        | "terminals" | "capacity" | "resources" | "status" | "plan" | "checkpoint"
+        | "ancestry" | "restore" | "peer" | "sealed" | "policy" | "migrate" | "mode"
+        | "manifest" | "task" | "recipe" | "remap" | "exchange" | "entry" | "rename" | "config"
+        | "profile" | "apply" | "absorb" | "undo" | "resolve" | "export" | "observe" => {
+            dispatch(&root, args, bare)
+        }
         _ => Err(clap::Error::raw(
             clap::error::ErrorKind::UnknownArgument,
             format!("invalid command or arguments for {cmd:?}; see bay --help\n"),
@@ -386,6 +392,7 @@ fn take_id(args: &mut Vec<String>) -> Result<Option<String>> {
             | "exec"
             | "emergency-stop"
             | "capacity"
+            | "resources"
     ) {
         if let Some(i) = args[1..n].iter().position(|s| !s.starts_with('-')) {
             return Ok(Some(args.remove(i + 1)));
@@ -510,7 +517,17 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             runtime::client(&ws, &cfg, &format!("attach {id}"))
         }
         "terminals" if rest.is_empty() => runtime::client(&ws, &cfg, "terminals"),
+        "resources" => resource_view::report(&ws, &cfg, rest),
         "policy" => Ok(bay_broker::run(&ws, &args)?),
+        "status" if rest.iter().any(|s| s == "--compact") => {
+            require!(
+                rest == ["--compact"]
+                    || rest == ["--compact", "--git"]
+                    || rest == ["--git", "--compact"],
+                "usage: bay status [ID] --compact [--git]"
+            );
+            dashboard::indicator(root, &ws, &cfg, rest.len() == 2)
+        }
         "status" | "plan" => {
             require!(
                 rest.iter()

@@ -1,0 +1,265 @@
+#!/usr/bin/env -S python3 -I
+"""Opt-in action palette rehearsal; only fresh offline Drafts, never start a run."""
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+
+
+CLEAR = b'\x1b[2J'
+SGR = re.compile(rb'\x1b\[[\d;]*m')
+MOVE = re.compile(rb'\x1b\[(\d+);(\d+)H')
+ESC = b'\x1b'
+ENTER = b'\r'
+BACK = b'Esc back'
+QUIT = b'q quit'
+
+
+class Console:
+    def __init__(self, bay, base, env):
+        self.master, self.slave = pty.openpty()
+        self.resize(90, 13)
+        self.initial = termios.tcgetattr(self.slave)
+        self.captured = bytearray()
+        self.process = subprocess.Popen([bay, '-i'], cwd=base, env=env, stdin=self.slave,
+                                        stdout=self.slave, stderr=self.slave)
+
+    def resize(self, width, height):
+        self.width, self.height = width, height
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack('HHHH', height, width, 0, 0))
+
+    def send(self, keys):
+        self.captured.clear()
+        os.write(self.master, keys)
+
+    def read(self, deadline):
+        left = deadline - time.monotonic()
+        if left <= 0 or not select.select([self.master], [], [], left)[0]:
+            return False
+        self.captured.extend(os.read(self.master, 65536))
+        return True
+
+    def step(self, keys, *parts):
+        if keys:
+            self.send(keys)
+        deadline = time.monotonic() + 3
+        while True:
+            frame = self.captured.rsplit(CLEAR, 1)[-1]
+            if all(part in frame for part in parts):
+                return bytes(frame)
+            if not self.read(deadline):
+                raise AssertionError((parts, self.captured[-1400:]))
+
+    def palette(self, keys, *parts):
+        # A one-letter shortcut can already focus the requested action.
+        # Wait for the entire input burst, even when the prefix matches.
+        if keys.startswith(b':') and keys.isascii():
+            parts += (keys[-6:] + b'_',)
+        frame = self.step(keys, b'BAY / Actions', BACK, *parts)
+        assert not SGR.search(frame), frame
+        # In plain mode every cell is one printable byte. No wrapped result
+        # or warning may shift the mouse targets or hide the footer.
+        positions = list(MOVE.finditer(frame))
+        assert positions and int(positions[-1][1]) == self.height, frame
+        for i, pos in enumerate(positions):
+            row, col = map(int, pos.groups())
+            end = positions[i + 1].start() if i + 1 < len(positions) else len(frame)
+            line = frame[pos.end():end]
+            assert all(32 <= byte < 127 for byte in line), line
+            assert 1 <= row <= self.height and col + len(line) <= self.width, line
+        return frame
+
+    def quiet(self, keys=b''):
+        self.send(keys)
+        deadline = time.monotonic() + 0.28
+        while self.read(deadline):
+            assert CLEAR not in self.captured, self.captured[-1400:]
+
+    def close(self):
+        try:
+            self.send(b'q')
+            assert self.process.wait(timeout=3) == 0
+            assert termios.tcgetattr(self.slave) == self.initial
+        finally:
+            self.abort()
+
+    def abort(self):
+        if self.process.poll() is None:
+            self.process.kill()
+            self.process.wait()
+        os.close(self.master)
+        os.close(self.slave)
+
+
+def review_times(ui, ident):
+    # Scripted PTY turnaround, not a claim about human typing speed.
+    for keys in (b'c', b':checkpoint\r'):
+        start = time.monotonic_ns()
+        ui.step(keys, b'Confirm checkpoint?', ident)
+        assert b'\x1b[?1003l' in ui.captured or keys == b'c'
+        ui.step(ESC, QUIT, ident)
+        elapsed = (time.monotonic_ns() - start) / 1e6
+        print(f'Checkpoint review + cancel ({len(keys) + 1} keys): {elapsed:.1f} ms')
+
+
+def pointer(ui, ident):
+    ui.palette(b':', b'Review joining', b'Open', b'Inspect', b'Changes')
+    assert b'\x1b[?1003h' in ui.captured
+    ui.quiet()
+    # SGR motion previews Start without stealing keyboard focus from Open.
+    over_start = b'\x1b[<35;6;4M'
+    ui.palette(over_start, b'* Preview', b'Review starting')
+    ui.quiet(over_start)
+    ui.palette(ENTER, b'Review joining')
+    ui.palette(over_start, b'* Preview', b'Review starting')
+    ui.palette(b'\x1b[<35;6;1M', b'Review joining')
+    ui.palette(b'\x1b[B', b'Review starting')
+    ui.palette(b'\x1b[<35;6;6M', b'Unsaved memory', b'Disabled: Already stopped')
+    ui.palette(b'\x1b[<0;6;6M', b'Unsaved memory', b'Disabled: Already stopped')
+    ui.quiet(ENTER)
+    # Clicking Plan selects but cannot leave the palette. Only Enter opens it.
+    ui.palette(b'\x1b[<0;6;7M', b'Preview the next open')
+    ui.step(ENTER, b'BAY / Next open', ident, BACK)
+    assert b'\x1b[?1003l' in ui.captured
+    ui.step(ESC, QUIT, ident)
+
+
+def cancellation(ui, ident):
+    ui.palette(b':S', b'Unsaved memory', b'Disabled: Already stopped')
+    ui.palette(b'\x7fs', b'Review starting')
+    ui.step(ESC, b'/other', QUIT, ident)
+    ui.palette(b':apply', b'HOST folder', b'Disabled: Exchange disabled')
+    ui.quiet(ENTER)
+    ui.step(ESC, b'/other', QUIT, ident)
+    for cancel in (ESC, b'\x03', b'\x1b[200~\ry\x1b[201~', b'\x1b[O\ry\x1b[I'):
+        ui.palette(b':checkpoint', b'Review saving files')
+        ui.step(cancel, b'/other', QUIT, ident)
+        assert b'Confirm checkpoint?' not in ui.captured
+        assert b'\x1b[?1003l' in ui.captured
+    ui.palette(b':checkpoint' + '界'.encode(), b'No actions match')
+    ui.quiet(ENTER)
+    ui.palette(b'\x7f', b'Review saving files')
+    ui.step(ENTER, b'Confirm checkpoint?', ident)
+    # A held Enter must not approve a save, even on terminals which report
+    # repeats as fresh key presses.
+    ui.step(ENTER, QUIT, ident)
+    ui.palette(b':resources', b'host headroom', b'minute of samples')
+    ui.step(ESC, QUIT, ident)
+    ui.palette(b':r', b'Inspect service grants')
+    ui.step(ENTER, b'BAY / Service routes', BACK, ident)
+    ui.step(ESC, QUIT, ident)
+
+
+def compact(ui, ident):
+    ui.palette(b':checkpoint', b'Review saving files')
+    ui.resize(34, 7)
+    ui.step(ENTER, QUIT, b'Read only')
+    assert b'Confirm checkpoint?' not in ui.captured
+    ui.palette(b':checkpoint', b'Checkpoint', b'Disabled: Enlarge to 60x12', b'expire.')
+    ui.quiet(ENTER)
+    ui.step(ESC, QUIT)
+    ui.palette(b':z', b'Disabled: Enlarge to 50x8')
+    ui.step(ESC, QUIT)
+    ui.palette(b':' + b'x' * 48 + b'ending', b'No actions match')
+    ui.step(ESC, QUIT)
+    for width in (60, 78):
+        ui.resize(width, 12)
+        ui.step(b'R', QUIT)
+        for key in (b':rename', b':label'):
+            ui.palette(key, b'Disabled: Enlarge to 79x12')
+            ui.quiet(ENTER)
+            ui.step(ESC, QUIT)
+    ui.resize(54, 10)
+    ui.step(b'R', QUIT)
+    ui.palette(b':settings', b'Compare proposed', b'Enter select')
+    ui.step(ENTER, b'BAY / Settings', BACK, ident)
+    ui.step(ESC, QUIT)
+    ui.resize(90, 13)
+    ui.step(b'R', QUIT, ident)
+    ui.step(b'f', b'No matches', QUIT)
+    ui.palette(b':history', b'No workspace selected', b'Disabled: Select a workspace')
+    ui.quiet(ENTER)
+    ui.step(ESC, b'No matches', QUIT)
+    ui.palette(b':help', b'Enter select')
+    ui.step(ENTER, b'BAY / Keys', BACK)
+    ui.step(ESC, b'No matches', QUIT)
+
+
+def exercise(bay, base):
+    state = base / 'state'
+    env = dict(HOME=str(base), BAY_HOME=str(state), PATH='/usr/bin:/bin', TERM='xterm-256color')
+
+    def run(*args):
+        return subprocess.run([bay, *args], cwd=base, env=env, check=True, timeout=12,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.strip()
+
+    run('init')
+    ids = [run('enroll', name, '--empty', '--network', 'off', '--yes')
+           for name in ('atlas', 'atlas-other')]
+    target = ids[1]
+    before = [run('checkpoint', 'list', '--id', ident) for ident in ids]
+    ui = Console(bay, base, dict(env, NO_COLOR='1'))
+    try:
+        ui.step(None, b'2/2', QUIT)
+        ui.step(b'/other\r', b'1/2  /other', target, QUIT)
+        review_times(ui, target)
+        pointer(ui, target)
+        cancellation(ui, target)
+        compact(ui, target)
+    except BaseException:
+        ui.abort()
+        raise
+    ui.close()
+
+    ui = Console(bay, base, env)
+    try:
+        ui.step(None, b'2/2', QUIT)
+        ui.step(b'/other\r', target, QUIT)
+        frame = ui.step(b':checkpoint', b':checkpoint_', b'Review saving files', BACK)
+        assert SGR.search(frame)
+        # A changed row cannot silently redirect review to a neighboring Bay.
+        run('rename', 'atlas-renamed', '--id', target)
+        ui.step(ENTER, b'Workspace changed', QUIT)
+        assert b'Confirm checkpoint?' not in ui.captured
+        ui.step(b'R', b'No matches', QUIT)
+    except BaseException:
+        ui.abort()
+        raise
+    ui.close()
+    for ident, suffix in zip(ids, ('west', 'east')):
+        run('rename', 'x' * 60 + suffix, '--id', ident)
+    ui = Console(bay, base, dict(env, NO_COLOR='1'))
+    try:
+        ui.step(None, QUIT)
+        ui.resize(60, 12)
+        for ident, suffix in zip(ids, (b'west', b'east')):
+            ui.step(b'/' + suffix + ENTER, QUIT, suffix)
+            ui.palette(b':', suffix, ident[:8])
+            ui.step(ESC, QUIT)
+            ui.step(ESC, QUIT, b'2/2')
+    except BaseException:
+        ui.abort()
+        raise
+    ui.close()
+    assert [run('checkpoint', 'list', '--id', ident) for ident in ids] == before
+    assert all(not (state / 'workspaces' / ident.decode() / 'control.sock').exists() for ident in ids)
+    print('Palette: keyboard, pointer, cancellation, resize, compact, stale row and no saves passed')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bay', type=Path, default=Path(__file__).resolve().parents[1] / 'target/debug/bay')
+    args = parser.parse_args()
+    if not __debug__ or os.getuid() == 0:
+        parser.error('run unprivileged without -O')
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-palette-') as tmp:
+        exercise(args.bay.resolve(strict=True), Path(tmp))

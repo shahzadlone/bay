@@ -2,6 +2,30 @@
 
 Start with a **disposable, synthetic project**. This is a separate binary from the [Go release](../getting-started.md). Don't point it at your personal registry. Keep a separate backup. A Draft protects the original, not the copy you allow an agent to edit. The host operator and other unrestricted processes under that account are trusted.
 
+### Which executable do I need?
+
+For a Process shell, build **only the Rust host**. `make build` is the separate Go microVM workflow. No guest image, Go, KVM, OMP or model service is required to try the Rust shell. On unprivileged x86-64 Linux, check the pinned Rust 1.85.1 compiler from the checkout (not just `cargo --version`), Bubblewrap 0.13.1, user namespaces, cgroup v2 and the seccomp development files (`libseccomp-dev` and `pkg-config` on Debian). Managed wrappers may select their own compiler.
+
+```bash
+(
+  set -e
+  rustc --version
+  /usr/bin/bwrap --version
+  pkg-config --modversion libseccomp
+  test -f /sys/fs/cgroup/cgroup.controllers
+  cargo build --locked -p bay-cli --bin bay
+  cli="$PWD/target/debug/bay"
+  "$cli" --version
+  lab=$(mktemp -d)
+  export BAY_HOME="$lab/state"
+  "$cli" init
+  "$cli" enroll example --empty --network off --yes
+  systemd-run --user --scope -q -p Delegate=yes "$cli" exec example -- pwd
+)
+```
+
+Expect the **Rust preview** version and `/work/repo` in the disposable workspace. A failing admission check is not permission to launch an unrestricted shell. If the registry isn't found, check `BAY_HOME` and the mount before initializing anything. `bay init` is for a **new** registry, not a recovery operation. See [First open](#first-open--draft-mode--copy-workspace) to use an existing folder instead.
+
 ## Build a private preview kit
 
 Use a trusted checkout with the prerequisites below. Run `cargo fetch --locked --target x86_64-unknown-linux-gnu`, install the `x86_64-unknown-linux-musl` Rust target and run `scripts/rust-guest-image.py --fetch` once. Then `make rust-package` builds the optimized GNU/Linux host and paired musl guest image offline. It checks the extracted package in an empty registry and exercises Process and Container terminals, including loss of the controller. No KVM or Go is needed to package. The command prints the digest and local path of a successful tarball. It never replaces an installed CLI.
@@ -110,9 +134,11 @@ The `Enrollment review:` value on stderr binds the proposed UUID, registry stora
 
 **Multiple Drafts in one folder.** Run `bay default --id demo -n` in the exact bound directory. Review the UUID and other bindings, then `bay default --id demo --confirm "$plan_id"`. Bare `bay` and `bay open` now select that Draft by UUID, even after a rename. An explicit selection wins, and a deeper binding wins in a subdirectory. Replacing the bound directory requires a fresh review. Use `bay default --clear -n` and confirm separately to remove the preference. This host-only choice never resolves an ambiguous Stop, checkpoint, Apply, Trial or other operation. Supply `--id` for those.
 
-**Name a new Draft.** Bare `bay` and **n** in `bay -i` suggest a name from the folder, not from repository settings. For example, `DefraDB.rs` suggests `defradb.rs`, then `defradb.rs-2` if taken. Type `.` to use the suggestion or type your own name. Empty input cancels. This does not approve copying or opening. A concurrent registration can still take the name before approval; Bay refuses rather than silently picking another name.
+**Name a new Bay.** Bare `bay` and **n** in `bay -i` suggest a name from the folder, not from repository settings. For example, `DefraDB.rs` suggests `defradb.rs`, then `defradb.rs-2` if taken. Press **Enter** to accept it, type to replace it, or move the cursor to edit. **Esc** cancels. Naming does not approve copying or opening. A concurrent registration can still take the name before approval; Bay refuses rather than silently picking another name.
 
-**Review from the terminal.** During first open, `bay -i` creation or interactive enrollment from a folder, type `files` instead of `create` to inspect all paths. Bay checks the listing against the initial review and asks again. A changed tree cancels the request. Press Enter on a blank line to cancel. For a large project, redirect `-n --inventory` to a private file outside the project instead.
+If you type `Test`, **Tab** accepts the displayed `test` correction. Bay does not silently change your name. In the library, **!** expands a long notice, including receipt IDs that do not fit on the screen.
+
+**Review from the terminal.** Press **f** during guided review or type `files` at a plain `create` prompt to inspect all paths. Bay checks the listing against the initial review and asks again. A changed tree cancels the request. For a large project, redirect `-n --inventory` to a private file outside the project instead.
 
 Before typing `create`, check the source path, tree fingerprint, effective settings and any executable paths and SHA-256 digests. The tree fingerprint covers contents, paths, links, permissions and modification times. Bay compares the saved Beginning with that review and refuses a changed source, replaced executable, changed effective settings or replaced workspace store. Review again rather than bypassing a refusal. `-n` previews only; a later `--yes` approves the inputs at that later invocation. Neither a digest nor a checkpoint filters secrets.
 
@@ -124,7 +150,14 @@ The selected row in `bay -i` and `bay status --git` show **Git observed**. JSON 
 
 In the new terminal, write `echo edited > hello`. Press **Ctrl-]**. The shell stays alive. From the host, use `bay` again to reattach, or `bay -i` to browse. Git observations don't fetch and can't establish that a remote tracking ref is fresh.
 
-Alternatively, with an initialized registry, run bare `bay` in an unbound folder. Supply a name, acknowledge the copy after stopping external writers, then review and type `create`. A blank name cancels. If two terminals review the same unbound folder, only one first-use approval can succeed. Reopen after a binding change. If the workspace store is missing, check the mount and registry instead of initializing over missing data. Explicit `enroll` can intentionally create additional bindings; choose among them with `--id`.
+Reattaching to a Process terminal redraws the supervisor's current visible cells, not an arbitrary suffix of terminal output. The process owns unsent input. This isn't a transcript, scrollback archive or terminal-memory checkpoint: Stop ends the process. Workspace labels in supported terminal titles distinguish a **Draft** from **LIVE**. The title is a convenience, not a trusted identity check; review the host UUID and target before a write.
+
+For Rust workspaces, `bay list --json` is registry-only: `phase_observed: false` with `phase: "unknown"` means **not checked**. `bay list --runtime --json` requests runtime checks without Git. `--git` requests both. If a probe returns `unknown` with `phase_observed: true`, don't assume the workspace is stopped. Recheck with `bay status --id NAME --json`. A second Stop doesn't create a second checkpoint.
+
+
+Alternatively, with an initialized registry, run bare `bay` in an unbound folder. Stop outside writers. Name the Bay, highlight a workspace mode with the arrows and press **Enter** to review. The default is a private Draft. Read the entry command, permissions, recovery settings and file warnings. Press **f** for the inventory, **v** for settings and policy sources, **Esc** to return from either. **Space** advances one page. Only **Y** on the last review page creates and opens the Bay. If two terminals review the same unbound folder, only one first-use approval can succeed. Reopen after a binding change. If the workspace store is missing, check the mount and registry instead of initializing over missing data. Explicit `enroll` can intentionally create additional bindings; choose among them with `--id`.
+
+**Plain text:** `BAY_PLAIN=1 bay` uses line prompts, as do dumb or very small terminals. Type `.` for the suggested name, `copy` for the private Draft, `files` to inspect paths and `create` to approve. Blank cancels. `NO_COLOR=1` keeps keyboard navigation without color. For scripts use `bay enroll` with explicit flags, not piped answers.
 
 New registrations keep a UUID marker in `$BAY_HOME/registrations` separate from the workspace. If a marked directory disappears, Bay refuses automatic selection, listing and reinitialization rather than silently selecting an ancestor or starting fresh. Check the storage mount and restore the missing directory. If another workspace has a damaged configuration, use the intact workspace’s full lowercase UUID, for example `bay emergency-stop --id UUID` or `bay checkpoint list --id UUID`. Name lookup still needs readable sibling configurations. A missing registered UUID never selects a legacy VM. Keep the whole registry together: markers are not backups and cannot detect loss of both copies or directories that predate registration tracking.
 
@@ -187,7 +220,7 @@ If space runs low, the review shows available bytes and inodes before **y**. A c
 - `exchange` — Draft Mode with separate reviews for Apply and Absorb. Nothing is applied on creation.
 - `live` — Live Mode, offline Process. Writes and deletions affect the original folder immediately once opened.
 
-Review the settings, source digest and included paths (even ignored files and `.git`). Type `files` for the inventory, `create` to approve or leave blank to cancel. If another terminal binds the folder first, review its workspace instead. Bare `bay` in an unbound folder still offers only a private Draft.
+Review the settings, source digest and included paths (even ignored files and `.git`). Press **f** for inventory, **Y** to create stopped or **Esc** to cancel the review. If another terminal binds the folder first, review its workspace instead. Unlike the console, bare `bay` opens immediately after approval.
 
 Press **E** from any folder, even a bound one, for an **empty Draft** with no host binding or project copy. Open it later by name or ID. Both creation paths select the new workspace in the library and leave it stopped. Use `bay enroll` for other sources or intentional multiple bindings.
 
@@ -195,7 +228,14 @@ Library confirmations use a separate review showing the workspace name and UUID,
 
 **One-shot commands.** For host-managed `entry.kind = "exec"`, press **p** for the receipt without showing arguments. Once stopped, `bay entry status` includes the configured arguments and `one_shot`. `unclaimed` means the exact command and working directory have no claim in this workspace. Bay records `claimed` before launch: it might still be running, never have started, or have finished without a recorded outcome. Forced Stop or loss of the supervisor can leave it there. `exited` with `code` or `signaled` with `signal` reports the supervised process, not proof that a requested change succeeded. No claimed command automatically repeats. Inspect the files with `bay shell`, then stop. Only use `bay entry reset` if running it again is safe. This local receipt is not a cross-machine guarantee. VM guests manage their own records.
 
-In `bay -i`, select a stopped Draft with approved host exchange. Press **a** to Apply a current Draft file to the original folder or **b** to Absorb a host file into the private Draft. Enter a project-relative path. Compare the base, host and Draft hashes, sizes and modes, including any `absent` side. Only uppercase **A** confirms Apply; only uppercase **B** confirms Absorb. The other direction's key cancels. A conflicting file stays untouched. A changed configuration or file invalidates the review. Use `bay undo RECEIPT -n` to review a reversal. **h → a** instead selects the saved version from History.
+In `bay -i`, select a stopped Draft with approved host exchange. Press **a** to Apply a current Draft file to the original folder or **b** to Absorb a host file into the private Draft. Use **↑/↓** and **Enter** on a changed path or type an exact project-relative path. **h → a** selects the saved version from History. Suggestions never authorize writes. Live already edits the original and doesn't use Apply.
+
+- Compare the destination, sizes and modes, including any `absent` side. **i** toggles the exact hashes and review ID. **d** reveals an escaped local text comparison. It can expose secrets on the screen. `-` is the destination; `+` is incoming; `>` marks a wrapped continuation. **Enter** returns to review; **Esc** cancels.
+- Only uppercase **A** confirms Apply; only uppercase **B** confirms Absorb. The other direction's key cancels. A conflicting file stays untouched. A changed configuration or file invalidates the review. Use `bay undo RECEIPT -n` to review a reversal.
+- CLI: `bay apply --path hello -n --diff` or `bay absorb --path hello -n --diff`. Text is opt-in, including with `--json`. Protect redirected output. Bay shows a single replacement span between common lines, not a minimal patch. Binary and non-UTF-8 data and sides over 256 KiB are omitted. At most 16 files, 100 changed lines and approximately 8 KiB per side are shown. An omitted or truncated diff is **not** a complete review. Never infer an empty change from missing text.
+
+
+**Two Drafts, one destination.** Look for the selected name and UUID and warnings about shared or nested originals. An incomplete inventory is not proof of exclusivity. For machine readers, `selected_draft.shared_source_with` is advisory: `null` means unknown. Bay excludes overlapping exchanges during the write. If another writer wins, check `bay exchange receipts --id NAME` and preview again. An old confirmation doesn't authorize the new file. A committed receipt with a protection or cleanup warning means the file transfer already happened. Check History separately; do not repeat Apply.
 
 **Keep both in the console.** When both versions exist and the destination has its own edits, press **k** at the conflict review instead of replacing either file. For `src/parser.rs`, enter an unused sibling such as `src/parser.incoming.rs`. Check the incoming hash and destination again. **A** adds the Draft or selected checkpoint version on the host; **B** adds the host version inside the Draft. Neither changes the originals. A collision or changed review blocks the copy. Keep the receipt for `bay undo`. For a deletion or a manual merge, use `bay resolve` instead.
 
@@ -268,6 +308,9 @@ bay trash restore UUID --confirm RESTORE_PLAN
 Use the full UUID from the list. Resolve name collisions by renaming the active Bay first. Each review lists affected groups and their revisions. A membership change requires fresh approval. Quarantine blocks those group backups until restoration or a membership update. Purge leaves the missing UUID in the selection; a new workspace with the same name cannot replace it automatically. Live restoration rechecks original folder identity and ownership. To **destroy the quarantined copy including protected checkpoints and pins**, review `bay trash purge UUID -n` separately, then `bay trash purge UUID --confirm PURGE_PLAN`. Never automatic. Byte counts sum entry lengths and allocated blocks, not guaranteed reclaimable space. Shared executable objects are collected separately. If cleanup was interrupted after the purge decision, `bay trash list` shows `purging` and the confirmation for retry; that decision cannot be undone.
 
 In `bay -i`, select a Bay and press **h** for History. Press **f** to see only the selected event type, such as `manual`, `stop` or `apply-matched`. **R** refreshes the filtered list; **f** again shows all points. If the last matching point expires, History shows all points and explains why. The selected stop shows its reason, including whether the operator explicitly requested a checkpoint. The CLI `--cause` filter matches the exact cause, not a label, and returns an empty array when none match.
+
+**?** lists History keys for the selected point. **Enter** opens details including exact Unix seconds; the list uses UTC. A saved conversation is evidence of storage, not a successful agent turn. Check the actual file changes and journal before repeating a request. After a file Restore, keep the printed receipt and use its `bay restore --undo RECEIPT -n` command, not the exchange Undo command. Reopen a replaced Live directory before continuing.
+
 
 In History, **S** shows points with encrypted conversations; **!** shows recorded conversation capture failures. Repeat the same key to show all, or press **R** to refresh the active filter. An empty result returns to all points with a notice. The CLI equivalents are `bay checkpoint list --sessions` and `bay checkpoint list --session-issues`; each returns `[]` if empty. These read metadata, not message text. Files-only saves with no attempted capture aren't failures. A saved conversation still needs its key for recovery.
 
@@ -363,6 +406,8 @@ In `bay -i`, press **h**, select a conversation point and press **r**. **Workspa
 A new Bay gets a private Draft, the source barrier, shell startup, network off, a fresh UUID and a new protected Beginning. Only the project and imported conversation travel, not home settings, installed agent tools or access grants. The new ID is selected only there. Review and configure the native entry before launching it. Use the original adapter and directory hints below to verify the new Beginning while its entry is a shell.
 
 Private notes are restored as `/home/dev/.bay/recovered-notes/NEW_ID`; the current `private-note` is never overwritten. `private_note_bytes` in the inventory marks a note-bearing snapshot (adapter version 5). Use `--key` on the CLI for separately keyed points. For a mixed history, `bay checkpoint verify --all --include-session --key "$keys/session"` uses the local managed key for automatic points and the supplied key for explicit ones. Without `--include-session`, `--key` tests only the supplied key, even if a local copy exists.
+
+**Parallel checks.** Session verification can share the registry with other readers. It still needs exclusive custody of the stopped workspace and any Live source. A refusal tagged `[registry_busy]`, `[workspace_busy]`, `[source_busy]` or `[profiles_busy]` is not an integrity verdict. `[retry=read]` means wait for the other operation, then verify again. `[retry=review]` means inspect current state and obtain a new preview before any write. Never replay an import blindly.
 
 **Test the recovery key before relying on it.** On a stopped Bay, add `--key` to verify the saved conversation, not just its encrypted bytes. Bay authenticates the original workspace, adapter and working directory, then checks the transcript and attachments in memory. It reports only the current and source workspace UUIDs and the counts of verified points and sessions. It does not import, select or launch anything.
 
@@ -570,6 +615,24 @@ Before lowering `retain`, review `bay config refresh -n` or choose **review** on
 From the host, use `bay stop --checkpoint` or **C** in `bay -i` to request one stop checkpoint even under Manual. A successful explicit save appears as `cause: stop`, `reason: operator`, `explicit_stop: true`. It never adds a second manual point. A failed capture does not silently become a successful Stop. Repair unsupported files and retry. For a stopped Bay use `bay checkpoint` instead. Independent legacy VM registrations do not support this flag.
 
 In `bay -i`, **S** previews the configured Stop behavior, **C** requests one Stop checkpoint and **c** saves without stopping. The confirmation estimates which rolling checkpoint would expire by count, or shows the number and oldest ID when several would expire. Protected and pinned points do not count. A byte budget may expire more points. If a timer or another terminal changes the rolling history while you review it, Bay refuses the stale save or checkpointed Stop. Review again, or pin important points in History first.
+
+### Actions and Resources
+
+If your multiplexer hides window titles, use `bay status --id UUID --compact` in a trusted host pane for a one-line indicator such as `amber / Draft | process | detached`. `LIVE` means edits reach the original immediately. Add `--git` for a local observation, not a fetch. Bind the command to the UUID, not the mutable name, and treat the output as text, never a shell command. It doesn't attach a client, prove pane ownership or approve an operation.
+
+In `bay -i`, press **:** to search actions instead of memorizing shortcuts. Focus an action to see its effect. **Enter** uses the same permission checks and reviews as its shortcut; **Esc** cancels. On a short terminal, enlarge the pane before attempting a write.
+
+Press **z** to inspect the selected workspace. `bay resources NAME` prints one observation; `bay resources NAME --json` is the versioned read-only form. Neither starts the workspace. A stopped Bay has no live scope. Unavailable or missing readings are not zero. A private-kernel guest isn't a Process scope.
+
+- **Run** covers the supervised Linux cgroup, not a guessed sum of processes. CPU 100% means one core. **Host** CPU 100% means the whole machine. The first sample has no rates. Counter resets, long gaps and new runs require a fresh baseline.
+- Charged RAM includes more than anonymous memory. File cache and swap are separate readings, not allocations to add to the charge. Local caps are not reservations. Parent scopes and host pressure can constrain an unlimited child. PSI shows the percentage of time at least one task stalled over the 10-second averaging window.
+- Each active supervisor samples on request at most once per second across viewers. There is no background metrics task. The viewer keeps up to one minute of observations. **Left/Right** browse them, **j/k** scroll, **Space** freezes or resumes this view without pausing work. **R** asks for the latest reading. **Esc** returns. Suspended or unfocused views don't poll. A previous reading more than two seconds old is stale, not a live estimate.
+- Below 50×8 the inspector stops sampling until it can display the readings again. Enlarge the pane to resume or press **Esc** to return. Freezing the view never suspends the workload.
+- The stream excludes commands, file paths, transcripts and destinations. It doesn't estimate reclaimable space or count total network traffic. Check storage separately on demand.
+
+**Why is charged memory `?` on Linux?** A regular delegated shell often has no memory controller enabled for its children. From a trusted, unprivileged interactive login, run `scripts/bay-delegate "$SHELL"` to start a new accounting-enabled host shell, then launch Bay there. Or run `scripts/bay-delegate "$cli" open NAME`. This requires systemd user scopes, writable cgroup v2 delegation and the memory controller. It does not give the agent your host shell or credentials.
+
+The launcher creates a **new sibling user scope**, not a child of your old shell's scope. Limits on the old scope do not follow it. Do not use it from a restricted service, inside a benchmark or around a guarded qualification script. Apply any shared budget at the common parent of `bay-control` and `bay-work`, never just the controller leaf. The launcher moves only its own process into the control leaf. Workspaces started there use separate child cgroups under `bay-work` without setting fixed per-workspace limits. Detached supervisors can outlive the shell. Reattaching doesn't move an existing run. Stop it explicitly before changing its accounting environment.
 
 ## Live Mode — Original Workspace
 
@@ -816,6 +879,10 @@ A grant preview checks the credential reference's location, permissions and file
 Prevent new launches and grants while handling an incident. Shutdown and withdrawal are separate: Bay still attempts withdrawal if shutdown fails, and a failed withdrawal does not undo shutdown. The sweep refuses to modify unverified workspace policies and continues with other entries. On nonzero exit check both the workload and `bay policy list --id UUID`, resolve any missing or invalid registrations and repeat. This is not a persistent lockout.
 
 Configure the private OMP provider with the sandbox base URL `http://127.0.0.1:48891/local/v1` and model `demo` before opening. The example assumes a trusted compatible host service on port 8080. Your host subscriptions, login databases and home are **not inherited**. `bay entry status` inspects the selection. Bay supplies the session ID or exact resume path; don't add `--continue` to that preset. `bay entry select UUID` chooses existing history; `bay entry reset` forgets the selection, not the transcript.
+
+**Staged** means the tool is present. **Eligible on next run** describes a host grant, not a tested model or current connectivity. Review **r** from `bay -i` and the private provider configuration separately. On a stopped Bay, `bay shell --id NAME` skips OMP but keeps the approved network policy. If the route is revoked, review it on the host and restart only after approval.
+
+`bay entry status` on a stopped native workspace distinguishes `conversation.last_selection` (the last launch or explicit selection) from `conversation.will_resume` (the result of a cold-open inspection). A native session switch can make them different. A null resume target with `state: "unverified"` is not permission to replace a missing or damaged conversation.
 
 For a small model, an operator can narrow the native OMP preset while leaving Bay in charge of resume. For example, use this entry in the workspace preferences, review `bay config refresh -n` and confirm before the next cold open:
 

@@ -343,7 +343,7 @@ fn summary(p: &Point, live: bool, message: &str) -> String {
             .unwrap();
         }
     } else if p.session {
-        out.push_str(" Last turn: outcome unknown. Check actual file changes.\n");
+        out.push_str(" Last turn: unknown. Changed files: not verified.\n");
         out.push_str(if p.pinned {
             " Session pinned: exempt from rolling retention.\n"
         } else if p.protected {

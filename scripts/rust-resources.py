@@ -1,0 +1,174 @@
+#!/usr/bin/env -S python3 -I
+"""Disposable Process scope. Run unprivileged in a delegated systemd scope."""
+from contextlib import contextmanager
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import signal
+import socket
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+
+
+def exercise(bay, root, delegated):
+    env = dict(HOME=str(root), BAY_HOME=str(root / 'state'), TERM='xterm-256color', PATH='/usr/bin:/bin')
+
+    def run(*args):
+        return subprocess.run([bay, *args], env=env, cwd=root, check=True, text=True, capture_output=True,
+                              timeout=12).stdout.strip()
+
+    @contextmanager
+    def pane(*args):
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 21, 80, 0, 0))
+        process = subprocess.Popen([bay, *args], stdin=slave, stdout=slave, stderr=slave, env=env, cwd=root)
+        os.close(slave)
+
+        def expect(*tokens):
+            frame = bytearray()
+            end = time.monotonic() + 6
+            while not all(t in frame.rsplit(b'\x1b[2J', 1)[-1] for t in tokens):
+                left = end - time.monotonic()
+                assert left > 0 and select.select([master], [], [], left)[0], (tokens, frame[-900:])
+                frame.extend(os.read(master, 65536))
+            return frame
+
+        try:
+            yield lambda data: os.write(master, data), expect, master, process.pid
+            assert process.wait(4) == 0
+        finally:
+            os.close(master)
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+    run('init')
+    ident = run('enroll', 'meter', '--empty', '--network', 'off', '--yes')
+    ws = root / 'state/workspaces' / ident
+
+    def read():
+        text = run('resources', 'meter', '--json')
+        assert str(root) not in text and '/sys/' not in text and 'meter' not in text and 'private-marker' not in text
+        value = json.loads(text)
+        assert value['schema'] == 1 and value['workspace_id'] == ident and value['host']['memory_available_bytes'] > 0
+        return value
+
+    def stopped():
+        value = read()
+        assert value['state'] == 'stopped' and value['scope'] is None and not (ws / 'scope').exists()
+
+    stopped()
+    indicator = run('status', ident, '--compact', '--git')
+    assert indicator.startswith('meter / Draft | process | stopped') and 'Git:' in indicator
+    assert '\n' not in indicator and '\x1b' not in indicator and str(root) not in indicator
+    try:
+        with pane('open', 'meter') as (send, expect, _, _):
+            expect(b'Ctrl-]')
+            send(b"python3 -IB -c 'a=bytearray(16<<20); print(\"private-\"+\"marker\"); input()'\r")
+            expect(b'private-marker')
+            assert run('status', '--compact', '--id', ident) == 'meter / Draft | process | running'
+            scope = Path((ws / 'scope').read_text())
+            first = read()
+            assert first['state'] == 'observed' and first['run_epoch'] == scope.name.removeprefix('bay-'), first
+            assert first['scope']['cpu_percent'] is None and first['scope']['cpu_us'] > 0
+            assert read() == first, 'two clients got different samples in one period'
+            assert json.loads(run('terminals', '--id', ident))['shutdown']['epoch'] == first['run_epoch']
+            with socket.socket(socket.AF_UNIX) as control:
+                directory = os.open(ws, os.O_DIRECTORY)
+                try:
+                    control.connect(f'/proc/self/fd/{directory}/control.sock')
+                    supervisor = struct.unpack('3i', control.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+                finally:
+                    os.close(directory)
+
+            def ticks(pid):
+                fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+                return int(fields[11]) + int(fields[12])
+            actual_cpu = int((scope / 'cpu.stat').read_text().splitlines()[0].split()[1])
+            assert first['scope']['cpu_us'] <= actual_cpu
+            if delegated:
+                parent = Path('/sys/fs/cgroup') / Path('/proc/self/cgroup').read_text().strip().split('::')[1].lstrip('/')
+                assert parent.name == 'bay-control' and scope.parent == parent.with_name('bay-work')
+                assert (scope / 'memory.current').exists() and first['scope']['memory_bytes'] is not None
+            if (scope / 'memory.current').exists():
+                charged = int((scope / 'memory.current').read_text())
+                assert abs(first['scope']['memory_bytes'] - charged) < (4 << 20) and charged >= (16 << 20)
+            else:
+                assert first['scope']['memory_bytes'] is None
+            with pane('-i') as (keys, view, master, viewer):
+                view(b'Enter open')
+                keys(b'z')
+                view(b'Resources / Latest', b'Host available', b'Run CPU', b'Charged', b'Read only')
+                visible = ticks(supervisor), ticks(viewer)
+                view(b'Latest 2/2', b'Read only')
+                print('Visible refresh CPU ticks (supervisor/viewer):', ticks(supervisor)-visible[0],
+                      ticks(viewer)-visible[1], 'clock ticks/s:', os.sysconf('SC_CLK_TCK'))
+                keys(b'\x1b[D')
+                view(b'Frozen 1/2', b'Read only')
+                for mode in ('frozen', 'unfocused'):
+                    if mode == 'unfocused':
+                        # Resume first: focus loss alone must suspend collection.
+                        keys(b' ')
+                        view(b'Latest 3/3', b'Read only')
+                        keys(b'\x1b[O')
+                    baseline = ticks(supervisor), ticks(viewer)
+                    assert not select.select([master], [], [], 1.1)[0], mode + ' observer redrew'
+                    print(mode, 'CPU ticks (supervisor/viewer):', ticks(supervisor)-baseline[0],
+                          ticks(viewer)-baseline[1])
+                    if mode == 'unfocused':
+                        keys(b'\x1b[I')
+                        view(b'Latest 4/4', b'Read only')
+                def resize(rows, cols):
+                    fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
+                    os.kill(viewer, signal.SIGWINCH)
+                resize(7, 49)
+                view(b'Resize to 50x8')
+                assert not select.select([master], [], [], 1.2)[0], 'hidden viewer redrew'
+                resize(21, 80)
+                view(b'Latest 5/5', b'Read only')
+                send(b'\r')
+                send(b'echo work-"continues"\r')
+                expect(b'work-continues')
+                view(b'Latest 6/6', b'Read only')
+                keys(b'q')
+                view(b'Enter open')
+                keys(b'q')
+            baseline = ticks(supervisor)
+            time.sleep(2.1)
+            print('No viewers: supervisor CPU ticks', ticks(supervisor)-baseline)
+            second = read()
+            assert second['scope']['cpu_us'] > first['scope']['cpu_us']
+            assert second['scope']['cpu_percent'] is None, 'sampling continued after the viewer left'
+            if first['scope']['memory_bytes'] is not None:
+                assert second['scope']['memory_bytes'] < first['scope']['memory_bytes']
+            send(b'\x1d')
+        assert run('status', '--compact', ident) == 'meter / Draft | process | detached'
+        run('stop', 'meter')
+        stopped()
+        run('start', 'meter')
+        fresh = read()
+        assert fresh['run_epoch'] != first['run_epoch'] and fresh['scope']['cpu_percent'] is None
+        run('stop', 'meter')
+        stopped()
+        print('Resources: stopped, cgroup CPU, two readers, freeze, live input, release and restart passed;',
+              'memory controller:', first['scope']['memory_bytes'] is not None)
+    finally:
+        run('emergency-stop', '--all')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--bay', type=Path, required=True)
+    parser.add_argument('--require-memory', action='store_true', help='require bay-delegate placement and memory charge')
+    args = parser.parse_args()
+    if not __debug__ or not os.getuid():
+        parser.error('run as an unprivileged user without -O')
+    with tempfile.TemporaryDirectory() as tmp:
+        exercise(args.bay.resolve(strict=True), Path(tmp), args.require_memory)

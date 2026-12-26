@@ -13,6 +13,8 @@ use std::{
 };
 
 const HELP: &str = "j/k or arrows   Select a workspace. Home/End jump to the first/last match.
+:   Search actions. Move to read the effect; Enter chooses, Esc cancels.
+z   Show Resources. Space freezes only this view, not the workload.
 /   Search names, IDs and entry types. Enter keeps the filter. Esc cancels editing.
 f   Cycle running, detached, stopped, attention, retired and all.
 m   Cycle Draft, Live and all. v cycles barriers. Filters combine with search.
@@ -109,7 +111,9 @@ fn conversation(ws: &Path, cfg: &crate::config::Config, phase: &str) -> Result<S
     } else {
         match bay_entry::preview(ws, &cfg.entry.kind, &cfg.entry.path()?) {
             Ok(Conversation::New) => {
-                return Ok("\nConversation: New · no selection recorded. No saved turn yet.".into());
+                return Ok(
+                    "\nConversation: New · no selection recorded. No saved turn yet.".into(),
+                );
             }
             Ok(Conversation::AwaitingFirstTurn(id)) => {
                 return Ok(format!(
@@ -133,7 +137,7 @@ fn conversation(ws: &Path, cfg: &crate::config::Config, phase: &str) -> Result<S
         }
     };
     Ok(format!(
-        "\nConversation: {summary}\nLast turn: outcome unknown. Check the journal and files before retrying."
+        "\nConversation: {summary}\nLast turn: outcome unknown. Check the journal before retrying.\nChanged files: not verified by a saved reply. Inspect the workspace."
     ))
 }
 
@@ -268,6 +272,11 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
     let summary;
     let (title, content) = match (action, selected) {
         ("help", _) => ("Keys", HELP),
+        ("resources", Some(row)) => {
+            let cfg = current(root, row)?;
+            let ws = root.join("workspaces").join(cfg.id.to_string());
+            return crate::resource_view::show(&ws, &cfg);
+        }
         ("plan", Some(row)) => {
             summary = plan(root, row)?;
             ("Next open", summary.as_str())

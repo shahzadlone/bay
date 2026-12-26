@@ -501,6 +501,7 @@ struct Run<'a> {
     ws: &'a Path,
     cfg: Config,
     scope: Scope,
+    samples: crate::resource_view::Collector,
     broker: Option<bay_broker::Broker>,
     job: Option<(File, Child)>,
     one_shot: bool,
@@ -677,6 +678,18 @@ impl Run<'_> {
         };
         match op {
             "status" => writeln!(s, "{}", self.phase())?,
+            query if query.starts_with("resources ") => {
+                require!(
+                    query
+                        == format!(
+                            "resources {} {} {}",
+                            self.cfg.owner, self.cfg.id, self.cfg.generation
+                        ),
+                    "workspace changed"
+                );
+                let sample = self.samples.latest(self.cfg.id, &self.scope);
+                writeln!(s, "{}", serde_json::to_string(&sample)?)?;
+            }
             "stop-census" => writeln!(s, "{}", serde_json::to_string(&self.census()?)?)?,
             "terminals" => writeln!(
                 s,
@@ -903,7 +916,9 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
     let mut run = Run {
         ws,
         cfg,
+        empty: empty::Monitor::new(scope.epoch),
         scope,
+        samples: Default::default(),
         broker,
         writer: None,
         watchers: vec![],
@@ -914,7 +929,6 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         lease: Uuid::new_v4(),
         pending: None,
         shells: vec![],
-        empty: empty::Monitor::new(),
         last_save: Instant::now(),
         problem: None,
     };

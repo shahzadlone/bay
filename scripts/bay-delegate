@@ -1,0 +1,34 @@
+#!/bin/bash -p
+# Only configure a new transient scope owned by this invocation. This is a
+# sibling user scope, NOT a way to run a guarded qualification workload.
+set -euo pipefail
+if (( EUID == 0 || EUID != UID || $# == 0 )); then
+    echo 'usage (unprivileged): scripts/bay-delegate COMMAND [ARG...]' >&2
+    exit 2
+fi
+read -r nonce < /proc/sys/kernel/random/uuid
+unit=bay-meter-$nonce.scope
+exec /usr/bin/systemd-run --quiet --user --scope --unit="$unit" -p Delegate=yes \
+    --expand-environment=no -- /bin/bash -p -euc '
+        IFS= read -r line < /proc/self/cgroup
+        [[ $line == 0::/*/"$0" && $line != */../* ]]
+        dir=/sys/fs/cgroup${line#0::}
+        [[ -O $dir && $(<"$dir/cgroup.procs") == "$$" ]]
+        read -ra controllers < "$dir/cgroup.controllers"
+        enable=()
+        for controller in "${controllers[@]}"; do
+            case $controller in
+                cpu|io|pids|memory) enable+=("+$controller");;
+            esac
+        done
+        [[ " ${enable[*]} " == *" +memory "* ]] || { echo "No delegated memory controller" >&2; exit 1; }
+        /usr/bin/mkdir -- "$dir/bay-control" "$dir/bay-work"
+        echo "$$" > "$dir/bay-control/cgroup.procs"
+        [[ -z $(<"$dir/cgroup.procs") ]]
+        echo "${enable[*]}" > "$dir/cgroup.subtree_control"
+        echo "${enable[*]}" > "$dir/bay-work/cgroup.subtree_control"
+        for group in "$dir" "$dir/bay-work"; do
+            [[ " $(<"$group/cgroup.subtree_control") " == *" memory "* ]]
+        done
+        exec -- "$@"
+    ' "$unit" "$@"

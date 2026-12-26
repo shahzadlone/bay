@@ -22,12 +22,79 @@ fn wait_for(path: &Path, event: &str) -> Result<()> {
     Ok(())
 }
 
+// An opt-in systemd scope splits controllers from work so the kernel can
+// delegate memory to a populated session's descendants. Never climb from
+// an ordinary service or select a sibling based on its name alone.
+fn work_parent(parent: &Path) -> Result<PathBuf> {
+    require!(
+        !parent
+            .components()
+            .any(|c| c == std::path::Component::ParentDir),
+        "invalid delegated cgroup"
+    );
+    let Some(unit) = parent.parent().filter(|_| parent.ends_with("bay-control")) else {
+        return Ok(parent.to_owned());
+    };
+    let Some(nonce) = unit
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix("bay-meter-"))
+        .and_then(|s| s.strip_suffix(".scope"))
+    else {
+        return Ok(parent.to_owned());
+    };
+    require!(
+        Uuid::parse_str(nonce).is_ok_and(|id| id.get_version_num() == 4 && id.to_string() == nonce),
+        "invalid Bay delegation identity"
+    );
+    let work = unit.join("bay-work");
+    for dir in [unit, parent, work.as_path()] {
+        use std::os::unix::fs::MetadataExt;
+        let meta = dir.symlink_metadata()?;
+        require!(
+            meta.is_dir() && meta.uid() == rustix::process::getuid().as_raw(),
+            "untrusted Bay delegation"
+        );
+    }
+    for dir in [unit, work.as_path()] {
+        require!(
+            fs::read_to_string(dir.join("cgroup.subtree_control"))?
+                .split_whitespace()
+                .any(|v| v == "memory"),
+            "missing Bay memory delegation"
+        );
+    }
+    for (file, expected) in [
+        ("memory.max", "max"),
+        ("memory.high", "max"),
+        ("memory.swap.max", "max"),
+        ("pids.max", "max"),
+        ("cpu.max", "max"),
+        ("io.max", ""),
+    ] {
+        match fs::read_to_string(parent.join(file)) {
+            Ok(limit) => require!(
+                limit.split_whitespace().next().unwrap_or("") == expected,
+                "set shared limits on the Bay scope, not its controller leaf"
+            ),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(work)
+}
+
 /// The controller is outside this private cgroup. Only its own children join.
 pub(crate) struct Scope {
     dir: PathBuf,
+    pub(crate) directory: File,
+    pub(crate) epoch: Uuid,
     record: PathBuf,
 }
 impl Scope {
+    pub(crate) fn path(&self) -> &Path {
+        &self.dir
+    }
     pub fn reconcile(ws: &Path) -> Result<()> {
         Self::retire(ws, false)
     }
@@ -77,15 +144,23 @@ impl Scope {
             .trim()
             .strip_prefix("0::/")
             .ok_or_else(|| Error::Refused("unified cgroup v2 required".into()))?;
-        let dir = Path::new("/sys/fs/cgroup")
-            .join(parent)
-            .join(format!("bay-{}", Uuid::new_v4()));
+        let epoch = Uuid::new_v4();
+        let parent = work_parent(&Path::new("/sys/fs/cgroup").join(parent))?;
+        let dir = parent.join(format!("bay-{epoch}"));
         fs::create_dir(&dir).map_err(|e| {
             Error::Refused(format!(
                 "delegated cgroup v2 required ({e}); launch from a delegated systemd user scope"
             ))
         })?;
-        let scope = Self { dir, record };
+        let directory = File::open(&dir).inspect_err(|_| {
+            let _ = fs::remove_dir(&dir);
+        })?;
+        let scope = Self {
+            dir,
+            directory,
+            epoch,
+            record,
+        };
         scope.write("cgroup.freeze", b"0")?;
         OpenOptions::new()
             .write(true)
@@ -150,5 +225,33 @@ impl Drop for Scope {
         if self.clear().is_ok() && fs::remove_dir(&self.dir).is_ok() {
             let _ = fs::remove_file(&self.record);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_explicit_complete_delegations_can_use_a_sibling_scope() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ordinary = tmp.path().join("other.scope/bay-control");
+        assert_eq!(work_parent(&ordinary).unwrap(), ordinary);
+        let malformed = tmp.path().join("bay-meter-bad.scope/bay-control");
+        assert!(work_parent(&malformed).is_err());
+        let unit = tmp.path().join(format!("bay-meter-{}.scope", Uuid::new_v4()));
+        let control = unit.join("bay-control");
+        let work = unit.join("bay-work");
+        fs::create_dir_all(&control).unwrap();
+        assert!(work_parent(&control).is_err());
+        fs::create_dir(&work).unwrap();
+        fs::write(unit.join("cgroup.subtree_control"), "cpu memory").unwrap();
+        fs::write(work.join("cgroup.subtree_control"), "cpu").unwrap();
+        assert!(work_parent(&control).is_err());
+        fs::write(work.join("cgroup.subtree_control"), "cpu memory").unwrap();
+        fs::write(control.join("memory.max"), "1048576").unwrap();
+        assert!(work_parent(&control).is_err());
+        fs::write(control.join("memory.max"), "max").unwrap();
+        assert_eq!(work_parent(&control).unwrap(), work);
     }
 }

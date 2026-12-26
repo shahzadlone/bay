@@ -21,6 +21,7 @@ mod confirmation;
 mod details;
 mod exchange;
 mod history;
+mod palette;
 mod refresh;
 mod view;
 use refresh::{Inventory, Monitor};
@@ -32,6 +33,34 @@ fn local(ws: &Path, cfg: &Config, live: bool) -> Value {
         "unknown".into()
     };
     json!({"version":2,"id":cfg.id,"name":cfg.name,"phase":phase,"phase_observed":live,"barrier":cfg.barrier.kind,"image":cfg.barrier.image,"mode":cfg.workspace.mode,"network":cfg.network.mode,"binding":cfg.workspace.binding,"entry_kind":cfg.entry.kind,"generation":cfg.generation})
+}
+
+pub(crate) fn indicator(root: &Path, ws: &Path, cfg: &Config, git: bool) -> Result<()> {
+    let row = local(ws, cfg, true);
+    let phase = text(&row, "phase");
+    let mode = if cfg.workspace.original().is_some() {
+        "LIVE"
+    } else {
+        "Draft"
+    };
+    let observation = git.then(|| git_observation(root, &row));
+    let attention = if phase == "unknown" || exchange_block(ws, cfg, phase).is_some() {
+        " | check status"
+    } else {
+        ""
+    };
+    current(root, &row)?;
+    let mut label = format!(
+        "{} / {mode} | {} | {phase}{attention}",
+        cfg.name.escape_default(),
+        cfg.barrier.kind
+    );
+    if let Some((git, _)) = observation {
+        use std::fmt::Write;
+        write!(label, " | Git: {git}").unwrap();
+    }
+    println!("{label}");
+    Ok(())
 }
 
 pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bool) -> Result<()> {
@@ -161,6 +190,7 @@ fn rows(root: &Path, live: bool, git: bool, interactive: bool) -> Result<Vec<Val
         let mut value = local(&ws, &cfg, live);
         if interactive {
             value["settings_review"] = preference_state(root, &ws, &cfg).into();
+            value["exchange"] = cfg.workspace.exchange.into();
             value["owner"] = cfg.owner.into();
         }
         if git {
@@ -417,7 +447,10 @@ fn snapshot(
                 format!("Exchange review failed: {}", e.to_string().escape_debug())
             });
     }
-    if matches!(action, "plan" | "help" | "routes" | "settings") {
+    if matches!(
+        action,
+        "plan" | "help" | "routes" | "settings" | "resources"
+    ) {
         let selected = selection.index.map(|index| &inventory.items[index]);
         *notice = match details::show(root, selected, action) {
             Ok(()) => String::new(),
@@ -610,7 +643,15 @@ pub(crate) fn browse(root: &Path, explicit: Option<&str>) -> Result<()> {
         }
         if !matches!(
             action,
-            "plan" | "help" | "routes" | "settings" | "history" | "apply" | "absorb" | "receipts"
+            "plan"
+                | "help"
+                | "routes"
+                | "settings"
+                | "history"
+                | "apply"
+                | "absorb"
+                | "receipts"
+                | "resources"
         ) {
             notice.clear();
             let row = &inventory.items[selection.index.unwrap()];
@@ -813,6 +854,17 @@ fn choose(
             }
             continue;
         }
+        let key = if prior_search.is_none()
+            && key.code == KeyCode::Char(':')
+            && (key.modifiers - event::KeyModifiers::SHIFT).is_empty()
+        {
+            let Some(key) = palette::show(inventory, selected, notice, monitor)? else {
+                continue;
+            };
+            key
+        } else {
+            key
+        };
         if prior_search.is_none()
             && matches!(
                 key.code,
@@ -911,6 +963,7 @@ fn choose(
             _ if inventory.warning().is_some() || pos.is_none() => (),
             _ if selected.is_some_and(|row| row["unavailable"] == true) => (),
             KeyCode::Char('p') => return Ok("plan"),
+            KeyCode::Char('z') if rust && key.modifiers.is_empty() => return Ok("resources"),
             KeyCode::Char('r') if key.modifiers.is_empty() => return Ok("routes"),
             KeyCode::Char('i') if rust && key.modifiers.is_empty() => return Ok("settings"),
             KeyCode::Char('e') if rust && key.modifiers.is_empty() => return Ok("receipts"),
