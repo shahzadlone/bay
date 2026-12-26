@@ -61,6 +61,8 @@ Check `verified_signer` in the result. `null` is a digest-only verification, not
 
 ### Rehearse an upgrade and rollback
 
+**History compatibility:** new checkpoints record deployment provenance and advance the history index to version 5. This includes Beginning and automatic saves. Older controllers cannot manage the upgraded history. Make a verified backup **before** first use, not after the first Stop.
+
 For a **stopped Process Draft**, keep the prior verified executable and its registry intact. Do not run two releases against the same registry or point an older binary at a registry written by a newer version. From the old version, export a full encrypted backup and verify it. Keep the key separately. Record the selected conversation, tool recipe, private notes and retained checkpoint IDs for comparison.
 
 1. Extract the new kit privately and check both digests above. Initialize a **separate** `BAY_HOME` with the new binary. Use `fork` with the pre-upgrade backup. Review the new identity, policy and offline shell. Check ignored files, the Git index, notes and `ancestry` before starting an agent. Reinstall only reviewed dependencies. No subscription, binding or exchange authority follows the fork.
@@ -235,6 +237,8 @@ Hover previews the full consequence without selecting it. Click to focus, then E
 A connection menu ignores input while the terminal reports it is unfocused. To approve a handoff or the last writer's `on_detach = "stop"` prompt, the current writer must press plain **y** with the complete question visible. If the window is too small or changes size during review, the writer keeps control. Resize and retry with Ctrl-]. A declined handoff needs a new request.
 
 ## Save and bring back work
+
+**What settings produced this checkpoint?** In `bay -i`, press **h**, select a point and press **Enter**. **At capture** shows Live or Draft, the barrier and the approved generation. `bay checkpoint list` returns the same `provenance` record, including the image SHA-256 when applicable, a digest of ordered profile pins (`profile_set` in `bay manifest`), and the SHA-256 of the exact approved `bay.lock` bytes. Pending edits to `bay.toml` are not approved settings. Earlier points without this evidence stay **not recorded**. These are historical fingerprints, not a copy of your configuration. Restoring files does not restore permissions, switch barriers or reactivate old profiles. See [upgrade and rollback](#rehearse-an-upgrade-and-rollback) before upgrading an existing history.
 
 **Stop and save are different.** On a Linux Process Draft, `bay stop` freezes the workload and flushes regular files and directories in the private home and project before reporting success. With Manual checkpoints this still happens, but no point is added. With the default policy the Stop checkpoint covers the project, **not** the private home. A large home or slow disk can make Stop take longer. In Live Mode without a checkpoint, the original folder remains your responsibility.
 

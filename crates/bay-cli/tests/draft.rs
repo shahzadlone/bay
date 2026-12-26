@@ -70,6 +70,47 @@ impl Fixture {
 }
 
 #[test]
+fn checkpoint_provenance_follows_approved_deployment_not_unreviewed_edits() {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let expected = format!(
+        "{:x}",
+        Sha256::digest(fs::read(ws.join("bay.lock")).unwrap())
+    );
+    let points = || f.json(&["checkpoint", "list"]);
+    let original = points()[0]["provenance"].clone();
+    assert_eq!(original["generation"], 1);
+    assert_eq!(original["mode"], "copy");
+    assert_eq!(original["barrier"], "process");
+    assert_eq!(original["lock_sha256"], expected);
+    assert_eq!(
+        original["profile_set_sha256"],
+        f.json(&["manifest"])["profile_set"]
+    );
+    let prefs = ws.join("bay.toml");
+    fs::write(&prefs, format!("{}\n# not yet approved\n", read(&prefs))).unwrap();
+    f.ok(&["checkpoint"]);
+    assert_eq!(points()[0]["provenance"], original);
+    let preview = f.ok(&["config", "refresh", "-n"]);
+    let hash = preview
+        .split_once("Review ID: ")
+        .unwrap()
+        .1
+        .lines()
+        .next()
+        .unwrap();
+    f.ok(&["config", "refresh", "--confirm", hash]);
+    f.ok(&["checkpoint"]);
+    let current = points();
+    assert_eq!(current[0]["provenance"]["generation"], 2);
+    assert_ne!(current[0]["provenance"]["lock_sha256"], expected);
+    assert_eq!(current[1]["provenance"], original);
+    assert_eq!(current[2]["provenance"], original);
+    f.ok(&["checkpoint", "verify", "--all"]);
+}
+
+#[test]
 fn desktop_snapshot_never_exports_private_labels_paths_or_actions() {
     let f = Fixture::new();
     let args = ["desktop", "snapshot"];

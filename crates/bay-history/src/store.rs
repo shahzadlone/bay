@@ -143,6 +143,8 @@ pub struct Point {
     pub logical_bytes: u64,
     pub tree_sha256: Option<String>,
     pub host_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<crate::Provenance>,
     pub manifest_sha256: String,
     pub protected: bool,
     pub pinned: bool,
@@ -263,6 +265,8 @@ pub(crate) struct Manifest {
     pub session: Option<Content>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     session_issue: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provenance: Option<crate::Provenance>,
 }
 
 impl Manifest {
@@ -399,7 +403,7 @@ impl State {
 
     fn validate(&self, workspace: &str) -> Result<()> {
         check(
-            matches!(self.version, 1..=4)
+            matches!(self.version, 1..=5)
                 && self.workspace == workspace
                 && Uuid::parse_str(&self.history_id).is_ok(),
             "wrong history version or workspace identity",
@@ -685,6 +689,8 @@ impl Store {
 
     pub fn new_history(&mut self) {
         let mut next = State::new(self.state.workspace.clone());
+        // A reset starts a timeline, not a downgrade of the reader fence.
+        next.version = self.state.version;
         next.receipts = std::mem::take(&mut self.state.receipts);
         next.max_storage = self.state.max_storage;
         next.collect = true;
@@ -763,6 +769,9 @@ impl Store {
                 }
                 _ => false,
             }) && event.session.is_none_or(|v| v == m.session.is_some())
+                && m.provenance
+                    .as_ref()
+                    .is_none_or(|p| self.state.version >= 5 && p.valid())
                 && m.session.as_ref().is_none_or(|session| {
                     (1..=crate::MAX_SESSION_BYTES as u64).contains(&session.size)
                 })
@@ -900,6 +909,7 @@ impl Store {
                 logical_bytes,
                 tree_sha256: m.tree_sha256,
                 host_sha256: m.host_sha256,
+                provenance: m.provenance,
                 manifest_sha256: digest.to_owned(),
             });
         }
@@ -907,6 +917,13 @@ impl Store {
     }
 
     fn stage_event(&mut self, mut m: Manifest, capture: SessionCapture<'_>) -> Result<()> {
+        m.provenance = crate::Provenance::capture(&self.ws, &m.workspace)?;
+        if m.provenance.is_some() {
+            // Fence old index-only writers before publishing an extended manifest.
+            self.state.version = 5;
+        } else {
+            check(self.state.version < 5, "missing checkpoint deployment lock")?;
+        }
         match capture {
             SessionCapture::Files => {}
             SessionCapture::Encrypted(bytes) => {
@@ -917,7 +934,7 @@ impl Store {
         if m.session.is_some() || m.session_issue.is_some() {
             // Older controllers must refuse index-only operations too, even
             // while the event is staged for a pending restore exchange.
-            self.state.version = 4;
+            self.state.version = self.state.version.max(4);
             m.version = 5;
         }
         let digest = disk::seal(&self.manifests, &m)?;
@@ -1075,6 +1092,7 @@ impl Store {
             host: paired,
             session: None,
             session_issue: None,
+            provenance: None,
         };
         self.stage_event(manifest, session)?;
         match cause {
@@ -1149,6 +1167,7 @@ impl Store {
             host: None,
             session: None,
             session_issue: None,
+            provenance: None,
         };
         self.stage_event(manifest, capture)?;
         self.state.rolling.push(id.clone());

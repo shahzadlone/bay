@@ -21,6 +21,60 @@ fn private(path: &Path) -> Result<()> {
 }
 
 #[test]
+fn old_points_keep_unknown_provenance_and_new_points_retain_their_own_lock() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    save(&ws, "origin", None, None)?;
+    let path = ws.join("bay.lock");
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let image = "a".repeat(64);
+    let write = |id: &str, provider: &str, image: &str| -> Result<()> {
+        fs::write(
+            &path,
+            format!(
+                "schema=1\nid='{id}'\ngeneration=2\npins=['not-shown']\n[workspace]\nmode='copy'\n[barrier]\nkind='{provider}'\nimage='{image}'\n"
+            ),
+        )?;
+        fs::set_permissions(&path, Permissions::from_mode(0o600))?;
+        Ok(())
+    };
+    for (provider, src) in [
+        ("container", format!("sha256:{image}")),
+        ("gvisor", format!("sha256:{image}")),
+        ("microvm", image.clone()),
+        ("fullvm", image.clone()),
+    ] {
+        write(id, provider, &src)?;
+        save(&ws, "manual", None, None)?;
+        let points = list(&ws)?;
+        let record = points[0].provenance.as_ref().unwrap();
+        assert_eq!(record.barrier, provider);
+        assert_eq!(record.image_sha256.as_ref(), Some(&image));
+        assert!(points.last().unwrap().provenance.is_none());
+        assert!(!serde_json::to_string(&points)?.contains("not-shown"));
+    }
+    write(&Uuid::new_v4().to_string(), "microvm", &image)?;
+    assert!(save(&ws, "manual", None, None).is_err());
+    write(id, "process", "private-canary")?;
+    assert!(save(&ws, "manual", None, None).is_err());
+    fs::remove_file(&path)?;
+    assert!(save(&ws, "manual", None, None).is_err());
+    let before = serde_json::to_vec(&list(&ws)?)?;
+    let review = bay_history::review_reset(&ws, None)?;
+    assert!(bay_history::reset(&ws, None, &review).is_err());
+    assert!(bay_history::reset_with_session(&ws, None, &review, "reset", b"sealed").is_err());
+    assert_eq!(serde_json::to_vec(&list(&ws)?)?, before);
+    write(id, "microvm", &image)?;
+    bay_history::reset_with_session(&ws, None, &review, "reset", b"sealed")?;
+    let points = list(&ws)?;
+    assert_eq!(points.len(), 1);
+    assert!(points[0].protected && points[0].session);
+    assert_eq!(points[0].provenance.as_ref().unwrap().barrier, "microvm");
+    assert_eq!(bay_history::session_bytes(&ws, "origin")?, b"sealed");
+    verify_protected(&ws)?;
+    Ok(())
+}
+
+#[test]
 fn trial_selection_checks_omitted_aliases_and_limits_before_extraction() -> Result<()> {
     let (tmp, ws) = workspace()?;
     let project = ws.join("project");

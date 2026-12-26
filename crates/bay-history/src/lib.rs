@@ -6,6 +6,8 @@ mod budget;
 mod disk;
 mod object;
 mod original;
+mod provenance;
+pub use provenance::Provenance;
 #[cfg(test)]
 mod publication;
 pub use original::{bind_original, check_original, original_directory};

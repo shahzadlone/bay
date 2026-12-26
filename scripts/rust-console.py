@@ -100,6 +100,17 @@ def exercise(bay, base, stop_review):
             expect(first[-16:].encode() + b'\x1b[1;38;5;45m_')
             send(b'\x1b')
             expect(b'> atlas-one')
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 36, 132, 0, 0))
+        send(b'R')
+        expect(b'Workspaces', first.encode())
+        send(b'h')
+        expect(b'? keys  Esc back')
+        send(b'\r')
+        origin = json.loads(before[0])[0]['provenance']
+        expect(b'At capture: Draft / process', origin['lock_sha256'].encode(),
+               origin['profile_set_sha256'].encode(), b'Restore does not adopt')
+        send(b'qq')
+        expect(b'Enter open')
         # A label longer than a line cannot push the identity off the screen
         # or turn its trailing letters into shortcuts. Approval needs all pages.
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 12, 80, 0, 0))

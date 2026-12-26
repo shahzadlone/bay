@@ -389,6 +389,25 @@ fn inspect(p: &Point, mut summary: String) -> Result<()> {
     if let Some(label) = &p.label {
         writeln!(summary, "Label: {}", label.escape_default()).unwrap();
     }
+    if let Some(record) = &p.provenance {
+        let mode = if record.mode == "original" {
+            "Live"
+        } else {
+            "Draft"
+        };
+        writeln!(
+            summary,
+            "At capture: {mode} / {} · generation {}",
+            record.barrier, record.generation
+        )
+        .unwrap();
+        if let Some(image) = &record.image_sha256 {
+            writeln!(summary, "Image SHA-256: {image}").unwrap();
+        }
+        writeln!(summary,"Profile set SHA-256: {}\nApproved lock SHA-256: {}\nFor comparison only. Restore does not adopt these settings.",record.profile_set_sha256,record.lock_sha256).unwrap();
+    } else {
+        summary.push_str("Deployment at capture: not recorded\n");
+    }
     pager("History / Details", &summary)
 }
 
