@@ -1,5 +1,5 @@
 //! Metadata for a trusted parent display. Never an execution or import lease.
-use crate::{Action, Client, Error, Request, Result, State, resources};
+use crate::{Action, Client, Error, Result, resources};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -72,34 +72,16 @@ where
     W: std::io::Write,
 {
     pub fn trials(&mut self, owner: &str, workspace: Uuid, generation: u64) -> Result<Inventory> {
-        if !self.welcome.features.iter().any(|s| s == FEATURE) {
-            return Err(Error::Unsupported);
-        }
-        if self.welcome.owner != owner {
-            return Err(Error::Trials(State::Stale));
-        }
-        let request = Request {
-            request: Uuid::new_v4(),
-            action: Action::Trials {
+        let value: Inventory = self.observation(
+            FEATURE,
+            owner,
+            Action::Trials {
                 owner: owner.into(),
                 workspace,
                 generation,
             },
-        };
-        let (reply, out, err) = self.call(&request, &[])?;
-        if !err.is_empty()
-            || out.len() > crate::MAX_META
-            || reply.receipt.is_some()
-            || reply.target.is_some()
-            || reply.bundle.is_some()
-            || reply.replay
-        {
-            return Err(Error::Frame);
-        }
-        if reply.state != State::Ready {
-            return Err(Error::Trials(reply.state));
-        }
-        let value: Inventory = serde_json::from_slice(&out)?;
+            Error::Trials,
+        )?;
         if !value.valid_for(workspace, generation, resources::now_ms()) {
             return Err(Error::Frame);
         }

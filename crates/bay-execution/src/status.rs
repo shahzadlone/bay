@@ -1,5 +1,5 @@
 //! Read-only, single-workspace indicators for trusted host displays.
-use crate::{Action, Client, Error, Request, Result, State, resources};
+use crate::{Action, Client, Error, Result, resources};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -136,35 +136,17 @@ where
         git: bool,
     ) -> Result<Observation> {
         let feature = if git { GIT_FEATURE } else { FEATURE };
-        if !self.welcome.features.iter().any(|s| s == feature) {
-            return Err(Error::Unsupported);
-        }
-        if self.welcome.owner != owner {
-            return Err(Error::Status(State::Stale));
-        }
-        let request = Request {
-            request: Uuid::new_v4(),
-            action: Action::Status {
+        let value: Observation = self.observation(
+            feature,
+            owner,
+            Action::Status {
                 owner: owner.into(),
                 workspace,
                 generation,
                 git,
             },
-        };
-        let (reply, out, err) = self.call(&request, &[])?;
-        if !err.is_empty()
-            || out.len() > crate::MAX_META
-            || reply.receipt.is_some()
-            || reply.target.is_some()
-            || reply.bundle.is_some()
-            || reply.replay
-        {
-            return Err(Error::Frame);
-        }
-        if reply.state != State::Ready {
-            return Err(Error::Status(reply.state));
-        }
-        let value: Observation = serde_json::from_slice(&out)?;
+            Error::Status,
+        )?;
         if !value.valid_for(workspace, generation, git, resources::now_ms()) {
             return Err(Error::Frame);
         }

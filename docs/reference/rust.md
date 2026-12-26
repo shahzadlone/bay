@@ -1429,6 +1429,12 @@ A trusted host display can launch `bay adapter status UUID` and require `workspa
 
 A `status` request takes `owner`, `workspace`, `generation` and `git`, with empty binary input. The output wraps the [compact JSON](#actions-and-resources) in `status` alongside a host boot-clock `monotonic_ms` sampled before inspection. At two seconds the adapter returns `timed_out` without data; the same pipe can serve another request. The Rust client also rejects delayed or future readings. Refresh only while visible. A stale connection must be closed and the binding reviewed again, including after a rename. Do not infer pane ownership or grant control from a label.
 
+### Recent checkpoint events
+
+For a trusted host display launch `bay adapter history UUID`, require `checkpoint_history_v1` and call `client.history(&owner, uuid, generation)`. The `history` action carries `owner`, `workspace` and `generation` with empty input. It returns the retained count and up to five newest retained events: sequence, cause, protected and pinned flags, and saved or incomplete conversation coverage. No labels, paths, conversation IDs or contents. Protection can be outside this window. Sequence numbers restart after Reset; replace the display on refresh, never use them as restore IDs.
+
+A sample expires after two seconds on the host boot clock. `capacity` means the history lock was busy; retry later. `setup_failed` means the timeline could not be read safely, including when recovery is pending. Neither means empty history. The reader never repairs history or verifies file payloads. Reconnect after `stale`. No start, file inspection or restore authority travels over this pipe.
+
 ### Read-only Trial inventory
 
 Launch `bay adapter trials UUID` for one parent. Require `trial_inventory_v1` and call `client.trials(&owner, uuid, generation)` with the approved parent identity. The `trials` request carries `owner`, `workspace` and `generation`, with empty input. An empty list means no registered children, not that cleanup has finished. A failed inspection is **not** an empty list. Retry `capacity` on the same pipe when the registry writer finishes. Reconnect after a stale binding.

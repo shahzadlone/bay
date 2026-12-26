@@ -95,6 +95,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter resources UUID             read-only metrics for one pinned workspace
   bay adapter terminals UUID             read-only terminal counts, no attachment rights
   bay adapter trials UUID                read-only Trial inventory for one parent
+  bay adapter history UUID               recent checkpoint events, no labels or contents
   bay adapter status UUID [--git]        read-only compact status; Git opt-in at launch
   bay adapter transfer --resume ID --key KEY --out DEST ARCHIVE    read-only observation pipe
   bay adapter advance --resume ID --sha256 SHA --key KEY --out DEST [--through-chunk N] [--bytes-per-second BYTES] ARCHIVE

@@ -25,13 +25,14 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         [cmd, id, options @ ..]
             if matches!(
                 cmd.as_str(),
-                "resources" | "terminals" | "status" | "trials"
+                "resources" | "terminals" | "status" | "trials" | "history"
             ) =>
         {
             let feature = match (cmd.as_str(), options) {
                 ("resources", []) => api::resources::FEATURE,
                 ("terminals", []) => api::terminals::FEATURE,
                 ("trials", []) => api::trials::FEATURE,
+                ("history", []) => api::history::FEATURE,
                 ("status", []) => api::status::FEATURE,
                 ("status", [flag]) if flag == "--git" => api::status::GIT_FEATURE,
                 _ => {
@@ -59,7 +60,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(crate::Error::Refused(
-                "expected adapter, adapter resources UUID, adapter terminals UUID, adapter trials UUID, adapter status UUID [--git], adapter transfer or adapter advance"
+                "expected adapter, adapter resources UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID, adapter status UUID [--git], adapter transfer or adapter advance"
                     .into(),
             ));
         }
@@ -130,6 +131,14 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     State::Stale
                 }
                 (
+                    api::history::FEATURE,
+                    Action::History {
+                        owner,
+                        workspace,
+                        generation,
+                    },
+                )
+                | (
                     api::trials::FEATURE,
                     Action::Trials {
                         owner,
@@ -180,9 +189,14 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                 api::status::FEATURE
                                     | api::status::GIT_FEATURE
                                     | api::trials::FEATURE
+                                    | api::history::FEATURE
                             )
                             .then(api::resources::now_ms);
                             let reading = match *feature {
+                                api::history::FEATURE => match recent(ws, cfg, started.unwrap()) {
+                                    Ok(value) => Some(serde_json::to_vec(&value)?),
+                                    Err(state) => break 'sample state,
+                                },
                                 api::trials::FEATURE => {
                                     match crate::trial::inventory(root, cfg, started.unwrap()) {
                                         Ok(value) => Some(serde_json::to_vec(&value)?),
@@ -252,6 +266,38 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         writer.flush()?;
     }
     Ok(())
+}
+
+fn recent(
+    ws: &Path,
+    cfg: &Config,
+    monotonic_ms: u64,
+) -> std::result::Result<api::history::Observation, State> {
+    let (retained, events) = bay_history::recent_events(ws).map_err(|err| match err {
+        bay_history::Error::Filesystem(rustix::io::Errno::AGAIN) => State::Capacity,
+        _ => State::SetupFailed,
+    })?;
+    let value = api::history::Observation {
+        workspace: cfg.id,
+        generation: cfg.generation,
+        monotonic_ms,
+        retained,
+        events: events
+            .into_iter()
+            .map(|e| api::history::Event {
+                sequence: e.sequence,
+                cause: e.cause,
+                protected: e.protected,
+                pinned: e.pinned,
+                session: e.session,
+                incomplete: e.incomplete,
+            })
+            .collect(),
+    };
+    if !value.valid_for(cfg.id, cfg.generation, monotonic_ms) {
+        return Err(State::SetupFailed);
+    }
+    Ok(value)
 }
 
 fn transfer_request(
@@ -395,6 +441,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         Action::Resources { .. }
         | Action::Terminals { .. }
         | Action::Trials { .. }
+        | Action::History { .. }
         | Action::Status { .. }
         | Action::TransferInspect { .. }
         | Action::TransferAdvance { .. } => {

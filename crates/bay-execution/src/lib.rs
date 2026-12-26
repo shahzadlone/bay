@@ -5,6 +5,7 @@ pub use group::{
     GROUP_CHECK, GROUP_INVENTORY, GROUP_WRITERS, GroupCheck, GroupInventory, GroupMember,
     GroupWriters, MemberCheck, Resource, WriterReview,
 };
+pub mod history;
 mod progress;
 pub mod resources;
 pub mod status;
@@ -38,6 +39,8 @@ pub enum Error {
     Status(State),
     #[error("Trial inventory unavailable: {0:?}")]
     Trials(State),
+    #[error("checkpoint history unavailable: {0:?}")]
+    History(State),
 }
 pub fn run(
     command: &mut std::process::Command,
@@ -123,6 +126,11 @@ pub struct Provision {
 #[derive(Deserialize, Serialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    History {
+        owner: String,
+        workspace: Uuid,
+        generation: u64,
+    },
     Trials {
         owner: String,
         workspace: Uuid,
@@ -331,6 +339,8 @@ pub struct Client<R, W> {
     writer: W,
     pub welcome: Welcome,
 }
+type ObservationFailure = fn(State) -> Error;
+
 impl<R, W> Client<R, W>
 where
     R: Read,
@@ -355,6 +365,42 @@ where
             welcome,
         })
     }
+    fn observation<T>(
+        &mut self,
+        feature: &str,
+        owner: &str,
+        action: Action,
+        failure: ObservationFailure,
+    ) -> Result<T>
+    where
+        T: DeserializeOwned,
+    {
+        if !self.welcome.features.iter().any(|s| s == feature) {
+            return Err(Error::Unsupported);
+        }
+        if self.welcome.owner != owner {
+            return Err(failure(State::Stale));
+        }
+        let request = Request {
+            request: Uuid::new_v4(),
+            action,
+        };
+        let (reply, out, err) = self.call(&request, &[])?;
+        if !err.is_empty()
+            || out.len() > MAX_META
+            || reply.receipt.is_some()
+            || reply.target.is_some()
+            || reply.bundle.is_some()
+            || reply.replay
+        {
+            return Err(Error::Frame);
+        }
+        if reply.state != State::Ready {
+            return Err(failure(reply.state));
+        }
+        Ok(serde_json::from_slice(&out)?)
+    }
+
     pub fn call(&mut self, req: &Request, input: &[u8]) -> Result<(Reply, Vec<u8>, Vec<u8>)> {
         Kind::Input.check(input.len())?;
         write_json(&mut self.writer, req)?;
