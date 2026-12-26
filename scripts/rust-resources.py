@@ -101,6 +101,50 @@ def exercise(bay, root, delegated):
         return data
 
     before = storage()
+    assert before['retained_trials'] == []
+    attempts = root / 'state/trials'
+    attempts.symlink_to(root / 'absent')
+    try:
+        assert storage()['retained_trials'] is None
+        assert 'Retained Trials: unavailable' in run('resources', 'meter', '--storage')
+    finally:
+        attempts.unlink()
+    def trial(*args):
+        review = json.loads(run('trial', *args, '-n'))
+        return run('trial', *args, '--confirm', review['plan_id'])
+    (ws / 'project/seed').write_text('one')
+    run('checkpoint', '--id', ident)
+    child = trial('create', '--id', ident, '--path', 'seed')
+    sibling = run('enroll', 'zz-sibling', '--empty', '--network', 'off', '--yes')
+    assert json.loads(run('resources', sibling, '--storage', '--json'))['retained_trials'] == []
+    attempt = root / 'state/trials' / child
+    marker = attempt / 'home/private-marker'
+    marker.touch()
+    os.truncate(marker, 32 << 20)
+    os.link(marker, marker.with_suffix('.hard'))
+    row, = storage()['retained_trials']
+    assert row['id'] == child and 32 << 20 <= row['size']['apparent_bytes'] < 33 << 20
+    assert row['size']['allocated_bytes'] < 1 << 20
+    blocked = attempt / 'home/unreadable'
+    blocked.mkdir(mode=0)
+    try:
+        assert storage()['retained_trials'] == [{'id': child, 'size': None}]
+    finally:
+        blocked.rmdir()
+    with pane('-i', '--id', ident) as (keys, view, _, _):
+        view(b'Enter open')
+        keys(b'z')
+        view(b'Resources / Latest')
+        keys(b's')
+        view(b'Retained Trials', child.encode(), b'Esc back')
+        keys(b'q')
+        view(b'Resources / Latest')
+        keys(b'q')
+        view(b'Enter open')
+        keys(b'q')
+    trial('discard', child)
+    assert storage()['retained_trials'] == []
+    (ws / 'project/seed').unlink()
     for receipt in ('machine.json', 'migrating'):
         path = ws / receipt
         path.touch(exist_ok=False)

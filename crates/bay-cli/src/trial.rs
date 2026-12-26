@@ -379,7 +379,7 @@ fn status(root: &Path, id: Uuid) -> Result<Value> {
 fn registrations(root: &Path) -> Result<Vec<Uuid>> {
     let mut ids = Vec::new();
     let base = root.join("trials");
-    if base.try_exists()? {
+    if workspace::present(&base)? {
         store::private(&base)?;
         for item in fs::read_dir(base)? {
             let name = item?.file_name();
@@ -406,7 +406,7 @@ pub(crate) fn rows(root: &Path) -> Result<Vec<Value>> {
 pub(crate) struct Summary {
     pub parent: Uuid,
     pub expired: bool,
-    id: Uuid,
+    pub id: Uuid,
     point: String,
     expires: u64,
     promoted: Option<Uuid>,

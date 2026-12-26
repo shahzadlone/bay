@@ -169,6 +169,47 @@ fn estimate(dir: File, scan: &mut Scan) -> Option<Size> {
 }
 
 #[derive(Serialize)]
+struct TrialSize {
+    id: Uuid,
+    size: Option<Size>,
+}
+
+fn trial_sizes(
+    root: &Path,
+    registry: &File,
+    parent: Uuid,
+    scan: &mut Scan,
+) -> Option<Vec<TrialSize>> {
+    let children = || -> Option<Vec<Uuid>> {
+        Some(
+            crate::trial::summaries(root)
+                .ok()?
+                .into_iter()
+                .filter(|row| row.parent == parent)
+                .map(|row| row.id)
+                .collect(),
+        )
+    };
+    let ids = children()?;
+    if ids.is_empty() {
+        return Some(Vec::new());
+    }
+    let base = folder(registry, c"trials").ok()?;
+    let mut sizes = Vec::with_capacity(ids.len());
+    for &id in &ids {
+        scan.check().ok()?;
+        let name = std::ffi::CString::new(id.to_string()).ok()?;
+        let size = folder(&base, &name)
+            .ok()
+            .and_then(|dir| estimate(dir, scan));
+        sizes.push(TrialSize { id, size });
+    }
+    // Do not hold a registry lock through a metadata walk or report entries
+    // that were discarded while we measured a different child.
+    (children()? == ids).then_some(sizes)
+}
+
+#[derive(Serialize)]
 pub(super) struct Storage {
     schema: u8,
     workspace_id: Uuid,
@@ -178,6 +219,7 @@ pub(super) struct Storage {
     private_home: Option<Size>,
     history: Option<Size>,
     shared_tool_store: Option<Size>,
+    retained_trials: Option<Vec<TrialSize>>,
     registry_available_bytes: u64,
     registry_available_inodes: Option<u64>,
     write_reserve_bytes: u64,
@@ -248,6 +290,7 @@ impl Storage {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Some(Size::default()),
             Err(_) => None,
         };
+        let retained_trials = trial_sizes(root, &registry, cfg.id, scan);
         let space = bay_history::capacity(root)?;
         require!(
             available()? == local,
@@ -262,6 +305,7 @@ impl Storage {
             private_home,
             history,
             shared_tool_store,
+            retained_trials,
             registry_available_bytes: space.available_bytes,
             registry_available_inodes: space.available_inodes,
             write_reserve_bytes: bay_history::Capacity::WRITE_RESERVE_BYTES,
@@ -309,6 +353,24 @@ impl Storage {
         }
         rows.push("Shared blocks overlap. Do not add rows.".into());
         rows.push("Reclaimable: unknown. Host files only.".into());
+        match &self.retained_trials {
+            None => rows.push("Retained Trials: unavailable".into()),
+            Some(trials) if trials.is_empty() => rows.push("No retained Trials".into()),
+            Some(trials) => {
+                rows.push("Retained Trials · apparent / allocated".into());
+                for trial in trials {
+                    rows.push(trial.id.to_string());
+                    rows.push(match &trial.size {
+                        Some(size) => format!(
+                            "  {} / {}",
+                            bytes(Some(size.apparent_bytes)),
+                            bytes(Some(size.allocated_bytes))
+                        ),
+                        None => "  unavailable".into(),
+                    });
+                }
+            }
+        }
         rows
     }
 }
