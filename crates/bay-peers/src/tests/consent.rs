@@ -76,6 +76,120 @@ fn changed_sender_or_recipient_withholds_preview_and_retires_earlier_plan() -> R
 }
 
 #[test]
+fn case_alias_in_a_sibling_folder_refuses_before_retention() -> Result<()> {
+    let (p, id, now) = staged_file()?;
+    let ws = p.ws(p.b);
+    fs::create_dir(ws.join("project/Share"))?;
+    fs::write(ws.join("project/Share/report"), "existing")?;
+    let accept = |plan| {
+        Action::AcceptFile(
+            id,
+            plan,
+            Acceptance {
+                generation: 2,
+                before_save: Some(|ws, _| {
+                    bay_history::save(ws, "peer-accept", None, Some(1))
+                        .map(|_| ())
+                        .map_err(io::Error::other)
+                }),
+                retain: Some(1),
+            },
+        )
+    };
+    for plan in [None, Some("old")] {
+        assert!(matches!(
+            p.act(p.b, accept(plan), now),
+            Err(Error::Destination)
+        ));
+    }
+    assert_eq!(bay_history::list(&ws)?.len(), 1);
+    assert_eq!(fs::read(ws.join("project/Share/report"))?, b"existing");
+    Ok(())
+}
+
+#[test]
+fn failed_inbox_publication_reports_the_committed_live_receipt() -> Result<()> {
+    let parent = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()?;
+    let host = parent.path().join("host");
+    let (p, id, now) = staged_into(Some(&host))?;
+    let ws = p.ws(p.b);
+    let accept = |plan| {
+        Action::AcceptFile(
+            id,
+            plan,
+            Acceptance {
+                generation: 2,
+                before_save: None,
+                retain: Some(3),
+            },
+        )
+    };
+    let review = p.act(p.b, accept(None), now)?;
+    let authority = p.root.path().join("peers/authority");
+    let saved = p.root.path().join("prior");
+    let plan = review["plan_id"].as_str();
+    let result = Host::lock(p.root.path(), &ws, p.a)?.execute(accept(plan), || {
+        if ws.join("history/restore-stage/share/report").exists() {
+            fs::rename(&authority, &saved)?;
+            fs::create_dir(&authority)?;
+        }
+        Ok(now)
+    });
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains(&format!("bay checkpoint receipts --id {}", p.b)),
+        "{error}"
+    );
+    assert_eq!(fs::read(host.join("share/report"))?, b"result");
+    fs::remove_dir(&authority)?;
+    fs::rename(saved, authority)?;
+    assert_eq!(p.act(p.b, accept(plan), now)?["already_committed"], true);
+    assert_eq!(bay_history::receipts(&ws)?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn expiry_after_staging_withholds_the_prepared_exchange() -> Result<()> {
+    let parent = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()?;
+    let host = parent.path().join("host");
+    let (p, id, now) = staged_into(Some(&host))?;
+    let ws = p.ws(p.b);
+    let accept = |plan| {
+        Action::AcceptFile(
+            id,
+            plan,
+            Acceptance {
+                generation: 2,
+                before_save: None,
+                retain: Some(3),
+            },
+        )
+    };
+    let review = p.act(p.b, accept(None), now)?;
+    let expired = Cell::new(false);
+    let result =
+        Host::lock(p.root.path(), &ws, p.a)?.execute(accept(review["plan_id"].as_str()), || {
+            if ws.join("history/restore-stage/share/report").exists() {
+                expired.set(true);
+                return Ok(now + 600);
+            }
+            Ok(now)
+        });
+    assert!(expired.get());
+    assert!(matches!(result, Err(Error::Replay)));
+    assert!(!host.join("share/report").exists());
+    bay_history::original_directory(&ws, &host)?;
+    assert!(!ws.join("history/restore-stage").exists());
+    assert!(bay_history::receipts(&ws)?.is_empty());
+    assert_eq!(p.act(p.b, Action::List, now + 600)?[0]["state"], "expired");
+    Ok(())
+}
+
+#[test]
 fn withdrawal_during_before_save_cannot_be_replayed_after_repair() -> Result<()> {
     let (p, id, now) = staged_file()?;
     let ws = p.ws(p.b);

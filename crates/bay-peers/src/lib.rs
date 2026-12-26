@@ -67,9 +67,13 @@ pub enum Error {
     #[error("select one independent saved file on an approved files.v1 channel")]
     Selection,
     #[error(
-        "file acceptance requires a new private Draft path with existing parents; inspect history and pending operations"
+        "file acceptance requires a new path under an existing share directory; inspect history and pending operations"
     )]
     Destination,
+    #[error(
+        "file import committed; inspect bay checkpoint receipts --id {0} and peer list before retrying: {1}"
+    )]
+    Imported(Uuid, #[source] Box<Error>),
     #[error(transparent)]
     History(#[from] bay_history::Error),
     #[error("peer storage failed authentication or validation")]
@@ -272,7 +276,23 @@ impl<'a> Host<'a> {
                 | Action::AcceptFile(_, Some(_), _)
         );
         let result = store.apply(&consent, action);
-        store.commit()?;
+        if let Err(err) = store.commit() {
+            if result
+                .as_ref()
+                .is_ok_and(|view| view.get("undo_receipt").is_some())
+            {
+                return Err(Error::Imported(self.actor.0, Box::new(err)));
+            }
+            // Do not hide an already completed directory exchange behind
+            // an unrelated failure to publish the peer journal.
+            if matches!(
+                result,
+                Err(Error::Imported(..) | Error::History(bay_history::Error::Exchanged(..)))
+            ) {
+                return result;
+            }
+            return Err(err);
+        }
         let view = result?;
         if publish {
             let expires = view["expires_at"].as_u64().ok_or(Error::Custody)?;

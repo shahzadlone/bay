@@ -19,8 +19,8 @@ pub use budget::{
 pub use disk::{Capacity, capacity};
 pub use object::{FRAMED_SESSION, session_frames};
 pub use restore::{
-    BeforeRestore, Preview, Receipt, import_file, preview, preview_undo, receipts, reconcile,
-    restore, restore_reviewed, saved_diff, selected_restore, undo_restore,
+    Addition, BeforeRestore, Preview, Receipt, add_file, import_file, preview, preview_undo,
+    receipts, reconcile, restore, restore_reviewed, saved_diff, selected_restore, undo_restore,
 };
 pub use store::{Point, SessionCapture, latest_session, session_bytes, verify_sessions};
 pub use store::{RecentEvent, recent_events};
@@ -56,6 +56,10 @@ pub enum Error {
     Budget { limit: u64, minimum: u64 },
     #[error("history decision committed; cleanup pending: {0}")]
     Cleanup(#[source] Box<Error>),
+    #[error(
+        "workspace directory exchanged; keep both trees intact, finish recovery and inspect bay checkpoint receipts --id {0} before retrying: {1}"
+    )]
+    Exchanged(String, #[source] Box<Error>),
     #[error("checkpoint expired: {0:?}")]
     Expired(String),
     #[error("checkpoint not found: {0:?}")]

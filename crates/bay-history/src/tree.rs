@@ -365,6 +365,18 @@ impl Tree {
         Ok(data)
     }
 
+    pub(crate) fn add_private_file(&mut self, selected: Self, path: &str) -> Result<()> {
+        check(
+            selected.entries.get(path).is_some_and(|e| e.mode == 0o600)
+                && !self
+                    .entries
+                    .keys()
+                    .any(|name| name.eq_ignore_ascii_case(path)),
+            "expected a new private file",
+        )?;
+        self.accept_file(selected, path)
+    }
+
     pub(crate) fn accept_file(&mut self, mut selected: Self, path: &str) -> Result<()> {
         let file = selected
             .entries

@@ -1,8 +1,12 @@
 //! One reviewed checkpoint file. The receiver can add a new, non-executable
-//! file in an existing private share directory, never replace an existing path.
+//! file in an existing share directory, never replace an existing file.
 use super::{Action, Endpoint, Error, Host, Result, Uuid, digest, now, store, uuid};
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::{
+    fs,
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    path::Path,
+};
 use zeroize::Zeroizing;
 
 pub(crate) fn valid_path(path: &str) -> bool {
@@ -75,15 +79,29 @@ impl Offer<'_> {
             .join("workspaces")
             .join(self.target.revision.id.to_string());
         let path = self.path;
-        if self.target.revision.generation != policy.generation
-            || store::exists(&ws.join("original.json"))?
-        {
+        if self.target.revision.generation != policy.generation {
             return Err(Error::Approval);
         }
         if store::exists(&ws.join("reconcile"))? {
             bay_reconcile::ensure_ready(&ws).map_err(|_| Error::Destination)?;
         }
-        let project = ws.join("project");
+        let original = self.target.original.as_deref();
+        let host = original.map(store::lock).transpose()?;
+        let draft = ws.join("project");
+        let project = original.unwrap_or(&draft);
+        let validate = || -> Result<()> {
+            if let (Some(path), Some(held)) = (original, &host) {
+                let bound = bay_history::original_directory(&ws, path)?.metadata()?;
+                let held = held.metadata()?;
+                if (held.dev(), held.ino()) != (bound.dev(), bound.ino()) {
+                    return Err(Error::Destination);
+                }
+            } else if store::exists(&ws.join("original.json"))? {
+                return Err(Error::Approval);
+            }
+            Ok(())
+        };
+        validate()?;
         if !project.symlink_metadata()?.is_dir() {
             return Err(Error::Destination);
         }
@@ -107,23 +125,25 @@ impl Offer<'_> {
         if !parent.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
             return Err(Error::Destination);
         }
-        for entry in fs::read_dir(&parent)? {
-            if entry?
-                .file_name()
-                .as_encoded_bytes()
-                .eq_ignore_ascii_case(path[6..].as_bytes())
-            {
-                return Err(Error::Destination);
-            }
+        let mut collision = false;
+        let tree = bay_history::review_seed(project, None, &mut |name| {
+            collision |= name.eq_ignore_ascii_case(path);
+        })?;
+        if collision {
+            return Err(Error::Destination);
         }
-        let before = bay_history::fingerprint(&project)?;
+        let before = &tree.digest;
         let bytes = Zeroizing::new(hex::decode(self.text).map_err(|_| Error::Custody)?);
         let save = policy
             .before_save
             .map(|_| bay_history::next_save(&ws, policy.retain))
             .transpose()?;
-        let review = json!({"path":path, "size":bytes.len(), "sha256":digest(&bytes), "before":before,
+        let mut review = json!({"path":path, "size":bytes.len(), "sha256":digest(&bytes), "before":before,
             "before_save":save, "effect":"Create a private Draft file (0600). No Apply, execution or reply."});
+        if let Some(root) = original {
+            review["effect"] = "Live Mode — Original Workspace: replace the host directory now to add one file (0600). Stop external writers before confirming; reopen the folder afterwards. No Apply, execution or reply.".into();
+            review["host"] = json!({"root":root, "destination":root.join(path), "removed":[], "modified":[], "tree":tree});
+        }
         let plan = digest(&serde_json::to_vec(&(
             "accept-file-v1",
             self.receipt,
@@ -152,11 +172,26 @@ impl Offer<'_> {
             recheck()?;
             saved?;
         }
-        bay_history::import_file(&ws, stage.path(), path, &before, &operation)?;
-        let undo = bay_history::receipts(&ws)?
-            .into_iter()
-            .find(|r| r.source == operation)
-            .ok_or(Error::Destination)?;
+        let addition = bay_history::Addition {
+            selected: stage.path(),
+            path,
+            bytes: &bytes,
+            before: &tree,
+            source: &operation,
+        };
+        bay_history::add_file(&ws, addition, || {
+            validate()?;
+            recheck()
+        })?;
+        let undo = bay_history::receipts(&ws)
+            .map_err(Error::from)
+            .and_then(|records| {
+                records
+                    .into_iter()
+                    .find(|r| r.source == operation)
+                    .ok_or(Error::Destination)
+            })
+            .map_err(|err| Error::Imported(self.target.revision.id, Box::new(err)))?;
         view["undo_receipt"] = undo.id.into();
         Ok(true)
     }

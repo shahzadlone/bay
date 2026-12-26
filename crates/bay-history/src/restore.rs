@@ -180,6 +180,61 @@ pub fn selected_restore(
     Ok(plan)
 }
 
+/// A single addition, not a replacement. The caller holds the original and
+/// workspace locks and rechecks the grant after the expensive staging work.
+pub struct Addition<'a> {
+    pub selected: &'a Path,
+    pub path: &'a str,
+    pub bytes: &'a [u8],
+    pub before: &'a crate::SeedReview,
+    pub source: &'a str,
+}
+
+pub trait Authorize<E>: FnOnce() -> Result<(), E> {}
+impl<F, E> Authorize<E> for F where F: FnOnce() -> Result<(), E> {}
+
+pub fn add_file<E>(ws: &Path, addition: Addition<'_>, authorize: impl Authorize<E>) -> Result<(), E>
+where
+    E: From<Error>,
+{
+    let mut store = Store::write(ws)?;
+    store.begin_capture()?;
+    let mut tree = Tree::scan(&original::project(ws)?, Some(&store.objects))?;
+    check(
+        tree.root == addition.before.root && tree.digest()? == addition.before.digest,
+        "destination changed since review",
+    )?;
+    let selected = Tree::scan(addition.selected, Some(&store.objects))?;
+    check(
+        selected.read_file(&store.objects, addition.path, addition.bytes.len())? == addition.bytes,
+        "staged bytes changed",
+    )?;
+    tree.add_private_file(selected, addition.path)?;
+    check(
+        store.prepare(
+            addition.source,
+            &tree,
+            Some(&addition.before.digest),
+            BeforeRestore::Skip,
+        )?,
+        "addition did not change the tree",
+    )?;
+    let staged = Tree::scan(&store.dir.join("restore-stage"), None)?;
+    check(
+        staged.digest()? == tree.digest()?,
+        "staged tree changed before addition",
+    )?;
+    let (project, _replacement) = store.exchange_target()?;
+    if let Err(err) = authorize() {
+        store.recover_pending()?;
+        store.collect()?;
+        store.finish_capture()?;
+        return Err(err);
+    }
+    store.publish_exchange(&project)?;
+    Ok(())
+}
+
 /// Accept one host-reviewed result through the normal restore/undo journal.
 /// `selected` is a private staging directory holding just the approved file.
 pub fn import_file(
@@ -319,29 +374,46 @@ impl Store {
         Ok(true)
     }
 
-    fn exchange(&self) -> Result<()> {
+    fn exchange_target(&self) -> Result<(std::path::PathBuf, fs::File)> {
+        use rustix::fs::{FlockOperation, flock};
+        let pending = self
+            .state
+            .pending
+            .as_ref()
+            .ok_or(Error::Invalid("missing restore decision"))?;
+        // The old directory lock follows its inode into restore-stage.
+        // Hold its successor across the exchange and receipt publication.
+        let replacement = disk::private_dir(&self.dir.join("restore-stage"))?;
+        flock(&replacement, FlockOperation::NonBlockingLockExclusive)?;
+        check(
+            Identity::of(&replacement.metadata()?) == pending.after,
+            "replacement directory changed",
+        )?;
         let project = original::project(&self.ws)?;
         if project != self.ws.join("project") {
-            let pending = self
-                .state
-                .pending
-                .as_ref()
-                .ok_or(Error::Invalid("missing restore decision"))?;
             check(
                 Tree::scan(&project, None)?.digest()? == pending.receipt.before_sha256,
                 "original changed during restore",
             )?;
         }
+        Ok((project, replacement))
+    }
+
+    fn swap(&self, project: &Path) -> Result<()> {
         renameat_with(
             CWD,
-            &project,
+            project,
             CWD,
             self.dir.join("restore-stage"),
             RenameFlags::EXCHANGE,
         )?;
-        original::sync_parent(&project)?;
-        disk::private_dir(&self.dir)?.sync_all()?;
         Ok(())
+    }
+
+    fn publish_exchange(&mut self, project: &Path) -> Result<()> {
+        self.swap(project)?;
+        self.finish_exchange(project)
+            .map_err(|err| Error::Exchanged(self.state.workspace.clone(), Box::new(err)))
     }
 
     fn replace(
@@ -363,14 +435,20 @@ impl Store {
         policy: BeforeRestore<'_>,
     ) -> Result<()> {
         if self.prepare(source, target, expected, policy)? {
-            self.exchange()?;
-            self.recover_pending()?;
-            if self.state.collect {
-                self.collect().map_err(|e| Error::Cleanup(Box::new(e)))?;
-            }
-            self.finish_capture()?;
+            let (project, _replacement) = self.exchange_target()?;
+            self.publish_exchange(&project)?;
         }
         Ok(())
+    }
+
+    fn finish_exchange(&mut self, project: &Path) -> Result<()> {
+        original::sync_parent(project)?;
+        disk::private_dir(&self.dir)?.sync_all()?;
+        self.recover_pending()?;
+        if self.state.collect {
+            self.collect().map_err(|e| Error::Cleanup(Box::new(e)))?;
+        }
+        self.finish_capture()
     }
 
     pub fn recover_pending(&mut self) -> Result<()> {
@@ -458,7 +536,8 @@ mod tests {
             }
         )?);
         if exchange {
-            store.exchange()?;
+            let (path, _lock) = store.exchange_target()?;
+            store.swap(&path)?;
         }
         Ok((tmp, ws))
     }
@@ -529,7 +608,16 @@ mod tests {
                     BeforeRestore::Save { retain: Some(1) }
                 )?);
                 if exchanged {
-                    store.exchange()?;
+                    let (project, _lock) = store.exchange_target()?;
+                    store.swap(&project)?;
+                    let competitor = fs::File::open(&host)?;
+                    assert_eq!(
+                        rustix::fs::flock(
+                            &competitor,
+                            rustix::fs::FlockOperation::NonBlockingLockExclusive
+                        ),
+                        Err(rustix::io::Errno::AGAIN)
+                    );
                 }
             }
             reconcile(&ws)?;

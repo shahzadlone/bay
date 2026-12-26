@@ -437,6 +437,10 @@ fn sender_cannot_distinguish_receiver_decisions_when_closing_an_offer() -> Resul
 }
 
 fn staged_file() -> Result<(Pair, Uuid, u64)> {
+    staged_into(None)
+}
+
+fn staged_into(live: Option<&Path>) -> Result<(Pair, Uuid, u64)> {
     let p = Pair::new();
     let a = p.ws(p.a);
     let b = p.ws(p.b);
@@ -445,6 +449,18 @@ fn staged_file() -> Result<(Pair, Uuid, u64)> {
             + "path = \"share/report\"\n";
         p.configure(id, 2, &channel);
         fs::create_dir(p.ws(id).join("project/share"))?;
+    }
+    if let Some(path) = live {
+        fs::rename(b.join("project"), path)?;
+        bay_history::bind_original(&b, path)?;
+        let candidate = fs::read_to_string(b.join("bay.toml"))?.replace(
+            "mode = \"copy\"",
+            &format!("mode = \"original\"\nsource = {path:?}\nbinding = {path:?}"),
+        );
+        let hash = digest(candidate.as_bytes());
+        let lock = format!("owner = \"{OWNER}\"\ngeneration = 2\ndigest = \"{hash}\"\n{candidate}");
+        put(&b.join("bay.toml"), candidate.as_bytes());
+        put(&b.join("bay.lock"), lock.as_bytes());
     }
     for path in [
         "share/../key",
@@ -478,7 +494,15 @@ fn staged_file() -> Result<(Pair, Uuid, u64)> {
 
 #[test]
 fn saved_file_receipt_recovers_without_reapplying_after_undo() -> Result<()> {
-    let (p, exchange, now) = staged_file()?;
+    let parent = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()?;
+    recover_file_receipt(None)?;
+    recover_file_receipt(Some(&parent.path().join("host")))
+}
+
+fn recover_file_receipt(live: Option<&Path>) -> Result<()> {
+    let (p, exchange, now) = staged_into(live)?;
     let a = p.ws(p.a);
     let b = p.ws(p.b);
     let policy = || Acceptance {
@@ -505,7 +529,9 @@ fn saved_file_receipt_recovers_without_reapplying_after_undo() -> Result<()> {
         };
         store.apply(&consent, accept())?
     };
-    assert_eq!(fs::read(b.join("project/share/report"))?, b"result");
+    let project = b.join("project");
+    let added = live.unwrap_or(&project).join("share/report");
+    assert_eq!(fs::read(&added)?, b"result");
     let saved = bay_history::list(&b)?;
     assert_eq!(saved[0].cause, "peer-accept");
     assert_eq!(saved.len(), 2);
@@ -517,7 +543,7 @@ fn saved_file_receipt_recovers_without_reapplying_after_undo() -> Result<()> {
     let reply = p.act(p.b, accept(), now)?;
     assert_eq!(reply["already_committed"], true);
     assert_eq!(reply["undo_receipt"], received["undo_receipt"]);
-    assert!(!b.join("project/share/report").exists());
+    assert!(!added.exists());
     assert_eq!(bay_history::list(&b)?.len(), 2);
     Ok(())
 }

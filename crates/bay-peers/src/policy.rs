@@ -1,6 +1,9 @@
 use crate::{Error, Result, digest, store};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 use uuid::Uuid;
 
 pub(crate) const MAX_BYTES: usize = 64 << 10;
@@ -182,6 +185,7 @@ pub(crate) struct StatusGrant<'a> {
 
 pub(crate) struct Endpoint {
     pub revision: Revision,
+    pub original: Option<PathBuf>,
     peers: Peers,
 }
 
@@ -200,9 +204,13 @@ struct Lock {
     #[serde(default)]
     peers: Peers,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 struct Workspace {
     mode: String,
+    source: Option<PathBuf>,
+    binding: Option<PathBuf>,
+    #[serde(default)]
+    exchange: bool,
 }
 #[derive(Deserialize)]
 struct Barrier {
@@ -213,6 +221,7 @@ struct Candidate {
     #[serde(deserialize_with = "canonical_id")]
     id: Uuid,
     schema: Option<u32>,
+    workspace: Option<Workspace>,
     #[serde(default)]
     peers: Peers,
 }
@@ -244,7 +253,6 @@ impl Endpoint {
             || local.schema.is_some_and(|v| v != 1)
             || lock.owner != owner
             || lock.generation == 0
-            || lock.workspace.mode != "copy"
             || !matches!(
                 lock.barrier.kind.as_str(),
                 "process" | "container" | "gvisor" | "microvm" | "fullvm"
@@ -255,7 +263,28 @@ impl Endpoint {
             return Err(Error::Approval);
         }
         lock.peers.validate(id)?;
+        // A Live endpoint cannot disclose data, pair a device, or use
+        // automatic channels. Only an operator can accept a staged addition.
+        let original =
+            match lock.workspace.mode.as_str() {
+                "copy" if !store::exists(&dir.join("original.json"))? => None,
+                "original"
+                    if lock.barrier.kind == "process"
+                        && local.workspace.as_ref() == Some(&lock.workspace)
+                        && !lock.workspace.exchange
+                        && lock.workspace.source == lock.workspace.binding
+                        && lock.peers.direction == Direction::In
+                        && lock.peers.channels.iter().all(|row| {
+                            row.kind == Kind::Files && row.direction == Direction::In
+                        })
+                        && store::exists(&dir.join("original.json"))? =>
+                {
+                    Some(lock.workspace.source.ok_or(Error::Approval)?)
+                }
+                _ => return Err(Error::Approval),
+            };
         Ok(Self {
+            original,
             revision: Revision {
                 id,
                 generation: lock.generation,

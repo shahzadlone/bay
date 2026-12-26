@@ -1952,7 +1952,9 @@ A sender sees `staged` as a historical receipt, not a live inbox status. Check `
 
 ### Offer a saved file to another Draft
 
-Both stopped local Drafts must approve the **same** exact `share/NAME` path on a `files.v1` channel. Use the other UUID on each side, `out` on the sender and `in` on the recipient. Create the real `share` directory inside each Draft first. Only the sender should have the named file. Save a checkpoint there before preparing the offer.
+A stopped Process **Live** Bay can also receive a file. In that case the recipient's `share` directory is on the host. Use `direction = "in"` on the receiver's `[peers]` and on **every** channel. Use only `files.v1` with `review = "each"` there. A Live Bay cannot send, receive notes or use device status. Ordinary Draft channels remain separate.
+
+Both stopped local Bays must approve the **same** exact `share/NAME` path on a `files.v1` channel. Use the other UUID on each side, `out` on the Draft sender and `in` on the recipient. Create the real `share` directory in each project first. Only the sender should have the named file. Save a checkpoint there before preparing the offer.
 
 ```toml
 [peers]
@@ -1977,7 +1979,12 @@ bay peer --id "$receiver" accept-file "$sender" "$exchange" --confirm "$accept_p
 
 Review the exact hex bytes and path before release. The encoded payload, including two hex characters per byte, must fit both channel ceilings. The selected file comes from the saved project, **not** later edits, the paired host tree or the private home. Bay rejects links, directories and hidden names. A permitted file can still contain secrets. Release stages one sealed offer; it never edits the other project.
 
-The receiving operator reviews the current Draft, content hash, exact bytes and checkpoint impact. Acceptance only creates a new mode `0600` file. A case collision, changed tree, expired offer or stale policy stops the transfer. The `peer-accept` checkpoint trigger applies if enabled. Keep the returned `undo_receipt` for `bay restore --undo RECEIPT -n`. Use `bay checkpoint receipts` after an interrupted response. Apply is separate. This local path has no automatic execution, Live writes or PINC forwarding.
+The receiving operator reviews the current tree, content hash, exact bytes and checkpoint impact. A channel approval or release is **not** consent to write. To decline, run `bay peer --id "$receiver" reject "$sender" "$exchange"` instead of confirming. Acceptance adds a new `0600` file only. A case collision, changed tree, expired offer or stale policy stops the transfer. No automatic execution, reply or PINC forwarding.
+
+- **Draft:** the addition stays private until a separate Apply.
+- **Live:** stop external writers first. Check `review.host.root`, `destination`, the tree identity and the empty removal and modification lists. Confirmation replaces the whole original directory immediately, as with Restore. Reopen it afterwards. There is no separate Apply. A directory lock coordinates Bay operations, not editors that ignore locks.
+
+The `peer-accept` checkpoint trigger applies if enabled. Acceptance never advances protection. Keep the returned `undo_receipt` and preview `bay restore --id "$receiver" --undo "$undo_receipt" -n`. If interrupted, keep both trees intact, finish stopped-workspace recovery and inspect `bay checkpoint receipts --id "$receiver"` before retrying. A committed receipt prevents a second import even after Undo. Later edits block Undo rather than being overwritten.
 
 ### Transform a note before review
 

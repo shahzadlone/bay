@@ -1100,15 +1100,41 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
 
 #[test]
 fn peer_file_uses_a_saved_selection_and_reversible_private_acceptance() {
+    exercise_peer_file(false);
+}
+
+#[test]
+fn peer_file_live_requires_a_reviewed_host_write_and_reversible_acceptance() {
+    exercise_peer_file(true);
+}
+
+fn exercise_peer_file(live: bool) {
     let f = Fixture::new();
     fs::create_dir(f.src.join("share")).unwrap();
     let original = f.src.join("share/report");
     fs::write(&original, b"saved\0bytes").unwrap();
     let sender = f.enroll();
     let a = sender.file_name().unwrap().to_str().unwrap();
-    let b = f.ok(&["enroll", "reviewer", "--empty", "--yes"]);
+    let host = f.src.with_file_name("host");
+    let b = if live {
+        fs::create_dir(&host).unwrap();
+        for dir in [f._dir.path(), &host] {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        f.ok(&[
+            "enroll",
+            "reviewer",
+            "--from",
+            host.to_str().unwrap(),
+            "--live",
+            "--quiesced",
+            "--yes",
+        ])
+    } else {
+        f.ok(&["enroll", "reviewer", "--empty", "--yes"])
+    };
     let receiver = f.root.join("workspaces").join(&b);
-    let project = receiver.join("project");
+    let project = if live { host } else { receiver.join("project") };
     let incoming = project.join("share/report");
     for (id, peer, direction) in [(a, b.as_str(), "out"), (b.as_str(), a, "in")] {
         let file = f.root.join("workspaces").join(id).join("bay.toml");
@@ -1139,6 +1165,12 @@ ttl_seconds = 300
             .unwrap();
         f.ok(&["config", "refresh", "--id", id, "--confirm", plan]);
     }
+    if live {
+        f.bad(&["peer", "--id", &b, "identity"]);
+        f.bad(&["peer", "--id", &b, "file", a, "review", "origin"]);
+        f.bad(&["peer", "--id", &b, "request", a, "review"]);
+        f.bad(&["peer", "--id", &b, "transform", a, "review", "missing"]);
+    }
     fs::write(sender.join("project/share/report"), "later").unwrap();
     let offered = f.json(&["peer", "--id", a, "file", &b, "review", "origin"]);
     assert_eq!(offered["hex"], "7361766564006279746573");
@@ -1167,6 +1199,40 @@ ttl_seconds = 300
     let review = f.json(&accept);
     assert_eq!(review["hex"], offered["hex"]);
     assert!(!incoming.exists());
+    if live {
+        let changes = &review["review"];
+        assert!(
+            changes["effect"]
+                .as_str()
+                .unwrap()
+                .contains("replace the host directory")
+        );
+        assert_eq!(changes["host"]["destination"], incoming.to_str().unwrap());
+        assert_eq!(changes["host"]["removed"], serde_json::json!([]));
+        let lock = fs::File::open(&project).unwrap();
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+        assert!(
+            !confirm(review["plan_id"].as_str().unwrap())
+                .status
+                .success()
+        );
+        drop(lock);
+        let moved = project.with_file_name("moved");
+        fs::rename(&project, &moved).unwrap();
+        fs::create_dir(&project).unwrap();
+        fs::set_permissions(&project, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::create_dir(project.join("share")).unwrap();
+        f.bad(&accept);
+        assert!(!incoming.exists());
+        fs::remove_dir(project.join("share")).unwrap();
+        fs::remove_dir(&project).unwrap();
+        fs::rename(moved, &project).unwrap();
+        fs::write(project.join("share/Report"), "mine").unwrap();
+        f.bad(&accept);
+        fs::remove_file(project.join("share/Report")).unwrap();
+    } else {
+        assert!(review["review"]["host"].is_null());
+    }
     fs::write(project.join("other"), "unrelated").unwrap();
     assert!(
         !confirm(review["plan_id"].as_str().unwrap())
@@ -1192,7 +1258,19 @@ ttl_seconds = 300
         0o600
     );
     let receipt = received["undo_receipt"].as_str().unwrap();
+    let points = f.json(&["checkpoint", "list", "--id", &b]);
+    assert!(
+        points
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == "origin" && p["protected"] == true)
+    );
     let undo = f.json(&["restore", "--id", &b, "--undo", receipt, "-n"]);
+    if live {
+        assert!(!receiver.join("project").exists());
+        assert!(undo["target"].as_str().unwrap().contains("Live Mode"));
+    }
     f.ok(&[
         "restore",
         "--id",
@@ -1206,6 +1284,48 @@ ttl_seconds = 300
     assert!(!incoming.exists());
     assert_eq!(fs::read(project.join("other")).unwrap(), b"unrelated");
     assert_eq!(fs::read(original).unwrap(), b"saved\0bytes");
+    if live {
+        let second = f.json(&["peer", "--id", a, "file", &b, "review", "origin"]);
+        let id = second["exchange_id"].as_str().unwrap();
+        f.ok(&[
+            "peer",
+            "--id",
+            a,
+            "release",
+            &b,
+            id,
+            "--confirm",
+            second["plan_id"].as_str().unwrap(),
+        ]);
+        let preview = f.json(&["peer", "--id", &b, "accept-file", a, id, "-n"]);
+        f.ok(&["peer", "--id", &b, "reject", a, id]);
+        f.bad(&[
+            "peer",
+            "--id",
+            &b,
+            "accept-file",
+            a,
+            id,
+            "--confirm",
+            preview["plan_id"].as_str().unwrap(),
+        ]);
+        assert!(!incoming.exists());
+        let redo = f.json(&["checkpoint", "receipts", "--id", &b]);
+        let undo_id = redo[0]["id"].as_str().unwrap();
+        let plan = f.json(&["restore", "--id", &b, "--undo", undo_id, "-n"]);
+        fs::write(project.join("other"), "later").unwrap();
+        f.bad(&[
+            "restore",
+            "--id",
+            &b,
+            "--undo",
+            undo_id,
+            "--confirm",
+            plan["plan_id"].as_str().unwrap(),
+        ]);
+        assert_eq!(fs::read(project.join("other")).unwrap(), b"later");
+        assert!(!incoming.exists());
+    }
 }
 
 #[test]

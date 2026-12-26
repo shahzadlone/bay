@@ -238,6 +238,9 @@ fn process(
     let _locks = [store::lock(ws)?, store::lock(root)?];
     let owner = store::owner(root)?;
     let endpoint = Endpoint::load(ws, id, &owner);
+    if endpoint.as_ref().is_ok_and(|e| e.original.is_some()) {
+        return Err(Error::Denied);
+    }
     let mut state = if store::exists(&root.join("peers"))? {
         Store::open(root, &owner)?
     } else if args == ["identity"] && endpoint.is_ok() {
