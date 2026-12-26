@@ -6,7 +6,6 @@ use crossterm::{
     terminal::{Clear, ClearType},
 };
 use std::{
-    env,
     fmt::{self, Write as _},
     io::{self, Write as _},
 };
@@ -96,8 +95,7 @@ impl View {
     pub fn new() -> Self {
         Self {
             size: (0, 0),
-            color: env::var_os("NO_COLOR").is_none()
-                && env::var_os("TERM").is_none_or(|term| term != "dumb"),
+            color: crate::brand::color(),
             frame: String::new(),
             previous: String::new(),
         }

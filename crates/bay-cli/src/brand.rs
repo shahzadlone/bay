@@ -5,6 +5,11 @@ use crossterm::{
 };
 use std::fmt;
 
+pub(crate) fn color() -> bool {
+    std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
+        && std::env::var_os("TERM").is_none_or(|term| term != "dumb")
+}
+
 pub(crate) const TIDE: u8 = 45;
 pub(crate) const SEA: u8 = 39;
 pub(crate) const AMBER: u8 = 214;

@@ -586,7 +586,19 @@ fn create_from_folder(root: &Path) -> Result<Option<uuid::Uuid>> {
     }
 }
 
-pub(crate) fn browse(root: &Path, explicit: Option<&str>) -> Result<()> {
+pub(crate) fn browse(root: &Path, args: &[String]) -> Result<()> {
+    let (explicit, plain) = match args {
+        [] => (None, false),
+        [flag] if flag == "--plain" => (None, true),
+        [flag, id] if flag == "--id" => (Some(id.as_str()), false),
+        [a, b, id] if a == "--plain" && b == "--id" => (Some(id.as_str()), true),
+        [a, id, b] if a == "--id" && b == "--plain" => (Some(id.as_str()), true),
+        _ => {
+            return Err(crate::Error::Refused(
+                "usage: bay -i [--plain] [--id ID]".into(),
+            ));
+        }
+    };
     require!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "bay -i needs a terminal; use bay list"
@@ -596,6 +608,9 @@ pub(crate) fn browse(root: &Path, explicit: Option<&str>) -> Result<()> {
         index: initial(&inventory.items, explicit)?,
         ..Selection::default()
     };
+    if plain || std::env::var_os("TERM").is_some_and(|term| term == "dumb") {
+        return details::plain::browse(root, inventory, selection);
+    }
     let mut notice = String::new();
     loop {
         let action = snapshot(root, &mut inventory, &mut selection, &mut notice)?;

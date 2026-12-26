@@ -1,0 +1,106 @@
+//! Cooked terminal, explicit refresh, no action dispatch or terminal controls.
+use super::super::{Inventory, Selection, access, line, observe, text};
+use crate::Result;
+use std::{
+    io::{self, BufRead, Write},
+    path::Path,
+};
+
+fn display(message: &str) {
+    for line in message.lines() {
+        println!("{}", line.escape_debug());
+    }
+}
+
+fn list(inventory: &Inventory, selection: &Selection) {
+    println!(
+        "Workspace snapshot: name, barrier and mode, state, network, Git (use git to inspect)"
+    );
+    let mut found = false;
+    for (i, row) in inventory.items.iter().enumerate() {
+        if selection.matches(row) {
+            found = true;
+            let marker = if selection.index == Some(i) { '>' } else { ' ' };
+            println!(
+                "{marker} {}  {}",
+                text(row, "id").escape_debug(),
+                line(row).escape_debug()
+            );
+        }
+    }
+    if inventory.items.is_empty() {
+        println!("No workspaces yet. Use bay enroll to create one.");
+    } else if !found {
+        println!("No matching workspaces. Use / to clear the filter.");
+    } else if selection.index.is_none() {
+        println!("No selection. Use / followed by a full ID.");
+    }
+}
+
+pub(in crate::dashboard) fn browse(
+    root: &Path,
+    mut inventory: Inventory,
+    mut selection: Selection,
+) -> Result<()> {
+    println!("Bay / Read-only library. /text filters by name, ID or entry. / clears. r refreshes.");
+    list(&inventory, &selection);
+    let mut input = String::new();
+    let mut stdin = io::stdin().lock();
+    loop {
+        print!("list | /text | plan | git | settings | routes | r | q > ");
+        io::stdout().flush()?;
+        input.clear();
+        if stdin.read_line(&mut input)? == 0 {
+            return Ok(());
+        }
+        let command = input.trim();
+        match command {
+            "q" | "quit" => return Ok(()),
+            "list" | "" => (),
+            "r" => inventory.replace(Ok(Inventory::read(root)?), &mut selection, true),
+            query if query.starts_with('/') => {
+                selection.query = query[1..].trim().to_ascii_lowercase();
+                // A name may contain another workspace's entire UUID. Never
+                // use that substring as a fallback for a missing registration.
+                if uuid::Uuid::parse_str(&selection.query).is_ok() {
+                    selection.index = inventory
+                        .items
+                        .iter()
+                        .position(|row| row["id"] == selection.query);
+                } else {
+                    selection.filter(&inventory.items);
+                }
+            }
+            "plan" | "settings" | "routes" | "git" => {
+                let Some(row) = selection.index.map(|i| &inventory.items[i]) else {
+                    println!("No selection. Use / followed by a full ID.");
+                    continue;
+                };
+                let id = text(row, "id");
+                println!("Selected: {}", id.escape_debug());
+                if row["unavailable"] == true || row["version"] != 2 {
+                    println!("Inspection unavailable for this registration.");
+                    continue;
+                }
+                let report = match command {
+                    "plan" => super::plan(root, row),
+                    "settings" => super::settings(root, row),
+                    "routes" => access::review(root, row),
+                    _ => observe(root, row).map(|(git, when)| {
+                        format!("{git} · {}", when.as_deref().unwrap_or("time unavailable"))
+                    }),
+                };
+                match report {
+                    Ok(value) => display(&value),
+                    Err(_) => println!("Cannot inspect this snapshot. Refresh with r."),
+                }
+                continue;
+            }
+            _ => {
+                println!("Unknown command. This view cannot launch or change a workspace.");
+                continue;
+            }
+        }
+        list(&inventory, &selection);
+    }
+}

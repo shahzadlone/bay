@@ -24,12 +24,12 @@ QUIT = b'q quit'
 
 
 class Console:
-    def __init__(self, bay, base, env):
+    def __init__(self, bay, base, env, *args):
         self.master, self.slave = pty.openpty()
         self.resize(90, 13)
         self.initial = termios.tcgetattr(self.slave)
         self.captured = bytearray()
-        self.process = subprocess.Popen([bay, '-i'], cwd=base, env=env, stdin=self.slave,
+        self.process = subprocess.Popen([bay, '-i', *args], cwd=base, env=env, stdin=self.slave,
                                         stdout=self.slave, stderr=self.slave)
 
     def resize(self, width, height):
@@ -193,6 +193,57 @@ def compact(ui, ident):
     ui.step(ESC, b'No matches', QUIT)
 
 
+def plain(bay, base, env, ids, run):
+    for term, flags in [('xterm', ['--plain', '--id', ids[1]]), ('dumb', ['--id', ids[1]])]:
+        ui = Console(bay, base, dict(env, TERM=term), *flags)
+        try:
+            def step(keys, *parts):
+                frame = ui.step(keys, b'| q > ', *parts)
+                assert ESC not in ui.captured
+                return frame
+            step(None, ids[0], ids[1], b'Read-only')
+            step(b'plan\r', ids[1], b'Edits stay in this copy')
+            step(b'settings\r', ids[1], b'Approved generation', b'bay config refresh --id ' + ids[1])
+            step(b'git\r', ids[1], b'Not Git')
+            step(b'routes\r', ids[1], b'No saved service routes.')
+            step(b'stop\r', b'cannot launch')
+            step(b'/absent\r', b'No matching')
+            step(b'plan\r', b'No selection')
+            assert ids[1] not in step(b'/' + ids[0] + ENTER, ids[0])
+            run('rename', 'atlas-new', '--id', ids[0])
+            step(b'plan\r', b'Cannot inspect')
+            step(b'git\r', b'Cannot inspect')
+            step(b'r\r', ids[0], b'atlas-new')
+            step(b'plan\r', ids[0], b'atlas-new')
+            run('rename', 'archive-' + ids[1].decode(), '--id', ids[0])
+            step(b'r\r', b'archive-')
+            step(b'/' + ids[1] + ENTER, b'> ' + ids[1])
+            step(b'plan\r', b'Selected: ' + ids[1])
+            run('rename', 'atlas', '--id', ids[0])
+            step(b'/other\r', b'> ' + ids[1])
+            run('rename', 'gone', '--id', ids[1])
+            step(b'r\r', b'No matching')
+            step(b'plan\r', b'No selection')
+            run('rename', 'atlas-other', '--id', ids[1])
+            lock = base / 'state/workspaces' / ids[1].decode() / 'bay.lock'
+            hidden = lock.with_suffix('.aside')
+            lock.rename(hidden)
+            try:
+                step(b'r\r', b'No matching')
+                step(b'/' + ids[1] + ENTER, b'Unavailable', b'> ' + ids[1])
+                step(b'plan\r', b'Inspection unavailable')
+            finally:
+                hidden.rename(lock)
+            ui.send(b'q\r' if flags[0] == '--plain' else b'\x04')
+            assert ui.process.wait(timeout=3) == 0
+            assert termios.tcgetattr(ui.slave) == ui.initial
+        finally:
+            ui.abort()
+    declined = subprocess.run([bay, '-i', '--plain'], env=env, cwd=base,
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=3)
+    assert declined.returncode and not declined.stdout and b'needs a terminal' in declined.stderr
+
+
 def exercise(bay, base):
     state = base / 'state'
     env = dict(HOME=str(base), BAY_HOME=str(state), PATH='/usr/bin:/bin', TERM='xterm-256color')
@@ -202,10 +253,19 @@ def exercise(bay, base):
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.strip()
 
     run('init')
+    ui = Console(bay, base, env, '--plain')
+    try:
+        screen = ui.step(None, b'No workspaces yet', b'| q > ')
+        assert b'No matching' not in screen and ESC not in screen
+        ui.send(b'q\r')
+        assert ui.process.wait(timeout=3) == 0
+    finally:
+        ui.abort()
     ids = [run('enroll', name, '--empty', '--network', 'off', '--yes')
            for name in ('atlas', 'atlas-other')]
     target = ids[1]
     before = [run('checkpoint', 'list', '--id', ident) for ident in ids]
+    plain(bay, base, env, ids, run)
     ui = Console(bay, base, dict(env, NO_COLOR='1'))
     try:
         ui.step(None, b'2/2', QUIT)
@@ -219,7 +279,7 @@ def exercise(bay, base):
         raise
     ui.close()
 
-    ui = Console(bay, base, env)
+    ui = Console(bay, base, dict(env, NO_COLOR=''))
     try:
         ui.step(None, b'2/2', QUIT)
         ui.step(b'/other\r', target, QUIT)

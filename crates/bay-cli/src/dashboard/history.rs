@@ -22,7 +22,6 @@ use crossterm::{
 };
 use serde_json::Value;
 use std::{
-    env,
     fmt::Write as _,
     io::{self, Write},
     path::Path,
@@ -426,8 +425,7 @@ fn draw(
     let page = bottom - 3 - details.lines().count();
     let start = at / page * page;
     let visible = &points[start..(start + page).min(points.len())];
-    let styled =
-        env::var_os("NO_COLOR").is_none() && env::var_os("TERM").is_none_or(|term| term != "dumb");
+    let styled = crate::brand::color();
     // All variable text is printable ASCII or escaped before measuring.
     const BOLD: &str = "\x1b[1m";
     const SELECTED: &str = "\x1b[7m";

@@ -1,3 +1,5 @@
+pub(super) mod plain;
+
 use super::{current, decision, preference_state, text};
 use crate::{Result, runtime};
 use crossterm::{
@@ -70,7 +72,7 @@ fn occupancy(ws: &Path, cfg: &crate::config::Config, phase: &str) -> String {
 
 fn history(ws: &Path) -> String {
     let Ok(index) = bay_history::index_summary(ws) else {
-        return "History busy or unavailable · try h again".into();
+        return "History busy or unavailable · retry after the current operation".into();
     };
     let warning = if index.interrupted {
         "\nInterrupted capture · check history before relying on it"
@@ -149,7 +151,7 @@ fn plan(root: &Path, row: &Value) -> Result<String> {
     );
     let block = super::exchange_block(&ws, &cfg, &phase);
     let next = match decision(&phase) {
-        _ if block.is_some() => "Press e in the library to inspect exchange receipts.",
+        _ if block.is_some() => "Inspect exchange receipts with bay exchange receipts --id ID.",
         "verify_before_cold_open" => "Verify before a cold open.",
         "attach_or_start_entry" => {
             "Rejoin the terminal if present; otherwise use the configured entry."
@@ -257,7 +259,7 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
             writeln!(out, "{section}.{field}: changed (value hidden)").unwrap();
         }
     }
-    out.push_str("\nSelected settings only. Return to library and press u for full review,\nor preview from the host shell:\n");
+    out.push_str("\nSelected settings only. Preview the full change from the host shell:\n");
     write!(out, "bay config refresh --id {} -n", cfg.id).unwrap();
     Ok(out)
 }

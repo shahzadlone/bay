@@ -135,7 +135,7 @@ impl Picker {
         }
         terminal::enable_raw_mode()?;
         let ui = Self {
-            color: env::var_os("NO_COLOR").is_none(),
+            color: crate::brand::color(),
             open,
         };
         execute!(

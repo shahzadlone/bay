@@ -63,7 +63,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay enroll NAME --empty [--bind DIR] [--barrier process] [--network off|balanced]
   bay enroll NAME --empty --pi-binary FILE --entry pi [-- pi OPTIONS]
   bay                                    open from a binding or offer creation
-  bay -i | --interactive [--id ID]       browse workspaces and Git observations
+  bay -i | --interactive [--id ID] [--plain]  browse workspaces; --plain is read-only
   bay list [--json] [--runtime] [--git]  JSON skips runtime checks unless --runtime or --git
   bay terminals | attach UUID            inspect terminals or rejoin an extra shell
   bay capacity ID                        inspect VM capacity
@@ -350,11 +350,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
         }
         "enroll" => workspace::enroll(&root, &args).map(|_| ()),
         "list" => dashboard::list(&root, &args[1..]),
-        "-i" | "--interactive" => match &args[1..] {
-            [] => dashboard::browse(&root, None),
-            [flag, id] if flag == "--id" => dashboard::browse(&root, Some(id)),
-            _ => Err(Error::Refused("usage: bay -i [--id ID]".into())),
-        },
+        "-i" | "--interactive" => dashboard::browse(&root, &args[1..]),
         "open" | "start" | "stop" | "emergency-stop" | "shell" | "exec" | "watch" | "attach"
         | "terminals" | "capacity" | "resources" | "status" | "plan" | "checkpoint"
         | "ancestry" | "restore" | "peer" | "sealed" | "policy" | "migrate" | "mode"
