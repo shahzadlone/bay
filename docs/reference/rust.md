@@ -692,7 +692,20 @@ Git is opt-in. With `--git`, check `git_state` before using `git`: only `observe
 
 A trusted launcher with a dedicated terminal can pass `bay open --id UUID --expect OWNER GENERATION` as separate arguments. Use the owner from the original registry binding and the generation from the selected status observation. Do not rediscover them from the destination at launch. Review the name, full UUID, mode, barrier, network and entry in the terminal. Type `open` to resume or start with the already approved settings, or press Enter to cancel. This form does not offer to adopt pending preferences. Use ordinary `bay open` to review those. Renames, changed settings and a replaced workspace during review require a new selection. A label is never a launch instruction or proof that an existing pane belongs to you.
 
-For a **new** Herdr tab, supply a name once at creation. Use the intended host session and workspace. This opens a labeled host tab, **not** a confined shell. Run `bay open --id UUID` there before starting an agent.
+**Herdr 0.9.5 on Linux.** From the intended trusted host workspace, use its explicit socket and workspace ID. The latter looks like `w1`; it is **not** your Bay UUID. Take the UUID and generation from `bay status --compact --json --id NAME`, and the owner from `bay owner`. Review these values before passing them to an integration.
+
+```sh
+bay herdr new --socket "$HERDR_SOCKET_PATH" --workspace "$HERDR_WORKSPACE_ID" \
+  --id "$id" --expect "$owner" "$generation"
+bay herdr focus --socket "$HERDR_SOCKET_PATH" --workspace "$HERDR_WORKSPACE_ID" \
+  --id "$id" --expect "$owner" "$generation"
+```
+
+`new` creates a fresh **tab** with a mode label. Inside it, check the Bay, mode, network and entry, then type `open` or press Enter to cancel. This is the same review as pinned `bay open`. No existing tab is replaced. `focus` selects the last registered **pane** for this workspace and Bay, even after a manual tab rename. Bay checks the server, launch arguments, tab, pane and terminal. A closed, moved, split or stale view can require another `new`; focus does not create a replacement. The [socket API](https://herdr.dev/tui/docs/socket-api/) does not offer an atomic compare-and-focus. Avoid rearranging tabs during focus; if the result is ambiguous, check the visible selection before typing.
+
+Only opt in on a trusted local server with a private socket directory. No ambient session lookup, pane output inspection or command typing. No automatic server startup. Herdr controls the terminal and may persist its layout; a launch request or a focused tab does not prove that the user accepted or started a Bay. The [isolated rehearsal](../../scripts/rust-herdr.py) uses `pyte`, a disposable registry and a private Herdr server.
+
+**Label-only alternative.** For a new Herdr tab, supply a name once at creation. This opens a labeled host tab, **not** a confined shell. Run `bay open --id UUID` there before starting an agent.
 
 ```sh
 label=$(bay status --id "$id" --tab-label) &&

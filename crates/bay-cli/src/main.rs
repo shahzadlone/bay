@@ -10,11 +10,13 @@ mod followers;
 mod fork;
 mod git;
 mod group;
+mod herdr;
 mod image;
 mod join;
 mod kit;
 mod machine;
 mod migration;
+mod mux;
 mod opening;
 mod portable;
 mod qemu;
@@ -75,6 +77,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay resources [ID] [--storage] [--json]  inspect scope and host or measure disk use
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
   bay open --id UUID --expect OWNER GENERATION    review a pinned host terminal launch
+  bay herdr new|focus --socket PATH --workspace w1 --id UUID --expect OWNER GENERATION
   bay tmux new|focus --socket PATH --session '$0' --id UUID --expect OWNER GENERATION [--bin ABSOLUTE_TMUX]
   bay start | stop | emergency-stop ID   supervise or end a run
   bay stop [ID] --checkpoint             save once before stopping, even under Manual
@@ -305,6 +308,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
             store::backfill(&root, &owner, &args[2..])
         }
         "adapter" => adapter::serve(&root, owner, &args[1..]),
+        "herdr" => herdr::run(&root, &args),
         "tmux" => tmux::run(&root, &args),
         "owner" if args.len() == 1 => {
             println!("{owner}");

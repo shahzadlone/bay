@@ -1,22 +1,20 @@
 //! Explicit host-only integration. Never infer the server from TMUX, search
 //! pane contents, synthesize input, or pass the launch through a shell.
-use crate::{Error, Result, actions, clients, config, store};
-use clap::{Parser, ValueEnum};
+use crate::{
+    Error, Result, actions, clients, config,
+    mux::{self, Action},
+    store,
+};
+use clap::Parser;
 use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
     os::fd::AsRawFd,
-    os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 use uuid::Uuid;
-
-#[derive(Clone, Copy, ValueEnum)]
-enum Action {
-    New,
-    Focus,
-}
 
 #[derive(Parser)]
 #[command(name = "bay tmux")]
@@ -47,9 +45,7 @@ struct Window {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Registration {
-    workspace: Uuid,
-    owner: String,
-    generation: u64,
+    binding: String,
     server: String,
     view: Window,
 }
@@ -78,20 +74,7 @@ impl Server {
             args.bin.is_absolute() && number(&args.session, '$'),
             "use an absolute tmux binary and session ID such as '$0'"
         );
-        store::private(
-            args.socket
-                .parent()
-                .ok_or_else(|| Error::Refused("expected a private socket directory".into()))?,
-        )?;
-        let socket = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
-            .open(&args.socket)?;
-        let meta = socket.metadata()?;
-        require!(
-            meta.file_type().is_socket() && meta.uid() == rustix::process::getuid().as_raw(),
-            "expected an operator-owned tmux socket"
-        );
+        let socket = mux::socket(&args.socket)?;
         Ok(Self {
             bin: args.bin.clone(),
             socket,
@@ -215,21 +198,8 @@ fn literal(path: &Path) -> Result<&str> {
 
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let args = Args::try_parse_from(args)?;
-    let base = root.join("workspaces");
-    let ws = base.join(args.id.to_string());
-    let load = || -> Result<config::Config> {
-        store::private(&base)?;
-        store::private(&ws)?;
-        let cfg = config::load(root, &ws)?;
-        require!(
-            args.expect.len() == 2
-                && args.expect[0] == cfg.owner
-                && args.expect[1] == cfg.generation.to_string(),
-            "workspace changed; review the owner and generation again"
-        );
-        Ok(cfg)
-    };
-    let cfg = load()?;
+    let load = || mux::selection(root, args.id, &args.expect);
+    let (cfg, binding) = load()?;
     let server = Server::connect(&args)?;
     let identity = server.identity()?;
     let dir = root.join("tmux");
@@ -263,9 +233,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 &cfg.generation.to_string(),
             ])?;
             let receipt = Registration {
-                workspace: cfg.id,
-                owner: cfg.owner.clone(),
-                generation: cfg.generation,
+                binding: binding.clone(),
                 server: identity.clone(),
                 view,
             };
@@ -278,11 +246,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         }
     };
     require!(
-        registration.server == identity
-            && registration.workspace == cfg.id
-            && registration.owner == cfg.owner
-            && registration.generation == cfg.generation
-            && load()? == cfg,
+        registration.server == identity && registration.binding == binding && load()?.1 == binding,
         "stale tmux registration; review a new window instead"
     );
     server.focus(&registration.view)?;
