@@ -70,6 +70,25 @@ def accessibility(pid):
     return sorted({role for _, role in accessible_nodes(pid)})
 
 
+def check_guide(pid, workspace, template):
+    import gi
+    gi.require_version('Atspi', '2.0')
+    from gi.repository import Atspi
+    ident = str(uuid.uuid5(uuid.NAMESPACE_DNS, workspace + '.example'))
+    deadline = time.monotonic() + 4
+    while True:
+        labels = [Atspi.Text.get_text(node, 0, -1).strip() for node, role in accessible_nodes(pid)
+                  if role != 'entry' and 'Text' in node.get_interfaces()]
+        # WebKit exposes both the code element and its text child.
+        commands = {text for text in labels if text.startswith('bay ')}
+        if (f'{workspace} · {ident}' in labels and '1 of 5 commands' in labels
+                and commands == {template.format(ident)}):
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(('command reference', workspace, labels))
+        time.sleep(.1)
+
+
 def capture(binary, out, scale, data, theme=None):
     import gi
     gi.require_version('Gdk', '3.0')
@@ -118,14 +137,21 @@ def capture(binary, out, scale, data, theme=None):
                     observed += subprocess.check_output(
                         ['tesseract', str(path), 'stdout', '--psm', layout], text=True, timeout=6,
                         env=dict(os.environ, OMP_THREAD_LIMIT='1')).lower()
-                    if (not geometry or rect[2:] == geometry) and all(term in observed for term in expected):
+                    # Tesseract may join adjacent words inside badges ("NoFlags").
+                    compact = ''.join(observed.split())
+                    if (not geometry or rect[2:] == geometry) and all(
+                            term.replace(' ', '') in compact for term in expected):
                         if theme:
                             background = 255 if theme == 'HighContrast' else 0
                             pixels = frame.get_pixels()
                             def pixel(x, y):
                                 offset = y * frame.get_rowstride() + x * frame.get_n_channels()
                                 return pixels[offset:offset+3]
-                            assert pixel(rect[2]-10, rect[3]-10) == bytes([background])*3, (label, suffix)
+                            modal = suffix in ('commands', 'commands-history', 'commands-empty')
+                            if modal:
+                                assert pixel(231, rect[3]//2) == bytes([background])*3, (label, suffix)
+                            else:
+                                assert pixel(rect[2]-10, rect[3]-10) == bytes([background])*3, (label, suffix)
                             if suffix in ('down', 'focus', 'enter'):
                                 for x_pos, y_pos, focused in [(7, 270, suffix != 'focus'),
                                                               (16, 143, suffix == 'focus')]:
@@ -148,6 +174,17 @@ def capture(binary, out, scale, data, theme=None):
         if scale == 1:
             x('key', 'Down')
             image('down', ['birch', 'pending', 'container'])
+            if binary.name == 'bay-inspector-tauri':
+                x('key', 'ctrl+k')
+                image('commands', ['host command', 'birch', 'nothing runs'])
+                x('type', '--delay', '100', 'history retained')
+                image('commands-history', ['checkpoint', 'retained', 'bay'])
+                check_guide(child.pid, 'birch', 'bay checkpoint list --id {}')
+                x('key', 'Return', 'Down')
+                x('type', '--delay', '100', 'zzzz')
+                image('commands-empty', ['no matching commands'])
+                x('key', 'Escape')
+                image('commands-return', ['birch', 'pending', 'container'])
             x('key', 'ctrl+f')
             time.sleep(.45)
             if theme:
@@ -169,6 +206,11 @@ def capture(binary, out, scale, data, theme=None):
             image('restored', ['atlas', 'delphi', 'microvm'])
             x('mousemove', '--window', window, '90', '196', 'click', '1')
             image('pointer', ['atlas', '768'])
+            if binary.name == 'bay-inspector-tauri':
+                x('key', 'ctrl+k')
+                x('type', '--delay', '100', 'memory')
+                check_guide(child.pid, 'atlas', 'bay resources {}')
+                x('key', 'Escape')
             x('windowsize', '--sync', window, '660', '470')
             image('narrow', ['atlas', 'process', 'esc'], [660, 470])
             x('key', 'Page_Down', 'Page_Down')

@@ -185,6 +185,40 @@ li::before {
   content: "";
 }
 
+#commands, #dismiss {
+  display: flex;
+  width: auto;
+  margin: 0;
+  border: 1px solid currentColor;
+  padding: .28rem .55rem;
+  align-items: center;
+  font-size: .85rem;
+}
+#commands:disabled { opacity: .6; cursor: default; }
+dialog {
+  width: min(40rem, 90vw);
+  max-height: 88vh;
+  padding: 1.25rem;
+  background: var(--paper, #101d2e);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: .8rem;
+  overflow-wrap: anywhere;
+}
+dialog[open] { display: flex; flex-direction: column; }
+dialog::backdrop { background: rgb(0 0 0 / .7); }
+dialog header, dialog .search { flex: none; }
+dialog p { color: var(--muted); font-size: .89rem; margin-top: .5rem; }
+#target { color: var(--mint); }
+#examples { overflow: auto; padding: 0 .25rem; margin-top: .5rem; }
+#examples section { border-top: 1px solid var(--line); padding: .85rem 0; margin: 0; }
+#examples h3 { font-size: 1rem; margin: 0 0 .4rem; }
+#examples code { color: var(--cyan); margin: 0; user-select: all; }
+@media (max-height: 27rem) {
+  dialog[open] { display: block; overflow: auto; }
+  #examples { overflow: visible; }
+}
+
 @media (max-width: 52rem) {
   dl { grid-template-columns: minmax(0, 1fr); }
   .capture { padding-block: .9rem; }

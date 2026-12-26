@@ -38,6 +38,7 @@
   <main tabindex="0" aria-label="Workspace details">
     <header class="split capture">
       <strong>Read-only snapshot</strong>
+      <button id="commands" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" disabled>Commands <kbd>Ctrl K</kbd></button>
       <time id="captured"></time>
     </header>
     <p id="notice" role="status">Opening snapshot…</p>
@@ -78,5 +79,19 @@
       </section>
     </article>
   </main>
+  <dialog aria-labelledby="guide-title" aria-describedby="scope" id="guide">
+    <header class="split">
+      <h2 id="guide-title">Host command reference</h2>
+      <button id="dismiss">Close <kbd>Esc</kbd></button>
+    </header>
+    <p id="scope">Examples only. Check the registry and UUID on the host. Nothing runs here.</p>
+    <p id="target"></p>
+    <label class="search">
+      <input type="text" id="find-command" aria-label="Filter host commands" aria-controls="examples"
+             autofocus placeholder="Try Git, history or memory" autocomplete="off" spellcheck="false">
+    </label>
+    <p role="status" id="matches"></p>
+    <div id="examples" tabindex="0" aria-label="Matching host commands" role="region"></div>
+  </dialog>
 </body>
 </html>

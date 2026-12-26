@@ -53,6 +53,42 @@ function describe(row) {
   byId("recent").replaceChildren(...row.recent.map(line => text("li", line)));
 }
 
+// Keep the guide inert. Never insert a name, flag or command supplied by a workspace.
+const commands = byId("commands");
+const guide = byId("guide");
+const find = byId("find-command");
+const examples = byId("examples");
+function showGuide(row) {
+  byId("target").textContent = `${row.name} · ${row.id}`;
+  const help = [
+    ["Git and run status", `bay status ${row.id} --compact --git`, "Inspect local changes and known upstream state without fetching."],
+    ["Next open", `bay plan ${row.id}`, "Check the barrier and network. Output may expose host paths and entry arguments."],
+    ["Memory and processes", `bay resources ${row.id}`, "Check scope readings without starting work. No guest metrics for VM barriers."],
+    ["Checkpoint history", `bay checkpoint list --id ${row.id}`, "List retained points. Requires a stopped workspace and may complete pending recovery."],
+    ["Configuration", `bay config explain --id ${row.id}`, "Requires a stopped workspace and may complete pending recovery. Output may expose paths and arguments."],
+  ];
+  function filterExamples() {
+    const words = find.value.trim().toLowerCase().split(/\s+/);
+    const matches = help.filter(parts => {
+      const label = parts.join(" ").toLowerCase();
+      return words.every(word => label.includes(word));
+    });
+    byId("matches").textContent = matches.length ? `${matches.length} of ${help.length} commands` : "No matching commands";
+    examples.replaceChildren(...matches.map(([title, command, description]) => {
+      const section = document.createElement("section");
+      section.append(text("h3", title), text("code", command), text("p", description));
+      return section;
+    }));
+    examples.scrollTop = 0;
+  }
+  find.value = "";
+  find.oninput = filterExamples;
+  filterExamples();
+  guide.showModal();
+  find.focus();
+}
+byId("dismiss").addEventListener("click", () => guide.close());
+
 function inspect({ captured, rows }) {
   byId("captured").dateTime = captured;
   byId("captured").textContent = `Captured ${captured.replace("T", " ").replace(/Z$/, " UTC")}`;
@@ -116,6 +152,7 @@ function inspect({ captured, rows }) {
     byId("count").textContent = value ? `${visible.length} / ${entries.length}` : entries.length;
     notice.hidden = visible.length > 0;
     details.hidden = !notice.hidden;
+    commands.disabled = details.hidden;
     if (details.hidden) {
       const message = entries.length ? "No matching workspaces. Press Esc to clear the search." : "No workspaces in this snapshot.";
       if (notice.textContent !== message) notice.textContent = message;
@@ -126,11 +163,17 @@ function inspect({ captured, rows }) {
     }
   }
 
+  commands.addEventListener("click", () => showGuide(selected.row));
   query.disabled = false;
   query.addEventListener("input", filter);
   document.addEventListener("keydown", event => {
-    if (event.isComposing || event.altKey) return;
+    if (event.isComposing || event.altKey || guide.open) return;
     if (event.ctrlKey || event.metaKey) {
+      if (event.key.toLowerCase() === "k" && !commands.disabled) {
+        event.preventDefault();
+        showGuide(selected.row);
+        return;
+      }
       if (event.key.toLowerCase() === "f") {
         event.preventDefault();
         query.focus();
