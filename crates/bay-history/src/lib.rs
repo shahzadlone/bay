@@ -56,8 +56,14 @@ pub enum Error {
     Invalid(&'static str),
     /// The candidate did not fit. No new checkpoint, expiry, reset or restore
     /// decision was published; the caller may retry with reduced coverage.
-    #[error("checkpoint budget {limit} bytes insufficient; need at least {minimum} bytes")]
-    Budget { limit: u64, minimum: u64 },
+    #[error(
+        "checkpoint budget {limit} bytes insufficient; need at least {minimum} bytes (including {protected_and_pinned} protected + pinned)"
+    )]
+    Budget {
+        limit: u64,
+        minimum: u64,
+        protected_and_pinned: u64,
+    },
     #[error("history decision committed; cleanup pending: {0}")]
     Cleanup(#[source] Box<Error>),
     #[error(

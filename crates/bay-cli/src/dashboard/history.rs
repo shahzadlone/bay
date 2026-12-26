@@ -865,8 +865,8 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                         status
                     }
                     Ok(None) => " Cancelled".into(),
-                    Err(crate::Error::History(bay_history::Error::Budget { minimum, .. })) => {
-                        format!(" Need at least {minimum} bytes. Review pins with I.")
+                    Err(e @ crate::Error::History(bay_history::Error::Budget { minimum, .. })) => {
+                        format!(" Need at least {minimum} bytes. Review pins with I. {e}")
                     }
                     Err(crate::Error::Busy(_)) => {
                         " Workspace busy. Stop or wait and retry L.".into()
@@ -883,6 +883,9 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                         message = status;
                     }
                     Ok(None) => message = " Cancelled".into(),
+                    Err(e @ crate::Error::History(bay_history::Error::Budget { minimum, .. })) => {
+                        message = format!(" Save failed: need {minimum} B. s floor, L budget. {e}");
+                    }
                     Err(e) => message = format!(" Save failed: {e}"),
                 }
             }

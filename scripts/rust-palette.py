@@ -724,6 +724,20 @@ def history_budget(bay, base, env, run):
         ui.step(b'Y', b'Budget saved. Expired: 2', b'origin')
         assert usage()['max_storage'] == int(floor)
         assert [point['id'] for point in json.loads(cp('list'))] == ['origin']
+        ui.step(b'c', b'History / Save', b'> Workspace')
+        frame = ui.step(ENTER, b'BAY / Save', b'any other key cancels')
+        while b'Space next page' in frame:
+            frame = ui.step(b' ', b'BAY / Save', b'any other key cancels')
+        assert b'Y confirm save' in frame
+        ui.step(b'Y', b'Save failed: need ', b's floor, L budget')
+        details = ui.step(ENTER, b'History / Details', BACK)
+        details += ui.step(b'\x1b[6~', b'History / Details', BACK)
+        text = b''.join(details.split())
+        assert b'checkpointbudget' + floor + b'bytesinsufficient' in text
+        assert b'including' + floor + b'protected+pinned' in text
+        ui.step(ESC, b'BAY / History', b'Save failed')
+        ui.step(b's', b'Protected + pinned minimum: ' + floor)
+        assert [point['id'] for point in json.loads(cp('list'))] == ['origin']
     finally:
         ui.abort()
 

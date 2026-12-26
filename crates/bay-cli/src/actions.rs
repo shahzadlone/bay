@@ -1026,7 +1026,12 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         [cmd] if cmd=="receipts"=>return output(&bay_history::receipts(ws)?),
         [cmd] if cmd=="usage"=>return output(&bay_history::usage(ws)?),
         [cmd,amount,options @ ..] if cmd=="budget"=>{
-            let (review,hash)=budget_review(ws,cfg,amount)?;
+            let (review,hash)=budget_review(ws,cfg,amount).map_err(|error| match error {
+                Error::History(bay_history::Error::Budget { .. }) => Error::Refused(format!(
+                    "{error}. Review pins or preview a larger limit with `bay checkpoint budget`."
+                )),
+                other => other,
+            })?;
             if preview(options,&hash)?{return output(&serde_json::json!({
                 "plan_id":hash,"previous_limit":review.previous_limit,"usage":review.usage()
             }))}

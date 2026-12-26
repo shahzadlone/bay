@@ -153,7 +153,12 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     require!(approval == plan, "fork review expired");
     let new = Uuid::new_v4();
     let stage = scratch.path().join(new.to_string());
-    prepared.install(&old, &stage, new, &receipt, limit)?;
+    prepared.install(&old, &stage, new, &receipt, limit).map_err(|error| match error {
+        Error::History(bay_history::Error::Budget { .. }) => Error::Refused(format!(
+            "{error}. Fork not published. Preview again with a larger --budget or --budget unlimited."
+        )),
+        other => other,
+    })?;
     store::private(&base)?;
     let current = base.metadata()?;
     require!(

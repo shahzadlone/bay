@@ -378,7 +378,7 @@ fn rolling_estimate_counts_shared_objects_once_and_excludes_pinned_data() -> Res
     let floor = storage.protected_and_pinned_bytes;
     assert_eq!(floor, pinned.charged_bytes - before);
     assert!(
-        matches!(bay_history::review_budget(&ws,Some(floor-1)),Err(Error::Budget{minimum,..}) if minimum==floor)
+        matches!(bay_history::review_budget(&ws,Some(floor-1)),Err(Error::Budget{minimum,protected_and_pinned,..}) if minimum==floor && protected_and_pinned == floor)
     );
     assert!(before > 0 && before < pinned.charged_bytes - start);
     let budget = bay_history::review_budget(&ws, Some(pinned.charged_bytes - before))?;
@@ -483,9 +483,14 @@ fn budget_counts_shared_objects_once_and_never_evicts_to_fit_a_failed_stop() -> 
             .flat_map(u32::to_le_bytes)
             .collect::<Vec<_>>(),
     )?;
+    let floor = bay_history::usage(&ws)?
+        .storage
+        .unwrap()
+        .protected_and_pinned_bytes;
     assert!(matches!(
         save(&ws, "on_stop", None, Some(1)),
-        Err(Error::Budget { .. })
+        Err(Error::Budget { protected_and_pinned, minimum, limit })
+        if protected_and_pinned == floor && minimum > limit && limit == both.charged_bytes
     ));
     verify(&ws, &manual)?;
     verify(&ws, &next)?;

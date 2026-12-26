@@ -156,9 +156,11 @@ impl Store {
                 usage.expiring.push(id.clone());
             }
             if usage.charged_bytes > limit {
+                let (protected_and_pinned, _) = self.partition(&mut refs, charges)?;
                 return Err(Error::Budget {
                     limit,
                     minimum: usage.charged_bytes,
+                    protected_and_pinned,
                 });
             }
         }
@@ -168,12 +170,11 @@ impl Store {
         Ok(usage)
     }
 
-    fn storage(
+    fn partition(
         &self,
-        mut retained: HashMap<String, Object>,
+        retained: &mut HashMap<String, Object>,
         charges: HashMap<String, Charge>,
-        available_inodes: Option<u64>,
-    ) -> Result<Storage> {
+    ) -> Result<(u64, u64)> {
         // Simulate retiring all remaining rolling points together. A chunk
         // shared between them is counted once, unless Undo also needs it.
         let mut rolling_only_bytes = 0;
@@ -200,6 +201,17 @@ impl Store {
                 protected_and_pinned_bytes = plus(protected_and_pinned_bytes, object.bytes)?;
             }
         }
+        Ok((protected_and_pinned_bytes, rolling_only_bytes))
+    }
+
+    fn storage(
+        &self,
+        mut retained: HashMap<String, Object>,
+        charges: HashMap<String, Charge>,
+        available_inodes: Option<u64>,
+    ) -> Result<Storage> {
+        let (protected_and_pinned_bytes, mut rolling_only_bytes) =
+            self.partition(&mut retained, charges)?;
         let mut seen = HashSet::new();
         let mut manifests = HashSet::new();
         let mut undo_only_bytes = 0;

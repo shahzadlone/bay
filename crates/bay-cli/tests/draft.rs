@@ -3709,6 +3709,15 @@ fn changing_a_budget_invalidates_approval_even_without_expiry() {
     let f = Fixture::new();
     f.enroll();
     let preview = |n: &str| f.json(&["checkpoint", "budget", n, "-n"]);
+    let usage = f.json(&["checkpoint", "usage"]);
+    let refused = f.run(&["checkpoint", "budget", "1", "-n"]);
+    assert!(!refused.status.success() && refused.stdout.is_empty());
+    let reason = String::from_utf8(refused.stderr).unwrap();
+    assert!(reason.contains(&format!(
+        "including {} protected + pinned",
+        usage["protected_and_pinned_bytes"]
+    )));
+    assert!(reason.contains("bay checkpoint budget"));
     for invalid in ["0", "0GiB", "1GB", "-1", "+2MiB", "3.5GiB", "16777216TiB"] {
         f.bad(&["checkpoint", "budget", invalid, "-n"]);
     }
@@ -5923,7 +5932,9 @@ fn fork_retains_preset_triggers_and_binds_budget_and_storage_to_approval() {
         .concat(),
     );
     assert!(!failed.status.success());
-    assert!(String::from_utf8_lossy(&failed.stderr).contains("insufficient"));
+    let reason = String::from_utf8_lossy(&failed.stderr);
+    assert!(reason.contains("insufficient") && reason.contains("--budget unlimited"));
+    assert!(!reason.contains("bay checkpoint budget"));
     assert_eq!(f.ok(&["list", "--json"]), "[]");
     assert!(!f.root.join("registrations").exists());
     let fresh = preview();
