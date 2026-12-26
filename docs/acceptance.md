@@ -8,7 +8,7 @@
 
 ### D6 · Quiet-host handoff · evaluation only
 
-**No personal pilot.** Use [the replacement kit](#replacement--15b65315--offline-qualification-only) for evaluation. Do not qualify `5836fd84` for daily use even if a later run completes. The changes below explain why prior evidence cannot transfer.
+**Hold the six controls and any personal pilot.** `15b65315` accepted the same fork confirmation twice after the first recovery was renamed. A disposable archive produced two distinct private workspaces. This did not overwrite the original or give the forks host access, but it duplicated recovered data without fresh review. The occupied-name refusal in the rollback drill did not detect it. Neither `15b65315` nor `5836fd84` is eligible for a new pilot. Keep the following evidence tied to the exact builds; require the fork regression and interruption drills on a freshly packaged successor before scheduling a quiet host.
 
 | Gate | What changed since `8085644d48` | What to test again on the replacement |
 |---|---|---|
@@ -17,6 +17,8 @@
 | D0, D2 | Durable rename, profile adoption and exact home rollback set (`80a0444`, `3c00781`, `313ae0a`) | Interrupt each cutover; refuse stale recovery and preserve later private edits |
 | D2, D5 | Shared-object verification, single-use key reviews and key continuity (`8e2496f`, `d3c95a6`, `5a26658`) | Recover encrypted conversations with independent keys, test rolling expiry and repeat old → new → independent old rollback |
 | D4, D5 | Incomplete Git observation and narrow recovery reviews (`3eba4ed`, `9ba4452`, `6dd9ada`) | Unknown Git state, exact recovery scope, cancellation, host exchange and Undo |
+
+**R1/D2 · Fork publication · Partial.** `7464a8d7b4`, Linux x86-64 debug `ed8c11cbd84ff3a0b078f3f6a26af9a281df0782b59cf35e90da30033e21850c`. Run `cargo test --offline --locked -p bay-cli --test draft --test groups -- fork explicit_process_and_recovery single_member_kit encrypted_conversation`. The reused confirmation after rename failed without a new workspace, registration or changed receipt. New approval and an unrelated name both succeeded. The [interruption fixture](../scripts/rust-settings-crash.py) paused a preview during an overlapping publication and rename, then confirmed the preview expired. Loss after marker publication alone left no workspace. Loss after the workspace rename left an intact, verifiable workspace recoverable by reviewed registration backfill. Both consumed the review. These tests simulate process death, not physical media loss.
 
 #### Replacement · `15b65315` · offline qualification only
 
@@ -139,11 +141,11 @@ A paired Beginning usually names the same immutable file objects twice. Bay stil
 ### Fresh six-control run
 
 <details>
-<summary>Run only the replacement on an independent quiet Linux host</summary>
+<summary>Paused — archived six-control recipe for 15b65315, not a launch instruction</summary>
 
 Use a dedicated unprivileged test account. Verify the archive, host and image first using the [independent-pin procedure](reference/rust.md#build-a-private-preview-kit). Set `KIT` to that extraction, `OMP` to the verified native executable, `MODEL` to the pinned Qwen3 1.7B Q8_0 GGUF and `BAY_E2E_FIXTURES` to an absolute trusted fixture directory with `bin/herdr`, `llama/llama-server` and its libraries. Require the same first-party test sources throughout. Validate tool provenance separately. Never use an existing Herdr server or a logged-in home. Use [the isolation and recovery checklist](planning/daily-agent.md#qualification-boundary) first.
 
-Prepare the [Process pilot prerequisites](reference/rust.md#reproduce-the-private-omp-pilot), including `cc`, `make` and `prlimit`. Use the [replacement inputs](#replacement--15b65315--offline-qualification-only) and frozen runner sources from `b0f4e526fd`. In Bash at the frozen checkout root, run once. Each step has its own scope. Any nonzero exit stops the sequence. Preserve that directory; never fill in the missing steps with another run. Do not change a guard or retry on pressure.
+Archived prerequisites: [Process pilot tools](reference/rust.md#reproduce-the-private-omp-pilot), including `cc`, `make` and `prlimit`. The [retired inputs](#replacement--15b65315--offline-qualification-only) and runner sources from `b0f4e526fd` are historical. Do not run this sequence or change its guards.
 
 ```sh
 (
@@ -170,6 +172,10 @@ if libraries(server_dir) != '522a1533100c6dcefe8a7ac7fcedaa5815f71f7451704c0ed59
     raise SystemExit('unexpected model server libraries')
 PY
   host=15b6531582ae785f0ee5e64e8ddbe41d4660c717ca8b07115f693217daf1260d
+  if [[ "$host" == 15b65315* ]]; then
+    echo 'Retired candidate: obtain the reviewed successor handoff before running controls.' >&2
+    exit 1
+  fi
   test "$(sha256sum < "$KIT/shell.tar" | cut -d' ' -f1)" = 14c36f7167b1439befb1f2b270f6f640a22b8c2f3f4705deffc84c786180e516
   test "$(sha256sum < "$KIT/bay" | cut -d' ' -f1)" = "$host"
   test "$(sha256sum < "$BAY_E2E_FIXTURES/bin/herdr" | cut -d' ' -f1)" = 14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d
