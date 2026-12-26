@@ -32,6 +32,14 @@ pub(crate) fn combine(root: &Path, args: &[String]) -> Result<()> {
 }
 
 pub(crate) fn manifest(ws: &Path, cfg: &Config) -> Result<Value> {
+    inventory(ws, cfg, None)
+}
+
+fn inventory(
+    ws: &Path,
+    cfg: &Config,
+    inspect: Option<&mut bay_history::SeedVisitor<'_>>,
+) -> Result<Value> {
     require!(
         cfg.workspace.original().is_none(),
         "a Live original must be exported as an inert backup"
@@ -42,7 +50,11 @@ pub(crate) fn manifest(ws: &Path, cfg: &Config) -> Result<Value> {
         .and_then(Path::parent)
         .ok_or_else(|| crate::Error::Refused("workspace registry missing".into()))?;
     let sealed = crate::sealed::inventory(registry, cfg.id)?;
-    let project = bay_history::fingerprint(&ws.join("project"))?;
+    let root = ws.join("project");
+    let project = match inspect {
+        Some(visitor) => bay_history::review_seed(&root, None, visitor)?.digest,
+        None => bay_history::fingerprint(&root)?,
+    };
     let home = bay_history::fingerprint(&ws.join("home"))?;
     Ok(json!({
         "schema":"bay.workspace.v1", "id":cfg.id, "generation":cfg.generation,
@@ -108,7 +120,28 @@ pub(crate) fn project_input(path: &str) -> Option<bool> {
 
 /// Flag known execution surfaces, including hooks that are not executable yet.
 /// The approval includes *both entire trees*, not just the hinted names.
-pub(crate) fn startup(ws: &Path, from: &str, to: &str, manifest: &Value) -> Result<Option<Value>> {
+pub(crate) fn migration_manifest(
+    ws: &Path,
+    cfg: &Config,
+    to: &str,
+) -> Result<(Value, Option<Value>)> {
+    const NESTED_LIMIT: usize = 8;
+    let mut nested = Vec::new();
+    let mut omitted = 0usize;
+    let manifest = inventory(
+        ws,
+        cfg,
+        Some(&mut |path| {
+            if project_input(path) == Some(true) {
+                if nested.len() < NESTED_LIMIT {
+                    nested.push(format!("project/{}", path.escape_default()));
+                } else {
+                    omitted += 1;
+                }
+            }
+        }),
+    )?;
+    let from = cfg.barrier.kind.as_str();
     // Changing an image can introduce a new autoloader even when the kernel
     // boundary is unchanged. Absence of known hooks is not proof of safety.
     let narrower = matches!(
@@ -146,13 +179,64 @@ pub(crate) fn startup(ws: &Path, from: &str, to: &str, manifest: &Value) -> Resu
             }
         }
     }
+    paths.extend(nested);
     if paths.is_empty() && !narrower {
-        return Ok(None);
+        return Ok((manifest, None));
     }
-    let digest = config::digest(&("startup.v1", manifest, to, &paths))?;
-    Ok(Some(
-        json!({"review_id":digest,"inspect":paths,"warning":"Inspect both private roots before switching toolchains or lowering isolation. These hints cannot identify every startup hook. No launch until approved."}),
-    ))
+    let digest = config::digest(&("startup.v2", &manifest, to, &paths, omitted))?;
+    let review = json!({
+        "review_id":digest, "inspect":paths, "omitted_nested_inputs":omitted,
+        "warning":"Inspect both private roots before switching toolchains or lowering isolation. Nested names are escaped. These hints cannot identify every startup hook. No launch until approved."
+    });
+    Ok((manifest, Some(review)))
+}
+
+#[cfg(test)]
+#[test]
+fn migration_reviews_nested_inputs_without_replacing_root_hints() -> Result<()> {
+    use crate::store;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?.join("state");
+    store::init(&root)?;
+    let id = uuid::Uuid::new_v4();
+    let ws = root.join("workspaces").join(id.to_string());
+    let project = ws.join("project");
+    store::dir(&ws)?;
+    store::dir(&project)?;
+    store::dir(&ws.join("home"))?;
+    let prefs = format!("id='{id}'\nname='sample'\n[workspace]\nmode='copy'\nseed='empty'\n");
+    let cfg = config::resolve(&root, &prefs, 1)?;
+    bay_history::save(&ws, "origin", None, None)?;
+    let review = || migration_manifest(&ws, &cfg, "container");
+    let child = project.join("a\nchild");
+    fs::create_dir_all(child.join(".cargo"))?;
+    fs::write(child.join("notpackage.json"), "")?;
+    assert!(review()?.1.is_none());
+    fs::write(child.join(".cargo/config.toml"), "private-value")?;
+    let (state, startup) = review()?;
+    assert_eq!(state, manifest(&ws, &cfg)?);
+    let startup = startup.unwrap();
+    assert_eq!(
+        startup["inspect"],
+        json!([r"project/a\nchild/.cargo/config.toml"])
+    );
+    assert!(!startup.to_string().contains("private-value"));
+    for n in 0..9 {
+        let dir = child.join(n.to_string());
+        fs::create_dir(&dir)?;
+        fs::write(dir.join(".mcp.json"), "{}")?;
+    }
+    fs::write(project.join("package.json"), "{}")?;
+    let prior = review()?.1.unwrap();
+    assert_eq!(prior["omitted_nested_inputs"], 2);
+    let paths = prior["inspect"].as_array().unwrap();
+    assert_eq!(paths.len(), 9);
+    assert!(paths.contains(&json!("project/package.json")));
+    fs::write(child.join("8/.mcp.json"), "changed")?;
+    let next = review()?.1.unwrap();
+    assert_eq!(prior["inspect"], next["inspect"]);
+    assert_ne!(prior["review_id"], next["review_id"]);
+    Ok(())
 }
 
 pub(crate) fn remap(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {

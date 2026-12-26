@@ -303,9 +303,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     updated.validate()?;
     let old_lock = store::read(&ws.join("bay.lock"))?;
     let lock = toml::to_string_pretty(&updated)?;
-    let tree = crate::portable::manifest(ws, cfg)?;
-    let mut startup =
-        crate::portable::startup(ws, &cfg.barrier.kind, &updated.barrier.kind, &tree)?;
+    let (tree, mut startup) = crate::portable::migration_manifest(ws, cfg, &updated.barrier.kind)?;
     if let Some(review) = &mut startup {
         // Different images of one provider may run different autoloaders.
         // Never carry startup consent across two such previews.
