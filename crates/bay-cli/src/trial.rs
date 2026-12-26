@@ -364,17 +364,30 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
     }
     Ok(())
 }
-fn status(root: &Path, id: Uuid) -> Result<Value> {
+fn registration(root: &Path, id: Uuid) -> Result<(Trial, bool)> {
     let ws = root.join("trials").join(id.to_string());
     store::private(&ws)?;
     let cfg = config::load(root, &ws)?;
     let trial = load(&ws, &cfg)?;
-    Ok(json!({"trial":trial,"expired":now()?>=trial.expires,
-            "promoted":ws.join("promoted").try_exists()? || root.join("workspaces").join(trial.promotion.to_string()).try_exists()?,
-            "state":runtime::state(&ws),"barrier":"process","network":if trial.model.is_some() {"local-model"} else {"off"}}))
+    let promoted = ws.join("promoted").try_exists()?
+        || root
+            .join("workspaces")
+            .join(trial.promotion.to_string())
+            .try_exists()?;
+    Ok((trial, promoted))
 }
-pub(crate) fn rows(root: &Path) -> Result<Vec<Value>> {
-    let mut rows = Vec::new();
+
+fn status(root: &Path, id: Uuid) -> Result<Value> {
+    let (trial, promoted) = registration(root, id)?;
+    let ws = root.join("trials").join(id.to_string());
+    Ok(
+        json!({"trial":trial,"expired":now()?>=trial.expires, "promoted":promoted,
+            "state":runtime::state(&ws),"barrier":"process","network":if trial.model.is_some() {"local-model"} else {"off"}}),
+    )
+}
+
+fn registrations(root: &Path) -> Result<Vec<Uuid>> {
+    let mut ids = Vec::new();
     let base = root.join("trials");
     if base.try_exists()? {
         store::private(&base)?;
@@ -382,11 +395,100 @@ pub(crate) fn rows(root: &Path) -> Result<Vec<Value>> {
             let name = item?.file_name();
             let id = Uuid::try_parse(&name.to_string_lossy())
                 .map_err(|_| Error::Refused("invalid Trial registry".into()))?;
-            rows.push(status(root, id)?);
+            require!(
+                name == id.to_string().as_str(),
+                "noncanonical Trial registration"
+            );
+            ids.push(id);
         }
     }
-    Ok(rows)
+    Ok(ids)
 }
+
+pub(crate) fn rows(root: &Path) -> Result<Vec<Value>> {
+    registrations(root)?
+        .into_iter()
+        .map(|id| status(root, id))
+        .collect()
+}
+
+// The dashboard must not cache input manifests, tool pins or model destinations.
+pub(crate) struct Summary {
+    pub parent: Uuid,
+    pub expired: bool,
+    id: Uuid,
+    point: String,
+    expires: u64,
+    promoted: Option<Uuid>,
+    model: bool,
+    inputs: usize,
+    tools: usize,
+}
+
+pub(crate) fn summaries(root: &Path) -> Result<Vec<Summary>> {
+    let _guard = store::DirectoryLock::Shared.acquire(root)?;
+    retained(root)
+}
+
+fn retained(root: &Path) -> Result<Vec<Summary>> {
+    let mut entries = Vec::new();
+    for id in registrations(root)? {
+        let (trial, promoted) = registration(root, id)?;
+        require!(
+            trial.point == "origin" || Uuid::parse_str(&trial.point).is_ok(),
+            "unknown Trial base"
+        );
+        entries.push(Summary {
+            parent: trial.parent,
+            id,
+            point: trial.point,
+            expires: trial.expires,
+            expired: now()? >= trial.expires,
+            promoted: promoted.then_some(trial.promotion),
+            model: trial.model.is_some(),
+            inputs: trial.inputs.len(),
+            tools: trial.tools.len(),
+        });
+    }
+    entries.sort_unstable_by_key(|row| (row.expires, row.id));
+    Ok(entries)
+}
+
+pub(crate) fn overview(root: &Path, parent: Uuid) -> Result<String> {
+    use std::fmt::Write;
+    let _guard = store::DirectoryLock::Shared.acquire(root)?;
+    let entries = retained(root)?;
+    let mut out = format!(
+        "Parent {parent}\nProcess Trials · snapshot only. Expiry stops work, not storage.\n"
+    );
+    let mut found = false;
+    for entry in entries.into_iter().filter(|entry| entry.parent == parent) {
+        found = true;
+        let ws = root.join("trials").join(entry.id.to_string());
+        let state = if runtime::inspect_stopped(&ws).is_ok() {
+            "stopped"
+        } else {
+            "busy or unknown"
+        };
+        let route = if entry.model {
+            "local model requested; access not verified"
+        } else {
+            "offline"
+        };
+        let lease = if entry.expired { "expired" } else { "expires" };
+        writeln!(out,"\n{} · {state}\nBase: {} · {lease} at {} Unix ms\n{} input roots · {} tool pins · {route}",entry.id,entry.point,entry.expires,entry.inputs,entry.tools).unwrap();
+        if let Some(id) = entry.promoted {
+            writeln!(out, "Promotion recorded: {id}").unwrap();
+        }
+    }
+    if found {
+        out.push_str("\nReview removal on the host: bay trial discard UUID -n");
+    } else {
+        out.push_str("No retained Trials for this parent.");
+    }
+    Ok(out)
+}
+
 fn import(root: &Path, ws: &Path, trial: &Trial, path: String, request: Approval) -> Result<()> {
     require!(
         visible(&path),

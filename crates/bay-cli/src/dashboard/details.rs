@@ -31,6 +31,7 @@ p   Inspect the next open. A preview never authorizes an action.
 r   Review model, Git and package routes, status and expiry. No changes.
 A   Check broker audit space and unknown outcomes. No route names.
 T   Inspect transition receipts on a stopped workspace. No private paths.
+t   List retained Trials for this parent, including expired and promoted attempts.
 o   Inspect peer channels and matching local limits without opening messages.
 Enter   Review opening or rejoining the selected workspace.
 s   Start without entering. w requests an output-only view.
@@ -385,6 +386,19 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
     Ok(out)
 }
 
+fn trials(root: &Path, row: &Value) -> Result<String> {
+    let selected = || {
+        current(root, row)
+            .map_err(|_| crate::Error::Refused("Workspace changed; refresh and reselect".into()))
+    };
+    let cfg = selected()?;
+    let report = crate::trial::overview(root, cfg.id).map_err(|_| {
+        crate::Error::Refused("Cannot inspect Trials; check bay trial list privately".into())
+    })?;
+    selected()?;
+    Ok(report)
+}
+
 fn transitions(root: &Path, row: &Value) -> Result<String> {
     let ws = root.join("workspaces").join(text(row, "id"));
     let _guard = runtime::inspect_stopped(&ws).map_err(|_| {
@@ -435,6 +449,10 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
         ("channels", Some(row)) => {
             summary = channels(root, row)?;
             ("Peer channels", summary.as_str())
+        }
+        ("trials", Some(row)) => {
+            summary = trials(root, row)?;
+            ("Trials", summary.as_str())
         }
         ("transitions", Some(row)) => {
             summary = transitions(root, row)?;

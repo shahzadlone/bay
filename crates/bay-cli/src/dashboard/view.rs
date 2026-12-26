@@ -477,20 +477,21 @@ impl View {
             );
             y += 1;
         }
-        if y >= bottom {
+        if !native || y >= bottom {
             return;
         }
         if let Some(all) = inventory.trials.as_deref() {
             let mut count = 0;
             let mut expired = 0;
-            for trial in all.iter().filter(|v| v["trial"]["parent"] == row["id"]) {
+            let id = uuid::Uuid::try_parse(super::text(row, "id")).ok();
+            for trial in all.iter().filter(|v| Some(v.parent) == id) {
                 count += 1;
-                expired += usize::from(trial["expired"] == true);
+                expired += usize::from(trial.expired);
             }
             if count > 0 {
                 self.at(y).span(
                     BLUE,
-                    format_args!(" Trials: {count} retained · {expired} expired · bay trial list"),
+                    format_args!(" Trials: {count} retained · {expired} expired · t details"),
                 );
             }
         } else {

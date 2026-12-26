@@ -190,6 +190,12 @@ const ACTIONS: &[Action] = &[
         "Focus only. No new tab or input.",
     ),
     action(
+        "Trials",
+        "t",
+        "Trials",
+        "Inspect retained attempts for this parent. No changes.",
+    ),
+    action(
         "Library",
         "n",
         "New from folder",
@@ -311,7 +317,9 @@ impl Context<'_> {
             _ if row["unavailable"] == true => Some("Check bay.lock"),
             _ if !native && !matches!(key, "Enter" | "s" | "S") => Some("Not for legacy VMs"),
             "T" if phase != "stopped" => Some("Stop workspace first"),
-            "p" | "r" | "i" | "o" | "A" | "T" => (width < 40).then_some("Enlarge to 40 columns"),
+            "p" | "r" | "i" | "o" | "A" | "T" | "t" => {
+                (width < 40).then_some("Enlarge to 40 columns")
+            }
             "z" => (width < 50 || height < 8).then_some("Enlarge to 50x8"),
             "a" | "b" if row["mode"] == "original" => Some("Drafts only"),
             "a" | "b" if row["exchange"] != true => Some("Exchange disabled"),

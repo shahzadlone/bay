@@ -1315,6 +1315,8 @@ bay trial discard "$attempt" --confirm "$discard_id"
 
 Promotion preserves the whole current project in a new offline Draft, not the Trial home or running processes. It blocks further execution in that Trial. Retrying the same promotion or discard confirmation does not duplicate the action. Discard removes only that attempt. Each registry admits at most 16 retained Trials. `--ttl` is seconds (default 3600, maximum 86400); expiry cuts off execution, not storage. Inspect and explicitly discard expired or failed attempts. This is not a disk quota or automated cleanup service. The host adapter accepts the Trial UUID for bounded tasks, transfer, receipts and cancellation; it is not a delegated controller for an untrusted agent.
 
+**Find a parent's Trials.** Select the parent in `bay -i` and press **t** (lowercase), search `:trials`, or enter `trials` in `--plain`. The snapshot lists retained attempts by lease deadline, with their UUID, base checkpoint, input and tool counts, requested network and any promotion ID. It hides input names and model addresses. A lease deadline is not permission to run. Expired and promoted attempts still occupy space until discarded. Use `bay trial inspect UUID` in a private terminal to review the full metadata.
+
 ### Give one Trial a local model
 
 Use a balanced Process parent with a trusted Chat Completions server on `127.0.0.1` and no credentials. Approve a short-lived route in the parent, then review the exact model, URL, discovery scope and expiry with the selected inputs and tools:

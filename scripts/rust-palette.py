@@ -705,6 +705,45 @@ engine_sha256 = "{'b' * 64}"
     assert not (root / 'peers').exists()
 
 
+def trial_review(bay, base, env, run):
+    def approve(*args):
+        draft = json.loads(run('trial', *args, '-n'))
+        return run('trial', *args, '--confirm', draft['plan_id'])
+
+    children = []
+    private = 'trial-private-input'
+    for name in ('attempts-west', 'attempts-east'):
+        folder = base / name
+        folder.mkdir()
+        (folder / private).write_text('trial-secret-data')
+        parent = run('enroll', name, '--from', folder, '--quiesced', '--yes')
+        attempt = approve('create', '--id', parent, '--from', 'origin', '--path', private)
+        children.append((parent, attempt))
+    (parent, child), (_, other) = children
+    promoted = approve('promote', child, '--name', 'trial-promoted')
+    before = run('trial', 'inspect', child)
+    for flags in ([], ['--plain']):
+        ui = Console(bay, base, dict(env, NO_COLOR='1'), *flags, '--id', parent)
+        try:
+            end = b'| q > ' if flags else QUIT
+            ui.step(None, end, parent)
+            if flags:
+                frame = ui.step(b'trials' + ENTER, end, child, promoted, b'Base: origin')
+            else:
+                ui.resize(100, 22)
+                ui.palette(b':trials', b'Inspect retained attempts')
+                frame = ui.step(ENTER, b'BAY / Trials', parent, child, promoted, BACK)
+                ui.step(ESC, QUIT)
+                ui.step(b't', b'BAY / Trials', child, b'Base: origin', BACK)
+                ui.step(ESC, QUIT)
+            assert other not in frame and private.encode() not in frame and b'trial-secret-data' not in frame
+        finally:
+            ui.abort()
+    assert run('trial', 'inspect', child) == before
+    for _, attempt in children:
+        approve('discard', attempt)
+
+
 def exercise(bay, base):
     state = base / 'state'
     env = dict(HOME=str(base), BAY_HOME=str(state), PATH='/usr/bin:/bin', TERM='xterm-256color')
@@ -819,6 +858,7 @@ def exercise(bay, base):
     narrow_exchange(bay, base, env, run)
     history_pages(bay, base, env, run)
     protection_change(bay, base, env, run)
+    trial_review(bay, base, env, run)
     print('Palette: keyboard, pointer, cancellation, resize, compact, stale row and read-only mixed History passed')
 
 

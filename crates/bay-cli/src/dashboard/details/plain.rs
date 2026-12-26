@@ -60,7 +60,7 @@ pub(in crate::dashboard) fn browse(
     let mut stdin = io::stdin().lock();
     loop {
         print!(
-            "list | /text | plan | history | git | resources | storage | traffic | recovery | settings | transitions | channels | routes | audit | r | q > "
+            "list | /text | plan | history | git | resources | storage | traffic | recovery | settings | transitions | trials | channels | routes | audit | r | q > "
         );
         io::stdout().flush()?;
         input.clear();
@@ -84,7 +84,7 @@ pub(in crate::dashboard) fn browse(
                 selection.filter(&inventory.items);
             }
             "plan" | "settings" | "routes" | "audit" | "git" | "resources" | "storage"
-            | "traffic" | "recovery" | "channels" | "transitions" | "history"
+            | "traffic" | "recovery" | "channels" | "transitions" | "trials" | "history"
             | "history sessions" | "history issues" | "history protected" | "history pinned"
             | "history beginning" | "history manual" | "history automatic" => {
                 let Some(row) = selection.index.map(|i| &inventory.items[i]) else {
@@ -124,6 +124,7 @@ pub(in crate::dashboard) fn browse(
                     "routes" => access::review(root, row),
                     "audit" => access::audit(root, row),
                     "transitions" => super::transitions(root, row),
+                    "trials" => super::trials(root, row),
                     "channels" => super::channels(root, row),
                     _ => observe(root, row).map(|(git, when)| {
                         format!("{git} · {}", when.as_deref().unwrap_or("time unavailable"))

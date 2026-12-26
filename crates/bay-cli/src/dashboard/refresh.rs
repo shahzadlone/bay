@@ -13,7 +13,7 @@ const INTERVAL: Duration = Duration::from_secs(5);
 
 pub(super) struct Inventory {
     pub items: Arc<Vec<Value>>,
-    pub trials: Option<Vec<Value>>,
+    pub trials: Option<Vec<crate::trial::Summary>>,
     git: Vec<Option<GitObservation>>,
     observed: Instant,
     failed: bool,
@@ -53,7 +53,7 @@ impl Inventory {
         Ok(Self {
             git: (0..items.len()).map(|_| None).collect(),
             items: Arc::new(items),
-            trials: crate::trial::rows(root).ok(),
+            trials: crate::trial::summaries(root).ok(),
             observed,
             failed: false,
         })
