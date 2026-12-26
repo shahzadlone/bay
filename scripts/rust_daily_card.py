@@ -50,24 +50,41 @@ def emit(fp, data):
     os.fsync(fp.fileno())
 
 
+class Outcome:
+    def __init__(self):
+        self.scores = {}
+        self.cleanup = 'unverified'
+        self.guard = None
+
+    def failed(self):
+        safe = {k: v for k, v in self.scores.items() if k in ('parent', 'nested') and type(v) is bool}
+        result = dict(result='failed', cleanup=self.cleanup, scores=safe, failure='scenario')
+        if self.guard is not None:
+            source, sample = self.guard
+            fields = ('available_mib', 'disk_free_mib', 'memory_full_avg10',
+                      'scope_memory_mib', 'scope_oom_kills', 'scope_pids')
+            result.update(failure='admission', source=source,
+                          measurements={k: sample[k] for k in fields if type(sample.get(k)) in (int, float)})
+        return result
+
+
 @contextmanager
 def capture(args, fixtures):
-    scores = {}
     if args.receipt is None:
-        yield scores
+        yield Outcome()
         return
     scenario, = [s for s in CONTROLS if getattr(args, s.replace('-', '_'))]
 
     def observe():
         return inputs(args, fixtures), limits()
 
-    with record(args.receipt, args.sha256, scenario, observe) as scores:
-        yield scores
+    with record(args.receipt, args.sha256, scenario, observe) as outcome:
+        yield outcome
 
 
 @contextmanager
 def record(path, expected, scenario, observe):
-    scores = {}
+    outcome = Outcome()
     initial, bounds = observe()
     if initial['bay'] != expected:
         raise ValueError('unexpected daily host digest')
@@ -75,14 +92,16 @@ def record(path, expected, scenario, observe):
     with open(path, 'x', opener=lambda path, flags: os.open(path, flags, 0o600)) as fp:
         emit(fp, header)
         try:
-            yield scores
+            yield outcome
+            if outcome.guard is not None or outcome.cleanup != 'complete':
+                raise ValueError('admission or cleanup not verified')
             if observe() != (initial, bounds):
                 raise ValueError('daily artifacts or resource limits changed')
-            validate_scores(scenario, scores)
+            validate_scores(scenario, outcome.scores)
         except BaseException:
-            emit(fp, dict(result='failed', cleanup='unverified', scores=scores))
+            emit(fp, outcome.failed())
             raise
-        emit(fp, dict(result='passed', cleanup='complete', scores=scores))
+        emit(fp, dict(result='passed', cleanup='complete', scores=outcome.scores))
 
 
 def validate_scores(scenario, scores):

@@ -96,7 +96,11 @@ def gentle_gate(l):
             stable=now if stable is None else stable
             if now<=end and now-stable>=8: return
         else: stable=None
-        require(now<end,'gentle ramp admission timeout; no eight-second low-pressure window: '+str(val)); time.sleep(2)
+        if now >= end:
+            l.guard_failure = ('foreground', val)
+            l.guard_error = 'gentle ramp admission timeout; no eight-second low-pressure window: '+str(val)
+            raise RuntimeError(l.guard_error)
+        time.sleep(2)
 
 
 def arm(l,p):

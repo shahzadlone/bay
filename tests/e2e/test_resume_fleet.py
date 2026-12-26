@@ -106,10 +106,14 @@ class GentleGate(unittest.TestCase):
         self.assertEqual(clock.now, 16)
 
     def test_delayed_observation_past_deadline_cannot_admit(self):
-        ticks=iter((0,0,41))
-        with patch('resume_fleet.time', SimpleNamespace(monotonic=lambda: next(ticks), sleep=lambda _: None)):
-            with self.assertRaisesRegex(RuntimeError, 'admission timeout'):
-                gentle_gate(SimpleNamespace(admit=lambda: dict(memory_full_avg10=0, available_mib=7000)))
+        for psi in (0, 0.5):
+            ticks = iter((0, 0, 41))
+            sample = dict(memory_full_avg10=psi, available_mib=7000)
+            lab = SimpleNamespace(admit=lambda: sample)
+            with patch('resume_fleet.time', SimpleNamespace(monotonic=lambda: next(ticks), sleep=lambda _: None)):
+                with self.assertRaisesRegex(RuntimeError, 'admission timeout'):
+                    gentle_gate(lab)
+            self.assertEqual(lab.guard_failure, ('foreground', sample))
 
     def test_hard_stop_ends_the_ramp_without_a_retry(self):
         hard_stop = Mock(side_effect=RuntimeError('host reserve/pressure gate'))

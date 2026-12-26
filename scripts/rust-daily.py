@@ -347,8 +347,8 @@ def recover(lab, ws, original, bay, markers, reset_session):
     replacement = lab.root / 'after-reset'
     bay('export', '--key', key, '--out', replacement)
     # Remove both disposable sources. Import must not recreate a missing registry.
+    lab.remove_registry('daily')
     shutil.rmtree(original)
-    shutil.rmtree(lab.root / 'private')
     def unpack(secret, source, success):
         result = lab.bay('import', '--key', secret, '--out', dest, source, expect=False)
         require((result.returncode == 0) == success and dest.exists() == success
@@ -1849,22 +1849,69 @@ def exercise(lab, omp, endpoint, qwen):
             lab.bay('emergency-stop', '--id', ident, expect=False)
 
 
+@contextmanager
+def daily_root(outcome):
+    root = tempfile.mkdtemp(dir='/tmp', prefix='bd-')
+    try:
+        yield root
+    finally:
+        if outcome.cleanup == 'retired':
+            try:
+                shutil.rmtree(root)
+            except BaseException:
+                outcome.cleanup = 'unverified'
+                print('Incomplete disposable lab cleanup:', root, file=sys.stderr)
+                raise
+            outcome.cleanup = 'complete'
+        else:
+            print('Shutdown unverified. Retained private lab for reconciliation:', root, file=sys.stderr)
+
+
+class DailyLab(Lab):
+    def __init__(self, args):
+        super().__init__(args)
+        self.owned = {}
+
+    def bay(self, *args, **kwargs):
+        if args == ('init',):
+            dest = kwargs.get('dest') or self.registry
+            store = self.stores[dest]
+            require(store.parent == self.root and dest not in self.owned, 'unexpected daily registry')
+            self.owned[dest] = (store, None)
+            result = super().bay(*args, **kwargs)
+            self.owned[dest] = (store, store.stat())
+            return result
+        return super().bay(*args, **kwargs)
+
+    def retire(self, dest):
+        store, identity = self.owned[dest]
+        require(store == self.stores[dest] and store.resolve(strict=True) == store
+                and identity is not None and os.path.samestat(identity, store.stat()),
+                'unexpected lab registry')
+        self.bay('emergency-stop', '--all', '--revoke', dest=dest)
+        for ident in self.projects(dest=dest):
+            status = self.bay('status', '--id', ident, '--json', dest=dest)
+            require(json.loads(status.stdout)['phase'] == 'stopped', 'shutdown incomplete')
+            routes = self.bay('policy', 'list', '--id', ident, dest=dest)
+            require(json.loads(routes.stdout) == [], 'routes remain')
+
+    def remove_registry(self, dest):
+        self.retire(dest)
+        shutil.rmtree(self.stores[dest])
+        del self.owned[dest]
+
+
 def close_daily(lab):
     # Guard rejection blocks normal lab commands. Enter teardown before
     # sweeping both registries, including failures before `offline` returns.
     lab.stopping.set()
     errors = []
     try:
-        for dest in ('coding', 'replay', 'outside', 'daily'):
-            store = lab.stores.get(dest)
-            if store is None or not (store / 'owner').is_file():
-                continue
+        for dest in lab.owned:
             try:
-                result = lab.bay('emergency-stop', '--all', dest=dest, expect=False)
-                if result.returncode:
-                    errors.append(f'{dest}: {result.stderr[-300:]}')
-            except (OSError, subprocess.SubprocessError) as error:
-                errors.append(f'{dest}: {error}')
+                lab.retire(dest)
+            except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
+                errors.append(f'{dest}: shutdown or route withdrawal unverified')
     finally:
         try:
             lab.close()
@@ -1904,8 +1951,7 @@ def continuation(lab, args):
         # workloads before guest admission; don't raise the scope ceiling.
         lab.model.terminate()
         lab.model.wait(timeout=10)
-        lab.bay('emergency-stop', '--all', dest='replay')
-        shutil.rmtree(lab.stores['replay'])
+        lab.remove_registry('replay')
         guest = argparse.Namespace(boot=args.recovery_boot, omp=args.omp, reboot=False, active_writer=False)
         recovery['boot'](lab, guest, *result)
         print('Diskless guest: same model archive, branch, image, native changes and private state verified')
@@ -1991,11 +2037,11 @@ def main():
     args.scenario = 'daily'
     args.work_pilot = args.delegation_only or continuation_drill
     args.image = args.omp
-    with (capture(args, FIX) as scores, tempfile.TemporaryDirectory(dir='/tmp', prefix='bd-') as root,
+    with (capture(args, FIX) as outcome, daily_root(outcome) as root,
           ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as endpoint):
         os.environ['BAY_E2E_RUN_ROOT'] = root
-        lab = Lab(args)
-        lab.scores = scores
+        lab = DailyLab(args)
+        lab.scores = outcome.scores
         lab.qwen3 = args.qwen3
         lab.daily_v3 = args.daily_v3
         lab.daily_v2 = args.daily_v2 or args.daily_v3
@@ -2042,8 +2088,15 @@ def main():
                 exercise(lab, args.omp, endpoint, args.qwen)
         finally:
             lab.stopping.set()
-            endpoint.shutdown()
-            close_daily(lab)
+            try:
+                try:
+                    endpoint.shutdown()
+                finally:
+                    close_daily(lab)
+                outcome.cleanup = 'retired'
+            finally:
+                outcome.guard = lab.guard_failure
+            require(outcome.guard is None, 'resource admission failed')
 
 
 if __name__ == '__main__':

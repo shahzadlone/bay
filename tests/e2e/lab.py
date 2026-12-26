@@ -98,6 +98,7 @@ class Lab:
         # Both capacity protocols need the same externally imposed cgroup limits.
         self.fleet = args.scenario in ('fleet', 'resident')
         self.guard_error = None
+        self.guard_failure = None
         self.stopping = threading.Event()
         self.guard = None
         self.prefix = 'p'+secrets.token_hex(3)
@@ -151,16 +152,20 @@ class Lab:
         return sample
 
     def admit(self):
+        sample = {}
         try:
-            return self._admit()
+            sample = self.resources()
+            return self._admit(sample)
         except Exception as exc:
+            source = 'watchdog' if threading.current_thread() is self.guard else 'foreground'
+            if self.guard_failure is None:
+                self.guard_failure = (source, sample)
             # Foreground checks can trip ahead of the two-second monitor. Skip
             # all pane/screenshot work on that path too; go straight to teardown.
             self.guard_error = str(exc)
             raise
 
-    def _admit(self):
-        val = self.resources()
+    def _admit(self, val):
         self.note('admission', **val)
         require(val['available_mib'] >= 5120 and val['disk_free_mib'] >= 4096 and val['memory_full_avg10'] < 1,
                 'host reserve/pressure gate: '+str(val))

@@ -194,9 +194,8 @@ def exercise(lab, bridge, backend, probe, generations, *, strict=False, recover_
                 history = json.loads(run('checkpoint', 'list', '--id', ident))
                 native = (home / journal).read_bytes()
                 source_session = sid
-            run('emergency-stop', '--all')
+            lab.remove_registry(dest)
             shutil.rmtree(source)
-            shutil.rmtree(lab.stores[dest])
             dest = 'replay'
             run('init')
             ident = approve('fork', 'recovered', '--key', key, '--sha256', pin, archive)

@@ -50,9 +50,8 @@ def recover(lab, run, ws, ident, source):
     expected = inventory(ws, ('project', 'home/.omp/agent/sessions', 'home/.vimrc', 'history'))
     run('keygen', key)
     run('export', '--id', ident, '--key', key, '--out', archive)
-    run('emergency-stop', '--all')
+    lab.remove_registry('coding')
     shutil.rmtree(source)
-    shutil.rmtree(lab.stores['coding'])
     lab.stores['replay'] = lab.root / 'replay'
 
     def replay(*args):

@@ -1,12 +1,19 @@
 """Local control evidence must not survive a failed cleanup or mixed inputs."""
+import contextlib
+import io
 import json
 from pathlib import Path
 import runpy
+import shutil
+import threading
 import tempfile
 import unittest
 
 
 card = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/rust_daily_card.py'))
+
+
+daily = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/rust-daily.py'))
 
 
 class DailyCard(unittest.TestCase):
@@ -44,10 +51,59 @@ class DailyCard(unittest.TestCase):
             self.fail('ran over an existing receipt')
         self.assertEqual(path.read_bytes(), contents)
 
+    def test_guard_stop_keeps_only_numeric_readings_and_never_passes(self):
+        for source, name, cleanup in [('foreground', 'tracked-edit-only', 'complete'),
+                                      ('watchdog', 'session-continuation-only', 'unverified')]:
+            lab = object.__new__(daily['Lab'])
+            lab.resources = lambda: dict(memory_full_avg10=1.07, available_mib=13671, disk_free_mib=8096,
+                                         scope_oom_kills=0, scope_memory_mib=1909, pane='private')
+            lab.note = lambda *args, **kw: None
+            lab.guard_failure = lab.guard = None
+            def admit():
+                with contextlib.suppress(RuntimeError):
+                    lab.admit()
+            if source == 'watchdog':
+                lab.guard = threading.Thread(target=admit)
+                lab.guard.start()
+                lab.guard.join()
+            else:
+                admit()
+            with self.assertRaises(ValueError), self.record(name) as outcome:
+                outcome.guard = lab.guard_failure
+                outcome.cleanup = cleanup
+            data = self.receipt.read_bytes()
+            self.assertNotIn(b'private', data)
+            result = json.loads(data.splitlines()[1])
+            self.assertEqual((result['failure'], result['source'], result['cleanup']),
+                             ('admission', source, cleanup))
+            self.assertEqual(result['measurements']['memory_full_avg10'], 1.07)
+            self.assertEqual(result['measurements']['scope_oom_kills'], 0)
+            with self.assertRaisesRegex(ValueError, 'not verified'):
+                card['aggregate']([self.receipt], self.digest)
+
+    def test_only_retired_labs_are_removed_on_failure(self):
+        for retired, name in [(False, 'delegation-only'), (True, 'withdrawal-only')]:
+            with self.assertRaises(RuntimeError), self.record(name) as outcome, \
+                    contextlib.redirect_stderr(io.StringIO()), daily['daily_root'](outcome) as root:
+                witness = Path(root) / 'registry'
+                witness.write_text('private')
+                if retired:
+                    outcome.cleanup = 'retired'
+                else:
+                    self.addCleanup(shutil.rmtree, root)
+                raise RuntimeError('private')
+            result = json.loads(self.receipt.read_bytes().splitlines()[1])
+            self.assertEqual(result['failure'], 'scenario')
+            self.assertEqual(result['cleanup'], 'complete' if retired else 'unverified')
+            self.assertEqual(witness.exists(), not retired)
+            self.assertNotIn(b'private', self.receipt.read_bytes())
+
     def test_changed_host_and_missing_scores_never_pass(self):
-        with self.assertRaises(ValueError), self.record('daily-v3') as scores:
-            scores['parent'] = True
-        with self.assertRaises(ValueError), self.record('journal-cut-only'):
+        with self.assertRaises(ValueError), self.record('daily-v3') as outcome:
+            outcome.cleanup = 'complete'
+            outcome.scores['parent'] = True
+        with self.assertRaises(ValueError), self.record('journal-cut-only') as outcome:
+            outcome.cleanup = 'complete'
             self.host.write_text('replaced')
         with self.assertRaises(ValueError), self.record('withdrawal-only'):
             self.fail('ran with mismatched candidate')
@@ -55,9 +111,10 @@ class DailyCard(unittest.TestCase):
 
     def test_compare_only_matching_complete_controls(self):
         for name in card['CONTROLS']:
-            with self.record(name) as scores:
+            with self.record(name) as outcome:
+                outcome.cleanup = 'complete'
                 if name == 'daily-v3':
-                    scores.update(parent=False, nested=True)
+                    outcome.scores.update(parent=False, nested=True)
         paths = sorted(self.base.glob('*.jsonl'))
         compare = card['aggregate']
         host = self.digest
