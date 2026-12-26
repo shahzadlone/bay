@@ -124,18 +124,29 @@ fn reconcile(bytes: &[u8], ws: Uuid) -> Result<Vec<Decision<'_>>> {
     Ok(rows)
 }
 
+/// Export only the reconciled, validated decision log, never a grant or credential.
+pub fn policy_history(ws: &Path, id: Uuid) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    write_history(ws, id, false, &mut out)?;
+    Ok(out)
+}
+
 pub(super) fn inspect(ws: &Path, unknown: bool) -> Result<()> {
     let active = Active::load(ws)?.ok_or(Error::Audit)?;
+    let mut out = std::io::stdout().lock();
+    write_history(ws, active.binding.id, unknown, &mut out)?;
+    std::io::Write::write_all(&mut out, b"\n")?;
+    Ok(())
+}
+
+fn write_history(ws: &Path, id: Uuid, unknown: bool, out: &mut dyn std::io::Write) -> Result<()> {
     let snapshot = Approval::read(ws.join("broker-audit.jsonl"), crate::audit::MAX_BYTES)?;
     let bytes = snapshot
         .as_ref()
         .map_or(&[][..], |(_, bytes)| bytes.as_slice());
-    let mut rows = reconcile(bytes, active.binding.id)?;
+    let mut rows = reconcile(bytes, id)?;
     if unknown {
         rows.retain(|row| row.completed_at.is_none());
     }
-    let mut out = std::io::stdout().lock();
-    serde_json::to_writer(&mut out, &rows).map_err(|_| Error::Audit)?;
-    std::io::Write::write_all(&mut out, b"\n")?;
-    Ok(())
+    serde_json::to_writer(out, &rows).map_err(|_| Error::Audit)
 }

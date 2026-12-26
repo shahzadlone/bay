@@ -1,5 +1,5 @@
 pub(crate) mod account;
-mod decisions;
+pub(crate) mod decisions;
 pub(crate) mod operator;
 
 use crate::audit::Audit;
