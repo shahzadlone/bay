@@ -493,6 +493,16 @@ def narrow_exchange(bay, base, env, run):
                     assert b'Page Down' in frame
                     keys = b'\x1b[6~'
                 raise AssertionError('missing exchange confirmation')
+            ui.resize(132, 35)
+            ui.step(key, b'> example')
+            ui.step(ENTER + key.upper(), b'Cancelled')
+            assert item.read_text() == 'before\n'
+            ui.step(key, b'> example')
+            ui.step(ENTER, key.upper() + b' confirm ')
+            ui.step(b'd', b'Local text diff')
+            ui.step(ENTER + key.upper(), b'Cancelled')
+            assert item.read_text() == 'before\n'
+            ui.resize(60, 12)
             screen(key, b'> example')
             screen(ENTER, b'Page Down', b'Esc cancels')
             ui.step(key.upper(), b'Cancelled')
@@ -505,6 +515,11 @@ def narrow_exchange(bay, base, env, run):
             ui.step(key.upper(), message)
             assert item.read_text() == 'after\n'
             receipt = json.loads(run('exchange', 'receipts', '--id', ident))[0]['id'].encode()
+            ui.resize(132, 35)
+            ui.step(b'e', b'Exchange receipts', b'Esc back', receipt)
+            ui.step(b'uU', b'Cancelled')
+            assert item.read_text() == 'after\n'
+            ui.resize(60, 12)
             listed = screen(b'e', b'Exchange receipts', b'Esc back')
             assert any(line.endswith(b'1 planned write') for line in listed.splitlines()), listed
             assert receipt in b''.join(listed.split())
@@ -591,6 +606,15 @@ def narrow_recovery(bay, base, env, run):
             ui.step(b'r', warning, b'Space next page')
             ui.step(b'Y', b'Cancelled')
             assert item.read_text() == 'edited'
+            def history_at(cols, rows):
+                ui.step(ESC, QUIT)
+                ui.resize(cols, rows)
+                ui.step(b'h', b'BAY / History')
+                ui.step(b'\x1b[F', b'ID: origin')
+            history_at(132, 35)
+            ui.step(b'rY', b'Cancelled')
+            assert item.read_text() == 'edited'
+            history_at(width, 12)
             digest = json.loads(run('restore', 'origin', '--id', ident, '--path', name, '-n'))['plan_id']
             frame = pages(b't' + name.encode() + ENTER, digest.encode())
             assert b'CHANGE  ' + name.encode() in frame, frame
@@ -598,6 +622,10 @@ def narrow_recovery(bay, base, env, run):
                 assert str(source).encode() in frame
             ui.step(b'Y', b'Restored path')
             assert item.read_text() == 'original'
+            history_at(132, 35)
+            ui.step(b'uY', b'Cancelled')
+            assert item.read_text() == 'original'
+            history_at(width, 12)
             pages(b'u')
             ui.step(b'Y', b'Undid restore')
             assert item.read_text() == 'edited'

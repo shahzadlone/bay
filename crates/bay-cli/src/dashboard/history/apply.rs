@@ -86,7 +86,7 @@ fn approve(
     );
     let mut expanded = false;
     let mut page = 0;
-    let mut out = io::stdout().lock();
+    let mut out = Vec::new();
     loop {
         let visible = lines
             .iter()
@@ -104,7 +104,10 @@ fn approve(
             .filter(|s| expanded || !s.starts_with("Review: "));
         let rows = super::super::exchange::wrap(visible, width)?;
         let pages = rows.chunks(usize::from(height - 5));
-        execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
+        // Publish the complete frame together. A line-buffered terminal
+        // must not invite a response before the input fence is armed.
+        out.clear();
+        crossterm::queue!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
         let destination = if absorb {
             "DRAFT"
         } else {
@@ -133,9 +136,16 @@ fn approve(
         } else {
             "No write. Resolve edits separately."
         };
+        if last && plan.plan_id.is_some() && !super::fresh_confirmation()? {
+            return Ok(Decision::Cancel);
+        }
         writeln!(out, " d Diff (may reveal secrets) / i Toggle hashes + ID\r")?;
         write!(out, " {prompt} / Esc cancels")?;
-        out.flush()?;
+        {
+            let mut terminal = io::stdout().lock();
+            terminal.write_all(&out)?;
+            terminal.flush()?;
+        }
         match super::review_key(size)? {
             Some(KeyCode::PageDown | KeyCode::Char(' ')) if !last => page += 1,
             Some(KeyCode::PageUp) if page > 0 => page -= 1,

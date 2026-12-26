@@ -129,6 +129,9 @@ fn display(
             }
         }
         let more = paths.peek().is_some();
+        if !more && approval.is_some() && !super::fresh_confirmation()? {
+            return Ok(false);
+        }
         let prompt = if more {
             "Space next page / other keys return"
         } else if approval.is_some() {

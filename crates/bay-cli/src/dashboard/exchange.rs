@@ -216,6 +216,9 @@ fn approve(
             writeln!(out, " {line}\r")?;
         }
         let last = index + 1 == pages.len();
+        if last && !super::history::fresh_confirmation()? {
+            return Ok(false);
+        }
         let prompt = if last {
             "U confirm Undo"
         } else {

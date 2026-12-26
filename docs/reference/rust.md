@@ -280,6 +280,7 @@ In `bay -i`, select a stopped Draft with approved host exchange. Press **a** to 
 
 - Compare the destination, sizes and modes, including any `absent` side. **i** toggles the exact hashes and review ID. **d** reveals an escaped local text comparison. It can expose secrets on the screen. `-` is the destination; `+` is incoming; `>` marks a wrapped continuation. **Enter** returns to review; **Esc** cancels.
 - Only uppercase **A** confirms Apply; only uppercase **B** confirms Absorb. The other direction's key cancels. A conflicting file stays untouched. A changed configuration or file invalidates the review. Use `bay undo RECEIPT -n` to review a reversal.
+- Wait for the final confirmation prompt. Bay cancels when input is already queued as it prepares to offer Apply, Absorb, Restore or Undo. Selecting a file, paging, toggling hashes or returning from a diff does not authorize a write.
 - CLI: `bay apply --path hello -n --diff` or `bay absorb --path hello -n --diff`. Text is opt-in, including with `--json`. Protect redirected output. Bay shows a single replacement span between common lines, not a minimal patch. Binary and non-UTF-8 data and sides over 256 KiB are omitted. At most 16 files, 100 changed lines and approximately 8 KiB per side are shown. An omitted or truncated diff is **not** a complete review. Never infer an empty change from missing text.
 
 

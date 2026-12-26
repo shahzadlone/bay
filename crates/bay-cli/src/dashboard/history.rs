@@ -31,6 +31,20 @@ use std::{
 };
 use time::OffsetDateTime;
 
+/// Call immediately before offering a committing key. Input delivered with
+/// selection, navigation or return from a submenu cannot approve unseen work.
+pub(super) fn fresh_confirmation() -> Result<bool> {
+    let mut fresh = true;
+    while crossterm::event::poll(std::time::Duration::ZERO)? {
+        match modal_event()? {
+            Event::Key(key) if key.kind != KeyEventKind::Release => fresh = false,
+            Event::Paste(_) | Event::Resize(..) | Event::FocusLost => fresh = false,
+            _ => (),
+        }
+    }
+    Ok(fresh)
+}
+
 pub(super) fn review_key(size: (u16, u16)) -> Result<Option<KeyCode>> {
     loop {
         match modal_event()? {
