@@ -716,7 +716,21 @@ Git is opt-in. With `--git`, check `git_state` before using `git`: only `observe
 
 A trusted launcher with a dedicated terminal can pass `bay open --id UUID --expect OWNER GENERATION` as separate arguments. Use the owner from the original registry binding and the generation from the selected status observation. Do not rediscover them from the destination at launch. Review the name, full UUID, mode, barrier, network and entry in the terminal. Type `open` to resume or start with the already approved settings, or press Enter to cancel. This form does not offer to adopt pending preferences. Use ordinary `bay open` to review those. Renames, changed settings and a replaced workspace during review require a new selection. A label is never a launch instruction or proof that an existing pane belongs to you.
 
-**Herdr 0.9.5 on Linux.** From the intended trusted host workspace, use its explicit socket and workspace ID. The latter looks like `w1`; it is **not** your Bay UUID. Take the UUID and generation from `bay status --compact --json --id NAME`, and the owner from `bay owner`. Review these values before passing them to an integration.
+**Herdr 0.9.5 on Linux.** From the intended trusted host workspace, supply its private socket and Herdr workspace ID (such as `w1`, **not** a Bay UUID). To choose Bays without typing their IDs:
+
+```sh
+bay -i --herdr-socket "$HERDR_SOCKET_PATH" --herdr-workspace "$HERDR_WORKSPACE_ID"
+```
+
+Select a Bay, press **:** and search `herdr`. Check the displayed name, mode and target.
+
+- **H · Open in Herdr** creates and focuses a new tab after review. The new tab still requires `open` to enter. Press Enter there to cancel without starting a workspace.
+- **F · Focus existing pane** selects the last matching registered pane. It sends no keys and never creates a replacement. A registration is not proof the pane is still usable; Bay checks the pane on confirmation.
+- Review the destination socket, Herdr workspace and, for Focus, tab and pane. Page Down through short reviews; **y** confirms only on the final page. Esc, resizing or losing focus cancels. After a server restart, reopen the dashboard with a newly trusted target.
+
+Without those flags the actions are disabled. A missing server doesn't prevent ordinary dashboard use. Plain mode remains read-only. The dashboard never chooses a server from ambient settings.
+
+For a standalone launcher, take the UUID and generation from `bay status --compact --json --id NAME`, and the owner from `bay owner`. Review these values before passing them to an integration.
 
 ```sh
 bay herdr new --socket "$HERDR_SOCKET_PATH" --workspace "$HERDR_WORKSPACE_ID" \

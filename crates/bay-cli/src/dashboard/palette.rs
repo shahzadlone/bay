@@ -139,6 +139,18 @@ const ACTIONS: &[Action] = &[
         "Review a new name. Reapprove routes after a change.",
     ),
     action(
+        "Herdr",
+        "H",
+        "Open in Herdr",
+        "New tab. Type open there to start or join.",
+    ),
+    action(
+        "Herdr",
+        "F",
+        "Focus existing pane",
+        "Focus only. No new tab or input.",
+    ),
+    action(
         "Library",
         "n",
         "New from folder",
@@ -234,6 +246,7 @@ struct Context<'a> {
     selected: Option<&'a Value>,
     inventory: &'a Inventory,
     notice: bool,
+    target: super::launch::Hint<'a>,
 }
 
 impl Context<'_> {
@@ -263,6 +276,7 @@ impl Context<'_> {
             "a" | "b" if row["mode"] == "original" => Some("Drafts only"),
             "a" | "b" if row["exchange"] != true => Some("Exchange disabled"),
             _ if view.compact() => Some("Enlarge to 60x12"),
+            "H" | "F" => self.target.disabled(key),
             "a" | "b" | "N" | "u" if phase != "stopped" => Some("Stop workspace first"),
             "u" if row["settings_review"] == "current" => Some("No pending changes"),
             "u" if row["settings_review"] != "pending" => Some("Check settings first"),
@@ -387,6 +401,19 @@ impl Picker {
                 view.at(bottom - 1)
                     .span(AMBER, format_args!("Disabled: {reason}"));
                 hint = "Up/Down  Type to find  Esc back";
+            } else if matches!(a.key, "H" | "F") {
+                let marker = if self.hover.is_some() {
+                    "* Preview: click to focus | "
+                } else {
+                    ""
+                };
+                view.at(bottom - 1).span(
+                    CYAN,
+                    format_args!("{marker}Herdr workspace: {}", context.target.workspace),
+                );
+                if self.hover.is_some() {
+                    hint = "Enter restores focus  Esc back";
+                }
             } else if self.hover.is_some() {
                 view.at(bottom - 1)
                     .span(CYAN, format_args!("* Preview: click to focus"));
@@ -415,6 +442,7 @@ pub(super) fn show(
     selected: Option<&Value>,
     notice: &str,
     monitor: &mut Monitor<'_, '_>,
+    target: super::launch::Hint<'_>,
 ) -> Result<Option<KeyEvent>> {
     let mut view = View::new();
     view.size = terminal::size()?;
@@ -427,6 +455,7 @@ pub(super) fn show(
         inventory,
         selected,
         notice: !notice.is_empty(),
+        target,
     };
     let _pointer = Pointer;
     execute!(io::stdout(), event::EnableMouseCapture)?;

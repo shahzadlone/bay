@@ -36,7 +36,7 @@ struct Args {
     expect: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Registration {
     binding: String,
@@ -172,6 +172,104 @@ fn inspect(
     Ok(text(info, "terminal_id")?.to_owned())
 }
 
+pub(crate) struct Target {
+    path: PathBuf,
+    workspace: String,
+    server: Server,
+}
+
+pub(crate) struct Plan {
+    args: Args,
+    binding: String,
+    focus: Option<Registration>,
+}
+
+fn registration(root: &Path, args: &Args) -> Result<PathBuf> {
+    Ok(root
+        .join("herdr")
+        .join(config::digest(&(&args.socket, &args.workspace, args.id))?))
+}
+
+impl Target {
+    pub(crate) fn connect(path: PathBuf, workspace: String) -> Result<Self> {
+        require!(public_id(&workspace, "w"), "expected a Herdr workspace ID");
+        let server = Server::connect(&path)?;
+        Ok(Self {
+            path,
+            workspace,
+            server,
+        })
+    }
+
+    pub(crate) fn workspace(&self) -> &str {
+        &self.workspace
+    }
+
+    pub(crate) fn prepare(
+        &self,
+        root: &Path,
+        cfg: &config::Config,
+        action: Action,
+    ) -> Result<Plan> {
+        let args = Args {
+            action,
+            socket: self.path.clone(),
+            workspace: self.workspace.clone(),
+            id: cfg.id,
+            expect: vec![cfg.owner.clone(), cfg.generation.to_string()],
+        };
+        let (selected, binding) = mux::selection(root, cfg.id, &args.expect)?;
+        require!(selected == *cfg, "workspace changed");
+        let focus = if matches!(action, Action::Focus) {
+            store::private(&root.join("herdr"))?;
+            let receipt: Registration =
+                serde_json::from_str(&store::read(&registration(root, &args)?)?)?;
+            require!(
+                receipt.binding == binding
+                    && receipt.server == self.server.identity
+                    && public_id(&receipt.tab, &format!("{}:t", self.workspace))
+                    && public_id(&receipt.pane, &format!("{}:p", self.workspace)),
+                "stale registration"
+            );
+            Some(receipt)
+        } else {
+            None
+        };
+        Ok(Plan {
+            args,
+            binding,
+            focus,
+        })
+    }
+
+    pub(crate) fn apply(&self, root: &Path, plan: &Plan) -> Result<Value> {
+        let server = Server::connect(&self.path)?;
+        require!(
+            server.identity == self.server.identity,
+            "Herdr server changed"
+        );
+        execute(root, &plan.args, &server, Some(plan))
+    }
+}
+
+impl Plan {
+    pub(crate) fn effect(&self) -> String {
+        let mut result = format!(
+            "Herdr workspace: {}\nSocket: {}",
+            self.args.workspace,
+            self.args
+                .socket
+                .as_os_str()
+                .as_encoded_bytes()
+                .escape_ascii()
+        );
+        if let Some(r) = &self.focus {
+            result.push_str(&format!("\nTab: {} | Pane: {}", r.tab, r.pane));
+        }
+        result
+    }
+}
+
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let args = Args::try_parse_from(args)?;
     let workspace = &args.workspace;
@@ -179,11 +277,21 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         public_id(workspace, "w"),
         "use a Herdr workspace ID, not an index or label"
     );
+    mux::selection(root, args.id, &args.expect)?;
+    let server = Server::connect(&args.socket)?;
+    actions::output(&execute(root, &args, &server, None)?)
+}
+
+fn execute(root: &Path, args: &Args, server: &Server, plan: Option<&Plan>) -> Result<Value> {
+    let workspace = &args.workspace;
     let load = || mux::selection(root, args.id, &args.expect);
     let (cfg, binding) = load()?;
-    let server = Server::connect(&args.socket)?;
+    require!(
+        plan.is_none_or(|p| p.binding == binding),
+        "Herdr selection changed"
+    );
     let dir = root.join("herdr");
-    let path = dir.join(config::digest(&(&args.socket, workspace, cfg.id))?);
+    let path = registration(root, args)?;
     let exe = env::current_exe()?;
     let exe = exe
         .to_str()
@@ -215,7 +323,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             );
             let tab = text(layout, "tab_id")?.to_owned();
             let pane = text(&layout["root"], "pane_id")?.to_owned();
-            let terminal = inspect(&server, workspace, &tab, &pane, &command)?;
+            let terminal = inspect(server, workspace, &tab, &pane, &command)?;
             let receipt = Registration {
                 binding: binding.clone(),
                 server: server.identity.clone(),
@@ -228,7 +336,12 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         }
         Action::Focus => {
             store::private(&dir)?;
-            serde_json::from_str(&store::read(&path)?)?
+            let current = serde_json::from_str(&store::read(&path)?)?;
+            require!(
+                plan.is_none_or(|p| p.focus.as_ref() == Some(&current)),
+                "Herdr registration changed"
+            );
+            current
         }
     };
     let r = &registration;
@@ -236,7 +349,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         r.binding == binding
             && r.server == server.identity
             && load()?.1 == binding
-            && inspect(&server, workspace, &r.tab, &r.pane, &command)? == r.terminal,
+            && inspect(server, workspace, &r.tab, &r.pane, &command)? == r.terminal,
         "stale Herdr registration; review a new tab instead"
     );
     let result = server.call("pane.focus", json!({"pane_id":r.pane}))?;
@@ -249,7 +362,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             && info["focused"] == true,
         "Herdr focus not confirmed"
     );
-    actions::output(
-        &json!({"workspace":cfg.id,"generation":cfg.generation,"created":matches!(args.action,Action::New),"tab":r.tab,"pane":r.pane}),
+    Ok(
+        json!({"workspace":cfg.id,"generation":cfg.generation,"created":matches!(args.action,Action::New),"tab":r.tab,"pane":r.pane}),
     )
 }

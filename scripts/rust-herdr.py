@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import runpy
 import select
 import socket as unix
 import struct
@@ -106,6 +107,34 @@ def exercise(base, bay, herdr):
             assert proc.poll() is None and time.monotonic() < deadline
             time.sleep(.02)
 
+    console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+    def dashboard(*flags):
+        ui = console(bay, base, dict(env, NO_COLOR='1'), '--id', wid, *flags)
+        ui.step(None, b'q quit')
+        return ui
+    flags = ['--herdr-socket', socket, '--herdr-workspace', 'w1']
+    for args, reason in [([], b'No Herdr target'), (flags, b'Herdr target unavailable')]:
+        ui = dashboard(*args)
+        try:
+            ui.palette(b':herdr', b'Open in Herdr', b'Disabled:', reason)
+            ui.quiet(b'\r')
+            ui.step(b'\x1b', b'q quit')
+            ui.close()
+        except BaseException:
+            ui.abort()
+            raise
+
+    def review(ui, verb):
+        key = b'open in herdr' if verb == b'new' else b'focus existing'
+        ui.palette(b':' + key, b'Herdr workspace: w1', b'Draft: private copy', b'demo')
+        frame = ui.step(b'\r', b'BAY / Review', wid.encode(), b'Draft Mode', b'Esc to cancel')
+        for _ in range(6):
+            if b'Confirm herdr-' + verb in frame:
+                break
+            assert b'Page Down' in frame, frame
+            frame = ui.step(b'\x1b[6~', b'BAY / Review', wid.encode(), b'Esc to cancel')
+        assert b'Confirm herdr-' + verb in frame and b'Socket:' in frame, frame
+
     proc = start()
     try:
         ready()
@@ -120,15 +149,53 @@ def exercise(base, bay, herdr):
                 action('new', wrong, refused=True)
             action('focus', refused=True)
             assert len(json.loads(run(*herd, 'tab', 'list'))['result']['tabs']) == 1
-            view = action('new')
-            see('My notes', 'demo / Draft', 'Type open', wid)
-            os.write(terminal, b'\r')
-            see('My notes', 'host-fixture>', absent=('Type open',))
-            action('focus', refused=True)
-            assert json.loads(run(bay, 'status', wid, '--json'))['phase'] == 'stopped'
-            active = action('new')
-            assert active['pane'] != view['pane']
-            see('Type open', wid)
+            ui = dashboard(*flags)
+            try:
+                ui.resize(34, 7)
+                ui.palette(b':herdr', b'Disabled: Enlarge to 60x12')
+                ui.quiet(b'\r')
+                ui.step(b'\x1b', b'q quit')
+                ui.resize(60, 12)
+                ui.palette(b':focus existing', b'Disabled: No matching registration')
+                ui.step(b'\x1b', b'q quit')
+                review(ui, b'new')
+                ui.step(b'\x1b', b'Herdr action cancelled')
+                ui.step(b'H', b'Page Down')
+                ui.step(b'y', b'Herdr action cancelled')
+                review(ui, b'new')
+                ui.quiet(b'\x1b[OHy')
+                ui.step(b'\x1b[I', b'q quit')
+                review(ui, b'new')
+                ui.resize(61, 12)
+                ui.step(b'y', b'Herdr action cancelled')
+                ui.resize(60, 12)
+                assert len(json.loads(run(*herd, 'tab', 'list'))['result']['tabs']) == 1
+                review(ui, b'new')
+                ui.step(b'y', b'Herdr w1 focused')
+                see('My notes', 'demo / Draft', 'Type open', wid)
+                view = action('focus')
+                review(ui, b'focus')
+                os.write(terminal, b'\r')
+                see('My notes', 'host-fixture>', absent=('Type open',))
+                action('focus', refused=True)
+                assert json.loads(run(bay, 'status', wid, '--json'))['phase'] == 'stopped'
+                active = action('new')
+                assert active['pane'] != view['pane']
+                see('Type open', wid)
+                run(*herd, 'tab', 'focus', original)
+                see('host-fixture>', absent=('Type open',))
+                ui.step(b'y', b'Herdr not confirmed')
+                assert json.loads(run(*herd, 'pane', 'get', first['pane_id']))['result']['pane']['focused']
+                run(*herd, 'tab', 'rename', active['tab'], 'Review later')
+                run(*herd, 'tab', 'focus', original)
+                see('My notes', 'Review later', 'host-fixture>', absent=('Type open',))
+                review(ui, b'focus')
+                ui.step(b'y', b'Herdr w1 focused')
+                see('Review later', 'Type open', wid)
+                ui.close()
+            except BaseException:
+                ui.abort()
+                raise
             run(*herd, 'tab', 'rename', active['tab'], 'Review later')
             run(*herd, 'tab', 'focus', original)
             see('My notes', 'Review later', 'host-fixture>', absent=('Type open',))
@@ -148,7 +215,16 @@ def exercise(base, bay, herdr):
             stale = action('new')
             see('Type open', wid)
             run(*herd, 'tab', 'focus', original)
-            run(bay, 'rename', 'new-name', '--id', wid)
+            ui = dashboard(*flags)
+            try:
+                review(ui, b'new')
+                run(bay, 'rename', 'new-name', '--id', wid)
+                ui.step(b'y', b'Herdr not confirmed')
+                assert len(json.loads(run(*herd, 'tab', 'list'))['result']['tabs']) == 2
+                ui.close()
+            except BaseException:
+                ui.abort()
+                raise
             action('focus', refused=True)
             options[-1] = '2'
             action('focus', refused=True)
@@ -165,13 +241,23 @@ def exercise(base, bay, herdr):
             action('focus', refused=True)
             untouched = json.loads(run(*herd, 'pane', 'get', first['pane_id']))['result']['pane']
             assert untouched['terminal_id'] == first['terminal_id'] and untouched['focused']
-        proc.terminate()
-        proc.wait(6)
-        socket.parent.rename(base / 'retired-server')
-        proc = start()
-        ready()
-        new = json.loads(run(*herd, 'workspace', 'create', '--cwd', base, '--focus'))['result']['root_pane']
-        assert new['workspace_id'] == 'w1'
+        ui = dashboard(*flags)
+        try:
+            ui.resize(120, 24)
+            ui.step(b'H', b'Confirm herdr-new', b'new-name', wid.encode())
+            proc.terminate()
+            proc.wait(6)
+            socket.parent.rename(base / 'retired-server')
+            proc = start()
+            ready()
+            new = json.loads(run(*herd, 'workspace', 'create', '--cwd', base, '--focus'))['result']['root_pane']
+            assert new['workspace_id'] == 'w1'
+            ui.step(b'y', b'Herdr not confirmed')
+            assert len(json.loads(run(*herd, 'tab', 'list'))['result']['tabs']) == 1
+            ui.close()
+        except BaseException:
+            ui.abort()
+            raise
         run(*herd, 'tab', 'create', '--workspace', 'w1', '--label', 'new-name / Draft', '--no-focus')
         action('focus', refused=True)
         assert json.loads(run(*herd, 'pane', 'get', new['pane_id']))['result']['pane']['focused']

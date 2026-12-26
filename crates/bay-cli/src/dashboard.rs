@@ -23,6 +23,7 @@ mod details;
 pub(crate) use details::pager;
 mod exchange;
 mod history;
+mod launch;
 mod palette;
 mod refresh;
 mod view;
@@ -636,6 +637,7 @@ impl Selection {
 
 fn snapshot(
     root: &Path,
+    destination: &launch::Destination,
     inventory: &mut Inventory,
     selection: &mut Selection,
     notice: &mut String,
@@ -651,7 +653,14 @@ fn snapshot(
     )?;
     let action = thread::scope(|scope| {
         let mut monitor = Monitor::new(scope, root);
-        choose(root, inventory, selection, notice, &mut monitor)
+        choose(
+            root,
+            destination,
+            inventory,
+            selection,
+            notice,
+            &mut monitor,
+        )
     })?;
     // Join the Git observer before opening any writer lock. A concurrently
     // spawned helper can inherit a flock until exec, even with CLOEXEC.
@@ -816,33 +825,29 @@ fn create_from_folder(root: &Path) -> Result<Option<uuid::Uuid>> {
 }
 
 pub(crate) fn browse(root: &Path, args: &[String]) -> Result<()> {
-    let (explicit, plain) = match args {
-        [] => (None, false),
-        [flag] if flag == "--plain" => (None, true),
-        [flag, id] if flag == "--id" => (Some(id.as_str()), false),
-        [a, b, id] if a == "--plain" && b == "--id" => (Some(id.as_str()), true),
-        [a, id, b] if a == "--id" && b == "--plain" => (Some(id.as_str()), true),
-        _ => {
-            return Err(crate::Error::Refused(
-                "usage: bay -i [--plain] [--id ID]".into(),
-            ));
-        }
-    };
+    let options = launch::Options::parse(args)?;
     require!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "bay -i needs a terminal; use bay list"
     );
     let mut inventory = Inventory::read(root)?;
     let mut selection = Selection {
-        index: initial(&inventory.items, explicit)?,
+        index: initial(&inventory.items, options.id.as_deref())?,
         ..Selection::default()
     };
-    if plain || std::env::var_os("TERM").is_some_and(|term| term == "dumb") {
+    if options.plain || std::env::var_os("TERM").is_some_and(|term| term == "dumb") {
         return details::plain::browse(root, inventory, selection);
     }
+    let destination = options.destination();
     let mut notice = String::new();
     loop {
-        let action = snapshot(root, &mut inventory, &mut selection, &mut notice)?;
+        let action = snapshot(
+            root,
+            &destination,
+            &mut inventory,
+            &mut selection,
+            &mut notice,
+        )?;
         if action == "quit" {
             return Ok(());
         }
@@ -1018,6 +1023,7 @@ fn save_effect(
 
 fn choose(
     root: &Path,
+    destination: &launch::Destination,
     inventory: &mut Inventory,
     selection: &mut Selection,
     notice: &mut String,
@@ -1095,7 +1101,8 @@ fn choose(
             && key.code == KeyCode::Char(':')
             && (key.modifiers - event::KeyModifiers::SHIFT).is_empty()
         {
-            let Some(key) = palette::show(inventory, selected, notice, monitor)? else {
+            let target = launch::Hint::new(destination, root, selected);
+            let Some(key) = palette::show(inventory, selected, notice, monitor, target)? else {
                 continue;
             };
             key
@@ -1207,6 +1214,15 @@ fn choose(
             _ if compact => (),
             KeyCode::Enter => pending = Some("open"),
             KeyCode::Char('u') if rust && key.modifiers.is_empty() => return Ok("updates"),
+            KeyCode::Char(c @ ('H' | 'F'))
+                if rust && (key.modifiers - event::KeyModifiers::SHIFT).is_empty() =>
+            {
+                *notice =
+                    launch::review(destination, root, selected.unwrap(), c, inventory, monitor)?;
+                // Keep the same visibility state if review lost terminal focus.
+                view.invalidate();
+                continue;
+            }
             KeyCode::Char('N') if rust => match rename_prompt(root, selected.unwrap()) {
                 Ok(Some(name)) => {
                     selection.label = Some(name);

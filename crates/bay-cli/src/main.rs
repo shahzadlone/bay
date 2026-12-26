@@ -70,6 +70,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay enroll NAME --empty --pi-binary FILE --entry pi [-- pi OPTIONS]
   bay                                    open from a binding or offer creation
   bay -i | --interactive [--id ID] [--plain]  browse workspaces; --plain is read-only
+  bay -i [--id ID] --herdr-socket PATH --herdr-workspace w1   opt in to Herdr actions
   bay list [--json] [--runtime] [--git]  JSON skips runtime checks unless --runtime or --git
   bay desktop snapshot [--git]           frozen read-only display for registered Rust Bays
   bay terminals | attach UUID            inspect terminals or rejoin an extra shell

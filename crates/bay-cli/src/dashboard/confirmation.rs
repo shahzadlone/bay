@@ -15,6 +15,12 @@ fn consequence(op: &str) -> &'static str {
     match op {
         "open" => "Resume the current terminal, or start the configured entry if none is running.",
         "start" => "Start the provider without opening an agent or terminal.",
+        "herdr-new" => {
+            "Create and focus a new Herdr tab. Review again inside it; type open there to start or join."
+        }
+        "herdr-focus" => {
+            "Focus the registered Herdr pane. No new tab, command or keystrokes. Check focus before typing."
+        }
         "rename" => {
             "Keep UUID, folder, files and history. A changed name requires fresh route approvals. Clear name search."
         }
