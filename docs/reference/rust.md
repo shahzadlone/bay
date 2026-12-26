@@ -638,6 +638,10 @@ In `bay -i`, **S** previews the configured Stop behavior, **C** requests one Sto
 
 If your multiplexer hides window titles, use `bay status --id UUID --compact` in a trusted host pane for a one-line indicator such as `amber / Draft | process | detached`. `LIVE` means edits reach the original immediately. Add `--git` for a local observation, not a fetch. Bind the command to the UUID, not the mutable name, and treat the output as text, never a shell command. It doesn't attach a client, prove pane ownership or approve an operation.
 
+For a trusted status integration, `bay status --id UUID --compact --json` returns a schema-1 snapshot: `workspace_id`, generation, name, mode (`original` or `copy`), barrier, phase, settings review and attention. Unlike full status it excludes launch arguments, host paths, account references and the owner record. The name is still visible. `attention` flags unknown state, pending or unavailable settings, or an exchange blocking a stopped workspace. It is not proof that Open will succeed.
+
+Git is opt-in. With `--git`, check `git_state` before using `git`: only `observed` carries a report. `not_requested`, `guest_custody` and `unavailable` mean no observation, not a clean tree. Check `kind` before interpreting `dirty`, and use `ahead` and `behind` only for `tracking: "tracked"`. `source: "local"` uses local references. If guest custody changes during inspection, discard the failed snapshot and refresh. Recheck identity and freshness before acting; this snapshot does not authorize input or focus.
+
 For a **new** Herdr tab, supply a name once at creation. Use the intended host session and workspace. This opens a labeled host tab, **not** a confined shell. Run `bay open --id UUID` there before starting an agent.
 
 ```sh

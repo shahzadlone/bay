@@ -68,7 +68,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay terminals | attach UUID            inspect terminals or rejoin an extra shell
   bay capacity ID                        inspect VM capacity
   bay status | plan [ID] [--json] [--git]  inspect; --git probes a Rust workspace locally
-  bay status [ID] --compact [--git]  one-line host indicator for a terminal or status bar
+  bay status [ID] --compact [--git] [--json]  one-line indicator or limited status for host clients
   bay status [ID] --tab-label        name and mode for a new tab; never rename existing tabs
   bay resources [ID] [--storage] [--json]  inspect scope and host or measure disk use
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
@@ -523,13 +523,13 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             Ok(())
         }
         "status" if rest.iter().any(|s| s == "--compact") => {
+            let git = rest.iter().any(|v| v == "--git");
+            let json = rest.iter().any(|v| v == "--json");
             require!(
-                rest == ["--compact"]
-                    || rest == ["--compact", "--git"]
-                    || rest == ["--git", "--compact"],
-                "usage: bay status [ID] --compact [--git]"
+                rest.len() == 1 + usize::from(git) + usize::from(json),
+                "usage: bay status [ID] --compact [--git] [--json]"
             );
-            dashboard::indicator(root, &ws, &cfg, rest.len() == 2)
+            dashboard::indicator(root, &ws, &cfg, git, json)
         }
         "status" | "plan" => {
             require!(

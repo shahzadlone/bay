@@ -36,11 +36,56 @@ fn local(ws: &Path, cfg: &Config, live: bool) -> Value {
     json!({"version":2,"id":cfg.id,"name":cfg.name,"phase":phase,"phase_observed":live,"barrier":cfg.barrier.kind,"image":cfg.barrier.image,"mode":cfg.workspace.mode,"network":cfg.network.mode,"binding":cfg.workspace.binding,"entry_kind":cfg.entry.kind,"generation":cfg.generation})
 }
 
-pub(crate) fn indicator(root: &Path, ws: &Path, cfg: &Config, git: bool) -> Result<()> {
-    let row = local(ws, cfg, true);
+pub(crate) fn indicator(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    git: bool,
+    structured: bool,
+) -> Result<()> {
+    let mut row = local(ws, cfg, true);
+    row["owner"] = cfg.owner.as_str().into();
     let phase = text(&row, "phase");
+    let blocked = exchange_block(ws, cfg, phase).is_some();
+    if structured {
+        let settings = preference_state(root, ws, cfg);
+        let guest = phase == "VM custody";
+        let (state, report) = if !git {
+            ("not_requested", Value::Null)
+        } else if guest {
+            ("guest_custody", Value::Null)
+        } else if phase == "unknown" {
+            ("unavailable", Value::Null)
+        } else {
+            match git_report(root, &row) {
+                Ok(Some(report)) => {
+                    // The shared probe parser defaults to guest provenance.
+                    // This adapter only observes the local tree in isolation.
+                    let mut report = serde_json::to_value(report)?;
+                    report["source"] = "local".into();
+                    ("observed", report)
+                }
+                Ok(None) | Err(_) => ("unavailable", Value::Null),
+            }
+        };
+        current(root, &row)?;
+        require!(
+            ws.join("machine.json").try_exists()? == guest,
+            "Guest custody changed; refresh status"
+        );
+        // Only explicitly public indicator fields. The dashboard row and
+        // full status include host paths, launch arguments and owner data.
+        return actions::output(&json!({
+            "schema":1, "workspace_id":cfg.id, "generation":cfg.generation,
+            "name":cfg.name, "mode":cfg.workspace.mode, "barrier":cfg.barrier.kind,
+            "phase":phase, "settings_review":settings,
+            "attention":phase == "unknown" || blocked || settings != "current",
+            "exchange_blocked":blocked,
+            "git_state":state, "git":report,
+        }));
+    }
     let observation = git.then(|| git_observation(root, &row));
-    let attention = if phase == "unknown" || exchange_block(ws, cfg, phase).is_some() {
+    let attention = if phase == "unknown" || blocked {
         " | check status"
     } else {
         ""
@@ -302,15 +347,22 @@ fn git_observation(root: &Path, row: &Value) -> Observation {
 }
 
 fn observe(root: &Path, row: &Value) -> Result<Observation> {
+    Ok(match git_report(root, row)? {
+        Some(report) => report.into_observation(),
+        None => ("guest holds latest files · stop to inspect".into(), None),
+    })
+}
+
+fn git_report(root: &Path, row: &Value) -> Result<Option<bay_core::git::Report>> {
     let cfg = current(root, row)?;
     let ws = root.join("workspaces").join(text(row, "id"));
     if ws.join("machine.json").try_exists()? {
-        return Ok(("guest holds latest files · stop to inspect".into(), None));
+        return Ok(None);
     }
     let report = crate::git::observe(&ws, cfg.workspace.original())?;
     current(root, row)?;
     require!(!ws.join("machine.json").try_exists()?, "guest started");
-    Ok(report.into_observation())
+    Ok(Some(report))
 }
 
 struct PriorSearch {

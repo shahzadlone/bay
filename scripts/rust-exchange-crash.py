@@ -42,6 +42,10 @@ def inspect_exchange(bay, env, host, plan, *, recovered=False):
             os.write(master, b'q')
             assert process.wait(5) == 0
             return
+        indicator = subprocess.check_output([bay, 'status', '--compact', '--json'],
+                                            cwd=host, env=env, timeout=5)
+        status = json.loads(indicator)
+        assert status['exchange_blocked'] and status['attention'] and plan.encode() not in indicator
         step(b'p', b'Esc back')
         assert b'Open blocked' in screen and plan.encode() in screen
         step(b'q', b'Enter open')

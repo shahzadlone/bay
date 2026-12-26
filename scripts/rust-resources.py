@@ -106,6 +106,13 @@ def exercise(bay, root, delegated):
         try:
             held = storage()
             assert held['project'] is None and held['private_home'] is None
+            snapshot = json.loads(run('status', '--compact', '--git', '--json', '--id', ident))
+            assert snapshot['git'] is None
+            if receipt == 'machine.json':
+                assert snapshot['phase'] == 'VM custody' and snapshot['git_state'] == 'guest_custody'
+            else:
+                assert snapshot['phase'] == 'unknown' and snapshot['git_state'] == 'unavailable'
+                assert snapshot['attention']
         finally:
             path.unlink()
     marker = ws / 'project/private-marker'
@@ -142,12 +149,41 @@ def exercise(bay, root, delegated):
     indicator = run('status', ident, '--compact', '--git')
     assert indicator.startswith('meter / Draft | process | stopped') and 'Git:' in indicator
     assert '\n' not in indicator and '\x1b' not in indicator and str(root) not in indicator
+    def status(*extra):
+        raw = run('status', '--json', ident, *extra, '--compact')
+        assert str(root) not in raw and 'private-marker' not in raw
+        data = json.loads(raw)
+        assert set(data) == {'schema', 'workspace_id', 'generation', 'name', 'mode', 'barrier',
+                             'phase', 'settings_review', 'attention', 'exchange_blocked', 'git_state', 'git'}
+        assert data['workspace_id'] == ident and data['mode'] == 'copy' and data['barrier'] == 'process'
+        return data
+    default = status()
+    assert default['git_state'] == 'not_requested' and default['git'] is None and not default['attention']
+    initial = status('--git')
+    assert initial['git_state'] == 'observed' and initial['git']['kind'] == 'none'
+    assert initial['git']['source'] == 'local'
+    prefs = ws / 'bay.toml'
+    saved = prefs.read_bytes()
+    try:
+        prefs.write_bytes(saved + b'\n[checkpoints]\nretain=9\n')
+        pending = status()
+        assert pending['attention'] and pending['settings_review'] == 'pending'
+        prefs.write_bytes(b'private-marker = [')
+        assert status()['settings_review'] == 'unavailable'
+    finally:
+        prefs.write_bytes(saved)
+    for extra in ('--json', '--compact', '--bad', '--tab-label'):
+        bad = subprocess.run([bay, 'status', ident, '--compact', '--json', extra],
+                             cwd=root, env=env, capture_output=True, timeout=5)
+        assert bad.returncode and not bad.stdout
     try:
         with pane('open', 'meter') as (send, expect, _, _):
             expect(b'Ctrl-]')
             send(b"python3 -IB -c 'a=bytearray(16<<20); print(\"private-\"+\"marker\"); input()'\r")
             expect(b'private-marker')
             assert run('status', '--compact', '--id', ident) == 'meter / Draft | process | running'
+            live_status = status()
+            assert live_status['phase'] == 'running' and live_status['generation'] == default['generation']
             scope = Path((ws / 'scope').read_text())
             with api['connect'](bay, env, ['resources_v1'], ['resources', ident]) as client:
                 reply, data, err = api['call'](client, binding)
@@ -271,6 +307,7 @@ def exercise(bay, root, delegated):
                 assert second['scope']['memory_bytes'] < first['scope']['memory_bytes']
             send(b'\x1d')
         assert run('status', '--compact', ident) == 'meter / Draft | process | detached'
+        assert status()['phase'] == 'detached'
         occupancy('detached')
         run('stop', 'meter')
         stopped()
@@ -288,12 +325,40 @@ def exercise(bay, root, delegated):
         def measure_live():
             return json.loads(run('resources', live, '--json', '--storage'))['project']
         assert measure_live()['apparent_bytes'] >= 25000
+        def live_indicator():
+            raw = run('status', live, '--compact', '--json', '--git')
+            assert str(original) not in raw and 'private-marker' not in raw
+            data = json.loads(raw)
+            assert data['workspace_id'] == live and data['mode'] == 'original'
+            return data
         original.rename(root / 'moved')
         original.mkdir(mode=0o700)
         assert measure_live() is None
+        missing = live_indicator()
+        assert missing['git_state'] == 'unavailable' and missing['git'] is None
         original.rmdir()
         (root / 'moved').rename(original)
         assert measure_live()['apparent_bytes'] >= 25000
+        def git(*args):
+            subprocess.run(['/usr/bin/git', *args], cwd=original, env=env,
+                           check=True, capture_output=True, timeout=5)
+        git('init', '-q', '-b', 'private-marker')
+        git('config', 'user.name', 'Test')
+        git('config', 'user.email', 'test@example.invalid')
+        git('add', 'work')
+        git('commit', '-qm', 'private-marker')
+        git('remote', 'add', 'origin', 'https://github.com/example/private-marker')
+        git('update-ref', 'refs/remotes/origin/private-marker', 'HEAD')
+        git('branch', '-u', 'origin/private-marker')
+        clean = live_indicator()['git']
+        assert clean['kind'] == 'github' and clean['tracking'] == 'tracked' and clean['observed_at']
+        assert clean['source'] == 'local'
+        assert clean['dirty'] == clean['ahead'] == clean['behind'] == 0
+        (original / 'work').write_text('after')
+        git('commit', '-qam', 'edited')
+        (original / 'private-marker').touch()
+        changed = live_indicator()['git']
+        assert changed['ahead'] == changed['dirty'] == 1 and changed['behind'] == 0
         print('Resources: stopped, cgroup CPU, two readers, freeze, live input, release and restart passed;',
               'memory controller:', first['scope']['memory_bytes'] is not None)
     finally:
