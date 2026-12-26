@@ -392,6 +392,16 @@ When the approved policy saves before Restore, Bay stages the current tree befor
 
 Check `before_save` in the `-n` output. `null` means no automatic save, including when the trees already match. Otherwise `expiring` lists checkpoint IDs that would leave the rolling history by count. A `byte_budget` can expire additional points once the actual size is known. History shows these IDs before the file changes. A change to the rolling order, pins, protected point or budget invalidates an outstanding save review. Preview again before confirming.
 
+**Browse without restoring.** Stop the Bay first. In History press **w** for saved workspace files or **W** for the saved host side. The first 256 entries include the root, modes, file lengths and escaped names, never link targets or contents. For the full list or a single file, use a private host terminal:
+
+```sh
+bay checkpoint browse POINT
+bay checkpoint browse POINT --host
+bay checkpoint browse POINT --text src/main.rs
+```
+
+Bay verifies the checkpoint before displaying it. No fallback to current files. `--text` can reveal private data in scrollback; it prints one escaped line for an independent UTF-8 file up to 64 KiB without NUL. Use the original project-relative path, not the escaped display spelling. Links and Git administration files are excluded from text inspection. Add `--host` to read only the saved host side. Neither view decrypts conversations or extracts files.
+
 **Compare before recovering.** In History press **d** on a paired point to compare its saved host with its saved Draft. This is read-only, including when you press **Y**. A changed `.` denotes root metadata. Paths include Git administrative files, unlike an Apply review.
 
 ```sh

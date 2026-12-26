@@ -317,6 +317,49 @@ pub fn saved_file(ws: &Path, id: &str, path: &str, limit: usize) -> Result<Vec<u
         .read_file(&store.objects, path, limit)
 }
 
+/// Inspect immutable checkpoint data without resolving any saved path on disk.
+/// A prior selection binds even the reusable `origin` alias to its manifest.
+pub struct SavedView {
+    tree: Tree,
+    objects: PathBuf,
+}
+
+pub fn browse(ws: &Path, id: &str, host: bool, expected: Option<&str>) -> Result<SavedView> {
+    let store = Store::read(ws)?;
+    let digest = store.manifest_digest(id)?;
+    check(
+        expected.is_none_or(|value| value == digest),
+        "checkpoint changed; reload History",
+    )?;
+    let manifest = store.verified(id)?;
+    let tree = if host {
+        manifest
+            .host
+            .ok_or(Error::Invalid("checkpoint has no saved host component"))?
+    } else {
+        manifest.into_workspace()?
+    };
+    Ok(SavedView {
+        tree,
+        objects: store.objects,
+    })
+}
+
+impl SavedView {
+    /// Returns the number of omitted entries. No file contents or link targets.
+    pub fn inventory(&self, out: &mut dyn std::io::Write, limit: usize) -> Result<usize> {
+        self.tree.write_inventory(out, limit)
+    }
+
+    /// Read one bounded, independent text file. Reverify object bytes on read:
+    /// the point may already have expired since inventory was inspected.
+    pub fn text(&self, path: &str) -> Result<String> {
+        let bytes = self.tree.read_file(&self.objects, path, 64 << 10)?;
+        check(!bytes.contains(&0), "saved text contains NUL")?;
+        String::from_utf8(bytes).map_err(|_| Error::Invalid("saved file is not UTF-8"))
+    }
+}
+
 pub fn verify_protected(ws: &Path) -> Result<()> {
     let store = Store::read(ws)?;
     store.verified(&store.state.protected)?;
@@ -343,7 +386,7 @@ pub fn review_seed(
     let seed = Tree::scan(path, None)?;
     seed.paths().for_each(inspect);
     if let Some(out) = inventory {
-        seed.write_inventory(out)?;
+        seed.write_inventory(out, usize::MAX)?;
     }
     Ok(SeedReview {
         root: seed.root,

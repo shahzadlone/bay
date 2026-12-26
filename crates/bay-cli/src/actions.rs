@@ -805,6 +805,37 @@ pub(crate) fn budget_limit(amount: &str) -> Result<Option<u64>> {
     Ok(Some(bytes))
 }
 
+#[derive(clap::Parser)]
+struct Browse {
+    id: String,
+    #[arg(long)]
+    host: bool,
+    #[arg(long)]
+    text: Option<String>,
+}
+
+fn browse(root: &Path, ws: &Path, args: &[String], generation: Option<u64>) -> Result<()> {
+    use clap::Parser;
+    use std::io::Write;
+    let request = Browse::try_parse_from(args).map_err(|e| Error::Refused(e.to_string()))?;
+    let guard = runtime::inspect_stopped(ws)?;
+    let cfg = config::load(root, ws)?;
+    require!(
+        generation.is_none_or(|g| g == cfg.generation),
+        "Workspace changed; review again"
+    );
+    let saved = bay_history::browse(ws, &request.id, request.host, None)?;
+    if let Some(path) = request.text {
+        let text = saved.text(&path)?;
+        drop(guard);
+        writeln!(std::io::stdout().lock(), "{}", text.escape_default())?;
+    } else {
+        drop(guard);
+        saved.inventory(&mut std::io::stdout().lock(), usize::MAX)?;
+    }
+    Ok(())
+}
+
 fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let retain = cfg.checkpoints.limit();
     match args {
@@ -861,7 +892,7 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             bay_history::pin(ws,id,cmd=="pin",false,retain)?;
         }
         [cmd,options @ ..] if cmd=="reset"=>return reset_history(ws,cfg,options),
-        _=>return Err(Error::Refused("checkpoint [--label LABEL | list | receipts | diff ID | verify ID|--all | extract ID --out NEW_DIRECTORY [--host] | pin ID | unpin ID | reset]".into())),
+        _=>return Err(Error::Refused("checkpoint [--label LABEL | list | receipts | browse ID [--host] [--text FILE] | diff ID | verify ID|--all | extract ID --out NEW_DIRECTORY [--host] | pin ID | unpin ID | reset]".into())),
     }
     Ok(())
 }
@@ -1063,6 +1094,9 @@ pub(crate) fn stopped_at(
     generation: Option<u64>,
     selected: Option<&bay_history::Point>,
 ) -> Result<()> {
+    if matches!(args,[cmd,sub,..] if cmd=="checkpoint" && sub=="browse") {
+        return browse(root, ws, &args[1..], generation);
+    }
     let inspecting = args.first().is_some_and(|cmd| cmd == "entry")
         && !args
             .get(1)

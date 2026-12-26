@@ -349,8 +349,8 @@ impl Tree {
 
     /// One line per reviewed path. Do not print content, link targets or
     /// per-file digests. Escape even printable Unicode to avoid bidi controls.
-    pub(crate) fn write_inventory(&self, out: &mut dyn io::Write) -> Result<()> {
-        for (name, entry) in &self.entries {
+    pub(crate) fn write_inventory(&self, out: &mut dyn io::Write, limit: usize) -> Result<usize> {
+        for (name, entry) in self.entries.iter().take(limit) {
             let (kind, size) = match &entry.kind {
                 Kind::Directory => ("directory", 0),
                 Kind::File(content) => ("file", content.size),
@@ -366,7 +366,7 @@ impl Tree {
             )?;
         }
         out.flush()?;
-        Ok(())
+        Ok(self.entries.len().saturating_sub(limit))
     }
 
     pub fn file_count(&self) -> usize {

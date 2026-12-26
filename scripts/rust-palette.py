@@ -157,6 +157,9 @@ def pointer(ui, ident):
 
 def history_pointer(ui, ident):
     ui.step(b'h', b'BAY / History   1/2', b'Protected')
+    frame = ui.step(b'w', b'Saved workspace files', b'saved-path', BACK)
+    assert b'saved-body' not in frame
+    ui.step(ESC, b'BAY / History   1/2')
     ui.quiet(b'\x1b[<35;6;5M\x1b[<0;6;3M\x1b[<0;6;6M')
     ui.step(b'\x1b[<0;6;5M', b'BAY / History   2/2', b'ID: origin')
     ui.quiet(b'\x1b[<0;6;5m\x1b[<0;6;5M')
@@ -818,7 +821,10 @@ def exercise(bay, base):
     ids = [run('enroll', name, '--empty', '--network', 'off', '--yes')
            for name in ('atlas', 'atlas-other')]
     target = ids[1]
+    saved_path = state / 'workspaces' / target.decode() / 'project/saved-path'
+    saved_path.write_text('saved-body')
     run('checkpoint', '--id', target, '--label', 'Pinned + encrypted session')
+    saved_path.unlink()
     before = [run('checkpoint', 'list', '--id', ident) for ident in ids]
     plain(bay, base, env, ids, run)
     run('rename', 'z-shell', '--id', target)

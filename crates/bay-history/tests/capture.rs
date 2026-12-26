@@ -75,6 +75,26 @@ fn old_points_keep_unknown_provenance_and_new_points_retain_their_own_lock() -> 
 }
 
 #[test]
+fn browse_checks_a_reused_beginning_and_reports_inventory_truncation() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    fs::write(ws.join("project/first"), "old")?;
+    save(&ws, "origin", None, None)?;
+    let original = &list(&ws)?[0].manifest_sha256;
+    let view = bay_history::browse(&ws, "origin", false, Some(original))?;
+    let mut out = Vec::new();
+    assert_eq!(view.inventory(&mut out, 1)?, 1);
+    assert_eq!(out.iter().filter(|&&b| b == b'\n').count(), 1);
+    fs::write(ws.join("project/first"), "new")?;
+    bay_history::reset(&ws, None, &bay_history::review_reset(&ws, None)?)?;
+    assert!(bay_history::browse(&ws, "origin", false, Some(original)).is_err());
+    assert_eq!(
+        bay_history::browse(&ws, "origin", false, None)?.text("first")?,
+        "new"
+    );
+    Ok(())
+}
+
+#[test]
 fn trial_selection_checks_omitted_aliases_and_limits_before_extraction() -> Result<()> {
     let (tmp, ws) = workspace()?;
     let project = ws.join("project");

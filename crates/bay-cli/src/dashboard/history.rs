@@ -290,6 +290,12 @@ fn help(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
         if ws.join("fork.json").try_exists()? {
             keys.push_str("A   Browse inherited checkpoints.\nV   Verify ancestry.\n");
         }
+        if point.tree_sha256.is_some() {
+            keys.push_str("w   Browse saved workspace paths (no contents).\n");
+        }
+        if point.host_sha256.is_some() {
+            keys.push_str("W   Browse saved host paths (no contents).\n");
+        }
         if point.coverage == "paired" {
             keys.push_str("d   Compare the saved host and Draft.\n");
         }
@@ -373,6 +379,35 @@ fn summary(p: &Point, live: bool, message: &str) -> String {
         writeln!(out, " {}", message.trim().escape_default()).unwrap();
     }
     out
+}
+
+fn browse(root: &Path, row: &Value, ws: &Path, point: &Point, host: bool) -> Result<()> {
+    let saved = {
+        let _lock = crate::runtime::inspect_stopped(ws)?;
+        current(root, row)?;
+        bay_history::browse(ws, &point.id, host, Some(&point.manifest_sha256))?
+    };
+    let mut out = Vec::new();
+    let omitted = saved.inventory(&mut out, 256)?;
+    let side = if host { "host" } else { "workspace" };
+    let title = format!("Saved {side} files");
+    let mut content = format!("Checkpoint {} · type / mode / bytes / path\n", point.id);
+    if omitted != 0 {
+        let flag = if host { " --host" } else { "" };
+        writeln!(
+            content,
+            "{omitted} entries omitted. Full list: bay checkpoint browse {}{flag} --id {}",
+            point.id,
+            text(row, "id")
+        )
+        .unwrap();
+    }
+    content.push_str(
+        &String::from_utf8(out)
+            .expect("escaped paths")
+            .replace('\t', "  "),
+    );
+    pager(&title, &content)
 }
 
 fn inspect(p: &Point, mut summary: String) -> Result<()> {
@@ -808,6 +843,11 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                 match inherited(root, row, &ws, op == 'V') {
                     Ok(content) => pager("Ancestry", &content)?,
                     Err(e) => message = format!(" Ancestry unavailable: {e}"),
+                }
+            }
+            KeyCode::Char(op @ ('w' | 'W')) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
+                if let Err(e) = browse(root, row, &ws, &points[at], op == 'W') {
+                    message = format!(" Saved files unavailable: {e}");
                 }
             }
             KeyCode::Char('d') => {

@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W5/W4 · Partial · Saved file browsing.** Linux debug `709ac4d396b068f399af2cab3f2c3ece2b087d81fe9b047462739cccb5d24405`. Run `cargo test --locked --offline -p bay-history --test capture`, `cargo test --locked --offline -p bay-cli --test draft -- browse_checkpoint paired_capture inventory_includes` and delegated `scripts/rust-palette.py --bay target/debug/bay`. A reused Beginning invalidated the selection; pending recovery blocked inspection. Escaped UTF-8 text passed at 64 KiB; oversize, NUL, invalid UTF-8, Git administration and links refused. In a disposable exchange-enabled Draft put one distinct file on each side and 260 extra empty files in the Draft. Save Paired, then Host. At each save use **h → W** and **h → w** in a 130×26 PTY. The sides stayed distinct, no bodies appeared, six omitted entries were reported for the paired workspace (262 via CLI), and Host alone had no workspace fallback. No extraction or writes to either tree. This is stopped inspection, not a live filesystem browser.
+
 **W5/R4 · Partial · [Checkpoint provenance](reference/rust.md#save-and-bring-back-work).** Linux debug `484a5d7669`, host SHA-256 `1959983611d0157b90f92afdbe44ec079f8d77a8e2e47c116279ea1b00bf7876`. Repeat in disposable delegated scopes:
 
 ```sh

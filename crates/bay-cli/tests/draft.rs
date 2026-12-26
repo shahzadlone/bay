@@ -6093,6 +6093,67 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
 }
 
 #[test]
+fn browse_checkpoint_is_escaped_bounded_and_never_reads_the_current_project() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let dir = ws.join("project");
+    fs::create_dir(dir.join(".git")).unwrap();
+    for (file, bytes) in [
+        ("name\nsplit", &b"private\x1b[2J\n"[..]),
+        (".git/config", b"git"),
+        ("binary", b"a\0b"),
+        ("invalid", b"\xff"),
+        ("linked", b"old"),
+    ] {
+        fs::write(dir.join(file), bytes).unwrap();
+    }
+    fs::write(dir.join("limit"), vec![b'x'; 65536]).unwrap();
+    fs::write(dir.join("oversize"), vec![b'x'; 65537]).unwrap();
+    fs::hard_link(dir.join("linked"), dir.join("alias")).unwrap();
+    symlink("hello", dir.join("link")).unwrap();
+    let id = f.ok(&["checkpoint"]);
+    fs::write(dir.join("name\nsplit"), "newer").unwrap();
+    let args = ["checkpoint", "browse", &id];
+    let inventory = f.ok(&args);
+    assert!(
+        inventory.contains(r"name\nsplit")
+            && inventory.contains(".git/config")
+            && !inventory.contains("private")
+    );
+    assert_eq!(
+        f.ok(&["checkpoint", "browse", &id, "--text", "name\nsplit"]),
+        r"private\u{1b}[2J\n"
+    );
+    assert_eq!(
+        f.ok(&["checkpoint", "browse", &id, "--text", "limit"])
+            .len(),
+        65536
+    );
+    for name in [
+        "binary",
+        "invalid",
+        "alias",
+        "linked",
+        "link",
+        "oversize",
+        ".git/config",
+        "../hello",
+        "missing",
+        "/hello",
+    ] {
+        let failure = f.run(&["checkpoint", "browse", &id, "--text", name]);
+        assert!(!failure.status.success() && failure.stdout.is_empty());
+    }
+    f.bad(&["checkpoint", "browse", &id, "--host"]);
+    let marker = ws.join("history/capture");
+    fs::write(&marker, "pending").unwrap();
+    f.bad(&args);
+    assert_eq!(read(&marker), "pending");
+    assert_eq!(read(&dir.join("name\nsplit")), "newer");
+}
+
+#[test]
 fn paired_capture_keeps_divergent_trees_without_moving_protection() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -6158,6 +6219,18 @@ fn paired_capture_keeps_divergent_trees_without_moving_protection() {
     fs::write(&draft, "not saved").unwrap();
     fs::write(&host, "also newer").unwrap();
     assert_eq!(f.json(&["checkpoint", "diff", id, "--paired"]), pair);
+    assert_eq!(
+        f.ok(&["checkpoint", "browse", id, "--text", "hello"]),
+        "draft only"
+    );
+    assert_eq!(
+        f.ok(&["checkpoint", "browse", id, "--host", "--text", "hello"]),
+        "host only"
+    );
+    assert!(
+        !f.ok(&["checkpoint", "browse", id, "--host"])
+            .contains("draft-only")
+    );
     let host_diff = f.json(&["checkpoint", "diff", "origin", id, "--host"]);
     assert_eq!(host_diff["added"], serde_json::json!(["host-only"]));
     let draft_diff = f.json(&["checkpoint", "diff", id, &keep]);
