@@ -151,8 +151,10 @@ impl Operation {
             Self::Restore => "session restore",
         };
         let next = match self {
-            Self::Verify => "Wait for the other operation to finish, then retry verification.",
-            _ => "Check each workspace's state and preview again before confirming.",
+            Self::Verify => {
+                "[retry=read] Wait for the other operation to finish, then retry verification."
+            }
+            _ => "[retry=review] Check each workspace's state and preview again before confirming.",
         };
         Error::Refused(format!("{resource} busy: {action} did not run. {next}"))
     }

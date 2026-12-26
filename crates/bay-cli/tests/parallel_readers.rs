@@ -131,7 +131,9 @@ fn independent_session_checks_share_registry_but_exclude_restore() {
     .concat();
     let error = lab.refused(&approve);
     assert!(
-        error.contains("[registry_busy]") && error.contains("session restore did not run"),
+        error.contains("[registry_busy]")
+            && error.contains("session restore did not run")
+            && error.contains("[retry=review]"),
         "{error}"
     );
     let sessions = lab
@@ -166,7 +168,9 @@ fn writer_contention_is_not_a_verification_result() {
     ] {
         let error = lab.refused(args);
         assert!(
-            error.contains("[registry_busy]") && error.contains("checkpoint verify did not run"),
+            error.contains("[registry_busy]")
+                && error.contains("checkpoint verify did not run")
+                && error.contains("[retry=read]"),
             "{error}"
         );
         assert!(!error.contains(lab.root.to_str().unwrap()));
