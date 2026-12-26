@@ -35,11 +35,14 @@ class Host:
                     'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}
         self.owner = self.run('init')
 
-    def run(self, *args, refused=False):
+    def run(self, *args, refused=None):
         result = subprocess.run([self.binary, *args], cwd=self.home, env=self.env,
                                 capture_output=True, text=True, timeout=30)
-        require(result.returncode > 0 if refused else result.returncode == 0,
+        require(result.returncode == int(refused is not None),
                 f'{self.home.name}: {args[0]} unexpected exit {result.returncode}: {result.stderr}')
+        if refused is not None:
+            require(not result.stdout and refused in result.stderr,
+                    f'{self.home.name}: {args[0]} did not refuse for {refused!r}')
         return result.stdout.strip()
 
     def workspace(self, ident):
@@ -50,23 +53,29 @@ class Host:
         self.run('verify', '--key', key, archive)
         return digest(archive)
 
-    def recover(self, key, archive, original, expected, points):
+    def recover(self, key, archive, original, expected, points, pinned):
         args = ['fork', 'recovered', '--key', key, archive]
         preview = json.loads(self.run(*args, '-n'))
         require(preview['fork']['source'] == original, 'wrong recovery source')
         ident = self.run(*args, '--confirm', preview['plan_id'])
-        self.run(*args, '--confirm', preview['plan_id'], refused=True)
+        self.run(*args, '--confirm', preview['plan_id'], refused='workspace name already in use')
         ws = self.workspace(ident)
         recovered = inventory(ws)
         require(ident != original and recovered == expected, 'work or identity mismatch')
         plan = json.loads(self.run('plan', ident))
         require(plan['network'] == 'off' and plan['entry_kind'] == 'shell'
                 and not plan['binding'] and plan['mode'] == 'copy', 'inherited authority')
-        self.run('apply', '--id', ident, '-n', refused=True)
+        self.run('apply', '--id', ident, '-n', refused='no approved exchange')
         require(not json.loads(self.run('policy', 'list', '--id', ident)), 'inherited grant')
         require(json.loads(self.run('ancestry', '--id', ident))['points'] == points,
                 'changed source history or pin membership')
-        self.run('checkpoint', 'verify', 'origin', '--id', ident)
+        self.run('ancestry', '--id', ident, '--verify')
+        self.run('checkpoint', 'verify', '--all', '--id', ident)
+        point, = (row['id'] for row in points if row['pinned'])
+        saved = self.home / 'saved'
+        saved.mkdir()
+        self.run('ancestry', '--id', ident, point, '--out', saved)
+        require(inventory(saved, ('.',)) == pinned, 'pin extraction mismatch')
         return ident, fingerprint(recovered)
 
 
@@ -85,13 +94,17 @@ def exercise(base, previous, candidate):
     ws = old.workspace(source)
     old.run('policy', 'grant-model', 'local', '--url', 'http://127.0.0.1:48891/v1/chat/completions',
             '--model', 'fixture', '--ttl', '15m', '--id', source)
+    (ws / 'project/pin-only').write_text('unique to the pinned tree')
+    pinned = inventory(ws / 'project', ('.',))
     point = old.run('checkpoint', '--id', source, '--label', 'before upgrade')
     pin = ['checkpoint', 'pin', point, '--id', source]
     old.run(*pin, '--confirm', json.loads(old.run(*pin, '-n'))['plan_id'])
+    (ws / 'project/pin-only').unlink()
     (ws / 'project/untracked').write_text('after last save')
     (ws / 'home/note').write_text('prior private note')
     before = inventory(ws)
     points = json.loads(old.run('checkpoint', 'list', '--id', source))
+    require([row['id'] for row in points if row['pinned']] == [point], 'wrong pinned point')
     key, wrong, archive = base / 'key', base / 'wrong', base / 'before.bay'
     old.run('keygen', key)
     old.run('keygen', wrong)
@@ -105,7 +118,7 @@ def exercise(base, previous, candidate):
     old.home.rename(base / 'withheld')
     project.rename(base / 'offline')
     new = Host(base, candidate, 'candidate')
-    new.run('fork', 'recovered', '--key', wrong, archive, '-n', refused=True)
+    new.run('fork', 'recovered', '--key', wrong, archive, '-n', refused='archive authentication failed')
     require(json.loads(new.run('list', '--json')) == [], 'wrong key published a workspace')
     review = ['fork', 'recovered', '--key', key, archive]
     plan = json.loads(new.run(*review, '-n'))
@@ -118,18 +131,14 @@ def exercise(base, previous, candidate):
             and changed['fork']['home'] != plan['fork']['home']
             and changed['fork']['project'] == plan['fork']['project'],
             'substitution must be independently valid and change private state only')
-    new.run(*review, '--confirm', plan['plan_id'], refused=True)
-    new.run(*review, '--sha256', checksum, '-n', refused=True)
+    new.run(*review, '--confirm', plan['plan_id'], refused='fork review expired')
+    new.run(*review, '--sha256', checksum, '-n', refused='archive SHA-256 differs from the supplied receipt')
     require(json.loads(new.run('list', '--json')) == [] and digest(archive) == other_hash,
             'stale review published or modified the replacement')
     archive.rename(alternate)
     held.rename(archive)
-    ident, candidate_tree = new.recover(key, archive, source, before, points)
+    ident, candidate_tree = new.recover(key, archive, source, before, points, pinned)
     current = new.workspace(ident)
-    saved = base / 'saved'
-    saved.mkdir()
-    new.run('ancestry', '--id', ident, point, '--out', saved)
-    require(inventory(saved, ('.',)) == inventory(base / 'offline', ('.',)), 'pin extraction mismatch')
     new.run('exec', ident, '--', '/bin/sh', '-ec',
             'test "$(cat tracked)" = C; printf next > candidate; printf updated > ~/note; sync -f .; sync -f ~')
     later = inventory(current)
@@ -141,10 +150,11 @@ def exercise(base, previous, candidate):
     rollback = Host(base, previous, 'rollback')
     require(len({old.owner, new.owner, rollback.owner}) == 3, 'registry owner reused')
     require(digest(archive) == checksum, 'pre-upgrade archive overwritten')
-    restored, rollback_tree = rollback.recover(key, archive, source, before, points)
+    restored, rollback_tree = rollback.recover(key, archive, source, before, points, pinned)
     rollback.run('exec', restored, '--', '/bin/sh', '-ec',
                  'test ! -e candidate; test "$(cat ~/note)" = "prior private note"; test -x link')
     rescue = Host(base, candidate, 'rescue')
+    require(len({old.owner, new.owner, rollback.owner, rescue.owner}) == 4, 'rescue owner reused')
     require(digest(post) == post_hash, 'post-upgrade archive overwritten')
     rescue.run('import', '--key', key, '--out', base / 'inert', post)
     inert = inventory(base / 'inert')
@@ -155,7 +165,7 @@ def exercise(base, previous, candidate):
         'inventory_sha256': {'prior': fingerprint(before), 'candidate': candidate_tree,
                              'rollback': rollback_tree, 'later': fingerprint(later), 'inert': fingerprint(inert)},
         'ancestry_points': len(points), 'pinned_extraction_verified': True,
-        'refused': ['wrong_key', 'changed_archive', 'wrong_archive_pin', 'approval_replay', 'host_apply'],
+        'refused': ['wrong_key', 'changed_archive', 'wrong_archive_pin', 'occupied_fork_name', 'host_apply'],
         'independent_owners': True, 'inherited_grants': False,
     }
 
@@ -169,18 +179,22 @@ def main():
     args = parser.parse_args()
     require(os.getuid() != 0, 'use an ordinary account')
     require(args.previous_sha256 != args.candidate_sha256, 'two distinct builds required')
-    for binary, expected in [(args.previous, args.previous_sha256), (args.candidate, args.candidate_sha256)]:
+    hosts = [(args.previous.resolve(strict=True), args.previous_sha256),
+             (args.candidate.resolve(strict=True), args.candidate_sha256)]
+    for binary, expected in hosts:
         require(digest(binary) == expected, 'untrusted binary digest')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-rollback-') as folder:
-        report = exercise(Path(folder), args.previous.resolve(), args.candidate.resolve())
+        report = exercise(Path(folder), hosts[0][0], hosts[1][0])
+    for binary, expected in hosts:
+        require(digest(binary) == expected, 'host changed during rollback drill')
     if args.receipt:
         report.update(previous_sha256=args.previous_sha256, candidate_sha256=args.candidate_sha256,
                       runner_sha256=digest(Path(__file__)), cleanup='complete')
         with args.receipt.open('x') as stream:
             print(json.dumps(report, sort_keys=True), file=stream)
     print('Cold rollback: old -> candidate -> independent old fork; both archives recovered')
-    print('Dirty Git, private home, pinned ancestry, wrong key, substituted archive, replay and authority checks passed')
+    print('Dirty Git, private home, pinned ancestry, wrong key, substituted archive, occupied name and authority checks passed')
 
 
 if __name__ == '__main__':
