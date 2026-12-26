@@ -145,13 +145,26 @@ fn display(
     }
 }
 
-pub(super) fn compare(ws: &Path, point: &Point) -> Result<()> {
-    let plan = bay_history::saved_diff(ws, &point.id, None, false)?;
+pub(super) fn compare(ws: &Path, point: &Point, parent: bool) -> Result<()> {
+    let guard = runtime::inspect_stopped(ws)?;
+    let (plan, label) = if parent {
+        let comparison = bay_history::parent_diff(ws, &point.id)?;
+        (
+            comparison.changes,
+            format!(" Parent {} -> selected", comparison.parent),
+        )
+    } else {
+        (
+            bay_history::saved_diff(ws, &point.id, None, false)?,
+            " Saved host -> saved Draft".into(),
+        )
+    };
     require!(
         plan.manifest_sha256 == point.manifest_sha256,
         "Checkpoint changed; reload first"
     );
-    display(" Saved host -> saved Draft", &point.id, &plan, None)?;
+    drop(guard);
+    display(&label, &point.id, &plan, None)?;
     Ok(())
 }
 

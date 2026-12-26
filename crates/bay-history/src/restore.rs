@@ -99,10 +99,44 @@ pub fn saved_diff(ws: &Path, from: &str, to: Option<&str>, host: bool) -> Result
         Some(point) => point.workspace_tree()?,
         None => left.workspace_tree()?,
     };
+    saved_changes(store, to.unwrap_or(from), before, after)
+}
+
+#[derive(Serialize)]
+pub struct ParentDiff {
+    pub parent: String,
+    pub checkpoint: String,
+    #[serde(flatten)]
+    pub changes: Preview,
+}
+
+/// Never substitute a nearby retained row for an expired or host-only parent.
+pub fn parent_diff(ws: &Path, id: &str) -> Result<ParentDiff> {
+    let store = Store::read(ws)?;
+    let selected = store.verified(id)?;
+    let after = selected.workspace_tree()?;
+    let prior = selected
+        .parent
+        .as_deref()
+        .ok_or(Error::Invalid("Beginning has no parent"))?;
+    let parent = store.verified(prior)?;
+    let before = parent
+        .tree
+        .as_ref()
+        .ok_or(Error::Invalid("parent has no saved workspace"))?;
+    let changes = saved_changes(store, id, before, after)?;
+    Ok(ParentDiff {
+        parent: parent.id,
+        checkpoint: selected.id,
+        changes,
+    })
+}
+
+fn saved_changes(store: Store, id: &str, before: &Tree, after: &Tree) -> Result<Preview> {
     let mut changes = before.changes(after);
     changes.before_sha256 = before.digest()?;
     changes.after_sha256 = after.digest()?;
-    changes.manifest_sha256 = store.manifest_digest(to.unwrap_or(from))?.to_owned();
+    changes.manifest_sha256 = store.manifest_digest(id)?.to_owned();
     changes.history_id = store.state.history_id;
     changes.logical_bytes = after.bytes()?;
     Ok(changes)

@@ -414,12 +414,15 @@ Bay verifies the checkpoint before displaying it. No fallback to current files. 
 
 ```sh
 bay checkpoint diff POINT           # current workspace -> saved workspace
+bay checkpoint diff POINT --parent  # previous saved workspace -> selected saved workspace
 bay checkpoint diff POINT --paired  # saved host -> saved Draft
 bay checkpoint diff A B             # saved workspace A -> saved workspace B
 bay checkpoint diff A B --host      # saved host A -> saved host B
 ```
 
-Only the first form compares current content. A missing host component is an error, never a request to read the current host instead.
+Only the first form compares current content. The saved-only comparisons require a stopped Bay but not its current original folder; pass `--id UUID` from elsewhere. An interrupted capture blocks inspection without running cleanup. A missing host component is an error, never a request to read the current host instead.
+
+**What changed between saves?** In History press **D** (uppercase) for the same comparison as `--parent`. Bay verifies both saved points, even when a filter hides the parent. Additions and removals run from the immediate parent to the selected checkpoint, including ignored files and Git metadata. This does not identify the writer or prove what a particular agent turn did. Beginning has no parent. If the parent expired or either point is host-only, choose two retained workspace IDs explicitly. Bay never silently skips a missing save.
 
 ### Encrypted conversation checkpoints
 

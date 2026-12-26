@@ -294,6 +294,7 @@ fn help(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
             keys.push_str("A   Browse inherited checkpoints.\nV   Verify ancestry.\n");
         }
         if point.tree_sha256.is_some() {
+            keys.push_str("D   Compare parent -> selected saved workspace. No turn attribution.\n");
             keys.push_str("w   Browse saved workspace paths (no contents).\n");
             keys.push_str("x   Read one saved workspace text file by path.\n");
         }
@@ -891,8 +892,8 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     message = format!(" Saved files unavailable: {e}");
                 }
             }
-            KeyCode::Char('d') => {
-                if let Err(e) = recovery::compare(&ws, &points[at]) {
+            KeyCode::Char(op @ ('d' | 'D')) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
+                if let Err(e) = recovery::compare(&ws, &points[at], op == 'D') {
                     message = format!(" Comparison unavailable: {e}");
                 }
             }

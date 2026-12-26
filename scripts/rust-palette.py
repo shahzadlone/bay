@@ -528,6 +528,9 @@ def narrow_recovery(bay, base, env, run):
             ui.resize(width, 12)
             ui.step(b'h', b'BAY / History')
             if not live:
+                frame = ui.step(b'D', b'Parent origin -> selected', b'CHANGE  long-', b'No Apply or Restore')
+                assert b'unsaved' not in frame and b'confirm restore' not in frame
+                ui.step(b'Y', b'BAY / History')
                 ui.step(b'X', b'Read saved host text', b'Esc cancels')
                 frame = ui.step(name.encode() + ENTER, b'Saved host text', b'1 | original', BACK)
                 assert b'edited' not in frame and b'unsaved' not in frame

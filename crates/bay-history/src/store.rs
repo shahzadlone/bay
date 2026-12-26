@@ -246,7 +246,7 @@ pub(crate) struct Manifest {
     history_id: String,
     sequence: u64,
     pub id: String,
-    parent: Option<String>,
+    pub parent: Option<String>,
     cause: String,
     reason: Option<String>,
     // Older v1 readers reject unknown fields even when the value is false.

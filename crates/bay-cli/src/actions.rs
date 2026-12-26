@@ -840,6 +840,35 @@ fn browse(root: &Path, ws: &Path, args: &[String], generation: Option<u64>) -> R
     Ok(())
 }
 
+fn compare_saved(root: &Path, ws: &Path, args: &[String], generation: Option<u64>) -> Result<()> {
+    let guard = runtime::inspect_stopped(ws)?;
+    let cfg = config::load(root, ws)?;
+    require!(
+        generation.is_none_or(|g| g == cfg.generation),
+        "Workspace changed; review again"
+    );
+    let diff = match args {
+        [id, flag] if flag == "--parent" => {
+            let comparison = bay_history::parent_diff(ws, id)?;
+            drop(guard);
+            return output(&comparison);
+        }
+        [id, flag] if flag == "--paired" => bay_history::saved_diff(ws, id, None, false)?,
+        [from, to, opts @ ..]
+            if !to.starts_with('-') && (opts.is_empty() || opts == ["--host"]) =>
+        {
+            bay_history::saved_diff(ws, from, Some(to), !opts.is_empty())?
+        }
+        _ => {
+            return Err(Error::Refused(
+                "checkpoint diff ID [--parent | --paired | TO [--host]]".into(),
+            ));
+        }
+    };
+    drop(guard);
+    output(&diff)
+}
+
 fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let retain = cfg.checkpoints.limit();
     match args {
@@ -878,10 +907,6 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             return output(&bay_history::set_budget(ws,&review)?)
         }
         [cmd,id] if cmd=="diff"=>return output(&bay_history::preview(ws,id)?),
-        [cmd,id,flag] if cmd=="diff" && flag=="--paired"=>return output(&bay_history::saved_diff(ws,id,None,false)?),
-        [cmd,from,to,opts @ ..] if cmd=="diff" && !to.starts_with('-') && (opts.is_empty() || opts==["--host"])=>{
-            return output(&bay_history::saved_diff(ws,from,Some(to),!opts.is_empty())?)
-        }
         [cmd,id,flag,path,options @ ..] if cmd=="extract" && flag=="--out"=>{
             return extract(ws,cfg,id,Path::new(path),options)
         }
@@ -1112,6 +1137,9 @@ pub(crate) fn stopped_at(
 ) -> Result<()> {
     if matches!(args,[cmd,sub,..] if cmd=="checkpoint" && sub=="browse") {
         return browse(root, ws, &args[1..], generation);
+    }
+    if matches!(args,[cmd,sub,_,_,..] if cmd=="checkpoint" && sub=="diff") {
+        return compare_saved(root, ws, &args[2..], generation);
     }
     let inspecting = args.first().is_some_and(|cmd| cmd == "entry")
         && !args

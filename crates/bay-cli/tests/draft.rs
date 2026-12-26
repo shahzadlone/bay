@@ -6212,6 +6212,76 @@ fn browse_checkpoint_is_escaped_bounded_and_never_reads_the_current_project() {
 }
 
 #[test]
+fn saved_changes_do_not_need_the_live_original_or_run_cleanup() {
+    let mut f = Fixture::new();
+    for path in [f._dir.path(), &f.src] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let id = f.ok(&[
+        "enroll",
+        "live",
+        "--from",
+        ".",
+        "--quiesced",
+        "--live",
+        "--yes",
+    ]);
+    fs::write(f.src.join("hello"), "more work").unwrap();
+    let point = f.ok(&["checkpoint"]);
+    let away = f._dir.path().join("away");
+    fs::rename(&f.src, &away).unwrap();
+    f.src = away;
+    let delta = ["checkpoint", "diff", &point, "--parent", "--id", &id];
+    let pair = ["checkpoint", "diff", "origin", &point, "--id", &id];
+    assert_eq!(f.json(&delta)["modified"], serde_json::json!(["hello"]));
+    assert_eq!(f.json(&pair)["modified"], serde_json::json!(["hello"]));
+    let marker = f.root.join("workspaces").join(&id).join("history/capture");
+    fs::write(&marker, "pending").unwrap();
+    for args in [delta, pair] {
+        f.bad(&args);
+        assert_eq!(read(&marker), "pending");
+    }
+}
+
+#[test]
+fn saved_changes_never_skip_a_host_only_or_expired_parent() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let host = ["checkpoint", "create", "--scope", "host", "--quiesced"];
+    let review = f.json(&[&host[..], &["-n"]].concat());
+    let only = f.ok(&[
+        &host[..],
+        &["--confirm", review["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let save = || f.ok(&["checkpoint"]);
+    let child = save();
+    for id in [&only, &child] {
+        f.bad(&["checkpoint", "diff", id, "--parent"]);
+    }
+    let next = save();
+    assert_eq!(
+        f.json(&["checkpoint", "diff", &next, "--parent"])["parent"],
+        child
+    );
+    save();
+    save();
+    let inventory = f.json(&["checkpoint", "list"]);
+    assert!(
+        inventory
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == next)
+    );
+    let result = f.run(&["checkpoint", "diff", &next, "--parent"]);
+    assert!(
+        !result.status.success() && String::from_utf8_lossy(&result.stderr).contains("expired")
+    );
+    assert!(ws.join("project/hello").is_file());
+}
+
+#[test]
 fn paired_capture_keeps_divergent_trees_without_moving_protection() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -6293,6 +6363,15 @@ fn paired_capture_keeps_divergent_trees_without_moving_protection() {
     assert_eq!(host_diff["added"], serde_json::json!(["host-only"]));
     let draft_diff = f.json(&["checkpoint", "diff", id, &keep]);
     assert_eq!(draft_diff["removed"], serde_json::json!(["draft-only"]));
+    let delta = f.json(&["checkpoint", "diff", id, "--parent"]);
+    assert_eq!(delta["parent"], keep);
+    assert_eq!(delta["checkpoint"], id);
+    assert_eq!(delta["added"], draft_diff["removed"]);
+    assert_eq!(delta["before_sha256"], points[1]["tree_sha256"]);
+    assert_eq!(delta["after_sha256"], points[0]["tree_sha256"]);
+    assert_eq!(delta["manifest_sha256"], points[0]["manifest_sha256"]);
+    f.bad(&["checkpoint", "diff", "origin", "--parent"]);
+    f.bad(&["checkpoint", "diff", id, "--parent", "--host"]);
     f.bad(&["checkpoint", "diff", &keep, "--paired"]);
     f.bad(&["checkpoint", "diff", id, &keep, "--host"]);
     let review_dir = f._dir.path().join("review");
