@@ -92,6 +92,56 @@ fn effective_empty_delay_tracks_hidden_presets_and_inactive_overrides() -> Resul
 }
 
 #[test]
+fn field_explanation_falls_back_to_preset_only_without_a_lower_duration() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (root, ws) = registry(&dir)?;
+    let text = preferences_for("shell");
+    let active = resolve(&root, &text, 1)?;
+    let explain = |key| explain_sources(&root, &ws, &active, Some(key));
+    let delay = "lifecycle.empty_grace_seconds";
+    store::put(&ws.join("bay.toml"), text.as_bytes())?;
+    let implicit = explain(delay)?;
+    assert_eq!(implicit["source"], "lifecycle.empty_preset");
+    assert_eq!(implicit["candidate"], 0);
+    assert_eq!(implicit["pending"], false);
+    let local = text
+        + "[lifecycle]\nempty_grace_seconds=0\nempty_preset='gentrix'\non_detach='stop'\nidle_shutdown_minutes=5\n[checkpoints]\ninterval_minutes=2\nallow_pinning=false\n";
+    store::put(&ws.join("bay.toml"), local.as_bytes())?;
+    let zero = explain(delay)?;
+    assert_eq!(zero["source"], "bay.toml");
+    assert_eq!(zero["candidate"], 0);
+    assert_eq!(
+        zero["without_override"],
+        serde_json::json!({"source":"lifecycle.empty_preset","value":600})
+    );
+    for key in [
+        "lifecycle.empty_preset",
+        "lifecycle.on_detach",
+        "lifecycle.idle_shutdown_minutes",
+        "checkpoints.interval_minutes",
+        "checkpoints.allow_pinning",
+    ] {
+        let result = explain(key)?;
+        assert_eq!(
+            result["without_override"]["value"], result["active"],
+            "{key}"
+        );
+        assert_eq!(result["without_override"]["source"], "built-in");
+        assert_ne!(result["candidate"], result["active"]);
+    }
+    store::put(
+        &root.join("defaults.toml"),
+        b"[lifecycle]\nempty_grace_seconds=90\n",
+    )?;
+    let inherited = explain(delay)?;
+    assert_eq!(
+        inherited["without_override"],
+        serde_json::json!({"source":"defaults.toml","value":90})
+    );
+    Ok(())
+}
+
+#[test]
 fn session_opt_outs_follow_policy_layers_and_never_permit_plaintext() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let (root, ws) = registry(&dir)?;

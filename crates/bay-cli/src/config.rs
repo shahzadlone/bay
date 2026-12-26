@@ -216,13 +216,17 @@ pub(crate) struct Lifecycle {
 }
 
 impl Lifecycle {
+    fn preset_grace(&self) -> u64 {
+        if self.empty_preset.as_deref() == Some("gentrix") {
+            600
+        } else {
+            0
+        }
+    }
+
     pub(crate) fn grace(&self) -> u64 {
         self.empty_grace_seconds
-            .unwrap_or(if self.empty_preset.as_deref() == Some("gentrix") {
-                600
-            } else {
-                0
-            })
+            .unwrap_or_else(|| self.preset_grace())
     }
 
     pub(crate) fn summary(&self) -> serde_json::Value {
@@ -687,11 +691,39 @@ impl Config {
 // Record only explicit session policy sources in locks. Otherwise resolving
 // unchanged preferences would invalidate approvals and flag settings drift.
 fn policy_source<'a>(origins: &'a Origins, key: &str) -> Option<&'a str> {
-    origins.get(key).map(String::as_str).or_else(|| {
-        Checkpoints::SESSION_FIELDS
+    origins.get(key).map(String::as_str).or_else(|| match key {
+        "lifecycle.empty_preset" => Some("built-in"),
+        "lifecycle.empty_grace_seconds" => Some("lifecycle.empty_preset"),
+        _ => Checkpoints::SESSION_FIELDS
             .contains(&key)
-            .then_some("built-in")
+            .then_some("built-in"),
     })
+}
+
+// Include defaults supplied by deserialization, without serializing them into
+// preferences or a historical lock. A preset delay is derived, not a layer.
+fn implicit_layer(key: &str) -> Option<serde_json::Value> {
+    match key {
+        "lifecycle.empty_preset" => Some("standalone".into()),
+        "lifecycle.on_detach" => Some(keep().into()),
+        "lifecycle.idle_shutdown_minutes" | "checkpoints.interval_minutes" => Some(0.into()),
+        "checkpoints.allow_pinning" => Some(enabled().into()),
+        _ if Checkpoints::SESSION_FIELDS.contains(&key) => Some(enabled().into()),
+        _ => None,
+    }
+}
+
+fn explained_value(config: &Config, section: &str, name: &str) -> serde_json::Value {
+    match (section, name) {
+        ("lifecycle", "empty_preset") => config
+            .lifecycle
+            .empty_preset
+            .as_deref()
+            .unwrap_or("standalone")
+            .into(),
+        ("lifecycle", "empty_grace_seconds") => config.lifecycle.grace().into(),
+        _ => settings(config)[section][name].take(),
+    }
 }
 
 pub(crate) fn explain_sources(
@@ -704,13 +736,12 @@ pub(crate) fn explain_sources(
         field: field.map(str::to_owned),
         ..Sources::default()
     };
-    if field.is_some_and(|key| Checkpoints::SESSION_FIELDS.contains(&key)) {
+    if let Some(value) = field.and_then(implicit_layer) {
         sources
             .layers
-            .push(serde_json::json!({"source":"built-in","value":true}));
+            .push(serde_json::json!({"source":"built-in","value":value}));
     }
     let mut candidate = candidate_settings(root, ws, active, &mut sources)?;
-    let proposed = settings(&candidate);
     let pending = policy_changed(active, &mut candidate);
     let winners = candidate.origins.as_ref().unwrap();
     let saved = active.origins.as_ref();
@@ -721,11 +752,15 @@ pub(crate) fn explain_sources(
         let source = policy_source(winners, key).ok_or_else(|| {
             Error::Refused("unknown or unset policy field; see config explain --sources".into())
         })?;
-        let approved = settings(active);
         let mut without_override = serde_json::Value::Null;
         if source == "bay.toml" && !matches!(section, "entry" | "barrier") {
             if let Some(previous) = sources.layers.iter().rev().nth(1) {
                 without_override = previous.clone();
+            } else if key == "lifecycle.empty_grace_seconds" {
+                without_override = serde_json::json!({
+                    "source":"lifecycle.empty_preset",
+                    "value":candidate.lifecycle.preset_grace()
+                });
             } else if section == "checkpoints" {
                 let mut inherited = candidate.checkpoints.clone();
                 match name {
@@ -743,13 +778,14 @@ pub(crate) fn explain_sources(
         return Ok(serde_json::json!({
             "id": active.id, "generation": active.generation, "pending": pending,
             "active_source": saved.and_then(|origins| policy_source(origins, key)),
-            "field": key, "active": approved[section][name], "candidate": proposed[section][name],
+            "field": key, "active": explained_value(active, section, name),
+            "candidate": explained_value(&candidate, section, name),
             "source": source, "layers": sources.layers, "without_override": without_override,
         }));
     }
     let mut review = serde_json::json!({
         "id": active.id, "generation": active.generation, "pending": pending,
-        "active": settings(active), "candidate": proposed, "candidate_sources": winners,
+        "active": settings(active), "candidate": settings(&candidate), "candidate_sources": winners,
         "active_sources": saved,
         "active_shutdown": active.shutdown_summary(),
         "candidate_shutdown": candidate.shutdown_summary(),
