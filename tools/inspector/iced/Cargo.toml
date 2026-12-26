@@ -1,0 +1,9 @@
+[package]
+name = "bay-inspector-iced"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bay-inspector-model = { path = "../../../crates/bay-inspector-model" }
+iced = { version = "0.14", default-features = false, features = ["advanced", "advanced-shaping", "crisp", "thread-pool", "tiny-skia", "x11"] }

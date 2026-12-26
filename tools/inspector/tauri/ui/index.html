@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bay Inspector</title>
+  <link rel="stylesheet" href="inspector.css">
+  <script src="inspector.js" defer></script>
+</head>
+<body>
+  <aside aria-label="Workspace library">
+    <header>
+      <div class="brand">
+        <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+          <rect width="36" height="36" rx="10" fill="#163a50"/>
+          <path d="M6 14 Q12 9 18 14 T30 14" stroke="#6af2d5" stroke-width="3"/>
+          <path d="M6 22 Q12 17 18 22 T30 22" stroke="#56c8f9" stroke-width="3"/>
+        </svg>
+        Bay Inspector
+      </div>
+      <div class="split">
+        <h2 id="workspaces">Workspaces</h2>
+        <span id="count" role="status"></span>
+      </div>
+      <label class="search">
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="8" cy="8" r="6"/><path d="M12.5 12.5 18 18"/>
+        </svg>
+        <input type="search" id="query" aria-label="Find a workspace by name or UUID" aria-controls="library"
+               aria-keyshortcuts="Control+f Meta+f" placeholder="Name or UUID" autocomplete="off" spellcheck="false" disabled>
+        <kbd>Ctrl F</kbd>
+      </label>
+    </header>
+    <div id="library" role="group" aria-labelledby="workspaces"></div>
+    <footer><kbd>↑</kbd> <kbd>↓</kbd> Select <kbd>Esc</kbd> Clear search</footer>
+  </aside>
+
+  <main tabindex="0" aria-label="Workspace details">
+    <header class="split capture">
+      <strong>Read-only snapshot</strong>
+      <time id="captured"></time>
+    </header>
+    <p id="notice" role="status">Opening snapshot…</p>
+    <article hidden>
+      <header>
+        <div class="identity" aria-live="polite" aria-atomic="true">
+          <h1 id="name"></h1>
+          <span id="phase"></span>
+          <span id="attention"></span>
+        </div>
+        <p class="uuid">UUID <code id="id"></code></p>
+      </header>
+      <dl class="configuration">
+        <div><dt>Mode</dt><dd id="mode"></dd></div>
+        <div><dt>Barrier</dt><dd id="barrier"></dd></div>
+        <div><dt>Settings</dt><dd id="settings"></dd></div>
+        <div><dt>Git</dt><dd id="git"></dd></div>
+      </dl>
+      <section>
+        <h2>Resources</h2>
+        <dl class="resources">
+          <div>
+            <dt>Memory</dt>
+            <dd id="memory"></dd>
+            <dd id="share">
+              <meter id="usage" max="100" aria-label="Percentage of host memory"></meter>
+              <span id="percent"></span>
+            </dd>
+          </div>
+          <div><dt>Processes</dt><dd id="processes"></dd></div>
+        </dl>
+      </section>
+      <section>
+        <h2>History</h2>
+        <p id="history"></p>
+        <ol id="recent" aria-label="Recent checkpoints, newest first"></ol>
+      </section>
+    </article>
+  </main>
+</body>
+</html>

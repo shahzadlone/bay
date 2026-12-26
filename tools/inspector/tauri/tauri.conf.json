@@ -1,0 +1,24 @@
+{
+  "productName": "Bay Inspector",
+  "identifier": "dev.bay.inspector",
+  "build": {
+    "frontendDist": "ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "capabilities": [
+        {
+          "identifier": "inspect",
+          "description": "Only the local inspector may read the supplied snapshot.",
+          "windows": ["inspector"],
+          "permissions": ["allow-snapshot"]
+        }
+      ]
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}

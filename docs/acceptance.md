@@ -326,6 +326,27 @@ After verifying the three Stop points the runner replayed each forwarded JSON pa
 - Two readers, restart, one-minute trend gaps and 50×8 frozen cursor scrolling passed. The delegated memory reading agreed with the cgroup within 4 MiB and decreased after release. No CPU ticks observed for supervisor or viewer while frozen or unfocused (1.1 s intervals, 100 Hz clock); no supervisor ticks measured in 2.1 s without viewers. This is a measurement floor, not a zero-cost guarantee.
 - On-demand storage passed sparse files, hard links, symlink exclusion, inaccessible directory, substituted then restored Live root, guest custody and migration **markers**, and cancellation by Esc, Ctrl-C or focus loss. No periodic redraw while storage was visible. No claim about live guest filesystem usage, physical block exclusivity, network counters or desktop parity.
 
+### Desktop inspectors
+
+W4e · **Linux prototypes, read-only**. Both [clients](reference/rust.md#inspect-a-frozen-desktop-view) opened the same six synthetic rows without a network or host registry. x86-64, Rust 1.100 debug builds without debug symbols, isolated D-Bus and Xvfb, software rendering. One sample per scale, not a startup ranking. Time to observe a mapped window includes process startup and polling, **not** time to usable content. PSS includes surviving renderer descendants, not shared desktop services. Binary size excludes system libraries.
+
+| Client | Binary bytes | Map ms (1× / 2×) | PSS KiB (1× / 2×) | Inspector AT-SPI exposure |
+|---|---:|---:|---:|---|
+| Iced · tiny-skia | 25,965,200 | 123 / 120 | 23,580 / 30,745 | No application tree observed |
+| Tauri · WebKitGTK | 21,946,048 | 123 / 73 | 219,611 / 254,434 | Search entry, buttons, headings, web document and history list |
+
+Both rejected malformed input. Screenshot text checks covered 1080×740 and 2160×1480; at 1×, keyboard selection, filtering, no matches and selection recovery, pointer selection, resize to 660×470, paging to the fifth checkpoint and back. The optional desktop document portal could not mount in this isolated run; neither client needed it. Host fixtures cover missing memory accounting, failed automatic Stop, conflicting managed files, blocked routes, contradictory custody and private-label exclusion.
+
+Reproduce from the checkout after building both clients. Use an unprivileged disposable environment with Xvfb, xauth, xdotool, dbus-run-session, Python GObject bindings for GDK 3 and AT-SPI, Tesseract with English data and desktop fonts. The script creates a private display and bus; network isolation is external. Inspect the saved frames as well as the reported numbers.
+
+```sh
+python3 -IB tools/inspector/compare.py "$(mktemp -d)" \
+  tools/inspector/target/debug/bay-inspector-iced \
+  tools/inspector/target/debug/bay-inspector-tauri
+```
+
+Keep the console as the default. WebKit exposed more to accessibility software but consumed substantially more memory here. Neither client is qualified for screen-reader navigation, system contrast modes, other operating systems, live refresh or reviewed actions. There is no controller connection to grant or replay an approval.
+
 ### Daily v3: independent transport and model scores
 
 #### D6 · Where the CPU time went

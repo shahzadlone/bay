@@ -2,3 +2,5 @@
 bin/
 /coverage.out
 /target/
+/tools/inspector/target/
+/tools/inspector/tauri/gen/

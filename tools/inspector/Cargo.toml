@@ -1,0 +1,8 @@
+[workspace]
+resolver = "3"
+members = ["iced", "tauri"]
+
+# Keep graphical dependencies and platform tools out of the host/guest build.
+[profile.dev]
+debug = 0
+incremental = false

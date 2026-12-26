@@ -1,0 +1,16 @@
+[package]
+name = "bay-inspector-tauri"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+bay-inspector-model = { path = "../../../crates/bay-inspector-model" }
+tauri = { version = "2.10", default-features = false, features = ["wry", "x11"] }
