@@ -210,6 +210,7 @@ pub(crate) fn prepare(
         kind="shell"
         [network]
         mode="off"
+        required=[]
     };
     let mut request = request;
     request.insert("id".into(), source.into());

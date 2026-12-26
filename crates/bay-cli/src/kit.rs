@@ -88,6 +88,8 @@ struct Manifest {
     mode: String,
     entry_kind: String,
     network: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    required_routes: Option<Vec<String>>,
     recipe: recipe::Recipe,
     checkpoints: config::Checkpoints,
     lifecycle: config::Lifecycle,
@@ -136,6 +138,7 @@ impl Manifest {
         let (_, mut cfg) = config::isolated(root, self.source, "kit")?;
         cfg.barrier = recipe.barrier.clone();
         cfg.network.mode.clone_from(&self.network);
+        cfg.network.required.clone_from(&self.required_routes);
         cfg.lifecycle = self.lifecycle.clone();
         cfg.checkpoints = self.checkpoints.clone();
         require!(
@@ -178,6 +181,7 @@ pub(crate) fn export(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> R
             mode: cfg.workspace.mode.clone(),
             entry_kind: cfg.entry.kind.clone(),
             network: cfg.network.mode.clone(),
+            required_routes: cfg.network.required.clone(),
             recipe: recipe::current(ws, cfg)?,
             checkpoints: cfg.checkpoints.clone(),
             lifecycle: cfg.lifecycle.clone(),

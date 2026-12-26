@@ -33,8 +33,11 @@ const MAX_REQUEST_TIME: Duration = Duration::from_secs(10 * 60);
 const HOST: &str = "127.0.0.1:48891";
 type Payload = UnsyncBoxBody<Bytes, Error>;
 
-pub(crate) async fn serve(listener: UnixListener, policy: Policy, mut stop: oneshot::Receiver<()>) {
-    let policy = Arc::new(policy);
+pub(crate) async fn serve(
+    listener: UnixListener,
+    policy: Arc<Policy>,
+    mut stop: oneshot::Receiver<()>,
+) {
     let mut clients = JoinSet::new();
     loop {
         tokio::select! {

@@ -295,6 +295,7 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
     out.push('\n');
     let keys = [
         "network.mode",
+        "network.required",
         "entry.kind",
         "barrier.kind",
         "updates.approval",
@@ -316,6 +317,12 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
     ];
     for key in keys {
         let (section, field) = key.split_once('.').unwrap();
+        if key == "network.required"
+            && report["active"][section][field].is_null()
+            && report["candidate"][section][field].is_null()
+        {
+            continue;
+        }
         let describe = |state: &str, origins: &str| {
             let value = &report[state][section][field];
             let source = report[origins][key].as_str().unwrap_or("unknown");

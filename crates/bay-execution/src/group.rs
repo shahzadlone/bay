@@ -153,6 +153,7 @@ impl MemberCheck {
                             | "live_original"
                             | "tool_unavailable"
                             | "conversation_unavailable"
+                            | "required_route_unavailable"
                             | "cwd_unavailable"
                     )
             }

@@ -84,6 +84,17 @@ fn member(root: &Path, base: &Path, id: Uuid) -> Value {
     if cfg.workspace.original().is_some() {
         return blocked("live_original");
     }
+    if let Some(required) = cfg.network.required.as_ref().filter(|r| !r.is_empty()) {
+        let Ok(routes) = bay_broker::routes(&ws) else {
+            return blocked("required_route_unavailable");
+        };
+        if !required
+            .iter()
+            .all(|spec| crate::config::eligible(&routes, spec))
+        {
+            return blocked("required_route_unavailable");
+        }
+    }
     if check_tools(&ws, &cfg).is_err() {
         return blocked("tool_unavailable");
     }

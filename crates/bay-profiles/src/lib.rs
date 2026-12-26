@@ -21,6 +21,7 @@ pub use home::{
     BeginAdoption, ProfileKit, Recovery, Repair, adopt, install, profile_kit, recover_home,
     review_home, verify, verify_pins,
 };
+pub use model::valid_requirements;
 pub use tracking::source_notices;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

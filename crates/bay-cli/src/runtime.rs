@@ -221,7 +221,23 @@ pub(crate) fn prepare(ws: &Path, cfg: &Config) -> Result<(Scope, Option<bay_brok
     } else {
         None
     };
+    require_routes(cfg, broker.as_ref())?;
     Ok((scope, broker))
+}
+
+pub(crate) fn require_routes(cfg: &Config, broker: Option<&bay_broker::Broker>) -> Result<()> {
+    for spec in cfg.network.required.iter().flatten() {
+        if !spec
+            .split_once(':')
+            .is_some_and(|(name, op)| broker.is_some_and(|b| b.admits(name, op)))
+        {
+            return Err(Error::Refused(format!(
+                "Required route {spec} unavailable. Check bay policy list --id {} and restart after approval.",
+                cfg.id
+            )));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
@@ -265,6 +281,7 @@ pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
         .stderr(Stdio::piped());
     scope.join(&mut cmd)?;
     let stop = batch::Stop::bind(ws, cfg)?;
+    require_routes(cfg, broker.as_ref())?;
     let status = stop.stream(cmd.spawn()?, &scope)?;
     drop(broker);
     drop(scope);
@@ -667,6 +684,7 @@ impl Run<'_> {
             )?
         };
         self.scope.join(&mut cmd)?;
+        require_routes(&self.cfg, self.broker.as_ref())?;
         let (master, mut child) = terminal::open(cmd, (kind == "omp").then_some(self.ws))?;
         let mut byte = [0];
         if !terminal::ready(ready.as_raw_fd(), -1, 8000)?.0
@@ -851,6 +869,7 @@ impl Run<'_> {
                         writeln!(s, "running · no entry configured · use bay shell")?;
                         return Ok(false);
                     }
+                    require_routes(&self.cfg, self.broker.as_ref())?;
                     if self.cfg.checkpoints.open() {
                         self.capture("open", None)?;
                     }

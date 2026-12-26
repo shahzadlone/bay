@@ -200,6 +200,8 @@ impl std::fmt::Display for Checkpoints {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Network {
     pub mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required: Option<Vec<String>>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -372,6 +374,15 @@ impl Config {
             ),
             "unsupported network policy"
         );
+        if let Some(routes) = &self.network.required {
+            require!(
+                bay_profiles::valid_requirements(routes)
+                    && (routes.is_empty() || self.network.mode != "off")
+                    && (self.network.mode != "restricted"
+                        || !routes.iter().any(|r| r.ends_with(":git.push"))),
+                "invalid network.required: use unique name:operation routes compatible with this network"
+            );
+        }
         require!(
             matches!(
                 self.checkpoints.frequency.as_str(),
@@ -425,6 +436,14 @@ impl Config {
         }
         Ok(())
     }
+}
+
+pub(crate) fn eligible(routes: &[bay_broker::RouteSummary], spec: &str) -> bool {
+    spec.split_once(':').is_some_and(|(name, op)| {
+        routes
+            .iter()
+            .any(|r| r.name == name && r.operation == op && r.status == "eligible")
+    })
 }
 
 fn replaces_section(key: &str, value: &toml::Value) -> bool {
@@ -680,8 +699,10 @@ impl Config {
     /// adopting unrelated changes in today's defaults and profiles.
     pub(crate) fn record_offline_transition(&mut self, barrier_changed: bool) {
         self.network.mode = "off".into();
+        self.network.required = Some(Vec::new());
         if let Some(origins) = &mut self.origins {
             origins.insert("network.mode".into(), "bay.toml".into());
+            origins.insert("network.required".into(), "bay.toml".into());
             if barrier_changed {
                 origins.insert("barrier.kind".into(), "bay.toml".into());
                 origins.remove("barrier.image");
@@ -697,7 +718,7 @@ impl Config {
 // unchanged preferences would invalidate approvals and flag settings drift.
 fn policy_source<'a>(origins: &'a Origins, key: &str) -> Option<&'a str> {
     origins.get(key).map(String::as_str).or_else(|| match key {
-        "lifecycle.empty_preset" | "updates.approval" => Some("built-in"),
+        "lifecycle.empty_preset" | "updates.approval" | "network.required" => Some("built-in"),
         "lifecycle.empty_grace_seconds" => Some("lifecycle.empty_preset"),
         _ => Checkpoints::SESSION_FIELDS
             .contains(&key)
@@ -711,6 +732,7 @@ fn implicit_layer(key: &str) -> Option<serde_json::Value> {
     match key {
         "lifecycle.empty_preset" => Some("standalone".into()),
         "updates.approval" => Some(serde_json::json!(Approval::Individual)),
+        "network.required" => Some(serde_json::json!([])),
         "lifecycle.on_detach" => Some(keep().into()),
         "lifecycle.idle_shutdown_minutes" | "checkpoints.interval_minutes" => Some(0.into()),
         "checkpoints.allow_pinning" => Some(enabled().into()),
@@ -721,6 +743,9 @@ fn implicit_layer(key: &str) -> Option<serde_json::Value> {
 
 fn explained_value(config: &Config, section: &str, name: &str) -> serde_json::Value {
     match (section, name) {
+        ("network", "required") => {
+            serde_json::json!(config.network.required.as_deref().unwrap_or_default())
+        }
         ("lifecycle", "empty_preset") => config
             .lifecycle
             .empty_preset

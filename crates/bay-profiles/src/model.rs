@@ -228,6 +228,26 @@ pub(crate) fn validate_targets<'a>(files: impl Iterator<Item = &'a Entry>) -> Re
     Ok(())
 }
 
+/// Names are local route aliases, not URLs or account slots. A name
+/// cannot stand for two distinct operations in the same run.
+pub fn valid_requirements(routes: &[String]) -> bool {
+    let mut seen = BTreeSet::new();
+    routes.len() <= 32
+        && routes.iter().all(|spec| {
+            spec.split_once(':').is_some_and(|(name, operation)| {
+                (1..=64).contains(&name.len())
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+                    && matches!(
+                        operation,
+                        "model.chat" | "git.fetch" | "git.push" | "package.download"
+                    )
+                    && seen.insert(name)
+            })
+        })
+}
+
 fn settings_valid(settings: &toml::Table) -> Result<()> {
     for (section, value) in settings {
         let table = value
@@ -238,6 +258,10 @@ fn settings_valid(settings: &toml::Table) -> Result<()> {
             let text = value.as_str().unwrap_or_default();
             let ok = match (section.as_str(), key.as_str()) {
                 ("network", "mode") => matches!(text, "off" | "restricted" | "balanced"),
+                ("network", "required") => value
+                    .clone()
+                    .try_into::<Vec<String>>()
+                    .is_ok_and(|v| valid_requirements(&v)),
                 ("updates", "approval") => matches!(text, "individual" | "followers"),
                 ("entry", "kind") => matches!(text, "shell" | "omp" | "pi" | "exec" | "none"),
                 ("entry", "cwd") => text

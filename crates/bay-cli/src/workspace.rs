@@ -485,6 +485,13 @@ fn review_access(root: &Path, cfg: &Config, out: &mut dyn Write) -> Result<()> {
     } else {
         writeln!(out, "Network: Off. No external routes.")?;
     }
+    if let Some(routes) = cfg.network.required.as_ref().filter(|r| !r.is_empty()) {
+        writeln!(
+            out,
+            "Required before launch (not granted): {}",
+            routes.join(", ")
+        )?;
+    }
     writeln!(
         out,
         "Recovery: Bay verifies Beginning before publishing. Project checkpoints do not back up the private home."
@@ -545,7 +552,10 @@ fn create(
         network: opt
             .network
             .or_else(|| (opt.live || opt.oci.is_some()).then(|| "off".into()))
-            .map(|mode| config::Network { mode }),
+            .map(|mode| config::Network {
+                required: (mode == "off").then(Vec::new),
+                mode,
+            }),
         barrier: barrier.map(|kind| config::Barrier {
             kind,
             image: opt.oci,

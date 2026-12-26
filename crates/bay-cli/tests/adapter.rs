@@ -494,6 +494,91 @@ fn group_writers_report_nested_access_without_disclosing_other_projects() {
 }
 
 #[test]
+fn cold_group_and_adapter_require_the_same_named_operation_without_starting() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Host::new();
+    let defaults = h.dir.path().join("state/defaults.toml");
+    fs::write(&defaults, "[network]\nrequired=['service:model.chat']\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let id = h.cli(&["enroll", "limited", "--empty", "--yes"]);
+    let owner = h.cli(&["owner"]);
+    let group = ["group", "create", "readiness", &id];
+    let plan: serde_json::Value =
+        serde_json::from_str(&h.cli(&[&group[..], &["-n"]].concat())).unwrap();
+    let graph: serde_json::Value = serde_json::from_str(
+        &h.cli(
+            &[
+                &group[..],
+                &["--confirm", plan["plan_id"].as_str().unwrap()],
+            ]
+            .concat(),
+        ),
+    )
+    .unwrap();
+    let mut pipe = h.connect();
+    let inventory = pipe
+        .client
+        .group_inventory(&owner, graph["id"].as_str().unwrap().parse().unwrap(), 1)
+        .unwrap();
+    let mut check = |expected: bool| {
+        let report: serde_json::Value =
+            serde_json::from_str(&h.cli(&["group", "check", "readiness"])).unwrap();
+        let adapter = pipe.client.group_check(&owner, &inventory).unwrap();
+        assert_eq!(adapter.ok, expected);
+        assert_eq!(report["ok"], expected);
+        if !expected {
+            assert_eq!(
+                report["members"][0]["blocked"],
+                "required_route_unavailable"
+            );
+            assert!(
+                matches!(&adapter.members[0],bay_execution::MemberCheck::Blocked{blocked,..} if blocked=="required_route_unavailable")
+            );
+        }
+        assert!(
+            !h.dir
+                .path()
+                .join("state/workspaces")
+                .join(&id)
+                .join("control.sock")
+                .exists()
+        );
+    };
+    check(false);
+    h.cli(&[
+        "policy",
+        "grant-git",
+        "service",
+        "--id",
+        &id,
+        "--operation",
+        "fetch",
+        "--url",
+        "https://example.invalid/project.git",
+        "--ttl",
+        "5m",
+    ]);
+    check(false);
+    h.cli(&["policy", "revoke", "--all", "--id", &id]);
+    h.cli(&[
+        "policy",
+        "grant-model",
+        "service",
+        "--id",
+        &id,
+        "--model",
+        "fixture",
+        "--url",
+        "https://example.invalid/v1/chat/completions",
+        "--ttl",
+        "5m",
+    ]);
+    check(true);
+    h.cli(&["policy", "revoke", "--all", "--id", &id]);
+    check(false);
+}
+
+#[test]
 fn group_graph_requires_owner_and_revision_but_never_starts_the_member() {
     let h = Host::new();
     let owner = h.cli(&["owner"]);

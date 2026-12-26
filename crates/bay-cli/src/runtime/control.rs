@@ -103,6 +103,7 @@ impl Run<'_> {
                     self.shells.len() < super::MAX_SHELLS,
                     "extra shell limit reached"
                 );
+                super::require_routes(&self.cfg, self.broker.as_ref())?;
                 if self.cfg.checkpoints.open() {
                     self.capture("open", None)?;
                 }

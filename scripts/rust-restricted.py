@@ -5,6 +5,10 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import pty
+import runpy
+import tomllib
+import select
 from pathlib import Path
 import subprocess
 import tempfile
@@ -71,7 +75,11 @@ def exercise(bay, base, server, private):
     run('git', 'push', upstream, 'HEAD:main')
     run(bay, 'init')
     profile = base / 'profile.toml'
-    profile.write_text('schema = 1\n[settings.network]\nmode = \"restricted\"\n')
+    settings = 'schema = 1\n[settings.network]\nmode = "restricted"\n'
+    for bad in ['bad', 'read:unknown', 'a/b:model.chat', 'chat:model.chat", "chat:git.fetch']:
+        profile.write_text(settings + f'required = ["{bad}"]\n')
+        run(bay, 'profile', 'diff', '--channel', 'tight', profile, denied=True)
+    profile.write_text(settings + 'required = ["chat:model.chat", "read:git.fetch"]\n')
     scope = run(bay, 'profile', 'diff', '--channel', 'tight', profile).split()[-1]
     run(bay, 'profile', 'publish', '--channel', 'tight', '--approve-scope', scope)
     ident = run(bay, 'enroll', 'limited', '--profile', 'tight', '--empty', '--yes')
@@ -108,7 +116,9 @@ max_ttl_seconds=300
         assert json.loads(run(bay, 'policy', *forbidden, '--id', balanced, '-n'))['plan_id']
         grant(*forbidden, '-n', denied=True)
     assert not (ws / 'broker.json').exists()
-    inside('curl', '-fsS', proxy + '/download/package', denied=True)
+    inside('touch', 'unexpected', denied=True)
+    run(bay, 'start', ident, denied=True)
+    assert not (ws / 'project/unexpected').exists()
     plan = json.loads(grant(*model, '-n'))
     assert plan['review']['operation'] == 'model.chat' and 'code' in plan['review']['scope']
     assert plan['review']['route']['url'] == model[-1]
@@ -117,6 +127,9 @@ max_ttl_seconds=300
                                             '--sha256', digest] for name, path in [('download', '/tool'), ('blocked', '/redirect')]]]:
         review = json.loads(grant(*args, '-n'))
         grant(*args, '--confirm', review['plan_id'])
+        if args == model:
+            inside('touch', 'unexpected', denied=True)
+            assert not (ws / 'project/unexpected').exists()
     assert not server.seen
     assert inside('curl', '-fsS', proxy + '/download/package') == 'package-data'
     inside('curl', '-fsS', proxy + '/blocked/package', denied=True)
@@ -164,11 +177,76 @@ max_ttl_seconds=300
     export = ['kit', 'export', '--id', ident, '--key', key, '--sign-key', signing, '--out', kit]
     preview = json.loads(run(bay, *export, '-n'))
     assert preview['review']['inventory']['network'] == 'restricted'
+    assert preview['review']['inventory']['required_routes'] == ['chat:model.chat', 'read:git.fetch']
     run(bay, *export, '--confirm', preview['plan_id'])
     restore = ['kit', 'restore', 'offline', kit, '--key', key, '--signer', signer]
     plan = json.loads(run(bay, *restore, '-n'))
     run(bay, *restore, '--confirm', plan['plan_id'])
     assert json.loads(run(bay, 'status', '--id', 'offline', '--json'))['network'] == 'off'
+    assert run(bay, 'exec', 'offline', '--', 'echo', 'offline') == 'offline'
+    # A model must never satisfy a same-name Git dependency or vice versa.
+    wrong = ['grant-model', 'read', *model[2:]]
+    for args in [model, wrong]:
+        grant(*args, '--confirm', json.loads(grant(*args, '-n'))['plan_id'])
+    inside('touch', 'wrong-operation', denied=True)
+    assert not (ws / 'project/wrong-operation').exists()
+    grant('revoke', '--all')
+    for args in [model, repo + ['fetch']]:
+        grant(*args, '--confirm', json.loads(grant(*args, '-n'))['plan_id'])
+    run(bay, 'start', ident)
+    try:
+        grant('revoke', '--all')
+        for args in [model, repo + ['fetch']]:
+            grant(*args, '--confirm', json.loads(grant(*args, '-n'))['plan_id'])
+        assert all(r['status'] == 'eligible' for r in json.loads(grant('list')))
+        master, slave = pty.openpty()
+        try:
+            child = subprocess.Popen([bay, 'open', ident], stdin=slave, stdout=slave, stderr=slave,
+                                     cwd=base, env=server.env)
+            try:
+                assert child.wait(6) != 0
+                assert select.select([master], [], [], 1)[0]
+                message = os.read(master, 16384)
+                assert b'Required route' in message, message
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+        finally:
+            os.close(master)
+            os.close(slave)
+    finally:
+        # A denied first entry retires the otherwise empty supervisor.
+        if json.loads(run(bay, 'status', '--id', ident, '--json'))['phase'] != 'stopped':
+            run(bay, 'emergency-stop', ident)
+    assert inside('echo', 'admitted') == 'admitted'
+    grant('revoke', '--all')
+    inside('touch', 'after-revoke', denied=True)
+    assert not (ws / 'project/after-revoke').exists()
+    # New defaults must not strand an existing member during offline conversion.
+    original = base / 'original'
+    original.mkdir()
+    draft = run(bay, 'enroll', 'saved', '--from', original, '--allow-exchange', '--quiesced', '--yes')
+    convert = run(bay, 'enroll', 'convert', '--empty', '--yes')
+    (state / 'defaults.toml').write_text('[network]\nrequired = ["chat:model.chat"]\n')
+    layout = base / 'oci'
+    digest = runpy.run_path(str(Path(__file__).with_name('rust-workspaces.py')))['image'](layout)
+    run(bay, 'image', 'add', '--oci', layout, '--digest', digest)
+    empty = run(bay, 'enroll', 'forceoff', '--empty', '--network', 'off', '--yes')
+    container = run(bay, 'enroll', 'container', '--empty', '--barrier', 'container', '--oci', digest, '--yes')
+    direct = base / 'direct'
+    direct.mkdir()
+    live = run(bay, 'enroll', 'direct', '--from', direct, '--live', '--quiesced', '--yes')
+    for operation in [['mode', 'live', '--id', draft, '--quiesced', '--key', key, '--out', base / 'draft.bay'],
+                      ['migrate', '--id', convert, '--barrier', 'container', '--oci', digest,
+                       '--key', key, '--out', base / 'convert.bay']]:
+        p = json.loads(run(bay, *operation, '-n'))
+        extra = ['--approve-live', p['transition']['approve_live']] if operation[0] == 'mode' else []
+        run(bay, *operation, '--confirm', p['plan_id'], *extra)
+    for member in [empty, container, live, draft, convert]:
+        prefs = state / 'workspaces' / member / 'bay.toml'
+        assert tomllib.loads(prefs.read_text())['network'] == {'mode': 'off', 'required': []}
+        run(bay, 'config', 'explain', 'network.required', '--id', member)
     server.shutdown()
     print('Restricted Process: model, pinned package and Git clone passed; direct, wrong-model, redirect, push and revoked routes denied')
 

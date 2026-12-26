@@ -163,6 +163,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         kind="shell"
         [network]
         mode="off"
+        required=[]
         [barrier]
         kind="microvm"
     };

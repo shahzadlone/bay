@@ -726,6 +726,7 @@ impl Job<'_> {
             return Ok(());
         }
         record.state = State::Lost;
+        runtime::require_routes(self.cfg, broker.as_ref())?;
         let output = api::run(&mut command, exec.input, control)?;
         drop(command);
         let admitted = io::Read::read(&mut ready, &mut [0u8; 1])? == 1;

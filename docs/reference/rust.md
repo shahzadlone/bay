@@ -1016,6 +1016,20 @@ bay policy list --id limited
 
 Review the exact destination, operation, data disclosed and duration **on the host**. Start a new run after granting. All processes inside can use the named route at `http://127.0.0.1:48891/chat/v1/chat/completions`. The upstream can receive code and prompts even without a login. A Git fetch route can send negotiation and request data; a pinned package request reveals its timing. These are service permissions, not content filters. Restricted requires `-n` and `--confirm` for each grant. It refuses broker credentials and accounts, Git push, WIP uploads and model delegation to Trials. It cannot make a token you put in the project private. Use `bay policy revoke --all --id limited` to withdraw routes. No redirect grants access to another destination.
 
+**Block launch without a required route.** In the host-owned workspace preferences or defaults, or under `[settings.network]` in a reusable profile:
+
+```toml
+[network]
+mode = "restricted"
+required = ["chat:model.chat", "read:git.fetch"]
+```
+
+The list names dependencies, **not permissions**. Approve each endpoint separately. Each name must match the operation (`model.chat`, `git.fetch`, `package.download` or, on Balanced, `git.push`). Use up to 32 different names. An explicit `required = []` replaces an inherited list. Off cannot require a route. Settings kits inventory these dependencies; restored copies start offline without them.
+
+`bay group check` reports `required_route_unavailable` when a stopped member lacks eligible saved routes. The group client only sees the reason, not the route or credential. Explicit offline enrollment and offline migrations pin an empty list even if your defaults require a service.
+
+Before a fresh launch or new terminal, Bay checks the run's actual broker policy and credential pins. A missing, expired, revoked or wrong-operation route blocks launch even for shell and batch commands. Press **r** in `bay -i` to check saved eligibility without reading credential contents. This does not test the provider. Revocation cuts off requests, not an existing process; reattaching does not reissue a grant. For offline recovery, stop first, explicitly clear the requirements and set `mode = "off"` in private preferences, then review and confirm `bay config refresh` from the host.
+
 The default shell lets you start tools yourself. To stage an approved OMP executable and have Bay select a conversation, enroll a **new** project:
 
 ```sh

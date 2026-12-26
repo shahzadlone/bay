@@ -54,6 +54,7 @@ use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use tempfile::TempDir;
@@ -109,6 +110,7 @@ fn verify(valid: bool, reason: &'static str) -> Result<()> {
 /// Holds the run's listener and all admitted requests, including live streams.
 #[must_use = "dropping the broker revokes the run's routes"]
 pub struct Broker {
+    policy: Arc<Policy>,
     _directory: TempDir,
     path: PathBuf,
     stop: Option<oneshot::Sender<()>>,
@@ -116,6 +118,22 @@ pub struct Broker {
 }
 
 impl Broker {
+    /// Check the policy actually admitted by this listener, not a replacement
+    /// file which can only authorize a later run. No upstream request.
+    pub fn admits(&self, name: &str, operation: &str) -> bool {
+        if self.worker.as_ref().is_none_or(JoinHandle::is_finished) {
+            return false;
+        }
+        self.policy.route(name).is_ok_and(|route| {
+            route.service.operation() == operation
+                && route
+                    .lease
+                    .credential
+                    .as_ref()
+                    .is_none_or(|c| c.inject(&mut hyper::HeaderMap::new()).is_ok())
+        })
+    }
+
     pub fn socket(&self) -> &Path {
         &self.path
     }
@@ -166,6 +184,8 @@ fn launch(policy: Policy) -> Result<Broker> {
         tokio::net::UnixListener::from_std(listener)?
     };
     let (stop, shutdown) = oneshot::channel();
+    let admitted = Arc::new(policy);
+    let policy = admitted.clone();
     let worker = thread::Builder::new()
         .name("bay-broker".into())
         .spawn(move || {
@@ -175,6 +195,7 @@ fn launch(policy: Policy) -> Result<Broker> {
             runtime.shutdown_timeout(Duration::ZERO);
         })?;
     Ok(Broker {
+        policy: admitted,
         _directory: directory,
         path,
         stop: Some(stop),

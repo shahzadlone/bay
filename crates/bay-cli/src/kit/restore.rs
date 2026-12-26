@@ -16,6 +16,7 @@ impl Manifest {
             kind="shell"
             [network]
             mode="off"
+            required=[]
             [updates]
             approval="individual"
         };
