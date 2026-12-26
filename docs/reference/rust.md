@@ -2,6 +2,8 @@
 
 Start with a **disposable, synthetic project**. This is a separate binary from the [Go release](../getting-started.md). Don't point it at your personal registry. Keep a separate backup. A Draft protects the original, not the copy you allow an agent to edit. The host operator and other unrestricted processes under that account are trusted.
 
+**Before opening a terminal:** [choose the operator account](../operator-boundaries.md#before-opening-a-rust-bay-from-herdr). Keep the registry, keys, originals and trusted terminal under that account. If you still run unconfined agents, keep them under a separate low-authority login and separate desktop session or on another machine. A different `BAY_HOME` is for organizing state, not isolating same-UID programs.
+
 ### Which executable do I need?
 
 For a Process shell, build **only the Rust host**. `make build` is the separate Go microVM workflow. No guest image, Go, KVM, OMP or model service is required to try the Rust shell. On unprivileged x86-64 Linux, check the pinned Rust 1.85.1 compiler from the checkout (not just `cargo --version`), Bubblewrap 0.13.1, user namespaces, cgroup v2 and the seccomp development files (`libseccomp-dev` and `pkg-config` on Debian). Managed wrappers may select their own compiler.
@@ -716,7 +718,7 @@ Git is opt-in. With `--git`, check `git_state` before using `git`: only `observe
 
 A trusted launcher with a dedicated terminal can pass `bay open --id UUID --expect OWNER GENERATION` as separate arguments. Use the owner from the original registry binding and the generation from the selected status observation. Do not rediscover them from the destination at launch. Review the name, full UUID, mode, barrier, network and entry in the terminal. Type `open` to resume or start with the already approved settings, or press Enter to cancel. This form does not offer to adopt pending preferences. Use ordinary `bay open` to review those. Renames, changed settings and a replaced workspace during review require a new selection. A label is never a launch instruction or proof that an existing pane belongs to you.
 
-**Herdr 0.9.5 on Linux.** From the intended trusted host workspace, supply its private socket and Herdr workspace ID (such as `w1`, **not** a Bay UUID). To choose Bays without typing their IDs:
+**Herdr 0.9.5 on Linux.** Start in the [trusted operator's own terminal and Herdr session](../operator-boundaries.md#before-opening-a-rust-bay-from-herdr). The socket check verifies the host UID, not the person at the keyboard. A separate tab cannot isolate an unrestricted agent under that same account. Supply the private socket and Herdr workspace ID (such as `w1`, **not** a Bay UUID). To choose Bays without typing their IDs:
 
 ```sh
 bay -i --herdr-socket "$HERDR_SOCKET_PATH" --herdr-workspace "$HERDR_WORKSPACE_ID"
@@ -1132,7 +1134,7 @@ bay policy grant-package tool --url "$url" --sha256 "$digest" --ttl 10m --confir
 
 In a new run, `curl --fail http://127.0.0.1:48891/tool/package -o tool.tgz` fetches only the approved bytes. Any process in the run may repeat that GET before expiry. The provider sees each request. Bay verifies the complete nonempty response (up to 16 MiB) before releasing bytes. No uploads, credentials, account slots, range requests, redirects, registry discovery, installation or execution. A digest match is not a safety review. Use `bay policy revoke tool` on the host to withdraw the route.
 
-**Reuse a host account without copying a login.** Create `$BAY_HOME/accounts` as a private `0700` directory and a standalone operator-owned `0600` file `work.toml` there. Point it at a synthetic header for testing. The credential file is separate: one `0600` header value, in a private `0700` directory on tmpfs outside Bay, host projects and profile inputs. Do not put the actual value in TOML.
+**Reuse a host account without copying a login.** Create `$BAY_HOME/accounts` as a private `0700` directory and a standalone operator-owned `0600` file `work.toml` there. Point it at a synthetic header for testing. The credential file is separate: one `0600` header value, in a private `0700` directory on tmpfs outside Bay, host projects and profile inputs. Do not put the actual value in TOML. Those permissions exclude other accounts, not unrestricted programs under the operator's UID.
 
 ```toml
 version = 1
@@ -1165,7 +1167,7 @@ Repeat the arguments with `--confirm PLAN_ID` instead of `-n`. Lifetime starts a
 
 `bay policy audit --capacity --id UUID` checks the same records without printing routes. JSON reports decision and unresolved counts and bytes used and remaining under the journal's 16 MiB limit. `absent` means no journal, `normal` means more than 2 MiB remain, `low` means 1 KiB to 2 MiB remain, and `exhausted` means less than one maximum-size entry (1 KiB) remains. Smaller entries may still fit. This is not free disk space or a guarantee another request will fit: one operation may need multiple entries. If the broker cannot record intent it refuses the operation. If it cannot record completion, check the provider before retrying. Inspection never rotates, deletes or repairs records.
 
-**Stop and withdraw access.** Plain `bay emergency-stop NAME` ends the run without a checkpoint but leaves saved approvals available until revoked or expired. Use `bay emergency-stop NAME --revoke` to also withdraw every saved model and Git route for that Process workspace, even when stopped. `bay emergency-stop --all --revoke` sweeps the selected registry, including inactive Process workspaces. Trials are stopped, not separate grant owners. Neither command revokes credentials at their provider.
+**Stop and withdraw access.** Plain `bay emergency-stop NAME` ends the run without a checkpoint but leaves saved approvals available until revoked or expired. Use `bay emergency-stop NAME --revoke` to also withdraw every saved model and Git route for that Process workspace, even when stopped. `bay emergency-stop --all --revoke` sweeps the selected registry, including inactive Process workspaces. Trials are stopped, not separate grant owners. Neither command stops unrelated host agents, sweeps other registries or revokes credentials at their provider.
 
 Press **r** in `bay -i` to review the selected workspace's saved service routes. Check the operation and expiry before opening. This read-only snapshot hides upstream addresses, model identifiers and credential references. A saved grant does not prove the current run can use it. Press **Esc**, then **r** again to refresh.
 
@@ -1218,6 +1220,8 @@ Balanced is a broker, not open Internet. Every process in a run can use that run
 - **Resume:** the [fork](#recover-just-one-group-member) is a new offline identity with a shell. Reinstall tools, review the new entry and network settings, approve the minimum route, and select an existing native ID or [import a fresh one](#encrypted-conversation-checkpoints). Test it before retiring the source. A fork is not ownership transfer.
 
 ### Reproduce the private OMP pilot
+
+Use a dedicated unprivileged test login and independently reviewed executables from paths controlled by the operator or a trusted administrator. The runner creates isolated files and a private Herdr session, **not** a separate OS identity. Do not use real keys or accounts.
 
 Use the **host** build of OMP. The runner uses `readelf` (binutils) to check for a missing program loader before opening Herdr or starting a model. A musl build intended for an Alpine guest won't run in a glibc-only Process environment. This check does not verify the binary's origin or its other library dependencies.
 

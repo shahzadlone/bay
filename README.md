@@ -105,7 +105,7 @@ The tool and model are separate choices. Omit `--model local` to stay offline. N
 
 ## Open your first project
 
-Run **`bay` on the host**, in your project folder or an ordinary Herdr pane. If the folder already has a binding, Bay opens that workspace instead of making another copy.
+Run **`bay` on the host** from your project folder in the [trusted operator's terminal or Herdr session](docs/operator-boundaries.md#before-opening-a-rust-bay-from-herdr). Keep unrestricted agents under a different low-authority login, not just a different tab. If the folder already has a binding, Bay opens that workspace instead of making another copy.
 
 **Keyboard picker · [console design](docs/design/console.md).** In builds with the three-step picker, press **n** in `bay -i` for this folder. Keep the suggested name with **Enter** or type a name starting with a lowercase letter. Move with **↑/↓** to compare a private Draft, a Draft with reviewed exchange, and Live. **Live edits the original immediately.** Selecting a row only takes you to review.
 
