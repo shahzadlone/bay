@@ -96,6 +96,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay trial create | list | inspect | exec | import | promote | discard
   bay wip save [--if-changed] | status   verified local Git bundle, separate from checkpoints
   bay wip publish --account SLOT --label LABEL (-n | --confirm PLAN)   create a private WIP ref
+  bay wip schedule --account SLOT --prefix daily- --interval-seconds 300 (-n | --confirm PLAN)
+  bay wip tick --policy UUID | unschedule   changed trees only; no timer installed
   bay checkpoint [--save-anyway] [--label TEXT]   save a recovery point
   bay checkpoint create --scope workspace|host|paired [--quiesced] [--files-only] [--name TEXT] [-n | --confirm PLAN]
   bay checkpoint create --include-session --key KEY [--scope workspace|paired] [--quiesced] [-n | --confirm PLAN]

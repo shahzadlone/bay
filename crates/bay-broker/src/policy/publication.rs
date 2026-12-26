@@ -81,9 +81,19 @@ impl Publication {
         Ok(format!("{:x}", Sha256::digest(bytes)))
     }
 
+    pub fn pin(self) -> Result<crate::ContentPin> {
+        Ok(self.reference.approve(Some(self.slot))?.content_pin())
+    }
+
     /// Use only after durable operator intent. Old-id zero makes this a
     /// conditional create on the server, even if the ref was hidden at discovery.
-    pub fn publish(self, slug: &str, commit: &str, bundle: Vec<u8>) -> Result<()> {
+    pub fn publish(
+        self,
+        slug: &str,
+        commit: &str,
+        bundle: Vec<u8>,
+        pin: Option<&crate::ContentPin>,
+    ) -> Result<()> {
         verify(
             (1..=96).contains(&slug.len())
                 && slug
@@ -92,7 +102,7 @@ impl Publication {
             "invalid WIP label",
         )?;
         let target = format!("refs/heads/bay-wip/{}/{slug}", self.active.binding.id);
-        let credential = self.reference.approve(Some(self.slot))?;
+        let credential = self.reference.authorize(Some(self.slot), pin)?;
         let lease = Approved {
             active: self.active,
             credential,

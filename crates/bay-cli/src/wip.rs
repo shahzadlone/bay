@@ -1,5 +1,6 @@
 //! Separate Git recovery shelf. A verified local bundle is never a push.
 mod publish;
+mod recurring;
 use crate::{
     Error, Result, actions,
     config::{self, Config},
@@ -224,6 +225,11 @@ fn report(dir: &Path, save: Option<&Save>, outcome: &str) -> Result<()> {
         "warning":"Local save verified. Inspect publication records and remote refs before further uploads."
     }));
     report["outcome"] = json!(outcome);
+    report["schedule"] = recurring::status(dir);
+    if save.is_none() && !report["schedule"].is_null() {
+        report["outcome"] = json!("missing-baseline");
+        report["publication"] = json!("unavailable");
+    }
     report["latest"] = json!(save);
     report["bundle"] = json!(path);
     actions::output(&report)
@@ -255,13 +261,15 @@ fn previous(dir: &Path, cfg: &Config) -> Result<Option<Save>> {
 
 pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let (status, changed) = match args {
-        [s, ..] if s == "publish" => (true, false),
+        [s, ..] if matches!(s.as_str(), "publish" | "schedule") => (true, false),
+        [s] if s == "unschedule" => (true, false),
+        [s, f, _] if s == "tick" && f == "--policy" => (false, true),
         [s] if s == "status" => (true, false),
         [s] if s == "save" => (false, false),
         [s, f] if s == "save" && f == "--if-changed" => (false, true),
         _ => {
             return Err(Error::Refused(
-                "use bay wip status or bay wip save [--if-changed]".into(),
+                "use bay wip status, save, publish, schedule, tick or unschedule".into(),
             ));
         }
     };
@@ -284,11 +292,26 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         }
     }
     let _lock = store::lock(&dir)?;
+    if args[0] == "unschedule" {
+        return recurring::disable(&dir, cfg);
+    }
     let prior = previous(&dir, cfg)?;
-    if args[0] == "publish" {
+    if prior.is_none() && args[0] != "status" {
+        require!(
+            !workspace::present(&dir.join("schedule.json"))?,
+            "missing WIP baseline; restore the verified local shelf first"
+        );
+    }
+    if args[0] == "tick" {
+        recurring::check(&dir, cfg, &args[2])?;
+    }
+    if matches!(args[0].as_str(), "publish" | "schedule") {
         let save = prior
             .as_ref()
             .ok_or_else(|| Error::Refused("save a Git bundle before publication".into()))?;
+        if args[0] == "schedule" {
+            return recurring::schedule(ws, &dir, cfg, save, args);
+        }
         return publish::run(ws, &dir, cfg, save, args);
     }
     if status {
@@ -351,5 +374,9 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     revalidate()?;
     install(&dir, cfg, &receipt.latest, staged)?;
     store::put(&dir.join("latest.json"), &bytes)?;
+    if args[0] == "tick" {
+        drop((_offline, _host));
+        return recurring::tick(ws, &dir, cfg, &receipt.latest, &args[2]);
+    }
     report(&dir, Some(&receipt.latest), "saved")
 }

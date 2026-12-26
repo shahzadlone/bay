@@ -1,6 +1,8 @@
 #!/usr/bin/env -S python3 -IB
 """Local Git receive-pack rehearsal. No remote accounts, routes or ambient Git config."""
 import argparse
+import hashlib
+import time
 from http.server import ThreadingHTTPServer
 import json
 import os
@@ -33,6 +35,9 @@ class Endpoint(GitEndpoint):
         self.wfile.write(data)
 
     def do_POST(self):
+        if self.server.delay:
+            time.sleep(1.1)
+            self.server.before_reply = int(time.time())
         if self.server.bad_ack:
             self.server.requests.append(('POST', self.path))
             self.server.packet = self.rfile.read(int(self.headers['Content-Length']))
@@ -98,6 +103,7 @@ def exercise(base, private, bay, fmt):
         server.requests = []
         server.drop = False
         server.fence = server.bad_ack = server.ad = None
+        server.delay = False
         server.markers = {'receive': marker}
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f'http://127.0.0.1:{server.server_port}/team/project.git'
@@ -194,6 +200,79 @@ max_ttl_seconds = 600
                 server.bad_ack = pkt(b'unpack ok\n') + pkt((line + '\n').encode()) + end
                 denied(label, 2)
                 assert b'\x00report-status\n0000PACK' in server.packet
+        server.ad = server.bad_ack = None
+        before = len(server.requests)
+        schedule = ['schedule', '--account', 'backup', '--prefix', 'daily-', '--interval-seconds']
+        wip(*schedule, '59', '-n', denied=True)
+        wip(*schedule, '300', '-n', ident=off, denied=True)
+        wip(*schedule, '300', '--confirm', preview['plan_id'], denied=True)
+        wip('tick', '--policy', wid, denied=True)
+
+        def authorize():
+            plan = wip(*schedule, '300', '-n')['plan_id']
+            wip(*schedule, '301', '--confirm', plan, denied=True)
+            policy = wip(*schedule, '300', '--confirm', plan)['policy']
+            wip(*schedule, '300', '--confirm', plan, denied=True)
+            return ['tick', '--policy', policy]
+
+        tick = authorize()
+        latest = shelf / 'latest.json'
+        latest.rename(shelf / 'previous')
+        wip(*tick, denied=True)
+        broken = wip('status')
+        assert broken['outcome'] == 'missing-baseline' and broken['schedule']['id'] == tick[-1]
+        (shelf / 'previous').rename(latest)
+        # Hold metadata and revision fixed, change only the expected content.
+        policy_file = shelf / 'schedule.json'
+        policy = json.loads(policy_file.read_text())[1]
+        policy['credential']['fingerprint'][0] ^= 1
+        checksum = hashlib.sha256(json.dumps(policy, separators=(',', ':')).encode()).hexdigest()
+        policy_file.write_text(json.dumps([checksum, policy]))
+        (project / 'data').write_text('mismatched credential')
+        wip(*tick, denied=True)
+        assert wip('status')['schedule']['state'] == 'paused'
+        assert len(server.requests) == before
+        tick = authorize()
+        auth.unlink()
+        assert wip(*tick)['outcome'] == 'unchanged'
+        auth.write_text('Bearer ' + marker)
+        (project / 'data').write_text('rotated')
+        wip(*tick, denied=True)
+        assert wip('status')['schedule']['state'] == 'paused'
+        old, tick = tick, authorize()
+        wip(*old, denied=True)
+        assert wip(*tick)['outcome'] == 'unchanged'
+        (project / 'data').write_text('manual')
+        wip('save')
+        assert wip(*tick)['outcome'] == 'unchanged'
+        assert len(server.requests) == before
+        (project / 'tracked-new').write_text('tomorrow')
+        server.delay = True
+        published = wip(*tick)
+        server.delay = False
+        assert published['schedule']['next_allowed'] >= server.before_reply + 300
+        assert published['publication'] == 'confirmed'
+        label = published['schedule']['last_label']
+        assert label.startswith(f"daily-{published['latest']['sequence']:020}-") and len(label) == 59
+        assert git('show', published['last_confirmed']['reference'] + ':tracked-new', cwd=remote) == 'tomorrow'
+        assert wip(*tick)['outcome'] == 'unchanged'
+        (project / 'data').write_text('too soon')
+        assert wip(*tick)['outcome'] == 'saved-too-early'
+        assert wip(*tick)['outcome'] == 'unchanged'
+        assert len(server.requests) == before + 2
+        tick = authorize()
+        server.drop = True
+        (project / 'data').write_text('dropped')
+        wip(*tick, denied=True)
+        (project / 'data').write_text('after')
+        wip(*tick, denied=True)
+        assert wip('status')['schedule']['state'] == 'paused'
+        assert wip('status')['publication'] == 'attempted-unconfirmed'
+        tick = authorize()
+        wip('unschedule')
+        wip(*tick, denied=True)
+        assert wip('status')['schedule']['state'] == 'disabled'
+        assert len(server.requests) == before + 4
         (shelf / 'publication.json').write_text('{')
         (project / 'data').write_text('local only')
         result = wip('save')

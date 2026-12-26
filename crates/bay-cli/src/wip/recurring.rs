@@ -1,0 +1,218 @@
+//! An external timer must name one reviewed policy. A local save never runs it.
+use super::{Save, publish};
+use crate::{
+    Error, Result, actions,
+    config::{self, Config},
+    store, workspace,
+};
+use bay_broker::Publication;
+use clap::Parser;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use uuid::Uuid;
+
+#[derive(Parser)]
+#[command(name = "bay wip schedule")]
+struct Options {
+    #[arg(long)]
+    account: String,
+    #[arg(long)]
+    prefix: String,
+    #[arg(long)]
+    interval_seconds: u64,
+    #[arg(long, short = 'n', conflicts_with = "confirm")]
+    dry_run: bool,
+    #[arg(long)]
+    confirm: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+enum State {
+    Ready,
+    Paused,
+    Disabled,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Schedule {
+    version: u8,
+    id: Uuid,
+    workspace: Uuid,
+    account: String,
+    prefix: String,
+    url: String,
+    interval_seconds: u64,
+    next_allowed: u64,
+    revision: String,
+    credential: bay_broker::ContentPin,
+    state: State,
+    last_label: Option<String>,
+}
+
+fn read(dir: &Path) -> Result<Option<Schedule>> {
+    let path = dir.join("schedule.json");
+    if !workspace::present(&path)? {
+        return Ok(None);
+    }
+    let (checksum, policy): (String, Schedule) = serde_json::from_str(&store::read(&path)?)?;
+    require!(
+        policy.version == 1 && checksum == config::digest(&policy)?,
+        "damaged WIP policy; publication disabled"
+    );
+    Ok(Some(policy))
+}
+
+impl Schedule {
+    fn put(&self, dir: &Path) -> Result<()> {
+        store::put(
+            &dir.join("schedule.json"),
+            &serde_json::to_vec(&(config::digest(self)?, self))?,
+        )
+    }
+}
+
+pub(super) fn status(dir: &Path) -> Value {
+    match read(dir) {
+        Ok(Some(p)) => json!({"id":p.id,"state":p.state,"account":p.account,"url":p.url,
+            "prefix":p.prefix,"interval_seconds":p.interval_seconds,"next_allowed":p.next_allowed,"last_label":p.last_label}),
+        Ok(None) => Value::Null,
+        Err(_) => json!({"state":"unavailable"}),
+    }
+}
+
+pub(super) fn disable(dir: &Path, cfg: &Config) -> Result<()> {
+    if let Some(mut policy) = read(dir)? {
+        require!(
+            policy.workspace == cfg.id,
+            "WIP schedule belongs to another workspace"
+        );
+        policy.state = State::Disabled;
+        policy.put(dir)?;
+    }
+    actions::output(&json!({"workspace":cfg.id,"outcome":"disabled"}))
+}
+
+pub(super) fn schedule(
+    ws: &Path,
+    dir: &Path,
+    cfg: &Config,
+    save: &Save,
+    args: &[String],
+) -> Result<()> {
+    let opts = Options::try_parse_from(args)?;
+    require!(
+        opts.dry_run || opts.confirm.is_some(),
+        "review the recurring policy with -n first"
+    );
+    require!(
+        (60..=86400).contains(&opts.interval_seconds),
+        "interval must be 60 to 86400 seconds"
+    );
+    require!(
+        (2..=23).contains(&opts.prefix.len())
+            && opts.prefix.ends_with('-')
+            && opts.prefix.as_bytes()[0].is_ascii_alphanumeric()
+            && opts
+                .prefix
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
+        "use a short prefix ending in -, for example daily-"
+    );
+    let old = read(dir)?;
+    let destination = Publication::review(ws, cfg.generation, &opts.account)?;
+    let revision = destination.revision()?;
+    let review = json!({"workspace":cfg.id,"name":cfg.name,"generation":cfg.generation,"account":opts.account,
+        "url":destination.url(),"ref_prefix":format!("refs/heads/bay-wip/{}/{}",cfg.id,opts.prefix),
+        "interval_seconds":opts.interval_seconds,"baseline":save,"replaces":status(dir),"previous_publication":publish::status(dir,Some(save))?,
+        "disclosure":"Authorize future changed Git trees including untracked nonignored files and reachable history. Verify private ACLs and reconcile prior attempts first. Only explicit host ticks, no upload queue. Replaces the previous timer authorization."});
+    let plan_id = config::digest(&("bay-recurring-v1", &revision, &old, &review))?;
+    if opts.dry_run {
+        return actions::output(&json!({"plan_id":plan_id,"review":review}));
+    }
+    require!(
+        opts.confirm.as_ref() == Some(&plan_id),
+        "schedule changed; review again"
+    );
+    let policy = Schedule {
+        version: 1,
+        id: Uuid::new_v4(),
+        workspace: cfg.id,
+        account: opts.account,
+        prefix: opts.prefix,
+        url: destination.url().to_owned(),
+        interval_seconds: opts.interval_seconds,
+        next_allowed: 0,
+        revision,
+        credential: destination.pin()?,
+        state: State::Ready,
+        last_label: None,
+    };
+    policy.put(dir)?;
+    actions::output(
+        &json!({"outcome":"authorized","policy":policy.id,"interval_seconds":policy.interval_seconds}),
+    )
+}
+
+pub(super) fn check(dir: &Path, cfg: &Config, id: &str) -> Result<()> {
+    require!(
+        read(dir)?.is_some_and(|p| p.workspace == cfg.id
+            && p.id.to_string() == id
+            && p.state == State::Ready),
+        "WIP authorization paused, revoked or replaced; inspect status before scheduling again"
+    );
+    Ok(())
+}
+
+fn now() -> Result<u64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::Refused("invalid host clock".into()))?
+        .as_secs())
+}
+
+pub(super) fn tick(
+    ws: &Path,
+    dir: &Path,
+    cfg: &Config,
+    save: &Save,
+    policy_id: &str,
+) -> Result<()> {
+    let mut policy = read(dir)?
+        .ok_or_else(|| Error::Refused("saved locally; no recurring authorization".into()))?;
+    require!(
+        policy.workspace == cfg.id
+            && policy.id.to_string() == policy_id
+            && policy.state == State::Ready,
+        "saved locally; recurring authorization paused, revoked or replaced"
+    );
+    if policy.next_allowed > now()? {
+        return super::report(dir, Some(save), "saved-too-early");
+    }
+    let nonce = Uuid::new_v4().simple().to_string();
+    let label = format!("{}{:020}-{nonce}", policy.prefix, save.sequence);
+    // Kill at any point after this write leaves a paused schedule. No later
+    // changed tree is sent until the operator reviews a replacement policy.
+    policy.state = State::Paused;
+    policy.last_label = Some(label.clone());
+    policy.put(dir)?;
+    if cfg.network.mode != "balanced" {
+        return super::report(dir, Some(save), "saved-offline");
+    }
+    let route = Publication::review(ws, cfg.generation, &policy.account)?;
+    require!(
+        route.revision()? == policy.revision && route.url() == policy.url,
+        "saved locally; destination changed, schedule paused"
+    );
+    let review = config::digest(&("scheduled-v1", &policy, save))?;
+    publish::send(dir, save, route, &label, review, Some(&policy.credential))?;
+    policy.next_allowed = now()? + policy.interval_seconds;
+    policy.state = State::Ready;
+    policy.put(dir)?;
+    super::report(dir, Some(save), "published")
+}

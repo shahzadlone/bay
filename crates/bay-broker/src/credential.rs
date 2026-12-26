@@ -140,6 +140,15 @@ pub(super) struct Reference {
     pin: File,
 }
 
+/// Private recurring authorization material. Never include it in a preview,
+/// status response or publication receipt.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContentPin {
+    salt: Uuid,
+    fingerprint: [u8; 32],
+}
+
 impl Reference {
     pub fn inspect(header: Header, path: PathBuf, excluded: &[&Path]) -> Result<Self> {
         if excluded.iter().any(|root| path.starts_with(root)) {
@@ -159,6 +168,14 @@ impl Reference {
     }
 
     pub fn approve(self, slot: Option<Slot>) -> Result<Credential> {
+        self.authorize(slot, None)
+    }
+
+    pub fn authorize(
+        self,
+        slot: Option<Slot>,
+        expected: Option<&ContentPin>,
+    ) -> Result<Credential> {
         if slot.as_ref().is_some_and(|s| !s.current()) {
             return Err(Error::Credential);
         }
@@ -166,8 +183,11 @@ impl Reference {
         if current != self.stamp {
             return Err(Error::Credential);
         }
-        let salt = Uuid::new_v4();
+        let salt = expected.map_or_else(Uuid::new_v4, |p| p.salt);
         let fingerprint = fingerprint(salt, &read_pinned(&self.pin, &self.stamp)?);
+        if expected.is_some_and(|p| p.fingerprint != fingerprint) {
+            return Err(Error::Credential);
+        }
         let credential = Credential {
             header: self.header,
             path: self.path,
@@ -184,6 +204,13 @@ impl Reference {
 }
 
 impl Credential {
+    pub fn content_pin(&self) -> ContentPin {
+        ContentPin {
+            salt: self.salt,
+            fingerprint: self.fingerprint,
+        }
+    }
+
     pub fn current(&self) -> bool {
         self.slot.as_ref().is_none_or(Slot::current)
             && inspect(&self.path).is_ok_and(|(_, stamp)| stamp == self.stamp)

@@ -6,6 +6,18 @@
 
 ## Development checks outside the frozen kit
 
+**W6 · Partial · Linux x86-64 Process Git recovery.** Debug host SHA-256 `b4c67b3ac011c288bc4a6cd681fd3f2463641eccfbc3c180243202470e6ccb4e`. In a disposable delegated scope with Python-enabled GDB, run:
+
+```sh
+python3 -IB scripts/rust-wip.py --bay target/debug/bay --cuts
+python3 -IB scripts/rust-wip-publish.py --bay target/debug/bay
+cargo test --offline --locked -p bay-broker --test broker
+```
+
+SHA-1 Draft and SHA-256 Live bundles recovered independently; active and stopped captures, changed runs, constrained space and damaged shelves were exercised. Real loopback `git http-backend` accepted both object formats. The operator tests refused stale plans, occupied refs, migration, malformed acknowledgements, missing scheduled baselines and changed credential pins. A reply lost **after creation** left an unconfirmed receipt and no replay. Delayed acknowledgement started a fresh cooldown. A replacement policy invalidated the old timer. All 16 broker cases passed. Fixtures remove their private Git servers, registries and temporary account data. No external Git provider, real account, production ACL, timer installation or cross-machine recovery is qualified here. Next: operator-side private HTTPS interoperability. See [scope and recovery](reference/rust.md#recover-work-in-progress-as-git).
+
+**W4d · Partial · Linux launcher adapters.** On isolated servers, [tmux 3.8](../scripts/rust-tmux.py) at `64eef87ba1`, [Herdr 0.9.5](../scripts/rust-herdr.py) at `9bf7b7da5a` and [Zellij 0.46.1](../scripts/rust-zellij.py) at `b63ad1478f` exercised launch, focus, cancellation, detach, duplicate labels, stale registration and server replacement. Run each script with `--bay target/debug/bay` and `--tmux`, `--herdr` or `--zellij` pointing at that trusted executable in a delegated scope; use Python with `pyte` for Herdr and Zellij. These tests own and clean up their private servers. Herdr and Zellij do not guarantee atomic layout selection; keep the server private and avoid simultaneous layout changes. Gentrix is not qualified by these tests.
+
 **Configuration-only recreation (W1/R1).** Development host `06a00553`, disposable Linux registries. [Operator instructions](reference/rust.md#recreate-settings-without-copying-a-project). After removing the source registry and signing key, a new registry with conflicting defaults restored pinned profile bytes and standalone tool digests, a fresh empty Beginning, shell and network off. Private edits, the project, login canary and broker grants did not follow. Reconciled historical decisions remained inert. Independently signed invalid trigger, provider, Full VM entry, lifecycle, budget and five malformed history variants were refused. Recipient decryption with native age 1.4.0 verified one selected portable ciphertext; local-only and withdrawn exports were refused. No second physical host or provider matrix implied.
 
 ```sh

@@ -985,6 +985,23 @@ Check the reviewed account, URL, sequence, commit, digest and `refs/heads/bay-wi
 
 `confirmed` means the server acknowledged unpacking and that exact ref. It does not recheck what exists today. `attempted-unconfirmed` includes disconnects **after** creation. Inspect the remote before deciding to send again. Each attempt reserves its label locally, even after failures; preserve the `ref-*.json` records with the shelf. A new save starts at `not-attempted`; `last_attempt` and `last_confirmed` identify their own saves. If publication status is `unavailable`, local saves still work. Reconcile the shelf and remote before publishing again. No automated retry, remote cleanup or remote deletion on Restore.
 
+### Authorize recurring uploads separately
+
+Use `save --if-changed` alone for local recovery. For recurring disclosure, save a baseline first, then review a **different** policy. No timer is installed. Neither a one-shot confirmation nor an existing push grant can authorize recurring uploads.
+
+```sh
+bay wip schedule --id project --account backup --prefix daily- --interval-seconds 300 -n
+bay wip schedule --id project --account backup --prefix daily- --interval-seconds 300 --confirm "$plan_id"
+bay wip tick --id project --policy "$policy_uuid"
+bay wip unschedule --id project
+```
+
+Schedule **only the third command** on the trusted host. Use the workspace UUID instead of `project` and the returned policy UUID. The minimum interval between uploads is configurable from 60 to 86400 seconds. Consent includes **future** Git content and reachable history until disabled or superseded. Each changed tick saves locally first. A successful upload creates a fresh ref under the reviewed prefix with a padded sequence and random suffix. An unchanged tick doesn't need the credential. Early ticks save locally without queuing a push. Neither manual saves nor a later authorization upload an unchanged baseline.
+
+A changed destination, credential rotation, migration or missing acknowledgement can leave the schedule `paused`. Check `bay wip status` and inspect the remote before reviewing a replacement. A replacement gives you a new policy UUID, so update the host timer. Remove that timer and run `unschedule` to disable future ticks. This doesn't cancel an upload already sent, delete local or remote data, or change checkpoint defaults.
+
+Confirmation reads the credential once to pin its contents in the private policy. Keep that policy private. The cooldown starts at acknowledgement, using host time. If `status` shows `missing-baseline`, restore the complete verified shelf before resuming. An absent `latest.json` is **not** consent to re-upload an old tree.
+
 ## OMP and network access
 
 The default shell lets you start tools yourself. To stage an approved OMP executable and have Bay select a conversation, enroll a **new** project:

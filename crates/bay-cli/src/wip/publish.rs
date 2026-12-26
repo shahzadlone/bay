@@ -124,12 +124,8 @@ pub(super) fn run(ws: &Path, dir: &Path, cfg: &Config, save: &Save, args: &[Stri
         "use a short WIP label with letters, digits, - or _"
     );
     let reference = format!("refs/heads/bay-wip/{}/{}", cfg.id, opts.label);
-    let reserved = dir.join(format!("ref-{}.json", config::digest(&reference)?));
-    require!(
-        !workspace::present(&reserved)?,
-        "WIP ref already attempted; inspect the remote, never replay"
-    );
-    let mut log = read(dir)?;
+    available(dir, &reference)?;
+    read(dir)?;
     let route = Publication::review(ws, cfg.generation, &opts.account)?;
     let review = json!({"workspace":cfg.id,"name":cfg.name,"generation":cfg.generation,"account":opts.account,
         "url":route.url(),"reference":reference,"save":save,
@@ -142,6 +138,30 @@ pub(super) fn run(ws: &Path, dir: &Path, cfg: &Config, save: &Save, args: &[Stri
         opts.confirm.as_ref() == Some(&plan_id),
         "publication changed; review again with -n"
     );
+    send(dir, save, route, &opts.label, plan_id, None)?;
+    super::report(dir, Some(save), "published")
+}
+
+fn available(dir: &Path, reference: &str) -> Result<std::path::PathBuf> {
+    let reserved = dir.join(format!("ref-{}.json", config::digest(&reference)?));
+    require!(
+        !workspace::present(&reserved)?,
+        "WIP ref already attempted; inspect the remote, never replay"
+    );
+    Ok(reserved)
+}
+
+pub(super) fn send(
+    dir: &Path,
+    save: &Save,
+    route: Publication,
+    label: &str,
+    plan_id: String,
+    pin: Option<&bay_broker::ContentPin>,
+) -> Result<()> {
+    let reference = format!("refs/heads/bay-wip/{}/{label}", save.workspace);
+    let reserved = available(dir, &reference)?;
+    let mut log = read(dir)?;
     let attempt = Attempt {
         sequence: save.sequence,
         url: route.url().to_owned(),
@@ -157,7 +177,7 @@ pub(super) fn run(ws: &Path, dir: &Path, cfg: &Config, save: &Save, args: &[Stri
     log.latest = Some(attempt.clone());
     log.put(dir)?;
     route
-        .publish(&opts.label, &save.git_commit, bytes)
+        .publish(label, &save.git_commit, bytes, pin)
         .map_err(|_| {
             Error::Refused(
                 "WIP publication unconfirmed; inspect the remote ref, no automatic retry".into(),
@@ -167,6 +187,5 @@ pub(super) fn run(ws: &Path, dir: &Path, cfg: &Config, save: &Save, args: &[Stri
     bay_history::capacity(dir)?.check_write(confirmed.len() as u64)?;
     store::put(&reserved, &confirmed)?;
     log.confirmed = Some(attempt);
-    log.put(dir)?;
-    super::report(dir, Some(save), "published")
+    log.put(dir)
 }

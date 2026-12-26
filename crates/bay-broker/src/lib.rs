@@ -41,6 +41,7 @@ mod model;
 mod policy;
 mod server;
 
+pub use credential::ContentPin;
 pub use policy::TrialModel;
 pub use policy::decisions::{policy_history, verify_policy_history};
 pub use policy::operator::{
