@@ -620,6 +620,15 @@ In `bay -i`, **S** previews the configured Stop behavior, **C** requests one Sto
 
 If your multiplexer hides window titles, use `bay status --id UUID --compact` in a trusted host pane for a one-line indicator such as `amber / Draft | process | detached`. `LIVE` means edits reach the original immediately. Add `--git` for a local observation, not a fetch. Bind the command to the UUID, not the mutable name, and treat the output as text, never a shell command. It doesn't attach a client, prove pane ownership or approve an operation.
 
+For a **new** Herdr tab, supply a name once at creation. Use the intended host session and workspace. This opens a labeled host tab, **not** a confined shell. Run `bay open --id UUID` there before starting an agent.
+
+```sh
+label=$(bay status --id "$id" --tab-label) &&
+  herdr --session "$session" tab create --workspace "$workspace" --label "$label" --focus
+```
+
+`--tab-label` prints only the name and mode, for example `amber / Draft`. It does not contact Herdr or change an existing label. Manual renames stay yours. Treat this as a snapshot: after a Bay rename or mode change recheck `--compact`. In an existing pane use that indicator rather than replacing a borrowed label.
+
 In `bay -i`, press **:** to search actions instead of memorizing shortcuts. Focus an action to see its effect. **Enter** uses the same permission checks and reviews as its shortcut; **Esc** cancels. On a short terminal, enlarge the pane before attempting a write.
 
 Press **z** to inspect the selected workspace. `bay resources NAME` prints one observation; `bay resources NAME --json` is the versioned read-only form. Neither starts the workspace. A stopped Bay has no live scope. Unavailable or missing readings are not zero. A private-kernel guest isn't a Process scope.
@@ -952,6 +961,7 @@ Both automatic modes use a short OMP prompt template and disable project context
 - `--tabs-only`: three independent OMP terminals, two originals, separately authorized requests. Cold reopen all three; revoke one route mid-reply, require the interrupted record to survive Stop and encrypted import, and let the other two finish.
 - `--tabs-stop-only`: instead of revoking, stop a Bay while its request is still authorized. Require the upstream to disconnect without a false success. Unjournaled output need not survive. All three PTY drills require `pyte` (tested with 0.8.2) in the Python environment.
 - `--tabs-model-only --qwen3 "$gguf"`: three tabs in a private Herdr client (requires `pyte`), one local inference slot. Hold the first request from each harness until all three have arrived. Forward the primary turns to llama.cpp; answer only ancillary title and composer requests with fixtures. Check default and explicitly renamed tabs separately. Compare provider output, native journals and rendered answers. After Stop, replay the same payloads directly and report arithmetic accuracy separately. This does not measure parallel token generation or validate how the prompts were constructed.
+- Add `--created-tabs` to `--tabs-model-only` for a separate check: preserve the first pre-named tab, label two tabs at creation, rename one during its response and verify all three labels after completion. The lab uses only its own private session.
 - `--write-only --qwen3 "$gguf"`: one confined edit. Require a matching tool receipt, independent file inspection and held-out execution. Verify the original and external canaries separately.
 
 ### Gents as a private node

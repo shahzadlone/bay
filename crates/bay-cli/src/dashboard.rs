@@ -38,11 +38,6 @@ fn local(ws: &Path, cfg: &Config, live: bool) -> Value {
 pub(crate) fn indicator(root: &Path, ws: &Path, cfg: &Config, git: bool) -> Result<()> {
     let row = local(ws, cfg, true);
     let phase = text(&row, "phase");
-    let mode = if cfg.workspace.original().is_some() {
-        "LIVE"
-    } else {
-        "Draft"
-    };
     let observation = git.then(|| git_observation(root, &row));
     let attention = if phase == "unknown" || exchange_block(ws, cfg, phase).is_some() {
         " | check status"
@@ -50,13 +45,10 @@ pub(crate) fn indicator(root: &Path, ws: &Path, cfg: &Config, git: bool) -> Resu
         ""
     };
     current(root, &row)?;
-    let mut label = format!(
-        "{} / {mode} | {} | {phase}{attention}",
-        cfg.name.escape_default(),
-        cfg.barrier.kind
-    );
+    use std::fmt::Write;
+    let mut label = crate::clients::tab_label(cfg);
+    write!(label, " | {} | {phase}{attention}", cfg.barrier.kind).unwrap();
     if let Some((git, _)) = observation {
-        use std::fmt::Write;
         write!(label, " | Git: {git}").unwrap();
     }
     println!("{label}");

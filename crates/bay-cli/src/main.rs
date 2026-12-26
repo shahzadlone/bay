@@ -69,6 +69,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay capacity ID                        inspect VM capacity
   bay status | plan [ID] [--json] [--git]  inspect; --git probes a Rust workspace locally
   bay status [ID] --compact [--git]  one-line host indicator for a terminal or status bar
+  bay status [ID] --tab-label        name and mode for a new tab; never rename existing tabs
   bay resources [ID] [--json]  sample the running scope and host without starting anything
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
   bay start | stop | emergency-stop ID   supervise or end a run
@@ -521,6 +522,10 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         "terminals" if rest.is_empty() => runtime::client(&ws, &cfg, "terminals"),
         "resources" => resource_view::report(&ws, &cfg, rest),
         "policy" => Ok(bay_broker::run(&ws, &args)?),
+        "status" if rest == ["--tab-label"] => {
+            println!("{}", clients::tab_label(&cfg));
+            Ok(())
+        }
         "status" if rest.iter().any(|s| s == "--compact") => {
             require!(
                 rest == ["--compact"]

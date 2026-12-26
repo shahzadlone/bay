@@ -13,13 +13,22 @@ import time
 from lab import require
 
 
-def tabs(lab, names):
+def tabs(lab, names, ids=None):
     def create(*args):
         return json.loads(lab.cmd([*lab.herd, *args, '--cwd', lab.root]).stdout)['result']['root_pane']
 
     first = create('workspace', 'create', '--label', 'Bay fixtures', '--focus')
-    records = [first] + [create('tab', 'create', '--workspace', first['workspace_id'], '--no-focus')
-                         for _ in names[1:]]
+    records = [first]
+    if ids:
+        # Stand-in for a borrowed tab, named by its operator before any launch.
+        lab.cmd([*lab.herd, 'tab', 'rename', first['tab_id'], 'My notes'])
+    for name in names[1:]:
+        label = []
+        if ids:
+            text = lab.bay('status', '--id', ids[name], '--tab-label').stdout.strip()
+            require(text == name + ' / Draft', 'wrong creation label')
+            label = ['--label', text]
+        records.append(create('tab', 'create', '--workspace', first['workspace_id'], '--no-focus', *label))
     panes = {}
     for name, row in zip(names, records, strict=True):
         pane = panes[name] = row['pane_id']

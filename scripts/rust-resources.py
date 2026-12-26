@@ -90,6 +90,11 @@ def exercise(bay, root, delegated):
         assert denied.returncode and not denied.stdout
     stopped()
     occupancy()
+    assert run('status', '--id', ident, '--tab-label') == 'meter / Draft'
+    for extra in ['--git', '--json', '--compact']:
+        invalid = subprocess.run([bay, 'status', ident, '--tab-label', extra], cwd=root, env=env,
+                                 capture_output=True, timeout=5)
+        assert invalid.returncode and not invalid.stdout
     indicator = run('status', ident, '--compact', '--git')
     assert indicator.startswith('meter / Draft | process | stopped') and 'Git:' in indicator
     assert '\n' not in indicator and '\x1b' not in indicator and str(root) not in indicator

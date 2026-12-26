@@ -73,7 +73,7 @@ def classify(answer, expected):
     return 'missing or incorrect number'
 
 
-def exercise(lab, endpoint, configure, streamed_text, generations, calculator, direct):
+def exercise(lab, endpoint, configure, streamed_text, generations, calculator, direct, created_tabs):
     lab.registry = 'daily'
     root = lab.stores['daily'] = lab.root / 'private'
     lab.env['BAY_HOME'] = str(root)
@@ -90,6 +90,7 @@ def exercise(lab, endpoint, configure, streamed_text, generations, calculator, d
     release = Admission()
     endpoint.daemon_threads = False
     waiting = threading.Event()
+    streaming, renamed = threading.Event(), threading.Event()
     lock = threading.Lock()
 
     def respond(handler, body):
@@ -123,9 +124,19 @@ def exercise(lab, endpoint, configure, streamed_text, generations, calculator, d
             handler.send_header('Content-Type', 'text/event-stream')
             handler.end_headers()
             chunks = []
+            has_content = False
             for line in response:
                 chunks.append(line)
                 handler.wfile.write(line)
+                if created_tabs and name == NAMES[-1] and not streaming.is_set():
+                    if line.startswith(b'data: ') and line.strip() != b'data: [DONE]':
+                        event = json.loads(line[6:])
+                        has_content = any(c.get('delta', {}).get('content') and not c.get('finish_reason')
+                                          for c in event['choices'])
+                    if has_content and not line.strip():
+                        handler.wfile.flush()
+                        streaming.set()
+                        require(renamed.wait(10), 'manual rename timeout')
             outputs[name] = streamed_text(chunks)
         finally:
             connection.close()
@@ -178,7 +189,7 @@ def exercise(lab, endpoint, configure, streamed_text, generations, calculator, d
 
     lab.herdr = lab.background([*lab.herd, 'server'], 'herdr.log')
     eventually(lab.sock.is_socket, 10, 'private Herdr server')
-    panes, tab_ids = tabs(lab, NAMES)
+    panes, tab_ids = tabs(lab, NAMES, ids if created_tabs else None)
     stack = ExitStack()
     try:
         view = stack.enter_context(display(lab))
@@ -189,8 +200,14 @@ def exercise(lab, endpoint, configure, streamed_text, generations, calculator, d
             if phase == 'startup':
                 check_frame(frame, 'BayDaily')
             else:
-                focused = NAMES[0]
-                check_frame(frame, questions[focused], outputs.get(focused) if phase == 'explicit-idle' else None)
+                focused = NAMES[-1] if phase == 'renamed-idle' else NAMES[0]
+                check_frame(frame, questions[focused], outputs[focused] if phase.endswith('-idle') else None)
+            if created_tabs:
+                custom = phase in ('renamed', 'renamed-idle')
+                labels = ['My notes', NAMES[1] + ' / Draft', 'Review later' if custom else NAMES[-1] + ' / Draft']
+                require(all(label in row for label in labels), 'manual or creation label missing')
+                print('Herdr 160x42 strip', phase, labels)
+                return
             visible = [name + ' / Draft' in row for name in NAMES]
             print('Herdr 160x42 strip', phase, sum(visible), '/ 3 Draft names')
             if named:
@@ -208,11 +225,17 @@ def exercise(lab, endpoint, configure, streamed_text, generations, calculator, d
         for name in NAMES:
             witness(name, 'inflight')
         strip('pending')
-        for name, tab in zip(NAMES, tab_ids, strict=True):
-            lab.cmd([*lab.herd, 'tab', 'rename', tab, name + ' / Draft'])
-        strip('explicit-pending', named=True)
+        if not created_tabs:
+            for name, tab in zip(NAMES, tab_ids, strict=True):
+                lab.cmd([*lab.herd, 'tab', 'rename', tab, name + ' / Draft'])
+            strip('explicit-pending', named=True)
         sample = release.approve(lab)
         print('Three simultaneous primary requests held; scope MiB:', sample['scope_memory_mib'])
+        if created_tabs:
+            require(streaming.wait(45), 'missing third tab stream')
+            lab.cmd([*lab.herd, 'tab', 'rename', tab_ids[-1], 'Review later'])
+            strip('renamed')
+            renamed.set()
         eventually(lambda: len(outputs) == 3, 50, 'three complete inference streams')
         for name in NAMES:
             eventually(lambda: recorded(name), 10, 'missing assistant record')
@@ -224,7 +247,11 @@ def exercise(lab, endpoint, configure, streamed_text, generations, calculator, d
             lab.screen(panes[name], name + '-answer', lines[-1], 8)
             visible = (lab.evidence / (name + '-answer.screen.txt')).read_text()
             check_answer(visible, questions[name], outputs[name])
-        strip('explicit-idle', named=True)
+        if created_tabs:
+            # Amber may have completed before Cobalt began. Demand a new
+            # rendered frame with Cobalt's own completed reply after rename.
+            lab.cmd([*lab.herd, 'tab', 'focus', tab_ids[-1]])
+        strip('renamed-idle' if created_tabs else 'explicit-idle', named=True)
         selected = set()
         for name in NAMES:
             lab.stop(ids[name])
@@ -256,4 +283,5 @@ def exercise(lab, endpoint, configure, streamed_text, generations, calculator, d
         require(generations(log, mark) == 3, 'missing direct generations')
     finally:
         release.cancel()
+        renamed.set()
         stack.close()

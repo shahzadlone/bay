@@ -32,6 +32,11 @@ class DailyArithmetic(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             check_frame(pending, '21 times 2?', '42')
         check_frame(pending + [' │ 42'], '21 times 2?', '42')
+        renamed = ['My notes     birch / Draft     Review later', ' │ 21 times 2?', ' │ 42']
+        with self.assertRaises(RuntimeError):
+            check_frame(renamed, '23 times 2?', '46')
+        with self.assertRaises(RuntimeError):
+            check_frame([renamed[0], ' │ 23 times 2?', ' │ working'], '23 times 2?', '46')
 
     def test_direct_response_needs_a_completed_generation(self):
         split = b'data: {"choices":[{"delta":{"content":"4"}},{"delta":{"content":"2"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n'

@@ -81,19 +81,23 @@ pub(crate) fn notify(
     if let Some(path) = cfg.workspace.original() {
         eprintln!("Edits change {path:?} immediately");
     }
-    let mode = if cfg.workspace.original().is_some() {
-        "LIVE"
-    } else {
-        "Draft"
-    };
     terminal::attach(
         s.try_clone()?,
         viewer,
         ws,
         token,
         cfg.lifecycle.on_detach == "stop",
-        format!("{} / {mode}", cfg.name.escape_default()),
+        tab_label(cfg),
     )
+}
+
+pub(crate) fn tab_label(cfg: &Config) -> String {
+    let mode = if cfg.workspace.original().is_some() {
+        "LIVE"
+    } else {
+        "Draft"
+    };
+    format!("{} / {mode}", cfg.name.escape_default())
 }
 
 pub(crate) fn occupied(ws: &Path, cfg: &Config, lease: &str) -> Result<()> {

@@ -334,6 +334,7 @@ def exercise(bay, base, stop_review):
         direct = base / 'direct'
         direct.mkdir()
         live = run('enroll', 'direct', '--from', direct, '--live', '--quiesced', '--yes')
+        assert run('status', '--id', live, '--tab-label') == 'direct / LIVE'
         opts = ['checkpoint', 'create', '--scope', 'workspace', '--id', live]
         assert subprocess.run([bay, *opts, '-n'], cwd=base, env=env, capture_output=True).returncode
         plan = json.loads(run(*opts, '--quiesced', '-n'))

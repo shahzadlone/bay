@@ -2007,6 +2007,8 @@ def main():
     scenario = parser.add_mutually_exclusive_group()
     scenario.add_argument('--withdrawal-only', action='store_true',
                           help='stop active Process grants in disposable registries with local model and Git witnesses')
+    parser.add_argument('--created-tabs', action='store_true',
+                        help='with --tabs-model-only: label only newly created tabs and preserve manual overrides')
     scenario.add_argument('--tabs-model-only', action='store_true',
                           help='three independent Herdr sessions sharing one local model slot (requires --qwen3)')
     scenario.add_argument('--tabs-stop-only', action='store_true',
@@ -2065,6 +2067,8 @@ def main():
     # Overlapping agents and long resumed prompts use the smaller prefill
     # microbatch. Keep the same context window and admission gates.
     args.scenario = 'daily'
+    if args.created_tabs and not args.tabs_model_only:
+        parser.error('--created-tabs needs --tabs-model-only')
     args.work_pilot = args.delegation_only or continuation_drill or args.tabs_model_only
     args.image = args.omp
     with (capture(args, FIX) as outcome, daily_root(outcome) as root,
@@ -2107,7 +2111,7 @@ def main():
                     from rust_tab_model import exercise as tab_model
                     generations = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since']
                     return tab_model(lab, endpoint, configure_daily, streamed_text, generations, CALCULATOR,
-                                     direct_answer)
+                                     direct_answer, args.created_tabs)
                 if args.tabs_only or args.tabs_stop_only:
                     from rust_tabs import exercise as tabs
                     return tabs(lab, endpoint, args.omp, configure_daily, stop_active=args.tabs_stop_only)
