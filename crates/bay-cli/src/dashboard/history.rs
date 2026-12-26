@@ -16,7 +16,7 @@ use crate::Result;
 use bay_history::Point;
 use crossterm::{
     cursor,
-    event::{Event, KeyCode, KeyEventKind, KeyModifiers},
+    event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind},
     execute,
     terminal::{self, Clear, ClearType},
 };
@@ -248,7 +248,9 @@ impl Filter {
 
 fn help(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
     let mut keys = String::from(
-        "j/k or arrows   Move between checkpoints.\n\
+        "j/k, arrows or wheel   Move between checkpoints.\n\
+         Home/End        First or last visible match.\n\
+         Click a row     Select only. Moving the pointer never changes the target.\n\
          PgUp/PgDn       Move one page.\n\
          Enter           Details, Unix seconds and full notice.\n\
          R               Reload, keeping the selected point.\n\
@@ -471,14 +473,58 @@ pub(super) fn plain(root: &Path, row: &Value, command: &str) -> Result<()> {
     Ok(())
 }
 
-fn draw(
-    row: &Value,
-    points: &[Point],
-    at: usize,
-    filtered: Filter,
-    message: &str,
-) -> Result<usize> {
-    let (cols, rows) = terminal::size()?;
+struct Page {
+    size: (u16, u16),
+    count: usize,
+}
+
+enum Navigation {
+    Redraw,
+    Select(usize),
+    Key(KeyEvent),
+}
+
+impl Page {
+    fn read(&self, at: usize, len: usize) -> Result<Navigation> {
+        // Drop capture before entering any review, prompt or nested chooser.
+        let _pointer = (self.count != 0)
+            .then(super::Pointer::capture)
+            .transpose()?;
+        loop {
+            let event = modal_event()?;
+            if terminal::size()? != self.size {
+                return Ok(Navigation::Redraw);
+            }
+            match event {
+                Event::Key(key) if key.kind == KeyEventKind::Press => {
+                    return Ok(Navigation::Key(key));
+                }
+                Event::Resize(..) | Event::FocusLost => return Ok(Navigation::Redraw),
+                Event::Mouse(mouse) if self.count != 0 && mouse.modifiers.is_empty() => {
+                    let start = at / self.count * self.count;
+                    let Some(row) = usize::from(mouse.row).checked_sub(3).filter(|&i| {
+                        i < self.count && start + i < len && mouse.column < self.size.0 - 1
+                    }) else {
+                        continue;
+                    };
+                    let next = match mouse.kind {
+                        MouseEventKind::Down(MouseButton::Left) => start + row,
+                        MouseEventKind::ScrollDown => (at + 1).min(len - 1),
+                        MouseEventKind::ScrollUp => at.saturating_sub(1),
+                        _ => continue,
+                    };
+                    if next != at {
+                        return Ok(Navigation::Select(next));
+                    }
+                }
+                _ => (),
+            }
+        }
+    }
+}
+
+fn draw(row: &Value, points: &[Point], at: usize, filtered: Filter, message: &str) -> Result<Page> {
+    let size @ (cols, rows) = terminal::size()?;
     let width = usize::from(cols.saturating_sub(1));
     let mut out = io::stdout().lock();
     execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
@@ -489,7 +535,7 @@ fn draw(
             " Esc back | History read only | Enlarge to 60x12"
         )?;
         out.flush()?;
-        return Ok(0);
+        return Ok(Page { size, count: 0 });
     }
 
     let p = &points[at];
@@ -567,7 +613,7 @@ fn draw(
     }
     paint(bottom, "", &shortcuts(width, row["phase"] == "stopped", p))?;
     out.flush()?;
-    Ok(page)
+    Ok(Page { size, count: page })
 }
 
 pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
@@ -585,12 +631,16 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
     let mut filtered = Filter::All;
     loop {
         let page = draw(row, &points, at, filtered, &message)?;
-        let Event::Key(key) = modal_event()? else {
-            continue;
+        let key = match page.read(at, points.len())? {
+            Navigation::Redraw => continue,
+            Navigation::Select(index) => {
+                at = index;
+                message.clear();
+                continue;
+            }
+            Navigation::Key(key) => key,
         };
-        if key.kind != KeyEventKind::Press {
-            continue;
-        }
+        let page = page.count;
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => return Ok(()),
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => return Ok(()),
@@ -623,6 +673,8 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             }
             KeyCode::Down | KeyCode::Char('j') => at = (at + 1).min(points.len() - 1),
             KeyCode::Up | KeyCode::Char('k') => at = at.saturating_sub(1),
+            KeyCode::Home => at = 0,
+            KeyCode::End => at = points.len() - 1,
             KeyCode::PageDown => at = (at + page).min(points.len() - 1),
             KeyCode::PageUp => at = at.saturating_sub(page),
             KeyCode::Char('R' | 'f' | 'S' | '!' | 'p' | 'r' | 't' | 'u' | 'a') => {

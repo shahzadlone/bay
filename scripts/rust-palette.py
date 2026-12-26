@@ -155,6 +155,54 @@ def pointer(ui, ident):
     ui.step(ESC, QUIT, ident)
 
 
+def history_pointer(ui, ident):
+    ui.step(b'h', b'BAY / History   1/2', b'Protected')
+    ui.quiet(b'\x1b[<35;6;5M\x1b[<0;6;3M\x1b[<0;6;6M')
+    ui.step(b'\x1b[<0;6;5M', b'BAY / History   2/2', b'ID: origin')
+    ui.quiet(b'\x1b[<0;6;5m\x1b[<0;6;5M')
+    ui.step(b'\x1b[<64;6;5M', b'BAY / History   1/2')
+    ui.step(b'\x1b[<65;6;4M', b'BAY / History   2/2', b'ID: origin')
+    ui.step(b'\x1b[H', b'BAY / History   1/2')
+    ui.step(b'\x1b[F', b'BAY / History   2/2', b'ID: origin')
+    ui.step(b'f', b'BAY / History   1/1', b'ID: origin')
+    ui.quiet(b'\x1b[<0;6;5M\x1b[<65;6;4M')
+    ui.resize(55, 10)
+    ui.step(b'\x1b[<0;6;4M', b'History read only')
+    ui.resize(90, 13)
+    ui.step(b'r', b'BAY / History   1/1', b'ID: origin')
+    ui.step(ESC, QUIT, ident)
+    assert b'\x1b[?1003l' in ui.captured
+
+
+def history_pages(bay, base, env, run):
+    ident = run('enroll', 'pages', '--empty', '--network', 'off', '--yes')
+    listing = ('checkpoint', 'list', '--id', ident)
+    for i in range(7):
+        run('checkpoint', '--id', ident, '--label', f'saved-{i}')
+        point = json.loads(run(*listing))[0]['id']
+        pin = ('checkpoint', 'pin', point, '--id', ident)
+        run(*pin, '--confirm', json.loads(run(*pin, '-n'))['plan_id'])
+    before = run(*listing)
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident)
+    try:
+        ui.step(None, QUIT)
+        ui.resize(60, 12)
+        ui.step(b'h', b'History   1/8')
+        ui.step(b'\x1b[F', b'History   8/8', b'ID: origin')
+        ui.quiet(b'\x1b[<0;6;8M\x1b[<65;6;4M')
+        ui.step(b'\x1b[OryY\x1b[<0;6;4M\x1b[I', b'History   8/8', b'ID: origin')
+        assert b'confirm restore' not in ui.captured
+        ui.step(b'\x1b[<64;6;4M', b'History   7/8', b'saved-0')
+        ui.step(b'\x1b[<64;6;4M', b'History   6/8', b'saved-1')
+        ui.step(b'\x1b[<65;6;4M', b'History   7/8', b'saved-0')
+        ui.step(ESC, QUIT)
+        assert run(*listing) == before
+    except BaseException:
+        ui.abort()
+        raise
+    ui.close()
+
+
 def cancellation(ui, ident):
     ui.palette(b':S', b'Unsaved memory', b'Disabled: Already stopped')
     ui.palette(b'\x7fs', b'Review starting')
@@ -498,8 +546,11 @@ def mixed_history(bay, base, env, run):
         ui.step(b'h', b'BAY / History')
         ui.step(b'j', saved)
         choice = ui.step(b'r', b'Workspace only', b'Conversation only', b'Esc cancels')
+        off, on = b'\x1b[?1003l', b'\x1b[?1003h'
+        assert 0 <= ui.captured.find(off) < ui.captured.rfind(on)
         assert all(len(line) < 60 for line in choice.splitlines())
-        ui.step(ESC, saved)
+        ui.step(ESC, saved, on)
+        assert 0 <= ui.captured.find(off) < ui.captured.rfind(on)
         assert marker.read_text() == 'after'
         ui.step(b'r', b'Workspace only')
         ui.step(ENTER, b'CHANGE  note', b'Y confirm restore')
@@ -673,6 +724,7 @@ def exercise(bay, base):
         ui.step(b'/other\r', b'1/2  /other', target, QUIT)
         review_times(ui, target)
         pointer(ui, target)
+        history_pointer(ui, target)
         cancellation(ui, target)
         compact(ui, target)
     except BaseException:
@@ -716,6 +768,7 @@ def exercise(bay, base):
     mixed_history(bay, base, env, run)
     narrow_recovery(bay, base, env, run)
     narrow_exchange(bay, base, env, run)
+    history_pages(bay, base, env, run)
     print('Palette: keyboard, pointer, cancellation, resize, compact, stale row and read-only mixed History passed')
 
 

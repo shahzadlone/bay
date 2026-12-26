@@ -6,13 +6,10 @@ use super::{
 };
 use crate::Result;
 use crossterm::{
-    event::{
-        self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
-    },
-    execute, terminal,
+    event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind},
+    terminal,
 };
 use serde_json::Value;
-use std::io;
 
 struct Action {
     group: &'static str,
@@ -476,13 +473,6 @@ impl Picker {
     }
 }
 
-struct Pointer;
-impl Drop for Pointer {
-    fn drop(&mut self) {
-        let _ = execute!(io::stdout(), event::DisableMouseCapture);
-    }
-}
-
 pub(super) fn show(
     inventory: &Inventory,
     selected: Option<&Value>,
@@ -503,8 +493,7 @@ pub(super) fn show(
         notice: !notice.is_empty(),
         target,
     };
-    let _pointer = Pointer;
-    execute!(io::stdout(), event::EnableMouseCapture)?;
+    let _pointer = super::Pointer::capture()?;
     let mut picker = Picker::default();
     picker.filter(context.target.name);
     loop {

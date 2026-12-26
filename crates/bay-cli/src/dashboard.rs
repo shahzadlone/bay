@@ -392,6 +392,22 @@ fn modal_event() -> Result<Event> {
     Ok(event)
 }
 
+struct Pointer;
+
+impl Pointer {
+    fn capture() -> Result<Self> {
+        let guard = Self;
+        execute!(io::stdout(), event::EnableMouseCapture)?;
+        Ok(guard)
+    }
+}
+
+impl Drop for Pointer {
+    fn drop(&mut self) {
+        let _ = execute!(io::stdout(), event::DisableMouseCapture);
+    }
+}
+
 struct Screen;
 impl Drop for Screen {
     fn drop(&mut self) {

@@ -3,7 +3,7 @@ use crate::{Result, sealed::session};
 use bay_history::Point;
 use crossterm::{
     cursor,
-    event::{self, Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind},
+    event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind},
     execute,
     terminal::{Clear, ClearType},
 };
@@ -62,13 +62,6 @@ const OPTIONS: &[(Mode, &str, [&str; 3])] = &[
     ),
 ];
 
-struct Pointer;
-impl Drop for Pointer {
-    fn drop(&mut self) {
-        let _ = execute!(io::stdout(), event::DisableMouseCapture);
-    }
-}
-
 pub(super) fn choose<T>(
     heading: &str,
     options: &[(T, &'static str, [&str; 3])],
@@ -82,9 +75,8 @@ where
         width >= 60 && height >= 12,
         "Enlarge terminal to review options"
     );
+    let _pointer = super::super::Pointer::capture()?;
     let mut out = io::stdout().lock();
-    let _pointer = Pointer;
-    execute!(out, event::EnableMouseCapture)?;
     let mut at = 0;
     let room = usize::from(width - 2);
     loop {
