@@ -195,8 +195,11 @@ def main():
         try:
             comparison(lab, args)
         finally:
-            lab.close()
-            lab.log.close()
+            try:
+                lab.close()
+            finally:
+                lab.log.close()
+        require(lab.guard_failure is None, 'resource admission failed')
 
 
 if __name__ == '__main__':

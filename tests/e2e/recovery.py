@@ -175,6 +175,7 @@ def main():
             l.note('cleanup-failure', error=str(exc))
             print(str(exc), file=sys.stderr)
             ok = False
+        ok = ok and l.guard_failure is None
         l.note('result', scenario=l.scenario, passed=ok)
         l.log.close()
     print(('PASS' if ok else 'FAIL')+' independent restore:', l.evidence)

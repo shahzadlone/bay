@@ -448,6 +448,7 @@ def main():
         try: l.close()
         except Exception as exc:
             l.note('cleanup-failure',error=str(exc)); print(str(exc),file=sys.stderr); ok=False
+        ok = ok and l.guard_failure is None
         l.note('result',scenario=args.scenario,passed=ok); l.log.close()
     print(('PASS' if ok else 'FAIL')+': '+str(l.evidence),flush=True)
     return 0 if ok else 1

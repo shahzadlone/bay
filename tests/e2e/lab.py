@@ -190,7 +190,8 @@ class Lab:
                 except Exception as exc:
                     self.guard_error = str(exc)
                     self.note('safety-stop', reason=self.guard_error)
-                    os.kill(os.getpid(), signal.SIGTERM)
+                    if not self.stopping.is_set():
+                        os.kill(os.getpid(), signal.SIGTERM)
                     return
         self.guard = threading.Thread(target=monitor, daemon=True)
         self.guard.start()
@@ -323,9 +324,11 @@ class Lab:
 
     def close(self):
         self.stopping.set()
+        errors=[]
         if self.guard:
             self.guard.join(timeout=3)
-        errors=[]
+            if self.guard.is_alive():
+                errors.append('resource monitor still running')
         for dest in ('s','d'):
             if not self.stores[dest].is_dir():
                 continue
@@ -343,18 +346,29 @@ class Lab:
                 require(all(st=='stopped' for st in (census['backend'] or {}).values()),'backend still has non-stopped VM')
             except Exception as e:
                 errors.append(str(e))
-        if self.herdr and self.herdr.poll() is None and self.sock.is_socket():
-            self.cmd([*self.herd,'server','stop'],expect=False)
-        for child in (self.herdr,self.model,self.desktop):
-            if child and child.poll() is None:
-                child.terminate()
+        try:
+            if self.herdr and self.herdr.poll() is None and self.sock.is_socket():
+                result = self.cmd([*self.herd,'server','stop'],expect=False,timeout=5)
+                if result.returncode:
+                    errors.append('Herdr graceful stop refused')
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            errors.append('Herdr shutdown: ' + type(exc).__name__)
+        finally:
+            for child in (self.herdr,self.model,self.desktop):
+                if child is None or child.poll() is not None:
+                    continue
                 try:
-                    child.wait(5)
-                except subprocess.TimeoutExpired:
-                    child.kill(); child.wait()
-        if self.model_lock is not None:
-            self.model_lock.close()
-            self.model_lock = None
+                    child.terminate()
+                    try:
+                        child.wait(5)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.wait(5)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    errors.append('helper shutdown: ' + type(exc).__name__)
+            if self.model_lock is not None:
+                self.model_lock.close()
+                self.model_lock = None
         self.note('cleanup', errors=errors)
         require(not errors, 'cleanup failed: '+'; '.join(errors))
 
