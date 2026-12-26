@@ -150,6 +150,8 @@ Safe internal symbolic links can remain in the seed. Bay compares the link targe
 
 The selected row in `bay -i` and `bay status --git` show **Git observed**. JSON includes `git_observed_at` (RFC 3339, or `null` when unavailable). This is the time Bay checked the working tree, **not** the time a remote was last contacted. A cached `last:` label keeps the original observation time. Press `R` for another local check. `clean` describes files only: a clean branch can still be ahead or diverged.
 
+A partial inspection is not a clean result. Bay reports `unknown` for submodules, tracked paths marked `assume-unchanged` or `skip-worktree` (including sparse checkouts), and warnings during `git status`, such as an unreadable subtree. Inspect those cases separately. Bay never clears index flags or changes permissions to obtain a result.
+
 In the new terminal, write `echo edited > hello`. Press **Ctrl-]**. The shell stays alive. From the host, use `bay` again to reattach, or `bay -i` to browse. Git observations don't fetch and can't establish that a remote tracking ref is fresh.
 
 Reattaching to a Process terminal redraws the supervisor's current visible cells, not an arbitrary suffix of terminal output. The process owns unsent input. This isn't a transcript, scrollback archive or terminal-memory checkpoint: Stop ends the process. Workspace labels in supported terminal titles distinguish a **Draft** from **LIVE**. The title is a convenience, not a trusted identity check; review the host UUID and target before a write.

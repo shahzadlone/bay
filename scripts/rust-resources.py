@@ -354,6 +354,26 @@ def exercise(bay, root, delegated):
         assert clean['kind'] == 'github' and clean['tracking'] == 'tracked' and clean['observed_at']
         assert clean['source'] == 'local'
         assert clean['dirty'] == clean['ahead'] == clean['behind'] == 0
+        for flag in ('skip-worktree', 'assume-unchanged'):
+            git('update-index', '--' + flag, 'work')
+            (original / 'work').write_text('not visible to status')
+            hidden = live_indicator()
+            assert hidden['git_state'] == 'unavailable' and hidden['git'] is None
+            git('update-index', '--no-' + flag, 'work')
+            assert live_indicator()['git']['dirty'] == 1
+            git('restore', 'work')
+        blocked = original / 'private-marker'
+        blocked.mkdir()
+        (blocked / 'untracked').touch()
+        blocked.chmod(0)
+        try:
+            denied = live_indicator()
+            assert denied['git_state'] == 'unavailable' and denied['git'] is None
+        finally:
+            blocked.chmod(0o700)
+        assert live_indicator()['git']['dirty'] == 1
+        (blocked / 'untracked').unlink()
+        blocked.rmdir()
         (original / 'work').write_text('after')
         git('commit', '-qam', 'edited')
         (original / 'private-marker').touch()

@@ -13,8 +13,16 @@ else
 fi
 # Nested repositories require a distinct filter/config review. Do not silently
 # exclude them or let a parent report an empty diff for a dirty submodule.
-{ ro ls-files --stage && printf 'done\n'; } | awk '/^160000 / { submodule=1 } END { exit (submodule || $0 != "done") }'
-ro status --porcelain=v2 -z --branch --ahead-behind --untracked-files=all --renames --ignore-submodules=none
+# Lowercase tags mark assume-unchanged; S marks skip-worktree. Neither
+# permits a claim about every tracked file, even when status is empty.
+{ ro ls-files -v --stage && printf 'done\n'; } |
+    awk '/^[a-zS] / || /^. 160000 / { incomplete=1 } END { exit (incomplete || $0 != "done") }'
+# Git can return success despite an unreadable directory. Keep stderr out
+# of the protocol and require a complete, warning-free traversal.
+{
+    { ro status --porcelain=v2 -z --branch --ahead-behind --untracked-files=all --renames --ignore-submodules=none 2>&1 >&3 && printf 'done\n'; } |
+        awk 'END { exit (NR != 1 || $0 != "done") }'
+} 3>&1
 printf '\0'
 ro rev-parse --is-shallow-repository
 ro config -z --get-regexp '^(remote\..*\.(url|pushurl)|branch\..*\.remote)$' || [ "$?" = 1 ]
