@@ -315,6 +315,10 @@ pub(crate) fn show(ws: &Path, cfg: &Config) -> Result<()> {
             Event::Key(k) if k.kind == KeyEventKind::Press => match k.code {
                 KeyCode::Esc | KeyCode::Char('q') => return Ok(()),
                 KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => return Ok(()),
+                KeyCode::Char('s') if k.modifiers.is_empty() => {
+                    storage::Storage::show(ws, cfg)?;
+                    due = Instant::now();
+                }
                 KeyCode::Char('t') if k.modifiers.is_empty() => {
                     chart = !chart;
                     scroll = 0;
