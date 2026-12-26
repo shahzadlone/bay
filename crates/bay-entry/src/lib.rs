@@ -204,12 +204,12 @@ pub fn prepare(ws: &Path, kind: &str, argv: &[String], cwd: &str) -> Result<Vec<
     // A different entry can start a manual session and reuse the last
     // terminal or extension pointer. Commit any observed switch first.
     if kind != "pi" {
-        pi::retire(&root)?;
+        pi::retire(&root, true)?;
     }
     if kind == "omp" {
         return omp::launch(&root, argv, cwd);
     }
-    omp::retire_terminal(&root)?;
+    omp::retire_terminal(&root, true)?;
     if kind == "pi" {
         return pi::launch(&root, argv, cwd);
     }
@@ -220,6 +220,24 @@ pub fn prepare(ws: &Path, kind: &str, argv: &[String], cwd: &str) -> Result<Vec<
         return Ok(vec!["/bin/bash".into(), "-i".into()]);
     }
     Ok(argv.to_vec())
+}
+
+/// Inspect cold launch prerequisites without persisting switches, allocating
+/// identifiers or claiming a command. The actual launch must check again.
+pub fn check_launch(ws: &Path, kind: &str, cwd: &str) -> Result<()> {
+    check_cwd(cwd)?;
+    let root = history::workspace(ws)?;
+    if kind != "pi" {
+        pi::retire(&root, false)?;
+    }
+    if kind == "omp" {
+        return omp::check_launch(&root, cwd);
+    }
+    omp::retire_terminal(&root, false)?;
+    if kind == "pi" {
+        pi::check_launch(&root, cwd)?;
+    }
+    Ok(())
 }
 
 /// After preparing OMP, register the newly allocated slave's pts number

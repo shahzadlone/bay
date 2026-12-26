@@ -682,18 +682,31 @@ def exercise(base, runsc, pi, soak, *, enrollment=False, joining=False, pi_only=
                 os.write(fd, b'q')
                 wait(b'Enter open')
             terminal(['-i', '--id', agent], b'Workspaces', inspect)
+        group = ['group', 'create', 'agents', agent]
+        run(*group, '--confirm', json.loads(run(*group, '-n'))['plan_id'])
+        def cold_check(available):
+            report = run('group', 'check', 'agents')
+            assert chosen not in report and 'PRIVATE-TORN' not in report and str(private) not in report
+            summary = json.loads(report)
+            assert summary['ok'] == available and not summary['runtime_probed']
+            if not available:
+                assert summary['members'] == [{'id': agent, 'ok': False, 'blocked': 'conversation_unavailable'}]
+        cold_check(True)
         selected, = histories.glob('*' + chosen + '.jsonl')
         selected.rename(base / 'withheld')
         preview(b'Conversation: Missing history')
+        cold_check(False)
         assert not selected.exists() and not (private / '.bay/pi-active').exists()
         (base / 'withheld').rename(selected)
         header = selected.read_bytes()
         torn = header + b'{"type":"message","content":"PRIVATE-TORN'
         selected.write_bytes(torn)
         preview(b'Conversation: Unfinished journal')
+        cold_check(False)
         assert selected.read_bytes() == torn and not (private / '.bay/pi-active').exists()
         selected.write_bytes(header)
         preview(chosen.encode())
+        cold_check(True)
         for _ in range(2):
             try:
                 terminal(['open', agent], b'qwen', b'\x1d', private / '.bay/pi-active')

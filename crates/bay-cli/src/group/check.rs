@@ -87,6 +87,17 @@ fn member(root: &Path, base: &Path, id: Uuid) -> Value {
     if check_tools(&ws, &cfg).is_err() {
         return blocked("tool_unavailable");
     }
+    if !cfg.barrier.private_kernel() {
+        let Ok(cwd) = cfg.entry.path() else {
+            return blocked("cwd_unavailable");
+        };
+        if bay_sandbox::check_draft_cwd(&ws, &cwd).is_err() {
+            return blocked("cwd_unavailable");
+        }
+        if bay_entry::check_launch(&ws, &cfg.entry.kind, &cwd).is_err() {
+            return blocked("conversation_unavailable");
+        }
+    }
     let settings = matches!(config::pending(root, &ws, &cfg), Ok(false));
     let profiles = bay_profiles::verify_pins(&ws, &cfg.pins).is_ok();
     let project = bay_history::fingerprint(&ws.join("project")).is_ok();

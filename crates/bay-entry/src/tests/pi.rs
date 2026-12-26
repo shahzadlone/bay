@@ -98,6 +98,73 @@ fn follows_only_verified_switches_and_ignores_manual_or_stale_pointers() -> Resu
 }
 
 #[test]
+fn cold_launch_checks_discovery_and_markers_without_creating_or_removing_state() -> Result<()> {
+    let dir = tempdir()?;
+    let ws = dir.path();
+    check_launch(ws, "pi", CWD)?;
+    check_launch(ws, "omp", CWD)?;
+    assert_eq!(fs::read_dir(ws)?.count(), 0);
+    let sessions = ws.join(SESSIONS);
+    fs::create_dir_all(sessions.parent().unwrap())?;
+    fs::write(&sessions, "not a directory")?;
+    assert!(check_launch(ws, "pi", CWD).is_err());
+    fs::remove_file(&sessions)?;
+    fs::create_dir_all(sessions.join("bad.jsonl"))?;
+    assert!(matches!(
+        check_launch(ws, "pi", CWD),
+        Err(Error::UnsafeFile)
+    ));
+    assert!(!ws.join("home/.bay").exists());
+    fs::remove_dir(sessions.join("bad.jsonl"))?;
+    journal(ws, CHOSEN)?;
+    select(ws, "pi", CHOSEN, CWD)?;
+    fs::write(ws.join("home/.bay"), "not a directory")?;
+    assert!(check_launch(ws, "pi", CWD).is_err());
+    fs::remove_file(ws.join("home/.bay"))?;
+    fs::create_dir_all(ws.join(ACTIVE))?;
+    assert!(matches!(check_launch(ws, "pi", CWD), Err(Error::Pointer)));
+    assert!(ws.join(ACTIVE).is_dir());
+    transcript(ws, OTHER)?;
+    select(ws, "omp", OTHER, CWD)?;
+    check_launch(ws, "omp", CWD)?;
+    fs::write(ws.join(POINTER).parent().unwrap(), "not a directory")?;
+    assert!(check_launch(ws, "omp", CWD).is_err());
+    assert_eq!(selected(ws, "omp")?.as_deref(), Some(OTHER));
+    Ok(())
+}
+
+#[test]
+fn cold_switch_checks_both_harnesses_without_retiring_either() -> Result<()> {
+    let dir = tempdir()?;
+    let ws = dir.path();
+    prepare(ws, "pi", &[], CWD)?;
+    fs::write(ws.join(ACTIVE), OTHER)?;
+    let before = fs::read(ws.join("entry-pi.json"))?;
+    for kind in ["omp", "shell"] {
+        assert!(matches!(check_launch(ws, kind, CWD), Err(Error::Missing)));
+    }
+    journal(ws, OTHER)?;
+    check_launch(ws, "omp", CWD)?;
+    assert_eq!(fs::read(ws.join("entry-pi.json"))?, before);
+    assert_eq!(fs::read_to_string(ws.join(ACTIVE))?, OTHER);
+    let launch = prepare(ws, "omp", &[], CWD)?;
+    transcript(ws, &launch[2])?;
+    register_terminal(ws, 10)?;
+    let path = transcript(ws, OTHER)?;
+    point(ws, &guest(ws, &path), false)?;
+    fs::remove_file(&path)?;
+    let marker = fs::read(ws.join(POINTER))?;
+    assert!(matches!(check_launch(ws, "pi", CWD), Err(Error::Missing)));
+    transcript(ws, OTHER)?;
+    check_launch(ws, "pi", CWD)?;
+    assert_eq!(fs::read(ws.join(POINTER))?, marker);
+    assert_eq!(selected(ws, "omp")?.as_ref(), Some(&launch[2]));
+    prepare(ws, "pi", &[], CWD)?;
+    assert_eq!(selected(ws, "omp")?.as_deref(), Some(OTHER));
+    Ok(())
+}
+
+#[test]
 fn native_selections_and_resets_are_independent() -> Result<()> {
     let dir = tempdir()?;
     let ws = dir.path();

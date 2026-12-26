@@ -288,11 +288,23 @@ pub(super) fn register(ws: &File, number: u32) -> Result<()> {
     selection.save(ws)
 }
 
-pub(super) fn retire_terminal(ws: &File) -> Result<()> {
+pub(super) fn check_launch(ws: &File, cwd: &str) -> Result<()> {
+    previous(ws, cwd)?;
+    history::below(
+        ws,
+        std::path::Path::new("home/.omp/agent/terminal-sessions"),
+        history::DIRECTORY,
+    )?;
+    Ok(())
+}
+
+pub(super) fn retire_terminal(ws: &File, commit: bool) -> Result<()> {
     if let Some(mut selection) = Selection::load(ws)? {
         if selection.terminal.is_some() {
             selection.resolve(ws)?;
-            selection.save(ws)?;
+            if commit {
+                selection.save(ws)?;
+            }
         }
     }
     Ok(())

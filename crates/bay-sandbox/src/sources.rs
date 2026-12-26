@@ -60,6 +60,33 @@ pub(super) fn system_tool(path: &'static str) -> Result<File> {
     Ok(file)
 }
 
+fn project_at(ws: &Path, root: &File, original: Option<File>, cwd: &str) -> Result<File> {
+    let dir = Path::new(cwd)
+        .strip_prefix("/work/repo")
+        .map_err(|_| Error::Cwd)?;
+    if cwd.contains('\0') || dir.components().any(|part| part == Component::ParentDir) {
+        return Err(Error::Cwd);
+    }
+    let project = match original {
+        Some(file) => file,
+        None => below(root, Path::new("project"), PATH_DIR)?,
+    };
+    if project.metadata()?.uid() != geteuid().as_raw() {
+        return Err(Error::InvalidPath(ws.into()));
+    }
+    if !dir.as_os_str().is_empty() {
+        below(&project, dir, PATH_DIR).map_err(|_| Error::Cwd)?;
+    }
+    Ok(project)
+}
+
+/// Check a stopped Draft using the launcher's actual directory resolution.
+/// This does not create a sandbox or reserve the directory for later use.
+pub fn check_draft_cwd(ws: &Path, cwd: &str) -> Result<()> {
+    project_at(ws, &directory(ws)?, None, cwd)?;
+    Ok(())
+}
+
 pub(super) fn workspace(
     cmd: &mut Command,
     fds: &mut Descriptors,
@@ -68,23 +95,8 @@ pub(super) fn workspace(
     cwd: &str,
     observing: bool,
 ) -> Result<()> {
-    let dir = Path::new(cwd)
-        .strip_prefix("/work/repo")
-        .map_err(|_| Error::Cwd)?;
-    if cwd.contains('\0') || dir.components().any(|part| part == Component::ParentDir) {
-        return Err(Error::Cwd);
-    }
     let root = directory(ws)?;
-    let project = match original {
-        Some(file) => file,
-        None => below(&root, Path::new("project"), PATH_DIR)?,
-    };
-    if project.metadata()?.uid() != geteuid().as_raw() {
-        return Err(Error::InvalidPath(ws.into()));
-    }
-    if !dir.as_os_str().is_empty() {
-        below(&project, dir, PATH_DIR).map_err(|_| Error::Cwd)?;
-    }
+    let project = project_at(ws, &root, original, cwd)?;
     if observing {
         fds.bind(cmd, "--ro-bind-fd", project, "/work/repo");
         cmd.args([

@@ -116,8 +116,11 @@ pub(super) fn reopen(handle: &File) -> Result<File> {
 // for a matching header. Do not let discovery follow a link or block on a
 // special file, even on the first launch after reset.
 pub(super) fn prepare_pi(ws: &File) -> Result<()> {
-    let dir = private_dir(ws, Sessions::Pi.root())?;
-    for (index, entry) in Dir::read_from(&dir)?.enumerate() {
+    check_pi_sessions(&private_dir(ws, Sessions::Pi.root())?)
+}
+
+pub(super) fn check_pi_sessions(dir: &File) -> Result<()> {
+    for (index, entry) in Dir::read_from(dir)?.enumerate() {
         if index >= MAX_ENTRIES + 2 {
             // The flat directory scan also counts '.' and '..'.
             return Err(Error::HistoryLimit);
@@ -126,7 +129,7 @@ pub(super) fn prepare_pi(ws: &File) -> Result<()> {
         let bytes = entry.file_name().to_bytes();
         if bytes.ends_with(b".jsonl") {
             let name = Path::new(std::ffi::OsStr::from_bytes(bytes));
-            pin_regular(&dir, name)?.ok_or(Error::UnsafeFile)?;
+            pin_regular(dir, name)?.ok_or(Error::UnsafeFile)?;
         }
     }
     Ok(())

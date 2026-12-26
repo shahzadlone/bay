@@ -345,6 +345,38 @@ fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
 }
 
 #[test]
+fn cold_check_does_not_follow_replaced_working_directory() {
+    let h = Host::new();
+    let id = h.enroll("shell");
+    let ws = h.root.join("workspaces").join(&id);
+    let cwd = ws.join("project/private-cwd");
+    fs::create_dir(&cwd).unwrap();
+    let prefs = ws.join("bay.toml");
+    let mut source = fs::read_to_string(&prefs).unwrap();
+    source.push_str("\n[entry]\nkind='shell'\ncwd='project:/private-cwd'\n");
+    fs::write(prefs, source).unwrap();
+    let review = h.ok(&["config", "refresh", "--id", &id, "-n"]);
+    let plan = review
+        .split_once("Review ID: ")
+        .unwrap()
+        .1
+        .lines()
+        .next()
+        .unwrap();
+    h.ok(&["config", "refresh", "--id", &id, "--confirm", plan]);
+    h.create(&id);
+    let check = || h.group(&["check", "space"]);
+    assert_eq!(check()["ok"], true);
+    fs::rename(&cwd, ws.join("project/moved")).unwrap();
+    assert_eq!(check()["members"][0]["blocked"], "cwd_unavailable");
+    std::os::unix::fs::symlink("moved", &cwd).unwrap();
+    let report = check();
+    assert_eq!(report["members"][0]["blocked"], "cwd_unavailable");
+    assert!(!report.to_string().contains("private-cwd"));
+    assert!(cwd.is_symlink());
+}
+
+#[test]
 fn group_check_requires_resolvable_tools_without_starting_or_repairing_them() {
     let h = Host::new();
     let id = h.ok(&[

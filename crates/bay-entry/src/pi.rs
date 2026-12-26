@@ -7,6 +7,7 @@ use rustix::fs::{AtFlags, unlinkat};
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
+use std::path::Path;
 use uuid::Uuid;
 
 pub(super) const RECORD: &str = "entry-pi.json";
@@ -100,9 +101,9 @@ pub(super) fn select(ws: &File, id: &str, cwd: &str) -> Result<()> {
     history::save(ws, RECORD, &selection)
 }
 
-pub(super) fn retire(ws: &File) -> Result<()> {
+fn pending_retirement(ws: &File) -> Result<Option<Selection>> {
     let Some(mut selection) = Selection::load(ws)?.filter(|s| s.observing) else {
-        return Ok(());
+        return Ok(None);
     };
     if let Some(bytes) = history::small(ws, "home/.bay/pi-active", 37)? {
         // An idle Pi can exit before materializing its first turn.
@@ -112,7 +113,35 @@ pub(super) fn retire(ws: &File) -> Result<()> {
         }
     }
     selection.observing = false;
-    history::save(ws, RECORD, &selection)
+    Ok(Some(selection))
+}
+
+pub(super) fn retire(ws: &File, commit: bool) -> Result<()> {
+    if let Some(selection) = pending_retirement(ws)? {
+        if commit {
+            history::save(ws, RECORD, &selection)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn check_launch(ws: &File, cwd: &str) -> Result<()> {
+    let selected = previous(ws, cwd)?;
+    let state = history::below(ws, Path::new(STATE), history::DIRECTORY)?;
+    if let Some(dir) = state {
+        if !selected.as_ref().is_some_and(|s| s.observing)
+            && history::below(&dir, Path::new(POINTER), rustix::fs::OFlags::PATH)?
+                .is_some_and(|file| file.metadata().map_or(true, |meta| meta.is_dir()))
+        {
+            return Err(Error::Pointer);
+        }
+    }
+    if selected.is_none() {
+        if let Some(dir) = history::below(ws, Path::new(Pi.root()), history::DIRECTORY)? {
+            history::check_pi_sessions(&dir)?;
+        }
+    }
+    Ok(())
 }
 
 fn previous(ws: &File, cwd: &str) -> Result<Option<Selection>> {

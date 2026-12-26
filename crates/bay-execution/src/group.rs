@@ -152,6 +152,8 @@ impl MemberCheck {
                             | "invalid_lock"
                             | "live_original"
                             | "tool_unavailable"
+                            | "conversation_unavailable"
+                            | "cwd_unavailable"
                     )
             }
             Self::Checked {
