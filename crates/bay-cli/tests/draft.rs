@@ -2710,9 +2710,29 @@ fn tracked_tree_observes_exact_managed_files_and_publishes_them_together() {
     let update = ["profile", "update", "--channel", "daily"];
     let private_edit = "private-editor-revision-canary";
     fs::write(&a, private_edit).unwrap();
+    let files = [
+        "profile",
+        "watch",
+        "--channel",
+        "daily",
+        "--once",
+        "--files",
+    ];
+    let one = f.ok(&files);
+    assert!(one.contains("config/editor/vim/init · 2 -> "));
+    assert!(
+        !one.contains("instructions")
+            && !one.contains("theme")
+            && !one.contains(src)
+            && !one.contains(private_edit)
+    );
     let stale = review(&update);
     fs::write(&b, "b2").unwrap();
     f.bad(&[&update[..], &["--confirm", &stale]].concat());
+    let two = f.ok(&files);
+    assert!(two.contains("config/instructions · 2 -> 2 bytes"));
+    assert!(two.contains("config/editor/vim/init") && !two.contains(private_edit));
+    assert_ne!(one.lines().nth(2), two.lines().nth(2));
     let notice = f.ok(&["plan", &id]);
     assert!(
         notice.contains("source changed")
@@ -2722,11 +2742,18 @@ fn tracked_tree_observes_exact_managed_files_and_publishes_them_together() {
     fs::rename(dir.join("editor"), dir.join("away")).unwrap();
     symlink("away", dir.join("editor")).unwrap();
     f.bad(&[&update[..], &["-n"]].concat());
+    let failed = f.run(&files);
+    assert!(!failed.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&failed.stdout),
+        "@daily unavailable · keeping approved files\n"
+    );
     assert!(f.ok(&["plan", &id]).contains("unavailable"));
     assert_eq!(f.ok(&["profile", "resolve", "@daily"]), pin);
     fs::remove_file(dir.join("editor")).unwrap();
     fs::rename(dir.join("away"), dir.join("editor")).unwrap();
     approve(&update);
+    assert_eq!(f.ok(&files), "@daily current");
     assert_eq!(read(&home.join("editor/vim/init")), "a1");
     assert_eq!(read(&home.join("instructions")), "b1");
     approve(&["config", "refresh", "--id", &id]);
@@ -2853,6 +2880,15 @@ fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
         alternate.split_whitespace().last().unwrap(),
     ]);
     let both = [&watch[..], &["--channel", "alternate"]].concat();
+    f.bad(&["profile", "watch", "--channel", "daily", "--files"]);
+    f.bad(&[
+        "profile",
+        "watch",
+        "--channel",
+        "daily",
+        "--desktop",
+        "--files",
+    ]);
     let before = review(&track);
     fs::write(&path, "changed").unwrap();
     f.bad(&[&track[..], &["--confirm", &before]].concat());
@@ -2861,6 +2897,11 @@ fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
     approve(&track, &review(&track));
     f.bad(&[&track[..], &["-n"]].concat());
     assert_eq!(f.ok(&both), "@daily current\n@alternate not tracked");
+    fs::write(&path, "new").unwrap();
+    let report = f.ok(&[&both[..], &["--files"]].concat());
+    assert!(report.contains(".vimrc · 3 -> 3 bytes\n@alternate not tracked"));
+    assert!(!report.contains(file) && !report.contains("new"));
+    assert_eq!(f.ok(&["profile", "resolve", "@daily"]), pin);
     fs::write(&path, "first revision").unwrap();
     assert_eq!(
         f.ok(&both),

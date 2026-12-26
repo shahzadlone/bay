@@ -90,6 +90,9 @@ enum Command {
         /// Report each channel once and exit without desktop alerts.
         #[arg(long, conflicts_with = "desktop")]
         once: bool,
+        /// Include changed destinations and byte counts, never source paths or contents.
+        #[arg(long, requires = "once", conflicts_with = "desktop")]
+        files: bool,
         /// Send generic alerts to the host's local desktop session bus.
         #[arg(long)]
         desktop: bool,
@@ -185,8 +188,9 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
             channels,
             desktop,
             once,
+            files,
         } => {
-            return tracking::watch(root, &channels, desktop, once, out);
+            return tracking::watch(root, &channels, desktop, once, files, out);
         }
         Command::Untrack(review) => {
             return tracking::change(root, review, tracking::Action::Untrack, out);

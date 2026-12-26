@@ -236,7 +236,7 @@ pub fn source_notices(root: &Path, profiles: &[String]) -> Vec<String> {
         if !is_name(name) {
             continue;
         }
-        match observe(root, name) {
+        match observe(root, name, None) {
             Ok(State::Untracked | State::Current) => (),
             Ok(State::Changed(_)) => notices.push(format!(
                 "@{name} source changed · bay profile update --channel {name} -n"
@@ -256,7 +256,7 @@ enum State {
     Changed(String),
 }
 
-fn observe(root: &Path, name: &str) -> Result<State> {
+fn observe(root: &Path, name: &str, details: Option<&mut Vec<u8>>) -> Result<State> {
     let catalog = Catalog::open(root, false)?;
     let dir = catalog.directory(name, false)?;
     let Some(binding) = Binding::read(&dir)? else {
@@ -267,7 +267,27 @@ fn observe(root: &Path, name: &str) -> Result<State> {
     if candidate.files == channel.bundle.files {
         return Ok(State::Current);
     }
-    Ok(State::Changed(candidate.id()?))
+    let revision = candidate.id()?;
+    if let Some(report) = details {
+        let current = channel
+            .state
+            .current(name)?
+            .ok_or(Error::Invalid("unpublished channel"))?;
+        writeln!(report, "  Published: {current}\n  Candidate: {revision}")?;
+        // Capture only replaces existing managed files in the ordered bundle.
+        for (old, new) in channel.bundle.files.iter().zip(&candidate.files) {
+            if old != new {
+                writeln!(
+                    report,
+                    "  {} · {} -> {} bytes",
+                    new.to,
+                    old.text.len(),
+                    new.text.len()
+                )?;
+            }
+        }
+    }
+    Ok(State::Changed(revision))
 }
 
 // Only fixed strings cross the desktop boundary, including on failures.
@@ -323,6 +343,7 @@ pub(super) fn watch(
     names: &[String],
     desktop: bool,
     once: bool,
+    files: bool,
     out: &mut dyn Write,
 ) -> Result<()> {
     let mut seen = std::collections::HashSet::new();
@@ -332,11 +353,13 @@ pub(super) fn watch(
     )?;
     let registry = owner(root)?;
     let mut channels: Vec<_> = names.iter().map(|name| (name, None)).collect();
+    let mut details = Vec::new();
     loop {
         let mut unavailable = false;
         for (name, previous) in &mut channels {
             require(owner(root)? == registry, "registry changed")?;
-            let state = observe(root, name).ok();
+            details.clear();
+            let state = observe(root, name, files.then_some(&mut details)).ok();
             unavailable |= state.is_none();
             if previous.as_ref() == Some(&state) {
                 continue;
@@ -348,6 +371,9 @@ pub(super) fn watch(
                 None => "unavailable · keeping approved files",
             };
             writeln!(out, "@{name} {label}")?;
+            if matches!(state, Some(State::Changed(_))) {
+                out.write_all(&details)?;
+            }
             out.flush()?;
             // Repeat terminal notices for a new digest, but only alert the
             // desktop when this channel enters a problem state.

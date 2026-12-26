@@ -165,7 +165,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay profile track --channel NAME --to DEST ABSOLUTE_FILE {-n | --confirm REVIEW_ID}
   bay profile track-tree --channel NAME [--to PREFIX] --file RELATIVE... ABSOLUTE_DIR {-n | --confirm REVIEW_ID}
   bay profile update|untrack --channel NAME {-n | --confirm REVIEW_ID}
-  bay profile watch --channel NAME [--channel NAME]... [--once | --desktop]
+  bay profile watch --channel NAME [--channel NAME]... [--once [--files] | --desktop]
   bay profile refresh --followers NAME -n | --confirm REVIEW_ID
   bay profile repair PATH [-n | --confirm PLAN]  restore one approved managed file
   bay rename NEW_NAME                    keep workspace UUID and history
