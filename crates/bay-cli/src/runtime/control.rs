@@ -29,6 +29,8 @@ impl Run<'_> {
         writeln!(s, "attached {}", Uuid::new_v4())?;
         s.write_all(self.tail.make_contiguous())?;
         self.watchers.push(s.try_clone()?);
+        // A replacement viewer can leave the count unchanged between reviews.
+        self.admissions += 1;
         Ok(())
     }
     pub(super) fn writer(&mut self, s: &mut UnixStream) -> Result<()> {
@@ -59,6 +61,7 @@ impl Run<'_> {
             }
             let shell = self.shells.iter_mut().find(|sh| sh.id == id).unwrap();
             shell.stream = Some(s.try_clone()?);
+            self.admissions += 1;
             writeln!(s, "attached {id}")?;
             return Ok(false);
         }

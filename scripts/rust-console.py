@@ -1,5 +1,8 @@
 #!/usr/bin/env -S python3 -I
-"""Exercise Rust console refresh with stopped disposable Drafts and a real PTY."""
+"""Exercise console refresh and optional live Stop review with disposable Drafts."""
+from contextlib import ExitStack
+import json
+import socket
 import argparse
 import fcntl
 import os
@@ -18,7 +21,7 @@ FOCUS_IN = b'\x1b[I'
 CLEAR = b'\x1b[2J'
 
 
-def exercise(bay, base):
+def exercise(bay, base, stop_review):
     state = base / 'state'
     env = {'HOME': str(base), 'BAY_HOME': str(state), 'PATH': '/usr/bin:/bin', 'TERM': 'xterm-256color'}
 
@@ -264,6 +267,8 @@ def exercise(bay, base):
         assert termios.tcgetattr(slave) == initial
         assert [run('checkpoint', 'list', '--id', ident) for ident in ids] == before
         assert not any(state.glob('workspaces/*/control.sock'))
+        if stop_review:
+            live_stop(bay, base, env, run('enroll', 'active', '--empty', '--yes'), run)
     finally:
         if process.poll() is None:
             process.kill()
@@ -273,12 +278,125 @@ def exercise(bay, base):
     print('Console: focus, idle refresh, identity, search, frozen review, stale refusal and recovery passed')
 
 
+def live_stop(bay, base, env, ident, run):
+    address = str(Path(env['BAY_HOME']) / 'workspaces' / ident / 'control.sock')
+    ws = Path(address).parent
+    settings = ws / 'bay.toml'
+    settings.write_text(settings.read_text() + '\n[lifecycle]\nidle_shutdown_minutes=1\n')
+    refresh = ['config', 'refresh', '--id', ident]
+    plan = run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0]
+    run(*refresh, '--confirm', plan)
+    before = run('checkpoint', 'list', '--id', ident)
+    run('start', ident)
+    try:
+        with ExitStack() as stack:
+            def connect(command):
+                stream = stack.enter_context(socket.socket(socket.AF_UNIX))
+                stream.settimeout(5)
+                stream.connect(address)
+                stream.sendall(command + b'\n')
+                return stream
+
+            def attach(command):
+                stream = connect(command)
+                reply = stream.recv(4096).splitlines()[0]
+                assert reply.startswith(b'attached '), reply
+                return stream, reply.split()[1]
+
+            def census():
+                return json.loads(run('terminals', '--id', ident))
+
+            previous = census()['shutdown']
+            assert previous['reason'] == 'idle'
+            assert b'occupancy changed' in connect(b'reviewed invalid:stale stop').recv(1024)
+            current = census()['shutdown']
+            assert current['reason'] == 'idle' and current['epoch'] == previous['epoch']
+            assert current['remaining_seconds'] <= previous['remaining_seconds']
+            writer, lease = attach(b'open')
+            master, slave = pty.openpty()
+            stack.callback(os.close, master)
+            stack.callback(os.close, slave)
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 132, 0, 0))
+            console = subprocess.Popen([bay, '-i', '--id', ident], stdin=slave, stdout=slave,
+                                       stderr=slave, env=env, cwd=base)
+            stack.callback(console.wait, 5)
+            stack.callback(console.kill)
+
+            def step(keys, *tokens):
+                os.write(master, keys)
+                data = bytearray()
+                until = time.monotonic() + 8
+                while not all(t in data.rsplit(CLEAR, 1)[-1] for t in tokens):
+                    left = until - time.monotonic()
+                    assert left > 0 and select.select([master], [], [], left)[0], (tokens, data[-800:])
+                    data.extend(os.read(master, 65536))
+
+            def stale():
+                step(b'y', b'Terminal occupancy changed', b'Workspaces')
+                assert census()['writer']
+
+            def review(key, *tokens):
+                step(key, *tokens, b'Disconnect other clients?')
+                step(b'd', b'Confirm stop?' if key == b'S' else b'Confirm checkpoint-stop?')
+
+            def received(stream, token):
+                data = bytearray()
+                while token not in data:
+                    chunk = stream.recv(8192)
+                    assert chunk, data
+                    data.extend(chunk)
+
+            step(b'', b'Workspaces', ident.encode())
+            step(b'S', b'Disconnect other clients?')
+            step(b'y', b'Workspaces')
+            assert census()['writer']
+            review(b'S', b'primary controlled. Viewers: 0')
+            viewer, _ = attach(b'watch')
+            stale()
+            review(b'C', b'Viewers: 1')
+            viewer.close()
+            viewer, _ = attach(b'watch')
+            assert census()['viewers'] == 1
+            stale()
+            review(b'S', b'Extra shells: 0')
+            shell, _ = attach(b'separate ' + lease)
+            stale()
+            review(b'C', b'Extra shells: 1 (1 attached)', b'Pending handoff: none')
+            pending = connect(b'request ' + lease)
+            assert census()['request_pending']
+            stale()
+            os.mkfifo(ws / 'project/blocker')
+            review(b'C', b'Pending handoff: will be cancelled')
+            step(b'y', b'Stop failed', b'special file')
+            received(pending, b'err request cancelled: workspace stopping')
+            assert not census()['request_pending'] and census()['writer']
+            for client in (writer, viewer, shell):
+                received(client, b'Bay: Stop failed.')
+            (ws / 'project/blocker').unlink()
+            pending = connect(b'request ' + lease)
+            assert census()['request_pending']
+            review(b'S', b'Pending handoff: will be cancelled')
+            step(b'y', b'Workspaces', b'stopped')
+            received(pending, b'err request cancelled: workspace stopping')
+            for client in (writer, viewer, shell):
+                received(client, b'Bay: host requested Stop.')
+            os.write(master, b'q')
+            assert console.wait(5) == 0
+            points = json.loads(run('checkpoint', 'list', '--id', ident))
+            assert points[0]['cause'] == 'stop' and points[1:] == json.loads(before)
+    finally:
+        if Path(address).exists():
+            run('emergency-stop', ident)
+    print('Stop review: viewer join and replacement, extra shell, pending handoff and one fresh Stop passed')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, default=Path(__file__).resolve().parents[1] / 'target/debug/bay')
+    parser.add_argument('--stop-review', action='store_true', help='also race live terminal admissions against Stop')
     args = parser.parse_args()
     if not __debug__ or os.getuid() == 0:
         raise SystemExit('use unprivileged Python without -O')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-console-') as tmp:
-        exercise(args.bay.resolve(strict=True), Path(tmp))
+        exercise(args.bay.resolve(strict=True), Path(tmp), args.stop_review)

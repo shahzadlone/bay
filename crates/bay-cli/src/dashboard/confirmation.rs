@@ -70,6 +70,7 @@ pub(super) fn review(
     op: &str,
     label: Option<&str>,
     effect: &str,
+    clients: bool,
     inventory: &Inventory,
     monitor: &mut Monitor<'_, '_>,
 ) -> Result<bool> {
@@ -89,6 +90,7 @@ pub(super) fn review(
     let pages = lines.chunks(usize::from(height - 5));
     let total = pages.len();
     let mut page = 0;
+    let mut acknowledged = !clients;
     let mut out = io::stdout().lock();
     loop {
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
@@ -97,7 +99,9 @@ pub(super) fn review(
         for line in pages.clone().nth(page).unwrap() {
             writeln!(out, " {line}\r")?;
         }
-        if page + 1 == total {
+        if page + 1 == total && !acknowledged {
+            writeln!(out, " Disconnect other clients? d to acknowledge, Esc cancels\r")?;
+        } else if page + 1 == total {
             writeln!(out, " Confirm {op}? y to continue, Esc to cancel\r")?;
         } else {
             writeln!(out, " Page Down to review more, Esc to cancel\r")?;
@@ -115,8 +119,12 @@ pub(super) fn review(
         }
         match key.code {
             KeyCode::PageDown if page + 1 < total => page += 1,
-            KeyCode::PageUp if page > 0 => page -= 1,
-            KeyCode::Char('y') if page + 1 == total => return Ok(true),
+            KeyCode::PageUp if page > 0 => {
+                acknowledged = !clients;
+                page -= 1;
+            }
+            KeyCode::Char('d') if !acknowledged && page + 1 == total => acknowledged = true,
+            KeyCode::Char('y') if acknowledged && page + 1 == total => return Ok(true),
             _ => return Ok(false),
         }
     }

@@ -429,6 +429,47 @@ pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
     Ok(())
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct StopCensus {
+    pub revision: String,
+    primary: bool,
+    writer: bool,
+    viewers: usize,
+    shells: usize,
+    attached: usize,
+    handoff: bool,
+}
+
+impl StopCensus {
+    pub(crate) fn other_clients(&self) -> bool {
+        self.writer || self.viewers > 0 || self.attached > 0 || self.handoff
+    }
+}
+
+impl std::fmt::Display for StopCensus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let primary = if self.writer {
+            "controlled"
+        } else if self.primary {
+            "detached"
+        } else {
+            "none"
+        };
+        write!(
+            f,
+            "Ending: primary {primary}. Viewers: {}. Extra shells: {} ({} attached).\nPending handoff: {}.",
+            self.viewers,
+            self.shells,
+            self.attached,
+            if self.handoff {
+                "will be cancelled"
+            } else {
+                "none"
+            }
+        )
+    }
+}
+
 struct Run<'a> {
     ws: &'a Path,
     cfg: Config,
@@ -438,6 +479,7 @@ struct Run<'a> {
     one_shot: bool,
     writer: Option<UnixStream>,
     watchers: Vec<UnixStream>,
+    admissions: u64,
     tail: std::collections::VecDeque<u8>,
     lease: Uuid,
     pending: Option<Pending>,
@@ -447,6 +489,40 @@ struct Run<'a> {
     problem: Option<String>,
 }
 impl Run<'_> {
+    fn census(&self) -> Result<StopCensus> {
+        let shells: Vec<_> = self
+            .shells
+            .iter()
+            .map(|sh| (sh.id, sh.stream.is_some()))
+            .collect();
+        let primary = self.job.is_some();
+        let writer = self.writer.is_some();
+        let viewers = self.watchers.len();
+        let request = self.pending.as_ref().map(|p| p.id);
+        let revision = crate::actions::review_id(
+            &self.cfg,
+            "stop-census",
+            (
+                self.lease,
+                self.admissions,
+                primary,
+                writer,
+                viewers,
+                request,
+                &shells,
+            ),
+        )?;
+        Ok(StopCensus {
+            revision,
+            primary,
+            writer,
+            viewers,
+            shells: shells.len(),
+            attached: shells.iter().filter(|(_, attached)| *attached).count(),
+            handoff: request.is_some(),
+        })
+    }
+
     fn phase(&self) -> &str {
         if self.job.is_some() && self.writer.is_none() {
             "detached"
@@ -527,8 +603,36 @@ impl Run<'_> {
         }
         result
     }
+    fn notify_clients(&mut self, notice: &[u8]) {
+        // Best effort: a blocked viewer must not hold up a shutdown.
+        for stream in self
+            .writer
+            .iter()
+            .chain(&self.watchers)
+            .chain(self.shells.iter().filter_map(|sh| sh.stream.as_ref()))
+        {
+            let _ = rustix::net::send(
+                stream,
+                notice,
+                rustix::net::SendFlags::DONTWAIT | rustix::net::SendFlags::NOSIGNAL,
+            );
+        }
+    }
+
     fn handle(&mut self, s: &mut UnixStream, op: &str) -> Result<bool> {
         let op = if let Some((hash, action)) = reviewed(op) {
+            let hash = if matches!(action, "stop" | "checkpoint-stop") {
+                let (save, census) = hash.split_once(':').ok_or_else(|| {
+                    Error::Refused("Missing terminal review; refresh and review Stop again".into())
+                })?;
+                require!(
+                    self.census()?.revision == census,
+                    "Terminal occupancy changed; review Stop again"
+                );
+                save
+            } else {
+                hash
+            };
             crate::actions::check_save(self.ws, &self.cfg, action, hash)?;
             if action == "checkpoint" {
                 "checkpoint "
@@ -546,6 +650,7 @@ impl Run<'_> {
         };
         match op {
             "status" => writeln!(s, "{}", self.phase())?,
+            "stop-census" => writeln!(s, "{}", serde_json::to_string(&self.census()?)?)?,
             "terminals" => writeln!(
                 s,
                 "{}",
@@ -555,10 +660,24 @@ impl Run<'_> {
             )?,
             "start" => writeln!(s, "running")?,
             "stop" | "checkpoint-stop" | "emergency-stop" => {
+                if let Some(mut pending) = self.pending.take() {
+                    let _ = writeln!(pending.socket, "err request cancelled: workspace stopping");
+                }
                 let point = if op == "emergency-stop" {
                     None
                 } else {
-                    self.prepare_stop(op == "checkpoint-stop", None)?
+                    self.notify_clients(b"\r\nBay: host requested Stop. Pausing work.\r\n");
+                    match self.prepare_stop(op == "checkpoint-stop", None) {
+                        Ok(point) => point,
+                        Err(error) => {
+                            self.last_save = Instant::now();
+                            self.empty.cancel();
+                            self.notify_clients(
+                                b"\r\nBay: Stop failed. Check workspace status.\r\n",
+                            );
+                            return Err(error);
+                        }
+                    }
                 };
                 self.broker.take();
                 self.scope.clear()?;
@@ -727,10 +846,6 @@ impl Run<'_> {
                     Ok(false) => (),
                     Err(e) => {
                         let _ = writeln!(stream, "err {}", e.to_string().replace('\n', " "));
-                        if stopping(&op) {
-                            self.last_save = Instant::now();
-                            self.empty.cancel();
-                        }
                         if matches!(op.as_str(), "open" | "shell")
                             && self.job.is_none()
                             && self.shells.is_empty()
@@ -766,6 +881,7 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         broker,
         writer: None,
         watchers: vec![],
+        admissions: 0,
         job: None,
         one_shot: false,
         tail: Default::default(),

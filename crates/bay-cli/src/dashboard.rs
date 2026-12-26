@@ -671,15 +671,29 @@ fn save_effect(
     row: &Value,
     op: &str,
     label: Option<&str>,
-) -> Result<(String, String)> {
+) -> Result<(String, String, bool)> {
     let cfg = current(root, row)?;
     let ws = root.join("workspaces").join(text(row, "id"));
     let named = label.map(|label| format!("checkpoint {label}"));
-    let (hash, next) = actions::save_review(&ws, &cfg, named.as_deref().unwrap_or(op))?;
+    let (mut hash, next) = actions::save_review(&ws, &cfg, named.as_deref().unwrap_or(op))?;
+    let mut occupancy = String::new();
+    let mut clients = false;
+    if op != "checkpoint"
+        && !cfg.barrier.private_kernel()
+        && matches!(row["phase"].as_str(), Some("running" | "detached"))
+    {
+        let reply = runtime::request(&mut runtime::connect(&ws)?, "stop-census")?;
+        let census: runtime::StopCensus = serde_json::from_str(&reply)?;
+        hash.push(':');
+        hash.push_str(&census.revision);
+        occupancy = format!("\n{census}");
+        clients = census.other_clients();
+    }
     let Some(next) = next else {
         return Ok((
             hash,
-            "No Stop checkpoint. Current durable files remain.".into(),
+            format!("No Stop checkpoint. Current durable files remain.{occupancy}"),
+            clients,
         ));
     };
     let actions::SaveImpact { next, space } = next;
@@ -696,7 +710,7 @@ fn save_effect(
     } else {
         "One Stop checkpoint"
     };
-    let mut effect = format!("{cause} · {summary} (estimate)");
+    let mut effect = format!("{cause} · {summary} (estimate){occupancy}");
     if !next.expiring_sessions.is_empty() {
         effect.push_str(&format!(
             "\r\n Encrypted sessions expiring by count: {}. Cancel to review in History.",
@@ -712,7 +726,7 @@ fn save_effect(
             space.available_bytes
         ));
     }
-    Ok((hash, effect))
+    Ok((hash, effect, clients))
 }
 
 fn choose(
@@ -725,6 +739,7 @@ fn choose(
     let mut out = io::stdout();
     let mut pending: Option<&'static str> = None;
     let mut effect = String::new();
+    let mut clients = false;
     let mut prior_search: Option<PriorSearch> = None;
     loop {
         if pending.is_none() {
@@ -753,6 +768,7 @@ fn choose(
                 op,
                 selection.label.as_deref(),
                 &effect,
+                clients,
                 inventory,
                 monitor,
             )? {
@@ -999,12 +1015,14 @@ fn choose(
             _ => (),
         }
         effect.clear();
+        clients = false;
         selection.save_review = None;
         if let Some(op @ ("stop" | "checkpoint-stop" | "checkpoint")) = pending {
             let row = selected.unwrap();
             if row["version"] == 2 {
                 match save_effect(root, row, op, selection.label.as_deref()) {
-                    Ok((hash, summary)) => {
+                    Ok((hash, summary, affected)) => {
+                        clients = affected;
                         selection.save_review = Some(hash);
                         effect = summary;
                     }
