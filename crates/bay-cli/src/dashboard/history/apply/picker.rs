@@ -28,7 +28,7 @@ pub(super) fn choose(
     };
     let size @ (width, height) = terminal::size()?;
     require!(
-        width >= 79 && height >= 8,
+        width >= 60 && height >= 12,
         "Enlarge terminal for path selection"
     );
     let page = usize::from(height - 6);
@@ -41,7 +41,7 @@ pub(super) fn choose(
         writeln!(out, " BAY / {title}\r\n {effect}\r")?;
         writeln!(
             out,
-            " Changed paths ({}) / Up, Down or type an exact project-relative path\r",
+            " Changed paths ({}) / Up, Down or type path\r",
             paths.len()
         )?;
         writeln!(out, " Enter previews / Esc cancels\r")?;

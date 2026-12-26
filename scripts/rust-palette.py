@@ -289,6 +289,72 @@ def plain(bay, base, env, ids, run):
     assert declined.returncode and not declined.stdout and b'needs a terminal' in declined.stderr
 
 
+def narrow_exchange(bay, base, env, run):
+    for key, destination, message in ((b'a', b'HOST', b'Applied to host'), (b'b', b'DRAFT', b'Absorbed into Draft')):
+        source = base / ('exchange-' + key.decode() * 80)
+        source.mkdir()
+        (source / 'example').write_text('before\n')
+        ident = run('enroll', 'transfer-' + key.decode(), '--from', source, '--allow-exchange', '--quiesced', '--yes')
+        project = base / 'state/workspaces' / ident.decode() / 'project'
+        incoming, target = (project, source) if key == b'a' else (source, project)
+        (incoming / 'example').write_text('after\n')
+        item = target / 'example'
+        ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident)
+        try:
+            ui.step(None, QUIT)
+            ui.resize(60, 12)
+            def screen(keys, *expect):
+                frame = ui.step(keys, *expect)
+                lines = frame.splitlines()
+                assert len(lines) <= 12 and all(len(line) < 60 for line in lines), frame
+                return frame
+            def review(keys, action):
+                for _ in range(15):
+                    frame = screen(keys, b'Destination: ' + destination, b'Esc cancels')
+                    if action + b' confirm ' in frame:
+                        return
+                    assert b'Page Down' in frame
+                    keys = b'\x1b[6~'
+                raise AssertionError('missing exchange confirmation')
+            screen(key, b'> example')
+            screen(ENTER, b'Page Down', b'Esc cancels')
+            ui.step(key.upper(), b'Cancelled')
+            assert item.read_text() == 'before\n'
+            screen(key, b'> example')
+            screen(ENTER, b'Esc cancels')
+            screen(b'd', b'Local text diff', b'-before', b'+after', b'Esc cancels')
+            screen(ENTER, b'Esc cancels')
+            review(b'i', key.upper())
+            ui.step(key.upper(), message)
+            assert item.read_text() == 'after\n'
+            receipt = json.loads(run('exchange', 'receipts', '--id', ident))[0]['id'].encode()
+            listed = screen(b'e', b'Exchange receipts', b'Esc back')
+            assert receipt in b''.join(listed.split())
+            review(b'u', b'U')
+            ui.step(b'U', b'Undo committed')
+            assert item.read_text() == 'before\n' and (incoming / 'example').read_text() == 'after\n'
+            reversal = json.loads(run('exchange', 'receipts', '--id', ident))[0]['id'].encode()
+            undo = screen(b'e', b'Undo of:', b'Esc back')
+            assert b'Undoof:' + receipt in b''.join(undo.split())
+            old = screen(b'j', b'Reversed by:', b'Esc back')
+            assert b'Reversedby:' + reversal in b''.join(old.split())
+            ui.step(ESC, QUIT)
+            (incoming / 'example').unlink()
+            item.write_text('independent edit\n')
+            screen(key, b'> example')
+            for i in range(12):
+                frame = screen(ENTER if not i else b'\x1b[6~', b'Esc cancels')
+                if b'No write. Resolve edits separately.' in frame:
+                    break
+                assert b'Page Down' in frame
+            else:
+                raise AssertionError('missing delete-versus-edit conflict')
+            ui.step(key.upper(), b'No changes applied')
+            assert item.read_text() == 'independent edit\n' and not (incoming / 'example').exists()
+        finally:
+            ui.abort()
+
+
 def narrow_recovery(bay, base, env, run):
     for width, live in ((60, True), (78, False)):
         source = base / ('host-' + 'z' * 64 + str(width))
@@ -535,6 +601,7 @@ def exercise(bay, base):
     assert all(not (state / 'workspaces' / ident.decode() / 'control.sock').exists() for ident in ids)
     mixed_history(bay, base, env, run)
     narrow_recovery(bay, base, env, run)
+    narrow_exchange(bay, base, env, run)
     print('Palette: keyboard, pointer, cancellation, resize, compact, stale row and read-only mixed History passed')
 
 

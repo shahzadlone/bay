@@ -167,7 +167,9 @@ Use `history` for saved checkpoint IDs, events, coverage, labels and protection.
 
 **Short panes:** At 60 columns by 12 rows or larger, use **N** to rename a stopped Bay or **l** to label a new checkpoint. Enter opens review, not approval. Check the workspace UUID on every page; use Page Down to reach the confirmation. Escape, resizing or losing focus cancels text entry. Below that size the library stays read-only.
 
-History also supports scoped Save, Restore, conversation recovery and Undo at 60×12. Hover or use **j/k** to read each option before previewing. Press Space through every comparison page. A wrapped review ID continues on the next line. Check the source or destination on every page: **LIVE** recovery can replace host files. Only uppercase **Y** on the final page confirms. Transfer and exchange receipt reviews still need 79 columns.
+History also supports scoped Save, Restore, conversation recovery and Undo at 60×12. Hover or use **j/k** to read each option before previewing. Press Space through every comparison page. A wrapped review ID continues on the next line. Check the source or destination on every page: **LIVE** recovery can replace host files. Only uppercase **Y** on the final page confirms.
+
+**Draft exchange in short panes:** **a** reviews Apply to the original, **b** reviews Absorb into the Draft and **e** shows exchange receipts. Use **d** to inspect a local diff only if it is safe to show the contents, and **i** to review hashes. Page Down through the full review. Confirm only on the last page with **A** for host writes, **B** for Draft writes or **U** for Undo. Wrapped receipt IDs continue directly below the first half.
 
 With **Everything** (`restore --include-session`), if the project already matches, Bay imports a new conversation but does not replace files or create a new Undo receipt. `files_restored` reports actual replacement, not whether you requested it. The current conversation selection stays unchanged.
 

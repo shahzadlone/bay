@@ -81,7 +81,7 @@ fn approve(
 ) -> Result<Decision> {
     let size @ (width, height) = terminal::size()?;
     require!(
-        width >= 79 && height >= 12,
+        width >= 60 && height >= 12,
         "Enlarge terminal for complete review, or use the CLI"
     );
     let mut expanded = false;
@@ -131,12 +131,9 @@ fn approve(
         } else if plan.can_keep_both {
             "No write. k Keep both under a new name"
         } else {
-            "No write. Resolve divergent edits separately."
+            "No write. Resolve edits separately."
         };
-        writeln!(
-            out,
-            " d Show local diff (may reveal secrets)   i Toggle hashes and review ID\r"
-        )?;
+        writeln!(out, " d Diff (may reveal secrets) / i Toggle hashes + ID\r")?;
         write!(out, " {prompt} / Esc cancels")?;
         out.flush()?;
         match super::review_key(size)? {
@@ -173,8 +170,8 @@ pub(in crate::dashboard) fn review(
     let absorb = matches!(source, Source::Host);
     let (width, height) = terminal::size()?;
     require!(
-        width >= 79 && height >= 12,
-        "Enlarge to 79x12 for transfer review, or use the CLI"
+        width >= 60 && height >= 12,
+        "Enlarge to 60x12 for transfer review, or use the CLI"
     );
     let op = if absorb { "absorb" } else { "apply" };
     let cfg = current(root, row)?;
@@ -198,11 +195,11 @@ pub(in crate::dashboard) fn review(
         ),
         Source::Draft => (
             "Apply one Draft file to HOST",
-            "Edits the original folder. Stop host writers and watchers first.",
+            "Edits HOST. Stop host writers and watchers first.",
         ),
         Source::Checkpoint { .. } => (
             "Apply one saved file to HOST",
-            "Edits the original folder. Stop host writers and watchers first.",
+            "Edits HOST. Stop host writers and watchers first.",
         ),
     };
     let policy = actions::BeforeWrite { ws, cfg: &cfg };

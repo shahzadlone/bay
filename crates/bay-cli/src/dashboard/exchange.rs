@@ -13,6 +13,21 @@ use std::{
     path::Path,
 };
 
+fn receipt_id(out: &mut impl Write, width: u16, label: &str, id: &str) -> Result<()> {
+    if label.len() + id.len() + 1 < usize::from(width) {
+        writeln!(out, " {label}{id}\r")?;
+    } else {
+        let (first, second) = id.split_at(32);
+        writeln!(
+            out,
+            " {label}{first}\r\n {:pad$}{second}\r",
+            "",
+            pad = label.len()
+        )?;
+    }
+    Ok(())
+}
+
 pub(super) fn show(root: &Path, row: &Value) -> Result<String> {
     let cfg = current(root, row)?;
     let ws = root.join("workspaces").join(text(row, "id"));
@@ -24,7 +39,7 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<String> {
     loop {
         let size = terminal::size()?;
         require!(
-            size.0 >= 79 && size.1 >= 12,
+            size.0 >= 60 && size.1 >= 12,
             "Enlarge terminal or use bay exchange receipts"
         );
         let record = &records[index];
@@ -43,7 +58,7 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<String> {
         writeln!(out, " Draft ID: {}\r", cfg.id)?;
         writeln!(out, " Local records only. No file comparison or write.\r")?;
         let label = if record.pending {
-            "Interrupted - review recovery"
+            "Interrupted"
         } else if record.reversed_by.is_some() {
             "Reversed"
         } else if record.recovery {
@@ -56,12 +71,12 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<String> {
             " {label} / {} / {} planned writes\r",
             record.direction, record.writes
         )?;
-        writeln!(out, " {}\r", record.id)?;
+        receipt_id(&mut out, size.0, "", &record.id)?;
         if let Some(id) = &record.undo_of {
-            writeln!(out, " Undo of: {id}\r")?;
+            receipt_id(&mut out, size.0, "Undo of: ", id)?;
         }
         if let Some(id) = &record.reversed_by {
-            writeln!(out, " Reversed by: {id}\r")?;
+            receipt_id(&mut out, size.0, "Reversed by: ", id)?;
         }
         let hint = if !cfg.workspace.exchange {
             "Exchange disabled"
@@ -71,10 +86,13 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<String> {
             "Already reversed"
         } else if blocked {
             "Recover the interrupted transfer first"
+        } else if record.pending {
+            "u review recovery of interrupted transfer"
         } else {
             "u review Undo"
         };
-        write!(out, " j/k select / {hint} / Esc back")?;
+        writeln!(out, " {hint}\r")?;
+        write!(out, " j/k select / Esc back")?;
         out.flush()?;
         drop(out);
         match review_key(size)? {
@@ -143,7 +161,7 @@ fn approve(
     plan: &bay_reconcile::UndoReview,
 ) -> Result<bool> {
     let size @ (width, height) = terminal::size()?;
-    require!(width >= 79 && height >= 12, "Enlarge terminal before Undo");
+    require!(width >= 60 && height >= 12, "Enlarge terminal before Undo");
     let destination = if plan.direction == "apply" {
         "HOST"
     } else {
@@ -182,7 +200,15 @@ fn approve(
             index + 1,
             pages.len()
         )?;
-        writeln!(out, " Destination: {destination} / Draft ID: {}\r", cfg.id)?;
+        if width < 70 {
+            writeln!(
+                out,
+                " Destination: {destination}\r\n Draft ID: {}\r",
+                cfg.id
+            )?;
+        } else {
+            writeln!(out, " Destination: {destination} / Draft ID: {}\r", cfg.id)?;
+        }
         for line in pages.clone().nth(index).unwrap() {
             writeln!(out, " {line}\r")?;
         }

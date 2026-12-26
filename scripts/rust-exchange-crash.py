@@ -45,7 +45,7 @@ def inspect_exchange(bay, env, host, plan, *, recovered=False):
         step(b'p', b'Esc back')
         assert b'Open blocked' in screen and plan.encode() in screen
         step(b'q', b'Enter open')
-        step(b'e', b'u review Undo')
+        step(b'e', b'u review recovery of interrupted transfer')
         assert b'Interrupted' in screen and plan.encode() in screen
         step(b'u', b'U confirm Undo')
         assert b'Recover interrupted transfer' in screen
