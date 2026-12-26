@@ -243,7 +243,17 @@ fn final_inventory_detects_late_edits_on_each_entry_kind() -> Result<()> {
     fs::hard_link(&file, &alias)?;
     symlink("a", &link)?;
     disk::mkdir(&empty)?;
-    let capture = || Tree::capture(&root, &objects);
+    // Exercise the full fallback even on a host where inotify works.
+    let capture = || {
+        Tree::capture(
+            &root,
+            &objects,
+            &mut ChangeWatch {
+                fd: None,
+                remaining: 0,
+            },
+        )
+    };
     let (tree, stamp) = capture()?;
     stamp.recheck(&root, &tree)?;
     let (mut tree, stamp) = capture()?;
@@ -289,6 +299,95 @@ impl Stamp {
     }
 }
 
+// One bounded notification queue per capture, shared across both sides. Any
+// event invalidates the pass, including overflow and watch loss. A quiet or
+// unavailable queue is never evidence of equality: still hash and restat.
+pub(crate) struct ChangeWatch {
+    fd: Option<std::os::fd::OwnedFd>,
+    remaining: usize,
+}
+
+impl ChangeWatch {
+    pub(crate) fn new() -> Self {
+        use rustix::fs::inotify::{CreateFlags, init};
+        Self {
+            fd: init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC).ok(),
+            remaining: 4096,
+        }
+    }
+
+    fn directory(&mut self, path: &Path) {
+        use rustix::fs::inotify::{WatchFlags as W, add_watch};
+        let Some(fd) = &self.fd else { return };
+        if self.remaining == 0 {
+            return;
+        }
+        let events = W::ONLYDIR
+            | W::DONT_FOLLOW
+            | W::ATTRIB
+            | W::CREATE
+            | W::DELETE
+            | W::DELETE_SELF
+            | W::MODIFY
+            | W::MOVE_SELF
+            | W::MOVED_FROM
+            | W::MOVED_TO;
+        if add_watch(fd, path, events).is_ok() {
+            self.remaining -= 1;
+        } else {
+            // Preserve invalidations already queued. Avoid further resource
+            // pressure and rely on the full scan for unwatched directories.
+            self.remaining = 0;
+        }
+    }
+
+    pub(crate) fn check(self) -> Result<()> {
+        if let Some(fd) = self.fd {
+            let mut buffer = [0u8; 512];
+            match rustix::io::read(&fd, &mut buffer[..]) {
+                Err(rustix::io::Errno::AGAIN) => (),
+                Err(err) => return Err(io::Error::from(err).into()),
+                Ok(_) => {
+                    return Err(Error::Invalid(
+                        "project change or watch interruption during checkpoint; stop external writers and review again",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn change_watch_invalidates_an_already_rechecked_side() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut watch = ChangeWatch::new();
+    let first = temp.path().join("first");
+    let second = temp.path().join("second");
+    for dir in [&first, &second] {
+        disk::mkdir(dir)?;
+        watch.directory(dir);
+    }
+    assert!(
+        watch.fd.is_some() && watch.remaining > 0,
+        "live invalidation test requires two available inotify watches"
+    );
+    let path = first.join("file");
+    // Failed registration later in the scan must not discard earlier watches.
+    watch.directory(&temp.path().join("missing"));
+    fs::write(&path, "new")?;
+    assert!(watch.check().is_err());
+    let mut watch = ChangeWatch::new();
+    watch.directory(&second);
+    assert!(
+        watch.fd.is_some() && watch.remaining > 0,
+        "watch loss test requires inotify"
+    );
+    fs::remove_dir(&second)?;
+    assert!(watch.check().is_err());
+    Ok(())
+}
+
 pub(crate) struct Inventory {
     mount: u64,
     stamps: Vec<Stamp>,
@@ -326,13 +425,17 @@ impl Inventory {
 
 impl Tree {
     pub fn scan(root: &Path, objects: Option<&Path>) -> Result<Self> {
-        Self::scan_inner(root, objects, None)
+        Self::scan_inner(root, objects, None, None)
     }
 
-    pub(crate) fn capture(root: &Path, objects: &Path) -> Result<(Self, Inventory)> {
+    pub(crate) fn capture(
+        root: &Path,
+        objects: &Path,
+        watch: &mut ChangeWatch,
+    ) -> Result<(Self, Inventory)> {
         let mut stamps = Vec::new();
         let mount = disk::mount(root)?;
-        let tree = Self::scan_inner(root, Some(objects), Some(&mut stamps))?;
+        let tree = Self::scan_inner(root, Some(objects), Some(&mut stamps), Some(watch))?;
         Ok((tree, Inventory { mount, stamps }))
     }
 
@@ -342,6 +445,7 @@ impl Tree {
         root: &Path,
         objects: Option<&Path>,
         stamps: Option<&mut Vec<Stamp>>,
+        mut watch: Option<&mut ChangeWatch>,
     ) -> Result<Self> {
         let root_meta = root.symlink_metadata()?;
         check(
@@ -362,6 +466,9 @@ impl Tree {
                 )?;
             }
             if meta.is_dir() {
+                if let Some(watch) = watch.as_deref_mut() {
+                    watch.directory(if name.is_empty() { root } else { &path });
+                }
                 for item in fs::read_dir(&path)? {
                     let leaf = item?
                         .file_name()

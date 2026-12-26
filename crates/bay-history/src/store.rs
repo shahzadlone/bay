@@ -1,6 +1,6 @@
 use crate::object::{Content, Space, valid_object};
 use crate::restore::{Pending, Receipt};
-use crate::tree::{Inventory, Tree, VerifiedFiles};
+use crate::tree::{ChangeWatch, Inventory, Tree, VerifiedFiles};
 use crate::{Error, Result, check, disk};
 use rustix::fs::{FlockOperation, flock};
 use serde::{Deserialize, Serialize};
@@ -1039,10 +1039,11 @@ impl Store {
             review.check_directories(&self.ws, host)?;
         }
         self.begin_capture()?;
+        let mut watch = ChangeWatch::new();
         let (tree, workspace_scan) = if host_only {
             (None, None)
         } else {
-            let (tree, scan) = self.scan_workspace()?;
+            let (tree, scan) = self.scan_workspace(&mut watch)?;
             (Some(tree), Some(scan))
         };
         let tree_sha256 = tree.as_ref().map(Tree::digest).transpose()?;
@@ -1055,6 +1056,7 @@ impl Store {
                 if last.tree_sha256 == tree_sha256 && session.matches(&last) {
                     Self::check_trees(&last)?;
                     self.check_objects(&last, std::io::sink())?;
+                    watch.check()?;
                     self.finish_capture()?;
                     return Ok(last.id);
                 }
@@ -1062,7 +1064,7 @@ impl Store {
             }
         }
         let (paired, host_scan) = host
-            .map(|root| Tree::capture(root, &self.objects))
+            .map(|root| Tree::capture(root, &self.objects, &mut watch))
             .transpose()?
             .unzip();
         let host_sha256 = paired.as_ref().map(Tree::digest).transpose()?;
@@ -1153,19 +1155,20 @@ impl Store {
             )?;
         }
         drop(verified);
+        watch.check()?;
         self.publish(expired)?;
         self.finish_capture()
             .map_err(|e| Error::Cleanup(Box::new(e)))?;
         Ok(id)
     }
 
-    fn scan_workspace(&self) -> Result<(Tree, Inventory)> {
+    fn scan_workspace(&self, watch: &mut ChangeWatch) -> Result<(Tree, Inventory)> {
         let project = crate::original::project(&self.ws)?;
         check(
             disk::mount(&project)? == disk::mount(&self.ws)?,
             "project is an unaccounted mount",
         )?;
-        let (tree, scan) = Tree::capture(&project, &self.objects)?;
+        let (tree, scan) = Tree::capture(&project, &self.objects, watch)?;
         if project != self.ws.join("project") {
             let current = Tree::scan(&crate::original::project(&self.ws)?, None)?;
             check(
