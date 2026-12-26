@@ -14,7 +14,8 @@ pub(crate) enum Error {
     Os(#[from] rustix::io::Errno),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
-    #[error(transparent)]
+    // Parser messages can include the source line or a rejected private value.
+    #[error("invalid TOML{}", location(.0))]
     Input(#[from] toml::de::Error),
     #[error(transparent)]
     Output(#[from] toml::ser::Error),
@@ -48,6 +49,12 @@ pub(crate) enum Error {
     Portable(#[from] bay_portable::Error),
     #[error("program exited with status {0}")]
     Exit(u8),
+}
+
+fn location(error: &toml::de::Error) -> String {
+    error.span().map_or_else(String::new, |span| {
+        format!(" at byte offset {}", span.start)
+    })
 }
 
 impl Error {

@@ -1045,6 +1045,36 @@ fn trash_refuses_running_or_unresolved_state() {
 }
 
 #[test]
+fn malformed_configuration_does_not_echo_private_lines_or_rejected_values() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let lock = ws.join("bay.lock");
+    let original = fs::read(&lock).unwrap();
+    let refused = |args: &[&str]| {
+        let out = f.run(args);
+        let diagnostic = String::from_utf8(out.stderr).unwrap();
+        assert!(!out.status.success() && out.stdout.is_empty());
+        assert!(diagnostic.contains("invalid TOML") && !diagnostic.contains("private-sentinel"));
+        diagnostic
+    };
+    let global = f.root.join("defaults.toml");
+    fs::write(&global, "[entry]\nargv = ['private-sentinel'\n").unwrap();
+    fs::set_permissions(&global, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(refused(&["config", "refresh", "--id", id, "-n"]).contains("byte offset"));
+    fs::remove_file(global).unwrap();
+    let prefs = ws.join("bay.toml");
+    let text = fs::read_to_string(&prefs).unwrap();
+    fs::write(&prefs, format!("{text}\nprivate-sentinel = 1\n")).unwrap();
+    refused(&["config", "refresh", "--id", id, "-n"]);
+    assert_eq!(fs::read(&lock).unwrap(), original);
+    fs::write(lock, "name = 'private-sentinel\n").unwrap();
+    refused(&["status", "--id", id]);
+    refused(&["start", id]);
+    assert!(!ws.join("control.sock").exists());
+}
+
+#[test]
 fn explain_attributes_current_inputs_without_rewriting_the_approved_lock() {
     let f = Fixture::new();
     let defaults = f.root.join("defaults.toml");
