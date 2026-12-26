@@ -14,6 +14,62 @@ import tempfile
 import time
 
 
+STALE_REPLY = b'err workspace settings changed; review again\n'
+
+
+def stale_reply(client, deadline):
+    """Match the supervisor's line protocol; a stream read is not a frame."""
+    offset = 0
+    while offset < len(STALE_REPLY):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('stale-open reply deadline expired')
+        client.settimeout(remaining)
+        try:
+            part = client.recv(len(STALE_REPLY) - offset)
+        except ConnectionResetError:
+            if offset:
+                raise EOFError('reset during stale-open reply') from None
+            return False
+        if not part:
+            if offset:
+                raise EOFError('truncated stale-open reply')
+            return False
+        if not STALE_REPLY.startswith(part, offset):
+            raise ValueError(f'unexpected stale-open reply at byte {offset}')
+        offset += len(part)
+    return True
+
+
+def check_stale_framing():
+    def exchange(parts, timeout=1, kind=socket.SOCK_STREAM):
+        client, server = socket.socketpair(type=kind)
+        with server, client:
+            for part in parts:
+                server.sendall(part)
+            server.shutdown(socket.SHUT_WR)
+            return stale_reply(client, time.monotonic() + timeout)
+
+    assert exchange([b'err ', b'workspace set', b'tings changed; review again', b'\n'])
+    # A stream can coalesce adjacent writes. Force one byte per receive
+    # independently of how large a buffer the receiver asks for.
+    assert exchange((bytes([b]) for b in STALE_REPLY), kind=socket.SOCK_SEQPACKET)
+    assert not exchange([])
+    for parts, error in [([b'err '], EOFError), ([STALE_REPLY[:-1]], EOFError),
+                         ([b'ok settings changed\n'], ValueError),
+                         ([b'err workspace settings changed; review again!\n'], ValueError)]:
+        try:
+            exchange(parts)
+        except error:
+            continue
+        raise AssertionError('accepted an incomplete or incorrect rejection')
+    try:
+        exchange([STALE_REPLY], timeout=0)
+    except TimeoutError:
+        return
+    raise AssertionError('accepted a reply past the deadline')
+
+
 def exercise(bay, base):
     state = base / 'state'
     env = {'BAY_HOME': str(state), 'HOME': str(base), 'PATH': '/usr/bin:/bin', 'TERM': 'xterm-256color'}
@@ -219,24 +275,34 @@ def exercise(bay, base):
         start = time.monotonic()
         terminal(delayed, b'exit\r')
         deadline = start + 6
+        rejected = 0
         while (delayed / 'control.sock').exists():
-            assert time.monotonic() < deadline, 'stale requests prevented empty shutdown'
+            request_deadline = min(time.monotonic() + 2, deadline)
             with socket.socket(socket.AF_UNIX) as client:
-                client.settimeout(2)
                 try:
-                    client.connect(str(delayed / 'control.sock'))
-                    client.sendall(b'selected stale open\n')
-                    reply = client.recv(1024)
+                    for operation, arg in [(client.connect, str(delayed / 'control.sock')),
+                                           (client.sendall, b'selected stale open\n')]:
+                        remaining = request_deadline - time.monotonic()
+                        assert remaining > 0, 'stale requests prevented empty shutdown'
+                        client.settimeout(remaining)
+                        operation(arg)
                 except (FileNotFoundError, ConnectionRefusedError, ConnectionResetError, BrokenPipeError):
                     break
-                if not reply:
-                    break
-                assert b'settings changed' in reply
-            time.sleep(.1)
-        points = wait_stopped(delayed, 2)
-        assert time.monotonic() - start >= 3
+                if not stale_reply(client, request_deadline):
+                    break  # Shutdown raced this request. Not a rejection.
+                rejected += 1
+            time.sleep(min(.1, max(0, deadline - time.monotonic())))
+        assert rejected, 'no complete stale-open rejection observed'
+        assert time.monotonic() >= start + 3, 'controller disconnected before grace elapsed'
+        while (delayed / 'control.sock').exists():
+            remaining = deadline - time.monotonic()
+            assert remaining > 0, 'stale requests prevented empty shutdown'
+            time.sleep(min(.05, remaining))
+        assert time.monotonic() <= deadline, 'shutdown observed after deadline'
+        points = json.loads(run('checkpoint', 'list', '--id', delayed.name))
         assert [p['cause'] for p in points] == ['stop', 'beginning'] and points[0]['reason'] == 'empty'
         assert run('exec', delayed.name, '--', '/usr/bin/cat', 'marker') == 'saved'
+        print(f'Grace: {rejected} complete stale-open refusals before one empty Stop')
         assert terminals(active)['primary'] and terminals(active)['shutdown']['epoch'] == default['epoch']
         assert terminals(keep)['shutdown']['remaining_seconds'] is None
         # A failed private-home flush must not commit a Stop point, kill the
@@ -269,5 +335,6 @@ if __name__ == '__main__':
     if not __debug__ or os.getuid() == 0:
         raise SystemExit('run unprivileged without -O')
     os.umask(0o077)
+    check_stale_framing()
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-grace-') as directory:
         exercise(args.bay.resolve(strict=True), Path(directory))
