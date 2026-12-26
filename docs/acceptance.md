@@ -401,6 +401,10 @@ The reader drill uses synthetic data only. It checks Orca's speech output log, n
 
 **GTK contrast · Partial.** Run the same command with `--contrast` instead of `--orca`. On WebKitGTK build `59808e104e102d775aad5d0c1258188af476493f2072a0d927dcdd618a4ee6b1`, both GTK 3 `HighContrast` and `HighContrastInverse` at 1× passed OCR and screenshot checks. Pixel samples distinguished selection from focus through **Down → Ctrl+F → Enter**. Status labels, filtering, pointer selection, narrow layout and scrolling to Beginning passed. The default theme and Orca checks still passed separately. This does not qualify live theme updates, forced colors, high contrast at other scales, or the Iced view.
 
+### Local file offers · process death
+
+[Peer interruption drill](../scripts/rust-peer-crash.py) with `--bay target/debug/bay` in an unprivileged private scope (GDB, debug symbols): killed the accepting process before directory exchange, just afterwards and before the peer decision was published. In both Draft and Live, the old and new trees were distinguishable, no extra registry-root scratch directory survived, and repeated receipt inspection reconciled to zero or one import as appropriate. Fresh review and confirmation produced exactly one reversible receipt, preserved Beginning and rejected replay. Undo removed the added file and kept an unrelated file. Six local process-death cases, not power-loss or remote-device evidence.
+
 ### Daily v3: independent transport and model scores
 
 #### D6 · Where the CPU time went

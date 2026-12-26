@@ -215,6 +215,17 @@ pub fn session_frames(bytes: &[u8]) -> Result<Vec<&[u8]>> {
 }
 
 impl Content {
+    pub(crate) fn capture_small_file(dir: &Path, bytes: &[u8]) -> Result<Self> {
+        check(bytes.len() <= MAX as usize, "expected a single file chunk")?;
+        let chunk = store(Some(dir), &mut None, bytes, Space::Files)?;
+        disk::private_dir(dir)?.sync_all()?;
+        Ok(Self {
+            size: bytes.len() as u64,
+            sha256: chunk.sha256.clone(),
+            chunks: vec![chunk],
+        })
+    }
+
     pub fn capture_ciphertext(dir: &Path, bytes: &[u8]) -> Result<Self> {
         let capture = |raw: &[u8]| store(Some(dir), &mut None, raw, Space::Sessions);
         let chunks = if bytes.starts_with(FRAMED_SESSION) {

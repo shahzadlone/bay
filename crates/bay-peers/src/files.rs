@@ -2,11 +2,7 @@
 //! file in an existing share directory, never replace an existing file.
 use super::{Action, Endpoint, Error, Host, Result, Uuid, digest, now, store, uuid};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    os::unix::fs::{MetadataExt, PermissionsExt},
-    path::Path,
-};
+use std::{os::unix::fs::MetadataExt, path::Path};
 use zeroize::Zeroizing;
 
 pub(crate) fn valid_path(path: &str) -> bool {
@@ -158,13 +154,6 @@ impl Offer<'_> {
         if confirm != plan {
             return Err(Error::Review);
         }
-        let stage = tempfile::Builder::new()
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir_in(self.root)?;
-        fs::create_dir(stage.path().join("share"))?;
-        let dest = stage.path().join(path);
-        fs::write(&dest, &*bytes)?;
-        fs::set_permissions(&dest, fs::Permissions::from_mode(0o600))?;
         recheck()?;
         let operation = format!("{tag}{plan}");
         if let Some(save) = policy.before_save {
@@ -173,7 +162,6 @@ impl Offer<'_> {
             saved?;
         }
         let addition = bay_history::Addition {
-            selected: stage.path(),
             path,
             bytes: &bytes,
             before: &tree,

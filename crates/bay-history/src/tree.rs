@@ -410,16 +410,29 @@ impl Tree {
         Ok(data)
     }
 
-    pub(crate) fn add_private_file(&mut self, selected: Self, path: &str) -> Result<()> {
+    pub(crate) fn add_private_file(
+        &mut self,
+        objects: &Path,
+        path: &str,
+        bytes: &[u8],
+    ) -> Result<()> {
         check(
-            selected.entries.get(path).is_some_and(|e| e.mode == 0o600)
+            !git_admin(path)
                 && !self
                     .entries
                     .keys()
                     .any(|name| name.eq_ignore_ascii_case(path)),
             "expected a new private file",
         )?;
-        self.accept_file(selected, path)
+        let content = Content::capture_small_file(objects, bytes)?;
+        let entry = Entry {
+            mode: 0o600,
+            seconds: crate::store::timestamp()? as i64,
+            nanos: 0,
+            kind: Kind::File(content),
+        };
+        self.entries.insert(path.into(), entry);
+        validate(&self.entries)
     }
 
     pub(crate) fn accept_file(&mut self, mut selected: Self, path: &str) -> Result<()> {

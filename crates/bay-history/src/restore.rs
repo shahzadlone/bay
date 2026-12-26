@@ -183,7 +183,6 @@ pub fn selected_restore(
 /// A single addition, not a replacement. The caller holds the original and
 /// workspace locks and rechecks the grant after the expensive staging work.
 pub struct Addition<'a> {
-    pub selected: &'a Path,
     pub path: &'a str,
     pub bytes: &'a [u8],
     pub before: &'a crate::SeedReview,
@@ -204,12 +203,9 @@ where
         tree.root == addition.before.root && tree.digest()? == addition.before.digest,
         "destination changed since review",
     )?;
-    let selected = Tree::scan(addition.selected, Some(&store.objects))?;
-    check(
-        selected.read_file(&store.objects, addition.path, addition.bytes.len())? == addition.bytes,
-        "staged bytes changed",
-    )?;
-    tree.add_private_file(selected, addition.path)?;
+    // Keep every on-disk copy under capture recovery, even if the operator
+    // process is killed before the directory exchange.
+    tree.add_private_file(&store.objects, addition.path, addition.bytes)?;
     check(
         store.prepare(
             addition.source,
