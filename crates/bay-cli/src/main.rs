@@ -109,6 +109,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint verify ID|--all [--include-session | --key KEY] [--ancestry] [--adapter omp|pi --cwd project:/PATH]
   bay checkpoint key --out NEW_FILE [--ancestry] [--adapter omp|pi --cwd project:/PATH] [-n | --confirm PLAN]
   bay checkpoint key recover --from FILE [--adapter omp|pi --cwd project:/PATH] [-n | --confirm PLAN]
+  bay checkpoint key rotate --previous FILE --next FILE [-n | --confirm PLAN]
   bay checkpoint reset [--include-session --key KEY --quiesced] [-n | --confirm PLAN]
   bay checkpoint budget BYTES|10GiB|unlimited [-n | --confirm PLAN]
   bay restore POINT [--path RELATIVE] [-n | --confirm PLAN]

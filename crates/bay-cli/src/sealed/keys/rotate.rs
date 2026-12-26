@@ -1,0 +1,188 @@
+//! Rotate future saves only. A pending witness excludes implicit readers until
+//! the operator proves both backups again; neither ciphertext nor forks change.
+use super::{Identity, consume, cursor, exists, locate, source, target, witness};
+use crate::{Result, actions, config, runtime, store};
+use clap::Parser;
+use serde_json::json;
+use std::fs::{File, Permissions};
+use std::io;
+use std::os::{fd::AsRawFd, unix::fs::PermissionsExt};
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
+const PENDING: &str = "rotating-v1:";
+
+pub(super) fn committed(id: Uuid, digest: &str) -> String {
+    format!("rotated-v1:{id}:{digest}")
+}
+
+pub(super) fn require_stable(saved: &str) -> Result<()> {
+    require!(
+        !saved.starts_with(PENDING),
+        "interrupted conversation key rotation; review checkpoint key rotate with both original backups"
+    );
+    Ok(())
+}
+
+#[derive(Parser)]
+#[command(name = "bay checkpoint key rotate")]
+struct Rotate {
+    #[arg(long)]
+    previous: PathBuf,
+    #[arg(long)]
+    next: PathBuf,
+    #[arg(
+        short = 'n',
+        long,
+        required_unless_present = "confirm",
+        conflicts_with = "confirm"
+    )]
+    dry_run: bool,
+    #[arg(long)]
+    confirm: Option<String>,
+}
+
+struct Held<'a> {
+    path: &'a Path,
+    input: source::Input,
+    reader: File,
+    digest: String,
+}
+
+impl<'a> Held<'a> {
+    fn new(id: Uuid, path: &'a Path, input: source::Input) -> Result<Self> {
+        require!(input.stamp.len == 32, "expected a 32-byte conversation key");
+        let reader = input.reader()?;
+        let digest = Identity::fingerprint(id, &reader)?;
+        Ok(Self {
+            path,
+            input,
+            reader,
+            digest,
+        })
+    }
+
+    fn check(&self) -> Result<()> {
+        self.input.check_reader(&self.reader)?;
+        self.input.check(self.path)
+    }
+}
+
+pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+    let opts = Rotate::try_parse_from(args)?;
+    let registry = store::lock(root)?;
+    let _guard = runtime::offline(ws)?;
+    let cfg = config::load(root, ws)?;
+    let id = cfg.id;
+    let marker = witness(root, id)?;
+    let saved = store::read(&marker)?;
+    let dir = root.join("session-keys").join(id.to_string());
+    let (parent, depth) = locate(root, &registry, id, false)?;
+    let stamp = source::Stamp::from(&parent.metadata()?);
+    require!(
+        !exists(&dir.join("birth"))?,
+        "finish initial key generation first"
+    );
+    let key = dir.join("key");
+    let local = if depth == 2 && exists(&key)? {
+        Some(Held::new(id, &key, source::Input::managed(&key)?)?)
+    } else {
+        None
+    };
+    let external = |path: &Path| {
+        source::Input::inspect_with(root, &registry, path, store::DirectoryLock::Shared)
+    };
+    let old = Held::new(id, &opts.previous, external(&opts.previous)?)?;
+    let mut next = Held::new(id, &opts.next, external(&opts.next)?)?;
+    require!(
+        old.digest != next.digest,
+        "the replacement must be a different key"
+    );
+    let pending = format!("{PENDING}{id}:{}:{}", old.digest, next.digest);
+    let resume = saved == pending;
+    let installed = local.as_ref().is_some_and(|k| k.digest == next.digest);
+    require!(
+        resume || saved == old.digest || saved == committed(id, &old.digest),
+        "previous backup or pending key pair does not match"
+    );
+    require!(
+        local.as_ref().is_some_and(|k| k.digest == old.digest)
+            || (resume && (installed || local.is_none())),
+        "local key missing or changed; recover the current key before rotating"
+    );
+    let review = json!({
+        "action": "rotate_managed_key", "workspace":id, "recover_missing":local.is_none(),
+        "previous":opts.previous, "next":opts.next, "resume":resume, "already_installed":installed,
+        "effect":"Use the new key for future managed conversations only. Keep both backups. Earlier points and forks require their original --key. No history is rewritten or revoked."
+    });
+    let prior = cursor(root, &registry, id)?;
+    let plan = config::digest(&(
+        &cfg,
+        &review,
+        &saved,
+        depth,
+        &stamp,
+        prior,
+        local.as_ref().map(|k| &k.input.stamp),
+        &old.input.stamp,
+        &next.input.stamp,
+        &pending,
+    ))?;
+    let (current, level) = locate(root, &registry, id, false)?;
+    require!(
+        store::read(&marker)? == saved
+            && depth == level
+            && source::Stamp::from(&current.metadata()?) == stamp,
+        "custody changed; review again"
+    );
+    if let Some(local) = &local {
+        local.check()?;
+    }
+    old.check()?;
+    next.check()?;
+    let Some(approval) = opts.confirm else {
+        return actions::output(&json!({"plan_id":plan, "review":review}));
+    };
+    require!(approval == plan, "key rotation review expired");
+    consume(root, &registry, id, prior)?;
+    let parent = if local.is_some() {
+        parent
+    } else {
+        target(root, &registry, id, true)?.0
+    };
+    let pinned = PathBuf::from(format!("/proc/self/fd/{}", parent.as_raw_fd()));
+    if !installed {
+        let mut temp = tempfile::NamedTempFile::new_in(&pinned)?;
+        require!(
+            io::copy(&mut next.reader, temp.as_file_mut())? == 32,
+            "replacement changed"
+        );
+        temp.as_file()
+            .set_permissions(Permissions::from_mode(0o400))?;
+        temp.as_file().sync_all()?;
+        next.check()?;
+        old.check()?;
+        require!(store::read(&marker)? == saved, "key identity changed");
+        if !resume {
+            store::put(&marker, pending.as_bytes())?;
+        }
+        if let Some(local) = &local {
+            local.check()?;
+            temp.persist(pinned.join("key")).map_err(|e| e.error)?;
+        } else {
+            temp.persist_noclobber(pinned.join("key"))
+                .map_err(|e| e.error)?;
+        }
+    }
+    parent.sync_all()?;
+    let verified = Held::new(id, &key, source::Input::managed(&key)?)?;
+    require!(
+        verified.digest == next.digest && store::read(&marker)? == pending,
+        "rotation interrupted; review both backups again"
+    );
+    verified.check()?;
+    next.check()?;
+    old.check()?;
+    store::put(&marker, committed(id, &next.digest).as_bytes())?;
+    actions::output(&review)
+}

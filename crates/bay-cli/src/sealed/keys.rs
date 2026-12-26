@@ -1,4 +1,5 @@
 //! Host custody is separate from workspace data, checkpoints and transfers.
+mod rotate;
 use super::{automatic, exists, export::destination, local_dir, source};
 use crate::{Result, actions, config, fork, runtime, store};
 use clap::Parser;
@@ -70,22 +71,41 @@ fn publish_identity(path: &Path, value: &str) -> Result<()> {
 pub(super) struct Identity {
     path: PathBuf,
     digest: String,
+    rotated: bool,
 }
 
 impl Identity {
-    pub(super) fn inspect(root: &Path, id: Uuid, mut reader: &File) -> Result<Self> {
-        let path = witness(root, id)?;
+    fn fingerprint(id: Uuid, mut reader: &File) -> Result<String> {
         let mut hash = Sha256::new();
         hash.update(b"bay-managed-key-v1");
         hash.update(id.as_bytes());
         require!(io::copy(&mut reader, &mut hash)? == 32, "key changed");
         reader.rewind()?;
-        let digest = format!("{:x}", hash.finalize());
+        Ok(format!("{:x}", hash.finalize()))
+    }
+
+    pub(super) fn inspect(root: &Path, id: Uuid, reader: &File) -> Result<Self> {
+        let path = witness(root, id)?;
+        let digest = Self::fingerprint(id, reader)?;
+        let mut rotated = false;
         if exists(&path)? {
             let saved = store::read(&path)?;
-            require!(saved == digest, "managed key identity changed");
+            rotate::require_stable(&saved)?;
+            rotated = saved == rotate::committed(id, &digest);
+            require!(rotated || saved == digest, "managed key identity changed");
+            if rotated {
+                return Ok(Self {
+                    path,
+                    digest: saved,
+                    rotated,
+                });
+            }
         }
-        Ok(Self { path, digest })
+        Ok(Self {
+            path,
+            digest,
+            rotated,
+        })
     }
 
     fn matches(&self) -> Result<bool> {
@@ -151,6 +171,10 @@ pub(crate) fn path(root: &Path, id: Uuid, create: bool) -> Result<PathBuf> {
     let base = root.join("session-keys");
     let name = id.to_string();
     let dir = base.join(&name);
+    let marker = witness(root, id)?;
+    if exists(&marker)? {
+        rotate::require_stable(&store::read(&marker)?)?;
+    }
     if create {
         store::dir(&base)?;
     } else {
@@ -160,7 +184,7 @@ pub(crate) fn path(root: &Path, id: Uuid, create: bool) -> Result<PathBuf> {
     let parent = File::open(&base)?;
     if !exists(&dir)? {
         require!(
-            create && !exists(&witness(root, id)?)?,
+            create && !exists(&marker)?,
             "no local conversation key; supply --key"
         );
         generate(root, id, &parent, &name)?;
@@ -205,6 +229,9 @@ struct Export {
 }
 
 pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+    if args.get(1).is_some_and(|op| op == "rotate") {
+        return rotate::run(root, ws, &args[1..]);
+    }
     if args.get(1).is_some_and(|op| op == "recover") {
         return recover(root, ws, &args[1..]);
     }
@@ -223,7 +250,7 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let key = source::Input::managed(&key_path)?;
     let mut reader = key.reader()?;
     let identity = Identity::inspect(root, id, &reader)?;
-    let proof = if !identity.matches()? || opts.adapter.is_some() {
+    let proof = if opts.ancestry || !identity.matches()? || opts.adapter.is_some() {
         let bytes =
             bay_history::latest_session(source_ws, automatic::managed)?.ok_or_else(|| {
                 crate::Error::Refused("no retained managed conversation to authenticate".into())
@@ -306,6 +333,15 @@ struct Recover {
 // Bind approval to the nearest existing custody directory. Preview creates
 // nothing, including when the entire host-side key store is missing.
 fn target(root: &Path, registry: &File, id: Uuid, create: bool) -> Result<(File, usize)> {
+    let location = locate(root, registry, id, create)?;
+    require!(
+        location.1 < 2 || !exists(&root.join("session-keys").join(id.to_string()).join("key"))?,
+        "managed key already exists; never overwrite it"
+    );
+    Ok(location)
+}
+
+fn locate(root: &Path, registry: &File, id: Uuid, create: bool) -> Result<(File, usize)> {
     let mut parent = registry.try_clone()?;
     let mut path = root.to_owned();
     for (depth, name) in ["session-keys", &id.to_string()].into_iter().enumerate() {
@@ -319,10 +355,6 @@ fn target(root: &Path, registry: &File, id: Uuid, create: bool) -> Result<(File,
         local_dir(&parent, &path)?;
         parent = File::open(&path)?;
     }
-    require!(
-        !exists(&path.join("key"))?,
-        "managed key already exists; never overwrite it"
-    );
     Ok((parent, 2))
 }
 
@@ -338,7 +370,10 @@ fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let mut reader = input.reader()?;
     let identity = Identity::inspect(root, cfg.id, &reader)?;
     let sealed = bay_history::latest_session(ws, automatic::managed)?;
-    let (proof, kind, cwd) = if let Some(bytes) = &sealed {
+    let (proof, kind, cwd) = if identity.rotated && opts.adapter.is_none() {
+        // The newest surviving ciphertext can still belong to an older generation.
+        ("committed-rotation", None, None)
+    } else if let Some(bytes) = &sealed {
         let (kind, cwd) =
             super::session::adapter(&cfg, None, opts.adapter.as_deref(), opts.cwd.as_deref())?;
         let data = automatic::open(&opts.from, &cfg.id.to_string(), kind, &cwd, bytes)?;

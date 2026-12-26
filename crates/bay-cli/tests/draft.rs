@@ -372,6 +372,196 @@ fn entry_verification_respects_disabled_capture_and_unsupported_entries() {
     f.bad(&["entry", "verify", "--id", "plain"]);
 }
 
+fn approve_key(f: &Fixture, command: &[&str]) -> Value {
+    let plan = f.json(&[command, &["-n"]].concat());
+    let args = [command, &["--confirm", plan["plan_id"].as_str().unwrap()]].concat();
+    let result = f.json(&args);
+    assert_eq!(result, plan["review"]);
+    f.bad(&args);
+    result
+}
+
+#[test]
+fn managed_key_rotation_preserves_old_points_and_requires_each_generation() {
+    for framed in [false, true] {
+        let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+        let (id, _, journal, bytes) = managed_pi(&f);
+        if framed {
+            fs::write(
+                journal,
+                bytes.replace("private transcript", &"x".repeat(192 << 10)),
+            )
+            .unwrap();
+        }
+        let first = f.ok(&["checkpoint"]);
+        let ws = f.root.join("workspaces").join(&id);
+        let ciphertext = bay_history::session_bytes(&ws, &first).unwrap();
+        assert_eq!(ciphertext.starts_with(bay_history::FRAMED_SESSION), framed);
+        let backup = f._dir.path().join("old");
+        let next = f._dir.path().join("next");
+        let old = backup.to_str().unwrap();
+        let new = next.to_str().unwrap();
+        approve_key(&f, &["checkpoint", "key", "--out", old]);
+        f.ok(&["keygen", new]);
+        let rotate = [
+            "checkpoint",
+            "key",
+            "rotate",
+            "--previous",
+            old,
+            "--next",
+            new,
+        ];
+        let local = f.root.join("session-keys").join(&id).join("key");
+        let preview = f.json(&[&rotate[..], &["-n"]].concat());
+        assert_eq!(fs::read(&local).unwrap(), fs::read(&backup).unwrap());
+        fs::remove_file(&next).unwrap();
+        f.ok(&["keygen", new]);
+        f.bad(
+            &[
+                &rotate[..],
+                &["--confirm", preview["plan_id"].as_str().unwrap()],
+            ]
+            .concat(),
+        );
+        f.bad(&[&rotate[..6], &[old, "-n"]].concat());
+        f.bad(&[
+            "checkpoint",
+            "key",
+            "rotate",
+            "--previous",
+            new,
+            "--next",
+            old,
+            "-n",
+        ]);
+        let directory = f.root.join("profiles");
+        fs::create_dir_all(&directory).unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        let result = approve_key(&f, &rotate);
+        assert_eq!(result["resume"], false);
+        assert_eq!(fs::read(&local).unwrap(), fs::read(&next).unwrap());
+        assert_eq!(
+            local.metadata().unwrap().permissions().mode() & 0o777,
+            0o400
+        );
+        assert_eq!(bay_history::session_bytes(&ws, &first).unwrap(), ciphertext);
+        fs::remove_file(&local).unwrap();
+        f.bad(&["checkpoint", "key", "recover", "--from", old, "-n"]);
+        let recovery = approve_key(&f, &["checkpoint", "key", "recover", "--from", new]);
+        assert_eq!(recovery["proof"], "committed-rotation");
+        let second = f.ok(&["checkpoint"]);
+        f.ok(&["checkpoint", "verify", &first, "--key", old]);
+        f.bad(&["checkpoint", "verify", &first, "--include-session"]);
+        f.bad(&["checkpoint", "verify", &second, "--key", old]);
+        f.ok(&["checkpoint", "verify", &second, "--include-session"]);
+        f.ok(&["checkpoint", "verify", &second, "--key", new]);
+        let all = f.run(&["checkpoint", "verify", "--all", "--include-session"]);
+        assert!(!all.status.success() && all.stdout.is_empty());
+    }
+}
+
+#[test]
+fn managed_key_rotation_resumes_only_the_reviewed_pair_on_either_side_of_rename() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let (id, _, _, _) = managed_pi(&f);
+    let first = f.ok(&["checkpoint"]);
+    let root = f._dir.path();
+    let backup = root.join("previous");
+    let old = backup.to_str().unwrap();
+    let replacement = root.join("next");
+    let new = replacement.to_str().unwrap();
+    approve_key(&f, &["checkpoint", "key", "--out", old]);
+    f.ok(&["keygen", new]);
+    f.ok(&["keygen", "../archive-key"]);
+    f.ok(&["export", "--key", "../archive-key", "--out", "../test.bay"]);
+    let fork = ["fork", "child", "--key", "../archive-key", "../test.bay"];
+    let plan = f.json(&fork);
+    let child = f.ok(&[&fork[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
+    let out = root.join("ancestor");
+    let ancestor = [
+        "checkpoint",
+        "key",
+        "--ancestry",
+        "--id",
+        &child,
+        "--out",
+        out.to_str().unwrap(),
+        "-n",
+    ];
+    f.ok(&ancestor);
+    let marker = f.root.join("key-identities").join(&id);
+    let directory = f.root.join("session-keys").join(&id);
+    let local = directory.join("key");
+    let prior = read(&marker);
+    let rotate = [
+        "checkpoint",
+        "key",
+        "rotate",
+        "--previous",
+        old,
+        "--next",
+        new,
+    ];
+    fs::write(directory.join("birth"), &prior).unwrap();
+    f.bad(&[&rotate[..], &["-n"]].concat());
+    fs::remove_file(directory.join("birth")).unwrap();
+    approve_key(&f, &rotate);
+    f.bad(&ancestor);
+    f.ok(&[
+        "checkpoint",
+        "verify",
+        &first,
+        "--ancestry",
+        "--id",
+        &child,
+        "--key",
+        old,
+    ]);
+    let committed = read(&marker);
+    let digest = committed.rsplit(':').next().unwrap();
+    for (installed, loss) in [
+        (true, 0),
+        (false, 0),
+        (true, 1),
+        (false, 1),
+        (true, 2),
+        (false, 2),
+    ] {
+        if !installed {
+            fs::remove_file(&local).unwrap();
+            fs::copy(&backup, &local).unwrap();
+            f.bad(&["checkpoint", "verify", &first, "--include-session"]);
+            f.ok(&["checkpoint", "verify", &first, "--key", old]);
+        }
+        fs::write(&marker, format!("rotating-v1:{id}:{prior}:{digest}")).unwrap();
+        if loss != 0 {
+            fs::remove_file(&local).unwrap();
+            if loss == 2 {
+                fs::remove_dir(&directory).unwrap();
+            }
+        }
+        f.bad(&["checkpoint", "verify", &first, "--include-session"]);
+        f.ok(&["checkpoint", "verify", &first, "--key", old]);
+        f.bad(&[
+            "checkpoint",
+            "key",
+            "rotate",
+            "--previous",
+            new,
+            "--next",
+            old,
+            "-n",
+        ]);
+        let result = approve_key(&f, &rotate);
+        assert_eq!(result["resume"], true);
+        assert_eq!(result["already_installed"], installed && loss == 0);
+        assert_eq!(result["recover_missing"], loss != 0);
+        assert_eq!(read(&marker), committed);
+        assert_eq!(fs::read(&local).unwrap(), fs::read(&replacement).unwrap());
+    }
+}
+
 #[test]
 fn managed_key_continuity_outlives_last_rolling_conversation() {
     for torn in [false, true] {

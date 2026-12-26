@@ -425,7 +425,7 @@ bay checkpoint key recover --from "$keys/recovery" --confirm PLAN_ID
 bay checkpoint verify POINT --include-session
 ```
 
-Recovery authenticates the newest retained managed conversation with the configured adapter and directory, skipping externally keyed points. It needs neither the live transcript nor its attachments. Only if **no managed point remains**, a matching local key identity is sufficient: omit adapter flags and look for `proof: local-key-identity`. This restores future capture, not expired conversations. If neither proof survives, Bay refuses recovery. A wrong key, changed input, unreadable history or existing local key also blocks installation. No files or selections are restored, and prior files-only saves stay files-only. For a one-time restore, use `--key` instead of installing a local copy.
+Before the first rotation, recovery authenticates the newest retained managed conversation with the configured adapter and directory, skipping externally keyed points. It needs neither the live transcript nor its attachments. If **no managed point remains**, a matching local key identity is sufficient: omit adapter flags and look for `proof: local-key-identity`. After rotation, omit adapter flags to use `proof: committed-rotation` even if all retained conversations still use earlier keys. This restores future capture, not expired conversations. If neither proof survives, Bay refuses recovery. A wrong key, changed input, unreadable history or existing local key also blocks installation. No files or selections are restored, and prior files-only saves stay files-only. For a one-time restore, use `--key` instead of installing a local copy.
 
 If you changed entry tools or opened a checkpoint as a new shell Bay, add the original `--adapter pi --cwd project:/` (or `omp` and the original project subdirectory) to both recovery commands and to verification. The preview names the authenticated tool and directory. These options do not change what starts when you enter the Bay. A new Bay has its **own** key: export it separately. Its parent’s key cannot recover it.
 
@@ -444,6 +444,21 @@ In `bay -i`, press **h**, select a conversation point and press **r**. **Workspa
 A new Bay gets a private Draft, the source barrier, shell startup, network off, a fresh UUID and a new protected Beginning. Only the project and imported conversation travel, not home settings, installed agent tools or access grants. The new ID is selected only there. Review and configure the native entry before launching it. Use the original adapter and directory hints below to verify the new Beginning while its entry is a shell.
 
 Private notes are restored as `/home/dev/.bay/recovered-notes/NEW_ID`; the current `private-note` is never overwritten. `private_note_bytes` in the inventory marks a note-bearing snapshot (adapter version 5). Use `--key` on the CLI for separately keyed points. For a mixed history, `bay checkpoint verify --all --include-session --key "$keys/session"` uses the local managed key for automatic points and the supplied key for explicit ones. Without `--include-session`, `--key` tests only the supplied key, even if a local copy exists.
+
+**Rotate the key for future conversations.** Stop the Bay. Export the current managed key to a private absolute path as shown above. Keep that recovery copy. Generate a **fresh** key, not an archive key or a password. Never place either file inside a project, tracked profile or Bay storage.
+
+```sh
+bay checkpoint verify OLD_POINT --key "$keys/recovery"
+bay keygen "$keys/next"
+bay checkpoint key rotate --previous "$keys/recovery" --next "$keys/next" -n
+bay checkpoint key rotate --previous "$keys/recovery" --next "$keys/next" --confirm PLAN_ID
+bay checkpoint
+bay checkpoint verify NEW_POINT --key "$keys/next"
+```
+
+Use the new point ID only if that checkpoint includes a conversation. **Rotation does not rewrite or revoke older copies.** Verify or restore earlier points with their original `--key`. Keep each generation separately labeled for the points, forks and archives it protects. A fork's `checkpoint key --ancestry` export must authenticate against its archived managed conversation; it cannot simply export a parent's replacement key. Changing a conversation key does not rotate a backup archive key (`bay rekey`).
+
+If interrupted, run the same rotation with `-n` again, not a saved approval. `resume: true` requires both original backups in the same order. `already_installed` means only finalization remains; `recover_missing` means Bay will reinstall the replacement from its backup. Until completion, implicit key use is blocked. Explicit recovery copies remain usable. If the change already committed, check the current key before attempting another rotation.
 
 **Parallel checks.** Session verification can share the registry with other readers. It still needs exclusive custody of the stopped workspace and any Live source. A refusal tagged `[registry_busy]`, `[workspace_busy]`, `[source_busy]` or `[profiles_busy]` is not an integrity verdict. `[retry=read]` means wait for the other operation, then verify again. `[retry=review]` means inspect current state and obtain a new preview before any write. Never replay an import blindly.
 

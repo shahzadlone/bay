@@ -285,14 +285,14 @@ impl<'a> Custody<'a> {
         ancestry: bool,
         op: Operation,
     ) -> Result<Self> {
-        let (key, path) = match requested {
+        let (key, path, managed) = match requested {
             Some(path) => {
                 let key =
                     Input::inspect_with(root, registry, path, op.mode()).map_err(|e| match e {
                         Error::Busy(_) => op.busy("[profiles_busy] Profile catalog"),
                         other => other,
                     })?;
-                (key, path.to_path_buf())
+                (key, path.to_path_buf(), None)
             }
             None => {
                 let source = if ancestry {
@@ -305,11 +305,14 @@ impl<'a> Custody<'a> {
                 let path = keys::path(root, source, false).map_err(|_| {
                     Error::Refused("No local conversation key; supply --key on the CLI".into())
                 })?;
-                (Input::managed(&path)?, path)
+                (Input::managed(&path)?, path, Some(source))
             }
         };
         require!(key.stamp.len == 32, "expected a 32-byte Bay recovery key");
         let lease = key.reader()?;
+        if let Some(id) = managed {
+            keys::Identity::inspect(root, id, &lease)?;
+        }
         Ok(Self {
             ws,
             cfg,
