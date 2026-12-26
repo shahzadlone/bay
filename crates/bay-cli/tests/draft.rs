@@ -2821,6 +2821,10 @@ fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
     ];
     let update = ["profile", "update", "--channel", "daily"];
     let untrack = ["profile", "untrack", "--channel", "daily"];
+    let watch = ["profile", "watch", "--channel", "daily", "--once"];
+    f.bad(&[&watch[..], &["--desktop"]].concat());
+    f.bad(&[&watch[..], &["--channel", "daily"]].concat());
+    assert_eq!(f.ok(&watch), "@daily not tracked");
     let review = |args: &[&str]| {
         f.ok(&[args, &["-n"]].concat())
             .split_once("Review ID: ")
@@ -2829,6 +2833,26 @@ fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
             .to_owned()
     };
     let approve = |args: &[&str], hash: &str| f.ok(&[args, &["--confirm", hash]].concat());
+    let alternate = f.ok(&[
+        "profile",
+        "diff-file",
+        "--channel",
+        "alternate",
+        "--mode",
+        "managed",
+        "--to",
+        ".vimrc",
+        file,
+    ]);
+    f.ok(&[
+        "profile",
+        "publish",
+        "--channel",
+        "alternate",
+        "--approve-scope",
+        alternate.split_whitespace().last().unwrap(),
+    ]);
+    let both = [&watch[..], &["--channel", "alternate"]].concat();
     let before = review(&track);
     fs::write(&path, "changed").unwrap();
     f.bad(&[&track[..], &["--confirm", &before]].concat());
@@ -2836,7 +2860,12 @@ fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
     fs::write(&path, "old").unwrap();
     approve(&track, &review(&track));
     f.bad(&[&track[..], &["-n"]].concat());
+    assert_eq!(f.ok(&both), "@daily current\n@alternate not tracked");
     fs::write(&path, "first revision").unwrap();
+    assert_eq!(
+        f.ok(&both),
+        "@daily source changed · review required\n@alternate not tracked"
+    );
     let stale = review(&update);
     fs::write(&path, "second revision").unwrap();
     f.bad(&[&update[..], &["--confirm", &stale]].concat());
@@ -2858,6 +2887,16 @@ fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
     fs::write(&outside, "not for publication").unwrap();
     symlink(&outside, &path).unwrap();
     f.bad(&[&update[..], &["-n"]].concat());
+    let report = f.run(&both);
+    assert!(!report.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&report.stdout),
+        "@daily unavailable · keeping approved files\n@alternate not tracked\n"
+    );
+    for stream in [&report.stdout, &report.stderr] {
+        let text = String::from_utf8_lossy(stream);
+        assert!(!text.contains(file) && !text.contains("not for publication"));
+    }
     assert!(f.ok(&["plan", "active"]).contains("unavailable"));
     fs::remove_file(&path).unwrap();
     fs::hard_link(&outside, &path).unwrap();

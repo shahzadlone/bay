@@ -318,31 +318,43 @@ fn desktop_alert(unavailable: bool) -> bool {
 
 /// Foreground, opt-in, redacted notifications. Release the catalog lock
 /// between observations so publication and untracking are never blocked.
-pub(super) fn watch(root: &Path, name: &str, desktop: bool, out: &mut dyn Write) -> Result<()> {
-    require(is_name(name), "invalid channel")?;
+pub(super) fn watch(
+    root: &Path,
+    names: &[String],
+    desktop: bool,
+    once: bool,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let mut seen = std::collections::HashSet::new();
+    require(
+        !names.is_empty() && names.iter().all(|name| is_name(name) && seen.insert(name)),
+        "select distinct profile channels",
+    )?;
     let registry = owner(root)?;
-    let mut previous = None;
+    let mut channels: Vec<_> = names.iter().map(|name| (name, None)).collect();
     loop {
-        require(owner(root)? == registry, "registry changed")?;
-        let state = observe(root, name).ok();
-        if previous.as_ref() != Some(&state) {
+        let mut unavailable = false;
+        for (name, previous) in &mut channels {
+            require(owner(root)? == registry, "registry changed")?;
+            let state = observe(root, name).ok();
+            unavailable |= state.is_none();
+            if previous.as_ref() == Some(&state) {
+                continue;
+            }
             let label = match state {
-                Some(State::Untracked) => {
-                    writeln!(out, "@{name} not tracked")?;
-                    return Ok(());
-                }
+                Some(State::Untracked) => "not tracked",
                 Some(State::Current) => "current",
                 Some(State::Changed(_)) => "source changed · review required",
                 None => "unavailable · keeping approved files",
             };
             writeln!(out, "@{name} {label}")?;
             out.flush()?;
-            // A busy editor can produce a new digest on every poll. Alert on
-            // entering a problem state, not on every revision within it.
+            // Repeat terminal notices for a new digest, but only alert the
+            // desktop when this channel enters a problem state.
             if desktop
-                && !matches!(state, Some(State::Current))
+                && !matches!(state, Some(State::Current | State::Untracked))
                 && !matches!(
-                    (&previous, &state),
+                    (&*previous, &state),
                     (Some(Some(State::Changed(_))), Some(State::Changed(_)))
                 )
                 && !desktop_alert(state.is_none())
@@ -353,7 +365,14 @@ pub(super) fn watch(root: &Path, name: &str, desktop: bool, out: &mut dyn Write)
                 )?;
                 out.flush()?;
             }
-            previous = Some(state);
+            *previous = Some(state);
+        }
+        if once {
+            return require(!unavailable, "one or more profile sources unavailable");
+        }
+        channels.retain(|(_, previous)| !matches!(previous, Some(Some(State::Untracked))));
+        if channels.is_empty() {
+            return Ok(());
         }
         std::thread::sleep(std::time::Duration::from_secs(5));
     }

@@ -82,10 +82,14 @@ enum Command {
     },
     /// Review and publish the latest tracked source to the local channel.
     Update(tracking::Review),
-    /// Watch one tracked source in the foreground; never publish or install.
+    /// Watch selected sources in the foreground; never publish or install.
     Watch {
-        #[command(flatten)]
-        name: Named,
+        /// Repeat to monitor several channels together.
+        #[arg(long = "channel", required = true)]
+        channels: Vec<String>,
+        /// Report each channel once and exit without desktop alerts.
+        #[arg(long, conflicts_with = "desktop")]
+        once: bool,
         /// Send generic alerts to the host's local desktop session bus.
         #[arg(long)]
         desktop: bool,
@@ -177,8 +181,12 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
         Command::Update(review) => {
             return tracking::change(root, review, tracking::Action::Update, out);
         }
-        Command::Watch { name, desktop } => {
-            return tracking::watch(root, &name.channel, desktop, out);
+        Command::Watch {
+            channels,
+            desktop,
+            once,
+        } => {
+            return tracking::watch(root, &channels, desktop, once, out);
         }
         Command::Untrack(review) => {
             return tracking::change(root, review, tracking::Action::Untrack, out);
