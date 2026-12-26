@@ -77,7 +77,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay status | plan [ID] [--json] [--git]  inspect; --git probes a Rust workspace locally
   bay status [ID] --compact [--git] [--json]  one-line indicator or limited status for host clients
   bay status [ID] --tab-label        name and mode for a new tab; never rename existing tabs
-  bay resources [ID] [--storage | --traffic] [--json]  scope, disk use or broker counters
+  bay resources [ID] [--storage | --traffic | --recovery] [--json]
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
   bay open --id UUID --expect OWNER GENERATION    review a pinned host terminal launch
   bay herdr new|focus --socket PATH --workspace w1 --id UUID --expect OWNER GENERATION
@@ -183,7 +183,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay combine --key KEY --base ARCHIVE --delta DELTA --out NEW_ARCHIVE
   bay fork NAME --key KEY ARCHIVE [--sha256 DIGEST] [--member UUID] [--defer-images] [--budget SIZE|unlimited] [-n | --confirm PLAN]
   bay ancestry [--verify | --receipts | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]] --id NAME
-  bay export --key KEY --out ARCHIVE
+  bay export --key KEY --out ARCHIVE [--verify]  verify and record full export on request
   bay import [--vm] --key KEY [--sha256 DIGEST] --out NEW_DIR ARCHIVE
   bay export VM_ID [--preserve-guest] --key KEY --out ARCHIVE
   bay import --vm --as NEW_ID --key KEY ARCHIVE

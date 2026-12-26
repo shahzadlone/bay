@@ -775,6 +775,20 @@ Press **z** to inspect the selected workspace. `bay resources NAME` prints one o
 
 A stopped workspace, network-off run, unsupported VM or unavailable supervisor has no observed totals. Only an `observed` result can report zero bytes. The regular `resources_v1` adapter remains unchanged.
 
+**Work and recovery:** press **w** in Resources, type `recovery` in the plain console or run `bay resources NAME --recovery [--json]`. This is a fresh inspection, not a replay of the frozen chart. It shows primary control, viewers and attached vs total extra shells separately from the latest retained and protected checkpoint IDs. A detached primary can still be working. Checkpoint IDs come from the index, not a verification of every saved byte. Refresh the selection after moving or renaming a workspace.
+
+To record a full backup of a stopped Process workspace (Draft or Live), use a new output path:
+
+```sh
+bay export --id demo --key "$lab/key" --out "$lab/verified.bay" --verify
+bay resources demo --recovery
+bay verify --key "$lab/key" --sha256 "$backup_sha256" "$lab/verified.bay"
+```
+
+For the last command set `backup_sha256` to the digest saved independently from the first command. `--verify` reads back the published archive and authenticates the workspace ID before saving a local receipt. The receipt contains the UUID, configuration generation, verification time and ciphertext digest, not the path or key. Only another successfully recorded `--verify` replaces it. No receipt does not mean no backup. Plain exports, deltas, group archives, migrations and standalone verification do not update it. A fork starts without it.
+
+**A receipt is historical.** It does not prove a copy still exists, includes subsequent edits, is stored independently or has passed a restore drill. If recording fails after publication, keep the archive and run `bay verify --receipt` before relying on it.
+
 Press **s** inside Resources, type `storage` in the line console or run `bay resources NAME --storage [--json]` for a separate, on-demand metadata walk. Compare the project (original in Live, private copy in Draft), private home, history directory and **whole registry's** shared tool store. No names or contents in the report. Apparent bytes count lengths including directories and links; allocated bytes use filesystem blocks. Hard links count once within a row. Reflinks and other shared blocks can appear in several places, so don't add rows or treat them as reclaimable. `bay checkpoint usage` answers the different question of how much counts against retention.
 
 These are estimates, not snapshots. Active writes can race the walk. Missing metadata, inaccessible folders, nested mounts, a changing directory, depth 256 or more than a million entries can make a row unavailable (`null`). Bay does not follow symlinks or start a guest. While a VM holds the workspace, host project and home estimates are withheld. Registry free space and inode warnings refer to the host filesystem, not the guest. Nothing is deleted.

@@ -20,6 +20,7 @@ use std::{
 };
 use uuid::Uuid;
 
+pub(crate) mod recovery;
 mod storage;
 pub(crate) mod traffic;
 mod trends;
@@ -68,15 +69,31 @@ pub(crate) fn sample(ws: &Path, cfg: &Config) -> Sample {
     }
 }
 
+fn current(ws: &Path, cfg: &Config) -> Result<()> {
+    let root = ws.parent().unwrap().parent().unwrap();
+    require!(
+        crate::config::load(root, ws)? == *cfg && !ws.join("migrating").try_exists()?,
+        "Workspace changed; refresh before inspecting"
+    );
+    Ok(())
+}
+
 pub(crate) fn report(ws: &Path, cfg: &Config, rest: &[String]) -> Result<()> {
     let json = rest.iter().any(|s| s == "--json");
     let disk = rest.iter().any(|s| s == "--storage");
     let traffic = rest.iter().any(|s| s == "--traffic");
+    let recovery = rest.iter().any(|s| s == "--recovery");
     require!(
-        rest.len() == usize::from(json) + usize::from(disk || traffic),
-        "usage: bay resources [ID] [--storage | --traffic] [--json]"
+        rest.len() == usize::from(json) + usize::from(disk || traffic || recovery),
+        "usage: bay resources [ID] [--storage | --traffic | --recovery] [--json]"
     );
-    let rows = if traffic {
+    let rows = if recovery {
+        let reading = recovery::Recovery::read(ws, cfg)?;
+        if json {
+            return crate::actions::output(&reading);
+        }
+        reading.lines()
+    } else if traffic {
         let reading = traffic::Reading::read(ws, cfg);
         if json {
             return crate::actions::output(&reading);
@@ -302,10 +319,10 @@ pub(crate) fn show(ws: &Path, cfg: &Config) -> Result<()> {
                 write!(out, " {row:.limit$}")?;
             }
             execute!(out, cursor::MoveTo(0, height - 2))?;
-            write!(out, " Space freeze/resume  Left/Right sample  j/k rows")?;
+            write!(out, " Space freeze  ←/→ sample  j/k rows  w recovery")?;
             execute!(out, cursor::MoveTo(0, height - 1))?;
             let toggle = if chart { "values" } else { "trends" };
-            write!(out, " t {toggle}  s storage  b traffic  R  Esc  Read only")?;
+            write!(out, " t {toggle} s storage b traffic R Esc Read only")?;
         }
         out.flush()?;
         drop(out);
@@ -323,6 +340,14 @@ pub(crate) fn show(ws: &Path, cfg: &Config) -> Result<()> {
             Event::Key(k) if k.kind == KeyEventKind::Press => match k.code {
                 KeyCode::Esc | KeyCode::Char('q') => return Ok(()),
                 KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => return Ok(()),
+                KeyCode::Char('w') if k.modifiers.is_empty() => {
+                    let details = match recovery::Recovery::read(ws, cfg) {
+                        Ok(reading) => reading.lines().join("\n"),
+                        Err(_) => "Recovery unavailable. Refresh the workspace.".into(),
+                    };
+                    crate::dashboard::pager("Work and recovery", &details)?;
+                    due = Instant::now();
+                }
                 KeyCode::Char('b') if k.modifiers.is_empty() => {
                     let reading = traffic::Reading::read(ws, cfg);
                     crate::dashboard::pager("Broker traffic", &reading.lines().join("\n"))?;

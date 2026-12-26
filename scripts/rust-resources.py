@@ -138,7 +138,8 @@ def exercise(bay, root, delegated):
     finally:
         nested.rmdir()
     for bad in (['--storage', '--storage'], ['--json', '--json'], ['--bogus'],
-                ['--traffic', '--storage'], ['--traffic', '--traffic']):
+                ['--traffic', '--storage'], ['--traffic', '--traffic'], ['--recovery', '--traffic'],
+                ['--recovery', '--recovery']):
         denied = subprocess.run([bay, 'resources', ident, *bad], cwd=root, env=env,
                                 capture_output=True, timeout=5)
         assert denied.returncode and not denied.stdout
@@ -258,6 +259,10 @@ def exercise(bay, root, delegated):
                       ticks(viewer)-visible[1], 'clock ticks/s:', os.sysconf('SC_CLK_TCK'))
                 keys(b'\x1b[D')
                 view(b'Frozen 1/2', b'Read only')
+                keys(b'w')
+                view(b'Work and recovery', b'Primary: controlled', b'Latest retained:', b'No verified export')
+                keys(b'q')
+                view(b'Frozen 1/2', b'w recovery')
                 keys(b'b')
                 view(b'Broker traffic', b'Network off', b'Esc back')
                 keys(b'q')
@@ -335,6 +340,34 @@ def exercise(bay, root, delegated):
         occupancy('absent', epoch=fresh['run_epoch'])
         run('stop', 'meter')
         stopped()
+        def trash(action):
+            cmd = ['trash', action, ident]
+            run(*cmd, '--confirm', json.loads(run(*cmd, '-n'))['plan_id'])
+        for change in ('rename', 'trash'):
+            with pane('-i', '--id', ident) as (keys, view, _, _):
+                view(b'Enter open')
+                keys(b'z')
+                view(b'w recovery')
+                if change == 'rename':
+                    run('rename', 'new-meter', '--id', ident)
+                else:
+                    trash('put')
+                keys(b'w')
+                stale = view(b'Recovery unavailable', b'Esc back')
+                assert b'No verified export' not in stale
+                keys(b'q')
+                view(b'w recovery')
+                keys(b'b')
+                view(b'Broker reading unavailable', b'Esc back')
+                if change == 'trash':
+                    trash('restore')
+                else:
+                    run('rename', 'meter', '--id', ident)
+                keys(b'q')
+                view(b'w recovery')
+                keys(b'q')
+                view(b'Enter open')
+                keys(b'q')
         original = root / 'live'
         original.mkdir(mode=0o700)
         (original / 'work').write_bytes(b'x' * 25000)
@@ -434,6 +467,8 @@ def exercise(bay, root, delegated):
                     view(b'Read-only library', b'traffic')
                     keys(b'traffic\r')
                     view(observed['run_epoch'].encode(), b'not total network')
+                    keys(b'recovery\r')
+                    view(b'Primary: controlled', b'Extra shells:', b'Latest retained:')
                     keys(b'q\r')
                 send(b'\x1d')
             run('stop', relay)

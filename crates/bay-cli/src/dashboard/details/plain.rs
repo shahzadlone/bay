@@ -60,7 +60,7 @@ pub(in crate::dashboard) fn browse(
     let mut stdin = io::stdin().lock();
     loop {
         print!(
-            "list | /text | plan | history | git | resources | storage | traffic | settings | routes | r | q > "
+            "list | /text | plan | history | git | resources | storage | traffic | recovery | settings | routes | r | q > "
         );
         io::stdout().flush()?;
         input.clear();
@@ -84,7 +84,7 @@ pub(in crate::dashboard) fn browse(
                 selection.filter(&inventory.items);
             }
             "plan" | "settings" | "routes" | "git" | "resources" | "storage" | "traffic"
-            | "history" | "history sessions" | "history issues" => {
+            | "recovery" | "history" | "history sessions" | "history issues" => {
                 let Some(row) = selection.index.map(|i| &inventory.items[i]) else {
                     println!("No selection. Use / followed by a full ID.");
                     continue;
@@ -102,7 +102,7 @@ pub(in crate::dashboard) fn browse(
                         }
                         continue;
                     }
-                    "resources" | "storage" | "traffic" => {
+                    "resources" | "storage" | "traffic" | "recovery" => {
                         let args = (command != "resources").then(|| format!("--{command}"));
                         let result = current(root, row).and_then(|cfg| {
                             let ws = root.join("workspaces").join(id);

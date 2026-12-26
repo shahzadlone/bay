@@ -1416,6 +1416,19 @@ fn policy_audit_distinguishes_interrupted_intents_and_rejects_untrusted_rows() {
         fs::write(&lock, toml::to_string(&cfg).unwrap()).unwrap();
         assert_eq!(f.json(&audit), report);
         assert_eq!(f.json(&unknown), serde_json::json!([]));
+        let rejected = f.run(&[
+            "export",
+            "--key",
+            "../key",
+            "--out",
+            "../vm.bay",
+            "--verify",
+        ]);
+        assert!(
+            !rejected.status.success()
+                && String::from_utf8_lossy(&rejected.stderr).contains("full Process export")
+        );
+        assert!(!f._dir.path().join("vm.bay").exists() && !ws.join("last-export.json").exists());
         f.bad(&["policy", "revoke", "--all"]);
         f.bad(&[
             "policy",
@@ -4268,6 +4281,74 @@ fn full_checks_cover_data_reachable_only_from_restore_receipts() {
 }
 
 #[test]
+fn verified_export_records_history_not_a_promise_of_availability() {
+    let f = Fixture::new();
+    let base = f._dir.path();
+    fs::set_permissions(base, fs::Permissions::from_mode(0o700)).unwrap();
+    let ws = f.enroll();
+    let recovery = || f.json(&["resources", "--recovery", "--json"]);
+    assert_eq!(recovery()["last_verified_export"]["state"], "not_recorded");
+    f.ok(&["keygen", "../key"]);
+    let args = [
+        "export",
+        "--key",
+        "../key",
+        "--out",
+        "../first.bay",
+        "--verify",
+    ];
+    let receipt = f.json(&args);
+    let verified = f.json(&["verify", "--receipt", "--key", "../key", "../first.bay"]);
+    assert_eq!(receipt["backup_sha256"], verified["backup_sha256"]);
+    let status = recovery();
+    assert_eq!(status["terminals"]["occupancy"]["state"], "stopped");
+    assert_eq!(status["last_verified_export"]["state"], "recorded");
+    assert_eq!(
+        status["last_verified_export"]["workspace_id"],
+        status["terminals"]["workspace_id"]
+    );
+    assert_eq!(
+        status["last_verified_export"]["backup_sha256"],
+        verified["backup_sha256"]
+    );
+    assert!(!status.to_string().contains("first.bay"));
+    f.bad(&args);
+    f.bad(&[
+        "export",
+        "--key",
+        "../key",
+        "--out",
+        "../delta",
+        "--base",
+        "../first.bay",
+        "--verify",
+    ]);
+    assert!(!base.join("delta").exists());
+    fs::remove_file(base.join("first.bay")).unwrap();
+    fs::write(ws.join("project/hello"), "new work").unwrap();
+    let saved = f.ok(&["checkpoint"]);
+    let later = recovery();
+    assert_eq!(later["checkpoint_index"]["latest_retained"], saved);
+    assert_eq!(
+        later["last_verified_export"],
+        status["last_verified_export"]
+    );
+    let marker = ws.join("last-export.json");
+    let mut bad = receipt;
+    bad["workspace_id"] = serde_json::json!("00000000-0000-4000-8000-000000000001");
+    fs::write(&marker, bad.to_string()).unwrap();
+    assert_eq!(recovery()["last_verified_export"]["state"], "unavailable");
+    fs::remove_file(&marker).unwrap();
+    fs::create_dir(&marker).unwrap();
+    let failed = f.run(&args);
+    assert!(
+        !failed.status.success()
+            && String::from_utf8_lossy(&failed.stderr).contains("published and verified")
+    );
+    f.ok(&["verify", "--key", "../key", "../first.bay"]);
+}
+
+#[test]
 fn a_damaged_rolling_point_blocks_backup_without_rewinding_the_draft() {
     let f = Fixture::new();
     let base = f._dir.path();
@@ -4665,7 +4746,8 @@ fn live_backup_forks_privately_with_independent_history() {
     f.ok(&["keygen", key]);
     fs::write(f.src.join("hello"), "after beginning").unwrap();
     f.bad(&["export", "--key", key, "--out", "unsafe.bay"]);
-    f.ok(&["export", "--key", key, "--out", archive]);
+    let receipt = f.json(&["export", "--key", key, "--out", archive, "--verify"]);
+    assert_eq!(receipt["workspace_id"], source);
     let preview = f.json(&["fork", "trial", "--key", key, archive, "-n"]);
     assert_eq!(f.json(&["list", "--json"]).as_array().unwrap().len(), 1);
     let fork = f.ok(&[
@@ -4678,6 +4760,10 @@ fn live_backup_forks_privately_with_independent_history() {
         preview["plan_id"].as_str().unwrap(),
     ]);
     assert_ne!(fork, source);
+    assert_eq!(
+        f.json(&["resources", "trial", "--recovery", "--json"])["last_verified_export"]["state"],
+        "not_recorded"
+    );
     let cfg = f.json(&["plan", "trial"]);
     assert_eq!(cfg["mode"], "copy");
     assert_eq!(cfg["network"], "off");

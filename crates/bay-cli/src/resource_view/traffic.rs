@@ -81,6 +81,17 @@ impl Reading {
     }
 
     pub(super) fn read(ws: &Path, cfg: &Config) -> Self {
+        if super::current(ws, cfg).is_err() {
+            return Self::new(cfg, Traffic::Unavailable);
+        }
+        let reading = Self::observe(ws, cfg);
+        if super::current(ws, cfg).is_err() {
+            return Self::new(cfg, Traffic::Unavailable);
+        }
+        reading
+    }
+
+    fn observe(ws: &Path, cfg: &Config) -> Self {
         if cfg.barrier.private_kernel() {
             return Self::new(cfg, Traffic::Unsupported);
         }

@@ -1227,12 +1227,19 @@ pub(crate) fn stopped_at(
                 out: std::path::PathBuf,
                 #[arg(long)]
                 base: Option<std::path::PathBuf>,
+                #[arg(long, conflicts_with = "base")]
+                verify: bool,
             }
             let Export {
                 key: path,
                 out: dest,
                 base,
+                verify,
             } = <Export as clap::Parser>::try_parse_from(args)?;
+            require!(
+                !verify || cfg.barrier.kind == "process",
+                "--verify requires a full Process export"
+            );
             require!(
                 !ws.join("updating").try_exists()?,
                 "configuration update incomplete"
@@ -1241,7 +1248,7 @@ pub(crate) fn stopped_at(
             // Reject a damaged rolling save before publishing an unusable kit.
             bay_history::verify_all(ws)?;
             bay_profiles::verify_pins(ws, &cfg.pins)?;
-            if let Some(original) = cfg.workspace.original() {
+            let mut published = if let Some(original) = cfg.workspace.original() {
                 require!(
                     base.is_none(),
                     "incremental export requires a stopped Draft"
@@ -1252,11 +1259,18 @@ pub(crate) fn stopped_at(
                     &dest,
                     original,
                     bay_history::original_directory(ws, original)?,
-                )?;
+                )?
             } else if let Some(base) = base {
                 bay_transfer::export_incremental(ws, &path, &base, &dest)?;
+                return Ok(());
             } else {
-                bay_transfer::export(ws, &path, &dest)?;
+                bay_transfer::export(ws, &path, &dest)?
+            };
+            if verify {
+                let digest = published.authenticate(&path, &dest, cfg.id).map_err(|_| Error::Refused(
+                    "Archive published but verification failed. Check the archive with bay verify before relying on it.".into()))?;
+                crate::resource_view::recovery::record(ws, &cfg, digest).map_err(|_| Error::Refused(
+                    "Archive published and verified but recording the local receipt failed. Use bay verify --receipt.".into()))?;
             }
         }
         "observe" if rest.is_empty() => {
