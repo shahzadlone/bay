@@ -104,6 +104,17 @@ pub(super) fn review(
         for line in pages.clone().nth(page).unwrap() {
             writeln!(out, " {line}\r")?;
         }
+        // Selection, the final page turn and client disconnection consent
+        // each precede a separate decision. Keep focus tracking in Monitor.
+        if page + 1 == total && crossterm::event::poll(std::time::Duration::ZERO)? {
+            loop {
+                monitor.read(inventory, true)?;
+                if !crossterm::event::poll(std::time::Duration::ZERO)? {
+                    break;
+                }
+            }
+            return Ok(false);
+        }
         if page + 1 == total && !acknowledged {
             writeln!(
                 out,

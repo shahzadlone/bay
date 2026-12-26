@@ -150,6 +150,8 @@ The `Enrollment review:` value on stderr binds the proposed UUID, registry stora
 
 If you type `Test`, **Tab** accepts the displayed `test` correction. Bay does not silently change your name. In the library, **!** expands a long notice, including receipt IDs that do not fit on the screen.
 
+Wait for **Confirm** before typing `y` in the library. Bay cancels if the answer is already queued when the final page appears. If Stop will disconnect other clients, wait for the disconnect warning, press `d`, then wait for the separate Stop confirmation. Acknowledging the warning alone does not stop anything.
+
 **Review from the terminal.** Press **f** during guided review or type `files` at a plain `create` prompt to inspect all paths. Bay checks the listing against the initial review and asks again. A changed tree cancels the request. For a large project, redirect `-n --inventory` to a private file outside the project instead.
 
 Before typing `create`, check the source path, tree fingerprint, effective settings and any executable paths and SHA-256 digests. The tree fingerprint covers contents, paths, links, permissions and modification times. Bay compares the saved Beginning with that review and refuses a changed source, replaced executable, changed effective settings or replaced workspace store. Review again rather than bypassing a refusal. `-n` previews only; a later `--yes` approves the inputs at that later invocation. Neither a digest nor a checkpoint filters secrets.

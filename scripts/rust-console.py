@@ -126,6 +126,11 @@ def exercise(bay, base, stop_review):
         assert run('checkpoint', 'list', '--id', first) == before[0]
         send(b'l' + long_name + b'\r')
         expect(b'Page Down to review more')
+        send(b'\x1b[6~y')
+        expect(b'Enter open')
+        assert run('checkpoint', 'list', '--id', first) == before[0]
+        send(b'l' + long_name + b'\r')
+        expect(b'Page Down to review more')
         send(b'\x1b[6~')
         expect(first.encode(), b'checkpoint-escape', b'Confirm checkpoint?')
         send(b'\x1b[5~')
@@ -540,6 +545,14 @@ def live_stop(bay, base, env, ident, run):
                     data.extend(chunk)
 
             step(b'', b'Workspaces', ident.encode())
+            for key in (b'S', b'C'):
+                step(key + b'd', b'Workspaces', ident.encode())
+                assert census()['writer']
+                step(key + b'dy', b'Workspaces', ident.encode())
+                assert census()['writer']
+                step(key, b'Disconnect other clients?')
+                step(b'dy', b'Workspaces', ident.encode())
+                assert census()['writer']
             step(b'S', b'Disconnect other clients?')
             step(b'y', b'Workspaces')
             assert census()['writer']

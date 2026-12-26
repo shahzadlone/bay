@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**D4/W4 · Separate disconnect and action consent (Partial).** Linux debug `64ee48b4d2d05d812abd764b9fce1079509f3b510da37b4c701f6a6fea14c5e8`. `rust-palette.py`, `rust-console.py --stop-review` and `rust-workspaces.py --exchange-only` passed. Queued answers did not approve Open, Start, rename, direct, palette or labeled Save, a final page turn, disconnect or Stop. A live writer remained connected after queued `Sd`, `Sdy` and `dy`, and the Checkpoint & Stop equivalents. Fresh Stop after occupancy changes passed. Clippy and Dylint passed. These checks target the terminal library, not approvals in external clients.
+
 **D5/BAY-12 · Fresh final confirmation (Partial).** Linux debug `b3d2d365732038140db5fdbd28adad19b9406c028a0c786b658167e13efd9ec2`. `rust-palette.py` queued confirmation with file selection, return from a diff, exchange Undo, Live and Draft Restore and restore Undo. Destination bytes stayed unchanged. Fresh approvals still worked in short panes. `rust-workspaces.py --exchange-only`, `rust-grace.py`, Clippy and Dylint passed. This rejects input already queued before the final prompt; it cannot prove when an operator read the screen.
 
 **W4/W6 · Git WIP in the library (Partial).** Linux debug `8b27f5f362cfcb2bd8e66b52c2853d17418aae0cd2952315a6cb08a369af4cec`. `rust-palette.py`, `rust-wip-publish.py` and `rust-wip.py` passed. Tested **W**, compact palette and plain mode, busy shelf, missing baseline, older acknowledgement, unconfirmed send and unavailable log. Opening the view made no requests to the local Git endpoint in either object format. Clippy and Dylint passed. No live remote, timer health, comparison with newer edits or large-bundle latency qualification.

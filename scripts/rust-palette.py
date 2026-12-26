@@ -1485,6 +1485,18 @@ def exercise(bay, base):
     try:
         ui.step(None, b'2/2', QUIT)
         ui.step(b'/other\r', b'1/2  /other', target, QUIT)
+        ui.resize(132, 35)
+        original = run('checkpoint', 'list', '--id', target)
+        for queued in (b'cy', b':checkpoint\ry', b'lfast\ry', b'Npremature\ry', b'sy', b'\ry'):
+            ui.send(queued)
+            deadline = time.monotonic() + 3
+            while b'BAY / Review' not in ui.captured:
+                assert ui.read(deadline), ui.captured[-800:]
+            ui.step(None, QUIT, target, b'/other')
+            assert b'Confirm ' not in ui.captured
+            assert run('checkpoint', 'list', '--id', target) == original
+            assert not (state / 'workspaces' / target.decode() / 'control.sock').exists()
+        ui.resize(90, 13)
         review_times(ui, target)
         pointer(ui, target)
         history_pointer(ui, target)
