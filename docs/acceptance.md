@@ -28,7 +28,9 @@
 | D5 | `rust-exchange-crash.py --syscall`: 6 forward cuts, 6 Undo cuts, 4 recovery cuts and 10 stale refusals. | Verify the same protections through the full assisted workflow. |
 | D6 | Warm reattach 1.88, 1.73 and 2.01 ms; native 1.32, 1.20 and 1.43 ms. Two-Draft lab anonymous memory 34,770,944 → 78,061,568 → 248,504,320 → 38,526,976 bytes. | Short-session CPU remains above target. No operator approval, fleet or production claim. |
 
-**Guest loss with a writer attached.** In the first Minimal drill, the guest's title sequence ran into the serial proof line. The host correctly refused the incomplete sequence before the cut. The guest now separates each report from terminal output; the host parser still requires an exact line prefix. On Q35/KVM with a disposable ext4 disk, run `rust-recovery.py --bay "$bay" --reboot --after-stop POLICY --guest-omp "$OMP"` separately with `minimal`, `manual`, `explicit`. All three recovered project and home writes after killing QEMU immediately on Stop acknowledgment, without another guest sync. OMP re-read them without the source executable. All earlier points survived (4, 3, 4 total respectively). The separate `--reboot --active-writer --inflight` drill retained synced state but lost the last unsynced byte. Diskless recovery with and without `--omp "$OMP"` passed, including the separate host and paired histories. None establishes physical device durability.
+**Guest loss with a writer attached.** In the first Minimal drill, the guest's title sequence ran into the serial proof line. The host correctly refused the incomplete sequence before the cut. Recovery harness `4fc0020308` separates each report from terminal output; the host parser still requires an exact line prefix. Prepare [Q35/KVM](reference/rust.md#full-vm--q35-on-linux), the private `.build` directory and a disposable ext4 disk. Run `python3 -IB scripts/rust-recovery.py --bay "$KIT/bay" --boot "$BAY_QEMU_BOOT" --reboot --after-stop POLICY --guest-omp "$OMP"` separately with `minimal`, `manual`, `explicit`. All three recovered project and home writes after killing QEMU immediately on Stop acknowledgment, without another guest sync. OMP re-read them without the source executable. All earlier points survived (4, 3, 4 total respectively). The separate `--reboot --active-writer --inflight` drill retained synced state but lost the last unsynced byte. Diskless recovery with and without `--omp "$OMP"` passed, including the separate host and paired histories. None establishes physical device durability.
+
+**Terminal controls · Partial.** Same extracted host, Linux Process, private PTYs. Under the scope below run `python3 -IB scripts/rust-routes.py --bay "$KIT/bay"` for redacted policy, stale settings review and rename (the old test expected a removed footer hint; use the updated drill). Repeat with `rust-grace.py` and `rust-adapter.py` for detach, delayed shutdown, save failure, sibling survival and lost transfer replies. With pyte 0.8.2 run `scripts/rust-daily.py --bay "$KIT/bay" --omp "$OMP"` separately with `--reattach-only`, `--tabs-only`, `--tabs-stop-only`, without receipts. In-flight and idle rejoin preserved input and the selected journal. Three concurrent OMP terminals verified private writes, journals, encrypted Stop points and fresh-ID imports. Both withdrawal and Stop closed the affected stream without completing it or interrupting peers. Each drill saw six primary and fourteen auxiliary requests. Scope snapshots at the two barriers: 1,935 / 1,842 MiB and 1,978 / 1,845 MiB respectively. These were scripted replies, not actual model evaluations or capacity limits.
 
 **Cost.** Use the [phase procedure](#d6--where-the-cpu-time-went) below and omit `--phases "$fixture"` for the short session. Three samples, native → Draft, median / p95 wall ms: Git 9.44 / 10.21 → 8.86 / 9.77, incremental Rust 18.61 / 18.78 → 18.30 / 18.48, watcher 0.059 / 0.062 → 0.074 / 0.075. Whole-scope CPU including launch and Stop 159.56 → 201.60 ms (+26%). Warm edit CPU medians 32.41 → 31.51 ms repeated and 33.49 → 34.23 ms varied. This small sample cannot establish a general overhead percentage.
 
@@ -37,16 +39,30 @@
 
 Use a dedicated unprivileged test account. Verify the archive, host and image first using the [independent-pin procedure](reference/rust.md#build-a-private-preview-kit). Set `KIT` to that extraction, `OMP` to the verified native executable, `MODEL` to the pinned Qwen3 1.7B Q8_0 GGUF and `BAY_E2E_FIXTURES` to an absolute trusted fixture directory with `bin/herdr`, `llama/llama-server` and its libraries. Require the same first-party test sources throughout. Validate tool provenance separately. Never use an existing Herdr server or a logged-in home. Use [the isolation and recovery checklist](planning/daily-agent.md#qualification-boundary) first.
 
-In Bash at the frozen checkout root, run once. Each step has its own scope. Any nonzero exit stops the sequence. Preserve that directory; never fill in the missing steps with another run. Do not change a guard or retry on pressure.
+Prepare the [Process pilot prerequisites](reference/rust.md#reproduce-the-private-omp-pilot), including `cc`, `make` and `prlimit`. Use the trusted runner sources from `165ba5769e` (unchanged in `4fc0020308`). In Bash at the frozen checkout root, run once. Each step has its own scope. Any nonzero exit stops the sequence. Preserve that directory; never fill in the missing steps with another run. Do not change a guard or retry on pressure.
 
 ```sh
 (
-  set -eu
+  set -euo pipefail
   umask 077
   : "${KIT:?}" "${OMP:?}" "${MODEL:?}" "${BAY_E2E_FIXTURES:?}"
+  for tool in cc make prlimit systemd-run; do command -v "$tool" >/dev/null; done
+  python3 -IB - <<'PY'
+from hashlib import sha256
+from runpy import run_path
+
+card = run_path('scripts/rust_daily_card.py')
+runner = sha256()
+for source in card['SOURCES']:
+    runner.update(sha256((card['ROOT'] / source).read_bytes()).digest())
+if runner.hexdigest() != 'afc755a47b0045ad7f094062c960622e6936d845dba2c03852a5d16441573384':
+    raise SystemExit('unexpected daily runner')
+PY
   export BAY_E2E_FIXTURES
   host=5836fd84d620731a568be47199c2d4984a49a8f2d50e6499b1c736d8b1a77de9
   test "$(sha256sum < "$KIT/bay" | cut -d' ' -f1)" = "$host"
+  test "$(sha256sum < "$BAY_E2E_FIXTURES/bin/herdr" | cut -d' ' -f1)" = 14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d
+  test "$(sha256sum < "$BAY_E2E_FIXTURES/llama/llama-server" | cut -d' ' -f1)" = b2a258d5aa30eb78174382fce65f3b7eb7248b3f5e5a68458a96b948818978e8
   test "$(sha256sum < "$OMP" | cut -d' ' -f1)" = 91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a
   test "$(sha256sum < "$MODEL" | cut -d' ' -f1)" = 061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a
   receipts=$(mktemp -d /tmp/bay-daily.XXXXXXXX)

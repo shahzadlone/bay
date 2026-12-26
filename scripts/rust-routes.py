@@ -82,33 +82,37 @@ max_ttl_seconds = 3600
             if all(t.encode() in page for t in tokens):
                 return page
 
+    def library(keys, selected, *tokens):
+        frame(keys, f'ID: {selected}', *tokens, 'q quit')
+
     try:
-        frame(b'', 'r routes', ident, '> project')
+        library(b'', ident, '> project')
         frame(b'?', 'Review model, Git and package routes', 'Esc back')
-        frame(b'q', 'r routes', ident)
+        library(b'q', ident)
         page = frame(b'r', 'BAY / Service routes', ident, 'not live access', 'model.chat · eligible',
                      'git.fetch · eligible', 'git.push · eligible', 'package.download · eligible', 'left)', 'Esc back')
         assert all(str(route['expires']).encode() in page for route in routes)
         frame(b'ys\r', 'Service routes', 'Esc back')
         frame(b'\x1b[F', 'Package pins verify bytes', 'Esc back')
-        frame(b'\x1b', 'r routes', ident)
+        library(b'\x1b', ident)
         slot.write_text(slot.read_text().replace('3600', '1200'))
         frame(b'r', 'git.fetch · withheld', 'model.chat · eligible', 'git.push · eligible',
               'package.download · eligible', 'Esc back')
-        frame(b'q', 'r routes', ident)
+        library(b'q', ident)
         header.unlink()
-        frame(b'r', 'model.chat · withheld', 'git.push · eligible', 'Esc back')
-        frame(b'q', 'r routes', ident)
+        frame(b'r', 'model.chat · withheld', 'git.fetch · withheld', 'git.push · eligible',
+              'package.download · eligible', 'Esc back')
+        library(b'q', ident)
         frame(b'k', '> offline', other)
         frame(b'r', 'Network off', 'No saved service routes', 'Esc back')
-        frame(b'q', 'r routes', other)
+        library(b'q', other)
         prefs = state / 'workspaces' / other / 'bay.toml'
         approved = prefs.read_text()
         prefs.write_text(approved + "\n[checkpoints]\nretain=17\n[entry]\nkind='exec'\n"
                          "argv=['echo','hidden-argument']\n")
         frame(b'i', 'BAY / Settings', other, 'Pending changes', '17 [bay.toml]', 'Esc back')
         frame(b'\x1b[F', 'entry.argv: changed (value hidden)', 'bay config refresh')
-        frame(b'q', 'r routes', other)
+        library(b'q', other)
         # Full review intentionally prints argv outside the redacted pager.
         # Replace the sensitive fixture before authorizing a full review.
         prefs.write_text(approved + "\n[checkpoints]\nretain=17\n")
@@ -132,16 +136,16 @@ max_ttl_seconds = 3600
             frame(candidate + b'\r', refusal)
         frame(b'N', 'Rename workspace', other)
         frame(b'library\r', 'Confirm rename', other, 'New name: "library"')
-        frame(b'\x1b', 'r routes', other)
+        library(b'\x1b', other)
         assert prefs.read_text() == approved
         frame(b'N', 'Rename workspace', other)
         frame(b'library\r', 'Confirm rename', other)
         run('rename', 'intervening', '--id', other)
         frame(b'y', 'Workspace changed', '> intervening', other)
-        frame(b'/intervening\r', '> intervening', 'r routes')
+        library(b'/intervening\r', other, '> intervening', '1/2  /', 'intervening')
         frame(b'N', 'Rename workspace', other)
         frame(b'library\r', 'Confirm rename', other)
-        frame(b'y', 'Renamed · ID unchanged', '> library', other)
+        library(b'y', other, 'Renamed · ID unchanged', '> library', '2/2  /')
         os.write(master, b'q')
         assert child.wait(5) == 0 and termios.tcgetattr(slave) == original
         assert policy() == before
