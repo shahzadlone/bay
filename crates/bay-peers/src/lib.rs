@@ -14,7 +14,7 @@ mod tests;
 
 use exchange::{Consent, Envelope, Journal};
 use policy::Endpoint;
-pub use policy::Peers;
+pub use policy::{Channels, Peers};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{

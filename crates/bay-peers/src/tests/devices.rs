@@ -78,6 +78,22 @@ impl Link {
 }
 
 #[test]
+fn channel_comparison_never_contacts_a_device_or_displays_its_key() -> Result<()> {
+    let link = Link::new();
+    let p = &link.sender;
+    let journal = p.root.path().join("peers/authority");
+    let before = std::fs::read(&journal)?;
+    let report = p.channels(p.a)?;
+    let row = &report["channels"][0];
+    assert_eq!(row["comparison"], "remote_unchecked");
+    assert_eq!(row["local"], "out");
+    assert!(row.get("direction").is_none());
+    assert!(!report.to_string().contains("peer_key"));
+    assert_eq!(std::fs::read(journal)?, before);
+    Ok(())
+}
+
+#[test]
 fn a_direct_route_cannot_be_downgraded_to_manual_or_unpinned_transport() {
     let link = Link::new();
     let peer = identity(&link.sender);

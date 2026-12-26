@@ -1920,6 +1920,8 @@ Two stopped local Drafts can opt into reciprocal channels in their approved conf
 
 Use the other UUID on each side. Set both directions below to `out` on the sender and `in` on the receiver. `none` denies and `both` permits either direction subject to the other endpoint.
 
+**Check the agreement without opening messages.** Run `bay peer channels --id "$sender"` for JSON. In `bay -i` press **o** or search **Peer channels**. In plain mode enter `channels`. The direction is relative to the selected Bay. `declared` is the channel rule; `local` also applies the local ceiling. For matching stopped local endpoints, `direction` includes the other side's restrictions and the smaller byte and lifetime limits apply. Limits count the encoded payload, not the decoded file size. `no_match` means incompatible rules; `unavailable` means Bay cannot check the other registration. Check both approvals and stopped states. `remote_unchecked` shows only the local rule for signed device status. This snapshot never opens the inbox, contacts a device, runs helpers or grants access. Release and receipt still check current consent separately.
+
 ```toml
 [peers]
 direction = "out"

@@ -129,6 +129,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay policy grant-package NAME --url URL --sha256 HEX --ttl TTL {-n | --confirm PLAN}
   bay policy grant-model NAME --model ID (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]
   bay policy grant-git NAME --operation fetch|push (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]
+  bay peer channels [--id ID]                 compare channel policies without sending
   bay peer note|release|receive|list|cancel|reject
   bay peer file PEER_UUID CHANNEL CHECKPOINT   review one approved saved file
   bay peer accept-file PEER_UUID EXCHANGE_ID [-n | --confirm PLAN]
@@ -515,6 +516,12 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             ) =>
         {
             Ok(bay_peers::device(root, &ws, rest, git::remote_status)?)
+        }
+        "peer" if rest == ["channels"] => {
+            actions::output(
+                &cfg.peers
+                    .channels(root, cfg.id, cfg.generation, &cfg.owner)?,
+            )
         }
         "peer" if rest.first().is_some_and(|v| v == "accept-file") => {
             let policy = bay_peers::Acceptance {

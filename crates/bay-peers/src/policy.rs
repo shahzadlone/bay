@@ -1,4 +1,6 @@
+mod report;
 use crate::{Error, Result, digest, store};
+pub use report::Channels;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -38,7 +40,7 @@ pub(crate) enum Kind {
     Files,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 enum Review {
     #[serde(rename = "each")]
     Each,
@@ -186,7 +188,7 @@ pub(crate) struct StatusGrant<'a> {
 pub(crate) struct Endpoint {
     pub revision: Revision,
     pub original: Option<PathBuf>,
-    peers: Peers,
+    pub(crate) peers: Peers,
 }
 
 // Only workspace settings relevant to this host-only adapter. The entire lock,

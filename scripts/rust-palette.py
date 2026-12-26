@@ -547,6 +547,58 @@ def mixed_history(bay, base, env, run):
         ui.abort()
 
 
+def channel_review(bay, base, env, run, ids):
+    root = Path(env['BAY_HOME'])
+    for ident, peer, direction, limit in ((ids[0], ids[1], 'out', 512), (ids[1], ids[0], 'in', 384)):
+        path = root / 'workspaces' / ident.decode() / 'bay.toml'
+        with path.open('a') as out:
+            out.write(f'''
+[peers]
+direction = "{direction}"
+[[peers.channels]]
+peer = "{peer.decode()}"
+channel = "build"
+type = "note.v1"
+review = "each"
+direction = "both"
+max_bytes = {limit}
+ttl_seconds = 120
+[peers.channels.transform]
+module_sha256 = "{'a' * 64}"
+engine_sha256 = "{'b' * 64}"
+''')
+        args = ['config', 'refresh', '--id', ident]
+        plan = run(*args, '-n').split(b'Review ID: ')[1].split()[0]
+        run(*args, '--confirm', plan)
+    assert not (root / 'peers').exists()
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ids[0])
+    try:
+        ui.step(None, QUIT)
+        ui.resize(90, 18)
+        ui.palette(b':peer channels', b'Compare local policies')
+        frame = ui.step(ENTER, b'BAY / Peer channels', b'Matched: Out | 384 bytes / 120s', ids[1],
+                        b'Pinned transform required; no raw notes', BACK)
+        assert b'a' * 16 not in frame and b'b' * 16 not in frame
+        ui.step(ESC, QUIT)
+        ui.resize(46, 10)
+        ui.step(b'o', b'BAY / Peer channels', BACK)
+        ui.step(ESC + b'[F', b'Matched: Out', BACK)
+        ui.step(ESC, QUIT)
+    finally:
+        ui.abort()
+    plain_ui = Console(bay, base, env, '--plain', '--id', ids[1])
+    try:
+        plain_ui.step(None, b'| q > ')
+        frame = plain_ui.step(b'channels' + ENTER, b'Matched: In | 384 bytes / 120s', ids[0],
+                              b'Pinned transform required; no raw notes', b'| q > ')
+        assert ESC not in frame and b'a' * 16 not in frame and b'b' * 16 not in frame
+        plain_ui.send(b'q' + ENTER)
+        assert plain_ui.process.wait(3) == 0
+    finally:
+        plain_ui.abort()
+    assert not (root / 'peers').exists()
+
+
 def exercise(bay, base):
     state = base / 'state'
     env = dict(HOME=str(base), BAY_HOME=str(state), PATH='/usr/bin:/bin', TERM='xterm-256color')
@@ -654,6 +706,7 @@ def exercise(bay, base):
     ui.close()
     assert [run('checkpoint', 'list', '--id', ident) for ident in ids] == before
     assert all(not (state / 'workspaces' / ident.decode() / 'control.sock').exists() for ident in ids)
+    channel_review(bay, base, env, run, ids)
     mixed_history(bay, base, env, run)
     narrow_recovery(bay, base, env, run)
     narrow_exchange(bay, base, env, run)

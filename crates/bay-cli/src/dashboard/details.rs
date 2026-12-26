@@ -29,6 +29,7 @@ i   Compare approved settings and proposed sources. Does not adopt changes.
 u   Review pending preferences while stopped. Full details in host terminal.
 p   Inspect the next open. A preview never authorizes an action.
 r   Review model, Git and package routes, status and expiry. No changes.
+o   Inspect peer channels and matching local limits without opening messages.
 Enter   Review opening or rejoining the selected workspace.
 s   Start without entering. w requests an output-only view.
 S   Review Stop. Durable files remain. Unsaved process memory is lost.
@@ -382,6 +383,18 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
     Ok(out)
 }
 
+fn channels(root: &Path, row: &Value) -> Result<String> {
+    let cfg = current(root, row)
+        .map_err(|_| crate::Error::Refused("Workspace changed; refresh and reselect".into()))?;
+    let report = cfg
+        .peers
+        .channels(root, cfg.id, cfg.generation, &cfg.owner)
+        .map_err(|_| {
+            crate::Error::Refused("Check stopped state and approved peer settings".into())
+        })?;
+    Ok(report.to_string())
+}
+
 pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Result<()> {
     let summary;
     let (title, content) = match (action, selected) {
@@ -402,6 +415,10 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
         ("settings", Some(row)) => {
             summary = settings(root, row)?;
             ("Settings", summary.as_str())
+        }
+        ("channels", Some(row)) => {
+            summary = channels(root, row)?;
+            ("Peer channels", summary.as_str())
         }
         ("routes", Some(row)) => {
             summary = super::access::review(root, row)?;

@@ -1136,6 +1136,8 @@ fn exercise_peer_file(live: bool) {
     let receiver = f.root.join("workspaces").join(&b);
     let project = if live { host } else { receiver.join("project") };
     let incoming = project.join("share/report");
+    let channels = ["peer", "--id", &b, "channels"];
+    assert_eq!(f.json(&channels)["channels"], serde_json::json!([]));
     for (id, peer, direction) in [(a, b.as_str(), "out"), (b.as_str(), a, "in")] {
         let file = f.root.join("workspaces").join(id).join("bay.toml");
         let mut text = fs::read_to_string(&file).unwrap();
@@ -1171,6 +1173,11 @@ ttl_seconds = 300
         f.bad(&["peer", "--id", &b, "request", a, "review"]);
         f.bad(&["peer", "--id", &b, "transform", a, "review", "missing"]);
     }
+    let report = f.json(&channels);
+    assert_eq!(report["channels"][0]["direction"], "in");
+    assert_eq!(report["channels"][0]["type"], "files.v1");
+    assert!(!report.to_string().contains("share/report"));
+    assert!(!f.root.join("peers").exists());
     fs::write(sender.join("project/share/report"), "later").unwrap();
     let offered = f.json(&["peer", "--id", a, "file", &b, "review", "origin"]);
     assert_eq!(offered["hex"], "7361766564006279746573");

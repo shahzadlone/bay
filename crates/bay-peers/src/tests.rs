@@ -82,6 +82,15 @@ impl Pair {
         Host::lock(self.root.path(), &self.ws(actor), peer)?.execute(action, || Ok(now))
     }
 
+    fn channels(&self, id: Uuid) -> Result<Value> {
+        let endpoint = Endpoint::load(&self.ws(id), id, OWNER)?;
+        let report =
+            endpoint
+                .peers
+                .channels(self.root.path(), id, endpoint.revision.generation, OWNER)?;
+        Ok(serde_json::to_value(report)?)
+    }
+
     fn note(&self, text: &str) -> Result<Value> {
         self.act(
             self.a,
@@ -120,6 +129,15 @@ fn every_ceiling_pair_in_both_directions_and_per_channel() {
                 p.configure(p.b, 1, &limits(p.a, right));
                 let a = Endpoint::load(&p.ws(p.a), p.a, OWNER).unwrap();
                 let b = Endpoint::load(&p.ws(p.b), p.b, OWNER).unwrap();
+                let report = p.channels(p.a).unwrap();
+                let row = &report["channels"][0];
+                let expected = match (j & 2 != 0 && i & 1 != 0, i & 2 != 0 && j & 1 != 0) {
+                    (true, true) => "both",
+                    (true, false) => "in",
+                    (false, true) => "out",
+                    _ => "none",
+                };
+                assert_eq!(row["direction"].as_str().unwrap_or("none"), expected);
                 assert_eq!(
                     a.authorize(&b, "review", 64).is_ok(),
                     i & 2 != 0 && j & 1 != 0
@@ -133,6 +151,39 @@ fn every_ceiling_pair_in_both_directions_and_per_channel() {
     }
     p.configure(p.a, 2, &policy(p.b, "out", "in", 64, 60));
     assert!(matches!(p.note("no"), Err(Error::Denied)));
+}
+
+#[test]
+fn empty_channel_snapshot_cannot_hide_later_approval() -> Result<()> {
+    let p = Pair::new();
+    p.configure(p.a, 2, "");
+    let empty = Endpoint::load(&p.ws(p.a), p.a, OWNER)?.peers;
+    p.configure(p.a, 3, &policy(p.b, "out", "out", 1024, 60));
+    assert!(matches!(
+        empty.channels(p.root.path(), p.a, 2, OWNER),
+        Err(Error::Approval)
+    ));
+    Ok(())
+}
+
+#[test]
+fn channels_do_not_open_custody_or_reveal_an_unavailable_peer() -> Result<()> {
+    let p = Pair::new();
+    let report = p.channels(p.a)?;
+    let row = &report["channels"][0];
+    assert_eq!(row["matched_bytes"], 1024);
+    assert_eq!(row["matched_ttl_seconds"], 60);
+    assert_eq!(row["direction"], "out");
+    let other = p.ws(p.b);
+    let lock = store::lock(&other)?;
+    assert_eq!(p.channels(p.a)?["channels"][0]["comparison"], "unavailable");
+    drop(lock);
+    put(&other.join("bay.toml"), b"private-canary");
+    let stale = p.channels(p.a)?;
+    assert_eq!(stale["channels"][0]["comparison"], "unavailable");
+    assert!(!stale.to_string().contains("private-canary"));
+    assert!(!p.root.path().join("peers").exists());
+    Ok(())
 }
 
 #[test]
@@ -185,6 +236,9 @@ fn projection_requires_reciprocal_pins_and_current_approvals() {
     assert!(matches!(permit(), Err(Error::Denied)));
     p.configure(p.b, 2, &to.replace(&"b".repeat(64), &"c".repeat(64)));
     assert!(matches!(permit(), Err(Error::Denied)));
+    let channels = p.channels(p.a).unwrap();
+    assert_eq!(channels["channels"][0]["comparison"], "no_match");
+    assert!(!channels.to_string().contains(&"b".repeat(64)));
     p.configure(p.b, 3, &to);
     assert!(matches!(p.note("original"), Err(Error::Denied)));
     assert!(!root.join("peers").exists());

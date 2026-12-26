@@ -1,0 +1,220 @@
+//! Compare the selected policy with local peers only. This deliberately does
+//! not open the exchange ledger or run a bridge, transform or device probe.
+use super::{Channel, Direction, Endpoint, Kind, Peers, Review, Uuid, store};
+use crate::{Error, Result};
+use serde::Serialize;
+use std::{collections::HashMap, fmt, path::Path};
+
+#[derive(Serialize)]
+pub struct Channels {
+    workspace: Uuid,
+    generation: u64,
+    ceiling: Direction,
+    channels: Vec<ChannelView>,
+}
+
+#[derive(Serialize)]
+struct ChannelView {
+    peer: Uuid,
+    channel: String,
+    #[serde(rename = "type")]
+    kind: Kind,
+    review: Review,
+    declared: Direction,
+    local: Direction,
+    max_bytes: usize,
+    ttl_seconds: u64,
+    transformed: bool,
+    bridge: bool,
+    direct: bool,
+    #[serde(flatten)]
+    comparison: Comparison,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "comparison", rename_all = "snake_case")]
+enum Comparison {
+    Disabled,
+    RemoteUnchecked,
+    Unavailable,
+    NoMatch,
+    Matched {
+        direction: Direction,
+        matched_bytes: usize,
+        matched_ttl_seconds: u64,
+    },
+}
+
+impl Direction {
+    fn from_permissions(input: bool, output: bool) -> Self {
+        match (input, output) {
+            (false, false) => Self::None,
+            (true, false) => Self::In,
+            (false, true) => Self::Out,
+            (true, true) => Self::Both,
+        }
+    }
+}
+
+impl Endpoint {
+    fn compare(&self, other: &Self, row: &Channel) -> Comparison {
+        let input = other.authorize(self, &row.channel, 0).is_ok();
+        let output = self.authorize(other, &row.channel, 0).is_ok();
+        let direction = Direction::from_permissions(input, output);
+        if direction == Direction::None {
+            return Comparison::NoMatch;
+        }
+        let Ok(remote) = other.peers.grant(self.revision.id, &row.channel, input) else {
+            return Comparison::NoMatch;
+        };
+        Comparison::Matched {
+            direction,
+            matched_bytes: row.max_bytes.min(remote.max_bytes),
+            matched_ttl_seconds: row.ttl_seconds.min(remote.ttl_seconds),
+        }
+    }
+}
+
+impl Peers {
+    /// A snapshot, not authority. Only inspect named local peers when the
+    /// selected endpoint and its candidate are current and allow that edge.
+    pub fn channels(
+        &self,
+        root: &Path,
+        id: Uuid,
+        generation: u64,
+        owner: &str,
+    ) -> Result<Channels> {
+        self.validate(id)?;
+        let base = root.join("workspaces");
+        store::directory(root)?;
+        store::directory(&base)?;
+        if store::owner(root)? != owner {
+            return Err(Error::Approval);
+        }
+        let load = |peer: Uuid| {
+            let ws = base.join(peer.to_string());
+            let _lock = store::lock(&ws)?;
+            Endpoint::load(&ws, peer, owner)
+        };
+        let mut report = Channels {
+            workspace: id,
+            generation,
+            ceiling: self.direction,
+            channels: Vec::with_capacity(self.channels.len()),
+        };
+        if self.channels.is_empty() {
+            // A Live Bay without grants is not an exchange endpoint. Check its
+            // approved revision without requiring it to enable any channels.
+            let ws = base.join(id.to_string());
+            let _lock = store::lock(&ws)?;
+            let active: super::Lock = super::parse(&store::read(&ws.join("bay.lock"), 1 << 20)?)?;
+            if active.id != id
+                || active.owner != owner
+                || active.generation != generation
+                || active.schema != 1
+                || &active.peers != self
+                || store::exists(&ws.join("updating"))?
+                || store::exists(&ws.join("migrating"))?
+            {
+                return Err(Error::Approval);
+            }
+            return Ok(report);
+        }
+        let selected = load(id)?;
+        if selected.revision.generation != generation || &selected.peers != self {
+            return Err(Error::Approval);
+        }
+        let mut peers = HashMap::new();
+        for row in &self.channels {
+            let allowed = |out| self.direction.allows(out) && row.direction.allows(out);
+            let local = Direction::from_permissions(allowed(false), allowed(true));
+            let comparison = if local == Direction::None {
+                Comparison::Disabled
+            } else if row.kind == Kind::Status {
+                Comparison::RemoteUnchecked
+            } else {
+                match peers.entry(row.peer).or_insert_with(|| load(row.peer).ok()) {
+                    Some(other) => selected.compare(other, row),
+                    None => Comparison::Unavailable,
+                }
+            };
+            report.channels.push(ChannelView {
+                peer: row.peer,
+                channel: row.channel.clone(),
+                kind: row.kind,
+                review: row.review,
+                declared: row.direction,
+                local,
+                max_bytes: row.max_bytes,
+                ttl_seconds: row.ttl_seconds,
+                transformed: row.transform.is_some(),
+                bridge: row.bridge.is_some(),
+                direct: row.direct.is_some(),
+                comparison,
+            });
+        }
+        if store::owner(root)? != owner || load(id)?.revision != selected.revision {
+            return Err(Error::Approval);
+        }
+        Ok(report)
+    }
+}
+
+impl fmt::Display for Channels {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "{} / generation {}", self.workspace, self.generation)?;
+        writeln!(
+            f,
+            "Ceiling: {:?} | Matching settings only. Not permission to send or write.",
+            self.ceiling
+        )?;
+        writeln!(
+            f,
+            "Limits cover encoded payloads. No message or device inspection."
+        )?;
+        if self.channels.is_empty() {
+            return write!(f, "No peer channels configured.");
+        }
+        for row in &self.channels {
+            let kind = match row.kind {
+                Kind::Note => "note.v1",
+                Kind::Files => "files.v1",
+                Kind::Status => "status.v1",
+            };
+            writeln!(f, "\n{} / {kind} / {:?} review", row.channel, row.review)?;
+            writeln!(f, "Peer: {}", row.peer)?;
+            if row.transformed {
+                writeln!(f, "Pinned transform required; no raw notes")?;
+            }
+            if row.bridge {
+                writeln!(f, "Pinned PINC and Vera bridge required")?;
+            }
+            if row.direct {
+                writeln!(f, "Pinned direct route only")?;
+            }
+            writeln!(
+                f,
+                "Declared: {:?} | Local: {:?} | {} bytes / {}s",
+                row.declared, row.local, row.max_bytes, row.ttl_seconds
+            )?;
+            match row.comparison {
+                Comparison::Disabled => writeln!(f, "Disabled by local policy"),
+                Comparison::RemoteUnchecked => writeln!(f, "Remote unchecked; no device contacted"),
+                Comparison::Unavailable => {
+                    writeln!(f, "Unavailable; check both stopped Bays and approvals")
+                }
+                Comparison::NoMatch => writeln!(f, "No matching reciprocal policy"),
+                Comparison::Matched {
+                    direction,
+                    matched_bytes,
+                    matched_ttl_seconds,
+                } => writeln!(
+                    f,
+                    "Matched: {direction:?} | {matched_bytes} bytes / {matched_ttl_seconds}s"
+                ),
+            }?;
+        }
+        Ok(())
+    }
+}
