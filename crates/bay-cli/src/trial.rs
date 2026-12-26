@@ -190,8 +190,56 @@ fn initialize(root: &Path, stage: &Path, id: Uuid, name: &str) -> Result<()> {
     bay_history::verify_protected(stage)?;
     Ok(())
 }
-fn visible(name: &str) -> bool {
-    !name.is_empty() && !name.contains('/') && !name.starts_with('.')
+fn result_base(trial: &Trial, path: &str) -> Result<Option<Bundle>> {
+    require!(
+        path.split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.'))
+            && !path.contains('\\')
+            && !path.chars().any(char::is_control),
+        "select one non-hidden regular file within the Trial"
+    );
+    let (top, relative) = path.split_once('/').unwrap_or((path, ""));
+    let entries = trial
+        .inputs
+        .iter()
+        .find(|b| b.path == top)
+        .map_or(&[][..], |b| b.entries.as_slice());
+    if !relative.is_empty() {
+        let parent = relative.rsplit_once('/').map_or("", |(dir, _)| dir);
+        require!(
+            entries
+                .iter()
+                .any(|entry| matches!(entry,Entry::Directory{path,..} if path==parent)),
+            "select a result in a shared directory or promote the Trial"
+        );
+    }
+    for entry in entries {
+        match entry {
+            Entry::File {
+                path: name,
+                mode,
+                bytes,
+                sha256,
+            } if name == relative => {
+                return Ok(Some(Bundle {
+                    path: path.to_owned(),
+                    entries: vec![Entry::File {
+                        path: String::new(),
+                        mode: *mode,
+                        bytes: *bytes,
+                        sha256: sha256.clone(),
+                    }],
+                }));
+            }
+            Entry::Directory { path: name, .. } if name == relative => {
+                return Err(Error::Refused(
+                    "cannot replace a shared directory with a file".into(),
+                ));
+            }
+            _ => (),
+        }
+    }
+    Ok(None)
 }
 fn download(root: &Path, name: &str) -> Result<(Bundle, Vec<u8>)> {
     match api::download(root, name) {
@@ -538,10 +586,7 @@ pub(crate) fn overview(root: &Path, parent: Uuid) -> Result<String> {
 }
 
 fn import(root: &Path, ws: &Path, trial: &Trial, path: String, request: Approval) -> Result<()> {
-    require!(
-        visible(&path),
-        "select one non-hidden top-level result file"
-    );
+    let base = result_base(trial, &path)?;
     let parent = root.join("workspaces").join(trial.parent.to_string());
     store::private(&parent)?;
     let _guard = runtime::offline(&parent)?;
@@ -551,15 +596,25 @@ fn import(root: &Path, ws: &Path, trial: &Trial, path: String, request: Approval
         "parent policy changed or Live; promote instead"
     );
     let project = parent.join("project");
-    let before = bay_history::review_seed(&project, None, &mut |_| {})?;
-    let base = trial.inputs.iter().find(|b| b.path == path);
-    let current = if project.join(&path).try_exists()? {
+    if let Some((dir, _)) = path.rsplit_once('/') {
+        use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+        let _parent = openat2(
+            File::open(&project)?,
+            dir,
+            OFlags::PATH | OFlags::DIRECTORY,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
+        )?;
+    }
+    let mut exists = false;
+    let before = bay_history::review_seed(&project, None, &mut |item| exists |= item == path)?;
+    let current = if exists {
         Some(download(&project, &path)?.0)
     } else {
         None
     };
     require!(
-        base == current.as_ref(),
+        base == current,
         "parent diverged or file was not shared; promote instead"
     );
     let (bundle, data) = download(&ws.join("project"), &path)?;

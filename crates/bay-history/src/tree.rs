@@ -452,9 +452,15 @@ impl Tree {
     ) -> Result<()> {
         check(
             !git_admin(path)
-                && !path.is_empty()
-                && !path.starts_with('.')
-                && !path.contains('/')
+                && path
+                    .split('/')
+                    .all(|part| !part.is_empty() && !part.starts_with('.'))
+                && !path.contains('\\')
+                && !path.chars().any(char::is_control)
+                && matches!(
+                    self.entries.get(parent(path)).map(|e| &e.kind),
+                    Some(Kind::Directory)
+                )
                 && mode & !0o755 == 0
                 && mode & 0o400 != 0
                 && self

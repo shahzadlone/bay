@@ -227,7 +227,42 @@ def exercise(bay, base):
     undo = ('restore', '--undo', original_import['id'])
     run(*undo, '--confirm', json.loads(run(*undo, '-n'))['plan_id'])
     assert (ws / 'project/work').read_text() == 'start'
-    print('Trials: independent writes, cold recovery, expiry, stale review, import/undo, promotion and discard retries passed')
+    branch = approved('create', '--path', 'src')
+    result_dir = state / 'trials' / branch / 'project/src'
+    (result_dir / 'bin').write_bytes(b'revised')
+    (result_dir / 'empty/new').write_bytes(b'new')
+    (result_dir / 'hidden').mkdir()
+    (result_dir / 'hidden/file').touch()
+    (result_dir / '.private').touch()
+    (result_dir / 'alias').symlink_to('bin')
+    for refused in ['src/.private', 'src/../work', 'src//bin', '/src/bin', 'src/alias',
+                    'src/hidden/file', 'src/empty', 'src/./bin']:
+        run('trial', 'import', branch, '--path', refused, '-n', ok=False)
+    change = ('import', branch, '--path', 'src/bin')
+    prior = preview(*change)
+    (nested / 'zero').write_bytes(b'sibling')
+    run('trial', *change, '--confirm', prior, ok=False)
+    (nested / 'bin').write_bytes(b'parent edit')
+    run('trial', *change, '-n', ok=False)
+    (nested / 'bin').write_bytes(b'run')
+    (nested / 'empty').rmdir()
+    (nested / 'empty').symlink_to('.')
+    run('trial', 'import', branch, '--path', 'src/empty/new', '-n', ok=False)
+    (nested / 'empty').unlink()
+    (nested / 'empty').mkdir()
+    for path, expected in [('src/bin', b'revised'), ('src/empty/new', b'new')]:
+        previous = {r['id'] for r in json.loads(run('checkpoint', 'receipts'))}
+        approved('import', branch, '--path', path)
+        assert (ws / 'project' / path).read_bytes() == expected
+        assert (nested / 'zero').read_bytes() == b'sibling'
+        row, = [r for r in json.loads(run('checkpoint', 'receipts')) if r['id'] not in previous]
+        undo = ('restore', '--undo', row['id'])
+        run(*undo, '--confirm', json.loads(run(*undo, '-n'))['plan_id'])
+        assert (nested / 'bin').read_bytes() == b'run' and not (nested / 'empty/new').exists()
+        assert (nested / 'zero').read_bytes() == b'sibling'
+    approved('discard', branch)
+    assert json.loads(run('trial', 'list')) == []
+    print('Trials: independent writes, cold recovery, expiry, stale review, nested import/undo, promotion and discard retries passed')
 
 
 if __name__ == '__main__':
