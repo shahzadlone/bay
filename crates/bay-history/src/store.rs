@@ -207,6 +207,15 @@ impl Manifest {
         self.tree.iter().chain(self.host.iter())
     }
 
+    // Only after check_trees recomputes both digests. Identical entry maps
+    // address the same immutable objects, even when the roots differ. Do not
+    // collapse either side for extraction, coverage or logical accounting.
+    fn distinct_host(&self) -> Option<&Tree> {
+        self.host
+            .as_ref()
+            .filter(|_| self.host_sha256 != self.tree_sha256)
+    }
+
     pub fn session_space(&self) -> Space {
         // V3 checkpoints were sealed before namespace separation. Never
         // probe the other namespace if an object is missing or damaged.
@@ -705,10 +714,11 @@ impl Store {
     // and both computed tree digests. Never reuse session verification.
     fn verify_snapshot(&self, m: &Manifest, previous: &mut [String; 2]) -> Result<()> {
         Self::check_trees(m)?;
-        for (slot, (tree, digest)) in previous
-            .iter_mut()
-            .zip([(&m.tree, &m.tree_sha256), (&m.host, &m.host_sha256)])
-        {
+        let sides = [
+            (m.tree.as_ref(), &m.tree_sha256),
+            (m.distinct_host(), &m.host_sha256),
+        ];
+        for (slot, (tree, digest)) in previous.iter_mut().zip(sides) {
             if let (Some(tree), Some(digest)) = (tree, digest) {
                 if slot != digest {
                     tree.verify(&self.objects)?;
@@ -751,7 +761,7 @@ impl Store {
     where
         W: std::io::Write,
     {
-        for tree in m.trees() {
+        for tree in m.tree.iter().chain(m.distinct_host()) {
             tree.verify(&self.objects)?;
         }
         if let Some(session) = &m.session {

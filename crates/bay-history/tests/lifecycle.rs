@@ -391,5 +391,28 @@ fn paired_beginning_checks_all_seed_metadata_and_git_before_publication() -> Res
     assert!(bay_history::verify_seed(&ws, &host).is_err());
     verify(&ws, "origin")?;
     assert_eq!(list(&ws)?[0].coverage, "paired");
+    let withhold = |id: &str, body: &[u8]| -> Result<()> {
+        use sha2::{Digest, Sha256};
+        let path = ws
+            .join("history/objects")
+            .join(format!("{:x}", Sha256::digest(body)));
+        let missing = tmp.path().join("withheld");
+        fs::rename(&path, &missing)?;
+        assert!(verify(&ws, id).is_err());
+        assert!(bay_history::verify_all(&ws).is_err());
+        assert!(bay_history::verified_points(&ws).is_err());
+        fs::rename(missing, path)?;
+        verify(&ws, id)
+    };
+    withhold("origin", b"same")?;
+    // A matched Apply can preserve different Git metadata. Matching project
+    // files alone must never exempt either Git object from verification.
+    let id = promote_matched(&ws, &host, "git-divergence", None)?;
+    let points = list(&ws)?;
+    assert_ne!(points[0].tree_sha256, points[0].host_sha256);
+    assert_eq!(points[0].logical_bytes, 5 + 4 + 5 + 7);
+    withhold(&id, b"same")?;
+    withhold(&id, b"changed")?;
+    assert_eq!(bay_history::verify_all(&ws)?, 2);
     Ok(())
 }

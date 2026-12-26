@@ -57,6 +57,20 @@ The measurable premium here was at the two ends of a session, not the first edit
 </details>
 
 <details>
+<summary>Independent history optimization · not the pinned kit</summary>
+
+D2/D6 · Partial. Separate optimized host `cf3949d3c3750b9354f9b743c3839148f6b86bfecaab9763573e10e7af09d3c5`, identical Linux toolchain. Run the same guarded phase command with each host separately, three pairs per fixture, reversing order for pair two. Medians, **CPU / wall milliseconds**, pinned `5836fd84` → separate build:
+
+| Fixture | Launch to shell | First edit | Stop with save |
+|---|---|---|---|
+| Repeated | 27.36 / 42.05 → 24.36 / 34.68 | 55.50 / 55.01 → 54.74 / 54.53 | 21.73 / 34.27 → 20.13 / 33.09 |
+| Varied | 41.43 / 54.94 → 32.79 / 43.08 | 56.72 / 56.20 → 55.87 / 55.92 | 50.41 / 62.99 → 40.92 / 53.34 |
+
+A paired Beginning usually names the same immutable file objects twice. Bay still recomputes **both** tree digests, but verifies those objects once when the full entry maps match. Different Git indexes still require both walks, even when Apply matched every project file. [Negative cases](../crates/bay-history/tests/lifecycle.rs) withheld a shared object and then each divergent index independently; single and whole-history checks refused until repair. No reuse across locks, skipped flush, session change or on-disk format change. This does not requalify the build against D0–D6.
+
+</details>
+
+<details>
 <summary>Run a fresh comparison on a quiet Linux host</summary>
 
 Use a dedicated unprivileged test account. Verify the archive, host and image first using the [independent-pin procedure](reference/rust.md#build-a-private-preview-kit). Set `KIT` to that extraction, `OMP` to the verified native executable, `MODEL` to the pinned Qwen3 1.7B Q8_0 GGUF and `BAY_E2E_FIXTURES` to an absolute trusted fixture directory with `bin/herdr`, `llama/llama-server` and its libraries. Require the same first-party test sources throughout. Validate tool provenance separately. Never use an existing Herdr server or a logged-in home. Use [the isolation and recovery checklist](planning/daily-agent.md#qualification-boundary) first.
