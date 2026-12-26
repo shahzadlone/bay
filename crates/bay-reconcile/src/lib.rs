@@ -2,6 +2,7 @@
 //! owns the workspace lock and authorizes the operator, roots and direction.
 
 mod cli;
+mod diff;
 mod merge;
 mod receipts;
 pub use receipts::{Receipt, UndoReview, receipts, review_undo};
@@ -36,6 +37,12 @@ pub enum Error {
     Path(String, #[source] Box<Error>),
     #[error("{0}")]
     Unsafe(&'static str),
+    #[error("cannot list changed paths: {0}")]
+    Inventory(#[source] Box<Error>),
+    #[error("host folder busy: {0:?}; another operation holds the exchange lock")]
+    HostBusy(PathBuf),
+    #[error("no saved plan {0} in this Draft; check whether the review belongs to another Draft")]
+    MissingPlan(String),
     #[error("stale transfer inputs; review a new plan")]
     Stale,
     #[error("destination changed since transfer: {0:?}; refusing to undo")]
@@ -75,7 +82,13 @@ impl Pair {
         {
             return Err(Error::Unsafe("overlapping host and workspace roots"));
         }
-        flock(&root, FlockOperation::NonBlockingLockExclusive)?;
+        flock(&root, FlockOperation::NonBlockingLockExclusive).map_err(|error| {
+            if error == rustix::io::Errno::AGAIN {
+                Error::HostBusy(host.to_owned())
+            } else {
+                Error::Linux(error)
+            }
+        })?;
         Ok(Self {
             project: ws.join("project"),
             draft,
@@ -210,8 +223,93 @@ pub enum Source<'a> {
     Checkpoint { id: &'a str, manifest: &'a str },
 }
 
+fn review_pair(
+    ws: &Path,
+    host: &Path,
+    request: &review::Request,
+    policy: &dyn BeforeWrite,
+) -> Result<(Pair, Store, State)> {
+    let (store, state) = Store::load(ws)?;
+    if state.host != host {
+        return Err(Error::Unsafe("unapproved host path"));
+    }
+    if let Some(id) = state.pending {
+        return Err(Error::Pending(id));
+    }
+    let mut pair = Pair::open(ws, host)?;
+    pair.revalidate(&state)?;
+    pair.select(request, Some(policy))?;
+    Ok((pair, store, state))
+}
+
+impl Source<'_> {
+    fn open(
+        self,
+        ws: &Path,
+        host: &Path,
+        policy: &dyn BeforeWrite,
+    ) -> Result<(Pair, Store, State, review::Request)> {
+        let (direction, from, digest) = match self {
+            Source::Host => (review::Direction::Absorb, None, None),
+            Source::Draft => (review::Direction::Apply, None, None),
+            Source::Checkpoint { id, manifest } => (
+                review::Direction::Apply,
+                Some(id.to_owned()),
+                Some(manifest),
+            ),
+        };
+        let request = review::Request {
+            direction,
+            from,
+            paths: Vec::new(),
+            choice: None,
+            save_as: None,
+            merge_dir: None,
+            undo: None,
+        };
+        let (pair, store, state) = review_pair(ws, host, &request, policy)?;
+        if pair.saved.as_ref().map(|s| s.digest.as_str()) != digest {
+            return Err(Error::Stale);
+        }
+        Ok((pair, store, state, request))
+    }
+}
+
+/// Suggestions only. Inventory skips protected names, including Git internals.
+/// Even in a Git tree the operator must select and review one exact path.
+pub fn changed_paths(
+    ws: &Path,
+    host: &Path,
+    source: Source<'_>,
+    policy: &dyn BeforeWrite,
+) -> Result<Vec<String>> {
+    let (pair, _, _, request) = source.open(ws, host, policy)?;
+    let (src, dst) = request.direction.roots(&pair);
+    let list = |root| inventory(root).map_err(|e| Error::Inventory(Box::new(e)));
+    let mut destination = list(dst)?;
+    let mut paths = Vec::new();
+    for (path, incoming) in list(src)? {
+        let before = destination.remove(&path);
+        // Inventory also tracks symlinks, with the file type in mode.
+        if incoming.mode <= 0o777
+            && before.as_ref().is_none_or(|image| image.mode <= 0o777)
+            && !tree::equivalent(Some(&incoming), before.as_ref())
+        {
+            paths.push(path);
+        }
+    }
+    paths.extend(
+        destination
+            .into_iter()
+            .filter_map(|(path, image)| (image.mode <= 0o777).then_some(path)),
+    );
+    paths.sort_unstable();
+    Ok(paths)
+}
+
 /// One exact file. Confirmation reuses the ordinary Apply or Absorb plan.
 pub struct FileReview {
+    plan: review::Plan,
     pub plan_id: Option<String>,
     pub action: String,
     pub can_keep_both: bool,
@@ -219,6 +317,20 @@ pub struct FileReview {
     pub base: String,
     pub incoming: String,
     pub destination: String,
+}
+
+impl FileReview {
+    /// Show only the bytes bound to this review. Never issue a new approval
+    /// when the operator asks to inspect an existing one.
+    pub fn diff(&self, ws: &Path, policy: &dyn BeforeWrite) -> Result<String> {
+        let plan = &self.plan;
+        let (pair, store, state) = review_pair(ws, &plan.host, &plan.request, policy)?;
+        if *plan != review::Plan::build(&pair, &state, &store, plan.request.clone(), plan.issued)? {
+            return Err(Error::Stale);
+        }
+        // In a keep-both plan the first entry is the new sibling.
+        diff::render(&pair, &store, plan, &plan.entries[0])
+    }
 }
 
 pub fn review_file(
@@ -230,35 +342,11 @@ pub fn review_file(
     policy: &dyn BeforeWrite,
 ) -> Result<FileReview> {
     tree::validate(&path)?;
-    let (store, state) = Store::load(ws)?;
-    if state.host != host {
-        return Err(Error::Unsafe("unapproved host path"));
-    }
-    let mut pair = Pair::open(ws, host)?;
-    pair.revalidate(&state)?;
-    let (direction, from, digest) = match source {
-        Source::Host => (review::Direction::Absorb, None, None),
-        Source::Draft => (review::Direction::Apply, None, None),
-        Source::Checkpoint { id, manifest } => (
-            review::Direction::Apply,
-            Some(id.to_owned()),
-            Some(manifest),
-        ),
-    };
-    let request = review::Request {
-        direction,
-        from,
-        paths: vec![path],
-        choice: sibling.map(|_| review::Choice::Both),
-        save_as: sibling.map(str::to_owned),
-        merge_dir: None,
-        undo: None,
-    };
-    pair.select(&request, Some(policy))?;
+    let (pair, store, state, mut request) = source.open(ws, host, policy)?;
+    request.paths.push(path);
+    request.choice = sibling.map(|_| review::Choice::Both);
+    request.save_as = sibling.map(str::to_owned);
     let plan = review::Plan::build(&pair, &state, &store, request, cli::now()?)?;
-    if plan.checkpoint_sha256.as_deref() != digest {
-        return Err(Error::Stale);
-    }
     use review::Action;
     let (entry, action) = match (sibling, plan.entries.as_slice()) {
         (None, [entry]) => (entry, entry.action),
@@ -284,6 +372,7 @@ pub fn review_file(
         base: cli::describe(entry.base.as_ref()),
         incoming: cli::describe(entry.source.as_ref()),
         destination: cli::describe(entry.before.as_ref()),
+        plan,
     })
 }
 
@@ -292,7 +381,33 @@ pub fn run(ws: &Path, host: &Path, args: &[String]) -> Result<Option<String>> {
     cli::run(ws, host, args, None)
 }
 
+/// Advisory registry snapshot for display only. Never part of a saved plan.
+#[derive(serde::Serialize)]
+pub struct SelectedDraft<'a> {
+    pub name: &'a str,
+    pub id: String,
+    /// None means the registry could not be fully inspected.
+    pub shared_source_with: Option<Vec<String>>,
+}
+
+impl SelectedDraft<'_> {
+    pub fn shared_source_warning(&self) -> Option<String> {
+        match &self.shared_source_with {
+            None => Some("Could not check which other Drafts share this source.".into()),
+            Some(names) if names.is_empty() => None,
+            Some(names) => Some(format!(
+                "Shared source with {}. Another Apply can change the original.",
+                names.join(", ")
+            )),
+        }
+    }
+}
+
 pub trait BeforeWrite {
+    /// Called only when presenting a new review, not during confirmation.
+    fn selected_draft(&self) -> Option<SelectedDraft<'_>> {
+        None
+    }
     /// Extract the verified workspace side and bind its immutable manifest.
     fn checkpoint(&self, id: &str) -> Result<(tempfile::TempDir, String)>;
     fn capture(&self, direction: &str, plan: &str) -> Result<()>;

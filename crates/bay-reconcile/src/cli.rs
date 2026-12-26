@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clap::{Parser, ValueEnum};
 use serde::Serialize;
 
+use crate::diff::Diffs;
 use crate::review::{Action, Choice, Direction, Plan, Request};
 use crate::store::Store;
 use crate::tree::Image;
@@ -25,6 +26,9 @@ struct Args {
     receipt: Option<String>,
     #[arg(short = 'n', long, conflicts_with = "confirm")]
     dry_run: bool,
+    /// Show local file contents as a bounded, escaped text diff.
+    #[arg(long, requires = "dry_run", conflicts_with = "confirm")]
+    diff: bool,
     #[arg(long)]
     json: bool,
     #[arg(long, conflicts_with_all = ["path", "from", "undo", "receipt", "choice", "direction", "save_as"])]
@@ -107,12 +111,16 @@ const TTL: u64 = 900;
 
 #[derive(Serialize)]
 struct Preview<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selected_draft: Option<crate::SelectedDraft<'a>>,
     plan_id: Option<&'a str>,
     confirm_with: &'a str,
     writes: usize,
     undo_bytes: u64,
     stage_bytes: u64,
     warning: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    diff: Option<Diffs<'a>>,
     #[serde(flatten)]
     plan: &'a Plan,
 }
@@ -142,6 +150,12 @@ impl Preview<'_> {
             writeln!(out)?;
             return Ok(());
         }
+        if let Some(draft) = &self.selected_draft {
+            writeln!(out, "Selected Draft: {} ({})", draft.name, draft.id)?;
+            if let Some(warning) = draft.shared_source_warning() {
+                writeln!(out, "{warning}")?;
+            }
+        }
         let plan = self.plan;
         let direction = plan.request.direction;
         let destination = match direction {
@@ -170,7 +184,17 @@ impl Preview<'_> {
                 )?,
             }
         }
-        for row in &plan.entries {
+        if !plan.entries.is_empty() {
+            if self.diff.is_some() {
+                writeln!(out, "Local text diff (escaped): - destination / + incoming")?;
+            } else {
+                writeln!(
+                    out,
+                    "Contents hidden. Use --dry-run --diff to show local text changes."
+                )?;
+            }
+        }
+        for (index, row) in plan.entries.iter().enumerate() {
             let warning = if row.automation_or_executable {
                 " [automation/executable]"
             } else {
@@ -192,6 +216,20 @@ impl Preview<'_> {
                 describe(row.before.as_ref()),
                 describe(row.source.as_ref())
             )?;
+            if let Some(file) = self.diff.as_ref().and_then(|diff| diff.files.get(index)) {
+                for line in file.text.lines() {
+                    writeln!(out, "    | {line}")?;
+                }
+            }
+        }
+        if let Some(diff) = &self.diff {
+            if diff.omitted > 0 {
+                writeln!(
+                    out,
+                    "Diff omitted for {} more paths; select them with --path.",
+                    diff.omitted
+                )?;
+            }
         }
         for path in &plan.excluded {
             writeln!(out, "  Excluded {path:?}")?;
@@ -202,11 +240,15 @@ impl Preview<'_> {
                 "{} writes · {} bytes staged · {} bytes for undo",
                 self.writes, self.stage_bytes, self.undo_bytes
             )?;
-            writeln!(
+            write!(
                 out,
-                "{}\nReview valid for 15 minutes: bay {} --confirm {id}",
+                "{}\nReview valid for 15 minutes: bay {}",
                 self.warning, self.confirm_with
             )?;
+            if let Some(draft) = &self.selected_draft {
+                write!(out, " --id {}", draft.id)?;
+            }
+            writeln!(out, " --confirm {id}")?;
         } else if plan
             .entries
             .iter()
@@ -284,16 +326,22 @@ pub(crate) fn run(
     args: &[String],
     policy: Option<&dyn crate::BeforeWrite>,
 ) -> Result<Option<String>> {
-    let args = Args::try_parse_from(args)?;
+    let mut args = Args::try_parse_from(args)?;
     let (store, mut state) = Store::load(ws)?;
     if state.host != host {
         return Err(Error::Unsafe("unapproved host path"));
     }
+    // A review belongs to this locked workspace, not to the shared host.
+    // Reject a foreign ID even if another Draft currently holds the host lock.
+    let confirmed = args
+        .confirm
+        .take()
+        .map(|id| store.plan(&id).map(|plan| (id, plan)))
+        .transpose()?;
     let mut pair = Pair::open(ws, host)?;
     pair.revalidate(&state)?;
     let json = args.json;
-    let (id, plan) = if let Some(id) = args.confirm {
-        let plan = store.plan(&id)?;
+    let (id, plan) = if let Some((id, plan)) = confirmed {
         let command = match args.command {
             Command::Apply => "apply",
             Command::Absorb => "absorb",
@@ -317,6 +365,7 @@ pub(crate) fn run(
             && !json
             && io::stdin().is_terminal()
             && io::stdout().is_terminal();
+        let show_diff = args.diff;
         let request = args.request(&store)?;
         pair.select(&request, policy)?;
         let plan = Plan::build(&pair, &state, &store, request, now()?)?;
@@ -326,12 +375,16 @@ pub(crate) fn run(
             None
         };
         let mut preview = Preview {
+            selected_draft: policy.and_then(|policy| policy.selected_draft()),
             plan_id: id.as_deref(),
             confirm_with: confirmation(&plan),
             writes: 0,
             undo_bytes: 0,
             stage_bytes: 0,
             warning: CONSENT,
+            diff: show_diff
+                .then(|| Diffs::new(&pair, &store, &plan))
+                .transpose()?,
             plan: &plan,
         };
         for row in plan.entries.iter().filter(|e| e.writes()) {

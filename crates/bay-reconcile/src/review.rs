@@ -6,7 +6,9 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::store::{State, Store};
-use crate::tree::{self, Identity, Image, equivalent, identity, image, parent, split, validate};
+use crate::tree::{
+    self, Identity, Image, equivalent, identity, image, parent, selected_image, split, validate,
+};
 use crate::{Error, Pair, Result};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
@@ -213,9 +215,8 @@ impl Plan {
         for path in names {
             let src = parent(source, &path)?;
             let dst = parent(dest, &path)?;
-            let leaf = split(&path).1;
-            let incoming = image(&src, leaf).map_err(|e| Error::Path(path.clone(), Box::new(e)))?;
-            let before = image(&dst, leaf).map_err(|e| Error::Path(path.clone(), Box::new(e)))?;
+            let incoming = selected_image(&src, &path)?;
+            let before = selected_image(&dst, &path)?;
             let base = state.base.get(&path);
             let risky = sensitive(&path, &incoming, &before);
             let mut action = if equivalent(incoming.as_ref(), before.as_ref()) {
@@ -249,11 +250,11 @@ impl Plan {
                             || before.is_none()
                             || split(sibling).0 != split(&path).0
                             || state.base.contains_key(sibling)
-                            || image(&dst, split(sibling).1)?.is_some()
-                            || image(&src, split(sibling).1)?.is_some()
+                            || selected_image(&dst, sibling)?.is_some()
+                            || selected_image(&src, sibling)?.is_some()
                         {
                             return Err(Error::Unsafe(
-                                "keep both requires two regular files and an unused sibling name",
+                                "choose an unused sibling name for two regular files",
                             ));
                         }
                         self.entries.push(Entry {
@@ -306,7 +307,7 @@ impl Plan {
             if identity(&dir)? != entry.parent {
                 return Err(Error::Stale);
             }
-            let actual = image(&dir, split(&entry.path).1)?;
+            let actual = selected_image(&dir, &entry.path)?;
             if self.recovery && actual == entry.before {
                 continue;
             }

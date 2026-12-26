@@ -3,7 +3,10 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 
-use bay_reconcile::{Error, Result, changed, ensure_ready, run, seed};
+use bay_reconcile::{
+    BeforeWrite, Error, Result, Source, changed, changed_paths, ensure_ready, review_file, run,
+    seed,
+};
 use tempfile::TempDir;
 
 struct Project {
@@ -65,6 +68,134 @@ impl Project {
     }
 }
 
+impl BeforeWrite for Project {
+    fn checkpoint(&self, _: &str) -> Result<(TempDir, String)> {
+        panic!("live file review must not read a checkpoint")
+    }
+
+    fn capture(&self, _: &str, _: &str) -> Result<()> {
+        panic!("preview must not trigger a pre-write save")
+    }
+}
+
+#[test]
+fn picker_finds_exact_paths_in_git_without_exposing_protected_files_or_links() -> Result<()> {
+    let p = Project::new()?;
+    fs::create_dir(p.draft.join(".git"))?;
+    fs::write(p.draft.join(".git/config"), "private")?;
+    fs::write(p.host.join(".env.local"), "private")?;
+    symlink(".env.local", p.host.join("link"))?;
+    fs::remove_file(p.host.join("src/a"))?;
+    fs::write(p.draft.join("src/new"), "new")?;
+    fs::set_permissions(p.draft.join("src/b"), fs::Permissions::from_mode(0o755))?;
+    for source in [Source::Host, Source::Draft] {
+        assert_eq!(
+            changed_paths(&p.ws, &p.host, source, &p)?,
+            ["src/a", "src/b", "src/new"]
+        );
+    }
+    assert!(p.plans()?.is_empty());
+    assert!(p.command(&["apply", "--diff", "-n"]).is_err());
+    Ok(())
+}
+
+#[test]
+fn review_escapes_text_without_changing_approved_bytes_or_persisting_it() -> Result<()> {
+    let p = Project::new()?;
+    let path = ".hooks.sh";
+    let text = "run\x1b[2J\t\\literal\r\n\u{202e}secret";
+    fs::write(p.draft.join(path), text)?;
+    let plan = review_file(&p.ws, &p.host, Source::Draft, path.into(), None, &p)?;
+    assert!(plan.sensitive);
+    let diff = plan.diff(&p.ws, &p)?;
+    assert!(diff.contains("+run\\u{1b}[2J\\t\\\\literal\\r\n+\\u{202e}secret\n\\ No newline"));
+    let id = plan.plan_id.unwrap();
+    let saved = fs::read_to_string(p.ws.join(format!("reconcile/plan-{id}.json")))?;
+    assert!(!saved.contains("secret"));
+    assert!(!p.host.join(path).exists());
+    p.command(&["apply", "--confirm", &id])?;
+    assert_eq!(fs::read(p.host.join(path))?, text.as_bytes());
+    Ok(())
+}
+
+#[test]
+fn diff_requires_dry_run_and_refuses_drift_before_display_or_confirmation() -> Result<()> {
+    let p = Project::new()?;
+    fs::write(p.host.join("src/a"), "upstream\n")?;
+    assert!(p.command(&["absorb", "--diff", "--path", "src/a"]).is_err());
+    let plan = review_file(&p.ws, &p.host, Source::Host, "src/a".into(), None, &p)?;
+    let diff = plan.diff(&p.ws, &p)?;
+    assert!(diff.contains("-initial\n\\ No newline at end of file\n+upstream\n"));
+    let id = plan.plan_id.as_deref().unwrap();
+    assert!(p.command(&["absorb", "--diff", "--confirm", id]).is_err());
+    fs::write(p.host.join("src/a"), "changed again")?;
+    assert!(matches!(plan.diff(&p.ws, &p), Err(Error::Stale)));
+    assert!(matches!(
+        p.command(&["absorb", "--confirm", id]),
+        Err(Error::Stale)
+    ));
+    assert_eq!(fs::read(p.draft.join("src/a"))?, b"initial");
+    Ok(())
+}
+
+#[test]
+fn diff_finds_a_small_change_beyond_the_display_budget() -> Result<()> {
+    let p = Project::new()?;
+    let context = "unchanged\n".repeat(1000);
+    fs::write(
+        p.host.join("src/a"),
+        format!("{context}marker\r\n{context}"),
+    )?;
+    fs::write(p.draft.join("src/a"), format!("{context}marker\n{context}"))?;
+    let review = review_file(&p.ws, &p.host, Source::Draft, "src/a".into(), None, &p)?;
+    let diff = review.diff(&p.ws, &p)?;
+    assert!(diff.contains("-marker\\r\n+marker\n") && !diff.contains("unchanged"));
+    assert!(review.plan_id.is_none() && diff.contains("No write"));
+    Ok(())
+}
+
+#[test]
+fn diff_labels_binary_oversize_and_partial_output_without_leaking_tail() -> Result<()> {
+    let p = Project::new()?;
+    let preview = |bytes: &[u8]| -> Result<String> {
+        fs::write(p.draft.join("src/a"), bytes)?;
+        review_file(&p.ws, &p.host, Source::Draft, "src/a".into(), None, &p)?.diff(&p.ws, &p)
+    };
+    for binary in [b"private\0", b"private\xff"] {
+        let diff = preview(binary)?;
+        assert!(diff.contains("Binary") && !diff.contains("private"));
+    }
+    let oversized = preview(&vec![b'x'; 256 * 1024 + 1])?;
+    assert!(oversized.contains("omitted") && !oversized.contains("xxx"));
+    for body in ["x\n".repeat(150), "\x1b".repeat(20_000)] {
+        let diff = preview(format!("{body}tail").as_bytes())?;
+        assert!(diff.contains("truncated") && !diff.contains("tail"));
+        assert!(diff.len() < 9000 && !diff.contains('\x1b'));
+    }
+    Ok(())
+}
+
+#[test]
+fn keep_both_diff_previews_a_new_file_not_replacement() -> Result<()> {
+    let p = Project::new()?;
+    fs::write(p.host.join("src/a"), "retained")?;
+    fs::write(p.draft.join("src/a"), "incoming")?;
+    let plan = review_file(
+        &p.ws,
+        &p.host,
+        Source::Draft,
+        "src/a".into(),
+        Some("src/copy"),
+        &p,
+    )?;
+    let diff = plan.diff(&p.ws, &p)?;
+    assert!(diff.contains("+incoming") && !diff.contains("retained"));
+    p.command(&["apply", "--confirm", &plan.plan_id.unwrap()])?;
+    assert_eq!(fs::read(p.host.join("src/copy"))?, b"incoming");
+    assert_eq!(fs::read(p.host.join("src/a"))?, b"retained");
+    Ok(())
+}
+
 #[test]
 fn manual_merge_checks_inputs_and_undo_without_false_agreement() -> Result<()> {
     for direction in ["apply", "absorb"] {
@@ -92,6 +223,7 @@ fn manual_merge_checks_inputs_and_undo_without_false_agreement() -> Result<()> {
             "--merge-dir",
             path.to_str().unwrap(),
             "-n",
+            "--diff",
         ];
         let base = path.join("base");
         let result = path.join("result");
@@ -124,7 +256,7 @@ fn manual_merge_checks_inputs_and_undo_without_false_agreement() -> Result<()> {
         assert_eq!(fs::read(&src)?, b"another");
         assert_eq!(changed(&p.ws)?, 1);
         dir.close()?;
-        let undo = p.preview(&["undo", &id, "-n"])?;
+        let undo = p.preview(&["undo", &id, "-n", "--diff"])?;
         p.command(&["undo", "--confirm", &undo])?;
         assert_eq!(fs::read(&dst)?, b"local");
     }
@@ -285,9 +417,27 @@ fn seed_records_link_targets_without_authorizing_link_exchange() -> Result<()> {
     symlink("same", p.draft.join("link"))?;
     assert_eq!(changed(&p.ws)?, 1);
     for direction in ["apply", "absorb"] {
-        assert!(p.command(&[direction, "--path", "link", "-n"]).is_err());
+        let refusal = p
+            .command(&[direction, "--path", "link", "-n"])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refusal.contains("link")
+                && refusal.contains("symlinks")
+                && refusal.contains("regular file")
+        );
     }
     assert_eq!(fs::read_link(p.host.join("link"))?, PathBuf::from("work"));
+    symlink(".", p.draft.join("via"))?;
+    let refusal = p
+        .command(&["apply", "--path", "via/work", "-n"])
+        .unwrap_err()
+        .to_string();
+    assert!(refusal.contains("via/work") && refusal.contains("symlinks"));
+    assert!(matches!(
+        p.command(&["apply", "--path", "via/.env", "-n"]),
+        Err(Error::InvalidPath(_))
+    ));
     Ok(())
 }
 

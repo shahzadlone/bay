@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, Metadata, Permissions};
-use std::io;
+use std::io::{self, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -110,9 +110,28 @@ pub(crate) fn split(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap_or((".", path))
 }
 
+// Translate NO_SYMLINKS refusals only for project selections. Inventory
+// still needs the raw ELOOP to record links without following them.
+fn selection_error(path: &str, source: Error) -> Error {
+    let source = match source {
+        Error::Linux(Errno::NOENT) => Error::Unsafe(
+            "the parent directory must already exist on both sides; create and review the directory before transferring files",
+        ),
+        Error::Linux(Errno::LOOP) => Error::Unsafe(
+            "symlinks are allowed in a seed but cannot be transferred; review the regular file explicitly with --path",
+        ),
+        other => other,
+    };
+    Error::Path(path.to_owned(), Box::new(source))
+}
+
 pub(crate) fn parent(root: &File, path: &str) -> Result<File> {
     validate(path)?;
-    open_dir(root, split(path).0).map_err(|source| Error::Path(path.to_owned(), Box::new(source)))
+    open_dir(root, split(path).0).map_err(|e| selection_error(path, e))
+}
+
+pub(crate) fn selected_image(dir: &File, path: &str) -> Result<Option<Image>> {
+    image(dir, split(path).1).map_err(|e| selection_error(path, e))
 }
 
 /// Enumerate only names, never following links. A Git index cannot be trusted
@@ -278,6 +297,19 @@ pub(crate) fn digest(mut file: &File) -> Result<Image> {
         mode: meta.mode() & 0o777,
         modified: meta.modified()?,
     })
+}
+
+/// The caller bounds the reviewed image size. Do not trust a newly opened
+/// file's size or contents, even if a previous read matched the plan.
+pub(crate) fn read_verified(file: File, expected: &Image) -> Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(expected.bytes as usize + 1);
+    file.take(expected.bytes + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != expected.bytes
+        || format!("{:x}", Sha256::digest(&bytes)) != expected.sha256
+    {
+        return Err(Error::Stale);
+    }
+    Ok(bytes)
 }
 
 pub(crate) fn image(dir: &File, name: &str) -> Result<Option<Image>> {

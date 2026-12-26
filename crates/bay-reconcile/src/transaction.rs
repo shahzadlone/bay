@@ -13,6 +13,29 @@ use crate::{Error, Pair, Result};
 #[path = "recovery_tests.rs"]
 mod recovery_tests;
 
+// Preview and staging must agree even when the write uses a different
+// name, the receipt store, a saved tree or a manually merged result.
+pub(crate) fn incoming(
+    store: &Store,
+    plan: &Plan,
+    src: &File,
+    entry: &Entry,
+    after: &crate::tree::Image,
+) -> Result<File> {
+    if entry.action == Action::Merge {
+        crate::merge::result(plan)
+    } else if plan.request.undo.is_some() {
+        store.preimage(after)
+    } else {
+        let path = if entry.action == Action::KeepBoth {
+            &plan.request.paths[0]
+        } else {
+            &entry.path
+        };
+        regular(src, path)?.ok_or(Error::Stale)
+    }
+}
+
 fn prepare(store: &Store, plan: &Plan, pair: &Pair, stage: &File) -> Result<()> {
     let (src, dst) = plan.request.direction.roots(pair);
     for (index, entry) in plan.entries.iter().enumerate().filter(|(_, e)| e.writes()) {
@@ -27,18 +50,7 @@ fn prepare(store: &Store, plan: &Plan, pair: &Pair, stage: &File) -> Result<()> 
             _ => return Err(Error::Stale),
         }
         let Some(after) = &entry.source else { continue };
-        let mut input = if entry.action == Action::Merge {
-            crate::merge::result(plan)?
-        } else if plan.request.undo.is_some() {
-            store.preimage(after)?
-        } else {
-            let path = if entry.action == Action::KeepBoth {
-                &plan.request.paths[0]
-            } else {
-                &entry.path
-            };
-            regular(src, path)?.ok_or(Error::Stale)?
-        };
+        let mut input = incoming(store, plan, src, entry, after)?;
         let mut file = File::options()
             .read(true)
             .write(true)

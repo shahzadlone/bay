@@ -1,5 +1,4 @@
 use std::fs::File;
-use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 
 use crate::review::{Action, Plan};
@@ -8,20 +7,15 @@ use crate::{Error, Result};
 
 const LIMIT: u64 = 256 * 1024;
 
-fn text(mut file: File, expected: &Image) -> Result<String> {
+fn text(file: File, expected: &Image) -> Result<String> {
     if expected.bytes > LIMIT {
         return Err(Error::Unsafe("merge inputs limited to 256 KiB each"));
     }
-    let mut contents = String::new();
-    (&mut file).take(LIMIT + 1).read_to_string(&mut contents)?;
-    if contents.contains('\0') || contents.len() as u64 != expected.bytes {
+    let contents = tree::read_verified(file, expected)?;
+    if contents.contains(&0) {
         return Err(Error::Unsafe("expected stable UTF-8 text without NUL"));
     }
-    use sha2::{Digest, Sha256};
-    if format!("{:x}", Sha256::digest(contents.as_bytes())) != expected.sha256 {
-        return Err(Error::Stale);
-    }
-    Ok(contents)
+    String::from_utf8(contents).map_err(|_| Error::Unsafe("expected stable UTF-8 text without NUL"))
 }
 
 fn input(dir: &File, name: &str) -> Result<File> {

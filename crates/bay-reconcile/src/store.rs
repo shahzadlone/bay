@@ -56,7 +56,9 @@ impl Store {
     pub fn load(ws: &Path) -> Result<(Self, State)> {
         let workspace = open_root(ws)?;
         let store = Self(open_dir(&workspace, "reconcile")?);
-        let (hash, state): (String, State) = store.read("state.json")?;
+        let (hash, state): (String, State) = store
+            .read("state.json")?
+            .ok_or(Error::Unsafe("missing reconciliation state"))?;
         if state.version != 1
             || state.workspace != identity(&workspace)?
             || hash != fingerprint(&state)?
@@ -68,12 +70,13 @@ impl Store {
         Ok((store, state))
     }
 
-    fn read<T>(&self, name: &str) -> Result<T>
+    fn read<T>(&self, name: &str) -> Result<Option<T>>
     where
         T: DeserializeOwned,
     {
-        let file = regular(&self.0, name)?.ok_or(Error::Unsafe("missing reconciliation record"))?;
-        Ok(serde_json::from_reader(BufReader::new(file))?)
+        Ok(regular(&self.0, name)?
+            .map(|file| serde_json::from_reader(BufReader::new(file)))
+            .transpose()?)
     }
 
     fn save_record<T>(&self, name: &str, value: &T) -> Result<()>
@@ -105,7 +108,9 @@ impl Store {
 
     pub fn plan(&self, id: &str) -> Result<Plan> {
         check_id(id)?;
-        let plan = self.read(&format!("plan-{id}.json"))?;
+        let plan = self
+            .read(&format!("plan-{id}.json"))?
+            .ok_or_else(|| Error::MissingPlan(id.to_owned()))?;
         if fingerprint(&plan)? != id {
             return Err(Error::Unsafe("corrupt reconciliation plan"));
         }
