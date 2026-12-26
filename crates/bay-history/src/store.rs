@@ -1,6 +1,6 @@
 use crate::object::{Content, Space, valid_object};
 use crate::restore::{Pending, Receipt};
-use crate::tree::Tree;
+use crate::tree::{Tree, VerifiedFiles};
 use crate::{Error, Result, check, disk};
 use rustix::fs::{FlockOperation, flock};
 use serde::{Deserialize, Serialize};
@@ -10,8 +10,56 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
+#[derive(Default)]
+struct Verification {
+    previous: [String; 2],
+    files: VerifiedFiles,
+}
+
 type InspectPoint<'callback> = dyn FnMut(&Manifest, &str) -> Result<()> + 'callback;
 type InspectSession<'callback, E> = dyn FnMut(&str, &str, &str, &[u8]) -> Result<(), E> + 'callback;
+
+#[cfg(test)]
+#[test]
+fn changed_chunk_order_is_not_covered_by_a_matching_file_digest() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let ws = tmp.path().join(Uuid::new_v4().to_string());
+    disk::mkdir(&ws)?;
+    let project = ws.join("project");
+    disk::mkdir(&project)?;
+    let mut data = vec![0; 1 << 20];
+    data.extend_from_slice(b"tail");
+    fs::write(project.join("image"), data)?;
+    crate::save(&ws, "origin", None, None)?;
+    fs::write(project.join("note"), "edit")?;
+    let id = crate::save(&ws, "manual", None, None)?;
+    // Damage the middle descriptor so both traversal orders first verify
+    // the original contents under a different tree digest.
+    fs::write(project.join("note"), "another edit")?;
+    crate::save(&ws, "manual", None, None)?;
+    assert_eq!(crate::verify_all(&ws)?, 3);
+    assert_eq!(crate::verified_points(&ws)?.len(), 3);
+    {
+        let mut store = Store::write(&ws)?;
+        let mut m = store.load(1)?;
+        let mut tree = serde_json::to_value(m.tree.take())?;
+        let chunks = tree["entries"]["image"]["kind"]["file"]["chunks"]
+            .as_array_mut()
+            .unwrap();
+        assert!(chunks.len() > 1);
+        chunks.reverse();
+        let tree: Tree = serde_json::from_value(tree)?;
+        m.tree_sha256 = Some(tree.digest()?);
+        m.tree = Some(tree);
+        store.state.events[1].digest = disk::seal(&store.manifests, &m)?;
+        store.publish(true)?;
+        store.checked_manifest(&id)?;
+    }
+    crate::verify_protected(&ws)?;
+    assert!(crate::verify_all(&ws).is_err());
+    assert!(crate::verified_points(&ws).is_err());
+    Ok(())
+}
 
 #[cfg(test)]
 #[test]
@@ -753,16 +801,16 @@ impl Store {
     // Under this one store lock, identical entry maps reference the exact
     // same immutable file objects. Always revalidate manifest provenance
     // and both computed tree digests. Never reuse session verification.
-    fn verify_snapshot(&self, m: &Manifest, previous: &mut [String; 2]) -> Result<()> {
+    fn verify_snapshot(&self, m: &Manifest, pass: &mut Verification) -> Result<()> {
         Self::check_trees(m)?;
         let sides = [
             (m.tree.as_ref(), &m.tree_sha256),
             (m.distinct_host(), &m.host_sha256),
         ];
-        for (slot, (tree, digest)) in previous.iter_mut().zip(sides) {
+        for (slot, (tree, digest)) in pass.previous.iter_mut().zip(sides) {
             if let (Some(tree), Some(digest)) = (tree, digest) {
                 if slot != digest {
-                    tree.verify(&self.objects)?;
+                    tree.verify_files(&self.objects, Some(&mut pass.files))?;
                     slot.clone_from(digest);
                 }
             }
@@ -774,18 +822,18 @@ impl Store {
     }
 
     pub fn verify_retained(&self) -> Result<usize> {
-        let mut previous = Default::default();
+        let mut pass = Verification::default();
         let mut count = 0;
         for (index, _) in self.retained() {
-            self.verify_snapshot(&self.load(index)?, &mut previous)?;
+            self.verify_snapshot(&self.load(index)?, &mut pass)?;
             count += 1;
         }
         Ok(count)
     }
 
     pub fn verified_points(&self) -> Result<Vec<Point>> {
-        let mut previous = Default::default();
-        self.points(&mut |m, _| self.verify_snapshot(m, &mut previous))
+        let mut pass = Verification::default();
+        self.points(&mut |m, _| self.verify_snapshot(m, &mut pass))
     }
 
     fn read_session(&self, m: &Manifest) -> Result<Vec<u8>> {

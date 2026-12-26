@@ -2,13 +2,41 @@ use crate::object::{Content, Writer};
 use crate::{Error, Result, check, disk};
 use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, UTIME_OMIT};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 type Entries = BTreeMap<String, Entry>;
+
+// Only for one locked pass over retained file trees in the same object store.
+// No paths, plaintext, session objects or cross-invocation trust.
+#[derive(Default)]
+pub(crate) struct VerifiedFiles(HashSet<[u8; 32]>);
+
+impl VerifiedFiles {
+    const LIMIT: usize = 2048;
+
+    fn verify(&mut self, objects: &Path, content: &Content) -> Result<()> {
+        if content.size < 64 << 10 {
+            return content.stream(objects, io::sink());
+        }
+        // A whole-file hash alone cannot authenticate the chunk references
+        // in another manifest. Include lengths, order and multiplicity.
+        let mut hash = Sha256::new();
+        serde_json::to_writer(&mut hash, content)?;
+        let key: [u8; 32] = hash.finalize().into();
+        if !self.0.contains(&key) {
+            content.stream(objects, io::sink())?;
+            if self.0.len() < Self::LIMIT {
+                self.0.insert(key);
+            }
+        }
+        Ok(())
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Copy, Clone)]
 #[serde(deny_unknown_fields)]
@@ -181,6 +209,23 @@ fn metadata(path: &Path, dev: u64, mount: u64) -> Result<Metadata> {
         return Ok(meta);
     };
     Err(Error::Unsupported(path.to_owned(), reason))
+}
+
+#[cfg(test)]
+#[test]
+fn a_full_verification_cache_still_checks_uncached_files() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut checked = VerifiedFiles::default();
+    for n in 0..VerifiedFiles::LIMIT {
+        let mut key = [0u8; 32];
+        key[..8].copy_from_slice(&(n as u64).to_le_bytes());
+        checked.0.insert(key);
+    }
+    let file = tmp.path().join("data");
+    fs::write(&file, vec![42; 65536])?;
+    let content = Writer::new(None).capture(&mut File::open(file)?, 65536)?;
+    assert!(checked.verify(tmp.path(), &content).is_err());
+    Ok(())
 }
 
 impl Tree {
@@ -488,10 +533,21 @@ impl Tree {
     }
 
     pub fn verify(&self, objects: &Path) -> Result<()> {
+        self.verify_files(objects, None)
+    }
+
+    pub(crate) fn verify_files(
+        &self,
+        objects: &Path,
+        mut checked: Option<&mut VerifiedFiles>,
+    ) -> Result<()> {
         validate(&self.entries)?;
         for entry in self.entries.values() {
             if let Kind::File(content) = &entry.kind {
-                content.stream(objects, io::sink())?;
+                match checked.as_deref_mut() {
+                    Some(files) => files.verify(objects, content)?,
+                    None => content.stream(objects, io::sink())?,
+                }
             }
         }
         Ok(())

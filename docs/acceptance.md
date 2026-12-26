@@ -427,6 +427,8 @@ Whole-scope CPU milliseconds include the driver, monitor and descendants. Each m
 
 Beginning differs from the subsequent unchanged snapshots. Launch and Stop have visible fixed costs. Retained count affected full verification most clearly; these measurements do not establish that it caused the earlier short-batch overhead. Each pass still checks every manifest and its computed tree hashes. Within that locked pass only, identical trees reuse verified file objects. This does not skip changed trees, session checks, Restore preimages or verification on a later invocation. Do not extrapolate to histories with different contents at every point.
 
+A separate release-library microbenchmark measured `verify_all` wall time across five retained points sharing a 2 MiB pseudorandom file. With a different one-byte edit at every point, the median fell from 10.33 to 2.17 ms; for identical trees it was 2.21 and 2.22 ms (seven calls after warmup, local temporary filesystem). This measures neither startup nor Stop. Within a single locked pass, Bay now remembers up to 2,048 verified file descriptors for files of at least 64 KiB, including the whole digest and every ordered chunk address and length. A new invocation checks the data again. Changed trees still undergo structure and digest checks. Tests cover a reordered middle checkpoint in both traversal directions, a full cache and damage between invocations.
+
 The original short-session measurement on the optimized build still exceeded 5%: 155.426 ms native versus 194.925 ms Draft including startup and Stop.
 
 #### Same-kit checks and remaining blockers
