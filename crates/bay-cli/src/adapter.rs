@@ -713,7 +713,7 @@ impl Job<'_> {
             deadline: exec.deadline,
             limit: exec.limit,
             cancelled: &|| {
-                emergency.set(stop.requested().unwrap_or(true));
+                emergency.set(stop.requested(&scope).unwrap_or(true));
                 emergency.get() || cancel.try_exists().unwrap_or(true)
             },
             clear: &|| scope.clear().map_err(io::Error::other),
@@ -729,6 +729,11 @@ impl Job<'_> {
         record.state = State::Lost;
         runtime::require_routes(self.cfg, broker.as_ref())?;
         let output = api::run(&mut command, exec.input, control)?;
+        // A child may exit between the pump's cancellation polls.
+        if !emergency.get() {
+            emergency.set(stop.emergency()?);
+        }
+        drop(stop);
         drop(command);
         let admitted = io::Read::read(&mut ready, &mut [0u8; 1])? == 1;
         scope.account(&mut record.usage);
@@ -743,7 +748,7 @@ impl Job<'_> {
         if !emergency.get() {
             record.checkpoint = runtime::finish(self.ws, self.cfg, false, None)?;
         }
-        record.state = if output.cancelled {
+        record.state = if output.cancelled || emergency.get() {
             State::Cancelled
         } else if output.timed_out {
             State::TimedOut

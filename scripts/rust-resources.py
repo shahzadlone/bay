@@ -340,6 +340,55 @@ def exercise(bay, root, delegated):
         occupancy('absent', epoch=fresh['run_epoch'])
         run('stop', 'meter')
         stopped()
+        # Queue a partial observer and Stop before the child exits. Only the
+        # disposable batch controller is paused, never its workload or our scope.
+        folder = os.open(ws, os.O_DIRECTORY)
+        try:
+            for abort in (False, True):
+                ready = ws / 'project/batch-ready'
+                done = ws / 'project/batch-done'
+                before = run('checkpoint', 'list', '--id', ident)
+                process = subprocess.Popen([bay, 'exec', ident, '--', 'sh', '-c',
+                                            'touch batch-ready; while ! test -f batch-done; do sleep 0.01; done'],
+                                           env=env, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                def wait_until(predicate):
+                    deadline = time.monotonic() + 5
+                    while not predicate():
+                        assert time.monotonic() < deadline
+                        time.sleep(.01)
+                try:
+                    wait_until(ready.exists)
+                    batch = read()
+                    assert batch['state'] == 'observed' and batch['run_epoch'] != fresh['run_epoch']
+                    with socket.socket(socket.AF_UNIX) as observer, socket.socket(socket.AF_UNIX) as stop:
+                        if abort:
+                            os.kill(process.pid, signal.SIGSTOP)
+                            os.waitpid(process.pid, os.WUNTRACED)
+                        observer.connect(f'/proc/self/fd/{folder}/batch-metrics.sock')
+                        observer.sendall(b'resources ')
+                        if abort:
+                            stop.settimeout(3)
+                            stop.connect(f'/proc/self/fd/{folder}/batch.sock')
+                            stop.sendall(f'emergency-stop {binding["owner"]} {ident}\n'.encode())
+                        done.touch()
+                        if abort:
+                            group = Path((ws / 'scope').read_text())
+                            wait_until(lambda: 'populated 0' in (group / 'cgroup.events').read_text())
+                            os.kill(process.pid, signal.SIGCONT)
+                            assert stop.recv(256).startswith(b'stopping batch')
+                        assert (process.wait(timeout=5) != 0) == abort
+                finally:
+                    if process.poll() is None:
+                        os.kill(process.pid, signal.SIGCONT)
+                        done.touch()
+                    process.communicate(timeout=5)
+                assert (before == run('checkpoint', 'list', '--id', ident)) == abort
+                assert not (ws / 'batch-metrics.sock').exists()
+                stopped()
+                ready.unlink()
+                done.unlink()
+        finally:
+            os.close(folder)
         def trash(action):
             cmd = ['trash', action, ident]
             run(*cmd, '--confirm', json.loads(run(*cmd, '-n'))['plan_id'])

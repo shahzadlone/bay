@@ -1141,6 +1141,48 @@ fn active_scope(workspace: &std::path::Path) -> std::path::PathBuf {
 
 const WAIT: &str = "sleep 20 & touch running; wait";
 
+fn observe_active_batch(host: &Host, scope: &std::path::Path) {
+    use bay_execution::resources::{FEATURE, State as Reading};
+    let owner = host.cli(&["owner"]);
+    let generation =
+        serde_json::from_str::<serde_json::Value>(&host.cli(&["status", "trial", "--json"]))
+            .unwrap()["generation"]
+            .as_u64()
+            .unwrap();
+    let mut reader = host.pipe(&["resources", &host.id.to_string()], FEATURE);
+    let first = reader
+        .client
+        .resources(&owner, host.id, generation)
+        .unwrap();
+    assert_eq!(first.state, Reading::Observed);
+    assert_eq!(
+        scope.file_name().unwrap().to_str().unwrap(),
+        format!("bay-{}", first.run_epoch.unwrap())
+    );
+    assert!(first.scope.unwrap().processes.is_some_and(|n| n >= 2));
+    use std::os::fd::AsRawFd;
+    let dir = fs::File::open(host.workspace()).unwrap();
+    let endpoint = format!("/proc/self/fd/{}/batch-metrics.sock", dir.as_raw_fd());
+    let mut stale = std::os::unix::net::UnixStream::connect(&endpoint).unwrap();
+    writeln!(stale, "resources {owner} {} {}", host.id, generation + 1).unwrap();
+    stale
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .unwrap();
+    let mut buf = [0u8; 64];
+    assert_eq!(std::io::Read::read(&mut stale, &mut buf).unwrap(), 0);
+    for input in [
+        format!("resources {owner} {} {generation}\n", host.id),
+        "invalid".into(),
+    ] {
+        let mut socket = std::os::unix::net::UnixStream::connect(&endpoint).unwrap();
+        socket.write_all(input.as_bytes()).unwrap();
+    }
+    let cli = host.cli(&["resources", "trial", "--json"]);
+    assert!(!cli.contains("sleep") && !cli.contains("running"));
+    let next: bay_execution::resources::Sample = serde_json::from_str(&cli).unwrap();
+    assert_eq!(next, first);
+}
+
 #[test]
 fn emergency_batch_requires_owner_and_never_saves_on_stop() {
     let host = Host::new();
@@ -1150,6 +1192,7 @@ fn emergency_batch_requires_owner_and_never_saves_on_stop() {
     let action = exec(&target, op, WAIT, 15000);
     let reader = std::thread::spawn(move || pipe.call(action, &[]).0);
     let scope = active_scope(&host.workspace());
+    observe_active_batch(&host, &scope);
     let owner = host.dir.path().join("state/owner");
     let original = fs::read(&owner).unwrap();
     fs::write(&owner, Uuid::new_v4().simple().to_string()).unwrap();
@@ -1212,6 +1255,7 @@ fn sweep_stops_trial_and_exec_despite_invalid_sibling_but_not_other_registry() {
     let mut unrelated = launch(&foreign);
     let scope = active_scope(&host.workspace());
     let other = active_scope(&foreign.workspace());
+    observe_active_batch(&host, &scope);
     let invalid = host.dir.path().join("state/workspaces/bad");
     fs::create_dir(&invalid).unwrap();
     let report = host

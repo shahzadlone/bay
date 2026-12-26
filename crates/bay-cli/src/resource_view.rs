@@ -51,7 +51,7 @@ pub(crate) fn sample(ws: &Path, cfg: &Config) -> Sample {
     if cfg.barrier.private_kernel() {
         return resources::unavailable(cfg.id, Reason::Unsupported);
     }
-    let Ok(mut stream) = runtime::connect(ws) else {
+    let Ok(mut stream) = runtime::connect(ws).or_else(|_| runtime::batch::observe(ws)) else {
         return if runtime::state(ws) == "stopped" {
             resources::stopped(cfg.id)
         } else {
