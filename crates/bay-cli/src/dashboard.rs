@@ -6,22 +6,23 @@ use crate::{
 use crossterm::{
     cursor,
     event::{self, Event, KeyCode, KeyEventKind},
-    execute,
-    terminal::{self, Clear, ClearType},
+    execute, terminal,
 };
 use serde_json::{Value, json};
 use std::{
-    io::{self, IsTerminal, Write},
+    io::{self, IsTerminal},
     path::Path,
     thread,
 };
 
 mod access;
+pub(crate) use access::omp_readiness;
 mod confirmation;
 mod details;
 mod exchange;
 mod history;
 mod refresh;
+mod view;
 use refresh::{Inventory, Monitor};
 
 fn local(ws: &Path, cfg: &Config, live: bool) -> Value {
@@ -30,7 +31,7 @@ fn local(ws: &Path, cfg: &Config, live: bool) -> Value {
     } else {
         "unknown".into()
     };
-    json!({"version":2,"id":cfg.id,"name":cfg.name,"phase":phase,"barrier":cfg.barrier.kind,"image":cfg.barrier.image,"mode":cfg.workspace.mode,"network":cfg.network.mode,"binding":cfg.workspace.binding,"entry_kind":cfg.entry.kind,"generation":cfg.generation})
+    json!({"version":2,"id":cfg.id,"name":cfg.name,"phase":phase,"phase_observed":live,"barrier":cfg.barrier.kind,"image":cfg.barrier.image,"mode":cfg.workspace.mode,"network":cfg.network.mode,"binding":cfg.workspace.binding,"entry_kind":cfg.entry.kind,"generation":cfg.generation})
 }
 
 pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bool) -> Result<()> {
@@ -177,9 +178,6 @@ fn name(row: &Value) -> &str {
     row["name"].as_str().unwrap_or_else(|| text(row, "id"))
 }
 fn line(row: &Value) -> String {
-    line_with_git(row, "—")
-}
-fn line_with_git(row: &Value, fallback: &str) -> String {
     if row["unavailable"] == true {
         return format!("Unavailable · {} · check bay.lock", text(row, "id"));
     }
@@ -204,15 +202,15 @@ fn line_with_git(row: &Value, fallback: &str) -> String {
         mode,
         text(row, "phase"),
         text(row, "network"),
-        row["git"].as_str().unwrap_or(fallback)
+        text(row, "git")
     )
 }
 
 pub(crate) fn list(root: &Path, args: &[String]) -> Result<()> {
     require!(
         args.iter()
-            .all(|v| matches!(v.as_str(), "--json" | "--git")),
-        "list [--json] [--git]"
+            .all(|v| matches!(v.as_str(), "--json" | "--git" | "--runtime")),
+        "list [--json] [--runtime] [--git]"
     );
     let json = args.iter().any(|s| s == "--json");
     let git = args.iter().any(|s| s == "--git");
@@ -220,7 +218,8 @@ pub(crate) fn list(root: &Path, args: &[String]) -> Result<()> {
         println!("{}", serde_json::to_string(&bay_core::list(root)?)?);
         return Ok(());
     }
-    let items = rows(root, !json || git, git, false)?;
+    let live = !json || git || args.iter().any(|s| s == "--runtime");
+    let items = rows(root, live, git, false)?;
     if json {
         println!("{}", serde_json::to_string(&items)?);
     } else {
@@ -315,13 +314,15 @@ impl Filters {
     const MODES: [&str; 3] = ["all", "copy", "original"];
     const BARRIERS: [&str; 6] = ["all", "process", "container", "gvisor", "microvm", "fullvm"];
 
+    fn attention(row: &Value) -> bool {
+        matches!(text(row, "phase"), "unknown" | "failed" | "maintenance")
+            || matches!(text(row, "settings_review"), "pending" | "unavailable")
+    }
+
     fn matches(&self, row: &Value) -> bool {
         let phase = match Self::PHASES[self.phase] {
             "all" => true,
-            "attention" => {
-                matches!(text(row, "phase"), "unknown" | "failed" | "maintenance")
-                    || matches!(text(row, "settings_review"), "pending" | "unavailable")
-            }
+            "attention" => Self::attention(row),
             status => row["phase"] == status,
         };
         let barrier = if row["version"] == 2 {
@@ -342,12 +343,15 @@ impl Filters {
             _ => unreachable!(),
         }
     }
+}
 
-    fn header(&self) -> String {
+impl std::fmt::Display for Filters {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.phase == 0 && self.mode == 0 && self.barrier == 0 {
-            return String::new();
+            return Ok(());
         }
-        format!(
+        write!(
+            f,
             "  f:{} m:{} v:{}",
             Self::PHASES[self.phase],
             ["all", "Draft", "Live"][self.mode],
@@ -742,7 +746,8 @@ fn choose(
     notice: &mut String,
     monitor: &mut Monitor<'_, '_>,
 ) -> Result<&'static str> {
-    let mut out = io::stdout();
+    let mut view = view::View::new();
+    let mut filtered = Vec::new();
     let mut pending: Option<&'static str> = None;
     let mut effect = String::new();
     let mut clients = false;
@@ -752,23 +757,18 @@ fn choose(
             monitor.advance(inventory, selection)?;
         }
         let items = &inventory.items;
-        let (width, height) = terminal::size()?;
-        let lines = usize::from(height.saturating_sub(13)).max(1);
-        let compact = width < 60 || height < 12;
+        view.size = terminal::size()?;
+        let compact = view.compact();
         if compact {
             pending = None;
             selection.save_review = None;
         }
-        let filtered: Vec<_> = items
-            .iter()
-            .enumerate()
-            .filter(|(_, v)| selection.matches(v))
-            .collect();
-        let pos = filtered
-            .iter()
-            .position(|(index, _)| Some(*index) == selection.index);
+        filtered.clear();
+        filtered.extend((0..items.len()).filter(|&i| selection.matches(&items[i])));
+        let pos = filtered.iter().position(|&i| Some(i) == selection.index);
+        let selected = pos.map(|p| &items[filtered[p]]);
         if let Some(op) = pending.take() {
-            let row = filtered[pos.unwrap()].1;
+            let row = selected.unwrap();
             if confirmation::review(
                 row,
                 op,
@@ -784,117 +784,21 @@ fn choose(
             selection.label = None;
             continue;
         }
-        execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
-        writeln!(
-            out,
-            " BAY   Workspaces  {}/{}  /{}{}\r\n\r",
-            filtered.len(),
-            items.len(),
-            selection.query,
-            selection.filters.header()
-        )?;
-        if items.is_empty() {
-            writeln!(out, " No workspaces · bay enroll --help\r")?;
-        } else if filtered.is_empty() {
-            writeln!(out, " No matches · Esc cancels search or clears filters\r")?;
-        }
-        let mut clipped_git = None;
-        for (i, (index, row)) in filtered
-            .iter()
-            .enumerate()
-            .skip((pos.unwrap_or(0) / lines) * lines)
-            .take(lines)
-        {
-            let label = inventory.label(*index);
-            let content = line_with_git(row, label);
-            let cut = content
-                .chars()
-                .take(width.saturating_sub(4).into())
-                .collect::<String>();
-            if Some(i) == pos && cut.len() != content.len() {
-                clipped_git = Some(label);
-            }
-            writeln!(out, " {} {cut}\r", if Some(i) == pos { ">" } else { " " })?;
-        }
-        let selected = pos.map(|p| filtered[p].1);
-        if let Some(row) = selected {
-            writeln!(
-                out,
-                "\r\n {} · {} · Preferences: {}\r",
-                text(row, "id"),
-                text(row, "entry_kind"),
-                text(row, "settings_review")
-            )?;
-            if let Some(label) = clipped_git {
-                writeln!(out, " Repository: {label}\r")?;
-            }
-            if let Some(at) = selection.index.and_then(|i| inventory.git_time(i)) {
-                writeln!(out, " Git observed: {at} · local only\r")?;
-            }
-            if let Some(all) = inventory.trials.as_deref() {
-                let mut count = 0;
-                let mut expired = 0;
-                for trial in all.iter().filter(|v| v["trial"]["parent"] == row["id"]) {
-                    count += 1;
-                    expired += usize::from(trial["expired"] == true);
-                }
-                if count > 0 {
-                    writeln!(
-                        out,
-                        " Trials: {count} retained · {expired} expired · bay trial list\r"
-                    )?;
-                }
-            } else {
-                writeln!(out, " Trial status unavailable · bay trial list\r")?;
-            }
-            if row["unavailable"] == true {
-                writeln!(
-                    out,
-                    " Cannot read approved settings · check bay.lock and ownership\r"
-                )?;
-            } else if row["mode"] == "original" {
-                writeln!(
-                    out,
-                    " Live Mode — Original Workspace · Edits immediately change {}\r",
-                    row["binding"]
-                )?;
-            } else if row["version"] == 2 {
-                writeln!(
-                    out,
-                    " Draft Mode — Copy Workspace · Edits stay private until Apply\r"
-                )?;
-            }
-        }
-        if prior_search.is_some() {
-            writeln!(
-                out,
-                " Find by name, ID or entry · Enter keep · Esc cancel\r"
-            )?;
-        } else if compact {
-            writeln!(out, " Read only · enlarge for actions · ? keys · q quit\r")?;
-        } else if let Some(warning) = inventory.warning() {
-            writeln!(out, " {warning} · q quit\r")?;
-        } else if items.is_empty() {
-            writeln!(out, " n from folder · E empty Draft · ? keys · q quit\r")?;
-        } else if selected.is_some_and(|row| row["unavailable"] == true) {
-            writeln!(
-                out,
-                " Read only · j/k select a workspace · R retry · q quit\r"
-            )?;
-        } else if pos.is_none() && !filtered.is_empty() {
-            writeln!(
-                out,
-                " No selection · j/k select a workspace · / find · R refresh · q quit\r"
-            )?;
-        } else {
-            writeln!(
-                out,
-                " Enter open  n new  p plan  r routes  s/S start/stop  w watch  c/C save/+stop  h history  a/b Apply/Absorb  / find  f/m/v filters  R refresh  ? keys  q quit\r"
+        if monitor.visible() {
+            view.draw(
+                inventory,
+                selection,
+                &filtered,
+                pos,
+                notice,
+                prior_search.is_some(),
             )?;
         }
-        write!(out, " {notice}")?;
-        out.flush()?;
-        let Some(Event::Key(key)) = monitor.read(inventory, false)? else {
+        let event = monitor.read(inventory, false)?;
+        if event.is_some() || !monitor.visible() {
+            view.invalidate();
+        }
+        let Some(Event::Key(key)) = event else {
             continue;
         };
         if key.kind != KeyEventKind::Press {
@@ -908,6 +812,19 @@ fn choose(
                 return Ok("quit");
             }
             continue;
+        }
+        if prior_search.is_none()
+            && matches!(
+                key.code,
+                KeyCode::Up
+                    | KeyCode::Down
+                    | KeyCode::Home
+                    | KeyCode::End
+                    | KeyCode::Esc
+                    | KeyCode::Char('/' | 'j' | 'k' | 'f' | 'm' | 'v')
+            )
+        {
+            notice.clear();
         }
         if prior_search.is_some() {
             match key.code {
@@ -944,6 +861,15 @@ fn choose(
                 continue;
             }
             KeyCode::Char('?') => return Ok("help"),
+            KeyCode::Char('!') if inventory.warning().is_some() || !notice.is_empty() => {
+                let text = inventory
+                    .warning()
+                    .unwrap_or(notice)
+                    .escape_debug()
+                    .to_string();
+                details::pager("Last notice", &text)?;
+                continue;
+            }
             KeyCode::Char('/') => {
                 let identity = selected.map(|row| (row["id"].clone(), row["owner"].clone()));
                 prior_search = Some(PriorSearch {
@@ -972,15 +898,15 @@ fn choose(
                 return Ok("new");
             }
             _ if filtered.is_empty() => (),
-            KeyCode::Home => selection.index = Some(filtered[0].0),
-            KeyCode::End => selection.index = Some(filtered[filtered.len() - 1].0),
+            KeyCode::Home => selection.index = Some(filtered[0]),
+            KeyCode::End => selection.index = filtered.last().copied(),
             KeyCode::Up | KeyCode::Char('k') => {
                 let index = pos.map_or(filtered.len() - 1, |p| p.saturating_sub(1));
-                selection.index = Some(filtered[index].0);
+                selection.index = Some(filtered[index]);
             }
             KeyCode::Down | KeyCode::Char('j') => {
                 let index = pos.map_or(0, |p| (p + 1).min(filtered.len() - 1));
-                selection.index = Some(filtered[index].0);
+                selection.index = Some(filtered[index]);
             }
             _ if inventory.warning().is_some() || pos.is_none() => (),
             _ if selected.is_some_and(|row| row["unavailable"] == true) => (),
@@ -1015,7 +941,7 @@ fn choose(
             },
             KeyCode::Char('C') if rust => pending = Some("checkpoint-stop"),
             KeyCode::Char('w') => pending = Some("watch"),
-            KeyCode::Char('h') => return Ok("history"),
+            KeyCode::Char('h') if rust => return Ok("history"),
             KeyCode::Char('a') if rust => return Ok("apply"),
             KeyCode::Char('b') if rust => return Ok("absorb"),
             _ => (),

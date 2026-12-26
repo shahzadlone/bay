@@ -11,7 +11,7 @@ pub(super) fn label() -> Result<Option<String>> {
         "Label",
     )
 }
-use super::{current, modal_event, name, text};
+use super::{current, details::pager, modal_event, name, text};
 use crate::Result;
 use bay_history::Point;
 use crossterm::{
@@ -22,9 +22,12 @@ use crossterm::{
 };
 use serde_json::Value;
 use std::{
+    env,
+    fmt::Write as _,
     io::{self, Write},
     path::Path,
 };
+use time::OffsetDateTime;
 
 pub(super) fn review_key(size: (u16, u16)) -> Result<Option<KeyCode>> {
     loop {
@@ -110,6 +113,11 @@ fn storage(ws: &Path) -> Result<()> {
     let inodes = details
         .available_inodes
         .map_or_else(|| "unknown".into(), |n| n.to_string());
+    let size @ (width, height) = terminal::size()?;
+    require!(
+        width >= 60 && height >= 12,
+        "Enlarge terminal for storage details"
+    );
     let mut out = io::stdout().lock();
     execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
     writeln!(out, " BAY / History / Storage (bytes)\r")?;
@@ -119,19 +127,17 @@ fn storage(ws: &Path) -> Result<()> {
         " Points with encrypted sessions: {}\r",
         usage.session_points
     )?;
+    writeln!(out, " Retention: {} / {budget}\r", usage.charged_bytes)?;
     writeln!(
         out,
-        " Charged to retention: {} / {budget}\r",
-        usage.charged_bytes
-    )?;
-    writeln!(
-        out,
-        " Rolling only: {} (encoded bytes, not free space)\r",
+        " Rolling only: {} (not free space)\r",
         details.rolling_only_bytes
     )?;
+    // Leave room for two 20-digit counters in the narrow layout.
+    let gap = if width < 66 { "\r\n   " } else { " " };
     writeln!(
         out,
-        " Undo only: {} ({} receipts)\r",
+        " Undo only: {}{gap}({} receipts)\r",
         details.undo_only_bytes, details.receipts
     )?;
     writeln!(
@@ -141,16 +147,17 @@ fn storage(ws: &Path) -> Result<()> {
     )?;
     writeln!(
         out,
-        " Filesystem available: {} bytes / {inodes} inodes\r",
+        " Filesystem available: {} bytes\r\n Available inodes: {inodes}\r",
         usage.available_bytes
     )?;
     writeln!(out, " Cleanup pending: {}\r", details.cleanup_pending)?;
-    writeln!(
+    write!(
         out,
-        " Shared blocks may not be freed by deletion. Any key returns.\r"
+        " Deletion may not free shared blocks. Any key returns."
     )?;
     out.flush()?;
-    while !matches!(modal_event()?, Event::Key(k) if k.kind == KeyEventKind::Press) {}
+    drop(out);
+    let _ = review_key(size)?;
     Ok(())
 }
 
@@ -174,7 +181,6 @@ fn verify(root: &Path, row: &Value, point: &Point) -> Result<()> {
 }
 
 fn inherited(root: &Path, row: &Value, ws: &Path, verify: bool) -> Result<String> {
-    use std::fmt::Write;
     let _lock = crate::store::lock(ws)?;
     let cfg = current(root, row)?;
     require!(
@@ -241,6 +247,157 @@ impl Filter {
     }
 }
 
+fn help(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
+    let mut keys = String::from(
+        "j/k or arrows   Move between checkpoints.\n\
+         PgUp/PgDn       Move one page.\n\
+         Enter           Details, Unix seconds and full notice.\n\
+         R               Reload, keeping the selected point.\n\
+         s               Inspect storage and retention.\n\
+         Esc or q        Back to the library.\n\n\
+         Press the same filter again to show all.\n\
+         f   Same event as the selected checkpoint.\n\
+         S   Checkpoints with encrypted conversations.\n\
+         !   Conversation capture issues.\n",
+    );
+    if row["phase"] == "stopped" {
+        let cfg = current(root, row)?;
+        keys.push_str(
+            "\nSome reviews need a larger terminal.\n\
+             c   Review a save and choose what to include.\n\
+             C   Save with a label.\n\
+             v   Verify saved contents.\n",
+        );
+        if point.pinned {
+            keys.push_str("p   Review unpinning and possible expiration.\n");
+        } else if cfg.checkpoints.allow_pinning {
+            keys.push_str("p   Review pinning outside rolling retention.\n");
+        }
+        if ws.join("fork.json").try_exists()? {
+            keys.push_str("A   Browse inherited checkpoints.\nV   Verify ancestry.\n");
+        }
+        if point.coverage == "paired" {
+            keys.push_str("d   Compare the saved host and Draft.\n");
+        }
+        if cfg.workspace.original().is_some() {
+            keys.push_str("\nLIVE: Restore and Undo replace host files.\n");
+        } else if cfg.workspace.exchange
+            && cfg.workspace.source.is_some()
+            && point.tree_sha256.is_some()
+        {
+            keys.push_str("a   Review Apply of one saved file to the HOST.\n");
+        }
+        if point.tree_sha256.is_some() {
+            keys.push_str("r   Review Restore.\nt   Review restoring one path.\n");
+        }
+        keys.push_str("u   Review Undo of the latest restore, if any.");
+    } else {
+        keys.push_str("\nStop the workspace before saving or recovering.");
+    }
+    pager("History / Keys", &keys)
+}
+
+fn summary(p: &Point, live: bool, message: &str) -> String {
+    let mut out = String::new();
+    match i64::try_from(p.created_at)
+        .ok()
+        .and_then(|seconds| OffsetDateTime::from_unix_timestamp(seconds).ok())
+    {
+        Some(t) => write!(
+            out,
+            " {} {:02}:{:02}:{:02} UTC",
+            t.date(),
+            t.hour(),
+            t.minute(),
+            t.second()
+        )
+        .unwrap(),
+        None => out.push_str(" UTC time unavailable"),
+    }
+    writeln!(
+        out,
+        "   {} bytes\n ID: {}",
+        p.logical_bytes,
+        p.id.escape_default()
+    )
+    .unwrap();
+    if let Some(reason) = &p.reason {
+        let explicit = if p.explicit_stop { " (explicit)" } else { "" };
+        writeln!(out, " Reason: {}{explicit}", reason.escape_default()).unwrap();
+    }
+    if let Some(issue) = &p.session_issue {
+        // The code can be 48 characters. Keep both warnings intact at 60 columns.
+        if issue.len() <= 20 {
+            writeln!(
+                out,
+                " WARNING: Conversation not saved ({}).\n Workspace files are available.",
+                issue.escape_default()
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                out,
+                " WARNING: Conversation not saved. Files are available.\n Issue: {}",
+                issue.escape_default()
+            )
+            .unwrap();
+        }
+    } else if p.session {
+        out.push_str(" Last turn: outcome unknown. Check actual file changes.\n");
+        out.push_str(if p.pinned {
+            " Session pinned: exempt from rolling retention.\n"
+        } else if p.protected {
+            " Session protected: exempt while protected.\n"
+        } else {
+            " Rolling session: later saves can expire this conversation.\n"
+        });
+    }
+    if live {
+        out.push_str(" LIVE: Restore and Undo replace files in the host folder.\n");
+    }
+    if !message.is_empty() {
+        writeln!(out, " {}", message.trim().escape_default()).unwrap();
+    }
+    out
+}
+
+fn inspect(p: &Point, mut summary: String) -> Result<()> {
+    writeln!(
+        summary,
+        "\nUnix time {} (seconds)\nEvent: {}\nCoverage: {}\nConsistency: {}\nLogical bytes: {}",
+        p.created_at,
+        p.cause.escape_default(),
+        p.coverage,
+        p.consistency,
+        p.logical_bytes
+    )
+    .unwrap();
+    if let Some(label) = &p.label {
+        writeln!(summary, "Label: {}", label.escape_default()).unwrap();
+    }
+    pager("History / Details", &summary)
+}
+
+fn shortcuts(width: usize, stopped: bool, point: &Point) -> String {
+    const BACK: &str = "  ? keys  Esc back";
+    let mut keys = String::from(" j/k move  Enter details");
+    let review = stopped && width >= 78;
+    for (available, hint) in [
+        (review, "  c save"),
+        (review && point.tree_sha256.is_some(), "  r restore"),
+        (review, "  C named save"),
+        (stopped, "  v verify"),
+        (true, "  s storage"),
+        (true, "  R reload"),
+    ] {
+        if available && keys.len() + hint.len() + BACK.len() <= width {
+            keys.push_str(hint);
+        }
+    }
+    keys.push_str(BACK);
+    keys
+}
+
 fn draw(
     row: &Value,
     points: &[Point],
@@ -248,79 +405,127 @@ fn draw(
     filtered: Filter,
     message: &str,
 ) -> Result<usize> {
-    let (width, height) = terminal::size()?;
-    let p = &points[at];
-    let details = u16::from(p.session) + u16::from(p.session_issue.is_some());
-    let page = usize::from(height.saturating_sub(8 + details)).max(1);
+    let (cols, rows) = terminal::size()?;
+    let width = usize::from(cols.saturating_sub(1));
     let mut out = io::stdout().lock();
     execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
-    let mut line = |s: &str| {
-        writeln!(
+    if cols < 60 || rows < 12 {
+        write!(
             out,
-            "{}\r",
-            s.escape_default()
-                .take(usize::from(width.saturating_sub(1)))
-                .collect::<String>()
-        )
+            "{:.width$}",
+            " Esc back | History read only | Enlarge to 60x12"
+        )?;
+        out.flush()?;
+        return Ok(0);
+    }
+
+    let p = &points[at];
+    let details = summary(p, row["mode"] == "original", message);
+    // Three header lines, up to seven detail lines and a fixed footer.
+    let bottom = usize::from(rows) - 1;
+    let page = bottom - 3 - details.lines().count();
+    let start = at / page * page;
+    let visible = &points[start..(start + page).min(points.len())];
+    let styled =
+        env::var_os("NO_COLOR").is_none() && env::var_os("TERM").is_none_or(|term| term != "dumb");
+    // All variable text is printable ASCII or escaped before measuring.
+    const BOLD: &str = "\x1b[1m";
+    const SELECTED: &str = "\x1b[7m";
+    let mut paint = |y: usize, style: &str, text: &str| -> io::Result<()> {
+        write!(out, "{}", cursor::MoveTo(0, y as u16))?;
+        let styled = styled && !style.is_empty();
+        if styled {
+            write!(out, "{style}")?;
+        }
+        if text.len() > width {
+            write!(out, "{}...", &text[..width - 3])?;
+        } else if styled && style == SELECTED {
+            write!(out, "{text:<width$}")?;
+        } else {
+            write!(out, "{text}")?;
+        }
+        if styled {
+            write!(out, "\x1b[0m")?;
+        }
+        Ok(())
     };
-    line(&format!(
-        " BAY / History   {}   {}/{}",
-        name(row),
-        at + 1,
-        points.len()
-    ))?;
-    match filtered {
-        Filter::All => line(" Saved checkpoints only. f event  S sessions  ! session issues")?,
-        Filter::Cause => line(&format!(" Cause: {}   f show all", p.cause))?,
-        Filter::Sessions => line(" Encrypted conversation checkpoints   S show all")?,
-        Filter::Issues => line(" Conversation capture issues   ! show all")?,
+    let mut line = format!(" BAY / History   {}/{}   ", at + 1, points.len());
+    let project = name(row);
+    let room = width.saturating_sub(line.len());
+    if project.len() > room && room > 3 {
+        let tail = (room - 3) / 2;
+        write!(
+            line,
+            "{}...{}",
+            &project[..room - 3 - tail],
+            &project[project.len() - tail..]
+        )
+        .unwrap();
+    } else {
+        line.push_str(project);
     }
-    for (index, p) in points.iter().enumerate().skip(at / page * page).take(page) {
-        let marker = if index == at { '>' } else { ' ' };
-        let protected = if p.protected { " Protected" } else { "" };
-        let pinned = if p.pinned { " Pinned" } else { "" };
-        let session = if p.session {
-            " + encrypted session"
-        } else if p.session_issue.is_some() {
-            " ! conversation not saved"
-        } else {
-            ""
-        };
-        line(&format!(
-            " {marker} #{}  {}{protected}{pinned}  {}{session}  {}",
-            p.sequence,
-            p.cause,
-            p.coverage,
-            p.label.as_deref().unwrap_or_default()
-        ))?;
+    paint(0, BOLD, &line)?;
+    let filter = match filtered {
+        Filter::All => " Saved checkpoints only.  f event  S sessions  ! issues",
+        Filter::Cause => {
+            line.clear();
+            write!(line, " Cause: {}   f show all", p.cause.escape_default()).unwrap();
+            &line
+        }
+        Filter::Sessions => " Encrypted conversation checkpoints   S show all",
+        Filter::Issues => " Conversation capture issues   ! show all",
+    };
+    paint(1, "", filter)?;
+    paint(2, "", "   Point  Event          Coverage   State / Label")?;
+    for (i, point) in visible.iter().enumerate() {
+        let selected = start + i == at;
+        let marker = if selected { '>' } else { ' ' };
+        line.clear();
+        write!(
+            line,
+            " {marker} #{:<5} {}",
+            point.sequence,
+            point.cause.escape_default()
+        )
+        .unwrap();
+        let gap = 25usize.saturating_sub(line.len()).max(1);
+        write!(line, "{:gap$}{:<10}", "", point.coverage).unwrap();
+        if point.protected {
+            line.push_str(" Protected");
+        }
+        if point.pinned {
+            line.push_str(" Pinned");
+        }
+        if point.session {
+            line.push_str(if line.len() + " + encrypted session".len() <= width {
+                " + encrypted session"
+            } else {
+                " + chat"
+            });
+        } else if point.session_issue.is_some() {
+            line.push_str(if line.len() + " ! conversation not saved".len() <= width {
+                " ! conversation not saved"
+            } else {
+                " ! chat"
+            });
+        }
+        // Never let a long label displace or truncate the checkpoint state.
+        if let Some(label) = point.label.as_deref().filter(|_| line.len() + 5 <= width) {
+            write!(line, " {}", label.escape_default()).unwrap();
+        }
+        paint(3 + i, if selected { SELECTED } else { "" }, &line)?;
     }
-    line(&format!(" ID: {}", p.id))?;
-    if p.session {
-        line(if p.pinned {
-            " Session pinned: exempt from rolling retention."
-        } else if p.protected {
-            " Session protected: exempt while this is the protected point."
-        } else {
-            " Rolling session: later saves can expire this conversation."
-        })?;
+    for (i, text) in details.lines().enumerate() {
+        let emphasis = text.starts_with(" WARNING:")
+            || text.starts_with(" LIVE:")
+            || text.starts_with(" Rolling session:");
+        paint(
+            3 + visible.len() + i,
+            if emphasis { BOLD } else { "" },
+            text,
+        )?;
     }
-    if let Some(issue) = &p.session_issue {
-        line(&format!(
-            " WARNING: Conversation not saved ({issue}). Workspace files are available."
-        ))?;
-    }
-    line(&format!(
-        " {} logical bytes | {} | Unix time {}",
-        p.logical_bytes, p.consistency, p.created_at
-    ))?;
-    if let Some(reason) = &p.reason {
-        let explicit = if p.explicit_stop { " (explicit)" } else { "" };
-        line(&format!(" Reason: {reason}{explicit}"))?;
-    }
-    line(
-        " j/k move  c save  C named save  A ancestry  V verify ancestry  a Apply file  r restore  t path  u undo  d pair  s storage  f filter  p pin  v verify  R reload  Esc back",
-    )?;
-    line(message)?;
+    paint(bottom, "", &shortcuts(width, row["phase"] == "stopped", p))?;
     out.flush()?;
     Ok(page)
 }
@@ -346,10 +551,24 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
         if key.kind != KeyEventKind::Press {
             continue;
         }
-        message.clear();
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => return Ok(()),
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => return Ok(()),
+            _ if page == 0 => continue,
+            KeyCode::Char('?') => {
+                help(root, row, &ws, &points[at])?;
+                continue;
+            }
+            KeyCode::Enter => {
+                inspect(
+                    &points[at],
+                    summary(&points[at], row["mode"] == "original", &message),
+                )?;
+                continue;
+            }
+            _ => message.clear(),
+        }
+        match key.code {
             KeyCode::Char(op @ ('c' | 'C')) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
                 match save::review(root, row, &ws, op == 'C') {
                     Ok(Some(status)) => {
@@ -441,7 +660,7 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     )?;
                 }
                 match inherited(root, row, &ws, op == 'V') {
-                    Ok(content) => super::details::pager("Ancestry", &content)?,
+                    Ok(content) => pager("Ancestry", &content)?,
                     Err(e) => message = format!(" Ancestry unavailable: {e}"),
                 }
             }

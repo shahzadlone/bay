@@ -108,9 +108,20 @@ fn conversation(ws: &Path, cfg: &crate::config::Config, phase: &str) -> Result<S
         "Stop before checking cold history".into()
     } else {
         match bay_entry::preview(ws, &cfg.entry.kind, &cfg.entry.path()?) {
-            Ok(Conversation::New) => "New · no selection recorded".into(),
-            Ok(Conversation::AwaitingFirstTurn(id)) => format!("Awaiting first turn · {id}"),
-            Ok(Conversation::Resume(id)) => format!("Resume · {id}"),
+            Ok(Conversation::New) => {
+                return Ok("\nConversation: New · no selection recorded. No saved turn yet.".into());
+            }
+            Ok(Conversation::AwaitingFirstTurn(id)) => {
+                return Ok(format!(
+                    "\nConversation: Awaiting first turn · {id}\nNo saved turn yet."
+                ));
+            }
+            Ok(Conversation::Resume(id)) => match bay_entry::selected(ws, &cfg.entry.kind)? {
+                Some(last) if last != id => format!(
+                    "Last launched or selected · {last}\nWill resume · {id}\nNative switch found. Cold open commits it."
+                ),
+                _ => format!("Will resume · {id}"),
+            },
             Err(bay_entry::Error::Missing) => "Missing history · check bay entry status".into(),
             Err(bay_entry::Error::IncompleteRecord) => {
                 "Unfinished journal · restore or select another conversation".into()
@@ -121,7 +132,9 @@ fn conversation(ws: &Path, cfg: &crate::config::Config, phase: &str) -> Result<S
             Err(_) => "Cannot verify selection · review entry".into(),
         }
     };
-    Ok(format!("\nConversation: {summary}"))
+    Ok(format!(
+        "\nConversation: {summary}\nLast turn: outcome unknown. Check the journal and files before retrying."
+    ))
 }
 
 fn plan(root: &Path, row: &Value) -> Result<String> {
@@ -272,6 +285,22 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
     pager(title, content)
 }
 
+pub(super) fn wrap<'text>(lines: &mut Vec<&'text str>, text: &'text str, width: usize) {
+    for mut line in text.lines() {
+        while let Some((end, _)) = line.char_indices().nth(width) {
+            // Preserve whitespace in paths and labels. A single overwide ID
+            // still has to split, but prose should break between words.
+            let at = line[..end]
+                .rfind(' ')
+                .filter(|&n| n > 0)
+                .map_or(end, |n| n + 1);
+            lines.push(&line[..at]);
+            line = &line[at..];
+        }
+        lines.push(line);
+    }
+}
+
 pub(super) fn pager(title: &str, content: &str) -> Result<()> {
     let mut offset = 0usize;
     let mut lines = Vec::new();
@@ -282,14 +311,7 @@ pub(super) fn pager(title: &str, content: &str) -> Result<()> {
         let page = usize::from(rows.saturating_sub(4)).max(1);
         if width != wrapped_at {
             lines.clear();
-            for line in content.lines() {
-                let mut rest = line;
-                while let Some((end, _)) = rest.char_indices().nth(width) {
-                    lines.push(&rest[..end]);
-                    rest = &rest[end..];
-                }
-                lines.push(rest);
-            }
+            wrap(&mut lines, content, width);
             wrapped_at = width;
         }
         let end = lines.len().saturating_sub(page);

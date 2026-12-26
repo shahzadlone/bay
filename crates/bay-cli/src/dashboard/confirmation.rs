@@ -80,13 +80,7 @@ pub(super) fn review(
     }
     let body = summary(row, op, label, effect);
     let mut lines = Vec::new();
-    for mut line in body.lines() {
-        while let Some((end, _)) = line.char_indices().nth(usize::from(width - 3)) {
-            lines.push(&line[..end]);
-            line = &line[end..];
-        }
-        lines.push(line);
-    }
+    super::details::wrap(&mut lines, &body, usize::from(width - 3));
     let pages = lines.chunks(usize::from(height - 5));
     let total = pages.len();
     let mut page = 0;

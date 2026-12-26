@@ -594,7 +594,321 @@ def retained_drafts(base, state, run, terminal):
         print(f'{name}: two controller losses, setup Stop plus four cycles and {len(retained)} independently extracted points passed')
 
 
-def exercise(base, runsc, pi, soak, *, enrollment=False, joining=False, pi_only=False):
+def exchange_reviews(base, state, run, terminal):
+    host = base / 'publish'
+    host.mkdir(mode=0o700)
+    target = host / 'example'
+    target.write_text('original')
+    source = run('enroll', 'publish', '--from', host, '--quiesced', '--allow-exchange', '--yes')
+    private = state / 'workspaces' / source / 'project/example'
+    private.write_text('approved')
+    point = run('checkpoint', '--id', source)
+    private.write_text('newer')
+    def saved_apply(fd, wait, screen):
+        os.write(fd, b'/publish\rh')
+        wait(point.encode())
+        for step in ('cancel', 'stale', 'conflict', 'commit'):
+            screen.clear()
+            os.write(fd, b'aexample\r')
+            wait(b'Apply / Checkpoint ' + point.encode())
+            wait(b'HOST: ' + bytes(host))
+            wait(b'i Toggle hashes')
+            os.write(fd, b'i')
+            wait(hashlib.sha256(b'approved').hexdigest().encode())
+            if step == 'conflict':
+                wait(b'No write.')
+                os.write(fd, b'A')
+                wait(b'No changes applied')
+                screen.clear()
+                os.write(fd, b'aexample\r')
+                wait(b'k Keep both')
+                os.write(fd, b'kpreserved\r')
+                wait(b'Add incoming file to HOST: preserved')
+                os.write(fd, b'i')
+                wait(b'Review: ')
+                os.write(fd, b'A')
+                wait(b'Applied to host. Receipt:')
+                assert (host / 'preserved').read_text() == 'approved'
+                receipt = re.search(rb'Review: ([0-9a-f]{64})', screen)[1].decode()
+                undo = json.loads(run('undo', receipt, '--id', source, '-n', '--json'))
+                run('undo', '--id', source, '--confirm', undo['plan_id'])
+                assert not (host / 'preserved').exists()
+                assert private.read_text() == 'newer'
+                assert target.read_text() == 'concurrent edit'
+                target.write_text('original')
+                continue
+            wait(b'A confirm Apply to HOST')
+            if step == 'stale':
+                target.write_text('concurrent edit')
+            os.write(fd, b'n' if step == 'cancel' else b'A')
+            if step == 'commit':
+                wait(b'Applied to host. Receipt: ')
+                wait(b'Receipt: ' + re.search(rb'Review: ([0-9a-f]{64})', screen)[1])
+                assert target.read_text() == 'approved'
+            else:
+                wait(b'Cancelled' if step == 'cancel' else b'Apply failed')
+                assert target.read_text() == ('original' if step == 'cancel' else 'concurrent edit')
+            assert private.read_text() == 'newer'
+        os.write(fd, b'q')
+        wait(b'Workspaces')
+    terminal(['-i'], b'Workspaces', saved_apply)
+    rolling = [run('checkpoint', '--id', source) for _ in range(3)]
+    def expiry(fd, wait, screen):
+        os.write(fd, b'/publish\rc')
+        wait(b'Would expire by count: ' + rolling[0].encode())
+        wait(b'Confirm checkpoint?')
+        os.write(fd, b'n')
+        screen.clear()
+        os.write(fd, b'S')
+        wait(b'One Stop checkpoint')
+        wait(b'Would expire by count: ' + rolling[0].encode())
+        wait(b'Confirm stop?')
+        os.write(fd, b'n')
+    terminal(['-i'], b'Workspaces', expiry)
+    assert [p['id'] for p in json.loads(run('checkpoint', 'list', '--id', source))
+            if not p['protected'] and not p['pinned']] == rolling[::-1]
+    def exchange(fd, wait, screen):
+        os.write(fd, b'/publish\r')
+        os.write(fd, b'a')
+        wait(b'> example')
+        screen.clear()
+        os.write(fd, b'\r')
+        wait(b'A confirm Apply to HOST')
+        assert b'+newer' not in screen and b'-approved' not in screen
+        screen.clear()
+        os.write(fd, b'd')
+        wait(b'Local text diff')
+        wait(b'-approved')
+        wait(b'+newer')
+        assert target.read_text() == 'approved'
+        screen.clear()
+        os.write(fd, b'\r')
+        wait(b'A confirm Apply to HOST')
+        os.write(fd, b'\x1b')
+        wait(b'Cancelled')
+        assert target.read_text() == 'approved'
+        def preview(key, prompt):
+            screen.clear()
+            os.write(fd, key + b'example\r')
+            wait(prompt)
+            wait(b'HOST: ' + bytes(host))
+            os.write(fd, b'i')
+            wait(b'Review: ')
+            for label, file in ((b'Host', target), (b'Draft', private)):
+                digest = hashlib.sha256(file.read_bytes()).hexdigest().encode()
+                assert re.search(label + rb': [^\r\n]+' + digest, screen)
+        def interrupt_review(key, prompt, answer, host_text):
+            for start, end in ((b'\x1b[O', b'\x1b[I'), (b'\x1b[200~', b'\x1b[201~')):
+                preview(key, prompt)
+                os.write(fd, start + answer + end)
+                wait(b'Cancelled')
+                assert target.read_text() == host_text and private.read_text() == 'newer'
+        interrupt_review(b'a', b'A confirm Apply to HOST', b'A', 'approved')
+        for confirm in (b'B', b'A'):
+            preview(b'a', b'A confirm Apply to HOST')
+            os.write(fd, confirm)
+            wait(b'Cancelled' if confirm == b'B' else b'Applied to host. Receipt:')
+            assert target.read_text() == ('approved' if confirm == b'B' else 'newer')
+            assert private.read_text() == 'newer'
+        target.write_text('upstream')
+        interrupt_review(b'b', b'B confirm Absorb into DRAFT', b'B', 'upstream')
+        for step in ('wrong key', 'rename', 'accept'):
+            preview(b'b', b'B confirm Absorb into DRAFT')
+            if step == 'rename':
+                run('rename', '--id', source, 'renamed')
+            os.write(fd, b'A' if step == 'wrong key' else b'B')
+            wait({'wrong key': b'Cancelled', 'rename': b'Workspace changed; review again',
+                  'accept': b'Absorbed into Draft. Receipt:'}[step])
+            assert target.read_text() == 'upstream'
+            assert private.read_text() == ('upstream' if step == 'accept' else 'newer')
+            if step == 'rename':
+                wait(b'No matches')
+                os.write(fd, b'/renamed\r')
+                wait(b'/renamed')
+    terminal(['-i'], b'Workspaces', exchange)
+    print('Dashboard: current Apply and Absorb, exact destination, cross-key and stale generation checks passed')
+    target.write_text('host conflict')
+    private.write_text('draft conflict')
+    def keep_both(fd, wait, screen):
+        for key, direction, confirm, dest, incoming in (
+            (b'a', b'HOST', b'A', host, 'draft conflict'),
+            (b'b', b'DRAFT', b'B', private.parent, 'host conflict'),
+        ):
+            copy = dest / 'alternate'
+            def choose():
+                screen.clear()
+                os.write(fd, key + b'example\r')
+                wait(b'k Keep both')
+                screen.clear()
+                os.write(fd, b'i')
+                wait(b'k Keep both')
+                frame = screen.rsplit(b'\x1b[2J', 1)[-1]
+                assert b'Draft ID: ' + source.encode() in frame
+                assert b'HOST: ' + bytes(host) in frame
+                for original in (target, private):
+                    assert hashlib.sha256(original.read_bytes()).hexdigest().encode() in frame
+                assert len(frame.splitlines()) < 24
+                os.write(fd, b'k')
+                wait(b'Unused project-relative sibling path')
+            def alternate():
+                choose()
+                os.write(fd, b'alternate\r')
+                wait(b'Add incoming file to ' + direction + b': alternate')
+                os.write(fd, b'i')
+                wait(b'Review: ')
+                wait(confirm + b' confirm')
+                frame = screen.rsplit(b'\x1b[2J', 1)[-1]
+                assert b'Draft ID: ' + source.encode() in frame
+                assert len(frame.splitlines()) < 24
+            choose()
+            os.write(fd, b'\x1b')
+            wait(b'Cancelled')
+            alternate()
+            os.write(fd, b'B' if key == b'a' else b'A')
+            wait(b'Cancelled')
+            assert not copy.exists()
+            alternate()
+            copy.write_text('occupied')
+            os.write(fd, confirm)
+            wait(b'failed:')
+            assert copy.read_text() == 'occupied'
+            choose()
+            os.write(fd, b'alternate\r')
+            wait(b'unused sibling name')
+            copy.unlink()
+            alternate()
+            os.write(fd, confirm)
+            wait(b'Receipt:')
+            receipt = re.search(rb'Review: ([0-9a-f]{64})', screen)[1].decode()
+            assert copy.read_text() == incoming
+            assert target.read_text() == 'host conflict' and private.read_text() == 'draft conflict'
+            def reversal():
+                screen.clear()
+                os.write(fd, b'e')
+                wait(b'Exchange receipts')
+                wait(receipt.encode())
+                os.write(fd, b'u')
+                wait(b'U confirm Undo')
+                wait(b'Delete alternate')
+                wait(b'Destination: ' + direction)
+                wait(hashlib.sha256(incoming.encode()).hexdigest().encode())
+            reversal()
+            os.write(fd, confirm)
+            wait(b'Cancelled')
+            assert copy.read_text() == incoming
+            reversal()
+            copy.rename(dest / 'held')
+            copy.write_text('later edit')
+            os.write(fd, b'U')
+            wait(b'Exchange review failed:')
+            assert copy.read_text() == 'later edit'
+            (dest / 'held').replace(copy)
+            reversal()
+            os.write(fd, b'U')
+            wait(b'Undo committed')
+            assert not copy.exists()
+            records = json.loads(run('exchange', 'receipts', '--id', source))
+            assert records[0]['undo_of'] == receipt
+            screen.clear()
+            os.write(fd, b'e')
+            wait(b'Exchange receipts')
+            wait(b'Undo of: ' + receipt.encode())
+            os.write(fd, b'j')
+            wait(b'Reversed by: ' + records[0]['id'].encode())
+            assert b'host conflict' not in screen and b'draft conflict' not in screen
+            os.write(fd, b'q')
+            wait(b'Enter open')
+    terminal(['-i', '--id', source], b'Enter open', keep_both, size=(24, 80))
+    print('Keep both: saved and current Apply, Absorb, collision, stale approval and Undo passed')
+    for i in range(8):
+        (private.parent / f'batch{i}').write_text('approved')
+    paths = [arg for i in range(8) for arg in ('--path', f'batch{i}')]
+    batch = json.loads(run('apply', '--id', source, *paths, '-n', '--json'))['plan_id']
+    run('apply', '--id', source, '--confirm', batch)
+    def undo_pages(fd, wait, screen):
+        for answer in (b'U', b'\x1b[200~U\x1b[201~', b'\x1b[O' + b'U' + b'\x1b[I'):
+            screen.clear()
+            os.write(fd, b'eu')
+            wait(b'Page Down to review more')
+            assert b'U confirm Undo' not in screen
+            os.write(fd, answer)
+            wait(b'Cancelled')
+            assert all((host / f'batch{i}').read_text() == 'approved' for i in range(8))
+        screen.clear()
+        os.write(fd, b'eu')
+        wait(b'Delete batch0')
+        wait(b'Page Down to review more')
+        os.write(fd, b'\x1b[6~')
+        wait(b'Delete batch7')
+        wait(b'U confirm Undo')
+        os.write(fd, b'U')
+        wait(b'Undo committed')
+        assert all(not (host / f'batch{i}').exists() for i in range(8))
+    terminal(['-i', '--id', source], b'Enter open', undo_pages, size=(24, 80))
+    config = private.parent.parent / 'bay.toml'
+    config.write_text(config.read_text() + '\n[checkpoints]\nallow_pinning=false\n')
+    approval = run('config', 'refresh', '--id', source, '-n').split('Review ID: ')[1].splitlines()[0]
+    run('config', 'refresh', '--id', source, '--confirm', approval)
+    before_pin = run('checkpoint', 'list', '--id', source)
+    def denied_pin(fd, wait, screen):
+        os.write(fd, b'/renamed\rhp')
+        wait(b'New checkpoint pins disabled')
+        screen.clear()
+        os.write(fd, b'q')
+        wait(b'Workspaces')
+    terminal(['-i'], b'Workspaces', denied_pin)
+    assert run('checkpoint', 'list', '--id', source) == before_pin
+    print('History: saved Apply cancelled, rejected stale host, blocked conflict, committed without rewind')
+    def named(fd, wait, screen):
+        os.write(fd, b'ltemporary\x1b')
+        wait(b'Cancelled')
+        assert run('checkpoint', 'list', '--id', source) == before_pin
+        screen.clear()
+        os.write(fd, b'lcheckpoint offline\r')
+        wait(b'Label: "checkpoint offline"')
+        wait(b'Confirm checkpoint?')
+        os.write(fd, b'y')
+        wait(b'Workspaces')
+    terminal(['-i', '--id', source], b'Workspaces', named)
+    before_pin = run('checkpoint', 'list', '--id', source)
+    assert json.loads(before_pin)[0]['label'] == 'checkpoint offline'
+    def raced_save(fd, wait, screen):
+        os.write(fd, b'/renamed\r')
+        for key in (b'c', b'S', b'C', b'lstale name\r'):
+            screen.clear()
+            os.write(fd, key)
+            wait(b'Confirm ')
+            run('checkpoint', '--id', source)
+            screen.clear()
+            os.write(fd, b'y')
+            wait(b'Checkpoint history or settings changed')
+            run('terminals', '--id', source)
+        screen.clear()
+        os.write(fd, b'lcheckpoint before release\r')
+        wait(b'Label: "checkpoint before release"')
+        wait(b'Confirm checkpoint?')
+        screen.clear()
+        os.write(fd, b'y')
+        wait(b'Workspaces')
+        os.write(fd, b'S')
+        wait(b'Confirm stop?')
+        os.write(fd, b'y')
+        wait(b'stopped')
+    try:
+        run('start', source)
+        terminal(['-i'], b'Workspaces', raced_save)
+        final = json.loads(run('checkpoint', 'list', '--id', source))
+        assert final[0]['sequence'] == json.loads(before_pin)[0]['sequence'] + 6
+        assert final[1]['label'] == 'checkpoint before release'
+        assert all(p.get('label') != 'stale name' for p in final)
+        assert [point['cause'] for point in final[:3]] == ['stop', 'manual', 'manual']
+    finally:
+        if (config.parent / 'control.sock').exists():
+            run('emergency-stop', source)
+    print('Dashboard: concurrent saves cancelled stale Save, Stop and Save + Stop; fresh Save passed')
+
+
+def exercise(base, runsc, pi, soak, *, enrollment=False, joining=False, pi_only=False, exchange_only=False):
     state = base / 'state'
     cwd = base / 'original'
     cwd.mkdir(mode=0o700)
@@ -934,12 +1248,27 @@ def exercise(base, runsc, pi, soak, *, enrollment=False, joining=False, pi_only=
         print('Pi: offline PTYs, encrypted History, native resume, missing-key review and recovery passed')
 
     run('init')
+    if exchange_only:
+        return exchange_reviews(base, state, run, terminal)
     if pi_only:
         exercise_pi()
         return
     # Separate library so later coverage can still start with an empty registry.
     env['BAY_HOME'] = str(base / 'creation')
     run('init')
+    def welcome(fd, wait, screen):
+        wait(b'q quit')
+        assert screen.count(b'n from folder') == 1 and b'0 total' not in screen
+        assert ('╱────┤─────╲'.encode() in screen) == artwork
+        if 'NO_COLOR' in env:
+            assert b'38;5;' not in screen and b'48;5;' not in screen
+    for size, artwork in [((13, 93), False), ((17, 88), True), ((23, 103), True)]:
+        terminal(['-i'], b'Welcome to Bay', welcome, size=size)
+    env['NO_COLOR'] = '1'
+    artwork = False
+    terminal(['-i'], b'Welcome to Bay', welcome)
+    del env['NO_COLOR']
+    env['BAY_PLAIN'] = '1'
     (cwd / '.env.local').write_text('synthetic-private-value')
     def guided(fd, wait, screen):
         def step(keys, marker):
@@ -1058,6 +1387,122 @@ def exercise(base, runsc, pi, soak, *, enrollment=False, joining=False, pi_only=
         finally:
             run('stop')
     print('Naming: explicit suggestion, duplicate, UUID-like, numeric, empty slug and length limits passed')
+    del env['BAY_PLAIN']
+    cwd = base / 'harbor'
+    cwd.mkdir()
+    (cwd / '.env.local').write_text('private-value')
+    (cwd / 'code').write_text('before')
+    prior = json.loads(run('list', '--json'))
+    run(refused=True)
+    def picker(fd, wait, screen):
+        def step(keys, marker):
+            screen.clear()
+            os.write(fd, keys)
+            wait(marker)
+            assert b'private-value' not in screen
+        assert b'Name: harbor' in screen and b'38;5;45m' in screen
+        step(b'\r', b'Where should edits land?')
+        step(b'\x1b[B', b'Absorb brings host edits back in')
+        step(b'\x1b[B', b'Edits and deletions hit the host')
+        step(b'\x1b[A', b'Review Apply')
+        step(b'\r', b'[Space] Continue')
+        step(b'Y', b'[Space] Continue')
+        step(b'f', b'escaped path')
+        wait(b'.env.local')
+        assert b'Create and open' not in screen
+        step(b'\x1b', b'[Space] Continue')
+        step(b'v', b'03 / 03    Settings')
+        step(b'\x1b', b'[Space] Continue')
+        for _ in range(12):
+            step(b' ', b'[Esc] Cancel')
+            if b'Create and open' in screen:
+                break
+        assert b'Create and open' in screen
+        step(b'y', b'Create and open')
+        assert json.loads(run('list', '--json')) == prior
+        step(b'\x1b', b'\x1b[?1049l')
+    terminal([], b'Type to replace', picker, detach=False, size=(13, 93))
+    assert json.loads(run('list', '--json')) == prior
+    for view, expected in [(b'f', b'escaped path'), (b'v', b'03 / 03    Settings')]:
+        for cancel in [b'\x03', b'\x1b[200~Y\x1b[201~', b'\x1b[OY\x1b[I']:
+            def interrupted(fd, wait, screen):
+                os.write(fd, b'\x1b[Atrial\r')
+                wait(b'Where should edits land?')
+                os.write(fd, b'\x1b[B\x1b[B\rYY')
+                wait(b'[Y] Create and open')
+                assert b'Name: trial' in screen and b'LIVE: writes change the host now.' in screen
+                os.write(fd, view)
+                wait(expected)
+                os.write(fd, cancel)
+                wait(b'\x1b[?1049l')
+            terminal([], b'Type to replace', interrupted, detach=False)
+            assert json.loads(run('list', '--json')) == prior
+    env['NO_COLOR'] = '1'
+    def edited(fd, wait, screen):
+        assert b'38;5;' not in screen and b'48;5;' not in screen
+        os.write(fd, b'\x1b[D\x7fx\r')
+        wait(b'Where should edits land?')
+        os.write(fd, b'\r')
+        wait(b'[Y] Create and open')
+        assert b'Name: harbxr' in screen and b'Check possible private input: .env.local' in screen
+        assert b'private-value' not in screen
+        os.write(fd, b'Y')
+        wait(b'Ctrl-]')
+    try:
+        terminal([], b'Type to replace', edited)
+        assert json.loads(run('plan'))['id'] == json.loads(run('plan', 'harbxr'))['id']
+    finally:
+        run('stop')
+    del env['NO_COLOR']
+    for mode, keys in [('live', b'\x1b[B\x1b[B'), ('exchange', b'\x1b[B')]:
+        cwd = base / ('pick-' + mode)
+        cwd.mkdir()
+        def dashboard_create(fd, wait, screen):
+            os.write(fd,b'n')
+            wait(b'Type to replace')
+            os.write(fd,b'guided-' + mode.encode() + b'\r')
+            wait(b'Where should edits land?')
+            os.write(fd,keys + b'\r')
+            wait(b'[Y] Create stopped')
+            if mode == 'live':
+                assert b'LIVE: writes change the host now.' in screen and b'Network: Off' in screen
+            else:
+                assert b'Apply requires separate host approval' in screen
+            os.write(fd,b'Y')
+            wait(b'not started')
+            assert json.loads(run('plan'))['phase'] == 'stopped'
+        terminal(['-i'], b'Workspaces', dashboard_create)
+    cwd = base / 'art'
+    cwd.mkdir()
+    def correct(fd, wait, screen):
+        assert '╱────┤─────╲'.encode() in screen
+        os.write(fd,b'Test\r\x1b[A')
+        wait(b'Names start lowercase.')
+        wait(b' test')
+        os.write(fd,b'\t')
+        wait(b'Name: test')
+        os.write(fd,b'\r')
+        wait(b'Where should edits land?')
+        os.write(fd,b'\x1b')
+    terminal([], b'Type to replace', correct, size=(23, 103), detach=False)
+    cwd = base / 'a—b  c'
+    cwd.mkdir()
+    def exact(fd, wait, screen):
+        os.write(fd, b'\r\r')
+        wait(b'Create and open')
+        assert b'a\\u{2014}b  c' in screen and b'a-b  c' not in screen
+        os.write(fd, b'\x1b')
+    terminal([], b'Type to replace', exact, detach=False)
+    cwd = base / 'compact'
+    cwd.mkdir()
+    def cancel_line(fd, wait, screen):
+        assert b'\x1b[?1049h' not in screen
+        os.write(fd, b'\r')
+    terminal([], b'Name:', cancel_line, detach=False, size=(8, 36))
+    env['TERM'] = 'dumb'
+    terminal([], b'Name:', cancel_line, detach=False)
+    env['TERM'] = 'xterm-256color'
+    print('Picker: compact review, arrows, inventory, cancellation, name editing, Live and exchange passed')
     cwd = elsewhere
     env['BAY_HOME'] = str(state)
     print('Console enrollment: cancellation, stopped copy, existing binding and competing creator passed')
@@ -1789,288 +2234,7 @@ def exercise(base, runsc, pi, soak, *, enrollment=False, joining=False, pi_only=
         print(target + ': same identity, private file, PTY and cold stop passed')
     if pi:
         exercise_pi()
-    host = base / 'publish'
-    host.mkdir(mode=0o700)
-    target = host / 'example'
-    target.write_text('original')
-    source = run('enroll', 'publish', '--from', host, '--quiesced', '--allow-exchange', '--yes')
-    private = state / 'workspaces' / source / 'project/example'
-    private.write_text('approved')
-    point = run('checkpoint', '--id', source)
-    private.write_text('newer')
-    def saved_apply(fd, wait, screen):
-        os.write(fd, b'/publish\rh')
-        wait(point.encode())
-        for step in ('cancel', 'stale', 'conflict', 'commit'):
-            screen.clear()
-            os.write(fd, b'aexample\r')
-            wait(b'Apply / Checkpoint ' + point.encode())
-            wait(b'HOST: ' + bytes(host))
-            wait(hashlib.sha256(b'approved').hexdigest().encode())
-            if step == 'conflict':
-                wait(b'No write.')
-                os.write(fd, b'A')
-                wait(b'No changes applied')
-                screen.clear()
-                os.write(fd, b'aexample\r')
-                wait(b'k Keep both')
-                os.write(fd, b'kpreserved\r')
-                wait(b'Add incoming file to HOST: preserved')
-                os.write(fd, b'A')
-                wait(b'Applied to host. Receipt:')
-                assert (host / 'preserved').read_text() == 'approved'
-                receipt = re.search(rb'Review: ([0-9a-f]{64})', screen)[1].decode()
-                undo = json.loads(run('undo', receipt, '--id', source, '-n', '--json'))
-                run('undo', '--id', source, '--confirm', undo['plan_id'])
-                assert not (host / 'preserved').exists()
-                assert private.read_text() == 'newer'
-                assert target.read_text() == 'concurrent edit'
-                target.write_text('original')
-                continue
-            wait(b'A confirm Apply to HOST')
-            if step == 'stale':
-                target.write_text('concurrent edit')
-            os.write(fd, b'n' if step == 'cancel' else b'A')
-            if step == 'commit':
-                wait(b'Applied to host. Receipt: ')
-                wait(b'Receipt: ' + re.search(rb'Review: ([0-9a-f]{64})', screen)[1])
-                assert target.read_text() == 'approved'
-            else:
-                wait(b'Cancelled' if step == 'cancel' else b'Apply failed')
-                assert target.read_text() == ('original' if step == 'cancel' else 'concurrent edit')
-            assert private.read_text() == 'newer'
-        os.write(fd, b'q')
-        wait(b'Workspaces')
-    terminal(['-i'], b'Workspaces', saved_apply)
-    rolling = [run('checkpoint', '--id', source) for _ in range(3)]
-    def expiry(fd, wait, screen):
-        os.write(fd, b'/publish\rc')
-        wait(b'Would expire by count: ' + rolling[0].encode())
-        wait(b'Confirm checkpoint?')
-        os.write(fd, b'n')
-        screen.clear()
-        os.write(fd, b'S')
-        wait(b'One Stop checkpoint')
-        wait(b'Would expire by count: ' + rolling[0].encode())
-        wait(b'Confirm stop?')
-        os.write(fd, b'n')
-    terminal(['-i'], b'Workspaces', expiry)
-    assert [p['id'] for p in json.loads(run('checkpoint', 'list', '--id', source))
-            if not p['protected'] and not p['pinned']] == rolling[::-1]
-    def exchange(fd, wait, screen):
-        os.write(fd, b'/publish\r')
-        def preview(key, prompt):
-            screen.clear()
-            os.write(fd, key + b'example\r')
-            wait(prompt)
-            wait(b'HOST: ' + bytes(host))
-            for label, file in ((b'Host', target), (b'Draft', private)):
-                digest = hashlib.sha256(file.read_bytes()).hexdigest().encode()
-                assert re.search(label + rb': [^\r\n]+' + digest, screen)
-        def interrupt_review(key, prompt, answer, host_text):
-            for start, end in ((b'\x1b[O', b'\x1b[I'), (b'\x1b[200~', b'\x1b[201~')):
-                preview(key, prompt)
-                os.write(fd, start + answer + end)
-                wait(b'Cancelled')
-                assert target.read_text() == host_text and private.read_text() == 'newer'
-        interrupt_review(b'a', b'A confirm Apply to HOST', b'A', 'approved')
-        for confirm in (b'B', b'A'):
-            preview(b'a', b'A confirm Apply to HOST')
-            os.write(fd, confirm)
-            wait(b'Cancelled' if confirm == b'B' else b'Applied to host. Receipt:')
-            assert target.read_text() == ('approved' if confirm == b'B' else 'newer')
-            assert private.read_text() == 'newer'
-        target.write_text('upstream')
-        interrupt_review(b'b', b'B confirm Absorb into DRAFT', b'B', 'upstream')
-        for step in ('wrong key', 'rename', 'accept'):
-            preview(b'b', b'B confirm Absorb into DRAFT')
-            if step == 'rename':
-                run('rename', '--id', source, 'renamed')
-            os.write(fd, b'A' if step == 'wrong key' else b'B')
-            wait({'wrong key': b'Cancelled', 'rename': b'Workspace changed; review again',
-                  'accept': b'Absorbed into Draft. Receipt:'}[step])
-            assert target.read_text() == 'upstream'
-            assert private.read_text() == ('upstream' if step == 'accept' else 'newer')
-            if step == 'rename':
-                wait(b'No matches')
-                os.write(fd, b'/renamed\r')
-                wait(b'/renamed')
-    terminal(['-i'], b'Workspaces', exchange)
-    print('Dashboard: current Apply and Absorb, exact destination, cross-key and stale generation checks passed')
-    target.write_text('host conflict')
-    private.write_text('draft conflict')
-    def keep_both(fd, wait, screen):
-        for key, direction, confirm, dest, incoming in (
-            (b'a', b'HOST', b'A', host, 'draft conflict'),
-            (b'b', b'DRAFT', b'B', private.parent, 'host conflict'),
-        ):
-            copy = dest / 'alternate'
-            def choose():
-                screen.clear()
-                os.write(fd, key + b'example\r')
-                wait(b'k Keep both')
-                frame = screen.rsplit(b'\x1b[2J', 1)[-1]
-                assert b'Draft ID: ' + source.encode() in frame
-                assert b'HOST: ' + bytes(host) in frame
-                for original in (target, private):
-                    assert hashlib.sha256(original.read_bytes()).hexdigest().encode() in frame
-                assert len(frame.splitlines()) < 24
-                os.write(fd, b'k')
-                wait(b'Unused project-relative sibling path')
-            def alternate():
-                choose()
-                os.write(fd, b'alternate\r')
-                wait(b'Add incoming file to ' + direction + b': alternate')
-                wait(confirm + b' confirm')
-                frame = screen.rsplit(b'\x1b[2J', 1)[-1]
-                assert b'Draft ID: ' + source.encode() in frame
-                assert len(frame.splitlines()) < 24
-            choose()
-            os.write(fd, b'\x1b')
-            wait(b'Cancelled')
-            alternate()
-            os.write(fd, b'B' if key == b'a' else b'A')
-            wait(b'Cancelled')
-            assert not copy.exists()
-            alternate()
-            copy.write_text('occupied')
-            os.write(fd, confirm)
-            wait(b'failed:')
-            assert copy.read_text() == 'occupied'
-            choose()
-            os.write(fd, b'alternate\r')
-            wait(b'unused sibling name')
-            copy.unlink()
-            alternate()
-            os.write(fd, confirm)
-            wait(b'Receipt:')
-            receipt = re.search(rb'Review: ([0-9a-f]{64})', screen)[1].decode()
-            assert copy.read_text() == incoming
-            assert target.read_text() == 'host conflict' and private.read_text() == 'draft conflict'
-            def reversal():
-                screen.clear()
-                os.write(fd, b'e')
-                wait(b'Exchange receipts')
-                wait(receipt.encode())
-                os.write(fd, b'u')
-                wait(b'U confirm Undo')
-                wait(b'Delete alternate')
-                wait(b'Destination: ' + direction)
-                wait(hashlib.sha256(incoming.encode()).hexdigest().encode())
-            reversal()
-            os.write(fd, confirm)
-            wait(b'Cancelled')
-            assert copy.read_text() == incoming
-            reversal()
-            copy.rename(dest / 'held')
-            copy.write_text('later edit')
-            os.write(fd, b'U')
-            wait(b'Exchange review failed:')
-            assert copy.read_text() == 'later edit'
-            (dest / 'held').replace(copy)
-            reversal()
-            os.write(fd, b'U')
-            wait(b'Undo committed')
-            assert not copy.exists()
-            records = json.loads(run('exchange', 'receipts', '--id', source))
-            assert records[0]['undo_of'] == receipt
-            screen.clear()
-            os.write(fd, b'e')
-            wait(b'Exchange receipts')
-            wait(b'Undo of: ' + receipt.encode())
-            os.write(fd, b'j')
-            wait(b'Reversed by: ' + records[0]['id'].encode())
-            assert b'host conflict' not in screen and b'draft conflict' not in screen
-            os.write(fd, b'q')
-            wait(b'Enter open')
-    terminal(['-i', '--id', source], b'Enter open', keep_both, size=(24, 80))
-    print('Keep both: saved and current Apply, Absorb, collision, stale approval and Undo passed')
-    for i in range(8):
-        (private.parent / f'batch{i}').write_text('approved')
-    paths = [arg for i in range(8) for arg in ('--path', f'batch{i}')]
-    batch = json.loads(run('apply', '--id', source, *paths, '-n', '--json'))['plan_id']
-    run('apply', '--id', source, '--confirm', batch)
-    def undo_pages(fd, wait, screen):
-        for answer in (b'U', b'\x1b[200~U\x1b[201~', b'\x1b[O' + b'U' + b'\x1b[I'):
-            screen.clear()
-            os.write(fd, b'eu')
-            wait(b'Page Down to review more')
-            assert b'U confirm Undo' not in screen
-            os.write(fd, answer)
-            wait(b'Cancelled')
-            assert all((host / f'batch{i}').read_text() == 'approved' for i in range(8))
-        screen.clear()
-        os.write(fd, b'eu')
-        wait(b'Delete batch0')
-        wait(b'Page Down to review more')
-        os.write(fd, b'\x1b[6~')
-        wait(b'Delete batch7')
-        wait(b'U confirm Undo')
-        os.write(fd, b'U')
-        wait(b'Undo committed')
-        assert all(not (host / f'batch{i}').exists() for i in range(8))
-    terminal(['-i', '--id', source], b'Enter open', undo_pages, size=(24, 80))
-    config = private.parent.parent / 'bay.toml'
-    config.write_text(config.read_text() + '\n[checkpoints]\nallow_pinning=false\n')
-    approval = run('config', 'refresh', '--id', source, '-n').split('Review ID: ')[1].splitlines()[0]
-    run('config', 'refresh', '--id', source, '--confirm', approval)
-    before_pin = run('checkpoint', 'list', '--id', source)
-    def denied_pin(fd, wait, screen):
-        os.write(fd, b'/renamed\rhp')
-        wait(b'New checkpoint pins disabled')
-        screen.clear()
-        os.write(fd, b'q')
-        wait(b'Workspaces')
-    terminal(['-i'], b'Workspaces', denied_pin)
-    assert run('checkpoint', 'list', '--id', source) == before_pin
-    print('History: saved Apply cancelled, rejected stale host, blocked conflict, committed without rewind')
-    def named(fd, wait, screen):
-        os.write(fd, b'ltemporary\x1b')
-        wait(b'Cancelled')
-        assert run('checkpoint', 'list', '--id', source) == before_pin
-        screen.clear()
-        os.write(fd, b'lcheckpoint offline\r')
-        wait(b'Label: "checkpoint offline"')
-        wait(b'Confirm checkpoint?')
-        os.write(fd, b'y')
-        wait(b'Workspaces')
-    terminal(['-i', '--id', source], b'Workspaces', named)
-    before_pin = run('checkpoint', 'list', '--id', source)
-    assert json.loads(before_pin)[0]['label'] == 'checkpoint offline'
-    def raced_save(fd, wait, screen):
-        os.write(fd, b'/renamed\r')
-        for key in (b'c', b'S', b'C', b'lstale name\r'):
-            screen.clear()
-            os.write(fd, key)
-            wait(b'Confirm ')
-            run('checkpoint', '--id', source)
-            screen.clear()
-            os.write(fd, b'y')
-            wait(b'Checkpoint history or settings changed')
-            run('terminals', '--id', source)
-        screen.clear()
-        os.write(fd, b'lcheckpoint before release\r')
-        wait(b'Label: "checkpoint before release"')
-        wait(b'Confirm checkpoint?')
-        screen.clear()
-        os.write(fd, b'y')
-        wait(b'Workspaces')
-        os.write(fd, b'S')
-        wait(b'Confirm stop?')
-        os.write(fd, b'y')
-        wait(b'stopped')
-    try:
-        run('start', source)
-        terminal(['-i'], b'Workspaces', raced_save)
-        final = json.loads(run('checkpoint', 'list', '--id', source))
-        assert final[0]['sequence'] == json.loads(before_pin)[0]['sequence'] + 6
-        assert final[1]['label'] == 'checkpoint before release'
-        assert all(p.get('label') != 'stale name' for p in final)
-        assert [point['cause'] for point in final[:3]] == ['stop', 'manual', 'manual']
-    finally:
-        if (config.parent / 'control.sock').exists():
-            run('emergency-stop', source)
-    print('Dashboard: concurrent saves cancelled stale Save, Stop and Save + Stop; fresh Save passed')
+    exchange_reviews(base, state, run, terminal)
     last = run('enroll', 'last-writer', '--empty', '--yes')
     policy = state / 'workspaces' / last / 'bay.toml'
     policy.write_text(policy.read_text() + '\n[lifecycle]\non_detach="stop"\n')
@@ -2219,11 +2383,15 @@ if __name__ == '__main__':
     parser.add_argument('--group-recovery', action='store_true', help='only exercise mixed-barrier group recovery')
     parser.add_argument('--enrollment', action='store_true', help='only exercise enrollment, naming and first open')
     parser.add_argument('--joining', action='store_true', help='exercise enrollment, Live terminal joining and fork ancestry')
+    parser.add_argument('--exchange-only', action='store_true', help='test stopped exchange, History and stale approvals')
     parser.add_argument('--soak', action='store_true', help='measure detached CPU across a real one-minute idle expiry')
     parser.add_argument('--pi', type=Path, help='exercise a standalone Pi 1.9.1 executable')
     parser.add_argument('--pi-only', action='store_true', help='run just the native Pi history and recovery drill')
     parser.add_argument('--bay', type=Path, default=BAY, help='test this built host executable')
     options = parser.parse_args()
+    if options.exchange_only and any((options.enrollment, options.joining, options.pi_only, options.soak,
+                                      options.runsc, options.group_recovery, options.pi)):
+        parser.error('--exchange-only is a standalone scenario')
     if options.pi_only and (not options.pi or options.soak or options.runsc or options.group_recovery):
         parser.error('--pi-only requires --pi without other scenarios')
     if (options.enrollment or options.joining) and (options.group_recovery or options.soak or options.pi
@@ -2243,7 +2411,8 @@ if __name__ == '__main__':
                 group_recovery(Path(temp), options.runsc)
             else:
                 exercise(Path(temp), options.runsc, options.pi, options.soak,
-                         enrollment=options.enrollment, joining=options.joining, pi_only=options.pi_only)
+                         enrollment=options.enrollment, joining=options.joining, pi_only=options.pi_only,
+                         exchange_only=options.exchange_only)
         finally:
             state = Path(temp) / 'state'
             if any(state.glob('workspaces/*/control.sock')):

@@ -1,3 +1,4 @@
+mod picker;
 use crate::{
     Result,
     config::{self, Config, Workspace},
@@ -25,10 +26,12 @@ struct Enroll {
     from: Option<PathBuf>,
     #[arg(long, required_unless_present = "from")]
     empty: bool,
+    /// Confirm that other writers are paused while Bay captures the original.
     #[arg(long)]
     quiesced: bool,
     #[arg(long)]
     bind: Option<PathBuf>,
+    /// Permit reviewed Apply and Absorb between this Draft and its source; never auto-sync.
     #[arg(long, requires = "from")]
     allow_exchange: bool,
     #[arg(long,requires="from",conflicts_with_all=["allow_exchange","bind","oci","barrier"])]
@@ -157,6 +160,18 @@ pub(crate) fn guided_folder(root: &Path, console: bool) -> Result<Option<Uuid>> 
     );
     let folder = std::env::current_dir()?;
     let suggestion = suggested_name(root, &folder)?;
+    if let Some(mut ui) = picker::Picker::begin(!console)? {
+        let Some(name) = ui.name(root, Some(&folder), suggestion)? else {
+            return Ok(None);
+        };
+        let Some(mode) = ui.mode()? else {
+            return Ok(None);
+        };
+        let mut opt = Enroll::try_parse_from(["enroll", &name, "--from", ".", "--quiesced"])?;
+        opt.live = mode == picker::Mode::Live;
+        opt.allow_exchange = mode == picker::Mode::Exchange;
+        return create(root, opt, true, Some(ui));
+    }
     let kind = if console { "workspace" } else { "Draft" };
     let name = prompt(&format!(
         "Unbound folder {folder:?} · review a new {kind}\nType . for {suggestion}, or enter a name (blank cancels)\nName: "
@@ -192,10 +207,21 @@ pub(crate) fn guided_folder(root: &Path, console: bool) -> Result<Option<Uuid>> 
     {
         return Ok(None);
     }
-    create(root, Enroll::try_parse_from(args)?, true)
+    create(root, Enroll::try_parse_from(args)?, true, None)
 }
 
 pub(crate) fn guided_empty(root: &Path) -> Result<Option<Uuid>> {
+    if let Some(mut ui) = picker::Picker::begin(false)? {
+        let Some(name) = ui.name(root, None, suggested_name(root, Path::new("project"))?)? else {
+            return Ok(None);
+        };
+        return create(
+            root,
+            Enroll::try_parse_from(["enroll", &name, "--empty"])?,
+            false,
+            Some(ui),
+        );
+    }
     let name = prompt(
         "Empty Draft · no folder copied or bound. Open by name or UUID.\nName (blank cancels): ",
     )?;
@@ -206,6 +232,7 @@ pub(crate) fn guided_empty(root: &Path) -> Result<Option<Uuid>> {
         root,
         Enroll::try_parse_from(["enroll", &name, "--empty"])?,
         false,
+        None,
     )
 }
 
@@ -290,10 +317,15 @@ pub(crate) fn check_overlap(
 }
 
 pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
-    create(root, Enroll::try_parse_from(args)?, false)
+    create(root, Enroll::try_parse_from(args)?, false, None)
 }
 
-fn review_source(src: &Path, inventory: bool) -> Result<bay_history::SeedReview> {
+fn review_source(
+    src: &Path,
+    inventory: bool,
+    out: &mut dyn Write,
+) -> Result<bay_history::SeedReview> {
+    let mut hints = Vec::new();
     const LIMIT: usize = 8;
     let mut count = 0;
     let mut nested = 0;
@@ -305,10 +337,10 @@ fn review_source(src: &Path, inventory: bool) -> Result<bay_history::SeedReview>
             if let Some(below_root) = crate::portable::project_input(path) {
                 nested += usize::from(below_root);
                 if !below_root || nested <= LIMIT {
-                    eprintln!(
+                    hints.push(format!(
                         "Inspect project input: {} (not trusted Bay policy; tools may load it)",
                         path.escape_default()
-                    );
+                    ));
                 }
             }
             let leaf = path.rsplit('/').next().unwrap();
@@ -333,27 +365,36 @@ fn review_source(src: &Path, inventory: bool) -> Result<bay_history::SeedReview>
             {
                 count += 1;
                 if count <= LIMIT {
-                    eprintln!("Check possible private input: {}", path.escape_default());
+                    hints.push(format!(
+                        "Check possible private input: {}",
+                        path.escape_default()
+                    ));
                 }
             }
         },
     )?;
+    for hint in hints {
+        writeln!(out, "{hint}")?;
+    }
     if nested > LIMIT {
-        eprintln!(
+        writeln!(
+            out,
             "{} more nested project inputs. Review the full inventory.",
             nested - LIMIT
-        );
+        )?;
     }
     if count > LIMIT {
-        eprintln!(
-            "{} more possible private inputs. Review with -n --inventory.",
+        writeln!(
+            out,
+            "{} more possible private inputs. Review the full inventory.",
             count - LIMIT
-        );
+        )?;
     }
     if count > 0 {
-        eprintln!(
+        writeln!(
+            out,
             "These names are hints only. Remove private data first: workspace files are visible to the agent and retained in Beginning."
-        );
+        )?;
     }
     Ok(seed)
 }
@@ -416,7 +457,7 @@ fn enrollment_review(
     Ok(format!("{}:{hash}", locked.id))
 }
 
-fn review_access(root: &Path, cfg: &Config) -> Result<()> {
+fn review_access(root: &Path, cfg: &Config, out: &mut dyn Write) -> Result<()> {
     let project = if cfg.workspace.original().is_some() {
         "original folder; writes immediately affect the host"
     } else if cfg.workspace.exchange {
@@ -426,25 +467,38 @@ fn review_access(root: &Path, cfg: &Config) -> Result<()> {
     } else {
         "empty private project; host exchange disabled"
     };
-    eprintln!("Writable: /work/repo ({project}), /home/dev (private), /tmp (temporary)");
+    writeln!(
+        out,
+        "Writable: /work/repo ({project}), /home/dev (private), /tmp (temporary)"
+    )?;
     if cfg.network.mode == "balanced" {
-        eprintln!("Network: Balanced starts without service grants. No direct Internet access.");
+        writeln!(
+            out,
+            "Network: Balanced starts without service grants. No direct Internet access."
+        )?;
     } else {
-        eprintln!("Network: Off. No external routes.");
+        writeln!(out, "Network: Off. No external routes.")?;
     }
-    eprintln!(
+    writeln!(
+        out,
         "Recovery: Bay verifies Beginning before publishing. Project checkpoints do not back up the private home."
-    );
+    )?;
     if !cfg.pins.is_empty() {
-        eprintln!(
+        writeln!(
+            out,
             "Profile files readable by the workload (seed = initial copy; managed = checked on cold start):"
-        );
-        bay_profiles::review_home(root, &cfg.pins, &mut io::stderr().lock())?;
+        )?;
+        bay_profiles::review_home(root, &cfg.pins, out)?;
     }
     Ok(())
 }
 
-fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
+fn create(
+    root: &Path,
+    opt: Enroll,
+    first_open: bool,
+    ui: Option<picker::Picker>,
+) -> Result<Option<Uuid>> {
     let base = root.join("workspaces");
     store::private(&base)?;
     let storage = File::open(&base)?;
@@ -504,37 +558,99 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
         "create a Draft and review bay migrate --barrier microvm before activating a private disk"
     );
     let origins = locked.origins.take().unwrap();
-    eprintln!(
-        "{} · {}\n{}",
-        workspace.label(),
-        locked.barrier.kind,
-        toml::to_string_pretty(&locked)?
-    );
-    eprintln!("{}", locked.checkpoints);
-    eprintln!(
-        "Entry command: {:?} · cwd {:?}",
-        locked.entry.command()?,
-        locked.entry.path()?
-    );
-    eprintln!("Policy sources (bay.toml = new private preferences, not project files):");
+    let mut summary = Vec::new();
+    let mut details = Vec::new();
+    let mut stderr = io::stderr();
+    let out: &mut dyn Write = if ui.is_some() {
+        &mut summary
+    } else {
+        &mut stderr
+    };
+    if ui.is_some() {
+        writeln!(
+            out,
+            "{}  /  {}",
+            workspace.label().replace('—', "-"),
+            locked.barrier.kind
+        )?;
+        writeln!(out, "Name: {}", locked.name)?;
+        if let Some(path) = &workspace.source {
+            writeln!(out, "Folder: {path:?}")?;
+        }
+    } else {
+        writeln!(out, "{} · {}", workspace.label(), locked.barrier.kind)?;
+    }
+    let info: &mut dyn Write = if ui.is_some() {
+        &mut details
+    } else {
+        &mut *out
+    };
+    writeln!(info, "{}", toml::to_string_pretty(&locked)?)?;
+    if ui.is_some() {
+        writeln!(
+            out,
+            "Entry command: {:?}  /  cwd {:?}",
+            locked.entry.command()?,
+            locked.entry.path()?
+        )?;
+        let policy = &locked.checkpoints;
+        writeln!(
+            out,
+            "History: {}  /  keep {} rolling  /  save on Stop: {}",
+            policy.frequency,
+            policy
+                .limit()
+                .map_or_else(|| "all".into(), |n| n.to_string()),
+            policy.stop()
+        )?;
+        if matches!(locked.entry.kind.as_str(), "omp" | "pi") {
+            writeln!(
+                out,
+                "Encrypted conversations: {}  /  attachments: {}  /  private notes: {}",
+                policy.include_session,
+                policy.include_session && policy.include_attachments,
+                policy.include_session && policy.include_private_notes
+            )?;
+        }
+        writeln!(details, "{}", policy.to_string().replace('·', "|"))?;
+    } else {
+        writeln!(out, "{}", locked.checkpoints)?;
+        writeln!(
+            out,
+            "Entry command: {:?} · cwd {:?}",
+            locked.entry.command()?,
+            locked.entry.path()?
+        )?;
+    }
+    let info: &mut dyn Write = if ui.is_some() {
+        &mut details
+    } else {
+        &mut *out
+    };
+    writeln!(
+        info,
+        "Policy sources (bay.toml = new private preferences, not project files):"
+    )?;
     for (field, source) in Config::enrollment_sources(&origins) {
-        eprintln!("  {field}: {source}");
+        writeln!(info, "  {field}: {source}")?;
     }
     locked.origins = Some(origins);
-    review_access(root, &locked)?;
+    review_access(root, &locked, out)?;
     if let Some(original) = workspace.original() {
-        eprintln!(
+        writeln!(
+            out,
             "Edits and deletions immediately change {original:?}. Keep all external writers stopped while Bay owns it."
-        );
+        )?;
         bay_history::check_original(root, original)?;
     }
     check_overlap(root, &workspace, None)?;
     let seed = if let Some(src) = &workspace.source {
-        let seed = review_source(src, opt.inventory)?;
-        eprintln!(
-            "{} files/links · {} logical file bytes · includes ignored files and Git metadata\nSource SHA-256: {}",
+        let seed = review_source(src, opt.inventory, out)?;
+        writeln!(
+            out,
+            "{} files/links | {} logical file bytes | includes ignored files and Git metadata\nSource SHA-256: {}",
             seed.files, seed.bytes, seed.digest
-        );
+        )?;
         Some(seed)
     } else {
         None
@@ -546,15 +662,27 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
     } else {
         seed.as_ref().map_or(0, |review| review.bytes)
     };
-    eprintln!(
+    writeln!(
+        out,
         "Registry {base:?}: {} bytes available. New working copy: {working} logical bytes before sharing.",
         capacity.available_bytes
-    );
-    eprintln!(
+    )?;
+    writeln!(
+        out,
         "Beginning is a local checkpoint, not an independent backup. History, tools and metadata need additional space."
-    );
+    )?;
     if low {
-        crate::actions::warn_space(&base, capacity);
+        if ui.is_some() {
+            writeln!(
+                out,
+                "Low checkpoint space. Available inodes: {}",
+                capacity
+                    .available_inodes
+                    .map_or_else(|| "unknown".into(), |v| v.to_string())
+            )?;
+        } else {
+            crate::actions::warn_space(&base, capacity);
+        }
     }
     capacity.check_write(1)?;
     let binaries = [
@@ -582,7 +710,16 @@ fn create(root: &Path, opt: Enroll, first_open: bool) -> Result<Option<Uuid>> {
         );
         return Ok(None);
     }
-    if let Some(token) = &opt.confirm {
+    if let Some(mut picker) = ui {
+        if !picker.approve(
+            &summary,
+            &details,
+            workspace.source.as_deref().zip(seed.as_ref()),
+            opt.live,
+        )? {
+            return Ok(None);
+        }
+    } else if let Some(token) = &opt.confirm {
         require!(
             *token == enrollment_review(&locked, &storage, seed.as_ref(), &tools, low)?,
             "enrollment changed; run -n and review again"

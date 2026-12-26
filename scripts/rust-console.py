@@ -71,6 +71,35 @@ def exercise(bay, base, stop_review):
     try:
         expect(b'2/2  /', b'> atlas-one', b'q quit')
         assert b'\x1b[?1004h' in captured
+        assert b'48;2;24;71;83m' in captured
+        for width in [34, 60, 74, 75, 80, 93]:
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 13, width, 0, 0))
+            send(b'R')
+            if width >= 60:
+                expect(first.encode(), b'process', b'Network:')
+                run('rename', 'atlas-design-system-east', '--id', first)
+                run('rename', 'atlas-design-system-west', '--id', target)
+                send(b'R')
+                frame = expect(b'east', b'west', first.encode())
+                assert b'Private copy' in frame or b'private copy.' in frame, frame
+                run('rename', 'atlas-one', '--id', first)
+                run('rename', 'atlas-two', '--id', target)
+                send(b'R')
+                expect(b'> atlas-one', b'atlas-two')
+                send(b'h')
+                expect(b' UTC', b'? keys  Esc back')
+                send(b'?')
+                expect(b'History / Keys', b'Unix seconds')
+                send(b'q')
+                expect(b'? keys  Esc back')
+                send(b'\r')
+                expect(b'History / Details', b'Unix time ')
+                send(b'qq')
+                expect(b'Enter open')
+            send(b'/' + first.encode())
+            expect(first[-16:].encode() + b'\x1b[1;38;5;45m_')
+            send(b'\x1b')
+            expect(b'> atlas-one')
         # A label longer than a line cannot push the identity off the screen
         # or turn its trailing letters into shortcuts. Approval needs all pages.
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 12, 80, 0, 0))

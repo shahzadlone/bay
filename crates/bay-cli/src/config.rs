@@ -162,6 +162,7 @@ impl Checkpoints {
 }
 impl std::fmt::Display for Checkpoints {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let on = |enabled| if enabled { "on" } else { "off" };
         write!(f, "Checkpoints: {} · retain ", self.frequency)?;
         match self.limit() {
             Some(count) => write!(f, "{count}")?,
@@ -169,10 +170,10 @@ impl std::fmt::Display for Checkpoints {
         }
         write!(
             f,
-            " · stop={} open/reattach={} handoff={} · before=",
-            self.stop(),
-            self.open(),
-            self.handoff()
+            "\nSave on Stop: {} · Open or reattach: {} · Handoff: {}\nBefore writes: ",
+            on(self.stop()),
+            on(self.open()),
+            on(self.handoff())
         )?;
         let mut writes = self.writes();
         f.write_str(writes.next().unwrap_or("none"))?;
@@ -185,12 +186,12 @@ impl std::fmt::Display for Checkpoints {
         }
         write!(
             f,
-            " · allow_pinning={} · OMP/Pi: include_session={} include_attachments={} include_private_notes={} encrypt_session={}",
-            self.allow_pinning,
-            self.include_session,
-            self.include_attachments,
-            self.include_private_notes,
-            self.encrypt_session
+            " · Pinning: {}\nOMP/Pi conversations: {} · Attachments: {} · Private notes: {} · Encryption: {}",
+            on(self.allow_pinning),
+            on(self.include_session),
+            on(self.include_attachments),
+            on(self.include_private_notes),
+            on(self.encrypt_session)
         )
     }
 }
