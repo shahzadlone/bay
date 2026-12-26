@@ -1,4 +1,5 @@
 pub(crate) mod batch;
+pub(crate) mod budget;
 mod control;
 mod durability;
 pub(crate) use durability::{finish, retired};
@@ -861,6 +862,10 @@ impl Run<'_> {
         };
         match op {
             "status" => writeln!(s, "{}", self.phase())?,
+            query if query.starts_with("raise-budget ") => {
+                let reply = budget::handle(self.ws, &self.cfg, self.scope.epoch, query)?;
+                writeln!(s, "{}", serde_json::to_string(&reply)?)?;
+            }
             query if query.starts_with("traffic ") => {
                 require!(
                     query
@@ -949,7 +954,21 @@ impl Run<'_> {
                             self.notify_clients(
                                 b"\r\nBay: Stop failed. Check workspace status.\r\n",
                             );
-                            return Err(error);
+                            return Err(match error {
+                                Error::History(bay_history::Error::Budget { .. }) => {
+                                    Error::Refused(format!(
+                                        "{error}. Stop cancelled. Preview a higher ceiling with bay checkpoint budget unlimited -n --id {} or choose a larger finite limit. Retry bay stop {}{} separately.",
+                                        self.cfg.id,
+                                        self.cfg.id,
+                                        if op == "checkpoint-stop" {
+                                            " --checkpoint"
+                                        } else {
+                                            ""
+                                        }
+                                    ))
+                                }
+                                other => other,
+                            });
                         }
                     }
                 };

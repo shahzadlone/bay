@@ -715,6 +715,39 @@ impl Store {
             mode,
             FlockOperation::LockExclusive | FlockOperation::NonBlockingLockExclusive
         );
+        let (mut store, digest) = Self::locked_index(ws, mode)?;
+        if write {
+            store.recover_pending()?;
+            if store.cleanup_pending()? {
+                store.collect()?;
+                store.finish_capture()?;
+            }
+        } else {
+            check(
+                store.state.pending.is_none(),
+                "restore reconciliation required",
+            )?;
+        }
+        Ok((store, digest))
+    }
+
+    // The active controller can lift a retention ceiling without settling an
+    // abandoned capture. Never exchange roots or collect in this path.
+    pub(crate) fn budget_index(ws: &Path, write: bool) -> Result<(Self, String)> {
+        let mode = if write {
+            FlockOperation::NonBlockingLockExclusive
+        } else {
+            FlockOperation::NonBlockingLockShared
+        };
+        let (store, digest) = Self::locked_index(ws, mode)?;
+        check(
+            store.state.pending.is_none() && !store.state.collect && !store.state.events.is_empty(),
+            "settle pending history decisions before changing the budget",
+        )?;
+        Ok((store, digest))
+    }
+
+    fn locked_index(ws: &Path, mode: FlockOperation) -> Result<(Self, String)> {
         let workspace = workspace_id(ws)?;
         let dir = ws.join("history");
         let lock = disk::private_dir(&dir)?;
@@ -728,7 +761,7 @@ impl Store {
         }
         let (state, digest): (State, _) = disk::load(&dir)?;
         state.validate(&workspace)?;
-        let mut store = Self {
+        let store = Self {
             ws: ws.to_owned(),
             dir,
             objects,
@@ -736,18 +769,6 @@ impl Store {
             state,
             _lock: lock,
         };
-        if write {
-            store.recover_pending()?;
-            if store.cleanup_pending()? {
-                store.collect()?;
-                store.finish_capture()?;
-            }
-        } else {
-            check(
-                store.state.pending.is_none(),
-                "restore reconciliation required",
-            )?;
-        }
         Ok((store, digest))
     }
 

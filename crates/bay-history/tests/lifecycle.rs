@@ -426,6 +426,32 @@ fn usage_separates_undo_objects_from_retained_charges() -> Result<()> {
 }
 
 #[test]
+fn increase_only_changes_the_reviewed_limit_and_never_settles_an_abandoned_capture() -> Result<()> {
+    use bay_history::BudgetIncrease;
+    let (_tmp, ws) = workspace()?;
+    assert!(BudgetIncrease::review(&ws, Some(1 << 20)).is_err());
+    bay_history::set_budget(&ws, &bay_history::review_budget(&ws, Some(1 << 20))?)?;
+    let stale = BudgetIncrease::review(&ws, None)?;
+    let point = save(&ws, "manual", None, None)?;
+    assert!(stale.apply(&ws).is_err());
+    let history = ws.join("history");
+    let marker = history.join("capture");
+    fs::write(&marker, b"1")?;
+    let before = serde_json::to_vec(&list(&ws)?)?;
+    let approved = BudgetIncrease::review(&ws, Some(2 << 20))?;
+    let replay = BudgetIncrease::review(&ws, Some(2 << 20))?;
+    approved.apply(&ws)?;
+    assert!(replay.apply(&ws).is_err());
+    assert!(marker.exists());
+    assert_eq!(serde_json::to_vec(&list(&ws)?)?, before);
+    assert_eq!(bay_history::usage(&ws)?.max_storage, Some(2 << 20));
+    bay_history::reconcile(&ws)?;
+    assert!(!marker.exists());
+    verify(&ws, &point)?;
+    Ok(())
+}
+
+#[test]
 fn insufficient_restore_budget_keeps_the_selected_point_and_current_files() -> Result<()> {
     let (_tmp, ws) = workspace()?;
     let source = save(&ws, "manual", None, Some(1))?;

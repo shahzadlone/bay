@@ -35,11 +35,49 @@ pub(super) fn losses(
     }
 }
 
+fn raise(root: &Path, row: &Value, ws: &Path) -> Result<Option<String>> {
+    let cfg = current(root, row)?;
+    let Some(amount) = prompt(
+        "Raise checkpoint budget",
+        "Running: increases only. No expiry or automatic retry.",
+        "Bytes, whole MiB/GiB/TiB or unlimited",
+    )?
+    else {
+        return Ok(None);
+    };
+    let plan = runtime::budget::increase(ws, &cfg, &amount, None)?;
+    let lines = [
+        format!("Bay: {}", cfg.id),
+        format!("Current: {} bytes", plan.previous_limit),
+        format!("New limit: {}", limit(plan.max_storage)),
+        "Retention only. No extra free disk space.".into(),
+        "No points expire. Retry the failed Save or Stop yourself.".into(),
+        format!("Review: {}", plan.plan_id),
+    ];
+    if !confirm_pages(
+        terminal::size()?,
+        "Budget",
+        "Raise running limit",
+        "Keep work running. No checkpoint created.",
+        &lines,
+    )? {
+        return Ok(None);
+    }
+    let cfg = current(root, row)?;
+    runtime::budget::increase(ws, &cfg, &amount, Some(&plan.plan_id))?;
+    Ok(Some(
+        " Budget raised. Retry Save or Stop when ready.".into(),
+    ))
+}
+
 fn limit(bytes: Option<u64>) -> String {
     bytes.map_or_else(|| "unlimited".into(), |n| format!("{n} bytes"))
 }
 
 pub(super) fn review(root: &Path, row: &Value, ws: &Path) -> Result<Option<String>> {
+    if matches!(row["phase"].as_str(), Some("running" | "detached")) {
+        return raise(root, row, ws);
+    }
     if row["phase"] != "stopped" {
         return Ok(Some(" Stop first to change the checkpoint budget.".into()));
     }

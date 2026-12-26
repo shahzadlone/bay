@@ -346,6 +346,15 @@ pub(super) fn confirm_with_key(
             writeln!(out, " {line}\r")?;
         }
         if index + 1 == total {
+            // Input queued with the previous selection or page advance
+            // cannot express consent to a review not yet shown.
+            while crossterm::event::poll(std::time::Duration::ZERO)? {
+                match super::modal_event()? {
+                    Event::Key(key) if key.kind != KeyEventKind::Release => return Ok(false),
+                    Event::Paste(_) | Event::Resize(..) | Event::FocusLost => return Ok(false),
+                    _ => (),
+                }
+            }
             write!(
                 out,
                 " {confirm} confirm {} / any other key cancels",

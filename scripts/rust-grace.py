@@ -1,10 +1,12 @@
 #!/usr/bin/env -S python3 -I
 """Host-supervised grace test. Run unprivileged under a delegated user scope."""
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
 import pty
+import runpy
 import select
 import socket
 import subprocess
@@ -63,8 +65,108 @@ def exercise(bay, base):
             time.sleep(.05)
         return json.loads(run('checkpoint', 'list', '--id', ws.name))
 
+    def budget_recovery():
+        ws = enroll('limited', 'on_empty="keep"')
+        def cp(*args, **kwargs):
+            return run('checkpoint', *args, '--id', ws.name, **kwargs)
+
+        def preview(amount):
+            return json.loads(cp('budget', amount, '-n'))
+
+        floor = str(json.loads(cp('usage'))['protected_and_pinned_bytes'])
+        cp('budget', floor, '--confirm', preview(floor)['plan_id'])
+        cold = preview('1MiB')['plan_id']
+        terminal(ws, b'\x1d')
+        before = terminals(ws)['shutdown']['epoch']
+        run('stop', ws.name, refused=True)
+        assert terminals(ws)['primary']
+        index = ws / 'history/index'
+        original = index.read_bytes()
+        for invalid in [floor, '1', '0', '1GB']:
+            cp('budget', invalid, '-n', refused=True)
+        cp('budget', '1MiB', '--confirm', cold, refused=True)
+        cp('budget', '1MiB', '--confirm', 'preview', refused=True)
+        plan = preview('1MiB')
+        assert plan['previous_limit'] == int(floor) and not plan['applied']
+        cp('budget', 'unlimited', '--confirm', plan['plan_id'], refused=True)
+        hold = ws / 'transfer.hold'
+        hold.write_text('test')
+        cp('budget', '1MiB', '--confirm', plan['plan_id'], refused=True)
+        hold.unlink()
+        hold.symlink_to('missing')
+        cp('budget', '1MiB', '-n', refused=True)
+        cp('budget', '1MiB', '--confirm', plan['plan_id'], refused=True)
+        hold.unlink()
+        lock = os.open(ws / 'history', os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            cp('budget', '1MiB', '-n', refused=True)
+            assert terminals(ws)['primary']
+        finally:
+            os.close(lock)
+        assert index.read_bytes() == original
+        console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+        ui = console(bay, base, dict(env, NO_COLOR='1'), '--id', ws.name)
+        try:
+            ui.step(None, b'q quit')
+            ui.resize(60, 12)
+            ui.step(b'h', b'BAY / History', b'origin')
+            ui.step(b'L', b'Enter previews')
+            ui.step(b'1MiB\rY', b'Cancelled')
+            assert index.read_bytes() == original
+            for key in [b'y', b'Y']:
+                ui.step(b's', b'L raise budget only')
+                ui.step(b'L', b'Enter previews')
+                screen = ui.step(b'1MiB\r', b'Raise running limit', b'Y confirm budget')
+                assert plan['plan_id'].encode() in b''.join(screen.split())
+                if key == b'y':
+                    ui.step(key, b'Cancelled')
+                    assert index.read_bytes() == original
+                else:
+                    ui.step(key, b'Budget raised', b'origin')
+        finally:
+            ui.abort()
+        assert terminals(ws)['shutdown']['epoch'] == before
+        cp('budget', '1MiB', '--confirm', plan['plan_id'], refused=True)
+        stale = preview('unlimited')['plan_id']
+        saved = cp()
+        cp('budget', 'unlimited', '--confirm', stale, refused=True)
+        stale = preview('unlimited')['plan_id']
+        run('stop', ws.name)
+        assert [p['cause'] for p in wait_stopped(ws, 4)] == ['stop', 'manual', 'beginning']
+        assert json.loads(cp('list'))[1]['id'] == saved
+        run('start', ws.name)
+        cp('budget', 'unlimited', '--confirm', stale, refused=True)
+        # Change only the run epoch, not the history.
+        stale = preview('unlimited')['plan_id']
+        unchanged = index.read_bytes()
+        run('emergency-stop', ws.name)
+        run('start', ws.name)
+        assert index.read_bytes() == unchanged
+        cp('budget', 'unlimited', '--confirm', stale, refused=True)
+        fresh = preview('unlimited')
+        assert fresh['previous_limit'] == 1 << 20
+        assert json.loads(cp('budget', 'unlimited', '--confirm', fresh['plan_id']))['applied']
+        cp('budget', '2MiB', '-n', refused=True)
+        run('stop', ws.name)
+        cp('verify', '--all')
+        assert json.loads(cp('usage'))['max_storage'] is None
+        ws = enroll('limited-manual', 'on_empty="keep"\n[checkpoints]\nfrequency="manual"')
+        floor = str(json.loads(cp('usage'))['protected_and_pinned_bytes'])
+        cp('budget', floor, '--confirm', preview(floor)['plan_id'])
+        terminal(ws, b'\x1d')
+        stop = ['stop', ws.name, '--checkpoint']
+        run(*stop, refused=True)
+        assert terminals(ws)['primary']
+        cp('budget', '1MiB', '--confirm', preview('1MiB')['plan_id'])
+        run(*stop)
+        points = wait_stopped(ws, 4)
+        assert [p['cause'] for p in points] == ['stop', 'beginning'] and points[0]['explicit_stop']
+        print('Budget: failed Stop, narrow raise, contention, stale reviews, retry and unlimited passed')
+
     run('init')
     try:
+        budget_recovery()
         active = enroll('active', 'empty_preset="gentrix"')
         run('start', active.name)
         default = terminals(active)['shutdown']

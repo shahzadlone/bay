@@ -10,6 +10,10 @@ pub(crate) enum Error {
         "Stop unconfirmed. Check status and checkpoint history before retrying; Bay did not resend the request."
     )]
     StopUnconfirmed,
+    #[error(
+        "Budget change unconfirmed. Check History > Storage before retrying; Bay did not resend the request."
+    )]
+    BudgetUnconfirmed,
     #[error("Already stopped by {reason} · {point}. This request did not run.")]
     StopSuperseded { reason: String, point: String },
     #[error("New checkpoint pins disabled by approved settings")]

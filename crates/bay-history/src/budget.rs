@@ -333,6 +333,47 @@ pub struct BudgetReview {
     usage: Usage,
 }
 
+/// A running supervisor may only increase an existing finite limit.
+/// Unlike a stopped budget review, no manifest scan or expiry is needed.
+#[derive(Serialize)]
+pub struct BudgetIncrease {
+    revision: String,
+    previous: u64,
+    proposed: Option<u64>,
+}
+
+impl BudgetIncrease {
+    pub fn review(ws: &Path, proposed: Option<u64>) -> Result<Self> {
+        let (store, revision) = Store::budget_index(ws, false)?;
+        let previous = store.state.max_storage.ok_or(Error::Invalid(
+            "checkpoint budget already unlimited; stop before setting a limit",
+        ))?;
+        check(
+            proposed.is_none_or(|bytes| bytes > previous),
+            "only a larger checkpoint budget is allowed while running",
+        )?;
+        Ok(Self {
+            revision,
+            previous,
+            proposed,
+        })
+    }
+
+    pub fn previous(&self) -> u64 {
+        self.previous
+    }
+
+    pub fn apply(self, ws: &Path) -> Result<()> {
+        let (mut store, revision) = Store::budget_index(ws, true)?;
+        check(
+            revision == self.revision,
+            "history changed since budget review",
+        )?;
+        store.state.max_storage = self.proposed;
+        store.publish(false)
+    }
+}
+
 impl BudgetReview {
     pub fn usage(&self) -> &Usage {
         &self.usage

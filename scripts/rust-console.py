@@ -399,6 +399,11 @@ def exercise(bay, base, stop_review):
         send(b'n')
         expect(b'Cancelled')
         send(b'cjj\rY')
+        expect(b'Cancelled')
+        assert b'Y confirm save' not in captured
+        send(b'cjj\r')
+        expect(b'Y confirm writers stopped', bytes(host))
+        send(b'Y')
         expect(b'Y confirm save', b'Save both complete project trees')
         (host / 'file').write_text('changed')
         send(b'Y')

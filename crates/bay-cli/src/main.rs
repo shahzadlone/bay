@@ -649,6 +649,13 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             runtime::execute(&ws, &cfg, &rest[1..])
         }
         "checkpoint"
+            if !vm
+                && matches!(rest,[cmd,_,..] if cmd=="budget")
+                && matches!(runtime::state(&ws).as_str(), "running" | "detached") =>
+        {
+            runtime::budget::command(&ws, &cfg, &rest[1], &rest[2..])
+        }
+        "checkpoint"
             if rest.is_empty()
                 || matches!(
                     rest.first().map(String::as_str),

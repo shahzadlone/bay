@@ -16,8 +16,8 @@ mod store;
 mod tree;
 
 pub use budget::{
-    BudgetReview, Expiry, ResetImpact, Storage, Usage, reset_impact, review_budget, set_budget,
-    try_usage, usage,
+    BudgetIncrease, BudgetReview, Expiry, ResetImpact, Storage, Usage, reset_impact, review_budget,
+    set_budget, try_usage, usage,
 };
 pub use disk::{Capacity, capacity};
 pub use object::{Compression, Deduplication, FRAMED_SESSION, session_frames};

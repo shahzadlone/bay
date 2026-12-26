@@ -90,7 +90,8 @@ fn change_pin(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<Stri
     }
 }
 
-fn storage(ws: &Path, stopped: bool) -> Result<Option<KeyCode>> {
+fn storage(ws: &Path, phase: &str) -> Result<Option<KeyCode>> {
+    let stopped = phase == "stopped";
     let usage = bay_history::try_usage(ws)?;
     let details = usage.storage.expect("usage includes the storage inventory");
     let budget = usage
@@ -145,8 +146,11 @@ fn storage(ws: &Path, stopped: bool) -> Result<Option<KeyCode>> {
         " Filesystem available: {} bytes\r\n Available inodes: {inodes}\r",
         usage.available_bytes
     )?;
+    let can_raise = matches!(phase, "running" | "detached") && usage.max_storage.is_some();
     let actions = if stopped {
         "Any key returns except: L budget  Z reset"
+    } else if can_raise {
+        "L raise budget only. Other keys return."
     } else {
         "Any key returns. Editing requires a stopped Bay."
     };
@@ -155,6 +159,7 @@ fn storage(ws: &Path, stopped: bool) -> Result<Option<KeyCode>> {
     drop(out);
     Ok(match review_key(size)? {
         Some(code @ KeyCode::Char('L' | 'Z')) if stopped => Some(code),
+        Some(code @ KeyCode::Char('L')) if can_raise => Some(code),
         _ => None,
     })
 }
@@ -331,7 +336,10 @@ fn help(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
         }
         keys.push_str("u   Review Undo of the latest restore, if any.");
     } else {
-        keys.push_str("\nStop the workspace before saving or recovering.");
+        if matches!(row["phase"].as_str(), Some("running" | "detached")) {
+            keys.push_str("\nL   Raise an existing finite retention budget. No expiry or retry.\n");
+        }
+        keys.push_str("\nStop before choosing save coverage or recovering.");
     }
     pager("History / Keys", &keys)
 }
@@ -812,7 +820,7 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             _ => message.clear(),
         }
         let code = if key.code == KeyCode::Char('s') && key.modifiers.is_empty() {
-            match storage(&ws, row["phase"] == "stopped") {
+            match storage(&ws, text(row, "phase")) {
                 Ok(Some(action)) => action,
                 Ok(None) => continue,
                 Err(crate::Error::History(bay_history::Error::Filesystem(
