@@ -472,6 +472,10 @@ impl SelectedDraft<'_> {
 }
 
 pub trait BeforeWrite {
+    /// Stable selector for receipt instructions, without scanning siblings.
+    fn draft_id(&self) -> Option<String> {
+        None
+    }
     /// Called only when presenting a new review, not during confirmation.
     fn selected_draft(&self) -> Option<SelectedDraft<'_>> {
         None

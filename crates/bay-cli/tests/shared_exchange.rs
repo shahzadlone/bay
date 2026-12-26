@@ -205,7 +205,14 @@ fn shared_destination_excludes_other_drafts_but_not_independent_applies() {
     assert_eq!(fs::read(separate.join("note.txt")).unwrap(), b"cobalt");
     drop(guard);
 
-    lab.ok(&["apply", "--id", &birch, "--confirm", b]);
+    for status in ["Committed.", "Already committed."] {
+        let output = lab.ok(&["apply", "--id", &birch, "--confirm", b]);
+        assert!(output.contains(status));
+        let command = output.split_once("Review reversal: bay ").unwrap().1;
+        assert_eq!(command, format!("undo {b} --id {birch} --dry-run"));
+        let preview = lab.ok(&command.split_whitespace().collect::<Vec<_>>());
+        assert!(preview.contains(&format!("bay undo --id {birch} --confirm")));
+    }
     let stale = refused(&amber, a);
     check_guidance(&stale, "amber", &amber, &shared);
     assert!(
@@ -213,6 +220,8 @@ fn shared_destination_excludes_other_drafts_but_not_independent_applies() {
         "{stale}"
     );
     let fresh = lab.preview(&amber);
+    let conflict = lab.ok(&["apply", "--id", &amber, "--path", "note.txt", "-n"]);
+    assert!(conflict.contains(&format!("bay resolve --id {amber} --direction apply")));
     assert_eq!(fresh["entries"][0]["action"], "conflict");
     assert_eq!(fresh["writes"], 0);
     assert!(fresh["plan_id"].is_null());

@@ -77,6 +77,10 @@ pub(crate) struct BeforeWrite<'a> {
     pub(crate) cfg: &'a Config,
 }
 impl bay_reconcile::BeforeWrite for BeforeWrite<'_> {
+    fn draft_id(&self) -> Option<String> {
+        Some(self.cfg.id.to_string())
+    }
+
     fn selected_draft(&self) -> Option<bay_reconcile::SelectedDraft<'_>> {
         let registry = self.ws.parent().unwrap().parent().unwrap();
         Some(selected_draft(registry, self.cfg))
@@ -933,8 +937,18 @@ fn exchange_guidance(cfg: &Config, cmd: &str) -> String {
 
 fn exchange_error(cfg: &Config, host: &Path, cmd: &str, error: bay_reconcile::Error) -> Error {
     use bay_reconcile::Error as Transfer;
-    let reason = match error {
+    let reason = match &error {
         Transfer::HostBusy(_) => error.to_string(),
+        Transfer::Pending(id) | Transfer::Interrupted { id, .. } => {
+            let cause = match &error {
+                Transfer::Interrupted { source, .. } => format!("transfer interrupted: {source}; "),
+                _ => String::new(),
+            };
+            return Error::Refused(format!(
+                "{cmd} · Draft {} ({}) · host {host:?}: {cause}recovery required. Check bay exchange receipts {id} --id {} first. Review bay undo {id} --id {} --dry-run before continuing. Do not repeat the confirmation.",
+                cfg.name, cfg.id, cfg.id, cfg.id
+            ));
+        }
         Transfer::MissingPlan(_) | Transfer::Stale => format!("host {host:?}: {error}"),
         Transfer::DamagedJournal { .. } => {
             return Error::Refused(format!(
@@ -942,7 +956,7 @@ fn exchange_error(cfg: &Config, host: &Path, cmd: &str, error: bay_reconcile::Er
                 cfg.name, cfg.id
             ));
         }
-        other => return other.into(),
+        _ => return error.into(),
     };
     Error::Refused(format!(
         "{cmd} · Draft {} ({}): {reason}. {}",

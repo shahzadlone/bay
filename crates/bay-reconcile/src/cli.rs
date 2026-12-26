@@ -256,7 +256,10 @@ impl Preview<'_> {
         {
             writeln!(
                 out,
-                "Blocked by conflicts. Review with bay resolve --direction {} --path FILE --choice source|destination|both|merge (both needs --save-as PATH; merge needs --merge-dir DIR).",
+                "Blocked by conflicts. Review with bay resolve{} --direction {} --path FILE --choice source|destination|both|merge (both needs --save-as PATH; merge needs --merge-dir DIR).",
+                self.selected_draft
+                    .as_ref()
+                    .map_or_else(String::new, |d| format!(" --id {}", d.id)),
                 direction.command()
             )?;
         } else if plan
@@ -275,7 +278,13 @@ impl Preview<'_> {
     }
 }
 
-fn receipt(id: &str, plan: &Plan, already_committed: bool, json: bool) -> Result<()> {
+fn receipt(
+    id: &str,
+    plan: &Plan,
+    already_committed: bool,
+    json: bool,
+    policy: Option<&dyn crate::BeforeWrite>,
+) -> Result<()> {
     let mut out = io::stdout().lock();
     if json {
         serde_json::to_writer(
@@ -297,7 +306,11 @@ fn receipt(id: &str, plan: &Plan, already_committed: bool, json: bool) -> Result
                 "Recovery complete. Review a fresh transfer before retrying."
             )?;
         } else {
-            writeln!(out, "Review reversal: bay undo {id} --dry-run")?;
+            write!(out, "Review reversal: bay undo {id}")?;
+            if let Some(draft) = policy.and_then(|p| p.draft_id()) {
+                write!(out, " --id {draft}")?;
+            }
+            writeln!(out, " --dry-run")?;
         }
     }
     Ok(())
@@ -354,7 +367,7 @@ pub(crate) fn run(
             return Err(Error::Unsafe("wrong command for this plan"));
         }
         if state.receipts.contains_key(&id) {
-            receipt(&id, &plan, true, json)?;
+            receipt(&id, &plan, true, json, policy)?;
             return Ok(None);
         }
         pair.select(&plan.request, policy)?;
@@ -415,6 +428,6 @@ pub(crate) fn run(
         }
     }
     transaction::execute(&pair, &mut state, &store, &id, &plan)?;
-    receipt(&id, &plan, false, json)?;
+    receipt(&id, &plan, false, json, policy)?;
     Ok((plan.request.direction == Direction::Apply && plan.request.undo.is_none()).then_some(id))
 }
