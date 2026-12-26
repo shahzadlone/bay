@@ -1,0 +1,148 @@
+"""Record and compare local daily controls. Not a signature or release approval."""
+import argparse
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTED = ('withdrawal-only', 'journal-cut-only')
+MODEL = ('daily-v3', 'delegation-only', 'tracked-edit-only', 'session-continuation-only')
+CONTROLS = SCRIPTED + MODEL
+SOURCES = ('scripts/rust-daily.py', 'scripts/rust_daily_card.py', 'scripts/rust_git_probe.py',
+           'scripts/rust_routes.py', 'scripts/rust_journal.py', 'scripts/rust_continuation.py',
+           'scripts/rust_delegation.py', 'scripts/rust-workspaces.py', 'scripts/rust-inference.py',
+           'tests/e2e/lab.py', 'tests/e2e/resume_fleet.py', 'tests/e2e/workload.py')
+LIMITS = ('memory.max', 'memory.swap.max', 'pids.max', 'cpu.max')
+
+
+def sha(path):
+    with path.open('rb') as fp:
+        return hashlib.file_digest(fp, 'sha256').hexdigest()
+
+
+def inputs(args, fixtures):
+    runner = hashlib.sha256()
+    for name in SOURCES:
+        runner.update(bytes.fromhex(sha(ROOT / name)))
+    result = dict(bay=sha(args.bay), omp=sha(args.omp), runner=runner.hexdigest(),
+                  git=sha(Path('/usr/bin/git')), bwrap=sha(Path('/usr/bin/bwrap')))
+    if not args.withdrawal_only:
+        result['herdr'] = sha(fixtures / 'bin/herdr')
+    if args.qwen3:
+        result.update(model=sha(args.qwen3), server=sha(fixtures / 'llama/llama-server'))
+    return result
+
+
+def limits():
+    group = Path('/sys/fs/cgroup') / Path('/proc/self/cgroup').read_text().strip().split('::')[-1].lstrip('/')
+    values = {key: (group / key).read_text().strip() for key in LIMITS}
+    values['affinity'] = ','.join(map(str, sorted(os.sched_getaffinity(0))))
+    return values
+
+
+def emit(fp, data):
+    print(json.dumps(data, sort_keys=True), file=fp, flush=True)
+    os.fsync(fp.fileno())
+
+
+@contextmanager
+def capture(args, fixtures):
+    scores = {}
+    if args.receipt is None:
+        yield scores
+        return
+    scenario, = [s for s in CONTROLS if getattr(args, s.replace('-', '_'))]
+
+    def observe():
+        return inputs(args, fixtures), limits()
+
+    with record(args.receipt, args.sha256, scenario, observe) as scores:
+        yield scores
+
+
+@contextmanager
+def record(path, expected, scenario, observe):
+    scores = {}
+    initial, bounds = observe()
+    if initial['bay'] != expected:
+        raise ValueError('unexpected daily host digest')
+    header = dict(protocol='bay-daily-1', scenario=scenario, inputs=initial, limits=bounds)
+    with open(path, 'x', opener=lambda path, flags: os.open(path, flags, 0o600)) as fp:
+        emit(fp, header)
+        try:
+            yield scores
+            if observe() != (initial, bounds):
+                raise ValueError('daily artifacts or resource limits changed')
+            validate_scores(scenario, scores)
+        except BaseException:
+            emit(fp, dict(result='failed', cleanup='unverified', scores=scores))
+            raise
+        emit(fp, dict(result='passed', cleanup='complete', scores=scores))
+
+
+def validate_scores(scenario, scores):
+    expected = {'parent', 'nested'} if scenario == 'daily-v3' else set()
+    if not isinstance(scores, dict) or scores.keys() != expected or not all(type(v) is bool for v in scores.values()):
+        raise ValueError('missing or invalid arithmetic verdicts')
+
+
+def unique(pairs):
+    row = dict(pairs)
+    if len(row) != len(pairs):
+        raise ValueError('duplicate field in daily evidence')
+    return row
+
+
+def aggregate(paths, expected):
+    seen, common, scores = set(), {}, {}
+    for path in paths:
+        with path.open('rb') as fp:
+            data = fp.read(16385)
+        if len(data) > 16384 or not data.endswith(b'\n'):
+            raise ValueError('incomplete or oversized receipt')
+        head, end = [json.loads(line, object_pairs_hook=unique) for line in data.splitlines()]
+        if not isinstance(head, dict) or set(head) != {'protocol', 'scenario', 'inputs', 'limits'} or head['protocol'] != 'bay-daily-1':
+            raise ValueError('unknown daily receipt')
+        scenario = head['scenario']
+        if scenario not in CONTROLS or scenario in seen:
+            raise ValueError('unknown or repeated control')
+        seen.add(scenario)
+        if not isinstance(end, dict) or set(end) != {'result', 'cleanup', 'scores'} or end['result'] != 'passed' or end['cleanup'] != 'complete':
+            raise ValueError('scenario or cleanup not verified')
+        validate_scores(scenario, end['scores'])
+        scores.update(end['scores'])
+        fields = {'bay', 'omp', 'runner', 'git', 'bwrap'}
+        if scenario != 'withdrawal-only':
+            fields.add('herdr')
+        if scenario in MODEL:
+            fields.update(('model', 'server'))
+        facts = head['inputs']
+        if not isinstance(facts, dict) or facts.keys() != fields or facts['bay'] != expected:
+            raise ValueError('wrong host or missing fixture')
+        for name, value in facts.items():
+            if not isinstance(value, str) or not re.fullmatch('[0-9a-f]{64}', value) or common.setdefault(name, value) != value:
+                raise ValueError('mixed or malformed daily inputs')
+        bounds = head['limits']
+        if (not isinstance(bounds, dict) or set(bounds) != {*LIMITS, 'affinity'}
+                or not all(isinstance(value, str) and value for value in bounds.values())
+                or common.setdefault('limits', bounds) != bounds):
+            raise ValueError('missing or mixed resource limits')
+    missing = set(CONTROLS) - seen
+    if missing:
+        raise ValueError('missing controls: ' + ', '.join(sorted(missing)))
+    return dict(host=expected, controls=sorted(seen), model_correct=scores, status='evaluation-only')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--sha256', required=True)
+    parser.add_argument('receipts', nargs='+', type=Path)
+    options = parser.parse_args()
+    try:
+        print(json.dumps(aggregate(options.receipts, options.sha256), sort_keys=True))
+    except (ValueError, OSError) as error:
+        parser.error(str(error))

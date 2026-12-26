@@ -29,13 +29,14 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests/e2e'))
-from lab import Lab, digest, eventually, require
+from lab import FIX, Lab, digest, eventually, require
 from resume_fleet import gentle_gate
 from workload import attachment_png
 sys.path.insert(0, str(ROOT / 'scripts'))
 from rust_routes import inventory
 from rust_git_probe import exercise_git
 from rust_continuation import verified_writes
+from rust_daily_card import CONTROLS, capture
 
 PROBE = '''import os, socket, subprocess, sys, tempfile, urllib.request, urllib.error
 from pathlib import Path
@@ -552,7 +553,7 @@ def nested_math(lab, ident, home, bridge, log):
             outputs = [line.removeprefix('child-result:') for line in run.stdout.splitlines()
                        if line.startswith('child-result:')]
             require(len(outputs) == 1, 'expected one nested worker result')
-            arithmetic_evidence(streams, messages, outputs[0], count, '33')
+            lab.scores['nested'] = arithmetic_evidence(streams, messages, outputs[0], count, '33')
         else:
             answer = next(m for m in reversed(messages) if m.get('role') == 'assistant')
             text = ''.join(p['text'] for p in answer['content'] if p.get('type') == 'text').strip()
@@ -715,6 +716,7 @@ def arithmetic_evidence(streams, messages, output, generations, expected):
     require(text.isascii() and text.isdecimal(), 'expected nonempty ASCII digits')
     print(json.dumps(dict(protocol='daily-v3', transport='matched', expected=expected,
                           actual=text, model_correct=text == expected)))
+    return text == expected
 
 
 def fixed_context(lab):
@@ -799,7 +801,7 @@ def evaluate(lab, bay, home, provider, ident, bridge):
             transcript, = (home / 'sessions').rglob(f'*{sid}*.jsonl')
             replies = [json.loads(line).get('message', {}) for line in transcript.read_text().splitlines()]
         if lab.daily_v3:
-            arithmetic_evidence(streams, replies, result.stdout, generations, '42')
+            lab.scores['parent'] = arithmetic_evidence(streams, replies, result.stdout, generations, '42')
         elif bridge.auto_tools:
             require(len(streams) == 1, 'expected exactly one calculator response')
             upstream = streamed_text(streams[0].splitlines())
@@ -1926,6 +1928,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('bay', 'omp'):
         parser.add_argument('--' + name, required=True, type=lambda p: Path(p).resolve(strict=True))
+    parser.add_argument('--receipt', type=Path, help='create private scenario evidence after verified cleanup')
+    parser.add_argument('--sha256', help='expected host digest for --receipt')
     parser.add_argument('--qwen', action='store_true', help='also request a real local inference with the pinned GGUF')
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument('--native-tools', action='store_true', help='set tool_choice=required without response translation')
@@ -1964,6 +1968,10 @@ def main():
     scenario.add_argument('--tracked-edit-only', action='store_true',
                           help='only tracked source editing and a source-free offline rebuild (requires --qwen3)')
     args = parser.parse_args()
+    if (args.receipt is None) != (args.sha256 is None):
+        parser.error('--receipt and --sha256 must be supplied together')
+    if args.receipt and (args.recovery_boot or not any(getattr(args, s.replace('-', '_')) for s in CONTROLS)):
+        parser.error('select a single local daily evidence control: ' + ', '.join(CONTROLS))
     continuation_drill = args.continuation_only or args.strict_continuation_only or args.session_continuation_only
     isolated = continuation_drill or args.delegation_only or args.tracked_edit_only
     if args.recovery_boot and not args.session_continuation_only:
@@ -1983,9 +1991,11 @@ def main():
     args.scenario = 'daily'
     args.work_pilot = args.delegation_only or continuation_drill
     args.image = args.omp
-    with tempfile.TemporaryDirectory(dir='/tmp', prefix='bd-') as root, ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as endpoint:
+    with (capture(args, FIX) as scores, tempfile.TemporaryDirectory(dir='/tmp', prefix='bd-') as root,
+          ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as endpoint):
         os.environ['BAY_E2E_RUN_ROOT'] = root
         lab = Lab(args)
+        lab.scores = scores
         lab.qwen3 = args.qwen3
         lab.daily_v3 = args.daily_v3
         lab.daily_v2 = args.daily_v2 or args.daily_v3
