@@ -1320,6 +1320,46 @@ bay ancestry --id api-recovered
 
 Bay checks **the entire encrypted kit**, including members you did not select, but extracts only the selected member. A different kit invalidates approval. As with a single-project fork, install the exact image first or use `--defer-images` on both calls for offline file recovery. Bay preserves the barrier and refuses to run with a missing or different image. You get a fresh offline identity and shell, independent Beginning and retained ancestry. The original group, bindings, peer channels and grants do not follow. This is a fork, not a handoff.
 
+## Recreate settings without copying a project
+
+Use **`bay kit`** to start a *new, empty* Bay with the same approved profile files, barrier and local checkpoint and shutdown rules. Use `bay export` instead to keep your project, private home and history. A settings kit cannot recover unfinished work. This feature is newer than the frozen D6 evaluation kit.
+
+**On the source host.** Stop the Bay. Prepare independent private directories (`0700`, absolute paths, no aliases) for keys and archives, outside the registry, project trees, bindings and tracked profile sources. Generate new keys once, not on each backup. Keep the signing key on the source. Give the receiving operator the printed public key over a trusted channel and the recovery key separately from the archive.
+
+```sh
+umask 077
+bay keygen "$keys/settings.key"
+bay profile keygen --out "$keys/settings.pem"  # prints the public signer
+bay kit export --id demo --key "$keys/settings.key" --sign-key "$keys/settings.pem" \
+  --out "$disk/demo.kit" -n
+bay kit export --id demo --key "$keys/settings.key" --sign-key "$keys/settings.pem" \
+  --out "$disk/demo.kit" --confirm "$export_plan"
+```
+
+Read `review.inventory` before confirming. `source` and `generation` identify the approved lock, not pending changes. `pins` are fixed snapshots, even for followed profiles. The kit includes the originally approved text of managed and seed files, **not** local edits. Profiles can contain startup scripts and arguments. Treat the kit as sensitive. It contains the reconciled broker decision history, not usable routes, authentication headers or a record of every historical settings revision.
+
+- `dependencies` lists the Linux host requirements, pinned provider image and standalone executable hashes. Save [a separate tool bundle](#rebuild-a-toolchain) if any tools are listed. The image, host `/usr`, Bay installation and tools are **not embedded**.
+- No sealed records by default. Repeat `--sealed UUID` on both commands to include specific portable, unwithdrawn age ciphertexts. This is an audited export. The original recipient can still decrypt each copy independently of Bay. Revoking future exports cannot recall copies already sent. The total signed payload is limited to 32 MiB.
+- The output must be new. A failed or interrupted confirmation can consume the approval. If a file exists, verify it before deciding whether to export again. Never delete the previous known-good copy to make room for a retry.
+
+**On the destination.** Use an initialized registry. Check the signer against your independent copy. A valid signature identifies the signer, not the latest version or the safety of a shell startup file. Compare `inventory_and_policy_sha256` with the saved review. In a private terminal use `--show-profiles` to inspect the approved text, including scripts, before authorizing installation.
+
+```sh
+bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public"
+bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" --show-profiles
+bay kit restore fresh "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" -n
+bay kit restore fresh "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" \
+  --confirm "$restore_plan"
+bay plan fresh
+bay open fresh
+```
+
+Install the exact approved image first when one is named. For staged tools, add `--artifacts "$disk/toolkit"` to both restore commands. Verification alone does not test local provider availability. Restore refuses missing or changed dependencies. Review the new name, proposed UUID, storage warning and changes. Do not reuse the export approval.
+
+**What changes:** a new UUID, Draft, empty Beginning, shell in the project root, network off, per-Bay settings approval, no binding, no exchange, no automatic agent, no inherited grants or peers. The old entry kind and network mode are inventory, not launch instructions. Imported immutable profile revisions never advance local channels. Review profile updates and change entry settings separately. Startup files may execute on first open.
+
+**After an interruption:** check `bay status --id UUID` for the reviewed UUID before retrying. A published workspace missing its registration needs `bay registry backfill -n` and separate approval. A pre-publication failure can leave unused immutable objects and private staging data, not a second running Bay. Recovered `kit-records/` under the host workspace record holds the inventory, `policy.json` and any `<revision>.age` files. These are inert, not agent files, reissued grants or newly exportable sealed revisions. Keep the original kit; later workspace exports do not carry this directory.
+
 ## Rebuild a toolchain
 
 `bay recipe --id demo` prints a versioned Linux TOML recipe for the current provider, pinned image and staged OMP, Pi and Gents binaries. Save it **outside** the project. The recipe contains no installer, account or executable bytes. On another computer, prepare the same provider and place independently approved standalone binaries in a private directory named by their SHA-256 digests.

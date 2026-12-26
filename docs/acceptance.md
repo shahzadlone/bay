@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**Configuration-only recreation (W1/R1).** Development host `06a00553`, disposable Linux registries. [Operator instructions](reference/rust.md#recreate-settings-without-copying-a-project). After removing the source registry and signing key, a new registry with conflicting defaults restored pinned profile bytes and standalone tool digests, a fresh empty Beginning, shell and network off. Private edits, the project, login canary and broker grants did not follow. Reconciled historical decisions remained inert. Independently signed invalid trigger, provider, Full VM entry, lifecycle, budget and five malformed history variants were refused. Recipient decryption with native age 1.4.0 verified one selected portable ciphertext; local-only and withdrawn exports were refused. No second physical host or provider matrix implied.
+
+```sh
+cargo test --offline --locked -p bay-transfer --lib settings::
+cargo test --offline --locked -p bay-profiles --lib
+cargo test --offline --locked -p bay-cli --test draft -- configuration_kit policy_audit recipe_bundle profile_head
+BAY_TEST_AGE_DIR="$trusted_age_bin" cargo test --offline --locked -p bay-cli --test sealed -- --ignored native_age
+```
+
+With delegated cgroups and Python-enabled GDB, run `python3 -IB scripts/rust-settings-crash.py --bay target/debug/bay --sha256 "$debug_sha256"` against the matching development build. Four additional process cuts covered export consumption, archive publication, inert record staging and workspace publication. The interrupted published archive itself restored into an offline shell. Interrupted registration required reviewed backfill; renaming did not revive approval. Use the **matching source revision** for each older candidate's scripts, not this expanded drill.
+
 **Managed-file repair (W2).** Debug host `04750116` refused a damaged cold start, restored the approved `.vimrc`, refused repair during activity and exposed only the approved file to an offline Process shell. An encrypted export/import omitted both the synthetic private edit to `.config/gh/hosts.yml` and the host recovery file. Repeated deletion and identical edits rejected used approvals. `scripts/rust-settings-crash.py` interrupted repair after revision publication, recovery copy publication and target replacement. In all three cases the edit survived, the approved file was recoverable and checkpoint history did not change. These are local process cuts, not power-loss evidence or D6 model results.
 
 ## Daily agent readiness

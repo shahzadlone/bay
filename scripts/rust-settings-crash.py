@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""Check rename, profile and fork commit cuts in disposable Linux x86-64 registries."""
+"""Check rename, profile, kit and fork commit cuts in disposable Linux x86-64 registries."""
 import argparse
 from hashlib import sha256
 import json
@@ -238,6 +238,71 @@ def fork_cut(bay, base, committed):
     assert new != ident and (workspaces / new / 'project/file').read_text() == 'durable'
 
 
+def kit_cut(bay, base, cut):
+    root = base / 'registry'
+    env = dict(HOME=str(base), BAY_HOME=str(root), PATH='/usr/bin:/bin', LC_ALL='C', DEBUGINFOD_URLS='')
+
+    def run(*args, refused=False):
+        result = subprocess.run([bay, *args], cwd=base, env=env, text=True, capture_output=True, timeout=10)
+        assert result.returncode == int(refused), (args, result)
+        return result.stdout.strip()
+
+    run('init')
+    key, signing, archive = (base / name for name in ('key', 'signing', 'kit'))
+    run('keygen', key)
+    signer = run('profile', 'keygen', '--out', signing)
+    editor = base / 'editor'
+    editor.write_text('approved')
+    digest = run('profile', 'diff-file', '--channel', 'daily', '--mode', 'managed',
+                 '--to', '.vimrc', editor).split()[-1]
+    run('profile', 'publish', '--channel', 'daily', '--approve-scope', digest)
+    source = run('enroll', 'source', '--empty', '--profile', 'daily', '--yes')
+    ws = root / 'workspaces' / source
+    (ws / 'project/canary').write_text('never recreate this')
+    export = ['kit', 'export', '--id', source, '--key', key, '--sign-key', signing, '--out', archive]
+    approval = json.loads(run(*export, '-n'))['plan_id']
+    if cut in ('kit-export', 'kit'):
+        interrupt(base, env, [bay, *export, '--confirm', approval], cut)
+        assert archive.exists() == (cut == 'kit')
+        if archive.exists():
+            run('kit', 'verify', archive, '--key', key, '--signer', signer)
+            archive.rename(base / 'saved')
+        run(*export, '--confirm', approval, refused=True)
+        assert not archive.exists()
+        if cut == 'kit-export':
+            approval = json.loads(run(*export, '-n'))['plan_id']
+    if cut == 'kit':
+        archive = base / 'saved'
+    else:
+        run(*export, '--confirm', approval)
+    env['BAY_HOME'] = str(base / 'cold')
+    cold = Path(env['BAY_HOME'])
+    run('init')
+    restore = ['kit', 'restore', 'restored', archive, '--key', key, '--signer', signer]
+    plan = json.loads(run(*restore, '-n'))['plan_id']
+    ident = plan.split(':')[0]
+    destination = cold / 'workspaces' / ident
+    if cut in ('inventory.json', 'workspace'):
+        interrupt(base, env, [bay, *restore, '--confirm', plan], ident if cut == 'workspace' else cut)
+        assert destination.exists() == (cut == 'workspace')
+        if cut == 'workspace':
+            missing = json.loads(run('registry', 'backfill', '-n'))
+            assert missing['missing'] == [[ident, 'restored', 1]]
+            run('registry', 'backfill', '--confirm', missing['plan_id'])
+            run('rename', 'retained', '--id', ident)
+            run(*restore, '--confirm', plan, refused=True)
+        else:
+            assert not list((cold / 'workspaces').iterdir())
+    if not destination.exists():
+        assert run(*restore, '--confirm', plan) == ident
+    assert len(list((cold / 'workspaces').iterdir())) == 1
+    assert (destination / 'home/.vimrc').read_text() == 'approved'
+    assert not list((destination / 'project').iterdir())
+    assert (ws / 'project/canary').read_text() == 'never recreate this'
+    run('checkpoint', 'verify', '--all', '--id', ident)
+    run('exec', ident, '--', '/bin/sh', '-ec', 'test "$(cat ~/.vimrc)" = approved && test ! -e canary')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, required=True)
@@ -256,6 +321,10 @@ def main():
             with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
                 exercise(bay, Path(tmp), rename, leaf, committed)
             print('rename' if rename else 'profile', leaf, 'settled generation', 1 + committed, flush=True)
+    for cut in ('kit-export', 'kit', 'inventory.json', 'workspace'):
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            kit_cut(bay, Path(tmp), cut)
+        print('configuration kit', cut, 'recovered into a clean offline shell')
     for leaf in ('profiles.repair', '1', '.vimrc'):
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             exercise(bay, Path(tmp), None, leaf, leaf == '.vimrc')
