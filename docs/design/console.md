@@ -78,6 +78,33 @@ Sample a **visible selected** run at most once per second by default; keep the l
 | [Zellij permissions](https://zellij.dev/documentation/plugin-api-permissions) | Separate state visibility, pane creation and writing input | A status plugin granted terminal contents, environment or input access |
 | [Tauri capabilities](https://v2.tauri.app/security/capabilities/) and [Iced](https://github.com/iced-rs/iced) | Prototype the desktop inspector with Tauri's explicit per-window allowlist. Compare native Rust Iced on accessibility, startup, packaging, memory and software rendering before choosing. | A privileged webview, unnecessary network dependency or GUI requirement for `bay` |
 
+## What the operator must be able to verify
+
+The [TestShield ledger](../planning/README.md#testshield-field-review--gates-before-polish) tracks these scenarios. They describe acceptance criteria, not features guaranteed in a build.
+
+**“Am I looking at the same conversation?”** Preserve a coherent terminal frame, not an arbitrary tail of bytes. Synchronize the current screen and subsequent updates at one sequence boundary. Account for the alternate screen, cursor, wraps, Unicode width and partial control sequences. Never replay a prompt as input. A warm attach keeps unsent input; Stop promises saved state, not an unsent editor buffer. If reconstruction is unavailable say so, request a repaint and never suggest resending the turn. On the old build a resize helped distinguish stale display from lost history.
+
+- Run OMP in 100×28 and 101×28. During a long reply and after a command, test Ctrl-] and an interrupted reader. Rejoin at the same size **before** resizing; compare against a continuously drained reference. One question, one input bar, no fragmented glyphs or extra provider requests. Then change width by one and back. Cross-check the same stream with a second terminal renderer, not as a second independent run.
+- After `/new` and a second saved turn, show **Last launched** and **Will resume** when different. Distinguish these from the running conversation. A busy status offers a safe inspection path, never a lock filename. A cold open must show the predicted conversation.
+
+**“What will change on my machine?”** In Review, show the workspace, direction and absolute destination first. Pick changed paths with the keyboard; keep explicit path selection for scripts. For each path show create/replace/delete, bytes, permission change, conflict or match against the base. Offer a deliberate local **View diff** before confirmation; compare current destination to proposed output, not merely Draft to its ancestor. Reverse the roles for Absorb. Never pass content to an external diff tool, log it or show it automatically in a shared pane.
+
+```text
+Apply 1 file to the original                 atlas · Draft
+From   Private copy       To   /projects/atlas
+src/marker.txt            Replace · 0600 unchanged
+− untouched
++ from-omp
+Host matches the reviewed base. No staging or push.
+[Review IDs and hashes]   [Esc Cancel]   [Apply to original]
+```
+
+This is the expanded synthetic text view. Escape terminal controls in names and contents, bound work and output, mark omissions, binary data and truncation. Sensitive contents stay concealed unless explicitly revealed under policy. A partial view is never labeled complete. Keep full digests and the review ID in details. Bind both TUI and CLI previews to the same immutable plan. Revalidate both sides at execution; changed bytes, modes, identity or conflict invalidate approval. Test cancellation, queued input, concurrent edits, additions, deletions and a permission-only change. Compare approved bytes to actual output, verify the index is untouched and use the resulting receipt to preview Undo.
+
+**“Can I send a prompt?”** Show project, **Live · original** or **Draft · copy**, entry and next action outside the application's input area. Distinguish staged OMP, no model route, eligible next launch, provider unverified, observed success and withdrawn access. Balanced networking alone proves none of these. Offer local setup guidance, host route review or offline editing without prompting for a host login or making a probe. At 94×25 withdraw a synthetic route while typing; show a single host-side explanation, leave the cursor and text intact, deny further use, and distinguish an ordinary connection failure. Never mix relay stderr into the application PTY.
+
+**“Which workspace is selected?”** Use seven rows including `atlas-design-system-review-east` and `atlas-design-system-review-west`, one Live and one non-Git folder. At 120×34, 80×24, 60×12 and 52×10, test navigation, History, next-open review, help, Stop, resize and cancel. Fit by display cells, middle-shorten names without losing distinguishing suffixes, drop optional columns before labels, and keep key/action pairs together. Avoid splitting words in prose. Keep heading, counts, selection, mode and footer visible or switch to explicit read-only mode. Never truncate a safety warning to enable action. Use marker plus contrast, text for Live, readable status and times, with full ID, settings and precise timestamp in details. Verify monochrome, dark and light terminals.
+
 ## What belongs where
 
 | Need | Entry point | Authority |
