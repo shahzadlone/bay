@@ -15,6 +15,37 @@ use std::{
 };
 use uuid::Uuid;
 
+// The caller holds the exclusive registry lock. Keep this marker outside
+// session-keys so loss of the key directory cannot revive an old approval.
+fn cursor(root: &Path, registry: &File, id: Uuid) -> Result<Option<Uuid>> {
+    let base = root.join("key-reviews");
+    if !exists(&base)? {
+        return Ok(None);
+    }
+    local_dir(registry, &base)?;
+    let path = base.join(id.to_string());
+    if !exists(&path)? {
+        return Ok(None);
+    }
+    Uuid::try_parse(&store::read(&path)?)
+        .map(Some)
+        .map_err(|_| crate::Error::Refused("invalid key review marker".into()))
+}
+
+fn consume(root: &Path, registry: &File, id: Uuid, reviewed: Option<Uuid>) -> Result<()> {
+    require!(
+        cursor(root, registry, id)? == reviewed,
+        "key review expired"
+    );
+    let base = root.join("key-reviews");
+    store::dir(&base)?;
+    local_dir(registry, &base)?;
+    store::put(
+        &base.join(id.to_string()),
+        Uuid::new_v4().to_string().as_bytes(),
+    )
+}
+
 // Publish the entire directory. An existing directory without a key is
 // evidence of loss, not permission to silently start a different lineage.
 fn generate(base: &File, name: &str) -> Result<()> {
@@ -117,11 +148,13 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         "ancestry": opts.ancestry, "out": opts.out,
         "effect": "Export a raw recovery key. Anyone with this key and matching checkpoints can decrypt conversations, including private notes, outside Bay. Keep it separate from backups."
     });
-    let plan = config::digest(&(&cfg, &review, &key.stamp, info.dev(), info.ino()))?;
+    let prior = cursor(root, &registry, id)?;
+    let plan = config::digest(&(&cfg, &review, &key.stamp, source::Stamp::from(&info), prior))?;
     let Some(approval) = opts.confirm else {
         return actions::output(&json!({"plan_id": plan, "review": review}));
     };
     require!(approval == plan, "key export review expired; preview again");
+    consume(root, &registry, id, prior)?;
     let parent = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
     let mut temp = tempfile::NamedTempFile::new_in(&parent)?;
     temp.as_file()
@@ -193,7 +226,7 @@ fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let _guard = runtime::offline(ws)?;
     let cfg = config::load(root, ws)?;
     let (parent, depth) = target(root, &registry, cfg.id, false)?;
-    let info = parent.metadata()?;
+    let destination = source::Stamp::from(&parent.metadata()?);
     let input = source::Input::inspect(root, &registry, &opts.from)?;
     require!(input.stamp.len == 32, "expected a 32-byte recovery key");
     let mut reader = input.reader()?;
@@ -212,19 +245,26 @@ fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         "effect":"Reinstall the verified recovery key for future saves and local restores. No conversation import, workspace changes or key replacement."
     });
     use sha2::{Digest, Sha256};
+    let prior = cursor(root, &registry, cfg.id)?;
     let plan = config::digest(&(
         &cfg,
         &review,
+        prior,
         &input.stamp,
         depth,
-        info.dev(),
-        info.ino(),
+        &destination,
         <[u8; 32]>::from(Sha256::digest(&sealed)),
     ))?;
     let Some(approval) = opts.confirm else {
         return actions::output(&json!({"plan_id":plan,"review":review}));
     };
     require!(approval == plan, "key recovery review expired");
+    let (current, level) = target(root, &registry, cfg.id, false)?;
+    require!(
+        level == depth && source::Stamp::from(&current.metadata()?) == destination,
+        "key directory changed; review recovery again"
+    );
+    consume(root, &registry, cfg.id, prior)?;
     let (dir, _) = target(root, &registry, cfg.id, true)?;
     let parent = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
     let mut temp = tempfile::NamedTempFile::new_in(&parent)?;
@@ -252,6 +292,25 @@ fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn consumed_reviews_stay_retired_without_any_key_or_destination_change() -> Result<()> {
+        let root = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")?;
+        let registry = store::lock(root.path())?;
+        let id = Uuid::new_v4();
+        assert_eq!(cursor(root.path(), &registry, id)?, None);
+        assert!(!root.path().join("key-reviews").exists());
+        consume(root.path(), &registry, id, None)?;
+        let first = cursor(root.path(), &registry, id)?;
+        assert!(first.is_some());
+        assert!(consume(root.path(), &registry, id, None).is_err());
+        consume(root.path(), &registry, id, first)?;
+        assert!(consume(root.path(), &registry, id, first).is_err());
+        assert_eq!(cursor(root.path(), &registry, Uuid::new_v4())?, None);
+        Ok(())
+    }
 
     #[test]
     fn damaged_custody_never_rotates_the_key() -> Result<()> {

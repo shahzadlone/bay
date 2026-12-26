@@ -401,6 +401,8 @@ Set these in the host-owned workspace preferences or defaults, or under `[settin
 
 The registry filesystem must have a single mount view and support Linux read leases. If custody is unavailable, a normal save can report `session_issue: "key"` even when there is plenty of space. Check the registry mount, ownership and permissions. Do not delete or recreate a damaged key directory to clear the warning. Test a separately saved key against the point before making further changes.
 
+Use a fresh preview for every export or recovery. A change to the destination directory can invalidate the review. Bay retires the confirmation before publishing the key, so even an interrupted attempt may need a new preview. Moving away an export or losing the recovered key again does not make the old confirmation usable.
+
 **If the local key is missing**, stop the Bay and pin a surviving managed checkpoint before more saves can expire it. Restore local custody from the separately exported key:
 
 ```sh

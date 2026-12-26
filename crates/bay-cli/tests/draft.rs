@@ -281,6 +281,11 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
     .concat();
     f.ok(&approved);
     f.bad(&approved);
+    let vaulted = root.join("vaulted");
+    fs::rename(&key_file, &vaulted).unwrap();
+    f.bad(&approved);
+    assert!(!key_file.exists());
+    fs::rename(vaulted, &key_file).unwrap();
     assert_eq!(
         key_file.metadata().unwrap().permissions().mode() & 0o777,
         0o600
@@ -507,6 +512,17 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
         0o400
     );
     fs::remove_file(managed.join("key")).unwrap();
+    fs::remove_dir(&managed).unwrap();
+    assert!(!approval(&plan).status.success());
+    assert!(!managed.exists());
+    let new_plan = preview();
+    assert!(approval(&new_plan).status.success());
+    fs::remove_file(managed.join("key")).unwrap();
+    let file_only = preview();
+    assert!(approval(&file_only).status.success());
+    fs::remove_file(managed.join("key")).unwrap();
+    assert!(!approval(&file_only).status.success());
+    assert!(!managed.join("key").exists());
     assert!(approval(&preview()).status.success());
     let recovered = f.ok(&["checkpoint"]);
     f.ok(&["checkpoint", "verify", &recovered, "--key", key]);
