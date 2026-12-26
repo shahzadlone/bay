@@ -137,6 +137,12 @@ const ACTIONS: &[Action] = &[
     ),
     action(
         "Settings",
+        "T",
+        "Transitions",
+        "Inspect past changes and backup pins. No private paths.",
+    ),
+    action(
+        "Settings",
         "u",
         "Preferences",
         "Review adoption. Paths and arguments enter scrollback.",
@@ -304,7 +310,8 @@ impl Context<'_> {
         match key {
             _ if row["unavailable"] == true => Some("Check bay.lock"),
             _ if !native && !matches!(key, "Enter" | "s" | "S") => Some("Not for legacy VMs"),
-            "p" | "r" | "i" | "o" | "A" => (width < 40).then_some("Enlarge to 40 columns"),
+            "T" if phase != "stopped" => Some("Stop workspace first"),
+            "p" | "r" | "i" | "o" | "A" | "T" => (width < 40).then_some("Enlarge to 40 columns"),
             "z" => (width < 50 || height < 8).then_some("Enlarge to 50x8"),
             "a" | "b" if row["mode"] == "original" => Some("Drafts only"),
             "a" | "b" if row["exchange"] != true => Some("Exchange disabled"),

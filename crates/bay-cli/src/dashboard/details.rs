@@ -30,6 +30,7 @@ u   Review pending preferences while stopped. Full details in host terminal.
 p   Inspect the next open. A preview never authorizes an action.
 r   Review model, Git and package routes, status and expiry. No changes.
 A   Check broker audit space and unknown outcomes. No route names.
+T   Inspect transition receipts on a stopped workspace. No private paths.
 o   Inspect peer channels and matching local limits without opening messages.
 Enter   Review opening or rejoining the selected workspace.
 s   Start without entering. w requests an output-only view.
@@ -384,6 +385,20 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
     Ok(out)
 }
 
+fn transitions(root: &Path, row: &Value) -> Result<String> {
+    let ws = root.join("workspaces").join(text(row, "id"));
+    let _guard = runtime::inspect_stopped(&ws).map_err(|_| {
+        crate::Error::Refused("Stop the workspace and finish pending recovery first".into())
+    })?;
+    let cfg = current(root, row)
+        .map_err(|_| crate::Error::Refused("Workspace changed; refresh and reselect".into()))?;
+    crate::migration::overview(&ws, &cfg).map_err(|_| {
+        crate::Error::Refused(
+            "Cannot inspect transitions. Check bay migrate receipts for this ID.".into(),
+        )
+    })
+}
+
 fn channels(root: &Path, row: &Value) -> Result<String> {
     let cfg = current(root, row)
         .map_err(|_| crate::Error::Refused("Workspace changed; refresh and reselect".into()))?;
@@ -420,6 +435,10 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
         ("channels", Some(row)) => {
             summary = channels(root, row)?;
             ("Peer channels", summary.as_str())
+        }
+        ("transitions", Some(row)) => {
+            summary = transitions(root, row)?;
+            ("Transitions", summary.as_str())
         }
         ("audit", Some(row)) => {
             summary = super::access::audit(root, row)?;

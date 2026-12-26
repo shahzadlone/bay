@@ -266,6 +266,11 @@ def cancellation(ui, ident):
     ui.step(ESC, QUIT, ident)
     ui.step(b'A', b'BAY / Broker audit', b'Unknown outcomes: 0', ident, BACK)
     ui.step(ESC, QUIT, ident)
+    ui.palette(b':transitions', b'Inspect past changes')
+    ui.step(ENTER, b'BAY / Transitions', b'rename', b'no archive pin', ident, BACK)
+    ui.step(ESC, QUIT, ident)
+    ui.step(b'T', b'BAY / Transitions', b'rename', b'no archive pin', ident, BACK)
+    ui.step(ESC, QUIT, ident)
 
 
 def compact(ui, ident):
@@ -334,6 +339,8 @@ def plain(bay, base, env, ids, run):
                 assert ESC not in ui.captured
                 return frame
             step(None, ids[0], ids[1], b'Read-only')
+            if flags[0] == '--plain':
+                step(b'transitions\r', ids[1], b'No recorded transitions')
             run('rename', 'z-shell', '--id', ids[1])
             step(b'r\r', b'z-shell')
             frame = step(b'/SHELL\r', b'Name: [shell]', b'Entry: [shell]', b'> ' + ids[1])
@@ -357,6 +364,7 @@ def plain(bay, base, env, ids, run):
             step(b'storage\r', ids[1], b'Apparent', b'Allocated', b'Draft copy', b'Shared tools')
             step(b'routes\r', ids[1], b'No saved service routes.')
             step(b'audit\r', ids[1], b'Journal: absent', b'Unknown outcomes: 0')
+            assert b'z-shell' not in step(b'transitions\r', ids[1], b'rename', b'no archive pin')
             step(b'stop\r', b'cannot launch')
             point = json.loads(run('checkpoint', 'list', '--id', ids[1]))[0]['id'].encode()
             step(b'history\r', b'index only, not verified', point, b'Protected', b'"Pinned + encrypted session"')
@@ -380,9 +388,11 @@ def plain(bay, base, env, ids, run):
             assert ids[1] not in step(b'/' + ids[0] + ENTER, ids[0])
             run('rename', 'atlas-new', '--id', ids[0])
             step(b'plan\r', b'Cannot inspect')
+            step(b'transitions\r', b'Cannot inspect')
             step(b'git\r', b'Cannot inspect')
             assert point not in step(b'history\r', b'Cannot inspect')
             step(b'r\r', ids[0], b'atlas-new')
+            step(b'transitions\r', b'rename', b'no archive pin', ids[0])
             step(b'plan\r', ids[0], b'atlas-new')
             run('rename', 'archive-' + ids[1].decode(), '--id', ids[0])
             step(b'r\r', b'archive-')

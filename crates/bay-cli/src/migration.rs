@@ -162,8 +162,15 @@ fn backup_binding(root: &Path, cfg: &Config, key: &Path, out: &Path) -> Result<S
     ))
 }
 
-// Receipt paths describe a past operation. Never follow one to discover
-// whether a backup, key or former host folder still exists.
+#[derive(serde::Serialize)]
+struct Transition {
+    generation: u64,
+    operation: &'static str,
+    lock_sha256: String,
+    backup: serde_json::Value,
+    backup_sha256: serde_json::Value,
+}
+
 fn receipts(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let wanted = match args {
         [] => None,
@@ -178,6 +185,24 @@ fn receipts(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             ));
         }
     };
+    let (entries, detail) = transition_index(ws, cfg, wanted)?;
+    if wanted.is_some() {
+        return actions::output(
+            &detail.ok_or_else(|| {
+                Error::Refused("no transition receipt for this generation".into())
+            })?,
+        );
+    }
+    actions::output(&entries)
+}
+
+// Receipt paths describe a past operation. Never follow one to discover
+// whether a backup, key or former host folder still exists.
+fn transition_index(
+    ws: &Path,
+    cfg: &Config,
+    wanted: Option<u64>,
+) -> Result<(Vec<Transition>, Option<serde_json::Value>)> {
     let log = ws.join("migrations");
     let mut entries = std::collections::BTreeMap::new();
     let mut detail = None;
@@ -225,24 +250,41 @@ fn receipts(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             }
             entries.insert(
                 generation,
-                serde_json::json!({
-                    "generation":generation, "operation":action, "lock_sha256":digest,
-                    "backup":value["backup"], "backup_sha256":value["backup_sha256"]
-                }),
+                Transition {
+                    generation,
+                    operation: action,
+                    lock_sha256: digest.to_owned(),
+                    backup: value["backup"].clone(),
+                    backup_sha256: value["backup_sha256"].clone(),
+                },
             );
             if wanted == Some(generation) {
                 detail = Some(value);
             }
         }
     }
-    if wanted.is_some() {
-        return actions::output(
-            &detail.ok_or_else(|| {
-                Error::Refused("no transition receipt for this generation".into())
-            })?,
-        );
+    Ok((entries.into_values().rev().collect(), detail))
+}
+
+pub(crate) fn overview(ws: &Path, cfg: &Config) -> Result<String> {
+    use std::fmt::Write;
+    let (entries, _) = transition_index(ws, cfg, None)?;
+    let id = cfg.id;
+    let mut out = format!("{id}\nGeneration {} · newest first\n", cfg.generation);
+    if entries.is_empty() {
+        out.push_str("No recorded transitions.");
+    } else {
+        writeln!(out, "A recorded pin does not prove the backup is available.\nPrivate details: bay migrate receipts GENERATION --id {id}").unwrap();
+        for entry in entries {
+            let pin = if entry.backup_sha256.is_string() {
+                "archive pin recorded"
+            } else {
+                "no archive pin"
+            };
+            writeln!(out, "{} · {} · {pin}", entry.generation, entry.operation).unwrap();
+        }
     }
-    actions::output(&entries.into_values().rev().collect::<Vec<_>>())
+    Ok(out)
 }
 
 pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
