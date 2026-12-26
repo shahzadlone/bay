@@ -32,6 +32,25 @@ def require(condition, reason):
         raise RuntimeError(reason)
 
 
+class AdmissionError(RuntimeError):
+    """Safe single-line reason, independent of private exception text and lab logs."""
+    def __init__(self, reason, detail=None):
+        self.reason = reason
+        super().__init__(detail or reason)
+
+
+def host_reserve(val):
+    failures = []
+    if not val['available_mib'] >= 5120:
+        failures.append('host available memory below 5120 MiB')
+    if not val['disk_free_mib'] >= 4096:
+        failures.append('lab disk free below 4096 MiB')
+    if not val['memory_full_avg10'] < 1:
+        failures.append('host full memory PSI avg10 must be below 1%')
+    if failures:
+        raise AdmissionError('; '.join(failures), 'host reserve/pressure gate: '+str(val))
+
+
 def digest(path):
     with path.open('rb') as fp:
         return hashlib.file_digest(fp, 'sha256').hexdigest()
@@ -151,6 +170,16 @@ class Lab:
             sample['scope_memory_full_avg10']=float(dict(v.split('=') for v in full.split()[1:])['avg10'])
         return sample
 
+    # Only on failure: concurrent foreground and monitor checks must
+    # publish the same source, sample and reason as one observation.
+    _failure_lock = threading.Lock()
+
+    def refuse(self, source, sample, reason):
+        with self._failure_lock:
+            if self.guard_failure is None:
+                self.guard_reason = reason
+                self.guard_failure = (source, sample)
+
     def admit(self):
         sample = {}
         try:
@@ -158,8 +187,8 @@ class Lab:
             return self._admit(sample)
         except Exception as exc:
             source = 'watchdog' if threading.current_thread() is self.guard else 'foreground'
-            if self.guard_failure is None:
-                self.guard_failure = (source, sample)
+            self.refuse(source, sample, exc.reason if isinstance(exc, AdmissionError)
+                        else 'resource check unavailable')
             # Foreground checks can trip ahead of the two-second monitor. Skip
             # all pane/screenshot work on that path too; go straight to teardown.
             self.guard_error = str(exc)
@@ -167,18 +196,22 @@ class Lab:
 
     def _admit(self, val):
         self.note('admission', **val)
-        require(val['available_mib'] >= 5120 and val['disk_free_mib'] >= 4096 and val['memory_full_avg10'] < 1,
-                'host reserve/pressure gate: '+str(val))
-        if self.desktop is not None:
-            require(self.desktop.poll() is None,'desktop compositor probe exited or timed out')
+        host_reserve(val)
+        if self.desktop is not None and self.desktop.poll() is not None:
+            raise AdmissionError('desktop compositor probe exited or timed out')
         if self.fleet:
             limit = (self.cg/'memory.max').read_text().strip()
-            require(limit.isdigit() and int(limit) <= 19*GIB,'fleet requires dedicated scope with MemoryMax<=19G')
-            require((self.cg/'memory.swap.max').read_text().strip()=='0','fleet needs MemorySwapMax=0')
+            if not limit.isdigit() or int(limit) > 19*GIB:
+                raise AdmissionError('fleet requires dedicated scope with MemoryMax<=19G')
+            if (self.cg/'memory.swap.max').read_text().strip() != '0':
+                raise AdmissionError('fleet needs MemorySwapMax=0')
             tasks=(self.cg/'pids.max').read_text().strip()
-            require(tasks.isdigit() and int(tasks)<=4096,'fleet needs TasksMax<=4096')
-            require(not val['scope_oom_kills'],'OOM kill in fleet scope')
-            require(int(limit)//2**20-val['scope_memory_mib']>900,'scope reserve below 900 MiB')
+            if not tasks.isdigit() or int(tasks) > 4096:
+                raise AdmissionError('fleet needs TasksMax<=4096')
+            if val['scope_oom_kills']:
+                raise AdmissionError('OOM kill in fleet scope')
+            if int(limit)//2**20-val['scope_memory_mib'] <= 900:
+                raise AdmissionError('scope reserve must exceed 900 MiB')
         return val
 
     def begin_guard(self):

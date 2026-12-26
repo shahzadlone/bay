@@ -10,6 +10,7 @@ import subprocess
 import threading
 import tempfile
 import unittest
+import traceback
 
 
 card = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/rust_daily_card.py'))
@@ -102,10 +103,17 @@ class DailyCard(unittest.TestCase):
 
     def test_oom_after_last_monitor_tick_invalidates_receipt(self):
         lab = object.__new__(daily['DailyLab'])
+        lab.guard_failure = None
         lab.resources = lambda: {'scope_oom_kills': 1}
         with self.assertRaisesRegex(RuntimeError, 'scope OOM'):
             lab.final_admission()
+        self.assertIn('scope OOM', lab.guard_reason)
         self.assertEqual(lab.guard_failure, ('foreground', {'scope_oom_kills': 1}))
+        lab.guard_failure = None
+        lab.resources = lambda: {}
+        with self.assertRaisesRegex(RuntimeError, 'final resource check unavailable'):
+            lab.final_admission()
+        self.assertEqual(lab.guard_failure, ('foreground', {}))
 
     def test_library_contents_and_names_pin_the_model_runtime(self):
         path = self.base / 'libmodel.so.1'
@@ -145,8 +153,16 @@ class DailyCard(unittest.TestCase):
                 lab.guard.join()
             else:
                 admit()
+            lab.refuse('foreground', {'scope_oom_kills': 1}, 'later OOM')
             with self.assertRaises(ValueError), self.record(name) as outcome:
                 outcome.guard = lab.guard_failure
+                outcome.guard_reason = lab.guard_reason
+                message = outcome.admission_message()
+                self.assertIn(source, message)
+                self.assertIn('PSI avg10 must be below 1%', message)
+                self.assertIn('Host: available_mib=13671', message)
+                self.assertIn('Scope: scope_memory_mib=1909', message)
+                self.assertNotIn('private', message)
                 outcome.cleanup = cleanup
             data = self.receipt.read_bytes()
             self.assertNotIn(b'private', data)
@@ -157,6 +173,77 @@ class DailyCard(unittest.TestCase):
             self.assertEqual(result['measurements']['scope_oom_kills'], 0)
             with self.assertRaisesRegex(ValueError, 'not verified'):
                 card['aggregate']([self.receipt], self.digest)
+
+    def test_private_guard_and_cleanup_failure_keep_reconciliation_evidence(self):
+        lab = object.__new__(daily['DailyLab'])
+        lab.stopping = threading.Event()
+        lab.guard_failure = lab.guard = None
+        lab.owned = {}
+        lab.log = io.StringIO()
+        def fail():
+            raise OSError('private measurement sentinel')
+        lab.resources = lab.close = fail
+        endpoint = threading.Event()
+        endpoint.shutdown = endpoint.set
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            try:
+                with self.record('withdrawal-only') as outcome, daily['daily_root'](outcome) as root:
+                    self.addCleanup(shutil.rmtree, root)
+                    try:
+                        lab.admit()
+                    finally:
+                        daily['finish_daily'](lab, endpoint, outcome)
+            except RuntimeError:
+                traceback.print_exc()
+        self.assertTrue(endpoint.is_set())
+        self.assertTrue(Path(root).is_dir())
+        self.assertIn('resource check unavailable', stderr.getvalue())
+        self.assertIn('Shutdown unverified', stderr.getvalue())
+        self.assertNotIn('private measurement sentinel', stderr.getvalue())
+        result = json.loads(self.receipt.read_bytes().splitlines()[1])
+        self.assertEqual((result['failure'], result['cleanup'], result['measurements']),
+                         ('admission', 'unverified', {}))
+
+    def test_resource_boundaries_and_private_measurement_error(self):
+        lab = object.__new__(daily['Lab'])
+        lab.note = lambda *args, **kw: None
+        lab.cg = self.base
+        lab.fleet = True
+        lab.desktop = lab.guard = None
+        sample = dict(available_mib=5120, disk_free_mib=4096, memory_full_avg10=0.99,
+                      scope_memory_mib=5120-901, scope_oom_kills=0)
+        limits = {'memory.max': str(5120 << 20), 'memory.swap.max': '0', 'pids.max': '4096'}
+        for key, value in limits.items():
+            (self.base / key).write_text(value)
+        lab.resources = lambda: sample
+        self.assertEqual(lab.admit(), sample)
+        for key, value, expected in [
+            ('scope_memory_mib', 5120-900, 'exceed 900'),
+            ('scope_oom_kills', 1, 'OOM kill'),
+            ('memory_full_avg10', 1.0, 'PSI'),
+            ('available_mib', 5119, '5120 MiB'),
+            ('disk_free_mib', 4095, '4096 MiB'),
+            ('memory.max', str((19 << 30) + 1), 'MemoryMax'),
+            ('memory.swap.max', '1', 'MemorySwapMax'),
+            ('pids.max', '4097', 'TasksMax'),
+            ('memory.max', None, 'unavailable'),
+        ]:
+            with self.subTest(key=key, value=value):
+                lab.guard_failure = None
+                if key in limits:
+                    path = self.base / key
+                    if value is None:
+                        path.unlink()
+                    else:
+                        path.write_text(value)
+                lab.resources = lambda: {**sample, key: value} if key in sample else sample
+                with self.assertRaises((OSError, RuntimeError)):
+                    lab.admit()
+                self.assertIn(expected, lab.guard_reason)
+                self.assertNotIn(str(self.base), lab.guard_reason)
+                if key in limits:
+                    path.write_text(limits[key])
 
     def test_only_retired_labs_are_removed_on_failure(self):
         for retired, name in [(False, 'delegation-only'), (True, 'withdrawal-only')]:

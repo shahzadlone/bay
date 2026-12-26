@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from lab import Lab
 from resume_fleet import CWD, DEFRA, DEFRA_BUNDLE, accept_store, gentle_gate, prior_inputs
 
 
@@ -109,11 +110,14 @@ class GentleGate(unittest.TestCase):
         for psi in (0, 0.5):
             ticks = iter((0, 0, 41))
             sample = dict(memory_full_avg10=psi, available_mib=7000)
-            lab = SimpleNamespace(admit=lambda: sample)
+            lab = object.__new__(Lab)
+            lab.guard_failure = None
+            lab.admit = lambda: sample
             with patch('resume_fleet.time', SimpleNamespace(monotonic=lambda: next(ticks), sleep=lambda _: None)):
                 with self.assertRaisesRegex(RuntimeError, 'admission timeout'):
                     gentle_gate(lab)
             self.assertEqual(lab.guard_failure, ('foreground', sample))
+            self.assertIn('eight-second window', lab.guard_reason)
 
     def test_hard_stop_ends_the_ramp_without_a_retry(self):
         hard_stop = Mock(side_effect=RuntimeError('host reserve/pressure gate'))

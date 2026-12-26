@@ -67,6 +67,18 @@ class Outcome:
         self.challenge = None
         self.cleanup = 'unverified'
         self.guard = None
+        self.guard_reason = 'resource check unavailable'
+
+    def admission_message(self):
+        failure = self.failed()
+        readings = failure['measurements']
+        host = []
+        scope = []
+        for key, value in readings.items():
+            (scope if key.startswith('scope_') else host).append(f'{key}={value}')
+        return (f"Resource admission failed ({failure['source']}): {self.guard_reason}. "
+                f"Host: {', '.join(host) or 'unavailable'}. "
+                f"Scope: {', '.join(scope) or 'unavailable'}.")
 
     def failed(self):
         safe = {k: v for k, v in self.scores.items() if k in ('parent', 'nested') and type(v) is bool}

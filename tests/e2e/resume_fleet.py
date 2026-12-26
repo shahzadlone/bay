@@ -97,7 +97,7 @@ def gentle_gate(l):
             if now<=end and now-stable>=8: return
         else: stable=None
         if now >= end:
-            l.guard_failure = ('foreground', val)
+            l.refuse('foreground', val, 'no eight-second window with host full memory PSI avg10 <=0.30% and >=6400 MiB available')
             l.guard_error = 'gentle ramp admission timeout; no eight-second low-pressure window: '+str(val)
             raise RuntimeError(l.guard_error)
         time.sleep(2)

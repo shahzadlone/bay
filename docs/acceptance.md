@@ -114,6 +114,8 @@ Two earlier attempts on other binaries stopped at the unchanged memory-pressure 
 
 ### Post-candidate admission checks
 
+When a daily run refuses admission, read **Host** separately from **Scope**. Full memory PSI measures host-wide stalls over ten seconds, not how much RAM the Bay process owns. A foreground check or watchdog can refuse a run even with ample available memory. The runner reports the first failed condition and its readings after teardown. An unverified shutdown leaves the private lab for reconciliation. Do not reuse its receipt, relax the guard or retry a rejected sequence automatically.
+
 #### Extracted kit · daily workflow and model attribution · D0–D6 Partial
 
 Linux x86-64 `7.3.8-1-cachyos`, Rust 1.85.1. Host source `9b904116c`; use the [daily runner](../scripts/rust-daily.py) and companion scripts at `094595a95`. The intervening changes are test-only. One unsigned kit, verified with [rust-verify-kit.py](../scripts/rust-verify-kit.py) into a new private directory. All drills below used that host, not a mixture of development builds. Local worker evidence, **not** independent reproduction, nomination or permission to use personal data.

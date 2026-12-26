@@ -29,7 +29,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests/e2e'))
-from lab import FIX, Lab, digest, eventually, require
+from lab import FIX, AdmissionError, Lab, digest, eventually, require
 from resume_fleet import gentle_gate
 from workload import attachment_png
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -1917,10 +1917,15 @@ class DailyLab(Lab):
 
     def final_admission(self):
         # No workload remains; inspect cumulative events, not a fresh ramp.
-        sample = self.resources()
-        if sample['scope_oom_kills']:
-            self.guard_failure = ('foreground', sample)
-            raise RuntimeError('scope OOM during daily control')
+        try:
+            sample = self.resources()
+            kills = sample['scope_oom_kills']
+        except (OSError, ValueError, KeyError, IndexError):
+            self.refuse('foreground', {}, 'final resource check unavailable')
+            raise AdmissionError(self.guard_reason) from None
+        if kills:
+            self.refuse('foreground', sample, 'scope OOM during daily control')
+            raise AdmissionError(self.guard_reason)
 
     def remove_registry(self, dest):
         self.retire(dest)
@@ -1945,6 +1950,27 @@ def close_daily(lab):
         finally:
             lab.log.close()
     require(not errors, 'daily emergency cleanup failed: ' + '; '.join(errors))
+
+
+def finish_daily(lab, endpoint, outcome):
+    lab.stopping.set()
+    try:
+        try:
+            endpoint.shutdown()
+        finally:
+            close_daily(lab)
+        outcome.cleanup = 'retired'
+        # The monitor has joined. Cumulative OOMs still invalidate this run.
+        if lab.guard_failure is None:
+            lab.final_admission()
+    finally:
+        outcome.guard = lab.guard_failure
+        if outcome.guard is not None:
+            outcome.guard_reason = lab.guard_reason
+            message = outcome.admission_message()
+            if outcome.cleanup != 'retired':
+                message += ' Shutdown unverified; reconcile the retained lab.'
+            raise RuntimeError(message) from None
 
 
 def continuation(lab, args):
@@ -2141,20 +2167,7 @@ def main():
                     return
                 exercise(lab, args.omp, endpoint, args.qwen)
         finally:
-            lab.stopping.set()
-            try:
-                try:
-                    endpoint.shutdown()
-                finally:
-                    close_daily(lab)
-                outcome.cleanup = 'retired'
-                # The monitor has joined and helpers are gone. A scope OOM
-                # since its last tick must still invalidate this control.
-                if lab.guard_failure is None:
-                    lab.final_admission()
-            finally:
-                outcome.guard = lab.guard_failure
-            require(outcome.guard is None, 'resource admission failed')
+            finish_daily(lab, endpoint, outcome)
 
 
 if __name__ == '__main__':
