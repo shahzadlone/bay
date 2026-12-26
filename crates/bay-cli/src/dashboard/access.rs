@@ -39,6 +39,40 @@ pub(crate) fn readiness(
     }
 }
 
+pub(super) fn audit(root: &Path, row: &Value) -> Result<String> {
+    let selected = || {
+        current(root, row)
+            .map_err(|_| Error::Refused("Workspace changed; refresh and reselect".into()))
+    };
+    let cfg = selected()?;
+    let id = cfg.id;
+    let ws = root.join("workspaces").join(id.to_string());
+    let snapshot = bay_broker::audit_capacity(&ws, id).map_err(|_| {
+        Error::Refused(
+            "Cannot verify broker audit. Check bay policy audit --capacity for this ID.".into(),
+        )
+    })?;
+    selected()?;
+    let mut out = format!(
+        "{id}\nJournal: {} · {} bytes remaining\nUsed: {} of {} bytes (journal limit, not disk space)\nDecisions: {} · Unknown outcomes: {}\n",
+        snapshot.state,
+        snapshot.remaining_bytes,
+        snapshot.used_bytes,
+        snapshot.limit_bytes,
+        snapshot.decisions,
+        snapshot.unknown
+    );
+    match snapshot.state {
+        "absent" => out.push_str("No local journal. This does not prove no prior use.\n"),
+        "low" | "exhausted" => out.push_str("A request can require multiple entries. Without space to record intent the broker refuses it.\n"),
+        _ => (),
+    }
+    if snapshot.unknown != 0 {
+        write!(out,"Check before retrying. For an interrupted approval inspect current grants. For a request in flight check the provider.\nPrivate host review: bay policy audit --unknown --id {id}").unwrap();
+    }
+    Ok(out)
+}
+
 pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
     require!(row["version"] == 2, "No route review for legacy VMs");
     // A concurrent lock edit can produce a parse error containing private inputs.

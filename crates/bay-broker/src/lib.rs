@@ -43,7 +43,7 @@ mod server;
 
 pub use credential::ContentPin;
 pub use policy::TrialModel;
-pub use policy::decisions::{policy_history, verify_policy_history};
+pub use policy::decisions::{AuditCapacity, audit_capacity, policy_history, verify_policy_history};
 pub use policy::operator::{
     RouteSummary, check_ungranted, require_ungranted, revoke_all, routes, run,
 };

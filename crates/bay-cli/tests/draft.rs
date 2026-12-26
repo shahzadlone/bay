@@ -1413,6 +1413,10 @@ fn policy_audit_capacity_measures_the_validated_snapshot_only() {
     assert_eq!(f.json(&args)["state"], "absent");
     assert!(!path.exists());
     f.bad(&["policy", "audit", "--unknown", "--capacity"]);
+    let lock = ws.join("bay.lock");
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o400)).unwrap();
+    f.bad(&args);
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o600)).unwrap();
     f.ok(&[
         "policy",
         "grant-model",

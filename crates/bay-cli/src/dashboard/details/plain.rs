@@ -60,7 +60,7 @@ pub(in crate::dashboard) fn browse(
     let mut stdin = io::stdin().lock();
     loop {
         print!(
-            "list | /text | plan | history | git | resources | storage | traffic | recovery | settings | channels | routes | r | q > "
+            "list | /text | plan | history | git | resources | storage | traffic | recovery | settings | channels | routes | audit | r | q > "
         );
         io::stdout().flush()?;
         input.clear();
@@ -83,8 +83,9 @@ pub(in crate::dashboard) fn browse(
                 }
                 selection.filter(&inventory.items);
             }
-            "plan" | "settings" | "routes" | "git" | "resources" | "storage" | "traffic"
-            | "recovery" | "channels" | "history" | "history sessions" | "history issues" => {
+            "plan" | "settings" | "routes" | "audit" | "git" | "resources" | "storage"
+            | "traffic" | "recovery" | "channels" | "history" | "history sessions"
+            | "history issues" => {
                 let Some(row) = selection.index.map(|i| &inventory.items[i]) else {
                     println!("No selection. Use / followed by a full ID.");
                     continue;
@@ -120,6 +121,7 @@ pub(in crate::dashboard) fn browse(
                     ),
                     "settings" => super::settings(root, row),
                     "routes" => access::review(root, row),
+                    "audit" => access::audit(root, row),
                     "channels" => super::channels(root, row),
                     _ => observe(root, row).map(|(git, when)| {
                         format!("{git} · {}", when.as_deref().unwrap_or("time unavailable"))

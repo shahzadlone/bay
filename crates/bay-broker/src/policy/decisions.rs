@@ -174,58 +174,83 @@ fn reconcile(bytes: &[u8], ws: Uuid) -> Result<Vec<Decision<'_>>> {
 /// Export only the reconciled, validated decision log, never a grant or credential.
 pub fn policy_history(ws: &Path, id: Uuid) -> Result<Vec<u8>> {
     let mut out = Vec::new();
-    write_history(ws, id, Report::All, &mut out)?;
+    write_history(ws, id, false, &mut out)?;
     Ok(out)
 }
 
-enum Report {
-    All,
-    Unknown,
-    Capacity,
+#[derive(Serialize)]
+pub struct AuditCapacity {
+    schema: u8,
+    workspace_id: Uuid,
+    pub state: &'static str,
+    pub used_bytes: usize,
+    pub limit_bytes: u64,
+    pub remaining_bytes: u64,
+    pub decisions: usize,
+    pub unknown: usize,
+}
+
+pub fn audit_capacity(ws: &Path, id: Uuid) -> Result<AuditCapacity> {
+    let active = Active::load(ws)?.ok_or(Error::Audit)?;
+    if active.binding.id != id {
+        return Err(Error::Audit);
+    }
+    capacity_snapshot(ws, &active)
+}
+
+fn capacity_snapshot(ws: &Path, active: &Active) -> Result<AuditCapacity> {
+    let id = active.binding.id;
+    let limit = crate::audit::MAX_BYTES;
+    let snapshot = Approval::read(ws.join("broker-audit.jsonl"), limit)?;
+    let bytes = snapshot
+        .as_ref()
+        .map_or(&[][..], |(_, bytes)| bytes.as_slice());
+    let rows = reconcile(bytes, id)?;
+    if !active.source.unchanged() {
+        return Err(Error::Audit);
+    }
+    let remaining = limit - bytes.len() as u64;
+    let state = if snapshot.is_none() {
+        "absent"
+    } else if remaining < crate::audit::MAX_RECORD_BYTES as u64 {
+        "exhausted"
+    } else if remaining <= limit / 8 {
+        "low"
+    } else {
+        "normal"
+    };
+    Ok(AuditCapacity {
+        schema: 1,
+        workspace_id: id,
+        state,
+        used_bytes: bytes.len(),
+        limit_bytes: limit,
+        remaining_bytes: remaining,
+        decisions: rows.len(),
+        unknown: rows.iter().filter(|row| row.completed_at.is_none()).count(),
+    })
 }
 
 pub(super) fn inspect(ws: &Path, unknown: bool, capacity: bool) -> Result<()> {
     let active = Active::load(ws)?.ok_or(Error::Audit)?;
     let mut out = std::io::stdout().lock();
-    let report = if capacity {
-        Report::Capacity
-    } else if unknown {
-        Report::Unknown
+    if capacity {
+        let summary = capacity_snapshot(ws, &active)?;
+        serde_json::to_writer(&mut out, &summary).map_err(|_| Error::Audit)?;
     } else {
-        Report::All
-    };
-    write_history(ws, active.binding.id, report, &mut out)?;
+        write_history(ws, active.binding.id, unknown, &mut out)?;
+    }
     std::io::Write::write_all(&mut out, b"\n")?;
     Ok(())
 }
 
-fn write_history(ws: &Path, id: Uuid, report: Report, out: &mut dyn std::io::Write) -> Result<()> {
+fn write_history(ws: &Path, id: Uuid, unknown: bool, out: &mut dyn std::io::Write) -> Result<()> {
     let snapshot = Approval::read(ws.join("broker-audit.jsonl"), crate::audit::MAX_BYTES)?;
     let bytes = snapshot
         .as_ref()
         .map_or(&[][..], |(_, bytes)| bytes.as_slice());
     let mut rows = reconcile(bytes, id)?;
-    if matches!(report, Report::Capacity) {
-        let limit = crate::audit::MAX_BYTES;
-        let remaining = limit - bytes.len() as u64;
-        let state = if snapshot.is_none() {
-            "absent"
-        } else if remaining < crate::audit::MAX_RECORD_BYTES as u64 {
-            "exhausted"
-        } else if remaining <= limit / 8 {
-            "low"
-        } else {
-            "normal"
-        };
-        let summary = serde_json::json!({
-            "schema": 1, "workspace_id": id, "state": state,
-            "used_bytes": bytes.len(), "limit_bytes": limit, "remaining_bytes": remaining,
-            "decisions": rows.len(),
-            "unknown": rows.iter().filter(|row| row.completed_at.is_none()).count(),
-        });
-        return serde_json::to_writer(out, &summary).map_err(|_| Error::Audit);
-    }
-    if matches!(report, Report::Unknown) {
+    if unknown {
         rows.retain(|row| row.completed_at.is_none());
     }
     serde_json::to_writer(out, &rows).map_err(|_| Error::Audit)

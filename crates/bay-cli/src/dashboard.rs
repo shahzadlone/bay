@@ -672,7 +672,7 @@ fn snapshot(
     }
     if matches!(
         action,
-        "plan" | "help" | "routes" | "channels" | "settings" | "resources"
+        "plan" | "help" | "routes" | "audit" | "channels" | "settings" | "resources"
     ) {
         let selected = selection.index.map(|index| &inventory.items[index]);
         *notice = match details::show(root, selected, action) {
@@ -887,6 +887,7 @@ pub(crate) fn browse(root: &Path, args: &[String]) -> Result<()> {
             "plan"
                 | "help"
                 | "routes"
+                | "audit"
                 | "channels"
                 | "settings"
                 | "history"
@@ -1210,6 +1211,11 @@ fn choose(
             KeyCode::Char('p') => return Ok("plan"),
             KeyCode::Char('z') if rust && key.modifiers.is_empty() => return Ok("resources"),
             KeyCode::Char('r') if key.modifiers.is_empty() => return Ok("routes"),
+            KeyCode::Char('A')
+                if rust && (key.modifiers - event::KeyModifiers::SHIFT).is_empty() =>
+            {
+                return Ok("audit");
+            }
             KeyCode::Char('o') if rust && key.modifiers.is_empty() => return Ok("channels"),
             KeyCode::Char('i') if rust && key.modifiers.is_empty() => return Ok("settings"),
             KeyCode::Char('e') if rust && key.modifiers.is_empty() => return Ok("receipts"),

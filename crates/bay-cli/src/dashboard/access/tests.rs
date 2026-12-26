@@ -69,6 +69,50 @@ fn expired_and_withheld_are_not_live_and_targets_stay_private() -> Result<()> {
 }
 
 #[test]
+fn audit_hides_route_details_and_distinguishes_unknown_from_unreadable() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?.join("state");
+    let (ws, mut row) = workspace(&root)?;
+    let journal = ws.join("broker-audit.jsonl");
+    assert!(super::audit(&root, &row)?.contains("No local journal"));
+    assert!(!journal.exists());
+    let event = json!({
+        "version":1, "workspace":ID, "generation":1, "time":123, "uid":1000,
+        "epoch":ID, "policy":"a".repeat(64), "consumer":"workspace", "correlation":ID,
+        "decision":"use-intent", "slot":"private-route", "operation":"model.chat", "expires":456
+    });
+    let record = format!("{event}\n");
+    store::put(&journal, record.as_bytes())?;
+    let view = super::audit(&root, &row)?;
+    assert!(view.contains("Unknown outcomes: 1") && view.contains("Check before retrying"));
+    assert!(!view.contains("private-route") && !view.contains("model.chat"));
+    assert_eq!(std::fs::read_to_string(&journal)?, record);
+    let mut approval = event;
+    approval["epoch"] = serde_json::Value::Null;
+    approval["decision"] = "approval-intent".into();
+    store::put(&journal, format!("{approval}\n").as_bytes())?;
+    let pending = super::audit(&root, &row)?;
+    assert!(pending.contains("Unknown outcomes: 1") && pending.contains("inspect current grants"));
+    assert!(!pending.contains("private-route"));
+    use std::os::unix::fs::PermissionsExt;
+    let lock = ws.join("bay.lock");
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o400))?;
+    assert!(super::audit(&root, &row).is_err());
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o600))?;
+    store::put(&journal, b"private-malformed-input\n")?;
+    let err = super::audit(&root, &row).unwrap_err().to_string();
+    assert!(err.contains("Cannot verify") && !err.contains("private-malformed-input"));
+    row["generation"] = 2.into();
+    assert!(
+        super::audit(&root, &row)
+            .unwrap_err()
+            .to_string()
+            .contains("refresh")
+    );
+    Ok(())
+}
+
+#[test]
 fn unverified_policy_is_not_empty_and_parse_errors_stay_private() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path().canonicalize()?.join("state");

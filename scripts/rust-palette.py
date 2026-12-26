@@ -179,6 +179,11 @@ def cancellation(ui, ident):
     ui.palette(b':r', b'Inspect service grants')
     ui.step(ENTER, b'BAY / Service routes', BACK, ident)
     ui.step(ESC, QUIT, ident)
+    ui.palette(b':broker audit', b'Check journal space')
+    ui.step(ENTER, b'BAY / Broker audit', b'Journal: absent', b'No local journal', ident, BACK)
+    ui.step(ESC, QUIT, ident)
+    ui.step(b'A', b'BAY / Broker audit', b'Unknown outcomes: 0', ident, BACK)
+    ui.step(ESC, QUIT, ident)
 
 
 def compact(ui, ident):
@@ -269,6 +274,7 @@ def plain(bay, base, env, ids, run):
             step(b'resources\r', ids[1], b'Host available', b'No running scope')
             step(b'storage\r', ids[1], b'Apparent', b'Allocated', b'Draft copy', b'Shared tools')
             step(b'routes\r', ids[1], b'No saved service routes.')
+            step(b'audit\r', ids[1], b'Journal: absent', b'Unknown outcomes: 0')
             step(b'stop\r', b'cannot launch')
             point = json.loads(run('checkpoint', 'list', '--id', ids[1]))[0]['id'].encode()
             step(b'history\r', b'index only, not verified', point, b'Protected', b'"Pinned + encrypted session"')

@@ -29,6 +29,7 @@ i   Compare approved settings and proposed sources. Does not adopt changes.
 u   Review pending preferences while stopped. Full details in host terminal.
 p   Inspect the next open. A preview never authorizes an action.
 r   Review model, Git and package routes, status and expiry. No changes.
+A   Check broker audit space and unknown outcomes. No route names.
 o   Inspect peer channels and matching local limits without opening messages.
 Enter   Review opening or rejoining the selected workspace.
 s   Start without entering. w requests an output-only view.
@@ -419,6 +420,10 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
         ("channels", Some(row)) => {
             summary = channels(root, row)?;
             ("Peer channels", summary.as_str())
+        }
+        ("audit", Some(row)) => {
+            summary = super::access::audit(root, row)?;
+            ("Broker audit", summary.as_str())
         }
         ("routes", Some(row)) => {
             summary = super::access::review(root, row)?;
