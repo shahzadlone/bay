@@ -7,6 +7,7 @@ import runpy
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import tempfile
 import unittest
@@ -273,6 +274,50 @@ class DailyCard(unittest.TestCase):
             self.fail('ran with mismatched candidate')
         self.assertFalse(self.receipt.exists())
 
+    def test_blocked_summary_keeps_candidate_and_does_not_replay_bad_inputs(self):
+        with self.record('withdrawal-only') as outcome:
+            outcome.cleanup = 'complete'
+        with self.assertRaises(ValueError), self.record('daily-v3') as outcome:
+            outcome.cleanup = 'complete'
+            outcome.guard = ('foreground', dict(memory_full_avg10=1.37, scope_oom_kills=0))
+            outcome.scores['parent'] = True
+        with self.assertRaises(RuntimeError), self.record('journal-cut-only'):
+            raise RuntimeError('private')
+        paths = sorted(self.base.glob('*.jsonl'))
+        def inspect():
+            return card['aggregate'](paths, self.digest, status=True)
+        report = inspect()
+        self.assertEqual(report['status'], 'blocked')
+        self.assertEqual(report['passed'], ['withdrawal-only'])
+        self.assertEqual(report['model_correct'], {})
+        self.assertEqual(report['failed']['daily-v3']['measurements']['memory_full_avg10'], 1.37)
+        self.assertEqual(report['failed']['journal-cut-only']['cleanup'], 'unverified')
+        self.assertEqual(report['missing'], list(card['MODEL'][1:]))
+        daily = self.base / 'daily-v3.jsonl'
+        header, result = map(json.loads, daily.read_text().splitlines())
+        for key, value in [('scope_pids', True), ('available_mib', 'private'), ('unknown', 1),
+                           ('memory_full_avg10', float('nan'))]:
+            fields = dict(result['measurements'], **{key: value})
+            daily.write_text(json.dumps(header) + '\n' + json.dumps(dict(result, measurements=fields)) + '\n')
+            with self.assertRaisesRegex(ValueError, 'invalid admission receipt'):
+                inspect()
+        header['inputs']['runner'] = 'd' * 64
+        daily.write_text(json.dumps(header) + '\n' + json.dumps(result) + '\n')
+        with self.assertRaisesRegex(ValueError, 'mixed'):
+            inspect()
+
+    def test_status_exit_codes_and_missing_receipt_privacy(self):
+        cli = [sys.executable, '-IB', card['__file__'], '--status', '--sha256', self.digest]
+        missing = subprocess.run([*cli, self.base / 'private-sentinel'], capture_output=True, timeout=4)
+        self.assertEqual(missing.returncode, 2)
+        self.assertNotIn(b'private-sentinel', missing.stderr)
+        self.assertIn(b'cannot read receipt', missing.stderr)
+        with self.record('withdrawal-only') as outcome:
+            outcome.cleanup = 'complete'
+        partial = subprocess.run([*cli, self.receipt], capture_output=True, timeout=4)
+        self.assertEqual(partial.returncode, 1)
+        self.assertEqual(json.loads(partial.stdout)['missing'], list(card['CONTROLS'][1:]))
+
     def test_compare_only_matching_complete_controls(self):
         for name in card['CONTROLS']:
             with self.record(name) as outcome:
@@ -283,6 +328,10 @@ class DailyCard(unittest.TestCase):
         compare = card['aggregate']
         host = self.digest
         self.assertEqual(compare(paths, host)['model_correct'], {'parent': False, 'nested': True})
+        complete = compare(paths, host, status=True)
+        self.assertEqual(complete['status'], 'evaluation-only')
+        self.assertEqual(complete['passed'], list(card['CONTROLS']))
+        self.assertEqual(complete['model_correct'], {'parent': False, 'nested': True})
         for files in (paths[:-1], paths + paths[:1]):
             with self.assertRaises(ValueError):
                 compare(files, host)
