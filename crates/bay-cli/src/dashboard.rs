@@ -397,12 +397,23 @@ impl Selection {
         if !self.filters.matches(row) {
             return false;
         }
-        self.query.is_empty()
-            || name(row).to_ascii_lowercase().contains(self.query.as_str())
-            || text(row, "id").contains(self.query.as_str())
+        if self.query.is_empty() {
+            return true;
+        }
+        // A name can contain another workspace's UUID. A complete ID must
+        // never leave that row selected, even when the target is missing.
+        let id = text(row, "id");
+        if uuid::Uuid::try_parse(&self.query).is_ok() {
+            return id == self.query;
+        }
+        id.contains(self.query.as_str())
             || row["entry_kind"]
                 .as_str()
                 .is_some_and(|entry| entry.contains(self.query.as_str()))
+            || name(row)
+                .as_bytes()
+                .windows(self.query.len())
+                .any(|part| part.eq_ignore_ascii_case(self.query.as_bytes()))
     }
 
     // Only an operator edit (not a reload) may move to the first search result.

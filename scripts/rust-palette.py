@@ -219,8 +219,14 @@ def plain(bay, base, env, ids, run):
             step(b'plan\r', ids[0], b'atlas-new')
             run('rename', 'archive-' + ids[1].decode(), '--id', ids[0])
             step(b'r\r', b'archive-')
-            step(b'/' + ids[1] + ENTER, b'> ' + ids[1])
+            assert b'archive-' not in step(b'/' + ids[1] + ENTER, b'> ' + ids[1])
             step(b'plan\r', b'Selected: ' + ids[1])
+            missing = b'00000000-0000-4000-8000-000000000000'
+            run('rename', 'archive-' + missing.decode(), '--id', ids[0])
+            step(b'r\r', b'> ' + ids[1])
+            step(b'/' + missing + ENTER, b'No matching')
+            step(b'r\r', b'No matching')
+            step(b'plan\r', b'No selection')
             run('rename', 'atlas', '--id', ids[0])
             step(b'/other\r', b'> ' + ids[1])
             run('rename', 'gone', '--id', ids[1])
@@ -268,6 +274,27 @@ def exercise(bay, base):
     target = ids[1]
     before = [run('checkpoint', 'list', '--id', ident) for ident in ids]
     plain(bay, base, env, ids, run)
+    # The selected name contains the complete UUID of a different Draft.
+    # Filtering by UUID must remove the decoy, not just prefer another row.
+    run('rename', 'archive-' + target.decode(), '--id', ids[0])
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ids[0])
+    try:
+        ui.step(None, b'ID: ' + ids[0], QUIT)
+        ui.step(b'/' + target.upper() + ENTER, b'1/2  /', b'ID: ' + target, QUIT)
+        ui.step(b'R', b'1/2  /', b'ID: ' + target, QUIT)
+        ui.step(b'p', b'BAY / Next open', target, BACK)
+        ui.step(ESC, b'ID: ' + target, QUIT)
+        missing = b'00000000-0000-4000-8000-000000000000'
+        run('rename', 'archive-' + missing.decode(), '--id', ids[0])
+        ui.step(b'R', b'ID: ' + target, QUIT)
+        ui.step(b'/' + missing + ENTER, b'No matches', QUIT)
+        ui.step(ESC, b'2/2', QUIT)
+        ui.step(b'/' + target.replace(b'-', b'') + ENTER, b'No matches', QUIT)
+    except BaseException:
+        ui.abort()
+        raise
+    ui.close()
+    run('rename', 'atlas', '--id', ids[0])
     ui = Console(bay, base, dict(env, NO_COLOR='1'))
     try:
         ui.step(None, b'2/2', QUIT)

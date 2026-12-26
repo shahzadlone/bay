@@ -60,16 +60,7 @@ pub(in crate::dashboard) fn browse(
             "r" => inventory.replace(Ok(Inventory::read(root)?), &mut selection, true),
             query if query.starts_with('/') => {
                 selection.query = query[1..].trim().to_ascii_lowercase();
-                // A name may contain another workspace's entire UUID. Never
-                // use that substring as a fallback for a missing registration.
-                if uuid::Uuid::parse_str(&selection.query).is_ok() {
-                    selection.index = inventory
-                        .items
-                        .iter()
-                        .position(|row| row["id"] == selection.query);
-                } else {
-                    selection.filter(&inventory.items);
-                }
+                selection.filter(&inventory.items);
             }
             "plan" | "settings" | "routes" | "git" | "resources" | "storage" => {
                 let Some(row) = selection.index.map(|i| &inventory.items[i]) else {

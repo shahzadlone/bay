@@ -120,6 +120,8 @@ To **inspect only**, set `receipts` to the printed directory and `host` to the c
 
 ### Process terminal controls · 2026-12-26 · D4 partial
 
+**W4 · Exact UUID search · Partial.** Linux debug `523f48676ddac431bcec9a42c696d558b6f06f3fa68950078c57490e1c64e71e`, separate from the D6 host. Run `python3 -IB scripts/rust-palette.py --bay target/debug/bay` and `python3 -IB scripts/rust-routes.py --bay target/debug/bay` in disposable scopes. A selected Draft named `archive-<other UUID>` previously remained eligible during a full-ID search. The full-screen and read-only consoles now exclude that name. Uppercase full ID, refresh and Next open kept the intended UUID; an absent UUID embedded in a name produced no matches. No saves or workspace launches. The route drill also verified filter clearing after rename. This concerns the console search field, not a change to the CLI's selector syntax.
+
 These are developer builds, **not** a combined release result. Both used OMP 19.8.14 (`91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a`) with synthetic private homes. No user subscription, production workspace or remote model.
 
 - **OMP-01 · `e6719805` debug build.** Compare the first provider page inside a network-off Process Draft and in standalone OMP under a separate, offline Bubblewrap namespace. Render each PTY with pyte 0.8.2 at 80×24 → 60×14 → 80×24. Both lost the provider list and search controls at the smaller size while keeping the setup heading. Both regained the controls when enlarged. Widen the pane for onboarding; this is reproducible without Bay.
