@@ -136,7 +136,7 @@ const ACTIONS: &[Action] = &[
         "Settings",
         "N",
         "Rename",
-        "Review a new name. Service grants need reapproval.",
+        "Review a new name. Legacy grants may remain active.",
     ),
     action(
         "Library",

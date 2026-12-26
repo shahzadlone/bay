@@ -201,7 +201,13 @@ fn receipts(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
                     && !entries.contains_key(&generation),
                 "foreign, future or duplicate transition receipt"
             );
-            let action = if value.get("strategy").is_some() {
+            let action = if value.get("previous_name").is_some() {
+                require!(
+                    value["previous_name"].is_string() && value["name"].is_string(),
+                    "invalid rename receipt"
+                );
+                "rename"
+            } else if value.get("strategy").is_some() {
                 "migrate"
             } else if value.get("approve_live").is_some() {
                 "mode"
@@ -374,10 +380,55 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
 }
 
 fn commit(ws: &Path, lock: &str, intent: &[u8], receipt: &serde_json::Value) -> Result<()> {
+    publish(ws, lock, intent)?;
+    actions::output(receipt)
+}
+
+fn publish(ws: &Path, lock: &str, intent: &[u8]) -> Result<()> {
     store::put(&ws.join("migrating"), intent)?;
     store::put(&ws.join("bay.lock"), lock.as_bytes())?;
-    recover(ws)?;
-    actions::output(receipt)
+    recover(ws)
+}
+
+pub(crate) fn rename(root: &Path, ws: &Path, mut cfg: Config, name: &str) -> Result<()> {
+    let _guard = store::lock(root)?;
+    require!(
+        !ws.join("updating").try_exists()?,
+        "finish the interrupted settings review before renaming"
+    );
+    let previous = std::mem::replace(&mut cfg.name, name.into());
+    cfg.validate()?;
+    crate::workspace::unique(root, name, Some(cfg.id))?;
+    let prior = store::read(&ws.join("bay.toml"))?;
+    require!(
+        config::digest_source(&prior) == cfg.digest,
+        "review pending workspace edits before renaming"
+    );
+    if previous == name {
+        return Ok(());
+    }
+    let mut prefs: toml::Table = toml::from_str(&prior)?;
+    prefs.insert("name".into(), name.into());
+    let next = toml::to_string_pretty(&prefs)?;
+    cfg.digest = config::digest_source(&next);
+    cfg.generation += 1;
+    let lock = toml::to_string_pretty(&cfg)?;
+    let intent = Intent {
+        switch: None,
+        before: config::digest_source(&store::read(&ws.join("bay.lock"))?),
+        after: config::digest_source(&lock),
+        prior,
+        next,
+        receipt: serde_json::json!({
+            "workspace":cfg.id, "generation":cfg.generation, "previous_name":previous, "name":name,
+        }),
+    };
+    let bytes = serde_json::to_vec(&intent)?;
+    require!(
+        bytes.len() <= 1 << 20 && lock.len() <= 1 << 20,
+        "rename exceeds the recoverable transition size"
+    );
+    publish(ws, &lock, &bytes)
 }
 
 pub(crate) fn exchange(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {

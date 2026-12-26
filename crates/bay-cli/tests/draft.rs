@@ -4593,6 +4593,16 @@ fn name_change_does_not_move_history_or_grant_access() {
     assert_eq!(f.json(&["checkpoint", "list", "--id", "new-name"]), history);
     assert!(ws.join("bay.lock").is_file());
     assert_eq!(f.json(&["plan"])["name"], "new-name");
+    let receipt = f.json(&["migrate", "receipts", "2"]);
+    assert_eq!(receipt["previous_name"], "demo");
+    assert_eq!(receipt["name"], "new-name");
+    assert_eq!(f.json(&["migrate", "receipts"])[0]["operation"], "rename");
+    f.ok(&["rename", "new-name"]);
+    assert_eq!(f.json(&["plan"])["generation"], 2);
+    fs::write(ws.join("updating"), "interrupted").unwrap();
+    f.bad(&["rename", "unreviewed"]);
+    fs::remove_file(ws.join("updating")).unwrap();
+    assert_eq!(f.json(&["plan"])["name"], "new-name");
     f.ok(&["enroll", "another", "--empty", "--bind", ".", "--yes"]);
     f.bad(&["plan"]);
     f.bad(&["apply", "--id", "another", "-n"]);
