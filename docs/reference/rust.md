@@ -701,6 +701,17 @@ label=$(bay status --id "$id" --tab-label) &&
 
 `--tab-label` prints only the name and mode, for example `amber / Draft`. It does not contact Herdr or change an existing label. Manual renames stay yours. Treat this as a snapshot: after a Bay rename or mode change recheck `--compact`. In an existing pane use that indicator rather than replacing a borrowed label.
 
+**tmux on Linux.** Opt in with an existing, trusted, ungrouped server session with one attached client. Use the absolute socket path in its private directory and numeric session ID (quote the `$`). In your intended tmux client, `tmux display-message -p '#{socket_path} #{session_id}'` shows both. Use a reviewed workspace UUID, registry owner and generation, not a window label.
+
+```sh
+bay tmux new --socket "$socket" --session '$0' --id "$id" --expect "$owner" "$generation"
+bay tmux focus --socket "$socket" --session '$0' --id "$id" --expect "$owner" "$generation"
+```
+
+`new` adds a dedicated window. Its pane runs `bay open` directly and still requires you to type `open` there. Enter alone cancels. Focus is not launch approval. A failed request can leave a review window: inspect the session before creating another. No shell fallback or keystrokes from Bay. Manual label changes are preserved.
+
+`focus` selects only the latest registered window for that socket, session and workspace. It cannot reattach a closed pane. Splitting, linking, replacing the pane, restarting tmux or changing the approved generation invalidates focus. After **Ctrl-]**, use `new` to review another attachment; closing a window is not Stop. Requires `/usr/bin/timeout` and `/usr/bin/tmux` or an explicit `--bin /trusted/path/to/tmux`. Only use a server and configuration you trust. The server controls the child environment and window hooks. The optional [private PTY drill](../../scripts/rust-tmux.py) uses a disposable socket, not your active server.
+
 In `bay -i`, press **:** to search actions instead of memorizing shortcuts. Focus an action to see its effect. **Enter** uses the same permission checks and reviews as its shortcut; **Esc** cancels. On a short terminal, enlarge the pane before attempting a write.
 
 Press **z** to inspect the selected workspace. `bay resources NAME` prints one observation; `bay resources NAME --json` is the versioned read-only form. Neither starts the workspace. A stopped Bay has no live scope. Unavailable or missing readings are not zero. A private-kernel guest isn't a Process scope.

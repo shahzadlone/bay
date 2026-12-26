@@ -27,6 +27,7 @@ mod sealed;
 mod store;
 mod task;
 mod terminal;
+mod tmux;
 mod tools;
 mod trash;
 mod trial;
@@ -74,6 +75,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay resources [ID] [--storage] [--json]  inspect scope and host or measure disk use
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
   bay open --id UUID --expect OWNER GENERATION    review a pinned host terminal launch
+  bay tmux new|focus --socket PATH --session '$0' --id UUID --expect OWNER GENERATION [--bin ABSOLUTE_TMUX]
   bay start | stop | emergency-stop ID   supervise or end a run
   bay stop [ID] --checkpoint             save once before stopping, even under Manual
   bay emergency-stop --all               stop owned terminals, batches and Trials (not VMs)
@@ -303,6 +305,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
             store::backfill(&root, &owner, &args[2..])
         }
         "adapter" => adapter::serve(&root, owner, &args[1..]),
+        "tmux" => tmux::run(&root, &args),
         "owner" if args.len() == 1 => {
             println!("{owner}");
             Ok(())
