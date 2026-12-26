@@ -472,7 +472,12 @@ fn review_access(root: &Path, cfg: &Config, out: &mut dyn Write) -> Result<()> {
         out,
         "Writable: /work/repo ({project}), /home/dev (private), /tmp (temporary)"
     )?;
-    if cfg.network.mode == "balanced" {
+    if cfg.network.mode == "restricted" {
+        writeln!(
+            out,
+            "Network: Restricted starts without routes. Review each credential-free endpoint; model prompts can disclose code. No direct Internet or brokered push."
+        )?;
+    } else if cfg.network.mode == "balanced" {
         writeln!(
             out,
             "Network: Balanced starts without service grants. No direct Internet access."

@@ -220,12 +220,14 @@ impl Grant {
             Self::Package { .. } => {
                 "Every process can request this exact package repeatedly. The upstream sees each request. Verify the publisher before executing it."
             }
-            Self::Model { .. } => "Every process in the run can send project data to this model.",
+            Self::Model { .. } => {
+                "Every process in the run can send project data to this model. Prompts, code and tool results can leave even without credentials."
+            }
             Self::Git {
                 operation: Operation::Fetch,
                 ..
             } => {
-                "Every process in the run can fetch from this repository, not push through this route."
+                "Every process in the run can fetch from this repository, not push through this route. The server receives Git negotiation data and request bodies."
             }
             Self::Git {
                 operation: Operation::Push,
@@ -412,7 +414,7 @@ fn review_grant(
     }
     let review = json!({
         "workspace": binding.id, "generation": binding.generation,
-        "route": route, "ttl_seconds": seconds, "scope": proposed.disclosure(),
+        "route": route, "operation":proposed.scope().1, "ttl_seconds": seconds, "scope": proposed.disclosure(),
         "activation": "Changing policy interrupts existing routes. Start a new run for the new policy.",
         "existing_routes": config.grants.len() - 1,
     });
@@ -454,9 +456,9 @@ fn review_grant(
 fn grant(ws: &Path, command: Command) -> Result<()> {
     available(ws)?;
     let active = Active::load(ws)?
-        .filter(|a| a.balanced)
+        .filter(|a| a.mode != super::Mode::Off)
         .ok_or(Error::Invalid(
-            "grants require a locked, balanced process workspace",
+            "grants require a locked Restricted or Balanced Process workspace",
         ))?;
     let (mut options, service) = match command {
         Command::GrantModel { options, model } => (options, super::Service::Model(model)),
@@ -475,6 +477,16 @@ fn grant(ws: &Path, command: Command) -> Result<()> {
     };
     let seconds = options.seconds()?;
     let direct = !options.dry_run && options.confirm.is_none();
+    if active.mode == super::Mode::Restricted {
+        verify(
+            !direct
+                && options.account.is_none()
+                && options.header.is_none()
+                && options.credential_ref.is_none()
+                && !matches!(service, super::Service::Git(Operation::Push)),
+            "Restricted requires reviewed credential-free model, Git fetch or pinned package endpoints",
+        )?;
+    }
     let account = if let Some(alias) = &options.account {
         verify(!direct, "account grants require --dry-run or --confirm")?;
         let resolved = super::account::resolve(ws, alias, &service, seconds)?;
@@ -517,7 +529,7 @@ fn grant(ws: &Path, command: Command) -> Result<()> {
     let (mut config, previous) = match Config::read(ws)? {
         Some(Record { config, source, .. }) => {
             verify(
-                config.binding.as_ref() == Some(&active.binding),
+                config.matches(Some(&active)),
                 "revoke old policy before granting under a new workspace revision",
             )?;
             (config, Some(source))

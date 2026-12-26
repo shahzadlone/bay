@@ -64,6 +64,10 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
     );
     if cfg.network.mode == "off" {
         out.push_str("Network off: no broker on the next start.\n");
+    } else if cfg.network.mode == "restricted" {
+        out.push_str(
+            "Restricted: reviewed credential-free endpoints only. Prompts can disclose code.\n",
+        );
     } else {
         out.push_str("Balanced allows brokered routes, not open Internet.\n");
     }

@@ -66,7 +66,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay trash restore | purge UUID         preview recovery or permanent removal; --confirm PLAN
   bay enroll NAME --from DIR --quiesced [--live | --allow-exchange] [-n [--inventory] | --confirm REVIEW | --yes]
   bay enroll NAME --empty --barrier container|gvisor --oci sha256:HEX
-  bay enroll NAME --empty [--bind DIR] [--barrier process] [--network off|balanced]
+  bay enroll NAME --empty [--bind DIR] [--barrier process] [--network off|restricted|balanced]
   bay enroll NAME --empty --pi-binary FILE --entry pi [-- pi OPTIONS]
   bay                                    open from a binding or offer creation
   bay -i | --interactive [--id ID] [--plain]  browse workspaces; --plain is read-only

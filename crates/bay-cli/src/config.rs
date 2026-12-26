@@ -366,7 +366,10 @@ impl Config {
             "Live requires an offline process at the original. Container and gVisor need an offline OCI Draft. A microVM Draft needs an offline image, no exchange, timer or handoff policy, and keep on detach."
         );
         require!(
-            matches!(self.network.mode.as_str(), "off" | "balanced"),
+            matches!(
+                self.network.mode.as_str(),
+                "off" | "restricted" | "balanced"
+            ),
             "unsupported network policy"
         );
         require!(

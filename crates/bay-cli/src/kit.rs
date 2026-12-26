@@ -114,7 +114,7 @@ impl Manifest {
                 && self.max_storage != Some(0)
                 && (recipe.barrier.kind != "fullvm" || self.entry_kind == "shell")
                 && matches!(self.mode.as_str(), "copy" | "original")
-                && matches!(self.network.as_str(), "off" | "balanced")
+                && matches!(self.network.as_str(), "off" | "restricted" | "balanced")
                 && matches!(
                     self.entry_kind.as_str(),
                     "shell" | "exec" | "none" | "omp" | "pi"

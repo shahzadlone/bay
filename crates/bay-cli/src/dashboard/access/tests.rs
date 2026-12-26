@@ -48,6 +48,13 @@ fn expired_and_withheld_are_not_live_and_targets_stay_private() -> Result<()> {
     }
 
     let mut cfg = config::load(&root, &ws)?;
+    cfg.network.mode = "restricted".into();
+    cfg.generation += 1;
+    store::put(&ws.join("bay.lock"), toml::to_string(&cfg)?.as_bytes())?;
+    row["generation"] = cfg.generation.into();
+    let restricted = review(&root, &row)?;
+    assert!(restricted.contains("Restricted: reviewed credential-free endpoints only"));
+    assert!(restricted.contains("git.push · withheld") && !restricted.contains("Balanced"));
     cfg.network.mode = "off".into();
     cfg.generation += 1;
     store::put(&ws.join("bay.lock"), toml::to_string(&cfg)?.as_bytes())?;

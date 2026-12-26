@@ -1,0 +1,185 @@
+#!/usr/bin/env -S python3 -IB
+"""Private no-account Restricted policy drill; external networking not required."""
+import argparse
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+
+
+class Witness(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        body = self.rfile.read(int(self.headers.get('Content-Length', '0')))
+        self.server.seen.append((self.command, self.path, self.headers.get('Authorization'), body))
+        code, data, kind = 200, b'package-data', 'application/octet-stream'
+        if self.path == '/v1/chat/completions':
+            data, kind = b'{"choices":[]}', 'application/json'
+        elif self.path == '/redirect':
+            code = 307
+        elif self.path.startswith('/team/project.git/'):
+            path, _, query = self.path.partition('?')
+            env = dict(self.server.env, GIT_PROJECT_ROOT=str(self.server.root), GIT_HTTP_EXPORT_ALL='1',
+                       PATH_INFO=path, QUERY_STRING=query, REQUEST_METHOD=self.command,
+                       CONTENT_TYPE=self.headers.get('Content-Type', ''), CONTENT_LENGTH=str(len(body)),
+                       HTTP_GIT_PROTOCOL=self.headers.get('Git-Protocol', ''))
+            raw = subprocess.check_output(['git', 'http-backend'], env=env, cwd=self.server.root,
+                                          input=body, timeout=5)
+            headers, data = raw.split(b'\r\n\r\n', 1)
+            kind = next(h.split(': ', 1)[1] for h in headers.decode().splitlines() if h.startswith('Content-Type: '))
+        elif self.path != '/tool':
+            code = 404
+        self.send_response(code)
+        if code == 307:
+            self.send_header('Location', '/unapproved')
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_POST = do_GET
+
+
+def exercise(bay, base, server, private):
+    state = base / 'registry'
+    server.env = dict(PATH='/usr/bin:/bin', HOME=str(base), BAY_HOME=str(state), GIT_CONFIG_NOSYSTEM='1',
+                      GIT_CONFIG_GLOBAL='/dev/null', GIT_TERMINAL_PROMPT='0')
+    server.seen = []
+    server.root = base / 'origin'
+    upstream = server.root / 'team/project.git'
+    upstream.mkdir(parents=True)
+    host = f'http://127.0.0.1:{server.server_port}'
+    proxy = 'http://127.0.0.1:48891'
+
+    def run(*args, denied=False):
+        p = subprocess.run(args, capture_output=True, text=True, timeout=15, cwd=base, env=server.env)
+        if (p.returncode == 0) == denied:
+            raise RuntimeError((args, p.returncode, p.stdout, p.stderr))
+        return p.stdout.strip()
+
+    run('git', 'init', '--bare', '--template=', '-q', '-b', 'main', upstream)
+    run('git', 'init', '--template=', '-q', '-b', 'main')
+    (base / 'data').write_text('fetched')
+    run('git', 'add', 'data')
+    run('git', '-c', 'user.name=Bot', '-c', 'user.email=bot@example.invalid', 'commit', '-qm', 'seed')
+    run('git', 'push', upstream, 'HEAD:main')
+    run(bay, 'init')
+    profile = base / 'profile.toml'
+    profile.write_text('schema = 1\n[settings.network]\nmode = \"restricted\"\n')
+    scope = run(bay, 'profile', 'diff', '--channel', 'tight', profile).split()[-1]
+    run(bay, 'profile', 'publish', '--channel', 'tight', '--approve-scope', scope)
+    ident = run(bay, 'enroll', 'limited', '--profile', 'tight', '--empty', '--yes')
+    balanced = run(bay, 'enroll', 'ordinary', '--network', 'balanced', '--empty', '--yes')
+    ws = state / 'workspaces' / ident
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def grant(*args, denied=False):
+        return run(bay, 'policy', *args, '--id', ident, denied=denied)
+
+    def inside(*args, denied=False):
+        return run(bay, 'exec', ident, '--', *args, denied=denied)
+
+    model = ['grant-model', 'chat', '--model', 'demo', '--ttl', '5m', '--url', host + '/v1/chat/completions']
+    repo = ['grant-git', 'read', '--ttl', '5m', '--url', host + '/team/project.git', '--operation']
+    digest = hashlib.sha256(b'package-data').hexdigest()
+    grant(*model, denied=True)
+    header = private / 'auth'
+    header.write_text('Bearer synthetic-token')
+    accounts = state / 'accounts'
+    accounts.mkdir(0o700)
+    for name, operation, url, extra in [('inference', 'model.chat', model[-1], 'model=\"demo\"'),
+                                        ('writer', 'git.push', repo[5], '')]:
+        (accounts / (name + '.toml')).write_text(f'''version=1
+operation=\"{operation}\"
+url=\"{url}\"
+header=\"Authorization\"
+credential_ref=\"{header}\"
+max_ttl_seconds=300
+{extra}
+''')
+    for forbidden in [model + ['--header', 'Authorization', '--credential-ref', header],
+                      model[:6] + ['--account', 'inference'], repo + ['push']]:
+        assert json.loads(run(bay, 'policy', *forbidden, '--id', balanced, '-n'))['plan_id']
+        grant(*forbidden, '-n', denied=True)
+    assert not (ws / 'broker.json').exists()
+    inside('curl', '-fsS', proxy + '/download/package', denied=True)
+    plan = json.loads(grant(*model, '-n'))
+    assert plan['review']['operation'] == 'model.chat' and 'code' in plan['review']['scope']
+    assert plan['review']['route']['url'] == model[-1]
+    grant(*model[:-1], host + '/other/chat/completions', '--confirm', plan['plan_id'], denied=True)
+    for args in [model, repo + ['fetch'], *[['grant-package', name, '--ttl', '5m', '--url', host + path,
+                                            '--sha256', digest] for name, path in [('download', '/tool'), ('blocked', '/redirect')]]]:
+        review = json.loads(grant(*args, '-n'))
+        grant(*args, '--confirm', review['plan_id'])
+    assert not server.seen
+    assert inside('curl', '-fsS', proxy + '/download/package') == 'package-data'
+    inside('curl', '-fsS', proxy + '/blocked/package', denied=True)
+    assert [s[1] for s in server.seen] == ['/tool', '/redirect']
+    inside('sh', '-c', 'curl --connect-timeout 1 -fsS "$1/tool"', 'probe', host, denied=True)
+    post = ['curl', '-fsS', proxy + '/chat/v1/chat/completions', '-H', 'Content-Type: application/json', '-d']
+    body = {'model': 'demo', 'messages': [{'role': 'user', 'content': 'synthetic'}]}
+    inside(*post, json.dumps(dict(body, model='other')), denied=True)
+    assert len(server.seen) == 2
+    assert json.loads(inside(*post, json.dumps(body))) == {'choices': []}
+    assert json.loads(server.seen[-1][3])['messages'][0]['content'] == 'synthetic'
+    remote = proxy + '/read/team/project.git'
+    inside('git', 'clone', '--template=', remote, '.')
+    assert inside('cat', 'data') == 'fetched'
+    before = len(server.seen)
+    inside('git', 'push', remote, 'HEAD:another', denied=True)
+    run(bay, 'trial', 'create', '--id', ident, '--path', 'data', '--model', 'chat', '-n', denied=True)
+    run(bay, 'wip', 'save', '--id', ident)
+    run(bay, 'exec', balanced, '--', 'git', 'init', '--template=', '-b', 'main')
+    run(bay, 'exec', balanced, '--', 'git', '-c', 'user.name=Bot', '-c', 'user.email=test@example.invalid',
+        'commit', '--allow-empty', '-qm', 'initial')
+    run(bay, 'wip', 'save', '--id', balanced)
+    review = ['wip', 'publish', '--label', 'test', '--account', 'writer', '-n']
+    assert json.loads(run(bay, *review, '--id', balanced))['plan_id']
+    run(bay, *review, '--id', ident, denied=True)
+
+    # Simulate loading an otherwise internally consistent current-binding
+    # policy from a producer with broader operations than this mode permits.
+    path = ws / 'broker.json'
+    record = json.loads(path.read_text())
+    read = next(g for g in record['grants'] if g['name'] == 'read')
+    read['operation'] = 'push'
+    canonical = json.dumps([record['version'], record['binding'], record['grants']], separators=(',', ':'))
+    record['revision'] = hashlib.sha256(canonical.encode()).hexdigest()
+    path.write_text(json.dumps(record))
+    (ws / 'broker.lock').write_text(record['revision'])
+    assert [r['status'] for r in json.loads(grant('list'))] == ['withheld'] * 4
+    inside('curl', '-fsS', proxy + '/download/package', denied=True)
+    grant('revoke', '--all')
+    inside(*post, json.dumps(body), denied=True)
+    assert len(server.seen) == before and not any(r[2] for r in server.seen)
+    key, signing, kit = base / 'key', base / 'signing', base / 'settings.bay'
+    run(bay, 'keygen', key)
+    signer = run(bay, 'profile', 'keygen', '--out', signing)
+    export = ['kit', 'export', '--id', ident, '--key', key, '--sign-key', signing, '--out', kit]
+    preview = json.loads(run(bay, *export, '-n'))
+    assert preview['review']['inventory']['network'] == 'restricted'
+    run(bay, *export, '--confirm', preview['plan_id'])
+    restore = ['kit', 'restore', 'offline', kit, '--key', key, '--signer', signer]
+    plan = json.loads(run(bay, *restore, '-n'))
+    run(bay, *restore, '--confirm', plan['plan_id'])
+    assert json.loads(run(bay, 'status', '--id', 'offline', '--json'))['network'] == 'off'
+    server.shutdown()
+    print('Restricted Process: model, pinned package and Git clone passed; direct, wrong-model, redirect, push and revoked routes denied')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bay', type=Path, required=True)
+    args = parser.parse_args()
+    if not __debug__ or not os.getuid():
+        parser.error('requires unprivileged Linux and asserts')
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir='/tmp') as lab, tempfile.TemporaryDirectory(dir='/dev/shm') as private:
+        with ThreadingHTTPServer(('127.0.0.1', 0), Witness) as server:
+            exercise(args.bay.resolve(strict=True), Path(lab), server, Path(private))

@@ -237,7 +237,7 @@ fn settings_valid(settings: &toml::Table) -> Result<()> {
         for (key, value) in table {
             let text = value.as_str().unwrap_or_default();
             let ok = match (section.as_str(), key.as_str()) {
-                ("network", "mode") => matches!(text, "off" | "balanced"),
+                ("network", "mode") => matches!(text, "off" | "restricted" | "balanced"),
                 ("updates", "approval") => matches!(text, "individual" | "followers"),
                 ("entry", "kind") => matches!(text, "shell" | "omp" | "pi" | "exec" | "none"),
                 ("entry", "cwd") => text

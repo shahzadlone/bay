@@ -352,7 +352,14 @@ struct Active {
     source: Approval,
     binding: Binding,
     roots: Roots,
-    balanced: bool,
+    mode: Mode,
+}
+
+#[derive(PartialEq)]
+enum Mode {
+    Off,
+    Restricted,
+    Balanced,
 }
 
 impl Active {
@@ -383,7 +390,14 @@ impl Active {
             source,
             binding,
             roots: settings.workspace,
-            balanced: settings.network.mode == "balanced" && settings.barrier.kind == "process",
+            mode: match (
+                settings.barrier.kind.as_str(),
+                settings.network.mode.as_str(),
+            ) {
+                ("process", "balanced") => Mode::Balanced,
+                ("process", "restricted") => Mode::Restricted,
+                _ => Mode::Off,
+            },
         }))
     }
 }
@@ -442,7 +456,27 @@ impl Config {
 
     fn matches(&self, active: Option<&Active>) -> bool {
         match active {
-            Some(a) => a.balanced && self.binding.as_ref() == Some(&a.binding),
+            Some(a) => {
+                self.binding.as_ref() == Some(&a.binding)
+                    && match a.mode {
+                        Mode::Off => false,
+                        Mode::Balanced => true,
+                        Mode::Restricted => self.grants.iter().all(|grant| {
+                            matches!(
+                                grant,
+                                Grant::Model {
+                                    credential: None,
+                                    ..
+                                } | Grant::Package { .. }
+                                    | Grant::Git {
+                                        operation: Operation::Fetch,
+                                        credential: None,
+                                        ..
+                                    }
+                            )
+                        }),
+                    }
+            }
             None => self.version == 1,
         }
     }
@@ -489,7 +523,10 @@ impl TrialModel {
             source,
             head,
         } = Config::read(parent)?.ok_or(Error::Denied)?;
-        verify(config.matches(Some(&active)), "no matching balanced parent")?;
+        verify(
+            active.mode == Mode::Balanced && config.matches(Some(&active)),
+            "no matching balanced parent",
+        )?;
         config.validate()?;
         let audit = config.audit(parent, true);
         let revision = serde_json::to_vec(&(
@@ -549,8 +586,8 @@ impl Policy {
             verify(
                 active
                     .as_ref()
-                    .is_some_and(|a| a.balanced && a.binding.generation == expected),
-                "missing or changed balanced workspace lock",
+                    .is_some_and(|a| a.mode != Mode::Off && a.binding.generation == expected),
+                "missing or changed brokered workspace lock",
             )?;
         }
         let mut routes = HashMap::new();

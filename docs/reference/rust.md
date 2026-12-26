@@ -1004,6 +1004,18 @@ Confirmation reads the credential once to pin its contents in the private policy
 
 ## OMP and network access
 
+**Choose the smallest useful network policy.** `off` has no broker, including for inference. `restricted` permits individual reviewed endpoints without a broker credential. `balanced` adds separately granted account use and Git publication. None of these grants general Internet access. The default is unchanged. Restricted is for Process Drafts, not Live or guests.
+
+```sh
+bay enroll limited --empty --network restricted -n
+bay enroll limited --empty --network restricted --confirm "$enrollment_review"
+bay policy grant-model chat --id limited --model demo --url "$chat_url" --ttl 10m -n
+bay policy grant-model chat --id limited --model demo --url "$chat_url" --ttl 10m --confirm "$plan_id"
+bay policy list --id limited
+```
+
+Review the exact destination, operation, data disclosed and duration **on the host**. Start a new run after granting. All processes inside can use the named route at `http://127.0.0.1:48891/chat/v1/chat/completions`. The upstream can receive code and prompts even without a login. A Git fetch route can send negotiation and request data; a pinned package request reveals its timing. These are service permissions, not content filters. Restricted requires `-n` and `--confirm` for each grant. It refuses broker credentials and accounts, Git push, WIP uploads and model delegation to Trials. It cannot make a token you put in the project private. Use `bay policy revoke --all --id limited` to withdraw routes. No redirect grants access to another destination.
+
 The default shell lets you start tools yourself. To stage an approved OMP executable and have Bay select a conversation, enroll a **new** project:
 
 ```sh
@@ -1017,7 +1029,7 @@ bay "$@" --confirm "$plan_id"
 bay policy list
 ```
 
-**Fetch one pinned package, not a whole registry.** For a Balanced Process workspace, obtain the lowercase SHA-256 from a trusted lockfile or checked release. Use an exact HTTPS artifact URL, not a registry search or redirect. On the host:
+**Fetch one pinned package, not a whole registry.** For a Restricted or Balanced Process workspace, obtain the lowercase SHA-256 from a trusted lockfile or checked release. Use an exact HTTPS artifact URL, not a registry search or redirect. On the host:
 
 ```sh
 bay policy grant-package tool --url "$url" --sha256 "$digest" --ttl 10m -n

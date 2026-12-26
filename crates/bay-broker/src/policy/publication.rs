@@ -40,7 +40,7 @@ impl Publication {
         available(ws)?;
         let active = Active::load(ws)?.ok_or(Error::Denied)?;
         verify(
-            active.balanced && generation == active.binding.generation,
+            active.mode == super::Mode::Balanced && generation == active.binding.generation,
             "publication requires the selected Balanced Process workspace",
         )?;
         let account = account::resolve(ws, name, &Service::Git(Operation::Push), 120)?;
