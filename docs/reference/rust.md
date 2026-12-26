@@ -1304,7 +1304,7 @@ bay trial import "$attempt" --path result.txt -n
 bay trial import "$attempt" --path result.txt --confirm "$import_id"
 ```
 
-Use the `plan_id` from each separate preview. A new latest point invalidates an earlier approval. Once created, a Trial has an independent Beginning; rotating the parent history does not invalidate it. `import` accepts one regular top-level result into a stopped Draft. An existing file must still match the shared input; an unshared path must be absent. Review changes to the parent or result again. Find the undo ID with `bay checkpoint receipts`. Nothing reaches the original without Apply. For a Live parent or divergent work, keep an independent alternative instead:
+Use the `plan_id` from each separate preview. A new latest point invalidates an earlier approval. Once created, a Trial has an independent Beginning; rotating the parent history does not invalidate it. `import` accepts one regular top-level result into a stopped Draft. An existing file must still match the shared input; an unshared path must be absent. Review changes to the parent or result again. Import preserves the reviewed file permissions, including executable bits. Bay stages the result under the parent's recovery journal and checks expiry immediately before replacing the Draft. If interrupted, run `bay checkpoint receipts` on the stopped parent before retrying. A committed import has a `trial:UUID` source and an Undo ID. Nothing reaches the original without Apply. For a Live parent or divergent work, keep an independent alternative instead:
 
 ```sh
 bay trial promote "$attempt" --name alternative -n

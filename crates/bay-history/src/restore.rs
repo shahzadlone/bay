@@ -196,6 +196,36 @@ pub fn add_file<E>(ws: &Path, addition: Addition<'_>, authorize: impl Authorize<
 where
     E: From<Error>,
 {
+    commit_file(ws, addition, None, authorize)
+}
+
+/// The parent is a stopped private Draft. Only a reviewed Trial result
+/// may replace a shared input or preserve an executable bit.
+pub fn import_file<E>(
+    ws: &Path,
+    addition: Addition<'_>,
+    mode: u32,
+    authorize: impl Authorize<E>,
+) -> Result<(), E>
+where
+    E: From<Error>,
+{
+    check(
+        original::project(ws)? == ws.join("project"),
+        "Trial import requires a Draft",
+    )?;
+    commit_file(ws, addition, Some(mode), authorize)
+}
+
+fn commit_file<E>(
+    ws: &Path,
+    addition: Addition<'_>,
+    trial_mode: Option<u32>,
+    authorize: impl Authorize<E>,
+) -> Result<(), E>
+where
+    E: From<Error>,
+{
     let mut store = Store::write(ws)?;
     store.begin_capture()?;
     let mut tree = Tree::scan(&original::project(ws)?, Some(&store.objects))?;
@@ -205,7 +235,11 @@ where
     )?;
     // Keep every on-disk copy under capture recovery, even if the operator
     // process is killed before the directory exchange.
-    tree.add_private_file(&store.objects, addition.path, addition.bytes)?;
+    if let Some(mode) = trial_mode {
+        tree.accept_file(&store.objects, addition.path, addition.bytes, mode)?;
+    } else {
+        tree.add_private_file(&store.objects, addition.path, addition.bytes)?;
+    }
     check(
         store.prepare(
             addition.source,
@@ -229,26 +263,6 @@ where
     }
     store.publish_exchange(&project)?;
     Ok(())
-}
-
-/// Accept one host-reviewed result through the normal restore/undo journal.
-/// `selected` is a private staging directory holding just the approved file.
-pub fn import_file(
-    ws: &Path,
-    selected: &Path,
-    path: &str,
-    before: &str,
-    source: &str,
-) -> Result<()> {
-    let mut store = Store::write(ws)?;
-    store.begin_capture()?;
-    let mut tree = Tree::scan(&original::project(ws)?, Some(&store.objects))?;
-    check(
-        tree.digest()? == before,
-        "parent changed since Trial review",
-    )?;
-    tree.accept_file(Tree::scan(selected, Some(&store.objects))?, path)?;
-    store.replace_captured(source, &tree, Some(before), BeforeRestore::Skip)
 }
 
 fn undo_source<'a>(store: &'a Store, receipt: &str) -> Result<(&'a Receipt, Tree)> {

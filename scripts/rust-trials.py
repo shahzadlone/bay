@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 
 def exercise(bay, base):
@@ -59,10 +60,31 @@ def exercise(bay, base):
     stale = preview(*result)
     execute(left, 'printf changed > work')
     run('trial', *result, '--confirm', stale, ok=False)
+    started = time.time_ns()
     approved(*result)
+    assert started <= (ws / 'project/work').stat().st_mtime_ns <= time.time_ns()
     assert (ws / 'project/work').read_text() == 'changed'
     assert (ws / 'project/private').read_text() == 'omit'
     assert (source / 'work').read_text() == 'start'
+    original_import, = json.loads(run('checkpoint', 'receipts'))
+    assert original_import['source'] == 'trial:' + left
+    child = state / 'trials' / left / 'project'
+    large = child / 'binary'
+    large.write_bytes(b'\x00data' * (1 << 20))
+    large.chmod(0o751)
+    for name in ('binary', 'empty'):
+        if name == 'empty':
+            (child / name).touch()
+        existing = {r['id'] for r in json.loads(run('checkpoint', 'receipts'))}
+        approved('import', left, '--path', name)
+        output = ws / 'project' / name
+        assert output.read_bytes() == (child / name).read_bytes()
+        assert output.stat().st_mode == (child / name).stat().st_mode
+        record, = [r for r in json.loads(run('checkpoint', 'receipts'))
+                   if r['source'] == 'trial:' + left and r['id'] not in existing]
+        revert = ('restore', '--undo', record['id'])
+        run(*revert, '--confirm', json.loads(run(*revert, '-n'))['plan_id'])
+        assert not output.exists()
     run('trial', 'import', right, '--path', 'work', '-n', ok=False)
     promote = ('promote', right, '--name', 'alternative')
     confirm = preview(*promote)
@@ -89,8 +111,8 @@ def exercise(bay, base):
     assert json.loads(run('trial', 'list')) == []
     assert (state / 'workspaces' / alternative / 'project/work').read_text() == 'right'
     receipts = json.loads(run('checkpoint', 'receipts'))
-    receipt = next(row for row in receipts if row['source'] == 'trial:' + left)
-    undo = ('restore', '--undo', receipt['id'])
+    assert original_import in receipts
+    undo = ('restore', '--undo', original_import['id'])
     run(*undo, '--confirm', json.loads(run(*undo, '-n'))['plan_id'])
     assert (ws / 'project/work').read_text() == 'start'
     print('Trials: independent writes, cold recovery, expiry, stale review, import/undo, promotion and discard retries passed')

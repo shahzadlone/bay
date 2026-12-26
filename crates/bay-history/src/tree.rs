@@ -424,25 +424,39 @@ impl Tree {
                     .any(|name| name.eq_ignore_ascii_case(path)),
             "expected a new private file",
         )?;
-        let content = Content::capture_small_file(objects, bytes)?;
+        self.write_result(objects, path, bytes, 0o600)
+    }
+
+    fn write_result(&mut self, objects: &Path, path: &str, bytes: &[u8], mode: u32) -> Result<()> {
+        let content = Content::capture_bytes(objects, bytes)?;
+        // A result can replace a source built earlier in this same second.
+        let modified = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| Error::Invalid("system clock predates Unix epoch"))?;
         let entry = Entry {
-            mode: 0o600,
-            seconds: crate::store::timestamp()? as i64,
-            nanos: 0,
+            mode,
+            seconds: modified.as_secs() as i64,
+            nanos: i64::from(modified.subsec_nanos()),
             kind: Kind::File(content),
         };
         self.entries.insert(path.into(), entry);
         validate(&self.entries)
     }
 
-    pub(crate) fn accept_file(&mut self, mut selected: Self, path: &str) -> Result<()> {
-        let file = selected
-            .entries
-            .remove(path)
-            .ok_or(Error::Invalid("missing Trial output"))?;
+    pub(crate) fn accept_file(
+        &mut self,
+        objects: &Path,
+        path: &str,
+        bytes: &[u8],
+        mode: u32,
+    ) -> Result<()> {
         check(
             !git_admin(path)
-                && matches!(file.kind, Kind::File(_))
+                && !path.is_empty()
+                && !path.starts_with('.')
+                && !path.contains('/')
+                && mode & !0o755 == 0
+                && mode & 0o400 != 0
                 && self
                     .entries
                     .get(path)
@@ -453,8 +467,7 @@ impl Tree {
                     .any(|e| matches!(&e.kind,Kind::Hardlink(target) if target==path)),
             "Trial import requires an independent regular project file",
         )?;
-        self.entries.insert(path.into(), file);
-        validate(&self.entries)
+        self.write_result(objects, path, bytes, mode)
     }
 
     /// Compose a complete replacement while retaining all unselected entries.

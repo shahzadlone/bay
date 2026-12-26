@@ -16,6 +16,32 @@ fn workspace() -> Result<(TempDir, PathBuf)> {
 }
 
 #[test]
+fn trial_expiring_after_staging_keeps_parent_and_removes_staged_bytes() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let project = ws.join("project");
+    fs::set_permissions(&project, Permissions::from_mode(0o700))?;
+    let before = bay_history::review_seed(&project, None, &mut |_| {})?;
+    let addition = bay_history::Addition {
+        path: "file",
+        bytes: b"result",
+        before: &before,
+        source: "trial:expired",
+    };
+    let stage = ws.join("history/restore-stage");
+    let denied = bay_history::import_file(&ws, addition, 0o750, || -> Result<()> {
+        assert_eq!(fs::read(stage.join("file"))?, b"result");
+        assert_eq!(fs::read(project.join("file"))?, b"start");
+        Err(Error::Invalid("expired"))
+    });
+    assert!(matches!(denied, Err(Error::Invalid("expired"))));
+    assert!(!stage.exists() && !ws.join("history/capture").exists());
+    assert_eq!(bay_history::fingerprint(&project)?, before.digest);
+    assert!(bay_history::receipts(&ws)?.is_empty());
+    verify(&ws, "origin")?;
+    Ok(())
+}
+
+#[test]
 fn unchanged_timer_does_not_consume_a_rolling_slot() -> Result<()> {
     let (_tmp, ws) = workspace()?;
     let first = save(&ws, "manual", None, Some(1))?;

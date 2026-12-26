@@ -76,6 +76,13 @@ impl<'store> Writer<'store> {
                 chunks: vec![chunk],
             });
         }
+        self.capture_large(file, size)
+    }
+
+    fn capture_large<R>(&mut self, file: R, size: u64) -> Result<Content>
+    where
+        R: Read,
+    {
         let mut total = 0;
         let mut hash = Sha256::new();
         let mut chunks = Vec::new();
@@ -215,8 +222,12 @@ pub fn session_frames(bytes: &[u8]) -> Result<Vec<&[u8]>> {
 }
 
 impl Content {
-    pub(crate) fn capture_small_file(dir: &Path, bytes: &[u8]) -> Result<Self> {
-        check(bytes.len() <= MAX as usize, "expected a single file chunk")?;
+    pub(crate) fn capture_bytes(dir: &Path, bytes: &[u8]) -> Result<Self> {
+        if bytes.len() > MAX as usize {
+            let content = Writer::new(Some(dir)).capture_large(bytes, bytes.len() as u64)?;
+            disk::private_dir(dir)?.sync_all()?;
+            return Ok(content);
+        }
         let chunk = store(Some(dir), &mut None, bytes, Space::Files)?;
         disk::private_dir(dir)?.sync_all()?;
         Ok(Self {

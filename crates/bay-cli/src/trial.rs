@@ -401,7 +401,7 @@ fn import(root: &Path, ws: &Path, trial: &Trial, path: String, request: Approval
         "parent policy changed or Live; promote instead"
     );
     let project = parent.join("project");
-    let before = bay_history::fingerprint(&project)?;
+    let before = bay_history::review_seed(&project, None, &mut |_| {})?;
     let base = trial.inputs.iter().find(|b| b.path == path);
     let current = if project.join(&path).try_exists()? {
         Some(download(&project, &path)?.0)
@@ -413,24 +413,23 @@ fn import(root: &Path, ws: &Path, trial: &Trial, path: String, request: Approval
         "parent diverged or file was not shared; promote instead"
     );
     let (bundle, data) = download(&ws.join("project"), &path)?;
-    require!(
-        matches!(bundle.entries.as_slice(), [Entry::File { .. }]),
-        "select a regular file"
-    );
+    let [Entry::File { mode, .. }] = bundle.entries.as_slice() else {
+        return Err(Error::Refused("select a regular file".into()));
+    };
     let details = json!({"action":"import","trial":trial.id,"parent":cfg.id,"before":before,"base":base,"result":bundle,"effect":"Write selected file to private Draft only; never Apply or push."});
     if review(&request, details)?.is_none() {
         return Ok(());
     }
-    let stage = scratch(root)?;
-    api::upload(stage.path(), &bundle, &data)?;
-    require!(now()? < trial.expires, "expired Trial");
-    bay_history::import_file(
-        &parent,
-        stage.path(),
-        &path,
-        &before,
-        &format!("trial:{}", trial.id),
-    )?;
+    let addition = bay_history::Addition {
+        path: &path,
+        bytes: &data,
+        before: &before,
+        source: &format!("trial:{}", trial.id),
+    };
+    bay_history::import_file(&parent, addition, *mode, || -> Result<()> {
+        require!(now()? < trial.expires, "expired Trial");
+        Ok(())
+    })?;
     actions::output(&bundle)
 }
 fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approval) -> Result<()> {
