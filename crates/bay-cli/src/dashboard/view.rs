@@ -129,7 +129,7 @@ impl View {
         &mut self,
         inventory: &Inventory,
         selection: &Selection,
-        filtered: &[usize],
+        filtered: &[super::Hit],
         pos: Option<usize>,
         notice: &str,
         searching: bool,
@@ -165,6 +165,11 @@ impl View {
                     title.span(CYAN, format_args!("_"));
                 }
                 title.span(PLAIN, format_args!("{}", selection.filters));
+                if let Some(p) = pos.filter(|_| !selection.query.is_empty()) {
+                    let hit = &filtered[p];
+                    let matched = hit.matched(&inventory.items, selection.query.len());
+                    title.span(CYAN, format_args!("  {}: [{matched}]", hit.field.label()));
+                }
             }
             let header = if rows >= 15 || (rows >= 13 && cols >= 88) {
                 3
@@ -225,11 +230,11 @@ impl View {
                 let start = pos.unwrap_or(0) / page * page;
                 let visible = &filtered[start..(start + page).min(filtered.len())];
                 self.row(header, inventory, None, false);
-                for (i, &index) in visible.iter().enumerate() {
+                for (i, hit) in visible.iter().enumerate() {
                     self.row(
                         header + 1 + i,
                         inventory,
-                        Some(index),
+                        Some(hit.index),
                         Some(start + i) == pos,
                     );
                 }
@@ -239,7 +244,7 @@ impl View {
                     rule.span(BLUE, format_args!("{}", "─".repeat(rule.left)));
                 }
                 if let Some(p) = pos {
-                    self.details(inventory, filtered[p], y, bottom);
+                    self.details(inventory, filtered[p].index, y, bottom);
                 } else {
                     self.at(y).span(
                         AMBER,
@@ -249,7 +254,7 @@ impl View {
             }
             self.message(message, bottom, footer);
             let unavailable =
-                pos.is_some_and(|p| inventory.items[filtered[p]]["unavailable"] == true);
+                pos.is_some_and(|p| inventory.items[filtered[p].index]["unavailable"] == true);
             let hints: &[&str] = if searching {
                 &["Enter keep", "Esc cancel", "Find by name, ID or entry"]
             } else if self.compact() {
@@ -262,7 +267,7 @@ impl View {
                 &["Esc clear filters", "/ find", "n new"]
             } else if pos.is_none() {
                 &["j/k select", "/ find", "R refresh", "n new"]
-            } else if pos.is_some_and(|p| inventory.items[filtered[p]]["version"] != 2) {
+            } else if pos.is_some_and(|p| inventory.items[filtered[p].index]["version"] != 2) {
                 &["Enter open", "j/k move", "/ find", "n new"]
             } else {
                 &["Enter open", "j/k move", "/ find", "n new", "h history"]

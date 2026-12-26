@@ -17,21 +17,29 @@ fn list(inventory: &Inventory, selection: &Selection) {
         "Workspace snapshot: name, barrier and mode, state, network, Git (use git to inspect){}",
         selection.filters
     );
-    let mut found = false;
-    for (i, row) in inventory.items.iter().enumerate() {
-        if selection.matches(row) {
-            found = true;
-            let marker = if selection.index == Some(i) { '>' } else { ' ' };
-            println!(
-                "{marker} {}  {}",
-                text(row, "id").escape_debug(),
-                line(row).escape_debug()
-            );
+    let mut hits = Vec::new();
+    selection.results(&inventory.items, &mut hits);
+    for hit in &hits {
+        let row = &inventory.items[hit.index];
+        let marker = if selection.index == Some(hit.index) {
+            '>'
+        } else {
+            ' '
+        };
+        print!(
+            "{marker} {}  {}",
+            text(row, "id").escape_debug(),
+            line(row).escape_debug()
+        );
+        if !selection.query.is_empty() {
+            let matched = hit.matched(&inventory.items, selection.query.len());
+            print!("  {}: [{}]", hit.field.label(), matched.escape_debug());
         }
+        println!();
     }
     if inventory.items.is_empty() {
         println!("No workspaces yet. Use bay enroll to create one.");
-    } else if !found {
+    } else if hits.is_empty() {
         println!("No matching workspaces. Use / to clear the filter.");
     } else if selection.index.is_none() {
         println!("No selection. Use / followed by a full ID.");

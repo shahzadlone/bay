@@ -517,34 +517,104 @@ struct Selection {
     label: Option<String>,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+enum Field {
+    Name,
+    Id,
+    Entry,
+}
+
+impl Field {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::Id => "ID",
+            Self::Entry => "Entry",
+        }
+    }
+
+    fn value(self, row: &Value) -> Option<&str> {
+        row[match self {
+            Self::Name => "name",
+            Self::Id => "id",
+            Self::Entry => "entry_kind",
+        }]
+        .as_str()
+    }
+}
+
+struct Hit {
+    field: Field,
+    index: usize,
+    start: usize,
+}
+
+impl Hit {
+    fn matched<'rows>(&self, items: &'rows [Value], len: usize) -> &'rows str {
+        if len == 0 {
+            return "";
+        }
+        let field = self.field.value(&items[self.index]).unwrap();
+        &field[self.start..self.start + len]
+    }
+}
+
 impl Selection {
-    fn matches(&self, row: &Value) -> bool {
+    fn find(&self, row: &Value, exact_id: bool) -> Option<(Field, usize)> {
         if !self.filters.matches(row) {
-            return false;
+            return None;
         }
         if self.query.is_empty() {
-            return true;
+            return Some((Field::Name, 0));
         }
-        // A name can contain another workspace's UUID. A complete ID must
-        // never leave that row selected, even when the target is missing.
-        let id = text(row, "id");
-        if uuid::Uuid::try_parse(&self.query).is_ok() {
-            return id == self.query;
+        // Never select a name containing the requested UUID, even if missing.
+        if exact_id {
+            return (text(row, "id") == self.query).then_some((Field::Id, 0));
         }
-        id.contains(self.query.as_str())
-            || row["entry_kind"]
-                .as_str()
-                .is_some_and(|entry| entry.contains(self.query.as_str()))
-            || name(row)
-                .as_bytes()
-                .windows(self.query.len())
-                .any(|part| part.eq_ignore_ascii_case(self.query.as_bytes()))
+        [Field::Name, Field::Id, Field::Entry]
+            .into_iter()
+            .find_map(|field| {
+                let start = field
+                    .value(row)?
+                    .as_bytes()
+                    .windows(self.query.len())
+                    .position(|part| part.eq_ignore_ascii_case(self.query.as_bytes()))?;
+                Some((field, start))
+            })
+    }
+
+    fn matches(&self, row: &Value) -> bool {
+        self.find(row, uuid::Uuid::try_parse(&self.query).is_ok())
+            .is_some()
+    }
+
+    fn hits<'rows>(&'rows self, items: &'rows [Value]) -> impl Iterator<Item = Hit> + 'rows {
+        let exact_id = uuid::Uuid::try_parse(&self.query).is_ok();
+        items.iter().enumerate().filter_map(move |(index, row)| {
+            let (field, start) = self.find(row, exact_id)?;
+            Some(Hit {
+                field,
+                index,
+                start,
+            })
+        })
+    }
+
+    fn results(&self, items: &[Value], out: &mut Vec<Hit>) {
+        out.clear();
+        out.extend(self.hits(items));
+        if !self.query.is_empty() {
+            out.sort_unstable_by_key(|hit| (hit.field, hit.index));
+        }
     }
 
     // Only an operator edit (not a reload) may move to the first search result.
     fn filter(&mut self, items: &[Value]) {
         if self.index.is_none_or(|i| !self.matches(&items[i])) {
-            self.index = items.iter().position(|row| self.matches(row));
+            self.index = self
+                .hits(items)
+                .min_by_key(|hit| hit.field)
+                .map(|hit| hit.index);
         }
     }
 }
@@ -955,10 +1025,11 @@ fn choose(
             pending = None;
             selection.save_review = None;
         }
-        filtered.clear();
-        filtered.extend((0..items.len()).filter(|&i| selection.matches(&items[i])));
-        let pos = filtered.iter().position(|&i| Some(i) == selection.index);
-        let selected = pos.map(|p| &items[filtered[p]]);
+        selection.results(items, &mut filtered);
+        let pos = filtered
+            .iter()
+            .position(|hit| Some(hit.index) == selection.index);
+        let selected = pos.map(|p| &items[filtered[p].index]);
         if let Some(op) = pending.take() {
             let row = selected.unwrap();
             if confirmation::review(
@@ -1101,15 +1172,15 @@ fn choose(
                 return Ok("new");
             }
             _ if filtered.is_empty() => (),
-            KeyCode::Home => selection.index = Some(filtered[0]),
-            KeyCode::End => selection.index = filtered.last().copied(),
+            KeyCode::Home => selection.index = Some(filtered[0].index),
+            KeyCode::End => selection.index = filtered.last().map(|hit| hit.index),
             KeyCode::Up | KeyCode::Char('k') => {
                 let index = pos.map_or(filtered.len() - 1, |p| p.saturating_sub(1));
-                selection.index = Some(filtered[index]);
+                selection.index = Some(filtered[index].index);
             }
             KeyCode::Down | KeyCode::Char('j') => {
                 let index = pos.map_or(0, |p| (p + 1).min(filtered.len() - 1));
-                selection.index = Some(filtered[index]);
+                selection.index = Some(filtered[index].index);
             }
             _ if inventory.warning().is_some() || pos.is_none() => (),
             _ if selected.is_some_and(|row| row["unavailable"] == true) => (),

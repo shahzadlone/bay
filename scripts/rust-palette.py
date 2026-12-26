@@ -226,6 +226,13 @@ def plain(bay, base, env, ids, run):
                 assert ESC not in ui.captured
                 return frame
             step(None, ids[0], ids[1], b'Read-only')
+            run('rename', 'z-shell', '--id', ids[1])
+            step(b'r\r', b'z-shell')
+            frame = step(b'/SHELL\r', b'Name: [shell]', b'Entry: [shell]', b'> ' + ids[1])
+            assert frame.index(ids[1]) < frame.index(ids[0]), frame
+            run('rename', 'atlas-other', '--id', ids[1])
+            step(b'/\r', b'> ' + ids[1])
+            step(b'r\r', b'atlas-other', b'> ' + ids[1])
             step(b'plan\r', ids[1], b'Edits stay in this copy')
             step(b'settings\r', ids[1], b'Approved generation', b'bay config refresh --id ' + ids[1])
             prefs = Path(env['BAY_HOME']) / 'workspaces' / ids[1].decode() / 'bay.toml'
@@ -542,6 +549,24 @@ def exercise(bay, base):
     run('checkpoint', '--id', target, '--label', 'Pinned + encrypted session')
     before = [run('checkpoint', 'list', '--id', ident) for ident in ids]
     plain(bay, base, env, ids, run)
+    run('rename', 'z-shell', '--id', target)
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ids[0])
+    try:
+        ui.step(None, b'ID: ' + ids[0], QUIT)
+        frame = ui.step(b'/SHELL\r', b'Entry: [shell]', b'ID: ' + ids[0], QUIT)
+        assert frame.index(b'z-shell') < frame.index(b'atlas'), frame
+        ui.step(b'k', b'Name: [shell]', b'ID: ' + target, QUIT)
+        ui.step(b'R', b'Name: [shell]', b'ID: ' + target, QUIT)
+        ui.step(b'/atlas', b'Name: [atlas]', b'Esc cancel')
+        ui.step(ESC, b'Name: [shell]', b'ID: ' + target, QUIT)
+        ui.step(b'j', b'Entry: [shell]', b'ID: ' + ids[0], QUIT)
+        ui.step(b'k', b'ID: ' + target, QUIT)
+        ui.step(b'/' + target[:8] + ENTER, b'ID: [' + target[:8] + b']', b'ID: ' + target, QUIT)
+    except BaseException:
+        ui.abort()
+        raise
+    ui.close()
+    run('rename', 'atlas-other', '--id', target)
     # The selected name contains the complete UUID of a different Draft.
     # Filtering by UUID must remove the decoy, not just prefer another row.
     run('rename', 'archive-' + target.decode(), '--id', ids[0])
