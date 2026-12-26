@@ -572,6 +572,20 @@ If `lower_retention_next_save` is present, review `expiring`, the encrypted sess
 
 Missed a change while Bay was stopped? The next check compares current revisions, without replaying intermediate ones. If the profile catalog is unavailable, a cold Process launch can still use intact approved local copies. A missing or edited managed file **inside** the Bay is different: preserve the private changes separately and repair the approved copy before opening. A conflicting preview gives no review ID. A conflict discovered at confirmation leaves the prior lock and private edits intact without starting an update.
 
+### Repair a managed file without adopting a newer profile
+
+On a stopped, host-managed workspace, use the **destination relative to the private home**, not a host source path. This command is newer than the frozen D6 kit.
+
+```sh
+bay profile repair .vimrc --id "$id" -n
+bay profile repair .vimrc --id "$id" --confirm "$plan_id"
+bay config refresh --id "$id" -n  # separate review of newer settings, if wanted
+```
+
+Check `profile`, `target` and `preserved` before confirming. Bay uses the installed, approved revision even if the catalog or original source is unavailable. A missing file has `preserved: null`. For a changed file, Bay saves its bytes first at `$BAY_HOME/workspaces/<UUID>/profile-recovery/<number>` (the `preserved` path relative to the workspace record). This is a **plaintext**, owner-only host file outside the agent home, checkpoints and workspace exports. Treat it as potentially sensitive. Keep a separate secure copy before retiring the workspace if you need those edits.
+
+Only the listed file is restored, with mode `0400`. Seed files, links, unsafe files, unknown targets and mismatched locks are refused. No change to the host source, profile channel, settings or history. Repeat for each conflict. If interrupted, preview again: existing recovery copies are never overwritten, and a fresh review may save another copy. If the target already matches, there is nothing to repair. For interrupted **settings adoption**, use `bay config recover -n` instead.
+
 ### Import a curated directory
 
 Prepare a standalone directory containing only reviewed, nonsecret files. Never point this at your home or a login directory. Use `--to` for a destination prefix under the private home, or omit it to preserve paths. Overrides are exact source-relative files.

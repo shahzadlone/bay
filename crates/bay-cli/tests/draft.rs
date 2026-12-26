@@ -1760,13 +1760,137 @@ fn profile_head_changes_require_review_for_each_follower() {
     assert_eq!(read(&ws.join("bay.lock")), lock);
     assert!(!ws.join("updating").exists());
     assert!(!ws.join("profiles.pending").exists());
-    fs::write(&left, "set number\n").unwrap();
-    fs::set_permissions(&left, fs::Permissions::from_mode(0o400)).unwrap();
+    let repair = ["profile", "repair", ".vimrc", "--id", "left"];
+    let preview = || f.json(&[&repair[..], &["-n"]].concat());
+    let stale = preview();
+    assert!(!stale.to_string().contains("private edit"));
+    assert!(!stale.to_string().contains("set number"));
+    assert!(!ws.join("profile-recovery").exists());
+    assert!(!ws.join("profiles.repair").exists());
+    fs::write(&left, "later edit").unwrap();
+    f.bad(
+        &[
+            &repair[..],
+            &["--confirm", stale["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert_eq!(read(&left), "later edit");
+    let plan = preview();
+    let confirm = [
+        &repair[..],
+        &["--confirm", plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    let saved = ws.join(plan["preserved"].as_str().unwrap());
+    assert_eq!(f.json(&confirm)["repaired"], true);
+    assert_eq!(read(&saved), "later edit");
+    assert_eq!(read(&left), "set number\n");
+    assert_eq!(read(&ws.join("bay.lock")), lock);
+    assert_eq!(f.json(&["plan", "left"])["settings_review"], "pending");
+    f.bad(&confirm);
+    fs::set_permissions(&left, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&left, "later edit").unwrap();
+    f.bad(&confirm);
+    assert_eq!(read(&left), "later edit");
+    let repeated = preview();
+    assert_ne!(repeated["preserved"], plan["preserved"]);
+    f.ok(&[
+        &repair[..],
+        &["--confirm", repeated["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    fs::remove_file(&left).unwrap();
+    let missing = preview();
+    assert!(missing["preserved"].is_null());
+    let replace = [
+        &repair[..],
+        &["--confirm", missing["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    f.ok(&replace);
+    fs::remove_file(&left).unwrap();
+    f.bad(&replace);
+    assert!(!left.exists());
+    f.ok(&[
+        &repair[..],
+        &["--confirm", preview()["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
     f.ok(&["config", "refresh", "--id", "left", "--confirm", id]);
+    assert_eq!(read(&saved), "later edit");
     assert_eq!(read(&left), "set nonumber\n");
     assert_eq!(read(&right), "set number\n");
     assert_eq!(f.json(&["plan", "left"])["settings_review"], "current");
     assert_eq!(f.json(&["plan", "right"])["settings_review"], "pending");
+}
+
+#[test]
+fn profile_repair_does_not_export_excluded_private_edits() {
+    let f = Fixture::new();
+    let base = f._dir.path();
+    fs::set_permissions(base, fs::Permissions::from_mode(0o700)).unwrap();
+    let source = base.join("settings");
+    fs::write(&source, "example.invalid: {}\n").unwrap();
+    let path = ".config/gh/hosts.yml";
+    let review = f.ok(&[
+        "profile",
+        "diff-file",
+        "--channel",
+        "editor",
+        "--mode",
+        "managed",
+        "--to",
+        path,
+        source.to_str().unwrap(),
+    ]);
+    f.ok(&[
+        "profile",
+        "publish",
+        "--channel",
+        "editor",
+        "--approve-scope",
+        review.split_whitespace().last().unwrap(),
+    ]);
+    let id = f.ok(&["enroll", "work", "--empty", "--profile", "editor", "--yes"]);
+    let ws = f.root.join("workspaces").join(&id);
+    let target = ws.join("home").join(path);
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&target, "private-canary").unwrap();
+    let repair = ["profile", "repair", path, "--id", &id];
+    let preview = f.json(&[&repair[..], &["-n"]].concat());
+    f.ok(&[
+        &repair[..],
+        &["--confirm", preview["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let relative = preview["preserved"].as_str().unwrap();
+    assert_eq!(read(&ws.join(relative)), "private-canary");
+    assert!(!ws.join("home").join(relative).exists());
+    f.ok(&["keygen", "../key"]);
+    f.ok(&[
+        "export",
+        "--id",
+        &id,
+        "--key",
+        "../key",
+        "--out",
+        "../archive",
+    ]);
+    f.ok(&[
+        "import",
+        "--key",
+        "../key",
+        "--out",
+        "../unpacked",
+        "../archive",
+    ]);
+    let unpacked = base.join("unpacked");
+    assert!(unpacked.join("bay.lock").is_file());
+    assert!(!unpacked.join(relative).exists());
+    assert!(!unpacked.join("home").join(path).exists());
+    assert!(!unpacked.join("home").join(relative).exists());
+    assert_eq!(read(&ws.join(relative)), "private-canary");
 }
 
 #[test]

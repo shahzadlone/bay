@@ -1087,6 +1087,23 @@ pub(crate) fn stopped_at(
         },
         "rename" if rest.len() == 1 => return crate::migration::rename(root, ws, cfg, &rest[0]),
         "config" | "profile" => match rest {
+            [verb, path, options @ ..] if cmd == "profile" && verb == "repair" => {
+                require!(
+                    !cfg.barrier.private_kernel(),
+                    "managed home repair requires a host-managed workspace"
+                );
+                let repair = bay_profiles::Repair::review(ws, &cfg.pins, path)?;
+                let plan = review_id(&cfg, "managed-file-repair-v1", (&cfg.owner, &repair))?;
+                let dry_run = preview(options, &plan)?;
+                if !dry_run {
+                    repair.commit()?;
+                }
+                return output(&serde_json::json!({
+                    "workspace":cfg.id,"plan_id":plan,"profile":repair.profile(),
+                    "target":path,"preserved":repair.preserved(),"repaired":!dry_run,
+                    "effect":"Restore the approved 0400 file inside the private home. Keep any previous bytes under the host workspace record, outside the sandbox and backups. No profile update or change to the host source."
+                }));
+            }
             [verb, options @ ..] if cmd == "config" && verb == "recover" => {
                 return workspace::adoption::recover(root, ws, &cfg, options);
             }

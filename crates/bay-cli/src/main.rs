@@ -138,6 +138,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay profile update|untrack --channel NAME {-n | --confirm REVIEW_ID}
   bay profile watch --channel NAME        report changes without publishing
   bay profile refresh --followers NAME -n | --confirm REVIEW_ID
+  bay profile repair PATH [-n | --confirm PLAN]  restore one approved managed file
   bay rename NEW_NAME                    keep workspace UUID and history
   bay remap DIR|--clear [-n | --confirm PLAN]  change or remove only the Draft shortcut
   bay default --id DRAFT|--clear {-n | --confirm PLAN}   choose only for opening here
@@ -326,7 +327,12 @@ fn run(mut args: Vec<String>) -> Result<()> {
         "profile" if matches!(&args[1..], [verb, flag, ..] if verb == "refresh" && flag == "--followers") => {
             followers::run(&root, &args[3..])
         }
-        "profile" if !matches!(args.get(1).map(String::as_str), Some("status" | "refresh")) => {
+        "profile"
+            if !matches!(
+                args.get(1).map(String::as_str),
+                Some("status" | "refresh" | "repair")
+            ) =>
+        {
             Ok(bay_profiles::run(&root, &args)?)
         }
         "image" if matches!(args.as_slice(),[_,add,flag,_] if add=="add" && flag=="--qemu") => {

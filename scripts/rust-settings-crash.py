@@ -81,6 +81,30 @@ def exercise(bay, base, rename, leaf, committed):
     ws = root / 'workspaces' / ident
     history = run('checkpoint', 'list', '--id', ident)
     rc = ws / 'home/.vimrc'
+    if rename is None:
+        rc.chmod(0o600)
+        rc.write_text('private edit')
+        repair = ['profile', 'repair', '.vimrc', '--id', ident]
+        preview = json.loads(run(*repair, '-n'))
+        saved = ws / preview['preserved']
+        confirm = [*repair, '--confirm', preview['plan_id']]
+        interrupt(base, env, [bay, *confirm], leaf)
+        assert (ws / 'profiles.repair').read_text() == '1'
+        assert rc.read_text() == ('before' if committed else 'private edit')
+        assert saved.exists() == (leaf != 'profiles.repair')
+        if saved.exists():
+            assert saved.read_text() == 'private edit' and saved.stat().st_mode & 0o777 == 0o600
+        if committed:
+            run(*confirm, refused='managed file already matches')
+        else:
+            run(*confirm, refused='invalid or stale review')
+            retry = json.loads(run(*repair, '-n'))
+            assert retry['preserved'] != preview['preserved']
+            run(*repair, '--confirm', retry['plan_id'])
+            assert (ws / retry['preserved']).read_text() == 'private edit'
+        assert rc.read_text() == 'before' and rc.stat().st_mode & 0o777 == 0o400
+        assert run('checkpoint', 'list', '--id', ident) == history
+        return
     if rename:
         interrupt(base, env, [bay, 'rename', 'after', '--id', ident], leaf)
         assert (ws / 'migrating').exists()
@@ -232,6 +256,10 @@ def main():
             with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
                 exercise(bay, Path(tmp), rename, leaf, committed)
             print('rename' if rename else 'profile', leaf, 'settled generation', 1 + committed, flush=True)
+    for leaf in ('profiles.repair', '1', '.vimrc'):
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            exercise(bay, Path(tmp), None, leaf, leaf == '.vimrc')
+        print('managed repair', leaf, 'preserved private bytes and history')
     with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
         fork_cut(bay, Path(tmp), None)
     print('fork overlapping publication and rename invalidated the in-flight preview')

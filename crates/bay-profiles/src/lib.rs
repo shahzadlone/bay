@@ -18,7 +18,7 @@ use std::io;
 pub use catalog::{bundle, follower_files, pin, pin_vm, resolve, settings};
 pub use cli::run;
 pub use home::{
-    BeginAdoption, Recovery, adopt, install, recover_home, review_home, verify, verify_pins,
+    BeginAdoption, Recovery, Repair, adopt, install, recover_home, review_home, verify, verify_pins,
 };
 pub use tracking::source_notices;
 

@@ -394,7 +394,10 @@ pub fn verify(ws: &Path) -> Result<()> {
 
 /// Also detect an interrupted configuration commit or missing profile lock.
 pub fn verify_pins(ws: &Path, pins: &[String]) -> Result<()> {
-    let state = verified(ws)?;
+    check_pins(&verified(ws)?, pins)
+}
+
+fn check_pins(state: &Applied, pins: &[String]) -> Result<()> {
     let matches = state.profiles.len() == pins.len()
         && state
             .profiles
@@ -405,6 +408,139 @@ pub fn verify_pins(ws: &Path, pins: &[String]) -> Result<()> {
         matches,
         "accepted profiles do not match the workspace lock; review and refresh",
     )
+}
+
+// Outside all exported roots: a private edit may contain login data even
+// when the approved snapshot did not. Never publish it in the agent home.
+const RECOVERY: &str = "profile-recovery";
+const REPAIR_REVISION: &str = "profiles.repair";
+
+fn next_repair(ws: &Dir) -> Result<u64> {
+    let Some(raw) = ws.read(REPAIR_REVISION, 20)? else {
+        return Ok(1);
+    };
+    serde_json::from_slice::<u64>(&raw)
+        .ok()
+        .and_then(|n| n.checked_add(1))
+        .ok_or(Error::Invalid("invalid profile repair revision"))
+}
+
+/// One stopped-home repair. Never serialize approved or private file contents.
+#[derive(Serialize)]
+pub struct Repair {
+    target: String,
+    profile: String,
+    preserved: Option<String>,
+    revision: u64,
+    #[serde(skip)]
+    ws: Dir,
+    before: Option<Stamp>,
+    approved: Stamp,
+    #[serde(skip)]
+    home: Dir,
+    #[serde(skip)]
+    text: String,
+}
+
+impl Repair {
+    pub fn profile(&self) -> &str {
+        &self.profile
+    }
+
+    pub fn preserved(&self) -> Option<&str> {
+        self.preserved.as_deref()
+    }
+
+    /// Resolve only the installed snapshot, never a channel head or host source.
+    /// The caller holds the stopped workspace lock through review and commit.
+    pub fn review(ws: &Path, pins: &[String], target: &str) -> Result<Self> {
+        safe_path(target)?;
+        let dir = Dir::open(ws)?;
+        require(
+            dir.inspect(INTENT)?.is_none() && dir.inspect("updating")?.is_none(),
+            INTERRUPTED,
+        )?;
+        let state = Applied::load(&dir)?;
+        check_pins(&state, pins)?;
+        let (profile, entry) = state
+            .profiles
+            .into_iter()
+            .find_map(|snapshot| {
+                let pin = snapshot.reference();
+                snapshot
+                    .bundle
+                    .files
+                    .into_iter()
+                    .find(|entry| entry.to == target && entry.mode == Mode::Managed)
+                    .map(|entry| (pin, entry))
+            })
+            .ok_or(Error::Invalid("not an approved managed file"))?;
+        let home = dir
+            .walk("home", false)?
+            .ok_or(Error::Invalid("missing private home"))?;
+        let before = stamp(&home, target)?;
+        let approved = Stamp::of(&entry);
+        require(
+            before.as_ref() != Some(&approved),
+            "managed file already matches the approved copy",
+        )?;
+        let revision = next_repair(&dir)?;
+        let preserved = before.as_ref().map(|_| format!("{RECOVERY}/{revision}"));
+        if preserved.is_some() {
+            if let Some(backup) = dir.walk(RECOVERY, false)? {
+                backup.private()?;
+                require(
+                    backup.inspect(&revision.to_string())?.is_none(),
+                    "repair destination occupied",
+                )?;
+            }
+        }
+        Ok(Self {
+            revision,
+            target: target.into(),
+            profile,
+            preserved,
+            before,
+            approved,
+            ws: dir,
+            home,
+            text: entry.text,
+        })
+    }
+
+    /// Retire the review before writing. Even after a crash, a new attempt
+    /// always writes and syncs its own copy before replacing the target.
+    pub fn commit(&self) -> Result<()> {
+        let (parent, leaf) = split(&self.target);
+        require(
+            next_repair(&self.ws)? == self.revision,
+            "profile repair expired",
+        )?;
+        require(
+            stamp(&self.home, &self.target)? == self.before,
+            "private file changed; review again",
+        )?;
+        let file = self.ws.stage(self.text.as_bytes(), self.approved.mode)?;
+        let revision = self.revision.to_string();
+        self.ws
+            .write(REPAIR_REVISION, revision.as_bytes(), 0o600, true)?;
+        if let Some(before) = &self.before {
+            let private = self.home.required(&self.target, TEXT)?;
+            require(
+                digest(&private) == before.digest,
+                "private file changed; review again",
+            )?;
+            let dir = self.ws.create(RECOVERY)?;
+            dir.private()?;
+            dir.write(&revision, &private, 0o600, false)?;
+        }
+        let dir = self.home.create(parent)?;
+        require(
+            stamp(&self.home, &self.target)? == self.before,
+            "private file changed; review again",
+        )?;
+        dir.commit(file, leaf, self.before.is_some())
+    }
 }
 
 /// Preview, or explicitly adopt, the supplied profiles under the caller's

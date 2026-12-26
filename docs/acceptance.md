@@ -4,6 +4,10 @@
 
 [Delivery queue](planning/README.md) · [Daily test protocol](planning/daily-agent.md) · [Documentation map](README.md)
 
+## Development checks outside the frozen kit
+
+**Managed-file repair (W2).** Debug host `04750116` refused a damaged cold start, restored the approved `.vimrc`, refused repair during activity and exposed only the approved file to an offline Process shell. An encrypted export/import omitted both the synthetic private edit to `.config/gh/hosts.yml` and the host recovery file. Repeated deletion and identical edits rejected used approvals. `scripts/rust-settings-crash.py` interrupted repair after revision publication, recovery copy publication and target replacement. In all three cases the edit survived, the approved file was recoverable and checkpoint history did not change. These are local process cuts, not power-loss evidence or D6 model results.
+
 ## Daily agent readiness
 
 ### D6 · Quiet-host handoff · evaluation only

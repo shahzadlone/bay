@@ -316,6 +316,66 @@ fn conflicts_preflight_all_mappings_including_removed_managed_files() -> Result<
 }
 
 #[test]
+fn repair_uses_only_approved_files_and_preserves_private_conflicts() -> Result<()> {
+    let root = private();
+    let source = private();
+    let workspace = workspace();
+    let ws = workspace.path();
+    publish(root.path(), "daily", &daily(source.path()))?;
+    let pins = [pin(root.path(), "daily")?];
+    install(root.path(), ws, &pins, false)?;
+    drop(root);
+    drop(source);
+    let home = ws.join("home");
+    let target = home.join(".vimrc");
+    let review = || Repair::review(ws, &pins, ".vimrc");
+    assert!(review().is_err());
+    assert!(Repair::review(ws, &pins, ".omp/agent/config.yml").is_err());
+    assert!(Repair::review(ws, &pins, "../bay.lock").is_err());
+    fs::remove_file(&target)?;
+    assert!(Repair::review(ws, &[], ".vimrc").is_err());
+    let missing = review()?;
+    assert!(missing.preserved().is_none());
+    let outside = private();
+    let canary = put(outside.path(), "canary", "unchanged");
+    symlink(&canary, &target)?;
+    assert!(missing.commit().is_err());
+    assert!(review().is_err());
+    fs::remove_file(&target)?;
+    fs::hard_link(&canary, &target)?;
+    assert!(review().is_err());
+    fs::remove_file(&target)?;
+    missing.commit()?;
+    verify_pins(ws, &pins)?;
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o600))?;
+    fs::write(&target, "private")?;
+    let repair = review()?;
+    let backup = ws.join(repair.preserved().unwrap());
+    fs::create_dir_all(backup.parent().unwrap())?;
+    fs::set_permissions(backup.parent().unwrap(), fs::Permissions::from_mode(0o700))?;
+    symlink(&canary, &backup)?;
+    assert!(review().is_err());
+    fs::remove_file(&backup)?;
+    fs::write(&backup, "other")?;
+    fs::set_permissions(&backup, fs::Permissions::from_mode(0o600))?;
+    assert!(review().is_err());
+    assert_eq!(fs::read_to_string(&target)?, "private");
+    assert_eq!(fs::read_to_string(&canary)?, "unchanged");
+    assert!(repair.commit().is_err());
+    assert_eq!(fs::read_to_string(&backup)?, "other");
+    assert_eq!(fs::read_to_string(&target)?, "private");
+    fs::write(ws.join("updating"), "unfinished")?;
+    assert!(review().is_err());
+    fs::remove_file(ws.join("updating"))?;
+    let retry = review()?;
+    let preserved = ws.join(retry.preserved().unwrap());
+    retry.commit()?;
+    assert_eq!(fs::read_to_string(preserved)?, "private");
+    assert_eq!(fs::read_to_string(backup)?, "other");
+    verify_pins(ws, &pins)
+}
+
+#[test]
 fn unsafe_inputs_are_rejected_before_review() -> Result<()> {
     let root = private();
     let src = private();
