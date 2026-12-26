@@ -177,6 +177,12 @@ A paired Beginning usually names the same immutable file objects twice. Bay stil
 
 ### Fresh six-control run
 
+**New collection: bind every control before launch.** Use the separately reviewed [attempt coordinator](../scripts/rust-daily-attempt.py) next to the frozen runner. It does not change the runner inputs. The six controls must come from one fresh attempt. Do not pass a directory of loose `bay-daily-2` receipts as evidence of a single attempt, even if their pins match. Old receipts remain historical observations only. This does not authorize a pilot or another model run on the original machine.
+
+For the independent operator, copy only `scripts/rust-daily-attempt.py` beside the matching frozen scripts. Check its separate digest below. The local rehearsal used Python 3.14. Keep the private directory and the printed attempt ID separately. A new attempt requires a new directory, never a retry in an existing one. The coordinator writes a read-only local ledger, not a cryptographic attestation. An operator who controls the machine could rewrite it. Treat the digest, custody and independent review as separate checks.
+
+**Rehearsal only:** `python3 -IB tests/e2e/test_daily_card.py` (16 tests) includes swapped events between attempts with identical inner bytes, duplicate and reordered controls, failed launcher, interrupted header and admission refusal. `run --scripted-only` instead of `--qwen3 "$MODEL"` on `2673bf59` passed withdrawal and journal-cut, returned 1 with all four model controls missing, and refused reuse without changing ledger bytes. This attempt cannot be extended into a complete set.
+
 <details>
 <summary>Independent operator only · 2673bf59 · after provenance and recovery checks</summary>
 
@@ -215,20 +221,16 @@ PY
   test "$(sha256sum < "$BAY_E2E_FIXTURES/llama/llama-server" | cut -d' ' -f1)" = b2a258d5aa30eb78174382fce65f3b7eb7248b3f5e5a68458a96b948818978e8
   test "$(sha256sum < "$OMP" | cut -d' ' -f1)" = 91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a
   test "$(sha256sum < "$MODEL" | cut -d' ' -f1)" = 061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a
-  receipts=$(mktemp -d /tmp/bay-daily.XXXXXXXX)
-  printf 'Private receipts: %s\n' "$receipts"
-  for control in withdrawal-only journal-cut-only daily-v3 delegation-only tracked-edit-only session-continuation-only; do
-    set -- --qwen3 "$MODEL"
-    case "$control" in withdrawal-only|journal-cut-only) set -- ;; esac
-    systemd-run --user --scope --quiet -p Delegate=yes -p MemoryMax=10G -p MemorySwapMax=0 -p TasksMax=2048 \
-      python3 -IB scripts/rust-daily.py --bay "$KIT/bay" --omp "$OMP" --sha256 "$host" \
-      --receipt "$receipts/$control.jsonl" "--$control" "$@"
-  done
-  python3 -IB scripts/rust_daily_card.py --sha256 "$host" "$receipts"/*.jsonl
+  test "$(sha256sum < scripts/rust-daily-attempt.py | cut -d' ' -f1)" = 73aa09de81a344358f4d327199e9fdc39eaffb94834761d6d8f9dcb4521b00ff
+  receipts=$(mktemp -d /tmp/bay-daily.XXXXXXXX)/run
+  printf 'Private evidence: %s\n' "$receipts"
+  python3 -IB scripts/rust-daily-attempt.py run --bay "$KIT/bay" --omp "$OMP" \
+    --sha256 "$host" --runner afc755a47b0045ad7f094062c960622e6936d845dba2c03852a5d16441573384 \
+    --out "$receipts" --qwen3 "$MODEL"
 )
 ```
 
-To **inspect only**, set `receipts` to the printed directory and `host` to the corresponding expected host SHA-256. Run `python3 -IB scripts/rust_daily_card.py --status --sha256 "$host" "$receipts"/*.jsonl`. Exit 1 means blocked (missing or failed controls); 2 means invalid, mixed or unreadable evidence. Exit 0 means comparable **evaluation** only. Compare the emitted runner and OMP pins with the table and inspect `model_correct` separately. The comparison cannot establish that attempts were never omitted. Do not publish the raw receipts.
+To **inspect only**, set `receipts` to the printed directory, `attempt` to the saved attempt ID and `host` to the expected host SHA-256. Run `python3 -IB scripts/rust-daily-attempt.py status "$receipts/attempt.jsonl" --attempt "$attempt" --sha256 "$host"`. Exit 1 means blocked (missing, interrupted or failed controls); 2 means invalid, mixed or unreadable evidence. Exit 0 means comparable **evaluation** only. Compare the emitted coordinator, runner and OMP pins and inspect `model_correct` separately. Retain any partial records for reconciliation. Do not publish the private ledger.
 
 </details>
 

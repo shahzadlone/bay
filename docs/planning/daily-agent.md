@@ -75,7 +75,7 @@ In `--journal-cut-only`, interrupt a scripted model response with `emergency-sto
 
 ### D6. Daily-use decision and staged adoption
 
-**Compare one local candidate.** Inside the same guarded environment, pass `--receipt NEW_FILE --sha256 "$HOST_SHA256"` to each `rust-daily.py` invocation. Use a separate private file per control: `--withdrawal-only`, `--journal-cut-only`, then `--daily-v3`, `--delegation-only`, `--tracked-edit-only` and `--session-continuation-only` with the same `--qwen3 MODEL` for those last four. Keep the runner tree frozen. Compare with `python3 -IB scripts/rust_daily_card.py --sha256 "$HOST_SHA256" "$RECEIPTS"/*.jsonl`. Missing, duplicate, interrupted, failed or mixed controls do not count. Keep failures separately; never replace a failed file with a retry.
+**Compare one local candidate.** Follow the [guarded independent run](../acceptance.md#fresh-six-control-run). The separate `bay-daily-attempt-1` coordinator assigns one fresh ID to all six ordered controls before launch. It records each start and links its result to the previous record, under a new private directory. No resume, importing individual results or replacing a failed control. Preserve the printed ID separately and inspect only that attempt. An interrupted or failed launcher blocks the card, even if a child wrote a passing result. Scripts-only rehearsals cannot be completed later. The ledger prevents accidental pooling; it does not authenticate the operator or prove other attempts were disclosed.
 
 **Receipt protocol `bay-daily-2`** is distinct from the `--daily-v3` scenario. Collect all six controls with the same runner. Archive older receipts separately; do not relabel them or mix them into the comparison. Each private JSONL file has two records:
 

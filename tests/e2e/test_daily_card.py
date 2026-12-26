@@ -18,6 +18,7 @@ card = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/rust_da
 
 
 daily = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/rust-daily.py'))
+attempt = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/rust-daily-attempt.py'))
 
 
 class DailyCard(unittest.TestCase):
@@ -317,6 +318,91 @@ class DailyCard(unittest.TestCase):
         partial = subprocess.run([*cli, self.receipt], capture_output=True, timeout=4)
         self.assertEqual(partial.returncode, 1)
         self.assertEqual(json.loads(partial.stdout)['missing'], list(card['CONTROLS'][1:]))
+
+    def bound_attempt(self, raw, *, failed=None):
+        header = attempt['header'](self.digest, '2' * 64, False)
+        lines = [attempt['encode'](header)]
+        for i, receipt in enumerate(raw):
+            for fields in (dict(state='started'), dict(receipt=receipt, exit=int(failed == i))):
+                event = attempt['event'](header, i, attempt['digest'](lines[-1]), **fields)
+                lines.append(attempt['encode'](event))
+        return header['attempt'], lines
+
+    def test_attempt_rejects_pooled_controls_even_when_all_inner_bytes_match(self):
+        raw = []
+        for name in card['CONTROLS']:
+            with self.record(name) as outcome:
+                outcome.cleanup = 'complete'
+                if name == 'daily-v3':
+                    outcome.scores.update(parent=False, nested=True)
+            raw.append(self.receipt.read_text())
+        ident, first = self.bound_attempt(raw)
+        other, second = self.bound_attempt(raw)
+
+        def inspect(lines):
+            return attempt['inspect'](b''.join(lines), self.digest, ident)
+
+        self.assertNotEqual(ident, other)
+        self.assertEqual(inspect(first)['status'], 'evaluation-only')
+        self.assertEqual(inspect(first)['model_correct'], dict(parent=False, nested=True))
+        for index in range(len(first)):
+            with self.subTest(position=index), self.assertRaises(ValueError):
+                inspect(first[:index] + [second[index]] + first[index + 1:])
+        for invalid in (second, first[:3] + first[1:], first[:3] + first[5:],
+                        first + first[-2:], first + second, first[:-1] + [first[-1][:-1]]):
+            with self.assertRaises(ValueError):
+                inspect(invalid)
+        for n in range(1, len(first)):
+            status = inspect(first[:n])
+            self.assertEqual(status['status'], 'blocked')
+            self.assertEqual(status['interrupted'], card['CONTROLS'][n // 2 - 1] if n % 2 == 0 else None)
+        ident, failed = self.bound_attempt(raw, failed=1)
+        report = inspect(failed[:5])
+        self.assertEqual(report['status'], 'blocked')
+        self.assertEqual(report['passed'], ['withdrawal-only'])
+        self.assertEqual(report['failed']['journal-cut-only'], dict(failure='launcher', exit=1))
+        self.assertEqual(report['launcher_exit'], {'journal-cut-only': 1})
+        with self.assertRaises(ValueError):
+            inspect(failed)
+
+    def test_attempt_header_only_interruption_keeps_prior_control(self):
+        with self.record('withdrawal-only') as outcome:
+            outcome.cleanup = 'complete'
+        ident, lines = self.bound_attempt([self.receipt.read_text()])
+        head = json.loads(lines[0])
+        lines.append(attempt['encode'](attempt['event'](
+            head, 1, attempt['digest'](lines[-1]), state='started')))
+        with self.record('journal-cut-only') as outcome:
+            outcome.cleanup = 'complete'
+        partial = self.receipt.read_bytes().splitlines(keepends=True)[0]
+        self.receipt.write_bytes(partial)
+        row = attempt['result'](head, 1, attempt['digest'](lines[-1]), -9, self.receipt)
+        report = attempt['inspect'](b''.join(lines) + attempt['encode'](row), self.digest, ident)
+        self.assertEqual(report['passed'], ['withdrawal-only'])
+        self.assertEqual(report['status'], 'blocked')
+        self.assertEqual(report['interrupted'], 'journal-cut-only')
+        self.assertEqual(report['launcher_exit'], {'journal-cut-only': -9})
+        self.assertEqual(self.receipt.read_bytes(), partial)
+
+    def test_attempt_preserves_failure_without_retry_or_relabeling(self):
+        with self.assertRaises(ValueError), self.record('withdrawal-only') as outcome:
+            outcome.guard = ('foreground', {'memory_full_avg10': 1.37})
+            outcome.cleanup = 'complete'
+        raw = self.receipt.read_text()
+        ident, lines = self.bound_attempt([raw], failed=0)
+        ledger = self.base / 'attempt.jsonl'
+        ledger.write_bytes(b''.join(lines))
+        ledger.chmod(0o400)
+        cli = [sys.executable, '-IB', attempt['__file__'], 'status', ledger, '--sha256', self.digest,
+               '--attempt', ident]
+        result = subprocess.run(cli, capture_output=True, timeout=4)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report['failed']['withdrawal-only']['measurements']['memory_full_avg10'], 1.37)
+        self.assertEqual(report['missing'], list(card['CONTROLS'][1:]))
+        for invalid in (cli[:-1] + ['a' * 64], cli[:4] + [self.receipt] + cli[5:]):
+            self.assertEqual(subprocess.run(invalid, capture_output=True, timeout=4).returncode, 2)
+        self.assertEqual(ledger.read_bytes(), b''.join(lines))
 
     def test_compare_only_matching_complete_controls(self):
         for name in card['CONTROLS']:
