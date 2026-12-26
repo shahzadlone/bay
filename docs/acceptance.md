@@ -58,6 +58,12 @@ After verifying the three Stop points the runner replayed each forwarded JSON pa
 
 **Process Live: offline evaluation only.** The packaged Live drill writes directly to the original, checks a sibling canary and restores files. It does not qualify brokered OMP in Live. Do not transfer the Draft verdict to Live.
 
+**W4b/c · Partial · line console and resource inspector.** Linux x86-64 debug host SHA-256 `03f3a0b37184165f3ea91506010a20886d4f68f45c5dfa9309f3b269c2262713`. Run `scripts/rust-palette.py --bay "$bay"` and `scripts/rust-resources.py --bay "$bay"` in separate delegated scopes. Repeat the latter with `scripts/bay-delegate python3 -IB scripts/rust-resources.py --bay "$bay" --require-memory` for controller accounting, not as a substitute for a guarded workload.
+
+- `--plain` and `TERM=dumb` passed exact UUID vs embedded-name selection, stale and unreadable rows, read-only Git, routes, settings, storage and resource inspection, no ANSI and no new checkpoints. Full-screen keyboard, pointer, compact layout, resize and cancel passed.
+- Two readers, restart, one-minute trend gaps and 50×8 frozen cursor scrolling passed. The delegated memory reading agreed with the cgroup within 4 MiB and decreased after release. No CPU ticks observed for supervisor or viewer while frozen or unfocused (1.1 s intervals, 100 Hz clock); no supervisor ticks measured in 2.1 s without viewers. This is a measurement floor, not a zero-cost guarantee.
+- On-demand storage passed sparse files, hard links, symlink exclusion, inaccessible directory, substituted then restored Live root, guest custody and migration **markers**, and cancellation by Esc, Ctrl-C or focus loss. No periodic redraw while storage was visible. No claim about live guest filesystem usage, physical block exclusivity, network counters or desktop parity.
+
 ### Daily v3: independent transport and model scores
 
 #### D6 · Where the CPU time went

@@ -20,6 +20,7 @@ use std::{
 };
 use uuid::Uuid;
 
+mod storage;
 mod trends;
 
 const PERIOD: Duration = Duration::from_secs(1);
@@ -67,18 +68,29 @@ pub(crate) fn sample(ws: &Path, cfg: &Config) -> Sample {
 }
 
 pub(crate) fn report(ws: &Path, cfg: &Config, rest: &[String]) -> Result<()> {
+    let json = rest.iter().any(|s| s == "--json");
+    let disk = rest.iter().any(|s| s == "--storage");
     require!(
-        rest.is_empty() || rest == ["--json"],
-        "usage: bay resources [ID] [--json]"
+        rest.len() == usize::from(json) + usize::from(disk),
+        "usage: bay resources [ID] [--storage] [--json]"
     );
-    let reading = sample(ws, cfg);
-    if rest.is_empty() {
-        println!("Resources / {}", cfg.id);
-        for line in lines(&reading) {
-            println!("{line}");
+    let rows = if disk {
+        let storage = storage::Storage::read(ws, cfg)?;
+        if json {
+            return crate::actions::output(&storage);
         }
+        storage.lines()
     } else {
-        println!("{}", serde_json::to_string(&reading)?);
+        let reading = sample(ws, cfg);
+        if json {
+            println!("{}", serde_json::to_string(&reading)?);
+            return Ok(());
+        }
+        lines(&reading)
+    };
+    println!("Resources / {}", cfg.id);
+    for line in rows {
+        println!("{line}");
     }
     Ok(())
 }
@@ -285,7 +297,7 @@ pub(crate) fn show(ws: &Path, cfg: &Config) -> Result<()> {
             write!(out, " Space freeze/resume  Left/Right sample  j/k rows")?;
             execute!(out, cursor::MoveTo(0, height - 1))?;
             let toggle = if chart { "values" } else { "trends" };
-            write!(out, " t {toggle}  R refresh  Esc back   Read only")?;
+            write!(out, " t {toggle}  s storage  R refresh  Esc  Read only")?;
         }
         out.flush()?;
         drop(out);

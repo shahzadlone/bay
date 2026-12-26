@@ -306,7 +306,7 @@ pub(super) fn wrap<'text>(lines: &mut Vec<&'text str>, text: &'text str, width: 
     }
 }
 
-pub(super) fn pager(title: &str, content: &str) -> Result<()> {
+pub(crate) fn pager(title: &str, content: &str) -> Result<()> {
     let mut offset = 0usize;
     let mut lines = Vec::new();
     let mut wrapped_at = 0;

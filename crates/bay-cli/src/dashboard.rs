@@ -19,6 +19,7 @@ mod access;
 pub(crate) use access::omp_readiness;
 mod confirmation;
 mod details;
+pub(crate) use details::pager;
 mod exchange;
 mod history;
 mod palette;

@@ -70,7 +70,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay status | plan [ID] [--json] [--git]  inspect; --git probes a Rust workspace locally
   bay status [ID] --compact [--git]  one-line host indicator for a terminal or status bar
   bay status [ID] --tab-label        name and mode for a new tab; never rename existing tabs
-  bay resources [ID] [--json]  sample the running scope and host without starting anything
+  bay resources [ID] [--storage] [--json]  inspect scope and host or measure disk use
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
   bay start | stop | emergency-stop ID   supervise or end a run
   bay stop [ID] --checkpoint             save once before stopping, even under Manual

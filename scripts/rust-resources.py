@@ -90,6 +90,50 @@ def exercise(bay, root, delegated):
         assert denied.returncode and not denied.stdout
     stopped()
     occupancy()
+    def storage():
+        raw = run('resources', 'meter', '--storage', '--json')
+        assert all(v not in raw for v in (str(root), 'private-marker', 'outside'))
+        data = json.loads(raw)
+        assert data['workspace_id'] == ident and data['reclaimable_bytes'] is None
+        assert data['registry_available_bytes'] > 0 and data['history']['allocated_bytes'] > 0
+        assert data['write_reserve_bytes'] == 1 << 20 and data['min_write_inodes'] == 4
+        return data
+
+    before = storage()
+    for receipt in ('machine.json', 'migrating'):
+        path = ws / receipt
+        path.touch(exist_ok=False)
+        try:
+            held = storage()
+            assert held['project'] is None and held['private_home'] is None
+        finally:
+            path.unlink()
+    marker = ws / 'project/private-marker'
+    marker.touch()
+    os.truncate(marker, 32 << 20)
+    os.link(marker, marker.with_suffix('.hard'))
+    outside = root / 'outside'
+    outside.mkdir()
+    (outside / 'ignored').touch()
+    os.truncate(outside / 'ignored', 64 << 20)
+    (ws / 'project/link').symlink_to(outside)
+    sizes = storage()['project']
+    assert 32 << 20 <= sizes['apparent_bytes'] < 33 << 20 and sizes['allocated_bytes'] < 1 << 20
+    assert storage()['private_home'] == before['private_home']
+    for entry in (marker, marker.with_suffix('.hard'), ws / 'project/link'):
+        entry.unlink()
+    assert storage()['project']['apparent_bytes'] < 1 << 20
+    nested = ws / 'project/unreadable'
+    nested.mkdir(mode=0o000)
+    try:
+        assert storage()['project'] is None
+    finally:
+        nested.rmdir()
+    for bad in (['--storage', '--storage'], ['--json', '--json'], ['--bogus']):
+        denied = subprocess.run([bay, 'resources', ident, *bad], cwd=root, env=env,
+                                capture_output=True, timeout=5)
+        assert denied.returncode and not denied.stdout
+    stopped()
     assert run('status', '--id', ident, '--tab-label') == 'meter / Draft'
     for extra in ['--git', '--json', '--compact']:
         invalid = subprocess.run([bay, 'status', ident, '--tab-label', extra], cwd=root, env=env,
@@ -165,6 +209,14 @@ def exercise(bay, root, delegated):
                       ticks(viewer)-visible[1], 'clock ticks/s:', os.sysconf('SC_CLK_TCK'))
                 keys(b'\x1b[D')
                 view(b'Frozen 1/2', b'Read only')
+                for cancel in (b'\x03', b'\x1b', b'\x1b[O\x1b[I'):
+                    keys(b's' + cancel)
+                    assert b'Storage estimates' not in view(b'Frozen 1/2', b'Read only')
+                keys(b's')
+                view(b'Storage estimates', b'Private home', b'Shared tools', b'Checkpoint reserve', b'Esc back')
+                assert not select.select([master], [], [], 1.1)[0], 'storage resampled automatically'
+                keys(b'q')
+                view(b'Frozen 1/2', b'Read only')
                 keys(b't')
                 graph = view(b'Frozen 1/2', b'Cursor', b'Run RAM', b'Available', b't values', b'Read only')
                 assert b'private-marker' not in graph and b'1s per column' in graph
@@ -229,6 +281,19 @@ def exercise(bay, root, delegated):
         occupancy('absent', epoch=fresh['run_epoch'])
         run('stop', 'meter')
         stopped()
+        original = root / 'live'
+        original.mkdir(mode=0o700)
+        (original / 'work').write_bytes(b'x' * 25000)
+        live = run('enroll', 'live', '--from', str(original), '--live', '--quiesced', '--network', 'off', '--yes')
+        def measure_live():
+            return json.loads(run('resources', live, '--json', '--storage'))['project']
+        assert measure_live()['apparent_bytes'] >= 25000
+        original.rename(root / 'moved')
+        original.mkdir(mode=0o700)
+        assert measure_live() is None
+        original.rmdir()
+        (root / 'moved').rename(original)
+        assert measure_live()['apparent_bytes'] >= 25000
         print('Resources: stopped, cgroup CPU, two readers, freeze, live input, release and restart passed;',
               'memory controller:', first['scope']['memory_bytes'] is not None)
     finally:

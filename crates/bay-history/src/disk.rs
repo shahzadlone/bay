@@ -90,18 +90,25 @@ pub struct Capacity {
 }
 
 impl Capacity {
+    pub const WRITE_RESERVE_BYTES: u64 = 1 << 20;
+    pub const MIN_WRITE_INODES: u64 = 4;
+
     pub fn low(self) -> bool {
         self.available_bytes < 256 << 20 || self.available_inodes.is_some_and(|n| n < 256)
     }
 
     pub fn check_write(self, bytes: u64) -> Result<()> {
         check(
-            self.available_inodes.is_none_or(|n| n >= 4),
+            self.available_inodes
+                .is_none_or(|n| n >= Self::MIN_WRITE_INODES),
             "insufficient checkpoint inodes; free files locally and retry",
         )?;
         let blocks = bytes.div_ceil(self.block);
         check(
-            self.available_bytes >= blocks.saturating_mul(self.block).saturating_add(1 << 20),
+            self.available_bytes
+                >= blocks
+                    .saturating_mul(self.block)
+                    .saturating_add(Self::WRITE_RESERVE_BYTES),
             "insufficient checkpoint space; preserve the 1 MiB reserve, free space locally and retry",
         )
     }

@@ -47,7 +47,7 @@ pub(in crate::dashboard) fn browse(
     let mut input = String::new();
     let mut stdin = io::stdin().lock();
     loop {
-        print!("list | /text | plan | git | resources | settings | routes | r | q > ");
+        print!("list | /text | plan | git | resources | storage | settings | routes | r | q > ");
         io::stdout().flush()?;
         input.clear();
         if stdin.read_line(&mut input)? == 0 {
@@ -71,7 +71,7 @@ pub(in crate::dashboard) fn browse(
                     selection.filter(&inventory.items);
                 }
             }
-            "plan" | "settings" | "routes" | "git" | "resources" => {
+            "plan" | "settings" | "routes" | "git" | "resources" | "storage" => {
                 let Some(row) = selection.index.map(|i| &inventory.items[i]) else {
                     println!("No selection. Use / followed by a full ID.");
                     continue;
@@ -83,11 +83,13 @@ pub(in crate::dashboard) fn browse(
                     continue;
                 }
                 let report = match command {
-                    "resources" => {
-                        if let Ok(cfg) = current(root, row) {
+                    "resources" | "storage" => {
+                        let args = (command == "storage").then(|| "--storage".to_owned());
+                        let result = current(root, row).and_then(|cfg| {
                             let ws = root.join("workspaces").join(id);
-                            crate::resource_view::report(&ws, &cfg, &[])?;
-                        } else {
+                            crate::resource_view::report(&ws, &cfg, args.as_slice())
+                        });
+                        if result.is_err() {
                             println!("Cannot inspect this snapshot. Refresh with r.");
                         }
                         continue;
