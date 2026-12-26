@@ -40,6 +40,23 @@ Use the Linux x86-64 **evaluation** archive below, not a current debug build. Th
 
 **Still open:** all six controls on a quiet independent host, real model and nested correctness, measured overhead and memory reclamation on this host build, independent backup recovery, trusted distribution and operator review. None of the older timings, guest boots, model attempts or tool-specific results below qualify this binary. Keep the previous kit for rollback only. Do not share a registry between versions.
 
+#### D2/D4 · `15b65315` · cold recovery and reentry · Partial
+
+Same extraction and OMP as above. [Recovery harness](../scripts/rust-recovery.py) `14a2aac1b1`, unprivileged QEMU/KVM on this host. Paired `kernel` SHA-256 `95b0546edc55fc4da22f482a2caae2be2a7b6afe3a213b274d6fdf762431e2b3`, `initrd` `00b5e0f97436d5a72bf55b53475bade8dd00d4e19aad67bd2aa4d675e33132d4`. Run `python3 -IB scripts/rust-recovery.py --bay "$KIT/bay" --boot "$BAY_QEMU_BOOT"` once for each row. It creates a bounded scope and private disks when needed. All guests stopped.
+
+| Additional options | Observed |
+|---|---|
+| None | Source-free, networkless guest recovered paired and host-only trees and the complete Restore preimage without inheriting Undo or exchange authority. Reviewed status transfer passed. |
+| `--omp "$OMP"` | A scripted native journal was imported twice on the host. Both journals and sidecars matched the withheld source apart from new IDs. The selected first import remained the cold target. After removing warm data and deleting the source, a diskless guest refused the archive key for the conversation, restored with the separate key, then refused replay. Verified ancestry, local history, entry and project after both attempts. |
+| `--reboot --active-writer --inflight` | Synced files survived. The last unsynced byte reverted. Bash reentry added one Stop point. |
+| `--reboot --after-stop manual --guest-omp "$OMP"` | Three trees at boot. Both dirty roots survived. Bash and offline OMP each left the same three points. |
+| `--reboot --after-stop minimal --guest-omp "$OMP"` | Four trees at boot, including the acknowledged Stop. Each reentry added a Stop point and expired the oldest rolling point. Beginning and the acknowledged Stop remained; not all four original IDs survived. |
+| `--reboot --after-stop explicit --guest-omp "$OMP"` | Manual policy plus explicit Save and Stop. Four trees at boot and the same four after both reentries. |
+
+The harness independently extracted each retained tree after each reentry. The guest OMP extension ran with `--no-session`; this demonstrates file and executable recovery, not model continuation. A separate kernel on one machine is not an independent device or physical power-loss test.
+
+**Private terminal checks.** In separate delegated scopes, `scripts/rust-workspaces.py --bay "$KIT/bay" --pi-only --pi "$PI"` passed offline native resume, encrypted History and missing-key recovery with Pi SHA-256 `f399e8d4ac4c1cc4d872ba050c6d34dce7af139d60657693e93540dfc1338bf0`. With pyte, run `scripts/rust-daily.py --bay "$KIT/bay" --omp "$OMP"` separately with `--reattach-only`, `--tabs-only` and `--tabs-stop-only`. In-flight and idle rejoin preserved input and journal identity. Each three-tab case verified two Stop generations, six fresh imports and unchanged selections. These use scripted replies and do not count toward the six controls.
+
 ### Historical evidence only · `5836fd84` · not a pilot candidate
 
 The earlier `bef43c0d` run below has two passes, a pressure refusal before model work and three missing controls. None transfers to `5836fd84` or any later host. This Linux x86-64 preview was built with `make rust-package` from host sources at `8085644d48` and extracted with [the kit verifier](../scripts/rust-verify-kit.py). No model sequence was retried on the pressured host. These local hashes identify observations, not a signature.
