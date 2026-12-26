@@ -2292,6 +2292,13 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
     assert!(preview().contains("0 eligible"));
 }
 
+fn review_words(text: &str) -> String {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[test]
 fn enrollment_discloses_inherited_and_default_conversation_policy_once() {
     let f = Fixture::new();
@@ -2303,15 +2310,31 @@ fn enrollment_discloses_inherited_and_default_conversation_policy_once() {
     let preview = f.run(&["enroll", "review", "--empty", "-n"]);
     let report = String::from_utf8(preview.stderr).unwrap();
     assert!(preview.status.success(), "{report}");
-    assert!(report.contains("include_private_notes=false"));
-    for (field, source) in [
-        ("include_session", "built-in"),
-        ("include_attachments", "built-in"),
-        ("include_private_notes", "defaults.toml"),
-        ("encrypt_session", "built-in"),
+    let summary = review_words(&report);
+    for (field, label, effective, source) in [
+        ("include_session", "OMP Pi conversations", "on", "built-in"),
+        ("include_attachments", "Attachments", "on", "built-in"),
+        (
+            "include_private_notes",
+            "Private notes",
+            "off",
+            "defaults.toml",
+        ),
+        ("encrypt_session", "Encryption", "on", "built-in"),
     ] {
-        let prefix = format!("  checkpoints.{field}: ");
-        let mut values = report.lines().filter_map(|line| line.strip_prefix(&prefix));
+        assert_eq!(summary.matches(label).count(), 1, "{report}");
+        let value = summary
+            .split_once(label)
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next();
+        assert_eq!(value, Some(effective), "{report}");
+        let key = format!("checkpoints.{field}");
+        let mut values = report.lines().filter_map(|line| {
+            let (name, origin) = line.split_once(':')?;
+            (name.trim() == key).then(|| origin.trim())
+        });
         assert_eq!(values.next(), Some(source), "{report}");
         assert_eq!(values.next(), None);
     }
@@ -2950,10 +2973,21 @@ fn checkpoint_review_resolves_presets_and_replaces_write_triggers() {
     }
     fs::write(&candidate, format!("{base}\n[checkpoints]\nfrequency='frequent'\non_stop=false\non_open=false\nbefore_write=['restore']\ninterval_minutes=2\n")).unwrap();
     let preview = f.ok(&["config", "refresh", "-n"]);
-    assert!(
-        preview
-            .contains("stop=false open/reattach=false handoff=true · before=restore · every 2 min")
-    );
+    let check_summary = |text: &str| {
+        let words = review_words(text);
+        for expected in [
+            "Checkpoints frequent",
+            "Save on Stop off",
+            "Open or reattach off",
+            "Handoff on",
+            "Before writes restore every 2 min",
+        ] {
+            assert!(words.contains(expected), "Missing {expected}: {text}");
+        }
+    };
+    let (active, proposed) = preview.split_once("Proposed").unwrap();
+    assert!(review_words(active).contains("Save on Stop on"));
+    check_summary(proposed);
     assert_eq!(f.json(&["plan"])["checkpoints"]["on_stop"], true);
     f.ok(&[
         "config",
@@ -2967,7 +3001,11 @@ fn checkpoint_review_resolves_presets_and_replaces_write_triggers() {
         serde_json::json!(["restore"])
     );
     assert_eq!(status["checkpoints"]["on_stop"], false);
-    assert!(f.ok(&["status"]).contains("before=restore · every 2 min"));
+    assert_eq!(status["checkpoints"]["frequency"], "frequent");
+    assert_eq!(status["checkpoints"]["on_open"], false);
+    assert_eq!(status["checkpoints"]["on_handoff"], true);
+    assert_eq!(status["checkpoints"]["interval_minutes"], 2);
+    check_summary(&f.ok(&["status"]));
 }
 
 #[test]
