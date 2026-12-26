@@ -9,13 +9,47 @@
 
 A **Bay** keeps the checkout, tools, private home and saved conversations together. The project keeps its identity even when you change how it runs. No cloud account or separate session picker required.
 
-[First open](#open-your-first-project) · [Configuration](#configure-a-bay) · [Commands](#command-reference) · [Install on Linux](docs/getting-started.md#first-project-on-this-laptop) · [Documentation](docs/README.md)
+[Try the Linux console](#try-the-linux-console) · [First open](#open-your-first-project) · [Configuration](#configure-a-bay) · [Commands](#command-reference) · [Documentation](docs/README.md)
 
 **Before using a real project:** check [daily agent readiness](docs/acceptance.md#daily-agent-readiness) and [operator boundaries](docs/operator-boundaries.md). A private Draft cannot protect your home from other unrestricted agents running as you. Keep an independent backup.
 
 > **Which commands can I run?** The [Rust preview](docs/reference/rust.md) supports Linux Drafts, explicit offline Live editing, recovery, scoped routes and reviewed switches between Process, Container, gVisor and an [offline microVM](docs/reference/rust.md#move-a-draft-into-a-microvm). The [Go release](docs/getting-started.md) uses private microVM checkouts. The screens below illustrate the product design, not a compatibility guarantee.
 
 **Two projects, one workspace model.** This repository builds a [Rust host and guest](docs/design/practical-architecture.md) without Go or Vive. Keep preview data separate from the Go release. [bay.vive](https://github.com/vive-code-lang/bay.vive) is an independent implementation with its own [library roadmap](https://github.com/vive-code-lang/bay.vive/blob/main/LIBRARIES.md).
+
+## Try the Linux console
+
+**For a local shell or OMP, start with the [Rust Process preview](docs/reference/rust.md#first-open--draft-mode--copy-workspace).** Build from source, no guest image or Go needed. For the separate **[Go microVM setup](docs/getting-started.md#first-project-on-this-laptop)** follow its own installation instructions. Both programs are called `bay`. Check `command -v bay` and `bay --version` before using an installed copy. Never share their registries.
+
+<details>
+<summary>Check Linux prerequisites and try the Rust picker without installing anything</summary>
+
+From this checkout, use an unprivileged x86-64 Linux account with user namespaces, Bubblewrap 0.13.1, libseccomp development files, pkg-config and delegated cgroup v2. Compare `rustc --version` here with [the toolchain pin](rust-toolchain.toml). If a managed Cargo wrapper supplies its own compiler, inspect its toolchain selection instead; the Cargo version alone is not enough. These checks identify dependencies; they don't qualify isolation.
+
+```bash
+(
+  set -e
+  command -v cargo
+  if command -v rustc >/dev/null; then rustc --version; fi
+  /usr/bin/bwrap --version
+  pkg-config --modversion libseccomp
+  test -f /sys/fs/cgroup/cgroup.controllers
+  cargo build --locked -p bay-cli --bin bay
+  cli="$PWD/target/debug/bay"
+  "$cli" --version
+  lab=$(mktemp -d)
+  export BAY_HOME="$lab/state"
+  "$cli" init
+  mkdir "$lab/example"
+  cd "$lab/example"
+  printf 'original\n' > hello
+  "$cli" -i
+)
+```
+
+Press **n** to review this disposable folder, or **q** to quit. The temporary registry stays in the lab; no PATH changes. If your systemd session lacks delegation, start `systemd-run --user --scope -p Delegate=yes bash` and repeat from the checkout inside that shell. If enforcement is unavailable, stop rather than running the agent unconfined.
+
+</details>
 
 ## Two choices define a workspace
 
@@ -71,7 +105,15 @@ The tool and model are separate choices. Omit `--model local` to stay offline. N
 
 ## Open your first project
 
-Run **`bay` on the host**, in your project folder or an ordinary Herdr pane. Here’s the guided first open for a folder with no binding:
+Run **`bay` on the host**, in your project folder or an ordinary Herdr pane. If the folder already has a binding, Bay opens that workspace instead of making another copy.
+
+**Keyboard picker · [console design](docs/design/console.md).** In builds with the three-step picker, press **n** in `bay -i` for this folder. Keep the suggested name with **Enter** or type a name starting with a lowercase letter. Move with **↑/↓** to compare a private Draft, a Draft with reviewed exchange, and Live. **Live edits the original immediately.** Selecting a row only takes you to review.
+
+Use **f** to inspect included files and **v** for settings. **Space** advances long reviews. **Esc** returns from an inspection or cancels the wizard. Stop external writers and check for secrets in ignored files before approving with **Y**. The console creates the workspace **stopped**; bare `bay` follows the narrower Draft flow and opens it.
+
+**Seeing `Choose copy, exchange or live` instead?** That's a typed prompt. Enter the word shown or submit a blank line to cancel. Older builds use this flow; on picker builds you can request it with `BAY_PLAIN=1 bay`. [Rust preview controls and limits](docs/reference/rust.md)
+
+**Product walkthrough** · the full setup design, not a transcript of the preview:
 
 ```console
 $ cd /projects/atlas
