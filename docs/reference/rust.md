@@ -564,6 +564,8 @@ Use `--adapter omp --cwd project:/backend` for OMP started under `backend`. Add 
 
 ### Host and paired checkpoints
 
+`checkpoint create` and `checkpoint reset` bind the selected directories by device and inode as well as content. Swapping in an identical copy with a different identity invalidates approval even when all file hashes, permissions and modification times match. Check your bindings, stop external writers and preview again. These checks do not freeze external editors.
+
 In History, **C** names a scoped save. The review shows the selected adapter, conversation ID and inventory, never transcript text. A different selection, journal or included note invalidates that review. When the optional conversation alone would exceed the budget, Bay saves the reviewed files with a `budget` warning if they fit.
 
 **Choose coverage in History.** Stop the Bay, open `bay -i`, press **h**, then **c**. Hover or use **j/k** to compare Workspace, Host and Paired. Workspace saves the current project (the original in Live Mode). Only an exchange-enabled Draft offers separate Host and Paired saves. For original files, stop outside writers and confirm the path first. For a managed OMP or Pi entry choose whether to include the selected session if available, or choose **Files only** for this point. Host-only never includes a conversation. Review expiry and space, then press **Y** on the final page. Esc cancels. Check the new row for conversation coverage or a warning.

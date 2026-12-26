@@ -42,6 +42,56 @@ fn trial_expiring_after_staging_keeps_parent_and_removes_staged_bytes() -> Resul
 }
 
 #[test]
+fn approved_capture_cannot_follow_an_identical_replacement_directory() -> Result<()> {
+    use std::fs::{File, FileTimes};
+    let (tmp, ws) = workspace()?;
+    let project = ws.join("project");
+    let host = tmp.path().join("host");
+    fs::create_dir(&host)?;
+    let swap = |root: &std::path::Path| -> Result<()> {
+        let before = bay_history::fingerprint(root)?;
+        let old = tmp.path().join(Uuid::new_v4().to_string());
+        let metadata = fs::metadata(root)?;
+        fs::rename(root, &old)?;
+        fs::create_dir(root)?;
+        for item in fs::read_dir(&old)? {
+            let item = item?;
+            fs::rename(item.path(), root.join(item.file_name()))?;
+        }
+        fs::set_permissions(root, metadata.permissions())?;
+        File::open(root)?.set_times(FileTimes::new().set_modified(metadata.modified()?))?;
+        assert_eq!(bay_history::fingerprint(root)?, before);
+        Ok(())
+    };
+    let initial = serde_json::to_vec(&list(&ws)?)?;
+    for root in [&host, &project] {
+        let pair = bay_history::review_host(&ws, &host, true)?;
+        let reset = bay_history::reset_impact(&ws, Some(&host))?.review;
+        let only = bay_history::review_host(&ws, &host, false)?;
+        let workspace = bay_history::review_session(&ws, None)?;
+        swap(root)?;
+        assert!(bay_history::save_host(&ws, &host, &pair, "pair", None, None).is_err());
+        assert!(!ws.join("history/capture").exists());
+        assert!(bay_history::reset(&ws, Some(&host), &reset).is_err());
+        assert!(!ws.join("history/capture").exists());
+        if root == &host {
+            assert!(bay_history::save_host(&ws, &host, &only, "host", None, None).is_err());
+        } else {
+            assert!(
+                bay_history::save_session(&ws, None, &workspace, "project", None, None, b"sealed")
+                    .is_err()
+            );
+        }
+        assert_eq!(serde_json::to_vec(&list(&ws)?)?, initial);
+        assert!(!ws.join("history/capture").exists());
+    }
+    let fresh = bay_history::review_host(&ws, &host, true)?;
+    let point = bay_history::save_host(&ws, &host, &fresh, "fresh", None, None)?;
+    verify(&ws, &point)?;
+    Ok(())
+}
+
+#[test]
 fn unchanged_timer_does_not_consume_a_rolling_slot() -> Result<()> {
     let (_tmp, ws) = workspace()?;
     let first = save(&ws, "manual", None, Some(1))?;

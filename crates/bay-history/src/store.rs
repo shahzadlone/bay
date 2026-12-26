@@ -1005,8 +1005,11 @@ impl Store {
                         && m.tree.is_none() == host_only
                         && m.host.is_some() == host.is_some()
                         && session.matches(&m)
-                        && review
-                            .is_none_or(|r| m.tree_sha256 == r.project && m.host_sha256 == r.host),
+                        && review.is_none_or(|r| {
+                            m.tree_sha256 == r.project
+                                && m.host_sha256 == r.host
+                                && r.matches_roots(m.tree.as_ref(), m.host.as_ref())
+                        }),
                     "operation ID already used by another checkpoint",
                 )?;
                 return Ok(m.id);
@@ -1022,6 +1025,9 @@ impl Store {
             !host_only || (cause == "manual" && host.is_some()),
             "invalid host-only capture",
         )?;
+        if let Some(review) = review {
+            review.check_directories(&self.ws, host)?;
+        }
         self.begin_capture()?;
         let tree = if host_only {
             None
@@ -1050,7 +1056,9 @@ impl Store {
         let host_sha256 = paired.as_ref().map(Tree::digest).transpose()?;
         if let Some(review) = review {
             check(
-                tree_sha256 == review.project && host_sha256 == review.host,
+                tree_sha256 == review.project
+                    && host_sha256 == review.host
+                    && review.matches_roots(tree.as_ref(), paired.as_ref()),
                 "workspace or host changed since capture review",
             )?;
         }
@@ -1113,6 +1121,9 @@ impl Store {
             let usage = self.budget(Some(&id))?;
             expired |= !usage.expiring.is_empty();
             self.state.rolling.drain(..usage.expiring.len());
+        }
+        if let Some(review) = review {
+            review.check_directories(&self.ws, host)?;
         }
         self.publish(expired)?;
         self.finish_capture()

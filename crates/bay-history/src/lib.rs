@@ -576,6 +576,44 @@ pub struct CaptureReview {
     history: String,
     project: Option<String>,
     host: Option<String>,
+    project_root: Option<tree::Identity>,
+    host_root: Option<tree::Identity>,
+}
+
+impl CaptureReview {
+    // Portable tree hashes deliberately omit device and inode. A local
+    // approval must also bind each selected directory, even for equal copies.
+    fn new(store: &Store, project: Option<&Tree>, host: Option<&Tree>) -> Result<Self> {
+        Ok(Self {
+            history: disk::digest(&store.state)?,
+            project: project.map(Tree::digest).transpose()?,
+            host: host.map(Tree::digest).transpose()?,
+            project_root: project.map(|t| t.root),
+            host_root: host.map(|t| t.root),
+        })
+    }
+
+    fn check_directories(&self, ws: &Path, host: Option<&Path>) -> Result<()> {
+        let identity = |path: &Path| -> Result<tree::Identity> {
+            let meta = path.symlink_metadata()?;
+            check(meta.is_dir(), "checkpoint root is not a directory")?;
+            Ok(tree::Identity::of(&meta))
+        };
+        if let Some(expected) = self.project_root {
+            check(
+                identity(&original::project(ws)?)? == expected,
+                "workspace root changed since capture review",
+            )?;
+        }
+        check(
+            host.map(identity).transpose()? == self.host_root,
+            "host root changed since capture review",
+        )
+    }
+
+    fn matches_roots(&self, project: Option<&Tree>, host: Option<&Tree>) -> bool {
+        self.project_root == project.map(|t| t.root) && self.host_root == host.map(|t| t.root)
+    }
 }
 
 fn reset_allowed(store: &Store, host: Option<&Path>) -> Result<()> {
@@ -602,11 +640,17 @@ pub fn review_reset(ws: &Path, host: Option<&Path>) -> Result<CaptureReview> {
 }
 
 fn review_capture(ws: &Path, store: &Store, host: Option<&Path>) -> Result<CaptureReview> {
-    Ok(CaptureReview {
-        history: disk::digest(&store.state)?,
-        project: Some(fingerprint(&original::project(ws)?)?),
-        host: host.map(fingerprint).transpose()?,
-    })
+    let mut review = CaptureReview::new(
+        store,
+        Some(&Tree::scan(&original::project(ws)?, None)?),
+        None,
+    )?;
+    if let Some(path) = host {
+        let tree = Tree::scan(path, None)?;
+        review.host = Some(tree.digest()?);
+        review.host_root = Some(tree.root);
+    }
+    Ok(review)
 }
 
 /// Bind a manual workspace or paired save to the reviewed trees and history.
@@ -625,11 +669,7 @@ pub fn review_host(ws: &Path, host: &Path, paired: bool) -> Result<CaptureReview
     if paired {
         return review_capture(ws, &store, Some(host));
     }
-    Ok(CaptureReview {
-        history: disk::digest(&store.state)?,
-        project: None,
-        host: Some(fingerprint(host)?),
-    })
+    CaptureReview::new(&store, None, Some(&Tree::scan(host, None)?))
 }
 
 /// The caller holds both writer locks. Divergence is allowed; this never
