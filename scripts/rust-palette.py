@@ -774,8 +774,9 @@ def profile_settings(bay, base, env, run):
         finally:
             ui.abort()
 
-    inspect(follower, b'Approved profiles', b'following', published, b'@daily source changed')
-    assert b'Host check' not in inspect(fixed, b'pinned', published, plain=True)
+    for plain in (True, False):
+        inspect(follower, b'Approved profiles', b'following', published, b'@daily source changed', plain=plain)
+        assert b'Host check' not in inspect(fixed, b'pinned', published, plain=plain)
     update = ('profile', 'update', *channel)
     run(*update, '--confirm', run(*update, '-n').split()[-1])
     new = run('profile', 'resolve', '@daily')
@@ -783,7 +784,7 @@ def profile_settings(bay, base, env, run):
         frame = inspect(follower, b'Pending changes', b'Approved profiles', b'Proposed profiles',
                         published, new, plain=plain)
         assert frame.index(published) < frame.index(new)
-    assert new not in inspect(fixed, b'pinned', published, plain=True)
+        assert new not in inspect(fixed, b'pinned', published, plain=plain)
     lock = Path(env['BAY_HOME']) / 'workspaces' / follower.decode() / 'bay.lock'
     original = lock.read_bytes()
     try:

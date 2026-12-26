@@ -107,7 +107,8 @@ def exercise(bay, base, stop_review):
         expect(b'? keys  Esc back')
         send(b'\r')
         origin = json.loads(before[0])[0]['provenance']
-        expect(b'At capture: Draft / process', origin['lock_sha256'].encode(),
+        expect(b'At capture: Draft / process', f"generation {origin['generation']}".encode(),
+               origin['lock_sha256'].encode(),
                origin['profile_set_sha256'].encode(), b'Restore does not adopt')
         send(b'qq')
         expect(b'Enter open')
@@ -473,9 +474,17 @@ def live_stop(bay, base, env, ident, run):
                 stream.sendall(command + b'\n')
                 return stream
 
+            def response(stream):
+                # A stream read can end between the prefix and lease. Don't
+                # buffer past the newline: later assertions read terminal data.
+                with stream.makefile('rb', buffering=0) as reader:
+                    line = reader.readline(4096)
+                assert line.endswith(b'\n'), line
+                return line
+
             def attach(command):
                 stream = connect(command)
-                reply = stream.recv(4096).splitlines()[0]
+                reply = response(stream)
                 assert reply.startswith(b'attached '), reply
                 return stream, reply.split()[1]
 
@@ -485,9 +494,9 @@ def live_stop(bay, base, env, ident, run):
             previous = census()['shutdown']
             assert previous['reason'] == 'idle'
             for op in (b'open', b'shell', b'start', b'watch'):
-                assert b'settings changed' in connect(b'selected stale ' + op).recv(1024)
+                assert b'settings changed' in response(connect(b'selected stale ' + op))
             assert not census()['primary']
-            assert b'occupancy changed' in connect(b'reviewed invalid:stale stop').recv(1024)
+            assert b'occupancy changed' in response(connect(b'reviewed invalid:stale stop'))
             current = census()['shutdown']
             assert current['reason'] == 'idle' and current['epoch'] == previous['epoch']
             assert current['remaining_seconds'] <= previous['remaining_seconds']
