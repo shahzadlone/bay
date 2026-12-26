@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import resource
 from pathlib import Path
 import subprocess
 import tempfile
@@ -45,6 +46,20 @@ def exercise(bay, base):
     run('checkpoint', '--label', 'new')
     run('trial', *create, '--confirm', old, ok=False)
     run('trial', 'create', '--path', '.secret', '-n', ok=False)
+    readonly = ws / 'project/readonly'
+    readonly.mkdir()
+    (readonly / 'private').write_bytes(b'not a trial')
+    readonly.chmod(0o555)
+    try:
+        saved = run('checkpoint', '--label', 'read-only')
+        run('trial', 'create', '--from', saved, '--path', 'readonly', '-n', ok=False)
+        assert not list(state.glob('.attempt-*'))
+        assert (readonly / 'private').read_bytes() == b'not a trial'
+        assert readonly.stat().st_mode & 0o777 == 0o555
+    finally:
+        readonly.chmod(0o700)
+    (readonly / 'private').unlink()
+    readonly.rmdir()
     left = approved(*create)
     right = approved(*create)
     assert len({parent, left, right}) == 3
@@ -94,11 +109,38 @@ def exercise(bay, base):
     assert alternative == commit() and alternative not in {parent, left, right}
     execute(right, 'true', ok=False)
     run('exec', alternative, '--', 'bash', '-ec', 'test "$(cat work)" = right; test ! -e ~/note')
+    outside = base / 'untouched'
+    outside.write_bytes(b'keep')
+    outside.chmod(0o400)
     for ident in (left, right):
+        retired = state / 'retired-trials' / ident
+        tree = state / 'trials' / ident / 'home' / ('d/' * 255)
+        tree.mkdir(parents=True)
+        (tree / 'link').symlink_to(outside)
+        os.link(outside, tree / 'alias')
+        tree.chmod(0o555)
         discard = ('discard', ident)
         confirm = preview(*discard)
-        for _ in range(2):
+        assert run('trial', *discard, '--confirm', confirm) == ident
+        assert not retired.exists()
+        # Reconstruct the durable receipt + remaining private tree left by
+        # an interruption after registry retirement but before cleanup.
+        retired.mkdir()
+        tail = retired / ('d/' * 600)
+        tail.mkdir(parents=True)
+        (tail / 'link').symlink_to(outside)
+        tail.chmod(0o555)
+        run('trial', *discard, '--confirm', '0' * 64, ok=False)
+        assert tail.is_dir()
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (64, hard))
             assert run('trial', *discard, '--confirm', confirm) == ident
+        finally:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+        assert not retired.exists()
+        assert run('trial', *discard, '--confirm', confirm) == ident
+        assert outside.read_bytes() == b'keep' and outside.stat().st_mode & 0o777 == 0o400
     expiring = approved(*create, '--ttl', '1')
     execute(expiring, 'sleep 10', ok=False)
     assert json.loads(run('trial', 'inspect', expiring))['expired']

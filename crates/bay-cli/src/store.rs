@@ -61,10 +61,20 @@ pub(crate) fn dir(path: &Path) -> Result<()> {
 /// Never chmod a file: an unlinked hard link may still have a live owner.
 pub(crate) fn discard(path: &Path) -> Result<()> {
     use rustix::fs::{self as sys, AtFlags, Mode, OFlags, ResolveFlags};
-    use std::ffi::OsStr;
+    use std::ffi::{OsStr, OsString};
+    use std::os::unix::ffi::OsStrExt;
 
-    fn remove(parent: &File, name: &OsStr, depth: usize) -> Result<()> {
-        require!(depth < 256, "retired directory exceeds cleanup depth");
+    struct Ancestor {
+        name: OsString,
+        identity: (u64, u64),
+    }
+    struct Frame {
+        dir: File,
+        entries: sys::Dir,
+        at: Ancestor,
+    }
+
+    fn open(parent: &File, name: &OsStr, expected: Option<(u64, u64)>) -> Result<Frame> {
         let dir = File::from(sys::openat2(
             parent,
             name,
@@ -73,6 +83,11 @@ pub(crate) fn discard(path: &Path) -> Result<()> {
             ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
         )?);
         let meta = dir.metadata()?;
+        let identity = (meta.dev(), meta.ino());
+        require!(
+            expected.is_none_or(|prior| prior == identity),
+            "retired ancestor replaced"
+        );
         if meta.mode() & 0o300 != 0o300 {
             require!(
                 meta.uid() == rustix::process::geteuid().as_raw(),
@@ -80,23 +95,14 @@ pub(crate) fn discard(path: &Path) -> Result<()> {
             );
             sys::fchmod(&dir, Mode::RWXU)?;
         }
-        for entry in sys::Dir::read_from(&dir)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            if matches!(name.to_bytes(), b"." | b"..") {
-                continue;
-            }
-            match sys::unlinkat(&dir, name, AtFlags::empty()) {
-                Ok(()) => (),
-                Err(rustix::io::Errno::ISDIR) => {
-                    use std::os::unix::ffi::OsStrExt;
-                    remove(&dir, OsStr::from_bytes(name.to_bytes()), depth + 1)?;
-                }
-                Err(err) => return Err(err.into()),
-            }
-        }
-        sys::unlinkat(parent, name, AtFlags::REMOVEDIR)?;
-        Ok(())
+        Ok(Frame {
+            entries: sys::Dir::read_from(&dir)?,
+            dir,
+            at: Ancestor {
+                name: name.to_owned(),
+                identity,
+            },
+        })
     }
 
     let base = path
@@ -107,7 +113,59 @@ pub(crate) fn discard(path: &Path) -> Result<()> {
         .file_name()
         .ok_or_else(|| Error::Refused("missing retired name".into()))?;
     let parent = File::open(base)?;
-    remove(&parent, name, 0)?;
+    // A retired tree can contain an entire maximum-depth project plus
+    // staging and registration ancestors. Never recurse on workload data.
+    // Each open frame owns two descriptors. Spill complete blocks, then
+    // reopen from the pinned base, checking each identity before use. A
+    // resumed stream can restart: prior entries were already removed.
+    const WINDOW: usize = 16;
+    let mut suspended: Vec<Ancestor> = Vec::new();
+    let mut stack = vec![open(&parent, name, None)?];
+    while let Some(frame) = stack.last_mut() {
+        let Some(entry) = frame.entries.next() else {
+            let done = stack.pop().unwrap();
+            if stack.is_empty() && !suspended.is_empty() {
+                let keep = suspended.len().saturating_sub(WINDOW);
+                for (index, prior) in suspended.iter().enumerate() {
+                    let outer = stack.last().map_or(&parent, |f| &f.dir);
+                    let next = open(outer, &prior.name, Some(prior.identity))?;
+                    if index <= keep {
+                        stack.clear();
+                    }
+                    stack.push(next);
+                }
+                suspended.truncate(keep);
+            }
+            let outer = stack.last().map_or(&parent, |f| &f.dir);
+            let current = sys::statat(outer, &done.at.name, AtFlags::SYMLINK_NOFOLLOW)?;
+            require!(
+                (current.st_dev, current.st_ino) == done.at.identity,
+                "retired directory replaced"
+            );
+            sys::unlinkat(outer, &done.at.name, AtFlags::REMOVEDIR)?;
+            continue;
+        };
+        let entry = entry?;
+        let name = entry.file_name();
+        if matches!(name.to_bytes(), b"." | b"..") {
+            continue;
+        }
+        match sys::unlinkat(&frame.dir, name, AtFlags::empty()) {
+            Ok(()) => (),
+            Err(rustix::io::Errno::ISDIR) => {
+                let next = open(&frame.dir, OsStr::from_bytes(name.to_bytes()), None)?;
+                require!(
+                    suspended.len() + stack.len() < 4096,
+                    "retired directory exceeds cleanup depth"
+                );
+                if stack.len() == WINDOW {
+                    suspended.extend(stack.drain(..).map(|frame| frame.at));
+                }
+                stack.push(next);
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
     parent.sync_all()?;
     Ok(())
 }

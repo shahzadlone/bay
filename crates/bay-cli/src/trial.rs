@@ -143,11 +143,12 @@ pub(crate) fn access(ws: &Path, cfg: &Config) -> Result<Access> {
         parent: trial.parent,
     })
 }
-fn scratch(root: &Path) -> Result<tempfile::TempDir> {
-    Ok(tempfile::Builder::new()
+fn scratch(root: &Path) -> Result<crate::fork::Scratch> {
+    let stage = tempfile::Builder::new()
         .prefix(".attempt-")
         .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in(root)?)
+        .tempdir_in(root)?;
+    Ok(crate::fork::Scratch(stage))
 }
 fn review(request: &Approval, details: Value) -> Result<Option<String>> {
     let hash = config::digest(&details)?;
@@ -607,9 +608,7 @@ fn retire(root: &Path, ws: &Path, trial: &Trial, hash: &str) -> Result<()> {
     )?;
     publish(ws, &retired, trial.id)?;
     File::open(ws.parent().unwrap())?.sync_all()?;
-    fs::remove_dir_all(retired.join(trial.id.to_string()))?;
-    File::open(retired)?.sync_all()?;
-    Ok(())
+    store::discard(&retired.join(trial.id.to_string()))
 }
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let cmd = Cli::try_parse_from(args)?.command;
@@ -678,8 +677,7 @@ fn retry_discard(root: &Path, id: Uuid, request: &Approval) -> Result<()> {
     let path = base.join(id.to_string());
     if path.try_exists()? {
         store::private(&path)?;
-        fs::remove_dir_all(path)?;
-        File::open(base)?.sync_all()?;
+        store::discard(&path)?;
     }
     Ok(())
 }
