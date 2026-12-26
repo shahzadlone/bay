@@ -71,6 +71,8 @@ Use `--daily-v3 --qwen3 MODEL` for new daily evaluations. Record the parent and 
 
 Run `scripts/rust-daily.py --bay "$KIT/bay" --omp "$OMP" --withdrawal-only` under the daily resource guard for the D1/D3 emergency control. This uses private loopback model and Git witnesses, not a subscription. Require successful access from the interrupted batch, denial after reopening, no invented checkpoint, an explicit partial result with missing storage, successful retry after recovery and uninterrupted ownership of another registry. It does not exercise model accuracy.
 
+In `--journal-cut-only`, interrupt a scripted model response with `emergency-stop --revoke`. Verify upstream disconnect, selection and history **before** any repair. Re-grant explicitly, then test native continuation. Compare the final recovered journal byte for byte except its new header ID, verify the historical note and change files, and preserve the newer private note. A blocked open, size-limit failure and a separately injected torn record do not establish power-loss durability during a write.
+
 ### D6. Daily-use decision and staged adoption
 
 **Compare one local candidate.** Inside the same guarded environment, pass `--receipt NEW_FILE --sha256 "$HOST_SHA256"` to each `rust-daily.py` invocation. Use a separate private file per control: `--withdrawal-only`, `--journal-cut-only`, then `--daily-v3`, `--delegation-only`, `--tracked-edit-only` and `--session-continuation-only` with the same `--qwen3 MODEL` for those last four. Keep the runner tree frozen. Compare with `python3 -IB scripts/rust_daily_card.py --sha256 "$HOST_SHA256" "$RECEIPTS"/*.jsonl`. Missing, duplicate, interrupted, failed or mixed controls do not count. Keep failures separately; never replace a failed file with a retry.

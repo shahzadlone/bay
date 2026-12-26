@@ -44,7 +44,12 @@ def interrupt_open(lab, ident, argv, journal, bay, ws):
 
 
 def exercise(lab, endpoint, state):
-    _, ident, ws, point, key, _, inventory, journal = state
+    from rust_routes import inventory
+    _, ident, ws, point, key, source_id, saved, journal = state
+    sidecars = inventory(journal.with_suffix(''), ('.',))
+    note = ws / 'home/private-note'
+    prior_note = note.read_bytes()
+    note.write_bytes(b'newer private note')
     original = lab.root / 'original'
 
     def bay(*args):
@@ -58,7 +63,7 @@ def exercise(lab, endpoint, state):
     bay('entry', 'select', sid)
     pending = 'pending-' + secrets.token_hex(12)
     final = 'confirmed-' + secrets.token_hex(12)
-    waiting, release = threading.Event(), threading.Event()
+    waiting, disconnected = threading.Event(), threading.Event()
     received = []
     marker = 'short-write-' + secrets.token_hex(16)
 
@@ -66,16 +71,28 @@ def exercise(lab, endpoint, state):
         context = json.dumps(messages)
         received.append('Replace large.txt once.' in context)
         if pending in str(messages[-1]['content']):
+            handler.send_response(200)
+            handler.send_header('Content-Type', 'text/event-stream')
+            handler.end_headers()
+            handler.wfile.write(b'data: {"id":"daily","object":"chat.completion.chunk","model":"daily",'
+                                b'"choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}\n\n')
+            handler.wfile.flush()
+            handler.connection.settimeout(20)
             waiting.set()
-            release.wait(30)
+            try:
+                if handler.connection.recv(1) == b'':
+                    disconnected.set()
+            except ConnectionResetError:
+                disconnected.set()
             handler.close_connection = True
             return
         handler.stream('daily', {'content': final}, 'stop')
 
     endpoint.turn_gate = respond
-    bay('policy', 'grant-model', 'local', '--model', 'daily', '--ttl', '2m', '--url',
-        f'http://127.0.0.1:{endpoint.server_port}/v1/chat/completions',
-        '--header', 'Authorization', '--credential-ref', endpoint.inputs / 'fixture')
+    grant = ['policy', 'grant-model', 'local', '--model', 'daily', '--ttl', '2m', '--url',
+             f'http://127.0.0.1:{endpoint.server_port}/v1/chat/completions',
+             '--header', 'Authorization', '--credential-ref', endpoint.inputs / 'fixture']
+    bay(*grant)
     argv = ['exec', ident, '--', 'omp', '--resume', Path('/home/dev') / journal.relative_to(ws / 'home'),
             '--model', 'fixture/daily', '--thinking', 'off', '--no-context-files', '--no-skills',
             '--no-rules', '--no-extensions', '--no-tools', '-p']
@@ -84,10 +101,12 @@ def exercise(lab, endpoint, state):
     child = lab.background([lab.bin, *argv, pending], 'pending.log', BAY_HOME=str(lab.stores['daily']))
     try:
         require(waiting.wait(20), 'OMP did not reach pending provider request')
-        require(child.poll() is None and received == [True], 'wrong live conversation')
-        bay('emergency-stop', ident)
+        require(child.poll() is None and received == [True] and not disconnected.is_set(), 'wrong live conversation')
+        report = bay('emergency-stop', ident, '--revoke')
+        require(report.splitlines() == ['stopped without checkpoint', f'{ident}: saved routes revoked']
+                and disconnected.wait(5) and not json.loads(bay('policy', 'list')),
+                'interrupted model stream or saved route survived withdrawal')
     finally:
-        release.set()
         try:
             code = child.wait(timeout=10)
         except subprocess.TimeoutExpired:
@@ -101,7 +120,10 @@ def exercise(lab, endpoint, state):
             'interruption damaged prior conversation records')
     for line in interrupted.splitlines():
         json.loads(line)
-    bay('entry', 'select', sid)
+    require(inventory(journal.with_suffix(''), ('.',)) == sidecars and note.read_bytes() == b'newer private note',
+            'emergency changed native sidecars or private note')
+    require(json.loads(bay('entry', 'status'))['omp'] == sid, 'emergency changed native selection')
+    bay(*grant)
     result = bay(*argv, 'Continue after interruption.')
     complete = journal.read_bytes()
     require(received == [True, True] and final in result and final.encode() in complete
@@ -166,10 +188,19 @@ def exercise(lab, endpoint, state):
     restore = ['restore', point, '--session-only', '--key', key]
     bay('checkpoint', 'verify', point, '--key', key)
     review = json.loads(bay(*restore, '-n'))
-    require(review['inventory'] == inventory, 'pinned session inventory changed during interruptions')
+    require(review['inventory'] == saved, 'pinned session inventory changed during interruptions')
     fresh = json.loads(bay(*restore, '--confirm', review['plan_id']))['imported']
-    require(fresh != sid and json.loads(bay('entry', 'status'))['omp'] == sid,
-            'restore silently changed the selection')
+    require(fresh == review['new_id'] and fresh not in (source_id, sid)
+            and json.loads(bay('entry', 'status'))['omp'] == sid, 'restore changed identity or selection')
+    recovered, = journal.parent.glob(f'*{fresh}.jsonl')
+    lines = (lab.root / 'withheld.jsonl').read_bytes().splitlines(keepends=True)
+    slot = int(json.loads(lines[0])['type'] == 'title')
+    require(json.loads(lines[slot])['id'] == source_id, 'wrong source conversation')
+    lines[slot] = lines[slot].replace(source_id.encode(), fresh.encode(), 1)
+    require(recovered.read_bytes() == b''.join(lines), 'recovered journal differs beyond its new ID')
+    require(inventory(recovered.with_suffix(''), ('.',)) == sidecars
+            and (ws / 'home/.bay/recovered-notes' / fresh).read_bytes() == prior_note
+            and note.read_bytes() == b'newer private note', 'managed recovery lost sidecars or replaced current note')
     bay('entry', 'select', fresh)
     require(json.loads(bay('entry', 'status'))['omp'] == fresh and journal.read_bytes() == torn
             and points == bay('checkpoint', 'list') and (original / 'large.txt').read_text() == 'before\n'

@@ -2034,7 +2034,7 @@ def main():
                     lab.bay('init')
                     return exercise_git(lab, endpoint.inputs, withdrawal=endpoint)
                 if args.change_history_only or args.journal_cut_only:
-                    state = change_history(lab, endpoint, args.omp)
+                    state = change_history(lab, endpoint, args.omp, managed=args.journal_cut_only)
                     if args.journal_cut_only:
                         from rust_journal import exercise as interrupt_journal
                         interrupt_journal(lab, endpoint, state)
