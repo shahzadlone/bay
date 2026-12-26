@@ -4837,6 +4837,42 @@ fn mode_switch_preserves_identity_without_applying_divergent_work() {
         ]);
         f.run(&args)
     };
+    for name in ["transfer.hold", "updating"] {
+        let marker = ws.join(name);
+        std::os::unix::fs::symlink("absent", &marker).unwrap();
+        let capture = ws.join("history/capture");
+        fs::write(&capture, "1").unwrap();
+        f.bad(&live);
+        assert!(!approve(&start).status.success());
+        f.bad(&["exchange", "disable", "-n"]);
+        f.bad(&["remap", "--clear", "-n"]);
+        f.bad(&["rename", "blocked"]);
+        f.bad(&["migrate", "--id", id]);
+        let migration = f.run(&[
+            "migrate",
+            "--barrier",
+            "container",
+            "--key",
+            key,
+            "--out",
+            backup.to_str().unwrap(),
+            "-n",
+        ]);
+        assert!(
+            String::from_utf8_lossy(&migration.stderr)
+                .contains("pending settings updates and transfers")
+        );
+        assert!(marker.is_symlink() && !backup.exists() && !ws.join("original.json").exists());
+        assert_eq!(read(&capture), "1");
+        fs::remove_file(capture).unwrap();
+        fs::remove_file(marker).unwrap();
+    }
+    let intent = ws.join("migrating");
+    std::os::unix::fs::symlink("absent", &intent).unwrap();
+    f.bad(&live);
+    assert!(!approve(&start).status.success());
+    assert!(intent.is_symlink() && !backup.exists());
+    fs::remove_file(intent).unwrap();
     let mut no_auth = live.to_vec();
     no_auth.extend(["--confirm", start["plan_id"].as_str().unwrap()]);
     f.bad(&no_auth);
@@ -4897,6 +4933,12 @@ fn mode_switch_preserves_identity_without_applying_divergent_work() {
     let review = f.json(&draft);
     let mut args = draft.to_vec();
     args.extend(["--confirm", review["plan_id"].as_str().unwrap()]);
+    let marker = ws.join("transfer.hold");
+    std::os::unix::fs::symlink("absent", &marker).unwrap();
+    f.bad(&draft);
+    f.bad(&args);
+    assert!(marker.is_symlink() && !out.exists() && ws.join("original.json").exists());
+    fs::remove_file(marker).unwrap();
     let receipt = f.json(&args);
     assert_eq!(
         receipt["backup_sha256"],

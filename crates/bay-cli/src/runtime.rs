@@ -221,7 +221,22 @@ pub(crate) fn verification(ws: &Path, external_key: bool) -> Result<Locks> {
 type Reconcile = fn(&Path) -> bay_history::Result<()>;
 
 fn offline_guard(ws: &Path, saved_only: bool, reconcile: Reconcile) -> Result<Locks> {
+    settle_offline(ws, store::lock(ws)?, saved_only, reconcile)
+}
+
+/// New transitions must not settle unrelated recovery while another operation
+/// holds custody. Keep this same lock through Live source admission and commit.
+pub(crate) fn transition(ws: &Path) -> Result<Locks> {
     let lock = store::lock(ws)?;
+    require!(
+        !crate::workspace::present(&ws.join("updating"))?
+            && !crate::workspace::present(&ws.join("transfer.hold"))?,
+        "finish pending settings updates and transfers before changing the workspace"
+    );
+    settle_offline(ws, lock, false, bay_history::reconcile)
+}
+
+fn settle_offline(ws: &Path, lock: File, saved_only: bool, reconcile: Reconcile) -> Result<Locks> {
     Scope::reconcile(ws)?;
     crate::migration::recover(ws)?;
     require!(

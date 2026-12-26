@@ -49,7 +49,7 @@ struct Intent {
 
 pub(crate) fn recover(ws: &Path) -> Result<()> {
     let path = ws.join("migrating");
-    if !path.try_exists()? {
+    if !crate::workspace::present(&path)? {
         return Ok(());
     }
     let intent: Intent = serde_json::from_str(&store::read(&path)?)?;
@@ -302,10 +302,6 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
             && matches!(opt.out.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
         "use absolute --key and a new absolute --out path for the cold backup"
     );
-    require!(
-        !ws.join("updating").try_exists()?,
-        "finish the profile update before migration"
-    );
     let _policy = bay_broker::require_ungranted(ws)?;
     let prior = store::read(&ws.join("bay.toml"))?;
     require!(
@@ -450,10 +446,6 @@ fn publish(ws: &Path, lock: &str, intent: &[u8]) -> Result<()> {
 
 pub(crate) fn rename(root: &Path, ws: &Path, mut cfg: Config, name: &str) -> Result<()> {
     let _guard = store::lock(root)?;
-    require!(
-        !ws.join("updating").try_exists()?,
-        "finish the interrupted settings review before renaming"
-    );
     let previous = std::mem::replace(&mut cfg.name, name.into());
     cfg.validate()?;
     crate::workspace::unique(root, name, Some(cfg.id))?;
@@ -503,8 +495,7 @@ pub(crate) fn exchange(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     require!(
         cfg.workspace.mode == "copy"
             && cfg.workspace.exchange != enable
-            && !cfg.barrier.private_kernel()
-            && !ws.join("updating").try_exists()?,
+            && !cfg.barrier.private_kernel(),
         "requires a stopped host Draft and a change of exchange setting"
     );
     let host = cfg

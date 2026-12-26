@@ -242,11 +242,19 @@ def exercise(bay, base):
         assert countdown['reason'] == 'empty' and 0 < countdown['remaining_seconds'] <= 3, countdown
         terminal(delayed, b'\x1d')
         assert terminals(delayed)['shutdown']['remaining_seconds'] is None
-        held = enroll('held', 'empty_grace_seconds=2')
+        held = enroll('held', 'empty_grace_seconds=30')
         terminal(held, b'exit\r')
         hold = held / 'transfer.hold'
         hold.write_text('test')
         assert terminals(held)['shutdown']['interrupted']
+        hold.unlink()
+        terminal(held, b'exit\r')
+        armed = terminals(held)['shutdown']
+        assert armed['reason'] == 'empty' and armed['remaining_seconds'] > 0, armed
+        hold.symlink_to('missing')
+        interrupted = terminals(held)['shutdown']
+        assert interrupted['interrupted'] and interrupted['remaining_seconds'] is None, interrupted
+        assert hold.is_symlink()
         hold.unlink()
         failed = enroll('failed', 'empty_grace_seconds=1')
         terminal(failed, b'mkfifo blocker; exit\r')
@@ -322,6 +330,7 @@ def exercise(bay, base):
         assert [p['cause'] for p in wait_stopped(active, 4)] == ['stop', 'beginning']
         for ws in [keep, held]:
             run('stop', ws.name)
+        assert [p['cause'] for p in wait_stopped(held, 2)] == ['stop', 'beginning']
         print('Grace: start-only, detached shell, zero, keep, new job, hold, save failure, one Stop, reopen and sibling passed')
     finally:
         if any(state.glob('workspaces/*/control.sock')):

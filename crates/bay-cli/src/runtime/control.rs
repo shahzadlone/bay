@@ -223,7 +223,7 @@ impl Run<'_> {
             return Ok(false);
         }
         if !self.scope.verified_empty()
-            || self.ws.join("transfer.hold").try_exists().unwrap_or(true)
+            || crate::workspace::present(&self.ws.join("transfer.hold")).unwrap_or(true)
         {
             self.empty.cancel();
             return Ok(false);
@@ -239,7 +239,7 @@ impl Run<'_> {
         let root = self.ws.parent().unwrap().parent().unwrap();
         if !crate::config::load(root, self.ws).is_ok_and(|current| current == self.cfg)
             || !self.scope.verified_empty()
-            || self.ws.join("transfer.hold").try_exists().unwrap_or(true)
+            || crate::workspace::present(&self.ws.join("transfer.hold")).unwrap_or(true)
         {
             self.empty.cancel();
             return Ok(false);

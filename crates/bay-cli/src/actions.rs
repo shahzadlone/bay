@@ -1340,6 +1340,10 @@ pub(crate) fn stopped_at(
         runtime::inspect_stopped(ws)
     } else if saved_only {
         runtime::offline_history(ws)
+    } else if matches!(args, [cmd, ..] if matches!(cmd.as_str(), "mode" | "rename" | "remap" | "exchange"))
+        || (args[0] == "migrate" && args.get(1).is_none_or(|target| target != "receipts"))
+    {
+        runtime::transition(ws)
     } else {
         runtime::offline(ws)
     };

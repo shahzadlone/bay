@@ -247,8 +247,8 @@ pub(crate) fn remap(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Re
         ));
     };
     require!(
-        cfg.workspace.original().is_none() && !ws.join("updating").try_exists()?,
-        "remap requires a stopped Draft without pending updates"
+        cfg.workspace.original().is_none(),
+        "remap requires a stopped Draft"
     );
     let registry = crate::store::lock(root)?;
     if folder == "--clear" {

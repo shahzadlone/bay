@@ -815,6 +815,8 @@ Press **i** in the library or type `settings` in the plain console to compare ap
 
 `bay plan` shows `lifecycle` with preset, source and effective delay. `bay terminals` includes `shutdown` with the run epoch, reason, remaining seconds or null, and interruption status. An empty `bay start` does not arm the empty rule. Closing a tab or detaching does not stop a quiet program. Only the last workload exiting and a verified empty workload cgroup start the countdown. New work cancels it. A long monitoring gap, detected suspend or unavailable occupancy evidence cancels automatic shutdown until fresh work. A failed pre-stop save leaves the supervisor available for repair and explicit Stop.
 
+An unresolved transfer hold also cancels the countdown. Clearing the hold alone does not restart it. After the transfer is resolved, start fresh work or request an explicit Stop. A hold or unfinished settings update blocks new mode and barrier changes, renaming, changing the folder shortcut and changing exchange permissions. Bay treats a broken link at a hold location as unresolved, not as permission to proceed.
+
 `bay -i` refreshes the local inventory on focus and every five seconds. It keeps your search and selection by ID, freezes confirmation details during review and blocks actions on stale or missing selections. Use **R** to refresh manually.
 
 In the dashboard and History, a reported focus loss, resize or bracketed paste cancels a pending confirmation. Return to the terminal and review again. Bay also rechecks the terminal size when you press the confirmation key. Terminals that don't report focus changes or mark pasted text cannot distinguish those events from ordinary typing.
