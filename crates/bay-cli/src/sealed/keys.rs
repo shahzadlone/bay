@@ -4,9 +4,10 @@ use crate::{Result, actions, config, fork, runtime, store};
 use clap::Parser;
 use rustix::fs::{RenameFlags, renameat_with};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions, Permissions},
-    io,
+    io::{self, Seek, Write},
     os::{
         fd::AsRawFd,
         unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
@@ -46,9 +47,69 @@ fn consume(root: &Path, registry: &File, id: Uuid, reviewed: Option<Uuid>) -> Re
     )
 }
 
+// A retained checkpoint can legitimately use another adapter or cwd. Keep a
+// separate, host-only witness so that mismatch never licenses a key change.
+fn witness(root: &Path, id: Uuid) -> Result<PathBuf> {
+    let base = root.join("key-identities");
+    if exists(&base)? {
+        local_dir(&File::open(root)?, &base)?;
+    }
+    Ok(base.join(id.to_string()))
+}
+
+fn publish_identity(path: &Path, value: &str) -> Result<()> {
+    let base = path.parent().unwrap();
+    let mut staged = tempfile::NamedTempFile::new_in(base)?;
+    staged.write_all(value.as_bytes())?;
+    staged.as_file().sync_all()?;
+    staged.persist_noclobber(path).map_err(|e| e.error)?;
+    File::open(base)?.sync_all()?;
+    Ok(())
+}
+
+pub(super) struct Identity {
+    path: PathBuf,
+    digest: String,
+}
+
+impl Identity {
+    pub(super) fn inspect(root: &Path, id: Uuid, mut reader: &File) -> Result<Self> {
+        let path = witness(root, id)?;
+        let mut hash = Sha256::new();
+        hash.update(b"bay-managed-key-v1");
+        hash.update(id.as_bytes());
+        require!(io::copy(&mut reader, &mut hash)? == 32, "key changed");
+        reader.rewind()?;
+        let digest = format!("{:x}", hash.finalize());
+        if exists(&path)? {
+            let saved = store::read(&path)?;
+            require!(saved == digest, "managed key identity changed");
+        }
+        Ok(Self { path, digest })
+    }
+
+    fn matches(&self) -> Result<bool> {
+        Ok(exists(&self.path)? && store::read(&self.path)? == self.digest)
+    }
+
+    pub(super) fn bind(&self, authenticated: bool) -> Result<()> {
+        if self.matches()? {
+            return Ok(());
+        }
+        require!(
+            authenticated,
+            "authenticate the previous managed session first"
+        );
+        let base = self.path.parent().unwrap();
+        store::dir(base)?;
+        local_dir(&File::open(base.parent().unwrap())?, base)?;
+        publish_identity(&self.path, &self.digest)
+    }
+}
+
 // Publish the entire directory. An existing directory without a key is
 // evidence of loss, not permission to silently start a different lineage.
-fn generate(base: &File, name: &str) -> Result<()> {
+fn generate(root: &Path, id: Uuid, base: &File, name: &str) -> Result<()> {
     let parent = format!("/proc/self/fd/{}", base.as_raw_fd());
     let mut staged = tempfile::Builder::new()
         .prefix(".key-")
@@ -63,6 +124,10 @@ fn generate(base: &File, name: &str) -> Result<()> {
     key.set_permissions(Permissions::from_mode(0o400))?;
     key.sync_all()?;
     drop(key);
+    // Publish proof of generation with the key. If interrupted before
+    // the separate registry witness is durable, retry only that exact key.
+    let identity = Identity::inspect(root, id, &File::open(staged.path().join("key"))?)?;
+    publish_identity(&staged.path().join("birth"), &identity.digest)?;
     File::open(staged.path())?.sync_all()?;
     match renameat_with(
         base,
@@ -94,13 +159,26 @@ pub(crate) fn path(root: &Path, id: Uuid, create: bool) -> Result<PathBuf> {
     local_dir(&registry, &base)?;
     let parent = File::open(&base)?;
     if !exists(&dir)? {
-        require!(create, "no local conversation key; supply --key");
-        generate(&parent, &name)?;
+        require!(
+            create && !exists(&witness(root, id)?)?,
+            "no local conversation key; supply --key"
+        );
+        generate(root, id, &parent, &name)?;
     }
     local_dir(&parent, &dir)?;
     let key = dir.join("key");
     require!(exists(&key)?, "managed conversation key lost; supply --key");
-    source::Input::managed(&key)?;
+    let input = source::Input::managed(&key)?;
+    let birth = dir.join("birth");
+    if create && exists(&birth)? {
+        let lease = input.reader()?;
+        let identity = Identity::inspect(root, id, &lease)?;
+        identity.bind(store::read(&birth)? == identity.digest)?;
+        input.check_reader(&lease)?;
+        input.check(&key)?;
+        fs::remove_file(birth)?;
+        File::open(&dir)?.sync_all()?;
+    }
     Ok(key)
 }
 
@@ -111,6 +189,10 @@ struct Export {
     out: PathBuf,
     #[arg(long)]
     ancestry: bool,
+    #[arg(long, requires = "cwd", value_parser = ["omp", "pi"])]
+    adapter: Option<String>,
+    #[arg(long, requires = "adapter")]
+    cwd: Option<String>,
     #[arg(
         short = 'n',
         long,
@@ -130,22 +212,45 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let registry = store::lock(root)?;
     let _guard = runtime::offline(ws)?;
     let cfg = config::load(root, ws)?;
+    let old = opts.ancestry.then(|| fork::ancestor(ws)).transpose()?;
+    let source_ws = old.as_deref().unwrap_or(ws);
     let id = if opts.ancestry {
-        let old = fork::ancestor(ws)?;
-        // ancestor validates the canonical UUID and its private directory.
-        Uuid::try_parse(old.file_name().unwrap().to_str().unwrap()).unwrap()
+        Uuid::try_parse(source_ws.file_name().unwrap().to_str().unwrap()).unwrap()
     } else {
         cfg.id
     };
     let key_path = path(root, id, false)?;
     let key = source::Input::managed(&key_path)?;
     let mut reader = key.reader()?;
+    let identity = Identity::inspect(root, id, &reader)?;
+    let proof = if !identity.matches()? || opts.adapter.is_some() {
+        let bytes =
+            bay_history::latest_session(source_ws, automatic::managed)?.ok_or_else(|| {
+                crate::Error::Refused("no retained managed conversation to authenticate".into())
+            })?;
+        let (kind, cwd) = super::session::adapter(
+            &cfg,
+            old.as_deref(),
+            opts.adapter.as_deref(),
+            opts.cwd.as_deref(),
+        )?;
+        let data = automatic::open(&key_path, &id.to_string(), kind, &cwd, &bytes)?;
+        bay_entry::inspect_snapshot(&data, kind, &cwd)?;
+        key.check_reader(&reader)?;
+        key.check(&key_path)?;
+        Some(
+            json!({"adapter":kind, "cwd":cwd, "ciphertext_sha256":format!("{:x}", Sha256::digest(&bytes))}),
+        )
+    } else {
+        None
+    };
     let _profiles = source::profiles(root, &opts.out)?;
     let dir = destination(root, &registry, &opts.out)?;
     let info = dir.metadata()?;
     let review = json!({
         "action": "checkpoint_key_export", "workspace": cfg.id, "source": id,
         "ancestry": opts.ancestry, "out": opts.out,
+        "authenticated_session": proof,
         "effect": "Export a raw recovery key. Anyone with this key and matching checkpoints can decrypt conversations, including private notes, outside Bay. Keep it separate from backups."
     });
     let prior = cursor(root, &registry, id)?;
@@ -155,6 +260,7 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     };
     require!(approval == plan, "key export review expired; preview again");
     consume(root, &registry, id, prior)?;
+    identity.bind(proof.is_some())?;
     let parent = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
     let mut temp = tempfile::NamedTempFile::new_in(&parent)?;
     temp.as_file()
@@ -230,21 +336,28 @@ fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let input = source::Input::inspect(root, &registry, &opts.from)?;
     require!(input.stamp.len == 32, "expected a 32-byte recovery key");
     let mut reader = input.reader()?;
-    let sealed = bay_history::latest_session(ws, automatic::managed)?.ok_or_else(|| {
-        crate::Error::Refused("no retained managed conversation to authenticate".into())
-    })?;
-    let (kind, cwd) =
-        super::session::adapter(&cfg, None, opts.adapter.as_deref(), opts.cwd.as_deref())?;
-    let data = automatic::open(&opts.from, &cfg.id.to_string(), kind, &cwd, &sealed)?;
-    bay_entry::inspect_snapshot(&data, kind, &cwd)?;
+    let identity = Identity::inspect(root, cfg.id, &reader)?;
+    let sealed = bay_history::latest_session(ws, automatic::managed)?;
+    let (proof, kind, cwd) = if let Some(bytes) = &sealed {
+        let (kind, cwd) =
+            super::session::adapter(&cfg, None, opts.adapter.as_deref(), opts.cwd.as_deref())?;
+        let data = automatic::open(&opts.from, &cfg.id.to_string(), kind, &cwd, bytes)?;
+        bay_entry::inspect_snapshot(&data, kind, &cwd)?;
+        ("managed-session", Some(kind), Some(cwd))
+    } else {
+        require!(
+            opts.adapter.is_none() && identity.matches()?,
+            "no retained managed conversation; recovery requires a matching local key identity and no adapter flags"
+        );
+        ("local-key-identity", None, None)
+    };
     input.check_reader(&reader)?;
     input.check(&opts.from)?;
     let review = json!({
         "action":"recover_managed_key", "workspace":cfg.id, "from":opts.from,
-        "adapter":kind, "cwd":cwd,
+        "proof":proof, "adapter":kind, "cwd":cwd,
         "effect":"Reinstall the verified recovery key for future saves and local restores. No conversation import, workspace changes or key replacement."
     });
-    use sha2::{Digest, Sha256};
     let prior = cursor(root, &registry, cfg.id)?;
     let plan = config::digest(&(
         &cfg,
@@ -253,7 +366,9 @@ fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         &input.stamp,
         depth,
         &destination,
-        <[u8; 32]>::from(Sha256::digest(&sealed)),
+        sealed
+            .as_deref()
+            .map(|bytes| <[u8; 32]>::from(Sha256::digest(bytes))),
     ))?;
     let Some(approval) = opts.confirm else {
         return actions::output(&json!({"plan_id":plan,"review":review}));
@@ -265,6 +380,7 @@ fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         "key directory changed; review recovery again"
     );
     consume(root, &registry, cfg.id, prior)?;
+    identity.bind(sealed.is_some())?;
     let (dir, _) = target(root, &registry, cfg.id, true)?;
     let parent = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
     let mut temp = tempfile::NamedTempFile::new_in(&parent)?;
@@ -309,6 +425,31 @@ mod tests {
         consume(root.path(), &registry, id, first)?;
         assert!(consume(root.path(), &registry, id, first).is_err());
         assert_eq!(cursor(root.path(), &registry, Uuid::new_v4())?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_generation_can_only_finish_with_its_original_key() -> Result<()> {
+        let tmp = tempfile::tempdir_in("/tmp")?;
+        let root = tmp.path().join("registry");
+        store::init(&root)?;
+        let base = root.join("session-keys");
+        store::dir(&base)?;
+        let id = Uuid::new_v4();
+        let name = id.to_string();
+        generate(&root, id, &File::open(&base)?, &name)?;
+        let dir = base.join(name);
+        let key = dir.join("key");
+        let saved = tmp.path().join("held");
+        fs::rename(&key, &saved)?;
+        fs::write(&key, [1u8; 32])?;
+        fs::set_permissions(&key, Permissions::from_mode(0o400))?;
+        assert!(path(&root, id, true).is_err());
+        assert!(!witness(&root, id)?.exists());
+        fs::rename(saved, &key)?;
+        assert_eq!(path(&root, id, true)?, key);
+        assert!(witness(&root, id)?.exists());
+        assert!(!dir.join("birth").exists());
         Ok(())
     }
 

@@ -202,9 +202,7 @@ fn native_resume_failures_do_not_replace_or_disclose_the_selected_journal() {
     assert!(resumed["conversation"].get("reason").is_none());
 }
 
-#[test]
-fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
-    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+fn managed_pi(f: &Fixture) -> (String, &'static str, std::path::PathBuf, String) {
     let root = f._dir.path();
     fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
     let exe = root.join("program");
@@ -235,6 +233,93 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
     fs::write(&note, "private note").unwrap();
     fs::write(ws.join("home/excluded"), "not selected").unwrap();
     f.ok(&["entry", "select", id]);
+    (uuid, id, journal, bytes)
+}
+
+#[test]
+fn managed_key_continuity_outlives_last_rolling_conversation() {
+    for torn in [false, true] {
+        rolling_key_loss(torn);
+    }
+}
+
+fn rolling_key_loss(torn: bool) {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "[checkpoints]\nretain=1\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let (id, _, journal, bytes) = managed_pi(&f);
+    let root = f._dir.path();
+    f.ok(&["checkpoint"]);
+    let backup = root.join("backup");
+    let key = backup.to_str().unwrap();
+    let export = ["checkpoint", "key", "--out", key];
+    let review = f.json(&[&export[..], &["-n"]].concat());
+    f.ok(&[
+        &export[..],
+        &["--confirm", review["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let dir = f.root.join("session-keys").join(&id);
+    fs::rename(&dir, root.join("lost")).unwrap();
+    f.ok(&["checkpoint"]);
+    assert_eq!(
+        f.json(&["checkpoint", "list", "--sessions"]),
+        serde_json::json!([])
+    );
+    f.ok(&["checkpoint"]);
+    assert!(!dir.exists());
+    let wrong = root.join("other");
+    let other = wrong.to_str().unwrap();
+    f.ok(&["keygen", other]);
+    f.bad(&["checkpoint", "key", "recover", "--from", other, "-n"]);
+    let recover = ["checkpoint", "key", "recover", "--from", key];
+    f.bad(
+        &[
+            &recover[..],
+            &["--adapter", "pi", "--cwd", "project:/", "-n"],
+        ]
+        .concat(),
+    );
+    let review = f.json(&[&recover[..], &["-n"]].concat());
+    assert_eq!(review["review"]["proof"], "local-key-identity");
+    f.ok(&[
+        &recover[..],
+        &["--confirm", review["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let fresh = f.ok(&["checkpoint"]);
+    f.ok(&["checkpoint", "verify", &fresh, "--key", key]);
+    fs::remove_file(f.root.join("key-identities").join(&id)).unwrap();
+    fs::rename(wrong, dir.join("key")).unwrap();
+    if torn {
+        fs::write(&journal, format!("{bytes}{{")).unwrap();
+        f.ok(&["checkpoint"]);
+        assert_eq!(
+            f.json(&["checkpoint", "list"])[0]["session_issue"],
+            "unavailable"
+        );
+        fs::write(&journal, bytes).unwrap();
+    }
+    for _ in 0..2 {
+        f.ok(&["checkpoint"]);
+        assert_eq!(f.json(&["checkpoint", "list"])[0]["session_issue"], "key");
+        assert_eq!(
+            f.json(&["checkpoint", "list", "--sessions"]),
+            serde_json::json!([])
+        );
+    }
+    fs::remove_file(dir.join("key")).unwrap();
+    f.bad(&[&recover[..], &["-n"]].concat());
+}
+
+#[test]
+fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let root = f._dir.path();
+    let (uuid, id, journal, bytes) = managed_pi(&f);
+    let ws = f.root.join("workspaces").join(&uuid);
+    let note = ws.join("home/private-note");
     let scoped = ["checkpoint", "create", "--scope", "paired", "--quiesced"];
     let scoped_plan = f.json(&scoped);
     assert_eq!(scoped_plan["selected"]["id"], id);
@@ -312,6 +397,8 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
     let fork_id = result["fork"].as_str().unwrap();
     let fork = f.root.join("workspaces").join(fork_id);
     assert_eq!(read(&fork.join("project/hello")), "original");
+    let witness = f.root.join("key-identities").join(fork_id);
+    fs::remove_file(&witness).unwrap();
     assert_eq!(read(&project), "later");
     assert!(!fork.join("home/excluded").exists());
     assert_eq!(
@@ -338,12 +425,25 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
     let copy = root.join("fork.recovery");
     let out = copy.to_str().unwrap();
     let export_fork = ["checkpoint", "key", "--out", out, "--id", fork_id];
+    f.bad(&[&export_fork[..], &["-n"]].concat());
+    f.bad(
+        &[
+            &export_fork[..],
+            &["--adapter", "omp", "--cwd", "project:/", "-n"],
+        ]
+        .concat(),
+    );
+    let context = ["--adapter", "pi", "--cwd", "project:/"];
+    let export_fork = [&export_fork[..], &context].concat();
     let review = f.json(&[&export_fork[..], &["-n"]].concat());
+    assert!(!witness.exists());
+    assert_eq!(review["review"]["authenticated_session"]["adapter"], "pi");
     f.ok(&[
         &export_fork[..],
         &["--confirm", review["plan_id"].as_str().unwrap()],
     ]
     .concat());
+    assert!(witness.exists());
     let directory = f.root.join("session-keys").join(fork_id);
     fs::rename(&directory, root.join("lost-fork-key")).unwrap();
     let recover_fork = [
@@ -364,7 +464,6 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
     ] {
         f.bad(&[&recover_fork[..], hints, &["-n"]].concat());
     }
-    let context = ["--adapter", "pi", "--cwd", "project:/"];
     f.bad(&[&recover_fork[..6], &[key], &context, &["-n"]].concat());
     let request = [&recover_fork[..], &context].concat();
     let preview = f.json(&[&request[..], &["-n"]].concat());
@@ -526,6 +625,24 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
     assert!(approval(&preview()).status.success());
     let recovered = f.ok(&["checkpoint"]);
     f.ok(&["checkpoint", "verify", &recovered, "--key", key]);
+    let local = managed.join("key");
+    let held = root.join("original-managed");
+    fs::rename(&local, &held).unwrap();
+    fs::copy(other_key, &local).unwrap();
+    fs::set_permissions(&local, fs::Permissions::from_mode(0o400)).unwrap();
+    let wrong_export = root.join("wrong-export");
+    f.bad(&[
+        "checkpoint",
+        "key",
+        "--out",
+        wrong_export.to_str().unwrap(),
+        "-n",
+    ]);
+    assert!(!wrong_export.exists());
+    f.ok(&["checkpoint"]);
+    assert_eq!(f.json(&["checkpoint", "list"])[0]["session_issue"], "key");
+    fs::rename(held, local).unwrap();
+    f.ok(&["checkpoint", "verify", &recovered, "--include-session"]);
     fs::write(&journal, format!("{bytes}{{\"torn\"")).unwrap();
     f.ok(&["checkpoint"]);
     let rows = f.json(&["checkpoint", "list"]);

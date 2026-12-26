@@ -108,24 +108,25 @@ pub(super) fn encrypt(
     let path = keys::path(root, id, !prior)?;
     let key = Input::managed(&path)?;
     let lease = key.reader()?;
+    let identity = keys::Identity::inspect(root, id, &lease)?;
     let source = id.to_string();
     let context = context(&source, kind, cwd)?;
     let mut index = frames::Index::new();
-    let unchanged = previous.as_deref().is_some_and(|bytes| {
-        if bytes.starts_with(bay_history::FRAMED_SESSION) {
-            match frames::open(&path, &context, bytes, Some(&mut index)) {
-                Ok(old) => old == data,
-                Err(_) => {
-                    // A prior adapter or directory is not a reuse source.
-                    index.clear();
-                    false
-                }
-            }
+    let compared = previous.as_deref().filter(|_| prior).and_then(|bytes| {
+        let opened = if bytes.starts_with(bay_history::FRAMED_SESSION) {
+            frames::open(&path, &context, bytes, Some(&mut index))
         } else {
-            managed(bytes) && open(&path, &source, kind, cwd, bytes).is_ok_and(|old| old == data)
-        }
+            open(&path, &source, kind, cwd, bytes)
+        };
+        opened.ok().map(|old| old == data)
     });
-    let encrypted = if unchanged {
+    // Absence of history is never evidence of first use: a files-only
+    // checkpoint can evict the last conversation before encryption runs.
+    identity.bind(compared.is_some())?;
+    if compared.is_none() {
+        index.clear();
+    }
+    let encrypted = if compared == Some(true) {
         previous.unwrap()
     } else {
         let bytes = if data.len() >= frames::THRESHOLD {

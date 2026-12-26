@@ -162,6 +162,32 @@ mod tests {
         assert!(decrypt(&new[..new.len() - 1]).is_err());
         assert!(automatic::open(&key, &Uuid::new_v4().to_string(), "pi", cwd, &new).is_err());
         assert!(automatic::open(&key, &id.to_string(), "pi", "/work/repo/other", &new).is_err());
+        let different = || {
+            automatic::encrypt(
+                &root,
+                id,
+                "pi",
+                "/work/repo/other",
+                &grown,
+                Some(new.clone()),
+            )
+        };
+        different()?;
+        let original_key = root.join("withheld");
+        fs::rename(&key, &original_key)?;
+        bay_transfer::keygen(&root, &tmp.path().join("replacement"))?;
+        fs::rename(tmp.path().join("replacement"), &key)?;
+        assert!(different().is_err());
+        assert!(save(&grown, 1).is_err());
+        assert_eq!(bay_history::session_bytes(&ws, &third)?, new);
+        // An older registry needs one authenticated save before it can
+        // change context. A substitute must not bootstrap that proof.
+        fs::remove_file(root.join("key-identities").join(id.to_string()))?;
+        assert!(save(&grown, 1).is_err());
+        fs::rename(original_key, &key)?;
+        assert!(different().is_err());
+        save(&grown, 1)?;
+        different()?;
         Ok(())
     }
 }

@@ -403,6 +403,10 @@ The registry filesystem must have a single mount view and support Linux read lea
 
 Use a fresh preview for every export or recovery. A change to the destination directory can invalidate the review. Bay retires the confirmation before publishing the key, so even an interrupted attempt may need a new preview. Moving away an export or losing the recovered key again does not make the old confirmation usable.
 
+Bay records a private key identity outside the workspace. A different key of the right size is not a replacement: automatic capture reports `key` and keeps the file checkpoint. The identity is not a backup.
+
+**Upgrading an older registry?** Pin the last managed checkpoint first. Save a conversation with its adapter and working directory or export the key to authenticate it. Even on a shell-only branch you can add `--adapter pi --cwd project:/` (substitute the original tool and directory) to both export commands. The preview names the authenticated session context. Only confirmation records the key identity. Without a local identity or retained conversation, Bay cannot authenticate an old key and will not silently adopt it.
+
 **If the local key is missing**, stop the Bay and pin a surviving managed checkpoint before more saves can expire it. Restore local custody from the separately exported key:
 
 ```sh
@@ -411,7 +415,7 @@ bay checkpoint key recover --from "$keys/recovery" --confirm PLAN_ID
 bay checkpoint verify POINT --include-session
 ```
 
-Recovery authenticates the newest retained managed conversation with the configured adapter and directory, skipping externally keyed points. It needs neither the live transcript nor its attachments. A wrong key, changed input, missing matching history or existing local key blocks installation. No files or selections are restored, and prior files-only saves stay files-only. For a one-time restore, use `--key` instead of installing a local copy.
+Recovery authenticates the newest retained managed conversation with the configured adapter and directory, skipping externally keyed points. It needs neither the live transcript nor its attachments. Only if **no managed point remains**, a matching local key identity is sufficient: omit adapter flags and look for `proof: local-key-identity`. This restores future capture, not expired conversations. If neither proof survives, Bay refuses recovery. A wrong key, changed input, unreadable history or existing local key also blocks installation. No files or selections are restored, and prior files-only saves stay files-only. For a one-time restore, use `--key` instead of installing a local copy.
 
 If you changed entry tools or opened a checkpoint as a new shell Bay, add the original `--adapter pi --cwd project:/` (or `omp` and the original project subdirectory) to both recovery commands and to verification. The preview names the authenticated tool and directory. These options do not change what starts when you enter the Bay. A new Bay has its **own** key: export it separately. Its parent’s key cannot recover it.
 
