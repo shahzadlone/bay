@@ -695,8 +695,20 @@ def direct_answer(lab, payload):
 def streamed_text(lines):
     data = [line[6:].strip() for line in lines if line.startswith(b'data: ')]
     require(data and data.pop() == b'[DONE]', 'incomplete arithmetic stream')
-    return ''.join(choice['delta'].get('content') or ''
-                   for event in data for choice in json.loads(event)['choices'])
+    text = []
+    stopped = False
+    for event in data:
+        choices = json.loads(event)['choices']
+        require(isinstance(choices, list) and len(choices) <= 1, 'expected one model choice')
+        for choice in choices:
+            require(not stopped and choice.get('index', 0) == 0, 'unexpected additional choice')
+            reason = choice.get('finish_reason')
+            require(reason in (None, 'stop'), 'incomplete generation')
+            stopped = reason == 'stop'
+            text.append(choice['delta'].get('content') or '')
+    answer = ''.join(text)
+    require(stopped and answer.strip(), 'missing complete model answer')
+    return answer
 
 
 @contextmanager
@@ -2094,7 +2106,8 @@ def main():
                 if args.tabs_model_only:
                     from rust_tab_model import exercise as tab_model
                     generations = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since']
-                    return tab_model(lab, endpoint, configure_daily, streamed_text, generations, CALCULATOR)
+                    return tab_model(lab, endpoint, configure_daily, streamed_text, generations, CALCULATOR,
+                                     direct_answer)
                 if args.tabs_only or args.tabs_stop_only:
                     from rust_tabs import exercise as tabs
                     return tabs(lab, endpoint, args.omp, configure_daily, stop_active=args.tabs_stop_only)

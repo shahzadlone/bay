@@ -1,4 +1,7 @@
 """Three live Herdr panes share one guarded, single-slot local model, not three inference engines."""
+from contextlib import ExitStack
+import hashlib
+import re
 from http.client import HTTPConnection
 import json
 import secrets
@@ -8,6 +11,7 @@ import time
 from lab import eventually, require
 from rust_reattach import auxiliary
 from rust_tabs import NAMES
+from rust_herdr_strip import display, tabs
 
 
 class Admission:
@@ -49,7 +53,27 @@ def check_answer(visible, question, output):
             f'answer rows differ: expected {lines!r}, rendered {rows[:8]!r}')
 
 
-def exercise(lab, endpoint, configure, streamed_text, generations, calculator):
+def check_frame(rows, question, answer=None):
+    # Use the content area of the focused pane, not the sidebar or tab row.
+    body = '\n'.join(row.partition('│')[2] for row in rows[1:])
+    require(question in body, 'focused pane missing from Herdr frame')
+    if answer is not None:
+        check_answer(body, question, answer)
+
+
+def classify(answer, expected):
+    text = answer.strip()
+    numbers = re.findall(r'(?<![\w.])[+-]?[0-9]+(?:\.[0-9]+)?(?!\w)', text)
+    if text == expected:
+        return 'exact'
+    if numbers == [expected]:
+        return 'expected number with extra text'
+    if expected in numbers:
+        return 'multiple numbers including expected'
+    return 'missing or incorrect number'
+
+
+def exercise(lab, endpoint, configure, streamed_text, generations, calculator, direct):
     lab.registry = 'daily'
     root = lab.stores['daily'] = lab.root / 'private'
     lab.env['BAY_HOME'] = str(root)
@@ -61,7 +85,7 @@ def exercise(lab, endpoint, configure, streamed_text, generations, calculator):
     expected = {name: str(n * 2) for n, name in enumerate(NAMES, 21)}
     endpoint.tab_keys = {}
     endpoint.requests = 0
-    homes, ids, panes, outputs, titles = {}, {}, {}, {}, {}
+    homes, ids, payloads, outputs, titles = {}, {}, {}, {}, {}
     extras, arrivals = [], []
     release = Admission()
     endpoint.daemon_threads = False
@@ -91,8 +115,8 @@ def exercise(lab, endpoint, configure, streamed_text, generations, calculator):
         # Forward the actual OMP messages unchanged. Only map the model alias.
         connection = HTTPConnection('127.0.0.1', lab.port, timeout=45)
         try:
-            connection.request('POST', handler.path, json.dumps(dict(body, model='qwen')),
-                               {'Content-Type': 'application/json'})
+            payloads[name] = json.dumps(dict(body, model='qwen'))
+            connection.request('POST', handler.path, payloads[name], {'Content-Type': 'application/json'})
             response = connection.getresponse()
             require(response.status == 200, 'local inference refused')
             handler.send_response(200)
@@ -154,18 +178,39 @@ def exercise(lab, endpoint, configure, streamed_text, generations, calculator):
 
     lab.herdr = lab.background([*lab.herd, 'server'], 'herdr.log')
     eventually(lab.sock.is_socket, 10, 'private Herdr server')
+    panes, tab_ids = tabs(lab, NAMES)
+    stack = ExitStack()
     try:
+        view = stack.enter_context(display(lab))
+
+        def strip(phase, named=False):
+            frame = view(phase, 1.2 if phase == 'startup' else .7)
+            row = frame[0]
+            if phase == 'startup':
+                check_frame(frame, 'BayDaily')
+            else:
+                focused = NAMES[0]
+                check_frame(frame, questions[focused], outputs.get(focused) if phase == 'explicit-idle' else None)
+            visible = [name + ' / Draft' in row for name in NAMES]
+            print('Herdr 160x42 strip', phase, sum(visible), '/ 3 Draft names')
+            if named:
+                require(all(visible), 'explicit tab label missing from live Herdr strip')
+
         for name in NAMES:
-            panes[name] = lab.pane(name, attach=False)
             lab.launch(panes[name], ids[name])
         for name in NAMES:
             lab.screen(panes[name], name + '-start', 'BayDaily', 18)
             witness(name, 'startup')
+        strip('startup')
         for name in NAMES:
             lab.send(panes[name], questions[name])
         require(waiting.wait(14), getattr(endpoint, 'failure', None) or 'missing concurrent primary request')
         for name in NAMES:
             witness(name, 'inflight')
+        strip('pending')
+        for name, tab in zip(NAMES, tab_ids, strict=True):
+            lab.cmd([*lab.herd, 'tab', 'rename', tab, name + ' / Draft'])
+        strip('explicit-pending', named=True)
         sample = release.approve(lab)
         print('Three simultaneous primary requests held; scope MiB:', sample['scope_memory_mib'])
         eventually(lambda: len(outputs) == 3, 50, 'three complete inference streams')
@@ -179,6 +224,7 @@ def exercise(lab, endpoint, configure, streamed_text, generations, calculator):
             lab.screen(panes[name], name + '-answer', lines[-1], 8)
             visible = (lab.evidence / (name + '-answer.screen.txt')).read_text()
             check_answer(visible, questions[name], outputs[name])
+        strip('explicit-idle', named=True)
         selected = set()
         for name in NAMES:
             lab.stop(ids[name])
@@ -199,6 +245,15 @@ def exercise(lab, endpoint, configure, streamed_text, generations, calculator):
         print('Private Herdr: three distinct journals, 3 generations, auxiliary scripted:', len(extras),
               'terminal title metadata:', {k: list(titles.values()).count(k) for k in set(titles.values())},
               'host indicators:', len(titles))
-        print('Arithmetic exact (not transport):', {name: outputs[name].strip() == expected[name] for name in NAMES})
+        # Same one-slot server, model, seed and cache policy, now sequential.
+        # Only the transport changes: no harness, Bay route, or tool request.
+        mark = log.stat().st_size
+        for name in NAMES:
+            baseline = direct(lab, payloads[name])
+            print(name, 'request sha256', hashlib.sha256(payloads[name].encode()).hexdigest(),
+                  'expected', expected[name], 'via OMP:', classify(outputs[name], expected[name]),
+                  'direct:', classify(baseline, expected[name]), 'identical text:', baseline == outputs[name])
+        require(generations(log, mark) == 3, 'missing direct generations')
     finally:
         release.cancel()
+        stack.close()

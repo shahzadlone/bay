@@ -10,12 +10,14 @@ import runpy
 import unittest
 
 
-score = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/rust-daily.py'))['arithmetic_evidence']
+daily = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/rust-daily.py'))
+score = daily['arithmetic_evidence']
 
 
-def stream(text):
-    return b''.join(b'data: ' + json.dumps({'choices': [{'delta': {'content': part}}]}).encode() + b'\n\n'
-                    for part in text) + b'data: [DONE]\n\n'
+def stream(text, reason='stop'):
+    choices = [{'delta': {'content': part}} for part in text] + [{'delta': {}, 'finish_reason': reason}]
+    return b''.join(b'data: ' + json.dumps({'choices': [part]}).encode() + b'\n\n'
+                    for part in choices) + b'data: [DONE]\n\n'
 
 
 def reply(text):
@@ -23,6 +25,28 @@ def reply(text):
 
 
 class DailyArithmetic(unittest.TestCase):
+    def test_stale_frame_cannot_prove_idle_tab_labels(self):
+        from rust_tab_model import check_frame
+        pending = ['amber / Draft     birch / Draft     cobalt / Draft', ' fixtures │ 21 times 2?', ' 42 │ working']
+        check_frame(pending, '21 times 2?')
+        with self.assertRaises(RuntimeError):
+            check_frame(pending, '21 times 2?', '42')
+        check_frame(pending + [' │ 42'], '21 times 2?', '42')
+
+    def test_direct_response_needs_a_completed_generation(self):
+        split = b'data: {"choices":[{"delta":{"content":"4"}},{"delta":{"content":"2"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n'
+        for invalid in [split, stream('42', 'length'), stream('42', None), stream(''), stream('  ')]:
+            with self.assertRaises(RuntimeError):
+                daily['streamed_text'](invalid.splitlines())
+
+    def test_direct_baseline_reports_conflicting_numbers_separately(self):
+        from rust_tab_model import classify
+        self.assertEqual(classify('42\n', '42'), 'exact')
+        self.assertEqual(classify('Answer: 42.', '42'), 'expected number with extra text')
+        self.assertEqual(classify('84\n21 times 2 is 42.', '42'), 'multiple numbers including expected')
+        for wrong in ['142', '-42', '42.5', 'nothing']:
+            self.assertEqual(classify(wrong, '42'), 'missing or incorrect number')
+
     def test_answer_rows_do_not_match_question_digits_or_status_counters(self):
         from rust_tab_model import check_answer
         check_answer('question 42\n 42 \n  \n result ', 'question 42', '42\n\nresult')
