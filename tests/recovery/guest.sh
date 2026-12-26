@@ -168,7 +168,7 @@ if grep -qw baysession=1 /proc/cmdline; then
         test -z "$prior_notes"
     fi
     verify_session() { bay checkpoint verify "$point" --id "$id" --ancestry --key "$1"; }
-    if verify_session "$PWD/key" >unexpected 2>error; then exit 1; fi
+    if verify_session "$PWD/key" >unexpected 2>error; then exit 1; else test "$?" = 1; fi
     test ! -s unexpected
     grep -q 'archive authentication failed' error
     rm key
@@ -189,6 +189,15 @@ if grep -qw baysession=1 /proc/cmdline; then
     restore_session() {
         bay restore "$point" --id "$id" --ancestry --session-only --key "$PWD/conversation" "$@"
     }
+    unchanged() {
+        bay ancestry --id "$id" --verify >/dev/null
+        bay checkpoint verify --all --id "$id" >/dev/null
+        verify_session "$PWD/conversation" >/dev/null
+        report "$1-ancestry" bay ancestry --id "$id"
+        report "$1-history" bay checkpoint list --id "$id"
+        report "$1-project" inventory "$ws/project"
+        report "$1-entry" bay entry status --id "$id"
+    }
     report session-plan restore_session -n
     read -r approval fresh
     report session-result restore_session --confirm "$approval"
@@ -206,12 +215,13 @@ if grep -qw baysession=1 /proc/cmdline; then
     else
         printf 'BAY session-note %s\n' "$(sha256sum < "$recovered_note" | cut -d ' ' -f1)"
     fi
-    report after-project inventory "$ws/project"
-    report after-entry bay entry status --id "$id"
+    unchanged after
     before=$(inventory "$ws/home")
-    if restore_session --confirm "$approval" >unexpected 2>error; then exit 1; fi
+    if restore_session --confirm "$approval" >unexpected 2>error; then exit 1; else test "$?" = 1; fi
     test ! -s unexpected
+    grep -q 'import requires a fresh, unselected native conversation ID' error
     test "$before" = "$(inventory "$ws/home")"
+    unchanged replay
     rm conversation
     echo BAY session-replay-denied
     exit 0

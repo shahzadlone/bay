@@ -152,9 +152,10 @@ def capture_session(lab, omp, archive, key):
                 endpoint.shutdown()
                 server.join()
         owner, ident, ws, point, session_key, sid, info, recovered = state
-        # Expected transcript comes from the native writer, not a Bay import.
+        # Expected transcript and sidecars come from the native writer, not a Bay import.
         transcript = (lab.root / 'withheld.jsonl').read_bytes()
-        side = fingerprint(recovered.with_suffix(''))
+        side = fingerprint(lab.root / 'withheld')
+        verify_selected_import(lab, ident, point, session_key, recovered, transcript, sid, side)
         shutil.rmtree(ws / 'home/.omp')
         shutil.rmtree(lab.root / 'withheld')
         (lab.root / 'withheld.jsonl').unlink()
@@ -177,6 +178,44 @@ def capture_session(lab, omp, archive, key):
             # Permit only cleanup after guard rejection, as in close_daily.
             lab.stopping.set()
             lab.bay('emergency-stop', '--all', dest='daily')
+
+
+def imported_digest(transcript, sid, fresh):
+    lines = transcript.splitlines(keepends=True)
+    slot = int(json.loads(lines[0])['type'] == 'title')
+    require(json.loads(lines[slot])['id'] == sid, 'unexpected source journal')
+    lines[slot] = lines[slot].replace(sid.encode(), fresh.encode(), 1)
+    return hashlib.sha256(b''.join(lines)).hexdigest()
+
+
+def verify_selected_import(lab, ident, point, key, recovered, transcript, sid, side):
+    """Select the first import, then recover again while that journal remains present."""
+    def bay(*argv):
+        return lab.bay(*argv, '--id', ident, dest='daily').stdout.strip()
+
+    selected = str(uuid.UUID(recovered.stem[-36:]))
+    bay('entry', 'select', selected)
+    restore = ['restore', point, '--session-only', '--key', key]
+    review = json.loads(bay(*restore, '-n'))
+    require(review['selected'] == selected and review['new_id'] != selected, 'missing decoy selection')
+    journal = digest(recovered)
+    changes = fingerprint(recovered.with_suffix(''))
+    require(journal == imported_digest(transcript, sid, selected) and changes == side,
+            'first import changed native transcript or sidecars')
+    result = json.loads(bay(*restore, '--confirm', review['plan_id']))
+    fresh = str(uuid.UUID(result['imported']))
+    second, = recovered.parent.glob(f'*{fresh}.jsonl')
+    require(fresh != sid and digest(second) == imported_digest(transcript, sid, fresh)
+            and fingerprint(second.with_suffix('')) == side, 'second import changed transcript or sidecars')
+    status = json.loads(bay('entry', 'status'))
+    require(result['imported'] == review['new_id'] and result['selected'] == selected
+            and status['omp'] == status['conversation']['will_resume'] == selected
+            and digest(recovered) == journal and fingerprint(recovered.with_suffix('')) == changes,
+            'import replaced the selected journal, changes or cold selection')
+    note = lab.stores['daily'] / 'workspaces' / ident / 'home/.bay/recovered-notes' / result['imported']
+    require(note.read_bytes() == b'old-note' * 24576, 'second import lost historical note')
+    note.unlink()
+    lab.note('existing-selection-preserved', journal=journal, changes=changes)
 
 
 def assemble(lab, args, archive):
@@ -323,7 +362,7 @@ ttl_seconds=60
              status='dirty', replay='denied', after_revocation='denied')
 
 
-def recover_session(lab, receive, send, state, source, target, trees):
+def recover_session(lab, receive, send, state, source, target, trees, history, beginning, entry):
     point, key, sid, info, transcript, side, image = state
     send(f'{point} {image or "none"}'.encode())
     require(receive('before-session') == trees['home'], 'failed verification mutated private home')
@@ -340,11 +379,7 @@ def recover_session(lab, receive, send, state, source, target, trees):
     send((preview['plan_id'] + ' ' + fresh).encode())
     require(json.loads(receive('session-result')) == dict(imported=fresh, selected=None, files_restored=False),
             'wrong session result')
-    lines = transcript.splitlines(keepends=True)
-    slot = int(json.loads(lines[0])['type'] == 'title')
-    require(json.loads(lines[slot])['id'] == sid, 'unexpected source journal')
-    lines[slot] = lines[slot].replace(sid.encode(), fresh.encode(), 1)
-    expected = hashlib.sha256(b''.join(lines)).hexdigest()
+    expected = imported_digest(transcript, sid, fresh)
     require(receive('session-sha') == expected and receive('session-side') == side,
             'native journal or change history differs after guest recovery')
     if image:
@@ -352,8 +387,12 @@ def recover_session(lab, receive, send, state, source, target, trees):
     else:
         require(receive('session-note') == hashlib.sha256(b'old-note' * 24576).hexdigest(),
                 'historical private note missing or changed')
-    require(receive('after-project') == trees['project'] and json.loads(receive('after-entry'))['omp'] is None,
-            'session-only import changed files or selected the import')
+    for stage in ('after', 'replay'):
+        require(json.loads(receive(stage + '-ancestry')) == dict(source=source, points=history)
+                and json.loads(receive(stage + '-history')) == [beginning]
+                and receive(stage + '-project') == trees['project']
+                and json.loads(receive(stage + '-entry')) == entry,
+                f'{stage}: session import changed ancestry, checkpoints, files or entry')
     receive('session-replay-denied')
     lab.note('session-recovered', source=source, target=target, inventory=info, journal=expected,
              sidecar=side, archive_key_refused=True, replay_refused=True, selected=False)
@@ -403,7 +442,7 @@ def recover(lab, child, key, owner, ident, trees, history, expected, *, session)
     restored = {name: receive('fork-' + name) for name in ('project', 'home')}
     require(all(trees[name] == value for name, value in restored.items()), 'fork changed files')
     if session:
-        recover_session(lab, receive, send, expected, ident, plan['id'], trees)
+        recover_session(lab, receive, send, expected, ident, plan['id'], trees, history, beginning, entry)
         receive('done')
         require(child.wait(timeout=6) == 0, 'unclean guest shutdown')
         return
@@ -565,6 +604,28 @@ def reboot(lab, args, cmd, env):
                         require(acknowledgment == 'stopped · no new checkpoint', 'unexpected Manual Stop reply')
                     require(child.wait(timeout=6) == -signal.SIGKILL, 'guest did not lose power')
                 else:
+                    if phase == 'resume' and (args.active_writer or args.after_stop):
+                        rows, trees, points = previous[1:]
+                        lab.note('before-reentry', checkpoints=points)
+                        for tool in (('bash', 'omp') if args.guest_omp else ('bash',)):
+                            updated = json.loads(read('reentry-points'))
+                            require(read('reentry-project') == trees['project'], 'reentry changed project')
+                            if args.after_stop in ('manual', 'explicit'):
+                                require(updated == rows, 'Manual reentry created a checkpoint')
+                            else:
+                                newest = updated[0]
+                                require(updated[1:] == rows[:2] + rows[-1:]
+                                        and newest['cause'] == 'stop' and not newest['explicit_stop']
+                                        and newest['reason'] == 'operator' and newest['id'] not in points
+                                        and newest['sequence'] == rows[0]['sequence'] + 1
+                                        and newest['parent'] == rows[0]['id'], 'wrong reentry retention')
+                                points = {**points, newest['id']: trees['project']}
+                            rows = updated
+                            observed = {r['id']: read('reentry-' + r['id']) for r in rows}
+                            require(all(points[k] == v for k, v in observed.items()), 'wrong reentry tree')
+                            points = observed
+                            lab.note('after-reentry', tool=tool, checkpoints=points)
+                            print(f'{tool}: independently verified {len(points)} post-reentry trees')
                     if args.guest_omp and phase == 'resume':
                         require(read('reopened-omp') == pin, 'wrong executable after cold OMP restart')
                         lab.note('guest-omp-reopened', sha256=pin, policy=args.after_stop)
@@ -573,7 +634,7 @@ def reboot(lab, args, cmd, env):
                     require(child.wait(timeout=6) == 0, 'guest shutdown failed')
                 lab.note('reboot', phase=phase, boot=boot, kernel=kernel, id=previous[0],
                          trees=previous[2], checkpoints=previous[3])
-                print(f'{phase}: verified {len(previous[3])} retained trees and latest private state')
+                print(f'{phase}: verified {len(previous[3])} retained trees and private state at boot snapshot')
             finally:
                 if child.poll() is None:
                     child.kill()

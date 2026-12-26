@@ -94,15 +94,26 @@ case "$phase" in
             test "$(cat "$ws/home/active")" = private-writer
         fi
         state cut
+        reentry() {
+            report reentry-points checkpoint list
+            report reentry-project inventory "$project"
+            for point in $(checkpoint list | sed -n 's/^ *"id": "\([^"]*\)",$/\1/p'); do
+                checkpoint verify "$point" >/dev/null
+                checkpoint extract "$point" --out "$PWD/reentry-$1-$point" >/dev/null
+                report "reentry-$point" inventory "reentry-$1-$point"
+            done
+        }
         if test -n "$stop_policy"; then
             test "$(cat "$project/active")" = B
             test "$(cat "$ws/home/active")" = B
             bay exec "$id" -- /usr/bin/bash -ec 'test "$(<active)" = B && test "$(<"$HOME"/active)" = B'
+            reentry bash
             if test -f /writer.mjs; then
                 test ! -e /scratch/omp
                 test ! -b /dev/vdb
                 bay exec "$id" -- omp --offline --no-session --mode rpc -e /home/dev/writer.mjs >/dev/null
                 test "$(cat "$ws/home/reopened")" = verified
+                reentry omp
                 set -- "$BAY_HOME"/tool-store/*
                 test "$#" = 1
                 echo "BAY reopened-omp $(sha256sum < "$1" | cut -d ' ' -f1)"
@@ -110,6 +121,7 @@ case "$phase" in
         fi
         if grep -qw baywriter=1 /proc/cmdline; then
             bay exec "$id" -- /usr/bin/bash -ec 'test "$(<active)" = newer-than-checkpoint && test "$(<"$HOME"/active)" = private-writer'
+            reentry bash
         fi
         return 0;;
 esac
