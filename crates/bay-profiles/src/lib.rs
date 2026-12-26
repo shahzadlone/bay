@@ -24,6 +24,17 @@ pub use home::{
 pub use model::valid_requirements;
 pub use tracking::source_notices;
 
+/// Validate a locked profile reference without consulting the mutable catalog.
+/// Returns (channel, digest, follows channel) only for a matching pair.
+pub fn revision<'a>(reference: &str, pin: &'a str) -> Option<(&'a str, &'a str, bool)> {
+    let (name, digest) = pin.split_once('@')?;
+    if !model::is_name(name) || !model::is_digest(digest) {
+        return None;
+    }
+    let follows = reference.strip_prefix('@').unwrap_or(reference) == name;
+    (follows || reference == pin || reference == digest).then_some((name, digest, follows))
+}
+
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug, thiserror::Error)]

@@ -244,6 +244,30 @@ fn empty_delay(policy: &Value, origins: &Value) -> String {
     format!("{effect} ({rule} [{}])", source.escape_default())
 }
 
+fn profile_revisions(out: &mut String, label: &str, settings: &Value) {
+    use std::fmt::Write;
+    let Some(pins) = settings["pins"].as_array() else {
+        return;
+    };
+    if settings["profiles"].as_array().map(Vec::len) != Some(pins.len()) {
+        writeln!(out, "{label} profiles: Revision unavailable").unwrap();
+        return;
+    }
+    writeln!(out, "{label} profiles (in order): {}", pins.len()).unwrap();
+    for (index, pin) in pins.iter().enumerate() {
+        let reference = settings["profiles"][index].as_str().unwrap_or_default();
+        let Some((channel, digest, follows)) = pin
+            .as_str()
+            .and_then(|s| bay_profiles::revision(reference, s))
+        else {
+            out.push_str("  Revision unavailable\n");
+            continue;
+        };
+        let behavior = if follows { "following" } else { "pinned" };
+        writeln!(out, "  @{channel} · {behavior}\n    {digest}").unwrap();
+    }
+}
+
 fn settings(root: &Path, row: &Value) -> Result<String> {
     use std::fmt::Write;
     let unavailable =
@@ -283,7 +307,20 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
     } else {
         out.push_str("Approved only. Check host preferences and profiles. No changes made.\n");
     }
+    let profiles_changed = pending.is_some()
+        && (report["active"]["profiles"] != report["candidate"]["profiles"]
+            || report["active"]["pins"] != report["candidate"]["pins"]);
+    if profiles_changed || !cfg.pins.is_empty() || !cfg.profiles.is_empty() {
+        profile_revisions(&mut out, "Approved", &report["active"]);
+        if profiles_changed {
+            profile_revisions(&mut out, "Proposed", &report["candidate"]);
+        }
+    }
     if !interrupted && !cfg.pins.is_empty() {
+        for notice in bay_profiles::source_notices(root, &cfg.profiles) {
+            writeln!(out, "Host check: {notice}").unwrap();
+        }
+        current(root, row).map_err(unavailable)?;
         let managed = super::Managed::inspect(root, &ws, &cfg, &crate::runtime::state(&ws));
         if managed.blocked() {
             writeln!(

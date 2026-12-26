@@ -744,6 +744,59 @@ def trial_review(bay, base, env, run):
         approve('discard', attempt)
 
 
+def profile_settings(bay, base, env, run):
+    folder = base / 'curated-settings'
+    folder.mkdir()
+    src = folder / 'host-not-for-console'
+    src.write_text('old private rules')
+    channel = ('--channel', 'daily')
+    published = run('profile', 'diff-tree', *channel, '--mode', 'managed', folder).split()[-1]
+    run('profile', 'publish', *channel, '--approve-scope', published)
+    track = ('profile', 'track-tree', *channel, '--file', src.name, folder)
+    run(*track, '--confirm', run(*track, '-n').split()[-1])
+    follower = run('enroll', 'follows', '--empty', '--profile', '@daily', '--yes')
+    fixed = run('enroll', 'fixed', '--empty', '--profile', published, '--yes')
+    src.write_text('new private rules')
+
+    def inspect(ident, *expect, plain=False):
+        flags = ['--plain'] if plain else []
+        ui = Console(bay, base, dict(env, NO_COLOR='1'), *flags, '--id', ident)
+        try:
+            if plain:
+                ui.step(None, b'| q > ')
+                frame = ui.step(b'settings\r', b'| q > ', *expect)
+            else:
+                ui.step(None, QUIT)
+                ui.resize(98, 23)
+                frame = ui.step(b'i', b'BAY / Settings', BACK, *expect)
+            assert src.name.encode() not in frame and b'private rules' not in frame
+            return frame
+        finally:
+            ui.abort()
+
+    inspect(follower, b'Approved profiles', b'following', published, b'@daily source changed')
+    assert b'Host check' not in inspect(fixed, b'pinned', published, plain=True)
+    update = ('profile', 'update', *channel)
+    run(*update, '--confirm', run(*update, '-n').split()[-1])
+    new = run('profile', 'resolve', '@daily')
+    for plain in [True, False]:
+        frame = inspect(follower, b'Pending changes', b'Approved profiles', b'Proposed profiles',
+                        published, new, plain=plain)
+        assert frame.index(published) < frame.index(new)
+    assert new not in inspect(fixed, b'pinned', published, plain=True)
+    lock = Path(env['BAY_HOME']) / 'workspaces' / follower.decode() / 'bay.lock'
+    original = lock.read_bytes()
+    try:
+        for replacement in [b'daily@/private/path-canary', b'other@' + published]:
+            lock.write_bytes(original.replace(b'daily@' + published, replacement, 1))
+            for plain in (True, False):
+                frame = inspect(follower, b'Revision unavailable', plain=plain)
+                assert b'path-canary' not in frame and b'@other' not in frame
+    finally:
+        lock.write_bytes(original)
+    assert (Path(env['BAY_HOME']) / 'workspaces' / follower.decode() / 'home' / src.name).read_text() == 'old private rules'
+
+
 def exercise(bay, base):
     state = base / 'state'
     env = dict(HOME=str(base), BAY_HOME=str(state), PATH='/usr/bin:/bin', TERM='xterm-256color')
@@ -859,6 +912,7 @@ def exercise(bay, base):
     history_pages(bay, base, env, run)
     protection_change(bay, base, env, run)
     trial_review(bay, base, env, run)
+    profile_settings(bay, base, env, run)
     print('Palette: keyboard, pointer, cancellation, resize, compact, stale row and read-only mixed History passed')
 
 
