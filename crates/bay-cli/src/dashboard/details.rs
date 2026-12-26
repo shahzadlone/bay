@@ -145,8 +145,18 @@ fn plan(root: &Path, row: &Value) -> Result<String> {
         "Run changed; refresh before previewing"
     );
     let block = super::exchange_block(&ws, &cfg, &phase);
-    let next = match decision(&phase) {
+    let managed = super::Managed::inspect(root, &ws, &cfg, &phase);
+    let guidance;
+    let next = match decision(&phase, block.is_some(), &managed) {
         _ if block.is_some() => "Inspect exchange receipts with bay exchange receipts --id ID.",
+        "inspect_profiles_before_open" => {
+            guidance = format!(
+                "Managed files: {}. Keep stopped. Check privately:\nbay status --id {}",
+                managed.label(),
+                cfg.id
+            );
+            &guidance
+        }
         "verify_before_cold_open" => "Verify before a cold open.",
         "attach_or_start_entry" => {
             "Rejoin the terminal if present; otherwise use the configured entry."
@@ -261,6 +271,18 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
         out.push_str("Approved -> proposed · source in brackets. No changes made.\n");
     } else {
         out.push_str("Approved only. Check host preferences and profiles. No changes made.\n");
+    }
+    if !interrupted && !cfg.pins.is_empty() {
+        let managed = super::Managed::inspect(root, &ws, &cfg, &crate::runtime::state(&ws));
+        if managed.blocked() {
+            writeln!(
+                out,
+                "Managed files: {}. Check in a private host shell:\nbay status --id {}",
+                managed.label(),
+                cfg.id
+            )
+            .unwrap();
+        }
     }
     let active = empty_delay(&report["active_shutdown"], &report["active_sources"]);
     write!(out, "Verified empty: {active}").unwrap();

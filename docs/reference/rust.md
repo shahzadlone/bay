@@ -576,6 +576,8 @@ Missed a change while Bay was stopped? The next check compares current revisions
 
 On a stopped, host-managed workspace, use the **destination relative to the private home**, not a host source path. This command is newer than the frozen D6 kit.
 
+`bay status` shows the first managed-file conflict and a preview command. In `bay -i`, **p** (Next open) and **i** (Settings) direct you to that private host command without displaying filenames. `bay plan` distinguishes `managed_files: verified`, `conflict` (with `managed_conflict`), `unavailable` and `not_checked` (including running or guest-owned workspaces). This check is independent of `settings_review`: preferences can be current while an edited file blocks opening. Resolve an interrupted exchange first. A pending settings change is not a repair. Use `./` before names that resemble options, such as `./--id`.
+
 ```sh
 bay profile repair .vimrc --id "$id" -n
 bay profile repair .vimrc --id "$id" --confirm "$plan_id"

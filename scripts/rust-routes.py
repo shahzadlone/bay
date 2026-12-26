@@ -27,7 +27,12 @@ def exercise(bay, base, private, pi):
     entry = ['--pi-binary', pi.resolve(strict=True), '--entry', 'pi'] if pi else []
     ident = run('enroll', 'project', '--empty', '--network', 'balanced', '--yes', *entry,
                 timeout=30 if pi else 5)
-    other = run('enroll', 'offline', '--empty', '--network', 'off', '--yes')
+    source = base / 'editor'
+    source.write_text('approved')
+    review = run('profile', 'diff-file', '--channel', 'daily', '--mode', 'managed',
+                 '--to', 'hidden-path', source).split()[-1]
+    run('profile', 'publish', '--channel', 'daily', '--approve-scope', review)
+    other = run('enroll', 'offline', '--empty', '--network', 'off', '--profile', 'daily', '--yes')
     ws = state / 'workspaces' / ident
     header = private / 'private-reference'
     header.write_text('Bearer synthetic-value\n')
@@ -68,15 +73,15 @@ max_ttl_seconds = 3600
     child = subprocess.Popen([bay, '-i', '--id', ident], stdin=slave, stdout=slave, stderr=slave,
                              env=env, cwd=base)
 
-    def frame(keys, *tokens):
+    def frame(keys, *tokens, fd=master):
         if keys:
-            os.write(master, keys)
+            os.write(fd, keys)
         data = bytearray()
         deadline = time.monotonic() + 5
         while True:
             left = deadline - time.monotonic()
-            assert left > 0 and select.select([master], [], [], left)[0], tokens
-            data.extend(os.read(master, 65536))
+            assert left > 0 and select.select([fd], [], [], left)[0], tokens
+            data.extend(os.read(fd, 65536))
             for secret in (b'private.example', b'hidden-', b'private-reference', b'synthetic-value',
                            b'Authorization', bytes(private)):
                 assert secret not in data, 'unexpected private field in dashboard'
@@ -113,6 +118,34 @@ max_ttl_seconds = 3600
         frame(b'r', 'Network off', 'No saved service routes', 'Esc back')
         library(b'q', other)
         prefs = state / 'workspaces' / other / 'bay.toml'
+        edited = prefs.parent / 'home/hidden-path'
+        edited.chmod(0o600)
+        edited.write_text('hidden-edit')
+        frame(b'i', 'No pending changes', 'Managed files: conflict', 'bay status --id ' + other)
+        library(b'q', other)
+        frame(b'p', 'BAY / Next open', 'Managed files: conflict', 'bay status --id ' + other)
+        library(b'q', other)
+        reader, terminal = pty.openpty()
+        plain = subprocess.Popen([bay, '-i', '--plain', '--id', other], stdin=terminal,
+                                 stdout=terminal, stderr=terminal, env=env, cwd=base)
+        try:
+            frame(b'', 'routes | r | q >', fd=reader)
+            frame(b'plan\n', 'Managed files: conflict', 'bay status --id ' + other,
+                  'routes | r | q >', fd=reader)
+            os.write(reader, b'q\n')
+            assert plain.wait(5) == 0
+        finally:
+            if plain.poll() is None:
+                plain.kill()
+                plain.wait()
+            os.close(reader)
+            os.close(terminal)
+        assert edited.read_text() == 'hidden-edit'
+        repair = ['profile', 'repair', './hidden-path', '--id', other]
+        plan = json.loads(run(*repair, '-n'))
+        run(*repair, '--confirm', plan['plan_id'])
+        assert edited.read_text() == 'approved'
+        assert json.loads(run('plan', other))['managed_files'] == 'verified'
         approved = prefs.read_text()
         lock = prefs.with_name('bay.lock')
         prior = lock.read_bytes()

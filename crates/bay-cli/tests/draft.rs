@@ -1762,6 +1762,33 @@ fn profile_head_changes_require_review_for_each_follower() {
     assert!(!ws.join("profiles.pending").exists());
     let repair = ["profile", "repair", ".vimrc", "--id", "left"];
     let preview = || f.json(&[&repair[..], &["-n"]].concat());
+    let newer = enroll("newer");
+    let ledger = ws.join("profiles.lock");
+    let installed = fs::read(&ledger).unwrap();
+    let other = newer
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("profiles.lock");
+    fs::set_permissions(&ledger, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::copy(other, &ledger).unwrap();
+    let mismatch = f.json(&["plan", "left"]);
+    assert_eq!(mismatch["managed_files"], "unavailable");
+    assert!(mismatch.get("managed_conflict").is_none());
+    assert!(!f.ok(&["status", "left"]).contains("profile repair"));
+    fs::set_permissions(&ledger, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&ledger, installed).unwrap();
+    let blocked = f.json(&["plan", "left"]);
+    assert_eq!(blocked["settings_review"], "pending");
+    assert_eq!(blocked["managed_files"], "conflict");
+    assert_eq!(blocked["decision"], "inspect_profiles_before_open");
+    assert_eq!(blocked["managed_conflict"], ".vimrc");
+    assert!(!blocked.to_string().contains("private edit"));
+    assert!(
+        f.ok(&["status", "left"])
+            .contains("bay profile repair ./.vimrc --id")
+    );
     let stale = preview();
     assert!(!stale.to_string().contains("private edit"));
     assert!(!stale.to_string().contains("set number"));
@@ -1787,7 +1814,10 @@ fn profile_head_changes_require_review_for_each_follower() {
     assert_eq!(read(&saved), "later edit");
     assert_eq!(read(&left), "set number\n");
     assert_eq!(read(&ws.join("bay.lock")), lock);
-    assert_eq!(f.json(&["plan", "left"])["settings_review"], "pending");
+    let pending = f.json(&["plan", "left"]);
+    assert_eq!(pending["settings_review"], "pending");
+    assert_eq!(pending["managed_files"], "verified");
+    assert!(pending.get("managed_conflict").is_none());
     f.bad(&confirm);
     fs::set_permissions(&left, fs::Permissions::from_mode(0o600)).unwrap();
     fs::write(&left, "later edit").unwrap();

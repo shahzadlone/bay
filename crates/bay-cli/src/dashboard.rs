@@ -108,6 +108,52 @@ pub(crate) fn indicator_snapshot(root: &Path, ws: &Path, cfg: &Config, git: bool
     }))
 }
 
+// Inspect only on explicit request, never on the dashboard refresh loop.
+// A current preference lock says nothing about the bytes in the private home.
+enum Managed {
+    Unchecked,
+    Verified,
+    Conflict(String),
+    Unavailable,
+}
+
+impl Managed {
+    fn inspect(root: &Path, ws: &Path, cfg: &Config, phase: &str) -> Self {
+        if phase != "stopped" || cfg.barrier.private_kernel() {
+            return Self::Unchecked;
+        }
+        let Ok(_guard) = store::lock(ws) else {
+            return Self::Unavailable;
+        };
+        if !config::load(root, ws)
+            .is_ok_and(|now| now.generation == cfg.generation && now.owner == cfg.owner)
+            || ["machine.json", "scope", "updating", "migrating"]
+                .iter()
+                .any(|file| !matches!(ws.join(file).try_exists(), Ok(false)))
+        {
+            return Self::Unavailable;
+        }
+        match bay_profiles::verify_pins(ws, &cfg.pins) {
+            Ok(()) => Self::Verified,
+            Err(bay_profiles::Error::Conflict(path)) => Self::Conflict(path),
+            Err(_) => Self::Unavailable,
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Unchecked => "not_checked",
+            Self::Verified => "verified",
+            Self::Conflict(_) => "conflict",
+            Self::Unavailable => "unavailable",
+        }
+    }
+
+    fn blocked(&self) -> bool {
+        matches!(self, Self::Conflict(_) | Self::Unavailable)
+    }
+}
+
 pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bool) -> Result<()> {
     let mut value = local(ws, cfg, true);
     if git {
@@ -129,12 +175,12 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     value["cwd"] = cfg.entry.path()?.into();
     let phase = text(&value, "phase");
     let block = exchange_block(ws, cfg, phase);
-    value["decision"] = if block.is_some() {
-        "reconcile_before_open"
-    } else {
-        decision(phase)
+    let managed = Managed::inspect(root, ws, cfg, phase);
+    value["decision"] = decision(phase, block.is_some(), &managed).into();
+    value["managed_files"] = managed.label().into();
+    if let Managed::Conflict(path) = &managed {
+        value["managed_conflict"] = path.as_str().into();
     }
-    .into();
     if let Some(message) = &block {
         value["exchange_block"] = message.as_str().into();
     }
@@ -154,6 +200,16 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
         text(&value, "settings_review")
     );
     println!("{}", cfg.checkpoints);
+    match managed {
+        Managed::Conflict(path) if block.is_none() => println!(
+            "Managed file conflict. Keep stopped. Preview if safe:\nbay profile repair ./{path} --id {} -n",
+            cfg.id
+        ),
+        Managed::Unavailable => println!(
+            "Cannot verify approved home files. Keep stopped and check the profile lock and workspace state."
+        ),
+        _ => (),
+    }
     if let Some(message) = block {
         println!("{message}");
     }
@@ -187,8 +243,10 @@ fn exchange_block(ws: &Path, cfg: &Config, phase: &str) -> Option<String> {
     }
 }
 
-fn decision(phase: &str) -> &'static str {
+fn decision(phase: &str, exchange_blocked: bool, managed: &Managed) -> &'static str {
     match phase {
+        _ if exchange_blocked => "reconcile_before_open",
+        _ if managed.blocked() => "inspect_profiles_before_open",
         "running" | "detached" => "attach_or_start_entry",
         "VM custody" => "verify_guest_before_reentry",
         "stopped" => "verify_before_cold_open",

@@ -376,25 +376,27 @@ fn activate(
     ws.remove(INTENT)
 }
 
-fn verified(ws: &Path) -> Result<Applied> {
+fn verify_home(ws: &Path, pins: Option<&[String]>) -> Result<()> {
     let dir = Dir::open(ws)?;
     require(dir.inspect(INTENT)?.is_none(), INTERRUPTED)?;
     let state = Applied::load(&dir)?;
+    if let Some(pins) = pins {
+        check_pins(&state, pins)?;
+    }
     state.verify(
         &dir.walk("home", false)?
             .ok_or(Error::Invalid("missing private home"))?,
-    )?;
-    Ok(state)
+    )
 }
 
 /// Cold-start preflight uses only accepted local snapshots, not mutable heads.
 pub fn verify(ws: &Path) -> Result<()> {
-    verified(ws).map(drop)
+    verify_home(ws, None)
 }
 
 /// Also detect an interrupted configuration commit or missing profile lock.
 pub fn verify_pins(ws: &Path, pins: &[String]) -> Result<()> {
-    check_pins(&verified(ws)?, pins)
+    verify_home(ws, Some(pins))
 }
 
 fn check_pins(state: &Applied, pins: &[String]) -> Result<()> {

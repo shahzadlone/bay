@@ -1092,6 +1092,7 @@ pub(crate) fn stopped_at(
                     !cfg.barrier.private_kernel(),
                     "managed home repair requires a host-managed workspace"
                 );
+                let path = path.strip_prefix("./").unwrap_or(path);
                 let repair = bay_profiles::Repair::review(ws, &cfg.pins, path)?;
                 let plan = review_id(&cfg, "managed-file-repair-v1", (&cfg.owner, &repair))?;
                 let dry_run = preview(options, &plan)?;
