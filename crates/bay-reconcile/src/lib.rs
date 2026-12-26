@@ -43,6 +43,10 @@ pub enum Error {
     HostBusy(PathBuf),
     #[error("no saved plan {0} in this Draft; check whether the review belongs to another Draft")]
     MissingPlan(String),
+    #[error(
+        "damaged exchange journal: missing plan for {status} transfer {id} in this Draft. Do not repeat the confirmation; recover the missing record from a verified backup"
+    )]
+    DamagedJournal { id: String, status: &'static str },
     #[error("stale transfer inputs; review a new plan")]
     Stale,
     #[error("destination changed since transfer: {0:?}; refusing to undo")]
@@ -63,10 +67,81 @@ struct Saved {
     digest: String,
 }
 
+/// Exclusive custody of this root, with shared ancestor locks so a nested
+/// exchange cannot race its parent. Sibling roots may proceed independently.
+pub struct HostGuard {
+    root: File,
+    _ancestors: Vec<File>,
+}
+
+impl std::ops::Deref for HostGuard {
+    type Target = File;
+
+    fn deref(&self) -> &File {
+        &self.root
+    }
+}
+
+impl HostGuard {
+    pub fn acquire(ws: &Path, host: &Path) -> Result<Self> {
+        use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+        use std::os::unix::fs::MetadataExt;
+
+        let lock = |file: &File, operation| {
+            flock(file, operation).map_err(|error| {
+                if error == rustix::io::Errno::AGAIN {
+                    Error::HostBusy(host.to_owned())
+                } else {
+                    Error::Linux(error)
+                }
+            })
+        };
+        let root = open_root(host)?;
+        lock(&root, FlockOperation::NonBlockingLockExclusive)?;
+        let mut ancestors = Vec::new();
+        let uid = rustix::process::geteuid().as_raw();
+        for path in host.ancestors().skip(1) {
+            // An ancestor containing the workspace cannot be a host root.
+            if ws.starts_with(path) {
+                break;
+            }
+            // Only operator-owned, readable directories can be exchange
+            // roots. Don't require read access to search-only parents.
+            let meta = path.symlink_metadata()?;
+            if meta.uid() != uid || meta.mode() & 0o7022 != 0 {
+                continue;
+            }
+            let dir = match openat2(
+                CWD,
+                path,
+                OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+                ResolveFlags::NO_SYMLINKS,
+            ) {
+                Ok(fd) => File::from(fd),
+                Err(error)
+                    if meta.mode() & 0o400 == 0
+                        && std::io::Error::from(error).kind()
+                            == std::io::ErrorKind::PermissionDenied =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            lock(&dir, FlockOperation::NonBlockingLockShared)?;
+            ancestors.push(dir);
+        }
+        Ok(Self {
+            root,
+            _ancestors: ancestors,
+        })
+    }
+}
+
 struct Pair {
     project: PathBuf,
     draft: File,
-    host: File,
+    host: HostGuard,
     saved: Option<Saved>,
 }
 
@@ -74,7 +149,7 @@ impl Pair {
     fn open(ws: &Path, host: &Path) -> Result<Self> {
         let workspace = open_root(ws)?;
         let draft = open_dir(&workspace, "project")?;
-        let root = open_root(host)?;
+        let root = HostGuard::acquire(ws, host)?;
         if ws.starts_with(host)
             || host.starts_with(ws)
             || identity(&root)? == identity(&draft)?
@@ -82,13 +157,6 @@ impl Pair {
         {
             return Err(Error::Unsafe("overlapping host and workspace roots"));
         }
-        flock(&root, FlockOperation::NonBlockingLockExclusive).map_err(|error| {
-            if error == rustix::io::Errno::AGAIN {
-                Error::HostBusy(host.to_owned())
-            } else {
-                Error::Linux(error)
-            }
-        })?;
         Ok(Self {
             project: ws.join("project"),
             draft,
@@ -187,12 +255,12 @@ pub fn check_pair(ws: &Path, host: &Path) -> Result<u64> {
 }
 
 /// Keep the validated host locked until the caller publishes its paired point.
-pub fn comparison_base(ws: &Path, host: &Path) -> Result<(File, u64, String)> {
+pub fn comparison_base(ws: &Path, host: &Path) -> Result<(HostGuard, u64, String)> {
     let (state, guard) = checked_state(ws, host)?;
     Ok((guard, state.generation, store::fingerprint(&state.base)?))
 }
 
-fn checked_state(ws: &Path, host: &Path) -> Result<(store::State, File)> {
+fn checked_state(ws: &Path, host: &Path) -> Result<(store::State, HostGuard)> {
     let (_, state) = Store::load(ws)?;
     if let Some(id) = state.pending {
         return Err(Error::Pending(id));

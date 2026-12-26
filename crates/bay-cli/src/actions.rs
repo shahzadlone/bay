@@ -34,11 +34,54 @@ fn preview(args: &[String], hash: &str) -> Result<bool> {
     }
 }
 
+fn selected_draft<'a>(root: &Path, cfg: &'a Config) -> bay_reconcile::SelectedDraft<'a> {
+    let id = cfg.id.to_string();
+    // Advisory only. An unavailable sibling must not block a UUID-addressed
+    // review or change which bytes the operator can approve.
+    let siblings = || -> Result<Vec<String>> {
+        use crate::group::WriterRoot;
+        fn writer(cfg: &Config) -> Result<WriterRoot<&Path>> {
+            cfg.workspace
+                .source
+                .as_deref()
+                .map(WriterRoot::new)
+                .ok_or_else(|| Error::Refused("missing exchange source".into()))
+        }
+        let selected = writer(cfg)?;
+        let mut names = Vec::new();
+        for ws in store::workspaces(root)? {
+            if ws.file_name().is_some_and(|key| key == id.as_str()) {
+                continue;
+            }
+            let other = config::load(root, &ws)?;
+            if other.workspace.exchange && selected.overlaps(&writer(&other)?) {
+                names.push(other.name);
+            }
+        }
+        names.sort_unstable();
+        Ok(names)
+    };
+    bay_reconcile::SelectedDraft {
+        name: &cfg.name,
+        shared_source_with: siblings().ok(),
+        id,
+    }
+}
+
+pub(crate) fn shared_source_warning(root: &Path, cfg: &Config) -> Option<String> {
+    selected_draft(root, cfg).shared_source_warning()
+}
+
 pub(crate) struct BeforeWrite<'a> {
     pub(crate) ws: &'a Path,
     pub(crate) cfg: &'a Config,
 }
 impl bay_reconcile::BeforeWrite for BeforeWrite<'_> {
+    fn selected_draft(&self) -> Option<bay_reconcile::SelectedDraft<'_>> {
+        let registry = self.ws.parent().unwrap().parent().unwrap();
+        Some(selected_draft(registry, self.cfg))
+    }
+
     fn checkpoint(&self, id: &str) -> bay_reconcile::Result<(tempfile::TempDir, String)> {
         use std::os::unix::fs::PermissionsExt;
         let registry = self.ws.parent().unwrap().parent().unwrap();
@@ -142,8 +185,68 @@ pub(crate) fn restore_policy<'a>(
     }
 }
 
+fn restore_result(
+    ws: &Path,
+    cfg: &Config,
+    plan: &bay_history::Preview,
+    path: Option<&str>,
+    undo: bool,
+) -> Result<()> {
+    let changed = plan.before_sha256 != plan.after_sha256;
+    if !changed {
+        println!("Already matches the checkpoint. No changes or new restore receipt.");
+    } else if undo {
+        println!("Undo complete.");
+    } else {
+        println!("Restore complete.");
+    }
+    match cfg.workspace.original() {
+        Some(host) => {
+            println!("Target: Live Mode — Original Workspace · {host:?}");
+            if changed {
+                println!("Reopen the replaced folder before continuing.");
+            }
+        }
+        None => println!("Target: private Draft {:?}", cfg.name),
+    }
+    if let Some(path) = path {
+        println!("Path: {path:?}");
+    }
+    if !changed {
+        return Ok(());
+    }
+
+    // The stopped workspace lock is still held. Only a changed tree appends
+    // a receipt, and receipts() returns the newest first, including for Undo.
+    let receipts = bay_history::receipts(ws).map_err(|e| {
+        Error::Refused(format!(
+            "Files changed but the receipt could not be read: {e}. Check bay checkpoint receipts --id {}",
+            cfg.id
+        ))
+    })?;
+    let receipt = receipts.first().filter(|r| {
+        r.history_id == plan.history_id
+            && r.before_sha256 == plan.before_sha256
+            && r.after_sha256 == plan.after_sha256
+    }).ok_or_else(|| Error::Refused(format!(
+        "Files changed but the latest receipt does not match. Check bay checkpoint receipts --id {}",
+        cfg.id
+    )))?;
+    println!("Receipt: {}", receipt.id);
+    println!(
+        "Preview Undo: bay restore --undo {} -n --id {}",
+        receipt.id, cfg.id
+    );
+    Ok(())
+}
+
 fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
-    let target=cfg.workspace.original().map_or_else(||"private Draft".to_owned(), |p|format!("Live Mode — Original Workspace · replace host directory {p:?}; stop external writers and reopen the folder afterwards"));
+    let target = || match cfg.workspace.original() {
+        Some(p) => format!(
+            "Live Mode — Original Workspace · replace host directory {p:?}; stop external writers and reopen the folder afterwards"
+        ),
+        None => "private Draft".to_owned(),
+    };
     let (id, options) = args
         .split_first()
         .ok_or_else(|| Error::Refused("restore CHECKPOINT [-n | --confirm PLAN]".into()))?;
@@ -151,49 +254,39 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         let (receipt, options) = options
             .split_first()
             .ok_or_else(|| Error::Refused("restore --undo RECEIPT [-n | --confirm PLAN]".into()))?;
-        let records = bay_history::receipts(ws)?;
-        let original = records
-            .iter()
+        let original = bay_history::receipts(ws)?
+            .into_iter()
             .find(|r| r.id == *receipt)
             .ok_or_else(|| Error::Refused("missing receipt".into()))?;
-        let review = RestoreReview::undo(ws, cfg, original)?;
+        let review = RestoreReview::undo(ws, cfg, &original)?;
         if preview(options, &review.plan_id)? {
             return output(
-                &serde_json::json!({"plan_id":review.plan_id,"undo":receipt,"source":original.source,"target":target,"before":original.after_sha256,"after":original.before_sha256,"changes":review.changes,"before_save":review.before_save}),
+                &serde_json::json!({"plan_id":review.plan_id,"undo":receipt,"source":original.source,"target":target(),"before":original.after_sha256,"after":original.before_sha256,"changes":review.changes,"before_save":review.before_save}),
             );
         }
         let capture = restore_capture(ws, cfg, &review);
         bay_history::undo_restore(ws, receipt, restore_policy(cfg, &capture))?;
-        return Ok(());
+        return restore_result(ws, cfg, &review.changes, None, true);
     }
     let (path, options) = match options {
         [flag, path, tail @ ..] if flag == "--path" => (Some(path.as_str()), tail),
         _ => (None, options),
     };
-    let RestoreReview {
-        changes: plan,
-        plan_id,
-        before_save,
-    } = RestoreReview::restore(ws, cfg, id, path)?;
-    if preview(options, &plan_id)? {
-        output(
-            &serde_json::json!({"plan_id":plan_id,"changes":plan,"target":target,"path":path,"before_save":before_save}),
-        )
-    } else {
-        let capture = if before_save.is_some() {
-            automatic::capture(ws, cfg)
-        } else {
-            automatic::Capture::Files
-        };
-        let policy = restore_policy(cfg, &capture);
-        match path {
-            Some(scope) => {
-                bay_history::selected_restore(ws, id, scope, Some((&plan, policy))).map(|_| ())?
-            }
-            None => bay_history::restore_reviewed(ws, id, &plan, policy)?,
-        }
-        Ok(())
+    let review = RestoreReview::restore(ws, cfg, id, path)?;
+    if preview(options, &review.plan_id)? {
+        return output(
+            &serde_json::json!({"plan_id":review.plan_id,"changes":review.changes,"target":target(),"path":path,"before_save":review.before_save}),
+        );
     }
+    let capture = restore_capture(ws, cfg, &review);
+    let policy = restore_policy(cfg, &capture);
+    match path {
+        Some(scope) => {
+            bay_history::selected_restore(ws, id, scope, Some((&review.changes, policy)))?;
+        }
+        None => bay_history::restore_reviewed(ws, id, &review.changes, policy)?,
+    }
+    restore_result(ws, cfg, &review.changes, path, false)
 }
 
 fn extract(ws: &Path, cfg: &Config, id: &str, dest: &Path, options: &[String]) -> Result<()> {
@@ -783,6 +876,73 @@ pub(crate) fn exchange_receipts(
     Ok(bay_reconcile::receipts(ws, selected)?)
 }
 
+fn exchange_guidance(cfg: &Config, cmd: &str) -> String {
+    let id = cfg.id;
+    let preview = match cmd {
+        "undo" => format!("bay undo RECEIPT --id {id} -n"),
+        "resolve" => format!("bay resolve --id {id} --direction DIRECTION --path FILE -n"),
+        _ => format!("bay {cmd} --id {id} --path FILE -n"),
+    };
+    format!(
+        "Do not repeat the confirmation. Check bay exchange receipts --id {id} first, then review a fresh preview with your original options: {preview}."
+    )
+}
+
+fn exchange_error(cfg: &Config, host: &Path, cmd: &str, error: bay_reconcile::Error) -> Error {
+    use bay_reconcile::Error as Transfer;
+    let reason = match error {
+        Transfer::HostBusy(_) => error.to_string(),
+        Transfer::MissingPlan(_) | Transfer::Stale => format!("host {host:?}: {error}"),
+        Transfer::DamagedJournal { .. } => {
+            return Error::Refused(format!(
+                "{cmd} · Draft {} ({}) · host {host:?}: {error}",
+                cfg.name, cfg.id
+            ));
+        }
+        other => return other.into(),
+    };
+    Error::Refused(format!(
+        "{cmd} · Draft {} ({}): {reason}. {}",
+        cfg.name,
+        cfg.id,
+        exchange_guidance(cfg, cmd)
+    ))
+}
+
+// The receipt is already durable and printed. A separate comparison cannot
+// turn a committed transfer into a failed one, even if reporting also fails.
+fn protect_apply(ws: &Path, cfg: &Config, host: &Path, receipt: &str) {
+    use std::io::Write;
+    let result = bay_reconcile::HostGuard::acquire(ws, host)
+        .map_err(Error::from)
+        .and_then(|_host_lock| {
+            let capture = automatic::capture(ws, cfg);
+            Ok(bay_history::promote_matched_with_session(
+                ws,
+                host,
+                receipt,
+                cfg.checkpoints.limit(),
+                capture.view(),
+            )?)
+        });
+    let mut out = std::io::stderr().lock();
+    let _ = match result {
+        Ok(point) => writeln!(out, "Protected matched Apply: {point}"),
+        Err(Error::History(bay_history::Error::Cleanup(error))) => writeln!(
+            out,
+            "Apply and matched protection committed · Draft {} ({}) → host {host:?}. Receipt: {receipt}. Cleanup pending: {error}. Do not repeat the confirmation. Check bay exchange receipts --id {} and bay checkpoint list --id {}.",
+            cfg.name, cfg.id, cfg.id, cfg.id
+        ),
+        Err(error) => writeln!(
+            out,
+            "Apply committed · Draft {} ({}) → host {host:?}. Receipt: {receipt}. Protection unchanged: {error}. {}",
+            cfg.name,
+            cfg.id,
+            exchange_guidance(cfg, "apply")
+        ),
+    };
+}
+
 pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     stopped_at(root, ws, args, None)
 }
@@ -793,7 +953,13 @@ pub(crate) fn stopped_at(
     args: &[String],
     generation: Option<u64>,
 ) -> Result<()> {
-    let _guard = runtime::offline(ws)?;
+    let _guard = runtime::offline(ws).map_err(|error| match error {
+        Error::Busy(path) if path == ws && args == ["entry", "status"] => Error::Refused(format!(
+            "Workspace busy. Use bay status --id {} for runtime state. Stop before inspecting cold conversation selection.",
+            ws.file_name().unwrap().to_string_lossy()
+        )),
+        other => other,
+    })?;
     let cfg = config::load(root, ws)?;
     require!(
         generation.is_none_or(|g| g == cfg.generation),
@@ -829,6 +995,22 @@ pub(crate) fn stopped_at(
                     "omp":bay_entry::selected(ws, "omp")?,
                     "pi":bay_entry::selected(ws, "pi")?
                 });
+                if matches!(cfg.entry.kind.as_str(), "omp" | "pi") {
+                    let kind = &cfg.entry.kind;
+                    let last = &status[kind.as_str()];
+                    let (state, resume) = match bay_entry::preview(ws, kind, &cfg.entry.path()?) {
+                        Ok(bay_entry::Conversation::Resume(id)) => ("resume", Some(id)),
+                        Ok(bay_entry::Conversation::AwaitingFirstTurn(_)) => {
+                            ("awaiting_first_turn", None)
+                        }
+                        Ok(bay_entry::Conversation::New) => ("new", None),
+                        Err(_) => ("unverified", None),
+                    };
+                    status["conversation"] = serde_json::json!({
+                        "last_selection": last, "will_resume": resume, "state": state,
+                        "meaning": "Last launched or explicitly selected. Will resume follows the native switch on cold open."
+                    });
+                }
                 if cfg.entry.kind == "exec" {
                     status["one_shot"] = serde_json::to_value(bay_entry::one_shot(
                         ws,
@@ -899,9 +1081,23 @@ pub(crate) fn stopped_at(
         },
         "apply" | "absorb" | "undo" | "resolve" => {
             require!(
-                cfg.workspace.exchange,
-                "no approved exchange: enrollment requires --allow-exchange"
+                cfg.workspace.original().is_none(),
+                "Live edits already change the original. Apply and Absorb are for Drafts."
             );
+            if !cfg.workspace.exchange {
+                if !cfg.barrier.private_kernel()
+                    && cfg.workspace.source.is_some()
+                    && ws.join("reconcile").try_exists()?
+                {
+                    return Err(Error::Refused(format!(
+                        "exchange is disabled for this Draft; review bay exchange enable --id {} -n",
+                        cfg.id
+                    )));
+                }
+                return Err(Error::Refused(
+                    "no approved exchange: enroll a host Draft with --allow-exchange".into(),
+                ));
+            }
             let host = cfg
                 .workspace
                 .source
@@ -911,22 +1107,10 @@ pub(crate) fn stopped_at(
             // Reconciliation holds its own host lock; reacquire for the
             // independent, full-tree comparison only after it returns.
             if let Some(receipt) =
-                bay_reconcile::run_guarded(ws, host, args, &BeforeWrite { ws, cfg: &cfg })?
+                bay_reconcile::run_guarded(ws, host, args, &BeforeWrite { ws, cfg: &cfg })
+                    .map_err(|error| exchange_error(&cfg, host, cmd, error))?
             {
-                let _host_lock = store::lock(host).map_err(|e| {
-                    Error::Refused(format!("Applied; could not compare for protection: {e}"))
-                })?;
-                let capture = automatic::capture(ws, &cfg);
-                match bay_history::promote_matched_with_session(
-                    ws,
-                    host,
-                    &receipt,
-                    cfg.checkpoints.limit(),
-                    capture.view(),
-                ) {
-                    Ok(point) => eprintln!("Protected matched Apply: {point}"),
-                    Err(e) => eprintln!("Applied; protection unchanged: {e}"),
-                }
+                protect_apply(ws, &cfg, host, &receipt);
             }
         }
         "export" => {

@@ -6,6 +6,7 @@ mod receipt;
 mod recovery;
 mod registry;
 mod writers;
+pub(crate) use writers::WriterRoot;
 
 use crate::{Error, Result, actions, config, store, workspace};
 use clap::Parser;

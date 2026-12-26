@@ -12,15 +12,29 @@ use uuid::Uuid;
 
 struct Writer {
     id: Uuid,
-    path: PathBuf,
-    object: Option<(u64, u64)>,
+    root: WriterRoot,
     live: bool,
 }
 
-impl Writer {
-    fn overlaps(&self, other: &Self) -> bool {
-        self.path.starts_with(&other.path)
-            || other.path.starts_with(&self.path)
+pub(crate) struct WriterRoot<P = PathBuf> {
+    path: P,
+    object: Option<(u64, u64)>,
+}
+
+impl<P: AsRef<Path>> WriterRoot<P> {
+    pub(crate) fn new(path: P) -> Self {
+        let root = path.as_ref();
+        let object = fs::symlink_metadata(root)
+            .ok()
+            .filter(|m| m.is_dir())
+            .filter(|_| root.canonicalize().is_ok_and(|p| p == root))
+            .map(|m| (m.dev(), m.ino()));
+        Self { path, object }
+    }
+
+    pub(crate) fn overlaps(&self, other: &Self) -> bool {
+        self.path.as_ref().starts_with(&other.path)
+            || other.path.as_ref().starts_with(&self.path)
             || self.object.is_some() && self.object == other.object
     }
 }
@@ -63,15 +77,9 @@ fn registry(root: &Path, group: &Group) -> Result<Vec<Writer>> {
             .workspace
             .source
             .ok_or_else(|| Error::Refused("missing writer source".into()))?;
-        let object = fs::symlink_metadata(&path)
-            .ok()
-            .filter(|m| m.is_dir())
-            .filter(|_| path.canonicalize().is_ok_and(|p| p == path))
-            .map(|m| (m.dev(), m.ino()));
         writers.push(Writer {
             id: cfg.id,
-            path,
-            object,
+            root: WriterRoot::new(path),
             live,
         });
     }
@@ -91,7 +99,7 @@ pub(super) fn inspect<'a>(root: &Path, group: &'a Group) -> Result<Report<'a>> {
         let mut shared_with = Vec::new();
         let mut outside_selection = 0;
         for other in &declared {
-            if current.id == other.id || !current.overlaps(other) {
+            if current.id == other.id || !current.root.overlaps(&other.root) {
                 continue;
             }
             if selected(other.id) {
@@ -107,7 +115,7 @@ pub(super) fn inspect<'a>(root: &Path, group: &'a Group) -> Result<Report<'a>> {
             } else {
                 "reviewed_exchange"
             },
-            root_observed: current.object.is_some(),
+            root_observed: current.root.object.is_some(),
             shared_with,
             outside_selection,
         });
@@ -123,7 +131,7 @@ pub(super) fn inspect<'a>(root: &Path, group: &'a Group) -> Result<Report<'a>> {
             "unknown"
         },
         writers,
-        roots_complete: declared.iter().all(|w| w.object.is_some()),
+        roots_complete: declared.iter().all(|w| w.root.object.is_some()),
         move_supported: false,
         unknown: [
             "external_writers",

@@ -26,7 +26,7 @@ pub(crate) struct State {
     pub receipts: BTreeMap<String, Option<String>>,
 }
 
-pub(crate) struct Store(File);
+pub(crate) struct Store(File, Identity);
 
 pub(crate) fn fingerprint<T>(value: &T) -> Result<String>
 where
@@ -47,7 +47,7 @@ fn check_id(value: &str) -> Result<()> {
 impl Store {
     pub fn create(workspace: &File, state: &State) -> Result<()> {
         mkdirat(workspace, "reconcile", Mode::RWXU)?;
-        let store = Self(open_dir(workspace, "reconcile")?);
+        let store = Self(open_dir(workspace, "reconcile")?, state.workspace);
         store.save(state)?;
         workspace.sync_all()?;
         Ok(())
@@ -55,19 +55,21 @@ impl Store {
 
     pub fn load(ws: &Path) -> Result<(Self, State)> {
         let workspace = open_root(ws)?;
-        let store = Self(open_dir(&workspace, "reconcile")?);
-        let (hash, state): (String, State) = store
+        let store = Self(open_dir(&workspace, "reconcile")?, identity(&workspace)?);
+        let state = store.state()?;
+        Ok((store, state))
+    }
+
+    fn state(&self) -> Result<State> {
+        let (hash, state): (String, State) = self
             .read("state.json")?
             .ok_or(Error::Unsafe("missing reconciliation state"))?;
-        if state.version != 1
-            || state.workspace != identity(&workspace)?
-            || hash != fingerprint(&state)?
-        {
+        if state.version != 1 || state.workspace != self.1 || hash != fingerprint(&state)? {
             return Err(Error::Unsafe(
                 "invalid reconciliation state or replaced workspace",
             ));
         }
-        Ok((store, state))
+        Ok(state)
     }
 
     fn read<T>(&self, name: &str) -> Result<Option<T>>
@@ -108,9 +110,22 @@ impl Store {
 
     pub fn plan(&self, id: &str) -> Result<Plan> {
         check_id(id)?;
-        let plan = self
-            .read(&format!("plan-{id}.json"))?
-            .ok_or_else(|| Error::MissingPlan(id.to_owned()))?;
+        let Some(plan) = self.read(&format!("plan-{id}.json"))? else {
+            // An absent review can be foreign. An absent journal dependency is
+            // damaged evidence, even when queried through the receipts API.
+            let state = self.state()?;
+            let status = if state.pending.as_deref() == Some(id) {
+                "pending"
+            } else if state.receipts.contains_key(id) {
+                "committed"
+            } else {
+                return Err(Error::MissingPlan(id.to_owned()));
+            };
+            return Err(Error::DamagedJournal {
+                id: id.to_owned(),
+                status,
+            });
+        };
         if fingerprint(&plan)? != id {
             return Err(Error::Unsafe("corrupt reconciliation plan"));
         }
