@@ -904,6 +904,10 @@ Configure the private OMP provider with the sandbox base URL `http://127.0.0.1:4
 
 `bay entry status` on a stopped native workspace distinguishes `conversation.last_selection` (the last launch or explicit selection) from `conversation.will_resume` (the result of a cold-open inspection). A native session switch can make them different. A null resume target with `state: "unverified"` is not permission to replace a missing or damaged conversation.
 
+If the selection records load but the resume check fails, `conversation.reason` identifies `missing`, `unfinished`, `ambiguous`, `header`, `directory_changed`, `pointer` or `unavailable`. Read `conversation.guidance` or press **p** in the console. Neither action changes your selection or repairs a journal. If Bay cannot read the selection records themselves, the command fails instead of reporting a resume target.
+
+**Closed Pi before sending a message?** Pi may not have written a journal yet. Bay cannot tell this apart from a lost journal, so it won't create a replacement. Check `bay checkpoint list --sessions --id NAME` and any independent backup. Restore or select an existing conversation if you need it. Only if you want a new conversation, use `bay entry reset --id NAME` on the stopped Pi workspace. That forgets the selection, not the files. It does not reset checkpoint history.
+
 For a small model, an operator can narrow the native OMP preset while leaving Bay in charge of resume. For example, use this entry in the workspace preferences, review `bay config refresh -n` and confirm before the next cold open:
 
 ```toml

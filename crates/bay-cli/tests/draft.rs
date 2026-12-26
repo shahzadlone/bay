@@ -145,6 +145,64 @@ fn operator_explicit_link_selection_is_not_a_cycle_diagnosis() {
 }
 
 #[test]
+fn native_resume_failures_do_not_replace_or_disclose_the_selected_journal() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let root = f._dir.path();
+    let exe = root.join("program");
+    fs::copy("/usr/bin/true", &exe).unwrap();
+    let uuid = f.ok(&[
+        "enroll",
+        "demo",
+        "--from",
+        ".",
+        "--quiesced",
+        "--entry",
+        "pi",
+        "--pi-binary",
+        exe.to_str().unwrap(),
+        "--yes",
+    ]);
+    let history = f
+        .root
+        .join("workspaces")
+        .join(uuid)
+        .join("home/.pi/agent/sessions");
+    fs::create_dir_all(&history).unwrap();
+    let id = "00000000-0000-4000-8000-000000000001";
+    let journal = history.join(format!("2026-01-01T00-00-00-000Z_{id}.jsonl"));
+    let mut header = serde_json::json!({"type":"session","id":id,"version":3,"cwd":"/work/repo"});
+    let bytes = format!("{header}\nprivate transcript\n");
+    fs::write(&journal, &bytes).unwrap();
+    f.ok(&["entry", "select", id]);
+    let status = || f.json(&["entry", "status"]);
+    let withheld = root.join("withheld-journal");
+    fs::rename(&journal, &withheld).unwrap();
+    let missing = status();
+    assert_eq!(missing["conversation"]["reason"], "missing");
+    assert_eq!(missing["conversation"]["last_selection"], id);
+    assert!(missing["conversation"]["will_resume"].is_null());
+    assert!(!journal.exists());
+    fs::rename(&withheld, &journal).unwrap();
+    let copy = history.join(format!("copy_{id}.jsonl"));
+    fs::copy(&journal, &copy).unwrap();
+    assert_eq!(status()["conversation"]["reason"], "ambiguous");
+    fs::remove_file(&copy).unwrap();
+    header["version"] = 4.into();
+    fs::write(&journal, format!("{header}\n")).unwrap();
+    assert_eq!(status()["conversation"]["reason"], "header");
+    fs::write(&journal, format!("{bytes}partial")).unwrap();
+    let torn = status();
+    assert_eq!(torn["conversation"]["reason"], "unfinished");
+    assert_eq!(torn["conversation"]["state"], "unverified");
+    assert!(!torn.to_string().contains("private transcript"));
+    assert_eq!(read(&journal), format!("{bytes}partial"));
+    fs::write(&journal, &bytes).unwrap();
+    let resumed = status();
+    assert_eq!(resumed["conversation"]["will_resume"], id);
+    assert!(resumed["conversation"].get("reason").is_none());
+}
+
+#[test]
 fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
     let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
     let root = f._dir.path();

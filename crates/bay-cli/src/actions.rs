@@ -943,6 +943,49 @@ fn protect_apply(ws: &Path, cfg: &Config, host: &Path, receipt: &str) {
     };
 }
 
+// Only fixed descriptions may cross the read-only preview boundary. In
+// particular, a native path, raw I/O error or journal record is not UI text.
+pub(crate) fn conversation_issue(
+    kind: &str,
+    error: &bay_entry::Error,
+) -> (&'static str, &'static str) {
+    use bay_entry::Error::*;
+    match error {
+        Missing if kind == "pi" => (
+            "missing",
+            "Missing history. Pi may not have saved its first turn, or a journal was lost. Inspect saved sessions before resetting.",
+        ),
+        Missing => (
+            "missing",
+            "Missing history. Restore or select a complete conversation.",
+        ),
+        IncompleteRecord => (
+            "unfinished",
+            "Unfinished journal. Preserve it and restore or select a complete conversation.",
+        ),
+        DirectoryChanged => (
+            "directory_changed",
+            "Working directory changed. Review the entry directory.",
+        ),
+        Ambiguous => (
+            "ambiguous",
+            "Multiple journals match this session. Preserve both and check the selected history.",
+        ),
+        Header => (
+            "header",
+            "Unverified session header. Check the format, session ID and working directory.",
+        ),
+        Pointer => (
+            "pointer",
+            "Conflicting or invalid native session pointer. Review the selection.",
+        ),
+        _ => (
+            "unavailable",
+            "Cannot verify selection. Review the entry before opening.",
+        ),
+    }
+}
+
 pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     stopped_at(root, ws, args, None)
 }
@@ -998,7 +1041,8 @@ pub(crate) fn stopped_at(
                 if matches!(cfg.entry.kind.as_str(), "omp" | "pi") {
                     let kind = &cfg.entry.kind;
                     let last = &status[kind.as_str()];
-                    let (state, resume) = match bay_entry::preview(ws, kind, &cfg.entry.path()?) {
+                    let preview = bay_entry::preview(ws, kind, &cfg.entry.path()?);
+                    let (state, resume) = match &preview {
                         Ok(bay_entry::Conversation::Resume(id)) => ("resume", Some(id)),
                         Ok(bay_entry::Conversation::AwaitingFirstTurn(_)) => {
                             ("awaiting_first_turn", None)
@@ -1006,10 +1050,16 @@ pub(crate) fn stopped_at(
                         Ok(bay_entry::Conversation::New) => ("new", None),
                         Err(_) => ("unverified", None),
                     };
-                    status["conversation"] = serde_json::json!({
+                    let mut conversation = serde_json::json!({
                         "last_selection": last, "will_resume": resume, "state": state,
                         "meaning": "Last launched or explicitly selected. Will resume follows the native switch on cold open."
                     });
+                    if let Err(error) = preview {
+                        let (reason, guidance) = conversation_issue(kind, &error);
+                        conversation["reason"] = reason.into();
+                        conversation["guidance"] = guidance.into();
+                    }
+                    status["conversation"] = conversation;
                 }
                 if cfg.entry.kind == "exec" {
                     status["one_shot"] = serde_json::to_value(bay_entry::one_shot(
