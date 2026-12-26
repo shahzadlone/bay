@@ -78,13 +78,20 @@ fn automatic_sessions_share_objects_and_preserve_stop_replay_and_expiry() -> Res
     assert_eq!(points[1].cause, "open");
     assert!(points[1].operation.is_none());
     let mut operations = Vec::new();
-    let counts = bay_history::verify_sessions(&ws, None, &mut |_, op, bytes| -> Result<()> {
-        operations.push(op.to_owned());
-        assert_eq!(bytes, b"sealed");
-        Ok(())
-    })?;
+    let counts =
+        bay_history::verify_sessions(&ws, None, &mut |point, _, op, bytes| -> Result<()> {
+            operations.push((point.to_owned(), op.to_owned()));
+            assert_eq!(bytes, b"sealed");
+            Ok(())
+        })?;
     assert_eq!(counts, (3, 2));
-    assert_eq!(operations, ["", "vm-stop:one"]);
+    assert_eq!(
+        operations,
+        [
+            (open.clone(), String::new()),
+            (id, "vm-stop:one".to_owned())
+        ]
+    );
     let plan = bay_history::next_save(&ws, Some(2))?;
     assert_eq!(plan.expiring_sessions.len(), 1);
     assert!(plan.expiring_sessions.contains(&open));

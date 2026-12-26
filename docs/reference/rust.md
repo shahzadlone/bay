@@ -470,7 +470,16 @@ bay checkpoint verify --all --key "$keys/session"
 bay checkpoint verify --all --key "$keys/session" --ancestry --id recovered
 ```
 
-`--all` checks the entire chosen history, including Restore Undo data. At least one session must exist, and **every** saved session must open with that key and adapter context. A failed check gives no partial success report. If you changed keys or adapters over time, run the ordinary keyless `verify --all` for file integrity, then check each session point individually with its original key. Add `--adapter pi --cwd project:/` or `--adapter omp --cwd project:/backend` if the original entry has since changed. `--ancestry` checks the fork’s source history instead of its current saves. None of these checks verifies an independent backup.
+`--all` checks the entire chosen history, including Restore Undo data. At least one session must exist, and **every** saved session must open with its assigned key and adapter context. A failed check gives no partial success report. If you changed adapters or working directories, run the ordinary keyless `verify --all` for file integrity, then check each session point individually with its original key. Add `--adapter pi --cwd project:/` or `--adapter omp --cwd project:/backend` if the original entry has since changed. `--ancestry` checks the fork’s source history instead of its current saves. None of these checks verifies an independent backup.
+
+**Several generations, same adapter and directory?** Use the exact checkpoint IDs from the chosen history. Assign each older conversation its own key, repeating the file if necessary:
+
+```sh
+bay checkpoint verify --all --key "$keys/current" \
+  --point-key "$first=$keys/old" --point-key "$second=$keys/old"
+```
+
+Add `--ancestry --id recovered` to check an offline fork's source. Bay uses the default file only for unassigned points. It never tries another key after a failure. Each assignment must match one retained conversation; duplicate IDs, unused assignments and an unused default fail the entire check. Do not combine this form with `--include-session` or `--managed-key`. No key is installed and the report contains counts, not file paths.
 
 **Check mixed custody away from the original host.** If some sessions used automatic capture and others used one explicit key, check both separately backed-up keys in one pass without installing either:
 

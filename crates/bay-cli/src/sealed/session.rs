@@ -61,6 +61,8 @@ struct Verify {
     key: Option<PathBuf>,
     #[arg(long, requires_all = ["all", "key", "include_session"])]
     managed_key: Option<PathBuf>,
+    #[arg(long, requires_all = ["all", "key"], conflicts_with_all = ["include_session", "managed_key"], value_name = "POINT=FILE")]
+    point_key: Vec<String>,
     #[arg(long)]
     include_session: bool,
     #[arg(long)]
@@ -118,7 +120,10 @@ impl Operation {
         match (args[0].as_str(), rest.first().map(String::as_str)) {
             ("checkpoint", Some("verify"))
                 if rest.iter().any(|s| {
-                    matches!(s.as_str(), "--key" | "--include-session") || s.starts_with("--key=")
+                    matches!(
+                        s.split_once('=').map_or(s.as_str(), |(name, _)| name),
+                        "--key" | "--point-key" | "--managed-key" | "--include-session"
+                    )
                 }) =>
             {
                 Some(Self::Verify)
@@ -206,7 +211,23 @@ impl Operation {
                 let managed = (opts.all && opts.include_session && custody.external)
                     .then(|| open(opts.managed_key.as_deref(), opts.ancestry))
                     .transpose()?;
-                custody.verify(&opts, managed.as_ref())
+                let mut assignments = std::collections::BTreeMap::new();
+                let mut backups = std::collections::BTreeMap::new();
+                for mapping in &opts.point_key {
+                    let (point, file) = mapping
+                        .split_once('=')
+                        .filter(|(point, file)| !point.is_empty() && !file.is_empty())
+                        .ok_or_else(|| Error::Refused("expected --point-key POINT=FILE".into()))?;
+                    // Path equality ignores trailing separators. Validate each exact spelling.
+                    require!(
+                        assignments.insert(point, file).is_none(),
+                        "duplicate checkpoint key assignment"
+                    );
+                    if let std::collections::btree_map::Entry::Vacant(entry) = backups.entry(file) {
+                        entry.insert(open(Some(Path::new(file)), opts.ancestry)?);
+                    }
+                }
+                custody.verify(&opts, managed.as_ref(), assignments, &backups)
             }
             Self::Reset => {
                 let opts = Reset::try_parse_from(&args[1..])?;
@@ -534,7 +555,13 @@ pub(super) fn adapter(
 }
 
 impl Custody<'_> {
-    fn verify(&self, opts: &Verify, managed: Option<&Custody<'_>>) -> Result<()> {
+    fn verify(
+        &self,
+        opts: &Verify,
+        managed: Option<&Custody<'_>>,
+        mut assignments: std::collections::BTreeMap<&str, &str>,
+        backups: &std::collections::BTreeMap<&str, Custody<'_>>,
+    ) -> Result<()> {
         let old = opts
             .ancestry
             .then(|| crate::fork::ancestor(self.ws))
@@ -553,8 +580,10 @@ impl Custody<'_> {
         let (points, sessions) = bay_history::verify_sessions(
             source,
             opts.point.as_deref(),
-            &mut |workspace, operation, sealed| -> Result<()> {
-                let key = if let Some(key) = managed.filter(|_| automatic::managed(sealed)) {
+            &mut |point, workspace, operation, sealed| -> Result<()> {
+                let key = if let Some(path) = assignments.remove(point) {
+                    &backups[path]
+                } else if let Some(key) = managed.filter(|_| automatic::managed(sealed)) {
                     checked_managed = true;
                     key
                 } else {
@@ -566,6 +595,17 @@ impl Custody<'_> {
                 Ok(())
             },
         )?;
+        require!(
+            assignments.is_empty(),
+            "point key did not match a retained conversation"
+        );
+        require!(
+            backups.is_empty() || checked_external,
+            "no conversation used the default --key"
+        );
+        for backup in backups.values() {
+            backup.check()?;
+        }
         if let Some(key) = managed {
             require!(
                 checked_external && checked_managed,

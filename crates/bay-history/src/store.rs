@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 type InspectPoint<'callback> = dyn FnMut(&Manifest, &str) -> Result<()> + 'callback;
-type InspectSession<'callback, E> = dyn FnMut(&str, &str, &[u8]) -> Result<(), E> + 'callback;
+type InspectSession<'callback, E> = dyn FnMut(&str, &str, &str, &[u8]) -> Result<(), E> + 'callback;
 
 #[cfg(test)]
 #[test]
@@ -460,7 +460,7 @@ pub fn latest_session(ws: &Path, matches: SessionFilter) -> Result<Option<Vec<u8
 
 /// Verify one point or the entire retained history under one shared lock.
 /// Pass each sealed session to the caller for authentication against its
-/// workspace and operation (empty for events without an operation ID).
+/// point ID, workspace and operation (empty for events without an operation ID).
 /// Never report success without checking a session.
 pub fn verify_sessions<E>(
     ws: &Path,
@@ -483,7 +483,12 @@ where
         }
         store.check_objects(&m, &mut sealed)?;
         if m.session.is_some() {
-            inspect(&m.workspace, m.operation.as_deref().unwrap_or(""), &sealed)?;
+            inspect(
+                &m.id,
+                &m.workspace,
+                m.operation.as_deref().unwrap_or(""),
+                &sealed,
+            )?;
             sessions += 1;
         }
         points += 1;

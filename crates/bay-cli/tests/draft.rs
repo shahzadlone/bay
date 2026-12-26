@@ -455,9 +455,82 @@ fn managed_key_rotation_preserves_old_points_and_requires_each_generation() {
         f.bad(&["checkpoint", "verify", &first, "--include-session"]);
         f.bad(&["checkpoint", "verify", &second, "--key", old]);
         f.ok(&["checkpoint", "verify", &second, "--include-session"]);
+        let third = f.ok(&["checkpoint"]);
+        let verify = ["checkpoint", "verify", "--all", "--key", old];
+        let two = format!("{second}={new}");
+        let three = format!("{third}={new}");
+        let keys = ["--point-key", &two, "--point-key", &three];
+        let all = [&verify[..], &keys].concat();
+        assert_eq!(f.json(&all)["verified_sessions"], 3);
+        let late = f.run(&[&verify[..], &keys[..2]].concat());
+        assert_eq!(late.status.code(), Some(1));
+        assert!(late.stdout.is_empty());
+        for invalid in [format!("{two}/"), format!("{three}/")] {
+            let other = if invalid.starts_with(&two) {
+                &three
+            } else {
+                &two
+            };
+            for (a, b) in [(&invalid, other), (other, &invalid)] {
+                f.bad(&[&verify[..], &["--point-key", a, "--point-key", b]].concat());
+            }
+        }
+        let missing = f.run(&["checkpoint", "verify", &format!("--point-key={two}")]);
+        assert!(!missing.status.success() && missing.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&missing.stderr).contains(new));
+        f.bad(&[&all[..], &["--managed-key", new]].concat());
+        for extra in [
+            &two,
+            &format!("origin={new}"),
+            &format!("missing={new}"),
+            &format!("{first}={old}"),
+            &format!("{first}={new}"),
+            "invalid",
+        ] {
+            let failed = f.run(&[&all[..], &["--point-key", extra]].concat());
+            assert!(!failed.status.success() && failed.stdout.is_empty());
+        }
+        f.bad(&[&all[..], &["--include-session"]].concat());
         f.ok(&["checkpoint", "verify", &second, "--key", new]);
         let all = f.run(&["checkpoint", "verify", "--all", "--include-session"]);
         assert!(!all.status.success() && all.stdout.is_empty());
+        f.ok(&["checkpoint"]);
+        f.bad(&[
+            "checkpoint",
+            "verify",
+            "--all",
+            "--key",
+            new,
+            "--point-key",
+            &format!("{first}={old}"),
+        ]);
+        let reset = [
+            "checkpoint",
+            "reset",
+            "--include-session",
+            "--quiesced",
+            "--key",
+            old,
+        ];
+        let review = f.json(&reset);
+        f.ok(&[
+            &reset[..],
+            &["--confirm", review["plan_id"].as_str().unwrap()],
+        ]
+        .concat());
+        f.ok(&["checkpoint"]);
+        assert_eq!(
+            f.json(&[
+                "checkpoint",
+                "verify",
+                "--all",
+                "--key",
+                new,
+                "--point-key",
+                &format!("origin={old}")
+            ])["verified_sessions"],
+            2
+        );
     }
 }
 
@@ -874,12 +947,22 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
         other_key,
     ];
     let plan = f.json(&explicit);
-    f.ok(&[
+    let external_point = f.ok(&[
         &explicit[..],
         &["--confirm", plan["plan_id"].as_str().unwrap()],
     ]
     .concat());
     let mixed = [&verify[..], &["--key", other_key]].concat();
+    let assigned = f.json(&[
+        "checkpoint",
+        "verify",
+        "--all",
+        "--key",
+        key,
+        "--point-key",
+        &format!("{external_point}={other_key}"),
+    ]);
+    assert_eq!(assigned["verified_sessions"], 3);
     let offline = [&mixed[..], &["--managed-key", key]].concat();
     let report = f.json(&mixed);
     assert_eq!(report["verified_sessions"], 3);

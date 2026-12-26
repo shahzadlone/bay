@@ -107,6 +107,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint diff ID [--paired | TO [--host]]   compare current or saved files
   bay checkpoint receipts|usage|pin ID|unpin ID
   bay checkpoint verify ID|--all [--include-session | --key KEY] [--ancestry] [--adapter omp|pi --cwd project:/PATH]
+  bay checkpoint verify --all --key DEFAULT --point-key POINT=FILE ... [--ancestry]
   bay checkpoint key --out NEW_FILE [--ancestry] [--adapter omp|pi --cwd project:/PATH] [-n | --confirm PLAN]
   bay checkpoint key recover --from FILE [--adapter omp|pi --cwd project:/PATH] [-n | --confirm PLAN]
   bay checkpoint key rotate --previous FILE --next FILE [-n | --confirm PLAN]

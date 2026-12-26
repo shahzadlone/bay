@@ -379,6 +379,9 @@ def rotation_cut(bay, base, phase):
     fork = ['fork', 'offline', '--key', outer, archive]
     recovered = run(*fork, '--confirm', json.loads(run(*fork, '-n'))['plan_id'])
     assert recovered != wid and not ws.exists()
+    verified = json.loads(run('checkpoint', 'verify', '--all', '--ancestry', '--id', recovered,
+                              '--key', new, '--point-key', f'{first}={old}'))
+    assert verified['source'] == wid and verified['verified_sessions'] == 2
     imported = set()
     for point, key, wrong in [(first, old, new), (second, new, old)]:
         args = ['restore', point, '--id', recovered, '--session-only', '--ancestry', '--key']
