@@ -1,6 +1,6 @@
 //! Prove recoverability, not a grant to read or publish the payload.
 use super::{
-    LIMIT, Revision, age,
+    LIMIT, age,
     audit::{self, Intent, Operation},
     receipts, source,
 };
@@ -20,6 +20,12 @@ use zeroize::Zeroizing;
 #[derive(Parser)]
 struct Verify {
     revision: Uuid,
+    #[arg(long,requires_all=["slot","ciphertext_sha256"])]
+    kit_source: Option<Uuid>,
+    #[arg(long, requires = "kit_source")]
+    slot: Option<String>,
+    #[arg(long, requires = "kit_source")]
+    ciphertext_sha256: Option<String>,
     #[arg(long)]
     identity: PathBuf,
     #[arg(long)]
@@ -106,7 +112,86 @@ fn decrypt(binary: &File, ciphertext: &File, key: &[u8]) -> Result<File> {
     Ok(output)
 }
 
-fn check(mut output: File, row: &super::Receipt) -> Result<()> {
+#[derive(serde::Serialize)]
+struct Binding {
+    workspace: Uuid,
+    revision: Uuid,
+    slot: String,
+    portable: bool,
+}
+
+#[derive(serde::Serialize)]
+struct Target {
+    binding: Binding,
+    path: PathBuf,
+    ciphertext_sha256: String,
+    recipient_sha256: String,
+    restored: bool,
+}
+
+impl Target {
+    fn select(root: &Path, cfg: &config::Config, opts: &Verify) -> Result<Self> {
+        if let Some(source) = opts.kit_source {
+            let slot = opts.slot.as_deref().ok_or_else(invalid)?;
+            let expected = opts.ciphertext_sha256.as_deref().ok_or_else(invalid)?;
+            require!(
+                source != cfg.id && bay_core::valid_id(slot) && bay_core::valid_digest(expected),
+                "expected the original kit source, slot and trusted ciphertext digest"
+            );
+            let ws = root.join("workspaces").join(cfg.id.to_string());
+            let (path, recipient_sha256) =
+                super::kit::restored(&ws, source, opts.revision, expected)?;
+            return Ok(Self {
+                binding: Binding {
+                    workspace: source,
+                    revision: opts.revision,
+                    slot: slot.into(),
+                    portable: true,
+                },
+                path,
+                ciphertext_sha256: expected.into(),
+                recipient_sha256,
+                restored: true,
+            });
+        }
+        let rev = receipts(root, cfg.id)?
+            .into_iter()
+            .find(|r| r.receipt.revision == opts.revision)
+            .ok_or_else(|| Error::Refused("sealed revision not found".into()))?;
+        let path = root
+            .join("sealed")
+            .join(cfg.id.to_string())
+            .join(rev.name(&cfg.owner)?)
+            .join("record.age");
+        let r = rev.receipt;
+        Ok(Self {
+            binding: Binding {
+                workspace: r.workspace,
+                revision: r.revision,
+                slot: r.slot,
+                portable: r.portable,
+            },
+            path,
+            ciphertext_sha256: r.ciphertext_sha256,
+            recipient_sha256: r.recipient_sha256,
+            restored: false,
+        })
+    }
+
+    fn check_digest(&self) -> Result<()> {
+        let digest = if self.restored {
+            super::kit::restored_digest(&self.path)?
+        } else {
+            age::verify(&self.path)?
+        };
+        if digest != self.ciphertext_sha256 {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
+fn check(mut output: File, row: &Binding) -> Result<()> {
     if output.metadata()?.len() != age::PADDED {
         return Err(invalid());
     }
@@ -143,21 +228,8 @@ fn check(mut output: File, row: &super::Receipt) -> Result<()> {
     }
 }
 
-fn prove(
-    root: &Path,
-    cfg: &config::Config,
-    opts: &Verify,
-    rev: &Revision,
-    binary: File,
-    input: &source::Input,
-) -> Result<()> {
-    let row = &rev.receipt;
-    let path = root
-        .join("sealed")
-        .join(cfg.id.to_string())
-        .join(rev.name(&cfg.owner)?)
-        .join("record.age");
-    let encrypted = ciphertext(&path, &row.ciphertext_sha256)?;
+fn prove(opts: &Verify, target: &Target, binary: File, input: &source::Input) -> Result<()> {
+    let encrypted = ciphertext(&target.path, &target.ciphertext_sha256)?;
     // This one-shot host command will process a private key. Do not leave
     // the parent eligible for a core dump, even on abnormal termination.
     // SAFETY: PR_SET_DUMPABLE takes an integer flag, no pointers.
@@ -169,13 +241,10 @@ fn prove(
     lease.read_exact(&mut bytes)?;
     input.check_reader(&lease)?;
     let output = decrypt(&binary, &encrypted, native(&bytes)?)?;
-    check(output, row)?;
+    check(output, &target.binding)?;
     input.check_reader(&lease)?;
     input.check(&opts.identity)?;
-    if age::verify(&path)? != row.ciphertext_sha256 {
-        return Err(invalid());
-    }
-    Ok(())
+    target.check_digest()
 }
 
 pub(super) fn run(
@@ -184,18 +253,15 @@ pub(super) fn run(
     cfg: &config::Config,
     args: &[String],
 ) -> Result<()> {
-    let opts=Verify::try_parse_from(args).map_err(|_|Error::Refused("sealed verify REVISION --identity ABS --age ABS --age-sha256 HEX {-n | --confirm PLAN}".into()))?;
-    let revision = receipts(root, cfg.id)?
-        .into_iter()
-        .find(|r| r.receipt.revision == opts.revision)
-        .ok_or_else(|| Error::Refused("sealed revision not found".into()))?;
+    let opts=Verify::try_parse_from(args).map_err(|_|Error::Refused("sealed verify REVISION [--kit-source UUID --slot SLOT --ciphertext-sha256 HEX] --identity ABS --age ABS --age-sha256 HEX {-n | --confirm PLAN}".into()))?;
+    let revision = Target::select(root, cfg, &opts)?;
     let input = source::Input::inspect(root, registry, &opts.identity)?;
     require!(
         input.stamp.len <= 16384,
         "expected one native age identity up to 16 KiB"
     );
     let binary = age::helper(&opts.age, &opts.age_sha256, &input)?;
-    let review = json!({"action":"sealed_verify","workspace":cfg.id,"revision":opts.revision,"ciphertext_sha256":revision.receipt.ciphertext_sha256,"recipient_sha256":revision.receipt.recipient_sha256,"age_sha256":opts.age_sha256,"effect":"Use one private identity on this host to authenticate the complete record. No plaintext release, export or guest grant."});
+    let review = json!({"action":"sealed_verify","workspace":cfg.id,"source":revision.binding.workspace,"restored_kit":revision.restored,"revision":opts.revision,"ciphertext_sha256":revision.ciphertext_sha256,"recipient_sha256":revision.recipient_sha256,"age_sha256":opts.age_sha256,"effect":"Use one private identity on this host to authenticate the complete record. No plaintext release, export or guest grant."});
     let cursor = audit::operation_cursor(root, cfg.id, opts.revision, Operation::Verify)?;
     let plan = config::digest(&(
         cfg,
@@ -214,7 +280,7 @@ pub(super) fn run(
         return Err(Error::Refused("sealed verification review expired".into()));
     }
     let intent = Intent::begin(root, cfg, opts.revision, Operation::Verify)?;
-    prove(root, cfg, &opts, &revision, binary, &input).map_err(|_| invalid())?;
+    prove(&opts, &revision, binary, &input).map_err(|_| invalid())?;
     intent.complete()?;
     actions::output(&json!({"revision":opts.revision,"verified":true}))
 }
@@ -222,19 +288,12 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sealed::Receipt;
     #[test]
     fn authenticated_content_must_belong_to_this_receipt_and_have_exact_padding() {
-        let row = Receipt {
-            version: 1,
+        let row = Binding {
             workspace: Uuid::from_u128(1),
-            generation: 1,
             slot: "schema".into(),
             revision: Uuid::from_u128(2),
-            captured_unix: 123,
-            recipient_sha256: String::new(),
-            age_sha256: String::new(),
-            ciphertext_sha256: String::new(),
             portable: false,
         };
         let mut header = json!({"version":1,"workspace":row.workspace,"slot":"schema","revision":row.revision,"length":LIMIT,"portable":false});

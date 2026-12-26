@@ -1498,6 +1498,19 @@ Install the exact approved image first when one is named. For staged tools, add 
 
 **After an interruption:** check `bay status --id UUID` for the reviewed UUID before retrying. A published workspace missing its registration needs `bay registry backfill -n` and separate approval. A pre-publication failure can leave unused immutable objects and private staging data, not a second running Bay. Recovered `kit-records/` under the host workspace record holds the inventory, `policy.json` and any `<revision>.age` files. These are inert, not agent files, reissued grants or newly exportable sealed revisions. Keep the original kit; later workspace exports do not carry this directory.
 
+**Check one recovered input** while the new Draft is stopped. Use `inventory.source` and the matching `inventory.sealed[]` revision and `ciphertext_sha256` from the independently signature-verified `bay kit verify` result, not from a local directory listing. Get the original slot from your trusted source records.
+
+```sh
+bay sealed verify "$revision" --id fresh --kit-source "$source_uuid" --slot schema \
+  --ciphertext-sha256 "$ciphertext_digest" --identity /private/recovery.key \
+  --age /usr/bin/age --age-sha256 "$pin" -n
+bay sealed verify "$revision" --id fresh --kit-source "$source_uuid" --slot schema \
+  --ciphertext-sha256 "$ciphertext_digest" --identity /private/recovery.key \
+  --age /usr/bin/age --age-sha256 "$pin" --confirm "$plan"
+```
+
+The [same native identity rules](#keep-an-encrypted-input-outside-the-workspace) apply. Bay checks the exact encrypted copy and the **original** UUID inside it. The **new** UUID owns the audit record, not the input or an export permission. `sealed list` does not acquire an entry. This command checks the supplied pin, not the kit signature; always verify the signed kit separately.
+
 ## Rebuild a toolchain
 
 `bay recipe --id demo` prints a versioned Linux TOML recipe for the current provider, pinned image and staged OMP, Pi and Gents binaries. Save it **outside** the project. The recipe contains no installer, account or executable bytes. On another computer, prepare the same provider and place independently approved standalone binaries in a private directory named by their SHA-256 digests.

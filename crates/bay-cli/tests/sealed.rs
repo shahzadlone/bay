@@ -445,23 +445,59 @@ fn native_age_configuration_kit_has_only_reviewed_portable_ciphertext() {
         assert!(lab.audit().iter().any(|e| e["operation"] == "export"
             && e["revision"] == revision
             && e["outcome"] == "completed"));
+        // An older signer can explicitly repeat accepted triggers. The original
+        // signed review is retained, even though restore normalizes the list.
+        let raw = bay_transfer::open_settings(&lab.root, &key, &signer, &kit).unwrap();
+        let split = raw.iter().position(|b| *b == b'\n').unwrap();
+        let mut header: Value = serde_json::from_slice(&raw[..split]).unwrap();
+        header["inventory"]["checkpoints"]["before_write"] =
+            serde_json::json!(vec!["peer-accept"; 76000]);
+        let mut payload = serde_json::to_vec(&header).unwrap();
+        payload.extend_from_slice(&raw[split..]);
+        let large = base.join("large.kit");
+        bay_transfer::seal_settings(
+            &lab.root,
+            &key,
+            &bay_transfer::settings_key_id(&lab.root, &key).unwrap(),
+            &signing,
+            &signer,
+            &payload,
+            (&File::open(base).unwrap(), &large),
+        )
+        .unwrap();
         let restore = [
             "kit",
             "restore",
             "recovered",
-            text(&kit),
+            text(&large),
             "--key",
             text(&key),
             "--signer",
             &signer,
         ];
-        let plan: Value = serde_json::from_str(&lab.ok(&restore)).unwrap();
-        let new = lab.ok(&[
+        let destination = Lab::new(tools.join("age"));
+        let mut original = restore;
+        original[2] = "ordinary";
+        original[3] = text(&kit);
+        let first: Value = serde_json::from_str(&destination.ok(&original)).unwrap();
+        let ordinary = destination.ok(&[
+            &original[..],
+            &["--confirm", first["plan_id"].as_str().unwrap()],
+        ]
+        .concat());
+        assert_eq!(destination.ok(&["sealed", "list", "--id", &ordinary]), "[]");
+        let plan: Value = serde_json::from_str(&destination.ok(&restore)).unwrap();
+        let new = destination.ok(&[
             &restore[..],
             &["--confirm", plan["plan_id"].as_str().unwrap()],
         ]
         .concat());
-        let records = lab.root.join("workspaces").join(&new).join("kit-records");
+        let records = destination
+            .root
+            .join("workspaces")
+            .join(&new)
+            .join("kit-records");
+        assert!(records.join("inventory.json").metadata().unwrap().len() > 1 << 20);
         let body = records.join(format!("{revision}.age"));
         let opened = decrypt(&lab.binary, &identity_path, &body);
         assert!(opened.status.success());
@@ -472,7 +508,111 @@ fn native_age_configuration_kit_has_only_reviewed_portable_ciphertext() {
         assert_eq!(header["length"], DATA.len());
         assert_eq!(&parts.next().unwrap()[..DATA.len()], DATA);
         assert_eq!(fs::read_dir(records).unwrap().count(), 3);
-        assert_eq!(lab.ok(&["sealed", "list", "--id", &new]), "[]");
+        assert_eq!(destination.ok(&["sealed", "list", "--id", &new]), "[]");
+        let signed: Value = serde_json::from_str(&destination.ok(&[
+            "kit",
+            "verify",
+            text(&large),
+            "--key",
+            text(&key),
+            "--signer",
+            &signer,
+        ]))
+        .unwrap();
+        let source = signed["inventory"]["source"].as_str().unwrap();
+        let digest = signed["inventory"]["sealed"][0]["ciphertext_sha256"]
+            .as_str()
+            .unwrap();
+        let verify = [
+            "sealed",
+            "verify",
+            revision,
+            "--id",
+            &new,
+            "--identity",
+            text(&identity_path),
+            "--age",
+            text(&lab.binary),
+            "--age-sha256",
+            &lab.digest,
+        ];
+        let extra = [
+            "--kit-source",
+            source,
+            "--slot",
+            "schema",
+            "--ciphertext-sha256",
+            digest,
+        ];
+        let mut normal = verify;
+        normal[4] = &ordinary;
+        let reviewed: Value =
+            serde_json::from_str(&destination.ok(&[&normal[..], &extra, &["-n"]].concat()))
+                .unwrap();
+        let flags = ["--confirm", reviewed["plan_id"].as_str().unwrap()];
+        assert!(
+            !destination
+                .run(&[&verify[..], &extra, &flags].concat())
+                .status
+                .success()
+        );
+        destination.ok(&[&normal[..], &extra, &flags].concat());
+        let proof =
+            |pins: &[&str], flags: &[&str]| destination.run(&[&verify[..], pins, flags].concat());
+        assert!(!proof(&[], &["-n"]).status.success());
+        for missing in [0, 2, 4] {
+            let mut partial = extra.to_vec();
+            partial.drain(missing..missing + 2);
+            assert!(!proof(&partial, &["-n"]).status.success());
+        }
+        for (at, bad) in [
+            (1, new.as_str()),
+            (
+                5,
+                "0000000000000000000000000000000000000000000000000000000000000000",
+            ),
+        ] {
+            let mut wrong = extra;
+            wrong[at] = bad;
+            assert!(!proof(&wrong, &["-n"]).status.success());
+        }
+        let mut wrong = extra;
+        wrong[3] = "other";
+        let preview = |pins: &[&str]| -> Value {
+            let out = proof(pins, &["-n"]);
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            serde_json::from_slice(&out.stdout).unwrap()
+        };
+        let old = preview(&wrong);
+        assert!(
+            !proof(&wrong, &["--confirm", old["plan_id"].as_str().unwrap()])
+                .status
+                .success()
+        );
+        let reviewed = preview(&extra);
+        assert_eq!(reviewed["review"]["source"], lab.id);
+        assert_eq!(reviewed["review"]["workspace"], new);
+        let flags = ["--confirm", reviewed["plan_id"].as_str().unwrap()];
+        let saved = fs::read(&body).unwrap();
+        fs::write(&body, b"truncated").unwrap();
+        assert!(!proof(&extra, &flags).status.success());
+        fs::write(&body, saved).unwrap();
+        let result = proof(&extra, &flags);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(!proof(&extra, &flags).status.success());
+        assert_eq!(destination.ok(&["sealed", "list", "--id", &new]), "[]");
+        let audit = destination.ok(&["sealed", "audit", "--id", &new]);
+        assert!(
+            audit.contains("completed") && !audit.contains("schema") && !audit.contains(digest)
+        );
         fs::remove_file(&kit).unwrap();
         assert!(!lab.run(&confirm).status.success());
         let withdraw = ["sealed", "withdraw", revision, "--id", &lab.id];

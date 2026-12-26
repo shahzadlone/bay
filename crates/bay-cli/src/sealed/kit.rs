@@ -40,6 +40,74 @@ pub(crate) struct Object {
     bytes: usize,
 }
 
+pub(super) fn restored_digest(path: &Path) -> Result<String> {
+    use std::os::unix::fs::MetadataExt;
+    let pin = source::pin(path)?;
+    let m = pin.metadata()?;
+    require!(
+        m.uid() == rustix::process::geteuid().as_raw()
+            && matches!(m.mode() & 0o7777, 0o600 | 0o400),
+        "unsafe restored ciphertext"
+    );
+    age::digest(&mut source::read_handle(&pin)?, age::ENVELOPE_MAX)
+}
+
+// The local inventory is a consistency check, not a trust root. The caller
+// supplies the source and ciphertext pin from an independently verified kit.
+pub(super) fn restored(
+    ws: &Path,
+    source_id: Uuid,
+    revision: Uuid,
+    expected: &str,
+) -> Result<(PathBuf, String)> {
+    #[derive(Deserialize)]
+    struct Review {
+        inventory: Inventory,
+    }
+    #[derive(Deserialize)]
+    struct Inventory {
+        source: Uuid,
+        sealed: Vec<Object>,
+    }
+    let dir = ws.join("kit-records");
+    super::local_dir(&File::open(ws)?, &dir)?;
+    // The signed kit can be 32 MiB. Its restore review adds summaries and
+    // short labels; it is not an ordinary 1 MiB workspace metadata file.
+    use std::os::unix::fs::MetadataExt;
+    const MAX_REVIEW: u64 = 33 << 20;
+    let pin = source::pin(&dir.join("inventory.json"))?;
+    let meta = pin.metadata()?;
+    require!(
+        meta.uid() == rustix::process::geteuid().as_raw()
+            && meta.mode() & 0o077 == 0
+            && meta.len() <= MAX_REVIEW,
+        "unsafe or oversized kit inventory"
+    );
+    let mut input = source::read_handle(&pin)?.take(MAX_REVIEW + 1);
+    let review: Review = serde_json::from_reader(std::io::BufReader::new(&mut input))
+        .map_err(|_| Error::Refused("invalid restored inventory".into()))?;
+    require!(input.limit() > 0, "oversized kit inventory");
+    let mut selected = review
+        .inventory
+        .sealed
+        .iter()
+        .filter(|item| item.revision == revision);
+    let item = selected
+        .next()
+        .ok_or_else(|| Error::Refused("revision not in restored kit".into()))?;
+    let path = dir.join(format!("{revision}.age"));
+    require!(
+        review.inventory.source == source_id
+            && selected.next().is_none()
+            && item.ciphertext_sha256 == expected
+            && bay_core::valid_digest(&item.recipient_sha256)
+            && source::pin(&path)?.metadata()?.len() == item.bytes as u64
+            && restored_digest(&path)? == expected,
+        "restored ciphertext or source does not match the verified kit"
+    );
+    Ok((path, item.recipient_sha256.clone()))
+}
+
 pub(crate) struct Selection {
     pub objects: Vec<Object>,
     paths: Vec<PathBuf>,
