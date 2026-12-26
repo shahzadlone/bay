@@ -900,6 +900,8 @@ For a trusted host UI, launch `bay adapter transfer --resume TRANSFER_ID --key K
 
 On a lost reply reconnect with identical arguments and inspect again. Bay compares the expected verified offset under the journal lock. An old offset, cancelled journal or already published copy refuses advancement. A torn chunk resumes only after checking its existing bytes. For large sequential copies prefer `bay transfer --resume`: every independent step rechecks the earlier prefix.
 
+Keep paths and keys stable for the entire copy. Before reporting `paused`, Bay checks the staged prefix again, including previously verified chunks. A conflicting destination, redirected output directory, replaced journal, changed key or damaged prefix can leave bytes on disk **without a progress acknowledgment**. Inspect the original transfer before retrying. Do not discard either source or journal on a failed response.
+
 If `phase` is `paused` **or the final reply was lost**, retry with `--resume` and the same inputs. Keep the private `.bay-transfer-ID` directory beside the archive. Its sealed manifest lets Bay verify the completed destination and return `complete` with zero additional bytes copied. Removing the receipt after completion disables replay but not standalone Verify or Import. Changing the original, substituting another destination or losing the receipt requires independent inspection. A committed destination is never overwritten.
 
 `bay transfer` copies a full archive, not a standalone delta or an owner-bound move. It does not move a writer or copy the key. Use `export --base` and `combine` below for incremental backups. A second file on the same disk is **not** an independent backup.

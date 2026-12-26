@@ -338,6 +338,98 @@ def journal_fixture(bay, base):
     return env, run, wid, ws, session
 
 
+def transfer_cut(bay, base, change):
+    # Resume one chunk, then change an already verified input at the
+    # destination data-sync boundary, before Bay can report a paused copy.
+    env, run, wid, ws, _ = journal_fixture(bay, base)
+    (ws / 'project/data').write_bytes(os.urandom(3 << 20))
+    run('keygen', 'copy-key')
+    run('export', '--id', wid, '--key', 'copy-key', '--out', 'archive')
+    (base / 'current').symlink_to(base)
+    (base / 'alternate').mkdir(mode=0o700)
+    args = ['transfer', '--key', 'copy-key', '--out', 'current/destination', 'archive',
+            '--sha256', sha256((base / 'archive').read_bytes()).hexdigest()]
+    first = json.loads(run(*args, '--max-chunks', '1'))
+    ident = first['transfer_id']
+    journal = base / f'.bay-transfer-{ident}'
+    args.extend(['--resume', ident])
+    script = base / 'progress.gdb'
+    script.write_text(f'''set confirm off
+set disable-randomization off
+catch syscall fdatasync
+commands
+silent
+if $rax == 0
+  python
+from pathlib import Path
+stage = Path({str(journal)!r})
+payload = stage / 'payload'
+change = {change!r}
+assert payload.stat().st_size == 2 << 20
+if change == 'prefix':
+    with payload.open('r+b') as fp:
+        byte = fp.read(1)
+        fp.seek(0)
+        fp.write(bytes([byte[0] ^ 1]))
+elif change == 'key':
+    Path('copy-key').rename('original')
+    Path('copy-key').write_bytes(bytes(32))
+    Path('copy-key').chmod(0o600)
+elif change == 'journal':
+    stage.rename('original')
+    stage.mkdir(mode=0o700)
+elif change == 'collision':
+    Path('destination').write_bytes(b'keep')
+elif change == 'parent':
+    Path('current').unlink()
+    Path('current').symlink_to('alternate')
+elif change == 'cancelled':
+    (stage / 'cancelled').touch(mode=0o600)
+else:
+    (stage / change).rename('original')
+    (stage / change).write_bytes(b'keep')
+    (stage / change).chmod(0o600)
+  end
+  echo interrupted progress\\n
+end
+continue
+end
+run
+if $_exitcode == 1
+  quit 0
+end
+quit 1
+''')
+    result = subprocess.run(['gdb', '-nx', '-batch', '-iex', 'set auto-load off', '-x', script,
+                             '--args', bay, *args, '--max-chunks', '1'],
+                            cwd=base, env=env, text=True, capture_output=True, timeout=20)
+    assert not result.returncode and 'interrupted progress' in result.stdout, result
+    assert 'verified_bytes' not in result.stdout and 'bay:' in result.stderr, result
+    original = base / 'original'
+    if change == 'collision':
+        assert (base / 'destination').read_bytes() == b'keep'
+        (base / 'destination').unlink()
+    elif change == 'parent':
+        assert not list((base / 'alternate').iterdir())
+        (base / 'current').unlink()
+        (base / 'current').symlink_to(base)
+    elif change == 'cancelled':
+        (journal / 'cancelled').unlink()
+    elif change == 'journal':
+        journal.rmdir()
+        original.rename(journal)
+    elif change == 'key':
+        original.replace(base / 'copy-key')
+    elif change == 'prefix':
+        args.append('--repair')
+    else:
+        assert (journal / change).read_bytes() == b'keep'
+        original.replace(journal / change)
+    assert not (base / 'destination').exists()
+    assert json.loads(run(*args))['phase'] == 'complete'
+    assert (base / 'destination').read_bytes() == (base / 'archive').read_bytes()
+
+
 def rotation_cut(bay, base, phase):
     env, run, wid, ws, _ = journal_fixture(bay, base)
     root = Path(env['BAY_HOME'])
@@ -434,7 +526,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, required=True)
     parser.add_argument('--sha256', required=True)
-    parser.add_argument('--rotation', action='store_true', help='only interrupt managed key rotation')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--rotation', action='store_true', help='only interrupt managed key rotation')
+    mode.add_argument('--transfer', action='store_true', help='only interrupt transfer acknowledgments')
     args = parser.parse_args()
     if not __debug__ or not os.getuid() or platform.system() != 'Linux' or platform.machine() != 'x86_64':
         parser.error('requires unprivileged Linux x86-64 without -O')
@@ -442,6 +536,12 @@ def main():
     if sha256(bay.read_bytes()).hexdigest() != args.sha256:
         parser.error('unexpected host digest')
     os.umask(0o077)
+    if args.transfer:
+        for change in ('prefix', 'key', 'journal', 'manifest', 'payload', 'collision', 'parent', 'cancelled'):
+            with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+                transfer_cut(bay, Path(tmp), change)
+            print('transfer', change, 'refused stale progress and recovered', flush=True)
+        return
     if args.rotation:
         for phase in ('cursor', 'pending', 'displaced', 'installed', 'committed'):
             with tempfile.TemporaryDirectory(dir='/tmp') as tmp:

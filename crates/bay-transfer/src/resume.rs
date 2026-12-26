@@ -208,7 +208,8 @@ impl TransferStep {
     }
 }
 
-struct Plan {
+struct Plan<'a> {
+    root: &'a Path,
     id: Uuid,
     source: File,
     size: u64,
@@ -217,8 +218,8 @@ struct Plan {
     stage: PathBuf,
 }
 
-impl Plan {
-    fn new(root: &Path, args: &Args) -> Result<Self> {
+impl<'a> Plan<'a> {
+    fn new(root: &'a Path, args: &Args) -> Result<Self> {
         let id = args.resume.or(args.begin).unwrap_or_else(Uuid::new_v4);
         if id.is_nil() {
             return Err(Error::Transfer);
@@ -237,6 +238,7 @@ impl Plan {
             return Err(Error::Output);
         }
         Ok(Self {
+            root,
             id,
             source,
             size: meta.len(),
@@ -248,11 +250,12 @@ impl Plan {
 
     fn recheck(&self, args: &Args) -> Result<()> {
         let meta = self.source.metadata()?;
+        let destination = storage::Output::resume_target(self.root, &args.out)?;
         if manifest::binding(
             self.id,
             &args.archive,
             &meta,
-            self.out.path(),
+            destination.path(),
             args.sha256.as_deref(),
         )? != self.binding
         {
@@ -298,6 +301,7 @@ fn member(dir: &File, name: impl AsRef<Path>, access: OFlags) -> Result<File> {
 struct Stage {
     dir: File,
     payload: File,
+    manifest: Metadata,
     chunks: Vec<Hash>,
     published: bool,
     cancelled: bool,
@@ -317,12 +321,14 @@ impl Stage {
         payload.sync_all()?;
         let mut file = member(&dir, MANIFEST, create | OFlags::WRONLY)?;
         manifest::seal(&mut file, key, plan.binding, &payload, &chunks)?;
+        let manifest = file.metadata()?;
         journal.install(temp)?;
         // A disconnect before the final JSON must not strand an unknown ID.
         writeln!(io::stderr().lock(), "bay transfer: --resume {}", plan.id)?;
         Ok(Self {
             dir,
             payload,
+            manifest,
             chunks,
             published: false,
             cancelled: false,
@@ -353,18 +359,55 @@ impl Stage {
             (Some(_), Some(_)) => return Err(Error::Transfer),
         };
         let mut file = member(&dir, MANIFEST, OFlags::RDONLY)?;
+        let manifest = file.metadata()?;
         let chunks = manifest::load(&mut file, key, plan.binding, &payload, plan.size)?;
         Ok(Self {
             dir,
             payload,
+            manifest,
             chunks,
             published,
             cancelled,
         })
     }
 
-    fn retire(&self, plan: &Plan, args: &Args) -> Result<Progress> {
+    fn recheck(&self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<()> {
         plan.recheck(args)?;
+        let named = plan.stage.symlink_metadata()?;
+        let opened = self.dir.metadata()?;
+        let manifest = member(&self.dir, MANIFEST, OFlags::RDONLY)?.metadata()?;
+        // A reconnect must find exactly the same journal state. Reject even
+        // dangling names rather than treating an unusable member as absent.
+        for (name, expected) in [
+            (PAYLOAD, !self.published && !self.cancelled),
+            (CANCELLED, self.cancelled),
+        ] {
+            if !expected
+                && !matches!(
+                    sys::statat(&self.dir, name, sys::AtFlags::SYMLINK_NOFOLLOW),
+                    Err(rustix::io::Errno::NOENT)
+                )
+            {
+                return Err(Error::Transfer);
+            }
+        }
+        if !named.is_dir()
+            || named.mode() & 0o077 != 0
+            || named.uid() != rustix::process::getuid().as_raw()
+            || (named.dev(), named.ino()) != (opened.dev(), opened.ino())
+            || self.manifest.ino() != manifest.ino()
+            || self.manifest.ctime() != manifest.ctime()
+            || self.manifest.ctime_nsec() != manifest.ctime_nsec()
+            || self.manifest.len() != manifest.len()
+            || *storage::key(&args.key)? != *key
+        {
+            return Err(Error::Transfer);
+        }
+        Ok(())
+    }
+
+    fn retire(&self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Progress> {
+        self.recheck(plan, args, key)?;
         self.check_name(&self.payload.metadata()?, plan)?;
         if args.cancel {
             // The rename is the decision. Persist it before reclaiming space;
@@ -517,7 +560,7 @@ impl Stage {
                     self.check(index * CHUNK, &mut bytes, &self.chunks[index as usize])?;
                 }
             }
-            plan.recheck(args)?;
+            self.recheck(plan, args, key)?;
             plan.out.require_new()?;
             self.check_name(&meta, plan)?;
             end
@@ -537,7 +580,7 @@ impl Stage {
         {
             return Err(Error::Transfer);
         }
-        plan.recheck(args)?;
+        self.recheck(plan, args, key)?;
         self.check_name(&before, plan)
     }
 
@@ -569,7 +612,12 @@ impl Stage {
         if progress.missing_bytes == 0 {
             self.finish(plan, args, key)?;
         } else {
-            plan.recheck(args)?;
+            // A paced write can outlive an earlier verified range or a path
+            // binding. Acknowledge only the prefix a reconnect would observe.
+            let paused = self.inspect(plan, args, key)?;
+            if paused.phase != "paused" || paused.verified_bytes != progress.verified_bytes {
+                return Err(Error::Transfer);
+            }
         }
         Ok(progress)
     }
@@ -602,7 +650,7 @@ pub(super) fn transfer(root: &Path, args: &Args) -> Result<Progress> {
         Stage::begin(root, args, &plan, &key)?
     };
     if stage.cancelled || (args.cancel && !stage.published) {
-        return stage.retire(&plan, args);
+        return stage.retire(&plan, args, &key);
     }
     if observe || args.cancel {
         return stage.inspect(&plan, args, &key);
