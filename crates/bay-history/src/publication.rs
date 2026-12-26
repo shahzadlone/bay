@@ -11,6 +11,35 @@ pub(super) fn interrupt(stage: &str) {
 }
 
 #[test]
+fn interrupted_collection_without_capture_is_not_a_ready_timeline() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let ws = tmp.path().join(Uuid::new_v4().to_string());
+    crate::disk::mkdir(&ws)?;
+    crate::disk::mkdir(&ws.join("project"))?;
+    save(&ws, "origin", None, None)?;
+    let id = save(&ws, "manual", None, None)?;
+    let dir = ws.join("history");
+    {
+        // Reproduce a durable retention decision before its object sweep.
+        let mut store = crate::Store::write(&ws)?;
+        store.state.rolling.clear();
+        store.state.collect = true;
+        crate::disk::commit(&dir, &store.state)?;
+    }
+    let before = fs::read(dir.join("index"))?;
+    assert!(!dir.join("capture").exists());
+    assert!(crate::index_summary(&ws)?.interrupted);
+    assert!(crate::usage(&ws)?.storage.unwrap().cleanup_pending);
+    assert!(crate::recent_events(&ws).is_err());
+    assert_eq!(before, fs::read(dir.join("index"))?);
+    crate::reconcile(&ws)?;
+    assert!(!crate::index_summary(&ws)?.interrupted);
+    assert_eq!(crate::recent_events(&ws)?.0, 1);
+    assert!(matches!(verify(&ws, &id), Err(crate::Error::Expired(_))));
+    verify(&ws, "origin")
+}
+
+#[test]
 fn interrupted_paired_reset_never_mixes_generations() -> Result<()> {
     if let Some(path) = env::var_os("BAY_TEST_RESET_WORKSPACE") {
         let ws = Path::new(&path);

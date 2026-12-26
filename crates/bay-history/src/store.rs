@@ -172,9 +172,7 @@ pub struct RecentEvent {
 /// Return a count and at most five retained events under one nonblocking lock.
 pub fn recent_events(ws: &Path) -> Result<(usize, Vec<RecentEvent>)> {
     let store = Store::open(ws, FlockOperation::NonBlockingLockShared)?;
-    if store.dir.join("capture").try_exists()? {
-        return Err(Error::Invalid("capture pending"));
-    }
+    check(!store.cleanup_pending()?, "history cleanup pending")?;
     let mut events = Vec::new();
     for (index, _) in store.retained().rev().take(5) {
         let m = store.load(index)?;
@@ -613,7 +611,7 @@ impl Store {
         };
         if write {
             store.recover_pending()?;
-            if store.state.collect || store.dir.join("capture").try_exists()? {
+            if store.cleanup_pending()? {
                 store.collect()?;
                 store.finish_capture()?;
             }
@@ -624,6 +622,18 @@ impl Store {
             )?;
         }
         Ok(store)
+    }
+
+    pub(crate) fn cleanup_pending(&self) -> Result<bool> {
+        if self.state.collect {
+            return Ok(true);
+        }
+        // A dangling marker is not evidence that publication finished.
+        match self.dir.join("capture").symlink_metadata() {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+        }
     }
 
     pub fn read(ws: &Path) -> Result<Self> {
@@ -651,7 +661,7 @@ impl Store {
             latest: state.events[last].id.clone(),
             protected: state.protected.clone(),
             retained: store.retained_count(),
-            interrupted: store.dir.join("capture").try_exists()?,
+            interrupted: store.cleanup_pending()?,
         })
     }
 

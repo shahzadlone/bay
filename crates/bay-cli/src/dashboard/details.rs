@@ -80,7 +80,7 @@ fn history(ws: &Path) -> String {
         return "History busy or unavailable · retry after the current operation".into();
     };
     let warning = if index.interrupted {
-        "\nInterrupted capture · check history before relying on it"
+        "\nInterrupted capture or cleanup · check history before relying on it"
     } else {
         ""
     };

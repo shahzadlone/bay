@@ -140,7 +140,7 @@ impl Recovery {
             rows.push(format!("Latest retained: {}", index.latest_retained));
             rows.push(format!("Protected: {}", index.protected));
             if index.interrupted {
-                rows.push("Capture interrupted; check history.".into());
+                rows.push("Interrupted capture or cleanup; check history.".into());
             }
         } else {
             rows.push("Checkpoint index busy or unavailable".into());

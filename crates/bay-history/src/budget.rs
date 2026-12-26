@@ -211,7 +211,7 @@ impl Store {
             undo_only_bytes,
             rolling_only_bytes,
             receipts: self.state.receipts.len(),
-            cleanup_pending: self.state.collect || self.dir.join("capture").try_exists()?,
+            cleanup_pending: self.cleanup_pending()?,
             available_inodes,
         })
     }
