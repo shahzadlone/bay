@@ -158,6 +158,7 @@ name = "bay-inspector-tauri"
 version = "0.1.0"
 dependencies = [
  "bay-inspector-model",
+ "gtk",
  "tauri",
  "tauri-build",
 ]

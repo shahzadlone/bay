@@ -13,7 +13,7 @@
           "identifier": "inspect",
           "description": "Only the local inspector may read the supplied snapshot.",
           "windows": ["inspector"],
-          "permissions": ["allow-snapshot"]
+          "permissions": ["allow-snapshot", "allow-announce"]
         }
       ]
     }

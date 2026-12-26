@@ -20,7 +20,7 @@
       </div>
       <div class="split">
         <h2 id="workspaces">Workspaces</h2>
-        <span id="count" role="status"></span>
+        <span id="count"></span>
       </div>
       <label class="search">
         <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -31,7 +31,7 @@
         <kbd>Ctrl F</kbd>
       </label>
     </header>
-    <div id="library" role="group" aria-labelledby="workspaces"></div>
+    <div id="library" role="listbox" aria-labelledby="workspaces"></div>
     <footer><kbd>↑</kbd> <kbd>↓</kbd> Select <kbd>Esc</kbd> Clear search</footer>
   </aside>
 
@@ -41,9 +41,10 @@
       <time id="captured"></time>
     </header>
     <p id="notice" role="status">Opening snapshot…</p>
+    <p id="selection" role="status" aria-live="polite" aria-atomic="true">&nbsp;</p>
     <article hidden>
       <header>
-        <div class="identity" aria-live="polite" aria-atomic="true">
+        <div class="identity">
           <h1 id="name"></h1>
           <span id="phase"></span>
           <span id="attention"></span>

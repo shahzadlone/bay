@@ -91,14 +91,14 @@ button {
   cursor: pointer;
 }
 button:hover { background: #1c3046; }
-button[aria-current] {
+button[aria-selected="true"] {
   background: #18394b;
   border-color: #32607b;
   border-left-color: var(--cyan);
   color: var(--cyan);
 }
 small { grid-column: 1; font-size: .82rem; color: var(--muted); }
-button[aria-current] small { color: #c7deea; }
+button[aria-selected="true"] small { color: #c7deea; }
 .warning { color: #ffd28c; background: #493825; }
 button .warning {
   grid-area: 1 / 2 / 3 / 3;
@@ -119,6 +119,14 @@ footer {
 footer kbd:last-child { margin-left: .5rem; }
 
 main:focus-visible { outline-offset: -3px; }
+#selection {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .capture {
   padding: 1.3rem var(--pad);
   border-bottom: 1px solid var(--line);
@@ -196,6 +204,6 @@ li::before {
   #share { flex-wrap: wrap; }
 }
 @media (forced-colors: active) {
-  button[aria-current] { border: 3px solid Highlight; }
+  button[aria-selected="true"] { border: 3px solid Highlight; }
   li::before { border: 2px solid CanvasText; }
 }

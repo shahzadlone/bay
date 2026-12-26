@@ -51,22 +51,23 @@ def tree_kib(pid):
     return total
 
 
-def accessibility(pid):
+def accessible_nodes(pid):
     import gi
     gi.require_version('Atspi', '2.0')
     from gi.repository import Atspi
     desktop = Atspi.get_desktop(0)
     applications = (desktop.get_child_at_index(i) for i in range(desktop.get_child_count()))
     pending = [app for app in applications if app and app.get_process_id() == pid]
-    roles = set()
     for _ in range(256):
         if not pending:
             break
         node = pending.pop()
         if node is not None:
-            roles.add(node.get_role_name())
+            yield node, node.get_role_name()
             pending.extend(node.get_child_at_index(i) for i in range(min(128, node.get_child_count())))
-    return sorted(roles)
+
+def accessibility(pid):
+    return sorted({role for _, role in accessible_nodes(pid)})
 
 
 def capture(binary, out, scale, data):
@@ -155,11 +156,18 @@ def capture(binary, out, scale, data):
             child.wait()
 
 
+def arguments(argv):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--orca', action='store_true', help='require spoken selection and search focus via Orca')
+    parser.add_argument('out', type=Path)
+    parser.add_argument('binary', type=Path, nargs='+')
+    return parser.parse_args(argv)
+
+
 def main():
-    p=argparse.ArgumentParser()
-    p.add_argument('out', type=Path)
-    p.add_argument('binary',type=Path,nargs='+')
-    args = p.parse_args()
+    if not __debug__ or os.geteuid() == 0:
+        raise SystemExit("run the inspector comparison unprivileged without -O")
+    arguments(sys.argv[1:])
     # Never use a preexisting session bus, credentials, home or display.
     with tempfile.TemporaryDirectory() as home:
         env = {k:os.environ[k] for k in ('PATH','LD_LIBRARY_PATH','XDG_DATA_DIRS') if k in os.environ}
@@ -167,7 +175,7 @@ def main():
         subprocess.run(['xvfb-run','-a','-s','-screen 0 2304x1620x24 -nolisten tcp',
                         'dbus-run-session','--',sys.executable,'-IB','-c',
                         'import runpy,sys; runpy.run_path(sys.argv[1])["exercise"](sys.argv[2:])',
-                        __file__, str(args.out), *map(str, args.binary)], check=True, env=env, timeout=120)
+                        __file__, *sys.argv[1:]], check=True, env=env, timeout=120)
 
 
 def exercise(argv):
@@ -175,17 +183,120 @@ def exercise(argv):
     gi.require_version('Gdk','3.0')
     from gi.repository import Gdk
     Gdk.init([])
-    p=argparse.ArgumentParser()
-    p.add_argument('out', type=Path)
-    p.add_argument('binary',type=Path,nargs='+')
-    args=p.parse_args(argv)
+    args = arguments(argv)
     args.out.mkdir(mode=0o700,parents=True,exist_ok=True)
     data=json.dumps(fixture()).encode()
+    if args.orca:
+        sample = fixture()
+        for suffix in ('1', '2'):
+            sample['rows'].append(dict(sample['rows'][-1], name='unavailable',
+                                       id='11111111-1111-4111-8111-11111111111' + suffix))
+        return screen_reader(args.binary, json.dumps(sample).encode())
     for binary in args.binary:
         malformed=subprocess.run([binary.resolve()],input=b'{',capture_output=True,timeout=5)
         assert malformed.returncode != 0
         for scale in (1,2):
             capture(binary.resolve(),args.out,scale,data)
+
+def screen_reader(binaries, data):
+    from contextlib import ExitStack
+    from re import findall
+
+    def start(stack, command, **kwargs):
+        process = stack.enter_context(subprocess.Popen(command, **kwargs))
+        stack.callback(process.terminate)
+        return process
+
+    log = Path.home() / 'speech.log'
+    os.environ.update(GTK_A11Y='1', GSETTINGS_BACKEND='memory', LIBGL_ALWAYS_SOFTWARE='1',
+                      WEBKIT_DISABLE_DMABUF_RENDERER='1', XDG_SESSION_TYPE='x11')
+    with ExitStack() as stack:
+        start(stack, ['openbox', '--sm-disable'])
+        reader = start(stack, ['orca', '--debug', '--debug-file', str(log)])
+
+        def expect(*words, startup=False):
+            speech = ''
+            deadline = time.monotonic() + 10
+            while reader.poll() is None and time.monotonic() < deadline:
+                if log.exists():
+                    text = log.read_text(errors='replace')[offset:]
+                    if startup and 'Starting Atspi main event loop' in text:
+                        return
+                    speech = ' '.join(findall(r"SPEECH OUTPUT: '([^']*)'", text)).lower()
+                    if not startup and all(word in speech for word in words):
+                        print(json.dumps(dict(renderer=binary.name, announced=words)), flush=True)
+                        return
+                time.sleep(.1)
+            raise RuntimeError(('Orca did not announce', words, reader.poll(),
+                                log.read_text(errors='replace')[-700:] if startup and log.exists() else speech[-300:]))
+
+        offset = 0
+        expect(startup=True)
+        for binary in binaries:
+            with ExitStack() as client, tempfile.TemporaryFile() as snapshot:
+                snapshot.write(data)
+                snapshot.seek(0)
+                app = start(client, [binary.resolve()], stdin=snapshot)
+                def x(*args):
+                    return subprocess.check_output(['xdotool', *args], text=True, timeout=10).strip()
+                window = x('search', '--sync', '--all', '--onlyvisible', '--pid', str(app.pid),
+                           '--name', '^Bay Inspector$').splitlines()[0]
+                x('windowactivate', '--sync', window)
+                def verify(name, focus):
+                    from gi.repository.Atspi import StateType
+                    deadline = time.monotonic() + 8
+                    while time.monotonic() < deadline:
+                        selected, headings, fields = [], [], []
+                        for node, role in accessible_nodes(app.pid):
+                            if role not in ('entry', 'heading', 'list item', 'option'):
+                                continue
+                            states = node.get_state_set()
+                            label = node.get_name() or ''
+                            focused = states.contains(StateType.FOCUSED)
+                            if role == 'entry' and states.contains(StateType.ENABLED) and states.contains(StateType.SENSITIVE):
+                                fields.append((label, focused))
+                            if role == 'heading':
+                                headings.append(label)
+                            if states.contains(StateType.SELECTED):
+                                selected.append((label, focused))
+                        if fields == [('Find a workspace by name or UUID', focus == 'search')]:
+                            if name is None:
+                                if not selected and headings == ['Workspaces']:
+                                    return
+                            elif (name in headings and len(selected) == 1
+                                  and selected[0][0].startswith('Selected: ' + name + ',')
+                                  and selected[0][1] == (focus == 'row')):
+                                return
+                        time.sleep(.1)
+                    raise RuntimeError((binary.name, name, focus, fields, selected, headings))
+
+                verify('atlas', None)
+                for key, words, name, focus in [
+                        ('ctrl+f', ['find a workspace'], 'atlas', 'search'),
+                        ('Return', ['selected: atlas, live, running'], 'atlas', 'row'),
+                        ('Down', ['selected: birch, draft, stopped, needs attention'], 'birch', 'row'),
+                        ('Up', ['selected: atlas, live, running'], 'atlas', 'row'),
+                        ('ctrl+f', ['find a workspace'], 'atlas', 'search')]:
+                    offset = len(log.read_text(errors='replace'))
+                    x('key', key)
+                    expect(*words)
+                    verify(name, focus)
+                offset = len(log.read_text(errors='replace'))
+                x('type', '--delay', '90', 'zzzz')
+                expect('no matching workspaces')
+                verify(None, 'search')
+                offset = len(log.read_text(errors='replace'))
+                x('key', '--repeat', '4', 'BackSpace')
+                expect('selected: atlas, live, running')
+                verify('atlas', 'search')
+                for suffix in ('1', '2'):
+                    ident = '11111111-1111-4111-8111-11111111111' + suffix
+                    offset = len(log.read_text(errors='replace'))
+                    x('key', 'ctrl+a')
+                    x('type', '--delay', '15', ident)
+                    expect('selected: unavailable, draft, unknown, needs attention, uuid ' + ident)
+                    verify('unavailable', 'search')
+
 
 if __name__=='__main__':
     main()

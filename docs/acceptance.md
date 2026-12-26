@@ -6,6 +6,10 @@
 
 ## Development checks outside the frozen kit
 
+**W4/W5 · Partial · Linux x86-64 `51df72a801` and `182e73f2d0`.** Run `cargo test --offline --locked -p bay-entry --lib` and `cargo test --offline --locked -p bay-cli --test groups --test adapter -- group_check cold_group_and_adapter`. Fresh OMP checks refused non-directory, read-only and missing-under-read-only session and marker destinations; an existing writable bucket under a read-only root passed without creating a journal. These are cold prerequisites, not actual harness launches.
+
+For [managed conversation rotation](reference/rust.md#save-and-bring-back-work), run `cargo test --offline --locked -p bay-cli --test draft -- managed_key_ managed_session_ encrypted_conversation_is_separate` and `cargo test --offline --locked -p bay-cli --bin bay -- sealed::keys sealed::automatic`. Disposable registries covered small and framed Pi snapshots, mixed generations, stale and swapped inputs, ancestry, immediate key loss and reconstructed interruption states on both sides of replacement. Old ciphertext stayed readable with its original key. This does not establish power-loss durability or revoke old copies.
+
 **W3 · Partial · boolean sealed operation.** Linux debug host `c55ade1bb4c1f3be449633d52723532ba288ad8430f32dcd22e40e2cb5cac989`. Run the native age tests below and `cargo test -p bay-cli --locked --bin bay -- sealed::`. Seven integration and six unit cases passed. Valid, missing, wrong-type and extra-field records produced single booleans. Changed input and verification tokens could not authorize validation. A held writer consumed an incomplete intent; after seven completed attempts the next preview was refused. The tests checked redaction, duplicate keys, unsupported rules, negative zero and integer bounds. No guest route or arbitrary schema engine is qualified.
 
 **W3 · Partial · restored sealed inputs.** Linux debug host `ab38c9de9bd1d80af387e5b90aa06dae6d4c9a0eb089961a514aa8820f5fc58b`. The native age command below now covers two disposable registries on one machine. Both an ordinary signed kit and a signed review over 1 MiB restored and verified with the original source UUID and independently checked ciphertext digest. A review for one recovered Draft failed on another. Missing pins, wrong source, wrong slot, damaged ciphertext and replay failed. Neither Draft acquired a sealed revision. The clean-host `configuration_kit` test also passed. This is not a physical host transfer.
@@ -345,7 +349,16 @@ python3 -IB tools/inspector/compare.py "$(mktemp -d)" \
   tools/inspector/target/debug/bay-inspector-tauri
 ```
 
-Keep the console as the default. WebKit exposed more to accessibility software but consumed substantially more memory here. Neither client is qualified for screen-reader navigation, system contrast modes, other operating systems, live refresh or reviewed actions. There is no controller connection to grant or replay an approval.
+Keep the console as the default. WebKit exposed more to accessibility software but consumed substantially more memory here. Neither client is qualified for general screen-reader navigation, system contrast modes, other operating systems, live refresh or reviewed actions. There is no controller connection to grant or replay an approval.
+
+**Reader follow-up · Partial.** The table above measures the earlier `1674779` prototypes. With Orca 51.2, AT-SPI 2.62.2 and Openbox in an isolated X11 session, WebKitGTK build `137d776499c2accdc3fb56c0f74e0f7f59c31061e427f4dd7abc816aa4c53376` passed the focused search and selection drill below. The native Iced probe failed: no accessible search field, selected option or detail heading. Do not infer toolkit selection or platform support.
+
+```sh
+python3 -IB tools/inspector/compare.py --orca "$(mktemp -d)" \
+  tools/inspector/target/debug/bay-inspector-tauri
+```
+
+The reader drill uses synthetic data only. It checks Orca's speech output log, not audio-device playback. The enabled search field, focused option, selection and detail heading are checked separately through the application's accessibility tree. **Ctrl+F**, **Enter**, **Down**, **Up** announced name, Live/Draft, phase and attention. No-match search removed the selection and heading. Backspace restored the announcement without moving focus. Two identical labels were distinguishable by UUID. On Linux the local inspector can request an accessibility announcement only for a supplied snapshot row or a fixed empty state; it cannot supply arbitrary speech or control a Bay.
 
 ### Daily v3: independent transport and model scores
 

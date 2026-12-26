@@ -2,6 +2,24 @@
 
 const byId = id => document.getElementById(id);
 const query = byId("query");
+const selection = byId("selection").firstChild;
+
+let lastMessage = "";
+let lastId = null;
+let announcement;
+function announce(message, id = null) {
+  if (message === lastMessage && id === lastId) return;
+  lastMessage = message;
+  lastId = id;
+  clearTimeout(announcement);
+  selection.data = "\u00a0";
+  if (!message) return;
+  announcement = setTimeout(async () => {
+    if (document.activeElement !== query) return;
+    const spoken = await window.__TAURI__.core.invoke("announce", { id }).catch(() => false);
+    if (!spoken && message === lastMessage && id === lastId) selection.data = message;
+  }, 250);
+}
 const library = byId("library");
 const notice = byId("notice");
 const details = document.querySelector("article");
@@ -32,8 +50,12 @@ function inspect({ captured, rows }) {
   byId("captured").dateTime = captured;
   byId("captured").textContent = `Captured ${captured.replace("T", " ").replace(/Z$/, " UTC")}`;
 
+  const counts = new Map();
+  for (const { name } of rows) counts.set(name, (counts.get(name) || 0) + 1);
   const entries = rows.map(row => {
     const button = document.createElement("button");
+    button.setAttribute("role", "option");
+    button.setAttribute("aria-selected", "false");
     button.tabIndex = -1;
     button.append(text("strong", row.name), text("small", `${row.mode} · ${row.phase}`));
     if (row.attention) {
@@ -43,7 +65,11 @@ function inspect({ captured, rows }) {
       flag.setAttribute("aria-label", flag.title);
       button.append(flag);
     }
-    const entry = { row, button, name: row.name.toLowerCase() };
+    const identity = counts.get(row.name) > 1 ? `, UUID ${row.id}` : "";
+    const label = `${row.name}, ${row.mode}, ${row.phase}${row.attention ? ", needs attention" : ""}${identity}`;
+    if (identity) button.append(text("small", row.id));
+    button.setAttribute("aria-label", label);
+    const entry = { row, button, label, name: row.name.toLowerCase() };
     button.addEventListener("click", () => select(entry, true));
     return entry;
   });
@@ -55,15 +81,20 @@ function inspect({ captured, rows }) {
     if (!entry) return;
     if (entry !== selected) {
       if (selected) {
-        selected.button.removeAttribute("aria-current");
+        selected.button.setAttribute("aria-selected", "false");
+        selected.button.setAttribute("aria-label", selected.label);
         selected.button.tabIndex = -1;
       }
       selected = entry;
-      entry.button.setAttribute("aria-current", "true");
+      entry.button.setAttribute("aria-selected", "true");
+      entry.button.setAttribute("aria-label", `Selected: ${entry.label}`);
       entry.button.tabIndex = 0;
       describe(entry.row);
       main.scrollTop = 0;
     }
+    // Filtering, including recovery from zero matches, keeps focus in search.
+    const message = !focus && document.activeElement === query ? `Selected: ${entry.label}` : "";
+    announce(message, entry.row.id);
     if (focus) entry.button.focus({ preventScroll: true });
     entry.button.scrollIntoView({ block: "nearest" });
   }
@@ -79,7 +110,9 @@ function inspect({ captured, rows }) {
     notice.hidden = visible.length > 0;
     details.hidden = !notice.hidden;
     if (details.hidden) {
-      notice.textContent = entries.length ? "No matching workspaces. Press Esc to clear the search." : "No workspaces in this snapshot.";
+      const message = entries.length ? "No matching workspaces. Press Esc to clear the search." : "No workspaces in this snapshot.";
+      if (notice.textContent !== message) notice.textContent = message;
+      announce(message);
       main.scrollTop = 0;
     } else {
       select(visible.includes(selected) ? selected : visible[0], false);
