@@ -23,6 +23,16 @@ enum Mode {
     Fork,
 }
 
+const FILES_ONLY: &[(Mode, &str, [&str; 3])] = &[(
+    Mode::Workspace,
+    "Workspace only",
+    [
+        "Replace project files and Git metadata.",
+        "Keep private home, conversations and selection unchanged.",
+        "LIVE replaces host files. Stop external writers first.",
+    ],
+)];
+
 const OPTIONS: &[(Mode, &str, [&str; 3])] = &[
     (
         Mode::Workspace,
@@ -79,7 +89,7 @@ where
 {
     let size @ (width, height) = terminal::size()?;
     require!(
-        width >= 79 && height >= 12,
+        (width >= 79 || (width >= 60 && options.len() == 1)) && height >= 12,
         "Enlarge terminal to review options"
     );
     let mut out = io::stdout().lock();
@@ -98,10 +108,14 @@ where
             writeln!(out, " {line}\r")?;
         }
         writeln!(out, " {hint}\r")?;
-        write!(
-            out,
-            " Hover or j/k for details / click or Enter previews / Esc cancels"
-        )?;
+        if options.len() == 1 {
+            write!(out, " Click or Enter previews / Esc cancels")?;
+        } else {
+            write!(
+                out,
+                " Hover or j/k for details / click or Enter previews / Esc cancels"
+            )?;
+        }
         out.flush()?;
         loop {
             let event = super::super::modal_event()?;
@@ -310,10 +324,18 @@ pub(super) fn confirm_pages(
 }
 
 pub(super) fn review(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<String> {
+    let (options, hint) = if terminal::size()?.0 < 79 {
+        (
+            FILES_ONLY,
+            "Enlarge to 79x12 for conversation or fork options.",
+        )
+    } else {
+        (OPTIONS, "External key? Use the CLI with --key.")
+    };
     let Some((mode, title)) = choose(
         &format!("Restore / Checkpoint #{}", point.sequence),
-        OPTIONS,
-        "External key? Use the CLI with --key.",
+        options,
+        hint,
     )?
     else {
         return Ok(" Cancelled".into());

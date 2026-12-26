@@ -188,7 +188,8 @@ def compact(ui, ident):
             assert b'Confirm ' in frame and field + b': "review-only"' in b''.join(pages)
             ui.step(ESC, QUIT)
         ui.step(b'h', b'BAY / History')
-        ui.step(b't', b'Enlarge to 79x12')
+        ui.step(b't', b'Project-relative path', b'disappear.')
+        ui.step(ESC, b'Cancelled')
         ui.step(ESC, QUIT)
         ui.step(b'l', b'Name checkpoint')
         ui.step('界'.encode(), b'\\u{754c}')
@@ -288,6 +289,62 @@ def plain(bay, base, env, ids, run):
     assert declined.returncode and not declined.stdout and b'needs a terminal' in declined.stderr
 
 
+def narrow_recovery(bay, base, env, run):
+    for width, live in ((60, True), (78, False)):
+        source = base / ('host-' + 'z' * 64 + str(width))
+        source.mkdir()
+        name = 'long-' + 'a' * 160 + '-last'
+        (source / name).write_text('original')
+        mode = ['--live'] if live else ['--allow-exchange']
+        ident = run('enroll', f'case-{width}', '--from', source, *mode, '--quiesced', '--yes')
+        project = source if live else base / 'state/workspaces' / ident.decode() / 'project'
+        item = project / name
+        item.write_text('edited')
+        warning = b'LIVE: replace host folder' if live else b'DRAFT: replace private project'
+        ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident)
+        try:
+            ui.step(None, QUIT)
+            ui.resize(width, 12)
+            ui.step(b'h', b'BAY / History')
+            if not live:
+                frame = ui.step(b'd', b'Saved host -> saved Draft', b'Any key returns', b'No Apply or Restore')
+                assert all(len(line) < width for line in frame.splitlines())
+                ui.step(b'Y', b'BAY / History')
+                assert item.read_text() == 'edited'
+            def pages(keys, digest=None):
+                frames = []
+                for _ in range(20):
+                    frame = ui.step(keys, warning, b'other key')
+                    lines = frame.replace(b'\r', b'').splitlines()
+                    assert len(lines) <= 11 and all(len(line) < width for line in lines), frame
+                    if digest:
+                        assert digest in b''.join(line.strip() for line in lines), frame
+                    counts = next(i for i, line in enumerate(lines) if line.startswith(b' +'))
+                    frames.extend(line.removeprefix(b'   | ') for line in lines[counts + 1:-1])
+                    if b'Y confirm restore' in frame:
+                        return b''.join(frames)
+                    assert b'Space next page' in frame
+                    keys = b' '
+                raise AssertionError('missing final restore approval')
+            ui.step(b'r', warning, b'Space next page')
+            ui.step(b'Y', b'Cancelled')
+            assert item.read_text() == 'edited'
+            digest = json.loads(run('restore', 'origin', '--id', ident, '--path', name, '-n'))['plan_id']
+            frame = pages(b't' + name.encode() + ENTER, digest.encode())
+            assert b'CHANGE  ' + name.encode() in frame, frame
+            if live:
+                assert str(source).encode() in frame
+            ui.step(b'Y', b'Restored path')
+            assert item.read_text() == 'original'
+            pages(b'u')
+            ui.step(b'Y', b'Undid restore')
+            assert item.read_text() == 'edited'
+            assert (source / name).read_text() == ('edited' if live else 'original')
+            ui.step(ESC, QUIT)
+        finally:
+            ui.abort()
+
+
 def mixed_history(bay, base, env, run):
     # Stage a local executable only to enroll. Never launch it or a model.
     tool = base / 'program'
@@ -302,9 +359,13 @@ def mixed_history(bay, base, env, run):
     record = dict(type='message', id='a', parentId=None, message=dict(role='user', content='private-canary'))
     path.write_text(f'{json.dumps(header)}\n{json.dumps(record)}\n')
     run('entry', 'select', sid, '--id', ident)
+    project = base / 'state/workspaces' / ident.decode() / 'project'
+    marker = project / 'note'
+    marker.write_text('before')
     saved = run('checkpoint', '--id', ident, '--label', 'covered')
     path.rename(base / 'withheld')
     missed = run('checkpoint', '--id', ident, '--label', 'missing')
+    marker.write_text('after')
     before = run('checkpoint', 'list', '--id', ident)
     ui = Console(bay, base, dict(env, TERM='dumb'), '--id', ident)
     try:
@@ -318,6 +379,24 @@ def mixed_history(bay, base, env, run):
         ui.send(b'q\r')
         assert ui.process.wait(timeout=3) == 0
         assert before == run('checkpoint', 'list', '--id', ident)
+    finally:
+        ui.abort()
+    selection = run('entry', 'status', '--id', ident)
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident)
+    try:
+        ui.step(None, QUIT)
+        ui.resize(60, 12)
+        ui.step(b'h', b'BAY / History')
+        ui.step(b'j', saved)
+        choice = ui.step(b'r', b'Workspace only', b'Enlarge to 79x12', b'Esc cancels')
+        assert all(len(line) < 60 for line in choice.splitlines())
+        ui.step(ESC, saved)
+        assert marker.read_text() == 'after'
+        ui.step(b'r', b'Workspace only')
+        ui.step(ENTER, b'CHANGE  note', b'Y confirm restore')
+        ui.step(b'Y', b'Restored project')
+        assert marker.read_text() == 'before' and not any(sessions.iterdir())
+        assert selection == run('entry', 'status', '--id', ident)
     finally:
         ui.abort()
 
@@ -412,6 +491,7 @@ def exercise(bay, base):
     assert [run('checkpoint', 'list', '--id', ident) for ident in ids] == before
     assert all(not (state / 'workspaces' / ident.decode() / 'control.sock').exists() for ident in ids)
     mixed_history(bay, base, env, run)
+    narrow_recovery(bay, base, env, run)
     print('Palette: keyboard, pointer, cancellation, resize, compact, stale row and read-only mixed History passed')
 
 

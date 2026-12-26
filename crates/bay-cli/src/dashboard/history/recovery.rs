@@ -14,8 +14,8 @@ use std::{
 fn comparison_size() -> Result<(u16, u16)> {
     let size @ (width, height) = terminal::size()?;
     require!(
-        width >= 79 && height >= 12,
-        "Enlarge to 79x12 for comparison"
+        width >= 60 && height >= 12,
+        "Enlarge to 60x12 for comparison"
     );
     Ok(size)
 }
@@ -42,6 +42,8 @@ fn display(
     } else {
         target
     };
+    // At 60x12: header, destination, scope, optional save, two digest
+    // lines, counts, two path rows, prompt and two spare terminal rows.
     let page = usize::from(height - 10);
     let mut out = io::stdout().lock();
     let save = approval.and_then(|review| review.before_save.as_ref());
@@ -81,14 +83,11 @@ fn display(
             writeln!(out, " BAY / Restore / {header}\r\n{warning}\r")?;
             writeln!(
                 out,
-                " Replace project files only. No private home, session or Git push.\r"
+                " Project only. No private home, session or Git push.\r"
             )?;
             if let Some(save) = save {
                 match save.byte_budget {
-                    Some(bytes) => writeln!(
-                        out,
-                        " Pre-restore save. Budget of {bytes} bytes may expire more.\r"
-                    )?,
+                    Some(bytes) => writeln!(out, " Save first. {bytes} B cap may expire more.\r")?,
                     None => writeln!(
                         out,
                         " Pre-restore save. Expiring by count: {}\r",
@@ -96,12 +95,17 @@ fn display(
                     )?,
                 }
             }
-            writeln!(out, " Review: {}\r", review.plan_id)?;
+            if review.plan_id.len() + 9 > cols {
+                let (left, right) = review.plan_id.split_at(32);
+                writeln!(out, " Review: {left}\r\n         {right}\r")?;
+            } else {
+                writeln!(out, " Review: {}\r", review.plan_id)?;
+            }
         } else {
             writeln!(out, " BAY / Compare / {header}\r\n{warning}\r")?;
             writeln!(
                 out,
-                " Read only. Includes Git files and metadata. No Apply or Restore.\r"
+                " Read only. Includes Git metadata. No Apply or Restore.\r"
             )?;
         }
         writeln!(
@@ -265,7 +269,7 @@ pub(super) fn review(
             " LIVE: replace host folder \"{}\". Stop external writers first.",
             path.as_os_str().as_encoded_bytes().escape_ascii()
         ),
-        None => " DRAFT: replace private project only. Host folder untouched.".into(),
+        None => " DRAFT: replace private project. Host folder untouched.".into(),
     };
     let source = if undo {
         format!("Undo receipt {id}")
