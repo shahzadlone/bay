@@ -211,7 +211,26 @@ A paired Beginning usually names the same immutable file objects twice. Bay stil
 
 **New collection: bind every control before launch.** Use the separately reviewed [attempt coordinator](../scripts/rust-daily-attempt.py) next to the frozen runner. It does not change the runner inputs. The six controls must come from one fresh attempt. Do not pass a directory of loose `bay-daily-2` receipts as evidence of a single attempt, even if their pins match. Old receipts remain historical observations only. This does not authorize a pilot or another model run on the original machine.
 
-For the independent operator, copy only `scripts/rust-daily-attempt.py` beside the matching frozen scripts. Check its separate digest below. The local rehearsal used Python 3.14. Keep the private directory and the printed attempt ID separately. A new attempt requires a new directory, never a retry in an existing one. The coordinator writes a read-only local ledger, not a cryptographic attestation. An operator who controls the machine could rewrite it. Treat the digest, custody and independent review as separate checks.
+**D6 · Independently reviewed inputs · Partial.** Copy the [offline checker](../scripts/rust-daily-evidence.py) and `scripts/rust-daily-attempt.py` beside the frozen scripts. Verify the checker (`697174068f5c7d3e82cbb47fe675cb266f97dab4cdcc4feb2b1539bed33dfd1c`), coordinator and runner independently before using them. Neither checker command launches a control. Set `archive` to the independently verified archive and `pins` to a new file in a private directory. Use the same host, tools, interpreter, CPU affinity and resource settings as the trial:
+
+```sh
+systemd-run --user --scope --quiet -p Delegate=yes -p MemoryMax=10G \
+  -p MemorySwapMax=0 -p TasksMax=2048 python3 -IB scripts/rust-daily-evidence.py prepare \
+  --kit "$KIT" --archive "$archive" --omp "$OMP" --qwen3 "$MODEL" \
+  --fixtures "$BAY_E2E_FIXTURES" --out "$pins"
+```
+
+Compare the manifest with the candidate and fixture hashes, and independently review system tools and effective limits. Keep its **approved** `pins_sha256` separately as `expected_pins`. Do not derive the expected digest from returned files after the run. Keep the printed attempt ID separately. A new attempt requires a new directory, never a retry in an existing one. After the single attempt:
+
+```sh
+python3 -IB scripts/rust-daily-evidence.py check "$receipts/attempt.jsonl" \
+  --pins "$pins" --pins-sha256 "$expected_pins" --attempt "$attempt" \
+  --kit "$KIT" --archive "$archive"
+```
+
+`check` compares each receipt's subset of eleven input hashes and all recorded limits. Exit 2 rejects mismatches; 1 means blocked; 0 means comparable execution only. Inspect `quality_status` (`correct`, `incorrect`, `not_observed`) alongside both scores, even on exit 0. Matching archive and shell bytes before and after do not attest which files ran. An operator could rewrite the ledger. Static limits are not pressure measurements. Independent provenance, recovery, workload cost and operator approval remain separate.
+
+Local Linux rehearsal: `python3 -IB tests/e2e/test_daily_card.py` passed 17 tests including consistently wrong pins, changed limits, interruption and all three quality statuses on synthetic evidence. With disposable files under the delegated scope, preparation created a 0400 manifest with the reported digest and refused reuse. No model execution or independent qualification.
 
 **Rehearsal only:** `python3 -IB tests/e2e/test_daily_card.py` (16 tests) includes swapped events between attempts with identical inner bytes, duplicate and reordered controls, failed launcher, interrupted header and admission refusal. `run --scripted-only` instead of `--qwen3 "$MODEL"` on `2673bf59` passed withdrawal and journal-cut, returned 1 with all four model controls missing, and refused reuse without changing ledger bytes. This attempt cannot be extended into a complete set.
 

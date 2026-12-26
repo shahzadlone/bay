@@ -328,6 +328,71 @@ class DailyCard(unittest.TestCase):
                 lines.append(attempt['encode'](event))
         return header['attempt'], lines
 
+    def test_evidence_check_rejects_consistently_wrong_fixtures_and_guard(self):
+        evidence = Path(attempt['__file__']).with_name('rust-daily-evidence.py')
+        shell = self.base / 'shell.tar'
+        shell.write_bytes(b'shell')
+        archive = self.base / 'archive'
+        archive.write_bytes(b'archive')
+        ledger, manifest = self.base / 'ledger', self.base / 'pins'
+        raw = []
+        for name in card['CONTROLS']:
+            with self.record(name) as outcome:
+                outcome.cleanup = 'complete'
+                if name == 'daily-v3':
+                    outcome.scores.update(parent=False, nested=True)
+            start, end = self.receipt.read_text().splitlines()
+            head = json.loads(start)
+            head['limits'].update({'memory.max': str(10 << 30), 'pids.max': '2048'})
+            if name == 'tracked-edit-only':
+                pins = dict(protocol='bay-daily-pins-1', inputs=head['inputs'], limits=head['limits'],
+                            shell=card['sha'](shell), archive=card['sha'](archive),
+                            coordinator=card['sha'](Path(attempt['__file__'])))
+            raw.append(json.dumps(head) + '\n' + end + '\n')
+        ident, lines = self.bound_attempt(raw)
+        ledger.write_bytes(b''.join(lines))
+        ledger.chmod(0o600)
+
+        def check(expected, status, digest=None):
+            manifest.write_bytes(attempt['encode'](expected))
+            manifest.chmod(0o600)
+            result = subprocess.run([sys.executable, '-IB', evidence, 'check', ledger,
+                                     '--attempt', ident, '--pins', manifest, '--kit', self.base,
+                                     '--archive', archive, '--pins-sha256', digest or card['sha'](manifest)],
+                                    capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, status, result.stderr)
+            if status == 2:
+                self.assertFalse(result.stdout)
+                self.assertNotIn(str(self.base).encode(), result.stderr)
+            else:
+                report = json.loads(result.stdout)
+                self.assertFalse(report['release_approved'])
+                self.assertEqual(report['inputs_complete'], status == 0)
+                self.assertEqual(report['ledger_sha256'], card['sha'](ledger))
+                return report
+
+        verdict = check(pins, 0)
+        self.assertEqual(verdict['model_correct'], dict(parent=False, nested=True))
+        self.assertEqual(verdict['quality_status'], 'incorrect')
+        ledger.write_bytes(b''.join(lines[:5]))
+        self.assertEqual(check(pins, 1)['quality_status'], 'not_observed')
+        ledger.write_bytes(b''.join(lines))
+        check(pins, 2, '0' * 64)
+        for field in pins['inputs']:
+            check(dict(pins, inputs={**pins['inputs'], field: 'f' * 64}), 2)
+        for field in pins['limits']:
+            check(dict(pins, limits={**pins['limits'], field: 'other'}), 2)
+        for field in ('coordinator', 'shell', 'archive'):
+            check({**pins, field: 'f' * 64}, 2)
+        ledger.write_bytes(b''.join(lines[:-1]))
+        self.assertEqual(check(pins, 1)['status'], 'blocked')
+        ledger.write_bytes(b''.join(lines[:-1])[:-1])
+        check(pins, 2)
+        raw[2] = raw[2].replace('"parent": false', '"parent": true')
+        ident, lines = self.bound_attempt(raw)
+        ledger.write_bytes(b''.join(lines))
+        self.assertEqual(check(pins, 0)['quality_status'], 'correct')
+
     def test_attempt_rejects_pooled_controls_even_when_all_inner_bytes_match(self):
         raw = []
         for name in card['CONTROLS']:
