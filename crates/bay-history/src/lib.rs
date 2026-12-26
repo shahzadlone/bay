@@ -10,7 +10,7 @@ mod provenance;
 pub use provenance::Provenance;
 #[cfg(test)]
 mod publication;
-pub use original::{bind_original, check_original, original_directory};
+pub use original::{bind_original, check_live_extraction, check_original, original_directory};
 mod restore;
 mod store;
 mod tree;

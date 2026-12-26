@@ -6212,6 +6212,65 @@ fn browse_checkpoint_is_escaped_bounded_and_never_reads_the_current_project() {
 }
 
 #[test]
+fn live_history_can_be_extracted_elsewhere_after_directory_loss() {
+    let f = Fixture::new();
+    let base = f._dir.path();
+    for path in [base, &f.src] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let id = f.ok(&[
+        "enroll",
+        "live",
+        "--from",
+        ".",
+        "--quiesced",
+        "--live",
+        "--yes",
+    ]);
+    fs::write(f.src.join("hello"), "last save").unwrap();
+    let point = f.ok(&["checkpoint"]);
+    let moved = base.join("moved");
+    fs::rename(&f.src, &moved).unwrap();
+    fs::create_dir(&f.src).unwrap();
+    fs::set_permissions(&f.src, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(f.src.join("hello"), "unrelated").unwrap();
+    let extract = |out: &Path| {
+        f.run(&[
+            "checkpoint",
+            "extract",
+            &point,
+            "--out",
+            out.to_str().unwrap(),
+            "--id",
+            &id,
+        ])
+    };
+    let nested = moved.join("sub");
+    fs::create_dir(&nested).unwrap();
+    fs::set_permissions(&nested, fs::Permissions::from_mode(0o700)).unwrap();
+    for parent in [&moved, &nested, &f.src, &f.root] {
+        let out = parent.join("forbidden");
+        assert!(!extract(&out).status.success());
+        assert!(!out.exists());
+    }
+    f.bad(&["checkpoint", "--id", &id]);
+    f.bad(&["restore", "origin", "--id", &id, "-n"]);
+    assert_eq!(read(&f.src.join("hello")), "unrelated");
+    assert_eq!(read(&moved.join("hello")), "last save");
+    let review = base.join("review");
+    fs::remove_dir_all(&moved).unwrap();
+    assert_eq!(f.json(&["checkpoint", "list", "--id", &id])[0]["id"], point);
+    assert_eq!(
+        f.json(&["checkpoint", "verify", "--all", "--id", &id])["verified_points"],
+        2
+    );
+    assert!(extract(&review).status.success());
+    assert!(!extract(&review).status.success());
+    assert_eq!(read(&review.join("hello")), "last save");
+    assert_eq!(read(&f.src.join("hello")), "unrelated");
+}
+
+#[test]
 fn saved_changes_do_not_need_the_live_original_or_run_cleanup() {
     let mut f = Fixture::new();
     for path in [f._dir.path(), &f.src] {

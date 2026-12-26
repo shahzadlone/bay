@@ -311,6 +311,9 @@ fn extract(ws: &Path, cfg: &Config, id: &str, dest: &Path, options: &[String]) -
             && !dest.try_exists()?,
         "use a new directory outside the registry and original workspace"
     );
+    if let Some(live) = cfg.workspace.original() {
+        bay_history::check_live_extraction(ws, live, parent)?;
+    }
     use std::os::unix::fs::PermissionsExt;
     let staging = tempfile::Builder::new()
         .prefix(".bay-extract-")
@@ -1145,8 +1148,11 @@ pub(crate) fn stopped_at(
         && !args
             .get(1)
             .is_some_and(|op| matches!(op.as_str(), "select" | "reset"));
+    let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"verify"|"extract"));
     let lock = if inspecting {
         runtime::inspect_stopped(ws)
+    } else if saved_only {
+        runtime::offline_history(ws)
     } else {
         runtime::offline(ws)
     };

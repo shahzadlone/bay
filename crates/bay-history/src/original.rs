@@ -92,6 +92,32 @@ fn binding(ws: &Path) -> Result<Option<Original>> {
     )?)?))
 }
 
+/// Check a private, canonical extraction parent without opening the Live
+/// source. The source may no longer exist, or may have been moved elsewhere.
+pub fn check_live_extraction(ws: &Path, approved: &Path, parent: &Path) -> Result<()> {
+    let original = binding(ws)?.ok_or(Error::Invalid("missing Live root binding"))?;
+    check(original.path == approved, "Live path differs from approval")?;
+    check(
+        !parent.starts_with(approved) && parent.canonicalize()? == parent,
+        "invalid Live extraction parent",
+    )?;
+    // Binding requires the original to be on the registry mount. A bind
+    // of a descendant would hide its physical ancestors from a path walk.
+    if parent.symlink_metadata()?.dev() == ws.symlink_metadata()?.dev() {
+        check(
+            disk::mount(parent)? == disk::mount(ws)?,
+            "cannot extract through an alternate mount of the Live filesystem",
+        )?;
+    }
+    for dir in parent.ancestors() {
+        check(
+            Identity::of(&dir.symlink_metadata()?) != original.identity,
+            "extraction overlaps the enrolled Live directory",
+        )?;
+    }
+    Ok(())
+}
+
 /// Give the sandbox the exact checked directory descriptor, not a path to reopen.
 pub fn original_directory(ws: &Path, approved: &Path) -> Result<File> {
     let original = binding(ws)?.ok_or(Error::Invalid("missing Live root binding"))?;

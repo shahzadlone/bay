@@ -339,6 +339,8 @@ In `bay -i`, press **h**, select a checkpoint, then press **a** and type one exa
 
 For a stopped workspace, `bay checkpoint extract POINT --out NEW_DIRECTORY` writes a separate verified project tree without changing your current work. Append `--host` for a point that captured a host component. Use an absolute new path under a private directory outside the registry and original workspace. Never execute extracted code without review. This is not an export of the private home or conversation history.
 
+**If the original Live folder disappears**, keep the registry intact. From another folder use `bay checkpoint list --id UUID`, `bay checkpoint verify --all --id UUID`, then `bay checkpoint extract POINT --id UUID --out /absolute/private/new-copy`. These file operations can use settled history without the original. A moved Live directory is not a valid extraction destination, even under its new name. Use the registry's mount or a separate filesystem, not a second mount of the same filesystem. Keep the destination parent stable while extracting. Recovery does not rebind a replacement, grant access to it or enable in-place Restore. Pending recovery still requires the approved original. Separate conversation key operations retain their normal checks.
+
 **Retire a local workspace without losing it.** Stop the Bay, withdraw broker grants, remove peer channels, resolve dependent Trials and back up anything irreplaceable first. Quarantine moves the private registration to `$BAY_HOME/trash/UUID` on the same filesystem. It does not delete or modify the original folder, free space, apply a Draft, revoke external grants or transfer ownership. History and tool pins remain. Never edit the trash directory directly.
 
 ```sh

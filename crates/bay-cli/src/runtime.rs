@@ -149,6 +149,16 @@ pub(crate) fn inspect_stopped(ws: &Path) -> Result<Locks> {
 }
 
 pub(crate) fn offline(ws: &Path) -> Result<Locks> {
+    offline_guard(ws, false)
+}
+
+/// Committed history does not depend on the current Live directory. Pending
+/// recovery still needs the ordinary exclusive source lock and binding check.
+pub(crate) fn offline_history(ws: &Path) -> Result<Locks> {
+    offline_guard(ws, true)
+}
+
+fn offline_guard(ws: &Path, saved_only: bool) -> Result<Locks> {
     let lock = store::lock(ws)?;
     Scope::reconcile(ws)?;
     crate::migration::recover(ws)?;
@@ -167,6 +177,15 @@ pub(crate) fn offline(ws: &Path) -> Result<Locks> {
         original.is_some() == ws.join("original.json").try_exists()?,
         "workspace binding disagrees with Live authority"
     );
+    if saved_only
+        && original.is_some()
+        && bay_history::index_summary(ws).is_ok_and(|s| !s.interrupted)
+    {
+        return Ok(Locks {
+            workspace: lock,
+            _original: None,
+        });
+    }
     let host = original.map(store::lock_directory).transpose()?;
     bay_history::reconcile(ws)?;
     if let Some(path) = original {
