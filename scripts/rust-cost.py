@@ -114,10 +114,15 @@ def cpu_us(group):
     return int(dict(line.split() for line in (group / 'cpu.stat').read_text().splitlines())['usage_usec'])
 
 
-def enroll(src, bay, run):
+def enroll(src, bay, run, varied=False):
     run('git', 'init', '-q', '-b', 'main')
     (src / '.gitignore').write_text('.cache/\n*.rmeta\n')
-    (src / 'data').write_bytes(bytes(range(256)) * 16384)
+    if varied:
+        import random
+        data = random.Random(1).randbytes(4 << 20)
+    else:
+        data = bytes(range(256)) * 16384
+    (src / 'data').write_bytes(data)
     (src / 'src').mkdir()
     (src / 'src/lib.rs').write_text('pub fn id() -> i32 { -1 }')
     run('git', 'add', '.')
@@ -164,7 +169,7 @@ def verify_pair(run, bay, ident, previous, manual_id):
     return stop
 
 
-def measure(bay, samples, sysroot, scope_cpu):
+def measure(bay, samples, sysroot, scope_cpu, phase_fixture=None):
     group = private_scope() if scope_cpu else None
     base = Path(tempfile.mkdtemp(dir='/tmp', prefix='bay-cost-'))
     src, home, state = base / 'source', base / 'home', base / 'state'
@@ -194,8 +199,14 @@ def measure(bay, samples, sysroot, scope_cpu):
     try:
         src.mkdir()
         home.mkdir()
-        ident = enroll(src, bay, run)
+        ident = enroll(src, bay, run, phase_fixture == 'varied')
         ws = state / 'workspaces' / ident
+        if phase_fixture:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from rust_phase_cost import phases
+            compiler(sysroot, home / 'compiler')
+            compiler(sysroot, ws / 'home/compiler')
+            return phases(bay, ident, ws, src, env, run, samples, WORK, group, cpu_us, summary)
         pair = [('native', []), ('draft', [bay, 'exec', 'cost', '--'])]
         for i in range(samples + 1):
             for side, prefix in pair if i % 2 else reversed(pair):
@@ -270,9 +281,21 @@ if __name__ == '__main__':
     parser.add_argument('--scope-cpu', action='store_true', help='include helpers; run alone under systemd-run --user --scope')
     parser.add_argument('--sysroot', type=Path, help='stage a trusted standalone Rust toolchain')
     parser.add_argument('--samples', type=int, default=7, choices=range(3, 32))
+    parser.add_argument('--phases', choices=('repeated', 'varied'),
+                        help='isolate interactive launch, warm edits and history costs (requires --scope-cpu and --sysroot)')
     args = parser.parse_args()
     if os.getuid() == 0:
         raise SystemExit('use an ordinary account')
     os.umask(0o077)
     sysroot = args.sysroot.resolve(strict=True) if args.sysroot else None
-    print(json.dumps(measure(args.bay.resolve(strict=True), args.samples, sysroot, args.scope_cpu), indent=2))
+    if args.phases:
+        if not sysroot or not args.scope_cpu or args.samples > 5:
+            parser.error('--phases requires --scope-cpu, --sysroot and 3–5 samples')
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from rust_phase_cost import guarded
+        with guarded(args.bay) as lab:
+            result = measure(args.bay.resolve(strict=True), args.samples, sysroot, True, args.phases)
+            lab.admit()
+    else:
+        result = measure(args.bay.resolve(strict=True), args.samples, sysroot, args.scope_cpu)
+    print(json.dumps(result, indent=2))

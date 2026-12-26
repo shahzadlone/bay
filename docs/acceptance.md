@@ -60,6 +60,34 @@ After verifying the three Stop points the runner replayed each forwarded JSON pa
 
 ### Daily v3: independent transport and model scores
 
+#### D6 · Where the CPU time went
+
+Linux x86-64, optimized `bef43c0d` below versus `3d8c81804d5fc15bd2fb243b07b87bffe85bcaaa5730060ecbe417a15f8138f7`. Same host, three measured edits per terminal after one warm-up. For each binary and fixture (`repeated`, `varied`), run separately under the [resource guard](../tests/e2e/lab.py):
+
+```sh
+systemd-run --user --scope --quiet -p Delegate=yes -p MemoryMax=10G -p MemorySwapMax=0 -p TasksMax=2048 \
+  python3 -IB scripts/rust-cost.py --bay "$bay" --scope-cpu --sysroot "$(rustc --print sysroot)" \
+  --samples 3 --phases "$fixture"
+```
+
+Whole-scope CPU milliseconds include the driver, monitor and descendants. Each matched pair used the same 4 MiB data and edits. The varied fixture also has a larger Git object. Compare builds **within** a fixture. First command and lifecycle are single observations. Edits and verification are medians. A warm edit includes PTY input, file replacement, watcher, Git, hashing and incremental Rust, not launch, compiler staging or Stop.
+
+| Fixture · optimized build | First command native → Draft | Warm edit native → Draft | First Stop after edits | Empty Start at 2 / 4 / 8 points | Stop + save at 2 / 4 / 8 | Manual save at 3 / 5 / 9 |
+|---|---:|---:|---:|---:|---:|---:|
+| Repeated | 1.76 → 28.46 | 33.53 → 32.91 | 22.25 | 17.5 / 17.7 / 18.4 | 20.6 / 22.3 / 21.1 | 19.8 / 20.9 / 21.9 |
+| Varied | 1.97 → 41.74 | 35.25 → 35.15 | 55.14 | 40.2 / 33.9 / 32.3 | 56.6 / 48.6 / 49.0 | 48.0 / 49.6 / 47.6 |
+
+| Fixture · retained counts 2 / 4 / 8 | Verify latest after | Verify all before | Verify all after |
+|---|---:|---:|---:|
+| Repeated | 5.1 / 5.3 / 6.1 | 17.3 / 26.4 / 44.1 | 11.2 / 11.5 / 13.1 |
+| Varied | 13.9 / 14.1 / 14.2 | 33.2 / 53.6 / 88.9 | 33.1 / 34.9 / 33.2 |
+
+Beginning differs from the subsequent unchanged snapshots. Launch and Stop have visible fixed costs. Retained count affected full verification most clearly; these measurements do not establish that it caused the earlier short-batch overhead. Each pass still checks every manifest and its computed tree hashes. Within that locked pass only, identical trees reuse verified file objects. This does not skip changed trees, session checks, Restore preimages or verification on a later invocation. Do not extrapolate to histories with different contents at every point.
+
+The original short-session measurement on the optimized build still exceeded 5%: 155.426 ms native versus 194.925 ms Draft including startup and Stop.
+
+#### Same-kit checks and remaining blockers
+
 **Supplementary checks · `bef43c0d` below, same physical host.** Use the matching `rust-review.py` and daily runner from `874a85b`. The private review passed denied launches, two independent Draft writers, nested offline OMP extensions, interrupted supervisor recovery of newer files and a private note, and independent extraction of all retained points. Anonymous memory samples: 34,775,040 → 78,020,608 → 245,170,176 → 38,297,600 bytes. First native/Draft command 1.74/46.60 ms; three Draft reattachments 1.81–2.27 ms. `rust-rebuild.py --provider process` passed recipe replacement and rollback.
 
 - `rust-recovery.py` on Q35/KVM with Linux 6.18.67: diskless recovery verified the divergent pair and host-only point; `--reboot --active-writer --inflight` retained synced files across power loss, not the last unsynced byte. `--omp "$omp"` recovered encrypted history offline in a guest without the source or warm cache. `rust-vm.py --case qemu` using a new boot image from the extracted shell passed Process → full VM → Process, including emergency shutdown and failed capture recovery. This is not an independent physical host.
