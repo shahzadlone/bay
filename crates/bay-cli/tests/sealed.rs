@@ -931,7 +931,50 @@ fn native_age_verifies_binary_binding_history_and_tamper_refusal() {
             serde_json::from_str(&lab.ok(&[&verify[..], &["-n"]].concat())).unwrap()
         };
         let check_before = prepare();
+        let archive = private.join("group.bay");
+        let archive_key = private.join("group.key");
+        lab.ok(&["keygen", text(&archive_key)]);
+        let backup = [
+            "group",
+            "backup",
+            "selection",
+            "--key",
+            text(&archive_key),
+            "--out",
+            text(&archive),
+        ];
+        let preview_backup = || -> Value {
+            let raw = lab.ok(&[&backup[..], &["-n"]].concat());
+            for field in ["slot", "recipient_sha256", "ciphertext_sha256", "revision"] {
+                assert!(!raw.contains(row[field].as_str().unwrap()));
+            }
+            serde_json::from_str(&raw).unwrap()
+        };
+        let initial = preview_backup();
         let result = lab.ok(&revoke);
+        let revised = preview_backup();
+        let before = &manifest["sealed"];
+        let after = &revised["review"]["members"][0]["sealed"];
+        assert_eq!(before["local_only"], 1);
+        assert_eq!(before["eligible_for_separate_export"], 1);
+        assert_eq!(after["local_only"], 1);
+        assert_eq!(after["withdrawn"], 1);
+        assert_eq!(after["eligible_for_separate_export"], 0);
+        assert_eq!(after["inventory_sha256"], before["inventory_sha256"]);
+        assert_ne!(after["policy_sha256"], before["policy_sha256"]);
+        assert_ne!(revised["plan_id"], initial["plan_id"]);
+        assert!(
+            !lab.run(
+                &[
+                    &backup[..],
+                    &["--confirm", initial["plan_id"].as_str().unwrap()]
+                ]
+                .concat()
+            )
+            .status
+            .success()
+        );
+        assert!(!archive.exists());
         assert_eq!(lab.ok(&revoke), result);
         assert_eq!(
             lab.audit()

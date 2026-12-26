@@ -49,7 +49,7 @@ fn inventory(
         .parent()
         .and_then(Path::parent)
         .ok_or_else(|| crate::Error::Refused("workspace registry missing".into()))?;
-    let sealed = crate::sealed::inventory(registry, cfg.id)?;
+    let sealed = crate::sealed::coverage(registry, cfg.id)?;
     let root = ws.join("project");
     let project = match inspect {
         Some(visitor) => bay_history::review_seed(&root, None, visitor)?.digest,
@@ -65,7 +65,7 @@ fn inventory(
             "policy":cfg.checkpoints.effective(),"retention":bay_history::retention(ws)?},
         "profile_set":config::digest(&cfg.pins)?,"entry":cfg.entry.kind,
         "requirements":["private-home","private-project","cold-stop","exclusive-writer","network-off"],
-        "sealed":{"local_revisions":sealed.len(),"inventory_sha256":config::digest(&sealed)?,"included_in_backup":false},
+        "sealed":sealed,
         "excluded":["grants","process-memory","sockets","host-binding-authority","sealed-inputs"],
     }))
 }

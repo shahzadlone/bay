@@ -118,6 +118,30 @@ pub(crate) fn inventory(root: &Path, id: Uuid) -> Result<Vec<String>> {
     Ok(hashes)
 }
 
+// The ciphertext stays byte-identical on withdrawal. Commit separately
+// to the host's current export decisions without listing private slot names.
+pub(crate) fn coverage(root: &Path, id: Uuid) -> Result<serde_json::Value> {
+    let records = receipts(root, id)?;
+    let mut hashes = Vec::with_capacity(records.len());
+    let mut local_only = 0usize;
+    let mut withdrawn = 0usize;
+    for record in &records {
+        hashes.push(&record.receipt.ciphertext_sha256);
+        if !record.receipt.portable {
+            local_only += 1;
+        } else if record.export_withdrawn_unix.is_some() {
+            withdrawn += 1;
+        }
+    }
+    hashes.sort_unstable();
+    Ok(json!({
+        "local_revisions":records.len(), "inventory_sha256":config::digest(&hashes)?,
+        "included_in_backup":false, "local_only":local_only, "withdrawn":withdrawn,
+        "eligible_for_separate_export":records.len()-local_only-withdrawn,
+        "policy_sha256":config::digest(&("sealed-coverage.v1",id,&records))?
+    }))
+}
+
 // A nested bind mount at the inventory path must not redirect publication
 // into even an operator-owned workspace or export.
 fn local_dir(root: &File, dir: &Path) -> Result<()> {
