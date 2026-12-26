@@ -12,6 +12,26 @@ const OTHER: &str = "01a27c2c-600b-769a-839c-e76589791e83";
 const BUCKET: &str = "home/.omp/agent/sessions/--work-repo-sub--";
 const POINTER: &str = "home/.omp/agent/terminal-sessions/pts-10";
 
+#[test]
+fn native_preview_requires_writable_launch_record_directory() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if rustix::process::geteuid().is_root() {
+        return Ok(());
+    }
+    let tmp = tempdir()?;
+    let ws = tmp.path();
+    for kind in ["omp", "pi"] {
+        fs::set_permissions(ws, fs::Permissions::from_mode(0o700))?;
+        check_launch(ws, kind, CWD)?;
+        fs::set_permissions(ws, fs::Permissions::from_mode(0o500))?;
+        let denied = check_launch(ws, kind, CWD);
+        fs::set_permissions(ws, fs::Permissions::from_mode(0o700))?;
+        assert!(denied.is_err());
+        assert!(fs::read_dir(ws)?.next().is_none());
+    }
+    Ok(())
+}
+
 fn argv(args: &[&str]) -> Vec<String> {
     args.iter().map(|s| s.to_string()).collect()
 }

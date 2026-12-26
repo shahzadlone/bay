@@ -227,6 +227,9 @@ pub fn prepare(ws: &Path, kind: &str, argv: &[String], cwd: &str) -> Result<Vec<
 pub fn check_launch(ws: &Path, kind: &str, cwd: &str) -> Result<()> {
     check_cwd(cwd)?;
     let root = history::workspace(ws)?;
+    if matches!(kind, "omp" | "pi") {
+        history::writable_dir(&root)?;
+    }
     if kind != "pi" {
         pi::retire(&root, false)?;
     }
