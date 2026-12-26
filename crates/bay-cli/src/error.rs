@@ -6,6 +6,8 @@ pub(crate) type Result<T, E = Error> = std::result::Result<T, E>;
 pub(crate) enum Error {
     #[error("{0}")]
     Refused(String),
+    #[error("busy: {0:?}")]
+    Busy(std::path::PathBuf),
     #[error("{0}")]
     Io(#[from] io::Error),
     #[error(transparent)]

@@ -186,12 +186,21 @@ fn initialize(root: &Path, stage: &Path, id: Uuid, name: &str) -> Result<()> {
 fn visible(name: &str) -> bool {
     !name.is_empty() && !name.contains('/') && !name.starts_with('.')
 }
+fn download(root: &Path, name: &str) -> Result<(Bundle, Vec<u8>)> {
+    match api::download(root, name) {
+        Err(api::Error::Io(e)) if e.raw_os_error() == Some(libc::ELOOP) => Err(Error::Refused(
+            "Symbolic links may be in the workspace but cannot be Trial selections. Review and select the regular file instead.".into()
+        )),
+        result => Ok(result?),
+    }
+}
+
 fn copy_inputs(source: &Path, project: &Path, paths: &[String]) -> Result<Vec<Bundle>> {
     let mut bundles = Vec::new();
     let mut total = 0;
     for name in paths {
         require!(visible(name), "select explicit non-hidden top-level inputs");
-        let (bundle, bytes) = api::download(source, name)?;
+        let (bundle, bytes) = download(source, name)?;
         total += bytes.len();
         require!(total <= api::MAX_DATA, "Trial inputs exceed 8 MiB");
         for entry in &bundle.entries {
@@ -395,7 +404,7 @@ fn import(root: &Path, ws: &Path, trial: &Trial, path: String, request: Approval
     let before = bay_history::fingerprint(&project)?;
     let base = trial.inputs.iter().find(|b| b.path == path);
     let current = if project.join(&path).try_exists()? {
-        Some(api::download(&project, &path)?.0)
+        Some(download(&project, &path)?.0)
     } else {
         None
     };
@@ -403,7 +412,7 @@ fn import(root: &Path, ws: &Path, trial: &Trial, path: String, request: Approval
         base == current.as_ref(),
         "parent diverged or file was not shared; promote instead"
     );
-    let (bundle, data) = api::download(&ws.join("project"), &path)?;
+    let (bundle, data) = download(&ws.join("project"), &path)?;
     require!(
         matches!(bundle.entries.as_slice(), [Entry::File { .. }]),
         "select a regular file"

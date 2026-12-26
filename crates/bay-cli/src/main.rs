@@ -2,6 +2,7 @@
 mod error;
 mod actions;
 mod adapter;
+mod brand;
 mod clients;
 mod config;
 mod dashboard;
@@ -61,7 +62,9 @@ const HELP: &str = "Bay · Rust Linux preview
   bay enroll NAME --empty --pi-binary FILE --entry pi [-- pi OPTIONS]
   bay                                    open from a binding or offer creation
   bay -i | --interactive [--id ID]       browse workspaces and Git observations
-  bay list [--json] [--git]              registry only unless Git is requested
+  bay list [--json] [--runtime] [--git]  JSON skips runtime checks unless --runtime or --git
+  bay terminals | attach UUID            inspect terminals or rejoin an extra shell
+  bay capacity ID                        inspect VM capacity
   bay status | plan [ID] [--json] [--git]  inspect; --git probes a Rust workspace locally
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
   bay start | stop | emergency-stop ID   supervise or end a run
@@ -111,8 +114,9 @@ const HELP: &str = "Bay · Rust Linux preview
   bay image add [--sha256 HEX] TAR       register a VM shell image
   bay enroll --image HEX [--entry shell|none|exec|omp|pi] ID [-- COMMAND ...]
   bay upgrade ID --as NAME [--image HEX] --key KEY --out ARCHIVE -n
-  bay apply [--from current|POINT] [--path FILE] [-n | --confirm PLAN]
-  bay absorb | resolve | undo            review before writing
+  bay apply [--from current|POINT] [--path FILE] [-n [--diff] | --confirm PLAN]
+  bay absorb [--path FILE] [-n [--diff] | --confirm PLAN]
+  bay resolve | undo                     review before writing
   bay exchange enable|disable [-n | --confirm PLAN]
   bay exchange receipts [PLAN_ID]         inspect local Apply, Absorb and Undo outcomes
   bay config explain [--sources | SECTION.FIELD]  approved settings or candidate origins
@@ -136,17 +140,21 @@ const HELP: &str = "Bay · Rust Linux preview
   bay sealed withdraw REVISION -n         block future local exports, not existing copies
   bay sealed audit                        private decisions and incomplete attempts
   bay observe | catalog query            record or display private observations
-  bay keygen FILE | verify --key KEY [--sha256 DIGEST] [--receipt] ARCHIVE
+  bay keygen FILE
+  bay verify --key KEY [--sha256 DIGEST] [--receipt] ARCHIVE
   bay rekey --key OLD --new-key NEW --out NEW_ARCHIVE [--sha256 DIGEST] ARCHIVE
   bay export --key KEY --base ARCHIVE --out DELTA
   bay combine --key KEY --base ARCHIVE --delta DELTA --out NEW_ARCHIVE
   bay fork NAME --key KEY ARCHIVE [--sha256 DIGEST] [--member UUID] [--defer-images] [--budget SIZE|unlimited] [-n | --confirm PLAN]
   bay ancestry [--verify | --receipts | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]] --id NAME
-  bay export --key KEY --out ARCHIVE | import [--vm] --key KEY [--sha256 DIGEST] --out NEW_DIR ARCHIVE
+  bay export --key KEY --out ARCHIVE
+  bay import [--vm] --key KEY [--sha256 DIGEST] --out NEW_DIR ARCHIVE
   bay export VM_ID [--preserve-guest] --key KEY --out ARCHIVE
   bay import --vm --as NEW_ID --key KEY ARCHIVE
-  bay move VM_ID --to OWNER --key KEY --out ARCHIVE | import --vm --handoff --key KEY ARCHIVE
-  bay export --all --key KEY --out ARCHIVE | import --vm --fork-prefix PREFIX --key KEY ARCHIVE
+  bay move VM_ID --to OWNER --key KEY --out ARCHIVE
+  bay import --vm --handoff --key KEY ARCHIVE
+  bay export --all --key KEY --out ARCHIVE
+  bay import --vm --fork-prefix PREFIX --key KEY ARCHIVE
 
 Use --id NAME_OR_UUID outside a bound folder. An enrollment copies ignored files
 and Git metadata too. Do not use this preview on a live personal registry.";
@@ -164,6 +172,35 @@ fn main() -> ExitCode {
     }
 }
 
+fn usage(cmd: &str) -> Result<()> {
+    if cmd == "enroll" {
+        return workspace::enroll(Path::new(""), &["enroll".into(), "--help".into()]).map(|_| ());
+    }
+    let mut found = false;
+    for line in HELP.lines().filter_map(|line| line.strip_prefix("  bay ")) {
+        let mut words = line.split_whitespace();
+        let mut name = words.next();
+        while name.is_some() && name != Some(cmd) && words.next() == Some("|") {
+            name = words.next();
+        }
+        if name == Some(cmd) {
+            println!("  bay {line}");
+            found = true;
+        }
+    }
+    if !found {
+        return Err(clap::Error::raw(
+            clap::error::ErrorKind::UnknownArgument,
+            format!("unknown command {cmd:?}; see bay --help\n"),
+        )
+        .into());
+    }
+    println!(
+        "\nUse --id NAME_OR_UUID outside a bound folder. A dry run (-n) never approves a change."
+    );
+    Ok(())
+}
+
 fn run(mut args: Vec<String>) -> Result<()> {
     let bare = args.is_empty();
     if bare {
@@ -171,6 +208,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
     }
     let cmd = args[0].as_str();
     match cmd {
+        "help" if args.len() == 2 => return usage(&args[1]),
         "help" | "--help" | "-h" => {
             println!("{HELP}");
             return Ok(());
@@ -179,6 +217,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
             println!("bay {} (Rust preview)", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
+        _ if args.len() == 2 && matches!(args[1].as_str(), "--help" | "-h") => return usage(cmd),
         "verify" => return Ok(bay_transfer::run(Path::new(""), &args)?),
         _ => (),
     }
@@ -309,7 +348,16 @@ fn run(mut args: Vec<String>) -> Result<()> {
             [flag, id] if flag == "--id" => dashboard::browse(&root, Some(id)),
             _ => Err(Error::Refused("usage: bay -i [--id ID]".into())),
         },
-        _ => dispatch(&root, args, bare),
+        "open" | "start" | "stop" | "emergency-stop" | "shell" | "exec" | "watch" | "attach"
+        | "terminals" | "capacity" | "status" | "plan" | "checkpoint" | "ancestry" | "restore"
+        | "peer" | "sealed" | "policy" | "migrate" | "mode" | "manifest" | "task" | "recipe"
+        | "remap" | "exchange" | "entry" | "rename" | "config" | "profile" | "apply" | "absorb"
+        | "undo" | "resolve" | "export" | "observe" => dispatch(&root, args, bare),
+        _ => Err(clap::Error::raw(
+            clap::error::ErrorKind::UnknownArgument,
+            format!("invalid command or arguments for {cmd:?}; see bay --help\n"),
+        )
+        .into()),
     }
 }
 
@@ -361,11 +409,17 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         );
         return vm(root, args, &selected.id);
     };
+    let session = sealed::session::Operation::parse(&args);
     if id.is_none() {
-        match bay_core::resolve(root, None) {
-            Err(bay_core::Error::Unbound) => (),
-            Err(e) => return Err(e.into()),
-            Ok(_) => {
+        // Implicit selection checks for overlapping VM bindings under a
+        // shared registry lock before the selected command takes its locks.
+        match (bay_core::resolve(root, None), session) {
+            (Err(bay_core::Error::Unbound), _) => (),
+            (Err(bay_core::Error::Io(e)), Some(op)) if e.kind() == io::ErrorKind::WouldBlock => {
+                return Err(op.registry_busy());
+            }
+            (Err(e), _) => return Err(e.into()),
+            (Ok(_), _) => {
                 return Err(Error::Refused(
                     "binding overlaps a legacy VM; use --id".into(),
                 ));
@@ -388,6 +442,9 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         !vm || !matches!(cmd, "watch" | "terminals" | "attach" | "policy"),
         "microVM Draft supports open, shell, start, exec and stop; no process terminal or network grants"
     );
+    if let Some(op) = session {
+        return op.run(root, &ws, &args);
+    }
     match cmd {
         "peer"
             if matches!(
@@ -441,32 +498,6 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         "sealed" => sealed::run(root, &ws, &args),
         "checkpoint" if rest.first().is_some_and(|s| s == "key") => {
             sealed::keys::run(root, &ws, rest)
-        }
-        "checkpoint"
-            if rest.first().is_some_and(|s| s == "verify")
-                && rest.iter().any(|s| {
-                    matches!(s.as_str(), "--key" | "--include-session") || s.starts_with("--key=")
-                }) =>
-        {
-            sealed::session::run(root, &ws, &args)
-        }
-        "checkpoint"
-            if rest
-                .first()
-                .is_some_and(|s| matches!(s.as_str(), "create" | "reset"))
-                && rest.iter().any(|s| s == "--include-session") =>
-        {
-            sealed::session::run(root, &ws, &args)
-        }
-        "restore"
-            if rest.iter().any(|s| {
-                matches!(
-                    s.as_str(),
-                    "--session-only" | "--include-session" | "--new-bay"
-                ) || s.starts_with("--new-bay=")
-            }) =>
-        {
-            sealed::session::run(root, &ws, &args)
         }
         "peer" => Ok(bay_peers::run(root, &ws, &args)?),
         "attach" if rest.len() == 1 => {

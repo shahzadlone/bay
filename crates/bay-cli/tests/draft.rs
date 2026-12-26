@@ -70,6 +70,81 @@ impl Fixture {
 }
 
 #[test]
+fn operator_guidance_before_and_after_binding() {
+    let f = Fixture::new();
+    let missing = f.root.with_file_name("not-mounted");
+    for args in [&[][..], &["-i"], &["list"], &["status"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", &missing)
+            .current_dir(&f.src)
+            .args(args)
+            .output()
+            .unwrap();
+        let message = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            !out.status.success()
+                && message.contains("not-mounted")
+                && message.contains("mount")
+                && message.contains("bay init"),
+            "{message}"
+        );
+    }
+    assert!(!missing.exists());
+    for bound in [false, true] {
+        if bound {
+            f.enroll();
+        }
+        for cmd in ["exec", "apply", "checkpoint", "enroll"] {
+            let usage = f.ok(&[cmd, "--help"]);
+            assert!(usage.contains(cmd), "{usage}");
+            if cmd == "enroll" {
+                assert!(usage.contains("other writers") && usage.contains("Apply and Absorb"));
+            }
+        }
+        let typo = f.run(&["not-a-command"]);
+        assert_eq!(typo.status.code(), Some(2));
+        assert!(
+            String::from_utf8(typo.stderr)
+                .unwrap()
+                .contains("not-a-command")
+        );
+    }
+    let unprobed = f.json(&["list", "--json"]);
+    assert_eq!(unprobed[0]["phase_observed"], false);
+    let observed = f.json(&["list", "--json", "--runtime"]);
+    assert_eq!(observed[0]["phase_observed"], true);
+    assert_eq!(observed[0]["phase"], "stopped");
+    assert!(observed[0].get("git").is_none());
+    let stop = f.run(&["stop", "demo"]);
+    assert!(!stop.status.success());
+    assert!(
+        String::from_utf8(stop.stderr)
+            .unwrap()
+            .contains("Already stopped")
+    );
+}
+
+#[test]
+fn operator_explicit_link_selection_is_not_a_cycle_diagnosis() {
+    let f = Fixture::new();
+    std::os::unix::fs::symlink("hello", f.src.join("link")).unwrap();
+    let ws = f.enroll();
+    for args in [
+        &["trial", "create", "--path", "link", "-n"][..],
+        &["apply", "--path", "link", "-n"],
+    ] {
+        let result = f.run(args);
+        let reason = String::from_utf8(result.stderr).unwrap();
+        assert!(
+            !result.status.success() && reason.contains("regular file"),
+            "{reason}"
+        );
+    }
+    assert_eq!(fs::read(ws.join("project/link")).unwrap(), b"original");
+}
+
+#[test]
 fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
     let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
     let root = f._dir.path();
