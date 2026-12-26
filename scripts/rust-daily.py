@@ -1935,6 +1935,8 @@ def main():
     parser.add_argument('--recovery-boot', type=lambda p: Path(p).resolve(strict=True),
                         help='also verify the session continuation archive in a separate offline QEMU boot')
     scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument('--withdrawal-only', action='store_true',
+                          help='stop active Process grants in disposable registries with local model and Git witnesses')
     scenario.add_argument('--journal-cut-only', action='store_true',
                           help='interrupt real OMP at a scripted turn boundary and recover a torn journal')
     scenario.add_argument('--change-history-only', action='store_true',
@@ -1966,8 +1968,9 @@ def main():
     isolated = continuation_drill or args.delegation_only or args.tracked_edit_only
     if args.recovery_boot and not args.session_continuation_only:
         parser.error('--recovery-boot requires --session-continuation-only')
-    if (args.change_history_only or args.journal_cut_only) and (args.qwen or args.native_tools or args.auto_tools or args.qwen3):
-        parser.error('change history control uses a scripted provider, not a model')
+    if (args.change_history_only or args.journal_cut_only or args.withdrawal_only) and (
+            args.qwen or args.native_tools or args.auto_tools or args.qwen3):
+        parser.error('this control uses a scripted provider, not a model')
     if args.transport_only and (args.qwen or args.native_tools or args.auto_tools):
         parser.error('transport control is separate from model acceptance')
     if (isolated or args.fixed_context_only or args.nested_only or args.write_only or args.daily_v2 or args.daily_v3) and not args.qwen3:
@@ -2014,6 +2017,12 @@ def main():
                 return continuation(lab, args)
             with tempfile.TemporaryDirectory(dir='/dev/shm', prefix='bay-proof-') as inputs:
                 endpoint.inputs = Path(inputs)
+                if args.withdrawal_only:
+                    lab.registry = 'daily'
+                    lab.stores['daily'] = lab.root / 'private'
+                    lab.env['BAY_HOME'] = str(lab.stores['daily'])
+                    lab.bay('init')
+                    return exercise_git(lab, endpoint.inputs, withdrawal=endpoint)
                 if args.change_history_only or args.journal_cut_only:
                     state = change_history(lab, endpoint, args.omp)
                     if args.journal_cut_only:

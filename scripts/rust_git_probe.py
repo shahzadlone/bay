@@ -43,7 +43,7 @@ class GitEndpoint(BaseHTTPRequestHandler):
     do_POST = do_GET
 
 
-def exercise_git(lab, inputs):
+def exercise_git(lab, inputs, *, withdrawal=None):
     from lab import require
     root = lab.root / 'git-fixture'
     upstream = root / 'team/project.git'
@@ -84,6 +84,9 @@ def exercise_git(lab, inputs):
             grant('readgit', 'fetch', 'upload')
             inside('clone', '--template=', '-q', fetch, '.')
             require(inside('rev-parse', 'HEAD') == original, 'wrong fetched revision')
+            if withdrawal is not None:
+                exercise_withdrawal(lab, withdrawal, server, ident, fetch, url)
+                return
             def status(expected):
                 before = len(server.requests)
                 row = json.loads(lab.bay('status', ident, '--git', '--json').stdout)
@@ -130,3 +133,101 @@ def exercise_git(lab, inputs):
             return tuple(server.markers.values())
         finally:
             server.shutdown()
+
+
+def exercise_withdrawal(lab, endpoint, git_server, ident, fetch, url):
+    """Prove both grants work in the exact batch Bay is asked to interrupt."""
+    from lab import eventually, require
+    endpoint.requests, endpoint.failure, endpoint.marker = 0, None, secrets.token_hex(24)
+    key = endpoint.inputs / 'model'
+    key.write_text('Bearer ' + endpoint.marker)
+    key.chmod(0o600)
+    model = ['policy', 'grant-model', 'chat', '--model', 'daily', '--ttl', '5m',
+             '--url', f'http://127.0.0.1:{endpoint.server_port}/v1/chat/completions',
+             '--header', 'Authorization', '--credential-ref', key]
+    read = ['policy', 'grant-git', 'readgit', '--operation', 'fetch', '--ttl', '5m',
+            '--url', url, '--header', 'Authorization', '--credential-ref', endpoint.inputs / 'readgit']
+    lab.stores['outside'] = lab.root / 'outside'
+    lab.bay('init', dest='outside')
+    foreign = lab.bay('enroll', 'git-probe', '--empty', '--network', 'balanced', '--yes',
+                      dest='outside').stdout.strip()
+    absent = lab.bay('enroll', 'missing', '--empty', '--network', 'balanced', '--yes').stdout.strip()
+    for dest, member in [('outside', foreign), ('daily', absent)]:
+        for grant in (model, read):
+            lab.bay(*grant, '--id', member, dest=dest)
+    lab.bay('start', foreign, dest='outside')
+    root = lab.stores['daily'] / 'workspaces'
+    missing = root / absent
+    held = lab.root / 'withheld'
+    ws = root / ident
+    marker = ws / 'project/ready'
+    request = ['curl', '-sS', '--max-time', '5', '-o', '/dev/null', '-w', '%{http_code}',
+               '-H', 'Content-Type: application/json', '-d',
+               json.dumps(dict(model='daily', messages=[dict(role='user', content='hello')])),
+               'http://127.0.0.1:48891/chat/v1/chat/completions']
+
+    def routes(member, dest='daily'):
+        return {r['name'] for r in json.loads(lab.bay('policy', 'list', '--id', member, dest=dest).stdout)}
+
+    def counts():
+        return endpoint.requests, len(git_server.requests)
+
+    def history():
+        return lab.bay('checkpoint', 'list', '--id', ident).stdout
+
+    for target in (ident, '--all'):
+        if target == '--all':
+            lab.bay(*read, '--id', ident)
+        lab.bay(*model, '--id', ident)
+        before = history()
+        calls, hits = counts()
+        program = '''set -eu
+git ls-remote "$1" HEAD | grep -q HEAD
+shift
+test "$("$@")" = 200
+echo ready > ready
+exec sleep 45'''
+        with subprocess.Popen([lab.bin, 'exec', ident, '--', 'sh', '-c', program, 'probe', fetch, *request],
+                              cwd=lab.root, env=lab.env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL) as batch:
+            try:
+                eventually(lambda: marker.is_file() or batch.poll() is not None, 15, 'live grants')
+                require(marker.is_file() and batch.poll() is None and endpoint.requests == calls + 1
+                        and not endpoint.failure and len(git_server.requests) > hits, 'live grant probe failed')
+                if target == '--all':
+                    missing.rename(held)
+                report = lab.bay('emergency-stop', target, '--revoke', expect=target == ident)
+                stopped = 'stopped without checkpoint'
+                if target == '--all':
+                    stopped = f'{ident}: {stopped}'
+                require(report.stdout.splitlines() == [stopped, f'{ident}: saved routes revoked']
+                        and 'unverified' not in report.stderr, 'reachable withdrawal was not verified')
+                if target == '--all':
+                    require(report.returncode and absent in report.stderr and not missing.exists(),
+                            'partial withdrawal was not disclosed')
+                require(batch.wait(5) != 0 and not (ws / 'scope').exists(), 'batch survived withdrawal')
+            finally:
+                if held.exists():
+                    held.rename(missing)
+                if batch.poll() is None:
+                    batch.kill()
+            require(history() == before and marker.read_text() == 'ready\n', 'checkpoint or write mismatch')
+            marker.unlink()
+        require(not routes(ident) and routes(absent) == {'chat', 'readgit'}, 'wrong withdrawal scope')
+        require(routes(foreign, 'outside') == {'chat', 'readgit'}, 'unrelated registry lost grants')
+        lab.bay('terminals', '--id', foreign, dest='outside')
+        before_calls = counts()
+        denied = lab.bay('exec', ident, '--', 'git', 'ls-remote', fetch, expect=False)
+        discovery = fetch + '/info/refs?service=git-upload-pack'
+        git_status = lab.bay('exec', ident, '--', 'curl', '-sS', '--max-time', '5', '-o', '/dev/null',
+                             '-w', '%{http_code}', discovery).stdout
+        status = lab.bay('exec', ident, '--', *request).stdout
+        require(denied.returncode and git_status == status == '403' and counts() == before_calls,
+                'expected both reopened routes to be denied by the broker')
+    lab.bay('emergency-stop', '--all', '--revoke')
+    require(not routes(absent), 'retry failed to withdraw recovered grants')
+    lab.bay('stop', foreign, dest='outside')
+    require(lab.bay('exec', foreign, '--', *request, dest='outside').stdout == '200',
+            'independent registry lost model access')
+    lab.bay('exec', foreign, '--', 'git', 'ls-remote', fetch, dest='outside')
+    print('Emergency: live model and Git withdrawal, partial inventory, retry and independent registry passed')
