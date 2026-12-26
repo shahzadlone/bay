@@ -8,7 +8,29 @@
 
 ### D6 · Quiet-host handoff · evaluation only
 
-**Hold the six controls and any personal pilot.** `15b65315` accepted the same fork confirmation twice after the first recovery was renamed. A disposable archive produced two distinct private workspaces. This did not overwrite the original or give the forks host access, but it duplicated recovered data without fresh review. The occupied-name refusal in the rollback drill did not detect it. Neither `15b65315` nor `5836fd84` is eligible for a new pilot. Keep the following evidence tied to the exact builds; require the fork regression and interruption drills on a freshly packaged successor before scheduling a quiet host.
+**No personal pilot.** Only `2673bf59` is a candidate for further independent evaluation. `15b65315` accepted the same fork confirmation twice after the first recovery was renamed. A disposable archive produced two distinct private workspaces. This did not overwrite the original or give the forks host access, but it duplicated recovered data without fresh review. The occupied-name refusal in the rollback drill did not detect it. Do not run the six controls on `15b65315` or `5836fd84`.
+
+#### Current candidate · `2673bf59` · offline qualification only
+
+Linux x86-64, clean source `7464a8d7b4f5f75bd2dd9853f182b44e4fa184b0`, empty build targets, Rust 1.85.1. `CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=5 make rust-package` passed; the [kit verifier](reference/rust.md#build-a-private-preview-kit) checked the three pins and extracted into a new private directory. This build is **unsigned**. The earlier same-host reproduction and synthetic signature exercise do not authenticate it.
+
+| Input | SHA-256 |
+|---|---|
+| Archive | `04a9a410d9428be928720f5eda5b2493faaf31d21986840a7fdec4ca115d270d` |
+| Extracted host | `2673bf592d6262afc632b333789fa00c7b07a9dea69745cc7741f9e25054b900` |
+| Shell image | `14c36f7167b1439befb1f2b270f6f640a22b8c2f3f4705deffc84c786180e516` |
+| OMP 19.8.14 | `91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a` |
+| Six-control runner | `afc755a47b0045ad7f094062c960622e6936d845dba2c03852a5d16441573384` |
+
+**Repeated on this extraction, not carried over:**
+
+- **R1/D2:** publish → rename → reuse the same confirmation. Refused with an unchanged registry inventory (paths, modes and content); a new preview and approval succeeded. Both ancestries and local histories verified. Run `python3 -IB scripts/rust-settings-crash.py --bay "$KIT/bay" --sha256 "$host"` under the delegated scope with Python-enabled GDB. The overlapping preview, two fork publication cuts, three rename cuts and five settings cuts passed. [Rollback](reference/rust.md#rehearse-an-upgrade-and-rollback) from `15b65315` with disposable data and separate registries passed all five refusal categories and cleanup.
+- **D0–D5:** repeated `rust-review.py`, `rust-storage.py`, resources, routes, grace, adapter, palette and syscall exchange checks using the offline procedures below at the new revision. Private review cleanup completed. All 16 exchange interruptions and ten stale refusals passed. The workload memory controller was still unavailable.
+- **D2/D4:** repeated the [cold recovery matrix](#d2d4--15b65315--cold-recovery-and-reentry--partial) and private terminal checks below with the successor. Synced state survived; the unsynced byte reverted. Both reentries preserved the expected retained trees. Diskless OMP recovery, paired ancestry, offline Pi, reattachment and both scripted three-tab cases passed. These are not model turns or a second physical machine.
+
+**Outstanding gates:** follow the [operator sequence](#d6--same-host-reproduction-and-remaining-operator-steps) using only the current candidate. Independent rebuild, trusted distribution, independent restore, all six guarded controls, workload costs and operator approval remain open. No model retry on the original host.
+
+#### Why prior qualification was retired
 
 | Gate | What changed since `8085644d48` | What to test again on the replacement |
 |---|---|---|
@@ -20,9 +42,9 @@
 
 **R1/D2 · Fork publication · Partial.** `7464a8d7b4`, Linux x86-64 debug `ed8c11cbd84ff3a0b078f3f6a26af9a281df0782b59cf35e90da30033e21850c`. Run `cargo test --offline --locked -p bay-cli --test draft --test groups -- fork explicit_process_and_recovery single_member_kit encrypted_conversation`. The reused confirmation after rename failed without a new workspace, registration or changed receipt. New approval and an unrelated name both succeeded. The [interruption fixture](../scripts/rust-settings-crash.py) paused a preview during an overlapping publication and rename, then confirmed the preview expired. Loss after marker publication alone left no workspace. Loss after the workspace rename left an intact, verifiable workspace recoverable by reviewed registration backfill. Both consumed the review. These tests simulate process death, not physical media loss.
 
-#### Replacement · `15b65315` · offline qualification only
+#### Historical build · `15b65315` · retired
 
-Use the Linux x86-64 **evaluation** archive below, not a current debug build. The first clean source export at `ccb933888a` failed to compile because the storage viewer module had not shipped. The corrected source `b0f4e526fdaca9ed5c514830a0473b8238793527` includes the module and keyboard action. `make rust-package` passed with frozen dependencies and Rust 1.85.1. [Verification](reference/rust.md#build-a-private-preview-kit) matched all three digests in a new private extraction. No signature was supplied. These are local observations, not independent authorization to install.
+**Historical inputs only.** The first clean source export at `ccb933888a` failed to compile because the storage viewer module had not shipped. The corrected source `b0f4e526fdaca9ed5c514830a0473b8238793527` includes the module and keyboard action. `make rust-package` passed with frozen dependencies and Rust 1.85.1. [Verification](reference/rust.md#build-a-private-preview-kit) matched all three digests in a new private extraction. No signature was supplied.
 
 | Input | SHA-256 |
 |---|---|
@@ -40,7 +62,7 @@ Use the Linux x86-64 **evaluation** archive below, not a current debug build. Th
 - **D3–D5:** `rust-resources.py`, `rust-routes.py`, `rust-grace.py`, `rust-adapter.py` and `rust-palette.py` each passed with `--bay "$KIT/bay"`. The outer lab had memory accounting; the Bay workload scope reported no memory controller. The offline review timed prompts and checked anonymous-memory reclamation, not sustained performance under model load. `rust-exchange-crash.py --bay "$KIT/bay" --syscall` passed six forward, six Undo and four recovery cuts, plus ten stale refusals.
 - **Host CLI:** twelve selected [Draft tests](../crates/bay-cli/tests/draft.rs) passed with the harness compiled with `CARGO_BIN_EXE_bay` pointing to the extracted host. An independent Linux file-open watch observed that executable in each case. These covered key substitution and recovery after expiry, shell-branch export, inherited retention warnings, account and credential review, emergency withdrawal, decision history, rename, malformed preferences and shared tool verification and repair. The key cases used synthetic Pi records, not a model.
 
-**Still open:** all six controls on a quiet independent host, real model and nested correctness, measured overhead and memory reclamation on this host build, independent backup recovery, trusted distribution and operator review. None of the older timings, guest boots, model attempts or tool-specific results below qualify this binary. Keep the previous kit for rollback only. Do not share a registry between versions.
+No six-control result was obtained on this retired build. Keep it for isolated rollback tests only. Do not share a registry between versions.
 
 #### D6 · Same-host reproduction and remaining operator steps
 
@@ -50,16 +72,16 @@ Build inputs: Rust/Cargo 1.85.1 (LLVM 19.1.7), GCC 16.2.1, GNU ld 2.47, GNU tar 
 
 A disposable test signer verified the rebuilt archive. The verifier refused the wrong namespace, principal, each mismatched digest, writable trust policy and occupied output, with no overwrite. This is **not** a project signature. Both copies passed the [rollback drill](reference/rust.md#rehearse-an-upgrade-and-rollback) at `dc4afce9dd` against the previous host, including a distinct pinned tree, four separate registry owners and the expected refusal messages. A duplicate fork name does not prove single-use approval. Supplying the archive digest instead of the host digest failed before a receipt was created.
 
-**Operator sequence — stop at the first failed gate:**
+**Operator sequence for the [current candidate](#current-candidate--2673bf59--offline-qualification-only) only — stop at the first failed gate:**
 
-1. On a separately trusted machine, obtain the pinned source and toolchain independently. Build from empty targets and verify all three hashes without executing a mismatched artifact. Record any difference as a new candidate, not evidence for this one. Before distributing a kit, provision an independently trusted release principal and [verify its signature](reference/rust.md#check-an-operator-signature).
+1. Obtain the pinned source and toolchain independently. In an isolated, trusted build environment, build from empty targets. `make rust-package` runs its own newly built host for smoke tests using **locally derived** pins. This is not independent verification. On the receiving machine, run the [read-only verifier](reference/rust.md#build-a-private-preview-kit) without `--out`, using all three independently obtained candidate hashes. Do not execute a received artifact that differs. Treat any mismatch as a separate build. Before distribution provision a trusted release principal and [verify its signature](reference/rust.md#check-an-operator-signature).
 2. Use a dedicated unprivileged account with no personal registry, credentials or existing Herdr server. Restore a synthetic encrypted backup on that destination from a separate copy, with keys delivered separately. Compare the original inventories, history, private notes and conversation; verify no inherited grants or host binding. Rehearse rollback with separate registries and retain both archives.
 3. Under the unchanged guard, run the [six controls](#fresh-six-control-run) once as one set. Retain failures and cleanup outcomes. Review both arithmetic verdicts, actual edits, child isolation, cold continuation and cost against the ordinary-folder baseline. No pressure retries or pooling receipts from different attempts.
 4. Seek explicit operator review against the [daily acceptance criteria](planning/daily-agent.md#d6-daily-use-decision-and-staged-adoption). Only after approval and [segregation of unrestricted agents](operator-boundaries.md) consider one backed-up, low-value **Draft**. No automatic Live, account access or fleet rollout.
 
 #### D2/D4 · `15b65315` · cold recovery and reentry · Partial
 
-Same extraction and OMP as above. [Recovery harness](../scripts/rust-recovery.py) `14a2aac1b1`, unprivileged QEMU/KVM on this host. Paired `kernel` SHA-256 `95b0546edc55fc4da22f482a2caae2be2a7b6afe3a213b274d6fdf762431e2b3`, `initrd` `00b5e0f97436d5a72bf55b53475bade8dd00d4e19aad67bd2aa4d675e33132d4`. Run `python3 -IB scripts/rust-recovery.py --bay "$KIT/bay" --boot "$BAY_QEMU_BOOT"` once for each row. It creates a bounded scope and private disks when needed. All guests stopped.
+These observations were originally recorded on `15b65315` with [recovery harness](../scripts/rust-recovery.py) `14a2aac1b1`. **For new runs use only `2673bf59` and the frozen `7464a8d7b4` checkout**, including the private terminal checks below. Unprivileged QEMU/KVM, paired `kernel` SHA-256 `95b0546edc55fc4da22f482a2caae2be2a7b6afe3a213b274d6fdf762431e2b3`, `initrd` `00b5e0f97436d5a72bf55b53475bade8dd00d4e19aad67bd2aa4d675e33132d4`. Run `python3 -IB scripts/rust-recovery.py --bay "$KIT/bay" --boot "$BAY_QEMU_BOOT"` once for each row. It creates a bounded scope and private disks when needed. All guests stopped.
 
 | Additional options | Observed |
 |---|---|
@@ -141,11 +163,11 @@ A paired Beginning usually names the same immutable file objects twice. Bay stil
 ### Fresh six-control run
 
 <details>
-<summary>Paused — archived six-control recipe for 15b65315, not a launch instruction</summary>
+<summary>Independent operator only · 2673bf59 · after provenance and recovery checks</summary>
 
 Use a dedicated unprivileged test account. Verify the archive, host and image first using the [independent-pin procedure](reference/rust.md#build-a-private-preview-kit). Set `KIT` to that extraction, `OMP` to the verified native executable, `MODEL` to the pinned Qwen3 1.7B Q8_0 GGUF and `BAY_E2E_FIXTURES` to an absolute trusted fixture directory with `bin/herdr`, `llama/llama-server` and its libraries. Require the same first-party test sources throughout. Validate tool provenance separately. Never use an existing Herdr server or a logged-in home. Use [the isolation and recovery checklist](planning/daily-agent.md#qualification-boundary) first.
 
-Archived prerequisites: [Process pilot tools](reference/rust.md#reproduce-the-private-omp-pilot), including `cc`, `make` and `prlimit`. The [retired inputs](#replacement--15b65315--offline-qualification-only) and runner sources from `b0f4e526fd` are historical. Do not run this sequence or change its guards.
+Prepare the [Process pilot tools](reference/rust.md#reproduce-the-private-omp-pilot), including `cc`, `make` and `prlimit`. Use only the [current inputs](#current-candidate--2673bf59--offline-qualification-only) and frozen sources from `7464a8d7b4`. After the independent checks, run once in Bash at that checkout root. Each step has its own scope. Any nonzero exit stops the sequence. An incorrect model answer can exit zero; inspect `model_correct` separately. Preserve the directory, never combine attempts and do not retry on pressure.
 
 ```sh
 (
@@ -171,11 +193,7 @@ libraries = card['libraries']
 if libraries(server_dir) != '522a1533100c6dcefe8a7ac7fcedaa5815f71f7451704c0ed59d8c82783bf838':
     raise SystemExit('unexpected model server libraries')
 PY
-  host=15b6531582ae785f0ee5e64e8ddbe41d4660c717ca8b07115f693217daf1260d
-  if [[ "$host" == 15b65315* ]]; then
-    echo 'Retired candidate: obtain the reviewed successor handoff before running controls.' >&2
-    exit 1
-  fi
+  host=2673bf592d6262afc632b333789fa00c7b07a9dea69745cc7741f9e25054b900
   test "$(sha256sum < "$KIT/shell.tar" | cut -d' ' -f1)" = 14c36f7167b1439befb1f2b270f6f640a22b8c2f3f4705deffc84c786180e516
   test "$(sha256sum < "$KIT/bay" | cut -d' ' -f1)" = "$host"
   test "$(sha256sum < "$BAY_E2E_FIXTURES/bin/herdr" | cut -d' ' -f1)" = 14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d
