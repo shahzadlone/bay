@@ -54,6 +54,18 @@ struct Args {
     confirm: Option<String>,
 }
 
+// The restored workspace can be renamed or purged. Keep the publication
+// generation in the destination registry, not inside the new workspace.
+fn publication(path: &Path) -> Result<Option<Uuid>> {
+    match store::read(path) {
+        Ok(value) => Uuid::try_parse(&value)
+            .map(Some)
+            .map_err(|_| Error::Refused("invalid fork review marker".into())),
+        Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let opts = Args::try_parse_from(args)?;
     if let Some(expected) = &opts.sha256 {
@@ -71,6 +83,8 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         .as_deref()
         .map(actions::budget_limit)
         .transpose()?;
+    let marker = root.join(format!("fork-review-{}", config::digest(&opts.name)?));
+    let generation = publication(&marker)?;
     workspace::unique(root, &opts.name, None)?;
     let (scratch, inventory, archive_sha256) =
         bay_transfer::import_fork(root, &opts.key, &opts.archive, opts.member)?;
@@ -123,12 +137,17 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     } else {
         config::digest(&receipt)?
     };
+    let plan = config::digest(&("fork-publication-v1", plan, generation))?;
+    // Archive verification runs outside the lock. A competing fork may
+    // already have published and been renamed while we were decrypting.
+    let _guard = store::lock(root)?;
+    workspace::unique(root, &opts.name, None)?;
+    require!(publication(&marker)? == generation, "fork review expired");
     let Some(approval) = opts.confirm else {
+        drop(_guard);
         return actions::output(&json!({"plan_id":plan,"fork":receipt}));
     };
     require!(approval == plan, "fork review expired");
-    let _guard = store::lock(root)?;
-    workspace::unique(root, &opts.name, None)?;
     let new = Uuid::new_v4();
     let stage = scratch.path().join(new.to_string());
     prepared.install(&old, &stage, new, &receipt, limit)?;
@@ -138,6 +157,8 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         current.dev() == destination.dev() && current.ino() == destination.ino(),
         "workspace storage changed during recovery; review again"
     );
+    // A failed or interrupted publication must require another review too.
+    store::put(&marker, new.to_string().as_bytes())?;
     rustix::fs::renameat_with(
         rustix::fs::CWD,
         &stage,

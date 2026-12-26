@@ -3490,6 +3490,57 @@ fn explicit_process_and_recovery_do_not_borrow_a_default_image() {
 }
 
 #[test]
+fn fork_approval_cannot_publish_again_after_rename() {
+    let f = Fixture::new();
+    fs::set_permissions(f._dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    f.enroll();
+    f.ok(&["keygen", "../key"]);
+    f.ok(&["export", "--key", "../key", "--out", "../archive"]);
+    let fork = ["fork", "copy", "--key", "../key", "../archive"];
+    let preview = || f.json(&[&fork[..], &["-n"]].concat());
+    let initial = preview();
+    let other = f.json(&["fork", "other", "--key", "../key", "../archive", "-n"]);
+    let confirm = [
+        &fork[..],
+        &["--confirm", initial["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    let first = f.ok(&confirm);
+    f.ok(&["rename", "kept", "--id", &first]);
+    let workspaces = f.root.join("workspaces");
+    let receipt = workspaces.join(&first).join("fork.json");
+    let prior = fs::read(&receipt).unwrap();
+    let stale = f.run(&confirm);
+    assert_eq!(stale.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("fork review expired"));
+    assert!(stale.stdout.is_empty());
+    assert_eq!(f.json(&["plan", "kept"])["id"], first);
+    assert_eq!(fs::read(&receipt).unwrap(), prior);
+    assert_eq!(fs::read_dir(&workspaces).unwrap().count(), 2);
+    assert_eq!(
+        fs::read_dir(f.root.join("registrations")).unwrap().count(),
+        2
+    );
+    let fresh = preview();
+    assert_ne!(fresh["plan_id"], initial["plan_id"]);
+    let second = f.ok(&[
+        &fork[..],
+        &["--confirm", fresh["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    assert_ne!(second, first);
+    f.ok(&[
+        "fork",
+        "other",
+        "--key",
+        "../key",
+        "../archive",
+        "--confirm",
+        other["plan_id"].as_str().unwrap(),
+    ]);
+}
+
+#[test]
 fn fork_retains_preset_triggers_and_binds_budget_and_storage_to_approval() {
     let f = Fixture::new();
     let parent = f._dir.path();

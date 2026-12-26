@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""Check rename and profile commit cuts in a disposable Linux x86-64 registry."""
+"""Check rename, profile and fork commit cuts in disposable Linux x86-64 registries."""
 import argparse
 from hashlib import sha256
 import json
@@ -11,7 +11,7 @@ import tempfile
 import tomllib
 
 
-def interrupt(base, env, command, leaf):
+def interrupt(base, env, command, leaf, *, workspace_marker=None):
     # Stop at syscall return. rename uses RSI for the destination; renameat
     # and renameat2 use R10. Match a named commit, never a guessed call count.
     script = base / 'cut.gdb'
@@ -29,7 +29,15 @@ mem = gdb.selected_inferior().read_memory
 name = bytes(mem(addr, 1))
 while name[-1] and len(name) < 4096:
     name += bytes(mem(addr + len(name), 1))
-gdb.set_convenience_variable("matched", int(name.split(b"/")[-1] == b"{leaf}\\0"))
+marker = {str(workspace_marker) if workspace_marker else ''!r}
+dest = b"{leaf}"
+if marker:
+    try:
+        with open(marker, "rb") as fp:
+            dest = fp.read(37)
+    except FileNotFoundError:
+        dest = b""
+gdb.set_convenience_variable("matched", int(bool(dest) and name.split(b"/")[-1] == dest + b"\\0"))
   end
   if $matched
     echo completed publication\\n
@@ -120,6 +128,92 @@ def exercise(bay, base, rename, leaf, committed):
     assert run('checkpoint', 'list', '--id', ident) == history
 
 
+def overlapping_preview(bay, base, env, plan):
+    # Pause the preview when it opens the archive. Publish and release the
+    # name in another process before letting the original preview finish.
+    (base / 'bay').symlink_to(bay)
+    script = base / 'concurrent.gdb'
+    script.write_text(f'''set confirm off
+set disable-randomization off
+set language c
+catch syscall openat openat2
+commands
+silent
+if $rax >= 0
+  python
+import os
+fd = int(gdb.parse_and_eval("$rax"))
+path = os.readlink("/proc/%s/fd/%s" % (gdb.selected_inferior().pid, fd))
+gdb.set_convenience_variable("archive", int(path == os.path.abspath("archive")))
+  end
+  if $archive
+    disable 1
+    shell ./bay fork restored --key key archive --confirm {plan} > winner && ./bay rename kept --id "$(cat winner)"
+  end
+end
+continue
+end
+run fork restored --key key archive -n >preview 2>diagnostic
+quit $_exitcode
+''')
+    result = subprocess.run(['gdb', '-nx', '-batch', '-iex', 'set auto-load off', '-x', script,
+                             bay], cwd=base, env=env, capture_output=True,
+                            text=True, timeout=20)
+    assert result.returncode == 1 and not (base / 'preview').read_bytes(), result
+    assert 'fork review expired' in (base / 'diagnostic').read_text()
+    return (base / 'winner').read_text().strip()
+
+
+def fork_cut(bay, base, committed):
+    root = base / 'registry'
+    env = dict(HOME=str(base), BAY_HOME=str(root), PATH='/usr/bin:/bin', LC_ALL='C', DEBUGINFOD_URLS='')
+
+    def run(*args):
+        return subprocess.run([bay, *args], cwd=base, env=env, text=True, capture_output=True,
+                              check=True, timeout=10).stdout.strip()
+
+    run('init')
+    source = run('enroll', 'source', '--empty', '--yes')
+    workspaces = root / 'workspaces'
+    (workspaces / source / 'project/file').write_text('durable')
+    run('keygen', 'key')
+    run('export', '--id', source, '--key', 'key', '--out', 'archive')
+    fork = ['fork', 'restored', '--key', 'key', 'archive']
+    plan = json.loads(run(*fork, '-n'))['plan_id']
+    marker = root / ('fork-review-' + sha256(b'"restored"').hexdigest())
+    assert not marker.exists()
+    if committed is None:
+        winner = overlapping_preview(bay, base, env, plan)
+        assert json.loads(run('plan', 'kept'))['id'] == winner
+        assert json.loads(run(*fork, '-n'))['plan_id'] != plan
+        return
+    command = [bay, *fork, '--confirm', plan]
+    interrupt(base, env, command, marker.name, workspace_marker=marker if committed else None)
+    ident = marker.read_text()
+    target = workspaces / ident
+    assert {p.name for p in workspaces.iterdir()} == ({source, ident} if committed else {source})
+    backfill = ['registry', 'backfill']
+    review = json.loads(run(*backfill, '-n'))
+    if committed:
+        assert review['missing'] == [[ident, 'restored', 1]]
+        assert json.loads((target / 'fork.json').read_text())['source'] == source
+        assert (target / 'project/file').read_text() == 'durable'
+        run(*backfill, '--confirm', review['plan_id'])
+        assert json.loads(run(*backfill, '-n'))['missing'] == []
+        run('ancestry', '--id', ident, '--verify')
+        run('checkpoint', 'verify', '--all', '--id', ident)
+        run('rename', 'kept', '--id', ident)
+    else:
+        assert not review['missing'] and not (root / 'registrations' / ident).exists()
+    stale = subprocess.run(command, cwd=base, env=env, text=True, capture_output=True, timeout=10)
+    assert stale.returncode == 1 and not stale.stdout and 'fork review expired' in stale.stderr
+    assert marker.read_text() == ident and len(list(workspaces.iterdir())) == 1 + committed
+    fresh = json.loads(run(*fork, '-n'))['plan_id']
+    assert fresh != plan
+    new = run(*fork, '--confirm', fresh)
+    assert new != ident and (workspaces / new / 'project/file').read_text() == 'durable'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, required=True)
@@ -138,6 +232,13 @@ def main():
             with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
                 exercise(bay, Path(tmp), rename, leaf, committed)
             print('rename' if rename else 'profile', leaf, 'settled generation', 1 + committed, flush=True)
+    with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+        fork_cut(bay, Path(tmp), None)
+    print('fork overlapping publication and rename invalidated the in-flight preview')
+    for committed in (False, True):
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            fork_cut(bay, Path(tmp), committed)
+        print('fork', 'published and registered' if committed else 'not published', 'stale approval refused')
 
 
 if __name__ == '__main__':
