@@ -19,17 +19,25 @@ pub(crate) enum Version {
     Incremental,
     Transfer,
     Group,
+    Settings,
 }
 
 impl Version {
-    fn magic(self) -> &'static [u8; 9] {
+    pub(super) fn magic(self) -> &'static [u8; 9] {
         match self {
             Self::Legacy => b"BAY-XFER\x01",
             Self::Workspace => b"BAY-XFER\x02",
             Self::Incremental => b"BAY-XFER\x03",
             Self::Transfer => b"BAY-COPY\x01",
             Self::Group => b"BAY-GRUP\x01",
+            Self::Settings => b"BAY-CONF\x01",
         }
+    }
+
+    // Magic and salt, then length and GCM tag per frame, including EOF.
+    // This assumes no intermediate flush of a partial frame.
+    pub(super) fn packed_len(self, bytes: usize) -> u64 {
+        (self.magic().len() + 32 + bytes + (4 + 16) * (bytes.div_ceil(CHUNK) + 1)) as u64
     }
 }
 
@@ -174,6 +182,7 @@ impl<'archive> Reader<'archive> {
             Version::Incremental,
             Version::Transfer,
             Version::Group,
+            Version::Settings,
         ]
         .into_iter()
         .find(|v| *v.magic() == magic)

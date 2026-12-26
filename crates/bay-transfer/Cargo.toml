@@ -9,7 +9,9 @@ publish.workspace = true
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "zeroize"] }
 bay-core = { path = "../bay-core" }
 clap.workspace = true
+ed25519-dalek = { version = "2.2", features = ["digest", "pem", "pkcs8"] }
 getrandom = { version = "0.3", features = ["std"] }
+hex = "0.4"
 hkdf = "0.12"
 rustix.workspace = true
 serde.workspace = true

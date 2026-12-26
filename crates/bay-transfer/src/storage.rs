@@ -35,6 +35,49 @@ pub(crate) fn key(path: &Path) -> Result<Zeroizing<[u8; 32]>> {
     Ok(key)
 }
 
+// Settings keys must also satisfy the external, private directory policy of
+// keygen. Inspect the pinned inode before opening it for I/O (no devices).
+pub(super) fn read_private_key<'a>(
+    root: &Path,
+    path: &Path,
+    buf: &'a mut [u8],
+    invalid: Error,
+) -> Result<&'a [u8]> {
+    use std::os::fd::AsRawFd;
+
+    use rustix::fs::{Mode, ResolveFlags, openat2};
+
+    let input = Output::resolve(root, path, true)?;
+    if input.path() != std::path::absolute(path)? {
+        return Err(Error::KeyDirectory);
+    }
+    let fd = openat2(
+        CWD,
+        input.path(),
+        OFlags::PATH | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    )?;
+    let fd = File::from(fd);
+    let before = fd.metadata()?;
+    if !before.is_file()
+        || before.uid() != getuid().as_raw()
+        || before.mode() & 0o7177 != 0
+        || before.nlink() != 1
+        || before.len() > buf.len() as u64
+    {
+        return Err(invalid);
+    }
+    let mut file = File::open(format!("/proc/self/fd/{}", fd.as_raw_fd()))?;
+    let raw = &mut buf[..before.len() as usize];
+    file.read_exact(raw)?;
+    let after = file.metadata()?;
+    if before.ctime() != after.ctime() || before.ctime_nsec() != after.ctime_nsec() {
+        return Err(invalid);
+    }
+    Ok(raw)
+}
+
 pub(crate) fn archive(path: &Path) -> Result<File> {
     let f = open(path)?;
     let meta = f.metadata()?;

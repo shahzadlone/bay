@@ -10,6 +10,8 @@ mod resume;
 pub use resume::{TransferObserver, TransferStep};
 mod session;
 pub use session::{open_session, seal_session};
+mod settings;
+pub use settings::{open_settings, seal_settings, settings_key_id, settings_signer};
 mod storage;
 mod stream;
 mod workspace;
@@ -50,11 +52,19 @@ pub enum Error {
     Encode(#[from] toml::ser::Error),
     #[error("key must be an operator-owned 32-byte regular file with no group/other access")]
     Key,
+    #[error("expected a private, operator-owned Ed25519 PKCS#8 PEM signing key")]
+    SigningKey,
+    #[error("settings encryption key changed since review")]
+    KeyChanged,
+    #[error("expected the reviewed Ed25519 public key as 64 lowercase hexadecimal digits")]
+    SettingsSigner,
+    #[error("settings signature does not match the trusted signer and payload")]
+    SettingsSignature,
     #[error("expected a regular archive file")]
     Archive,
     #[error("choose a new output name outside BAY_HOME in a trusted directory")]
     Output,
-    #[error("recovery key directory must be private (0700) and outside BAY_HOME")]
+    #[error("key directory must be private (0700) and outside BAY_HOME")]
     KeyDirectory,
     #[error("supply a different recovery key for the new backup")]
     UnchangedKey,
@@ -129,7 +139,7 @@ fn verify_stream(input: &mut dyn io::Read, key: &[u8; 32]) -> Result<Inventory> 
         Version::Workspace => workspace::receive(reader, None),
         Version::Group => group::receive(reader, None, None),
         Version::Incremental => Err(Error::Incremental),
-        Version::Transfer => Err(Error::Unsupported),
+        Version::Transfer | Version::Settings => Err(Error::Unsupported),
     }
 }
 
@@ -327,7 +337,7 @@ fn stage_archive(
     match reader.version {
         Version::Legacy => return Err(Error::LegacyImport),
         Version::Incremental => return Err(Error::Incremental),
-        Version::Transfer => return Err(Error::Unsupported),
+        Version::Transfer | Version::Settings => return Err(Error::Unsupported),
         Version::Workspace | Version::Group => {}
     }
     let output = storage::Output::new(root, dest, false)?;
@@ -346,7 +356,7 @@ fn receive_archive(
         Version::Workspace => workspace::receive(reader, Some(stage)),
         Version::Legacy => Err(Error::LegacyImport),
         Version::Incremental => Err(Error::Incremental),
-        Version::Transfer => Err(Error::Unsupported),
+        Version::Transfer | Version::Settings => Err(Error::Unsupported),
     }
 }
 
