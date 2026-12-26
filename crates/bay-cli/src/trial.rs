@@ -49,6 +49,12 @@ enum Command {
         review: Approval,
     },
     List,
+    /// Find interrupted discards or review removing a retired remainder.
+    Cleanup {
+        id: Option<Uuid>,
+        #[command(flatten)]
+        review: Approval,
+    },
     Inspect {
         id: Uuid,
     },
@@ -599,9 +605,10 @@ fn discard(root: &Path, ws: &Path, trial: &Trial, request: Approval) -> Result<(
     Ok(())
 }
 fn retire(root: &Path, ws: &Path, trial: &Trial, hash: &str) -> Result<()> {
-    let _registry = store::lock(root)?;
+    let registry = store::lock(root)?;
     let retired = root.join("retired-trials");
     store::dir(&retired)?;
+    check_retired(&registry, &retired)?;
     store::put(
         &retired.join(format!("{}.receipt", trial.id)),
         hash.as_bytes(),
@@ -637,6 +644,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             );
         }
         Command::List => return actions::output(&rows(root)?),
+        Command::Cleanup { id, review } => return cleanup(root, id, &review),
         Command::Inspect { id } => return actions::output(&status(root, id)?),
         Command::Exec { id, argv } => return adapter::trial_exec(root, id, argv),
         Command::Import { id, .. } | Command::Promote { id, .. } | Command::Discard { id, .. } => {
@@ -645,7 +653,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     };
     let ws = root.join("trials").join(id.to_string());
     if let Command::Discard { ref review, .. } = cmd {
-        if !ws.try_exists()? {
+        if !workspace::present(&ws)? {
             retry_discard(root, id, review)?;
             println!("{id}");
             return Ok(());
@@ -665,17 +673,109 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         _ => unreachable!(),
     }
 }
-fn retry_discard(root: &Path, id: Uuid, request: &Approval) -> Result<()> {
-    let _guard = store::lock(root)?;
+// A receipt is written before retirement. It may coexist with a live Trial
+// until the rename, or outlive the deleted directory for idempotent retries.
+fn retirement(root: &Path, id: Uuid) -> Result<String> {
+    let active = root.join("trials");
+    store::private(&active)?;
+    require!(
+        !workspace::present(&active.join(id.to_string()))?,
+        "Trial still registered"
+    );
+    let receipt = store::read(&retired(root, id))?;
+    require!(
+        bay_core::valid_digest(&receipt),
+        "invalid Trial retirement receipt"
+    );
+    Ok(receipt)
+}
+
+fn check_retired(registry: &File, base: &Path) -> Result<()> {
+    use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+    store::private(base)?;
+    let _dir = openat2(
+        registry,
+        "retired-trials",
+        OFlags::DIRECTORY | OFlags::PATH,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
+    )?;
+    Ok(())
+}
+
+fn cleanup(root: &Path, id: Option<Uuid>, request: &Approval) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let registry = store::lock(root)?;
     let base = root.join("retired-trials");
-    store::private(&base)?;
-    let hash = store::read(&base.join(format!("{id}.receipt")))?;
+    let present = workspace::present(&base)?;
+    if present {
+        check_retired(&registry, &base)?;
+    }
+    let Some(id) = id else {
+        require!(
+            !request.dry_run && request.confirm.is_none(),
+            "select one retired Trial UUID for review"
+        );
+        let mut pending = Vec::new();
+        if present {
+            for item in fs::read_dir(&base)? {
+                let item = item?;
+                let name = item.file_name();
+                if item.file_type()?.is_file()
+                    && (name.as_encoded_bytes().ends_with(b".receipt")
+                        || name.as_encoded_bytes().starts_with(b".tmp"))
+                {
+                    continue;
+                }
+                let id = Uuid::try_parse(&name.to_string_lossy())
+                    .map_err(|_| Error::Refused("unexpected Trial retirement entry".into()))?;
+                require!(
+                    name == id.to_string().as_str(),
+                    "noncanonical retired Trial"
+                );
+                store::private(&item.path())?;
+                retirement(root, id)?;
+                pending.push(id);
+            }
+            pending.sort_unstable();
+        }
+        return actions::output(&pending);
+    };
+    require!(present, "no retired Trials");
+    let path = base.join(id.to_string());
+    let receipt = retirement(root, id)?;
+    store::private(&path)?;
+    let m = path.symlink_metadata()?;
+    let binding = config::digest(&(
+        "trial-cleanup.v1",
+        store::owner(root)?,
+        id,
+        receipt,
+        m.dev(),
+        m.ino(),
+        m.ctime(),
+        m.ctime_nsec(),
+    ))?;
+    let details = json!({"action":"trial_cleanup","trial":id,"binding":binding,
+        "effect":"Finish the approved discard. Permanently remove all remaining private files under this retired Trial root. No active Trial or promoted Draft is removed."});
+    if review(request, details)?.is_some() {
+        store::discard(&path)?;
+        println!("{id}");
+    }
+    Ok(())
+}
+
+fn retry_discard(root: &Path, id: Uuid, request: &Approval) -> Result<()> {
+    let registry = store::lock(root)?;
+    let base = root.join("retired-trials");
+    check_retired(&registry, &base)?;
+    let hash = retirement(root, id)?;
     require!(
         request.confirm.as_ref() == Some(&hash),
         "retired Trial; use original confirmation"
     );
     let path = base.join(id.to_string());
-    if path.try_exists()? {
+    if workspace::present(&path)? {
         store::private(&path)?;
         store::discard(&path)?;
     }

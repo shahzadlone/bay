@@ -4,10 +4,12 @@ import argparse
 import json
 import os
 import resource
+import runpy
 from pathlib import Path
 import subprocess
 import tempfile
 import time
+import uuid
 
 
 def exercise(bay, base):
@@ -33,6 +35,8 @@ def exercise(bay, base):
         return run('trial', 'exec', ident, '--', 'bash', '-ec', script, ok=ok)
 
     run('init')
+    assert json.loads(run('trial', 'cleanup')) == []
+    run('trial', 'cleanup', '-n', ok=False)
     (source / 'work').write_text('start')
     (source / 'private').write_text('omit')
     (source / '.secret').write_text('omit')
@@ -132,15 +136,61 @@ def exercise(bay, base):
         tail.chmod(0o555)
         run('trial', *discard, '--confirm', '0' * 64, ok=False)
         assert tail.is_dir()
+        assert json.loads(run('trial', 'cleanup')) == [ident]
+        pending = ('cleanup', ident)
+        reviewed = run('trial', *pending, '-n')
+        assert confirm not in reviewed
+        stale = json.loads(reviewed)['plan_id']
+        run('trial', *pending, '--confirm', confirm, ok=False)
+        hidden = retired.with_name('holding')
+        retired.rename(hidden)
+        retired.mkdir()
+        run('trial', *pending, '--confirm', stale, ok=False)
+        retired.rmdir()
+        hidden.rename(retired)
+        active = state / 'trials' / ident
+        active.mkdir()
+        run('trial', *pending, '-n', ok=False)
+        run('trial', 'cleanup', ok=False)
+        active.rmdir()
+        receipt = retired.with_suffix('.receipt')
+        receipt.write_text('invalid')
+        run('trial', *pending, '-n', ok=False)
+        receipt.write_text(confirm)
+        assert tail.is_dir()
         soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
         try:
             resource.setrlimit(resource.RLIMIT_NOFILE, (64, hard))
-            assert run('trial', *discard, '--confirm', confirm) == ident
+            if ident == left:
+                assert run('trial', *discard, '--confirm', confirm) == ident
+            else:
+                assert approved(*pending) == ident
         finally:
             resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
         assert not retired.exists()
+        assert json.loads(run('trial', 'cleanup')) == []
+        run('trial', *pending, '-n', ok=False)
         assert run('trial', *discard, '--confirm', confirm) == ident
         assert outside.read_bytes() == b'keep' and outside.stat().st_mode & 0o777 == 0o400
+    # The original adapter request remains idempotent after host cleanup.
+    protocol = runpy.run_path(str(Path(__file__).with_name('rust-adapter.py')))
+    operation = str(uuid.uuid4())
+    request = dict(op='provision', operation=operation, parent=parent, point='latest',
+                   paths=['work'], tools=[], ttl=3600, approval=preview(*create))
+    dispose = dict(op='dispose', operation=operation, approval=request['approval'])
+    with protocol['connect'](bay, env, ['trial_lifecycle']) as pipe:
+        def send(action):
+            return protocol['call'](pipe, action)[0]
+        assert send(request)['target']['workspace'] == operation
+        assert send(dispose)['state'] == 'collected'
+        remainder = state / 'retired-trials' / operation
+        remainder.mkdir()
+        (remainder / 'partial').write_bytes(b'private')
+        assert approved('cleanup', operation) == operation
+        assert not remainder.exists()
+        assert send(dispose)['state'] == 'collected'
+        assert send(request)['state'] == 'setup_failed'
+        assert not (state / 'trials' / operation).exists()
     expiring = approved(*create, '--ttl', '1')
     execute(expiring, 'sleep 10', ok=False)
     assert json.loads(run('trial', 'inspect', expiring))['expired']
