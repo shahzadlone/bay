@@ -729,6 +729,36 @@ fn explained_value(config: &Config, section: &str, name: &str) -> serde_json::Va
     }
 }
 
+// Report only reductions relative to what is running, not to a proposal
+// which the operator may never adopt.
+fn retention_impact(
+    ws: &Path,
+    active: &Config,
+    value: &serde_json::Value,
+) -> Result<serde_json::Value> {
+    if value == "all" {
+        return Ok(serde_json::Value::Null);
+    }
+    let Some(limit) = value
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|n| *n > 0)
+    else {
+        return Ok(serde_json::json!({"error":"invalid inherited retention"}));
+    };
+    if active
+        .checkpoints
+        .limit()
+        .is_some_and(|current| limit >= current)
+    {
+        return Ok(serde_json::Value::Null);
+    }
+    Ok(serde_json::to_value(bay_history::next_save(
+        ws,
+        Some(limit),
+    )?)?)
+}
+
 pub(crate) fn explain_sources(
     root: &Path,
     ws: &Path,
@@ -778,13 +808,21 @@ pub(crate) fn explain_sources(
                 }
             }
         }
-        return Ok(serde_json::json!({
+        let mut report = serde_json::json!({
             "id": active.id, "generation": active.generation, "pending": pending,
             "active_source": saved.and_then(|origins| policy_source(origins, key)),
             "field": key, "active": explained_value(active, section, name),
             "candidate": explained_value(&candidate, section, name),
             "source": source, "layers": sources.layers, "without_override": without_override,
-        }));
+        });
+        if key == "checkpoints.retain" {
+            report["lower_retention_next_save"] = serde_json::json!({
+                "candidate": retention_impact(ws, active, &report["candidate"])?,
+                "without_override": without_override.get("value")
+                    .map(|v| retention_impact(ws, active, v)).transpose()?,
+            });
+        }
+        return Ok(report);
     }
     let mut review = approved_settings(active);
     review["pending"] = pending.into();

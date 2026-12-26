@@ -346,6 +346,15 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
     f.bad(&[&approve[..], &["--files-only"]].concat());
     let first = f.ok(&["checkpoint"]);
     let second = f.ok(&["checkpoint", "--label", "second"]);
+    let prefs = ws.join("bay.toml");
+    let saved = read(&prefs);
+    fs::write(&prefs, format!("{saved}\n[checkpoints]\nretain=2\n")).unwrap();
+    let report = f.json(&["config", "explain", "checkpoints.retain"]);
+    assert_eq!(
+        report["lower_retention_next_save"]["candidate"]["expiring_sessions"],
+        serde_json::json!([first])
+    );
+    fs::write(prefs, saved).unwrap();
     let ciphertext = bay_history::session_bytes(&ws, &first).unwrap();
     assert_eq!(
         ciphertext,
@@ -1824,6 +1833,55 @@ fn pin_policy_preserves_existing_pins_and_allows_release() {
 }
 
 #[test]
+fn explain_removing_retention_override_warns_before_editing_preferences() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let prefs = ws.join("bay.toml");
+    let local = format!("{}\n[checkpoints]\nretain='all'\n", read(&prefs));
+    fs::write(&prefs, &local).unwrap();
+    let review = f.ok(&["config", "refresh", "-n"]);
+    f.ok(&[
+        "config",
+        "refresh",
+        "--confirm",
+        review.split_once("Review ID: ").unwrap().1,
+    ]);
+    let first = f.ok(&["checkpoint"]);
+    let second = f.ok(&["checkpoint"]);
+    let defaults = f.root.join("defaults.toml");
+    let explain = || f.json(&["config", "explain", "checkpoints.retain"]);
+    fs::write(&defaults, "[checkpoints]\nretain=1\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let report = explain();
+    assert_eq!(report["without_override"]["source"], "defaults.toml");
+    assert!(report["lower_retention_next_save"]["candidate"].is_null());
+    assert_eq!(
+        report["lower_retention_next_save"]["without_override"]["expiring"],
+        serde_json::json!([first, second])
+    );
+    let pin = f.json(&["checkpoint", "pin", &first, "-n"]);
+    f.ok(&[
+        "checkpoint",
+        "pin",
+        &first,
+        "--confirm",
+        pin["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(
+        explain()["lower_retention_next_save"]["without_override"]["expiring"],
+        serde_json::json!([second])
+    );
+    for value in ["0", "-1", "nan", "inf", "-inf", "1.5", "'unlimited'"] {
+        fs::write(&defaults, format!("[checkpoints]\nretain={value}\n")).unwrap();
+        assert!(explain()["lower_retention_next_save"]["without_override"]["error"].is_string());
+    }
+    fs::write(&defaults, "[checkpoints]\nretain='all'\n").unwrap();
+    assert!(explain()["lower_retention_next_save"]["without_override"].is_null());
+    assert_eq!(read(&prefs), local);
+    f.ok(&["checkpoint", "verify", &second]);
+}
+
+#[test]
 fn reducing_retention_requires_review_of_the_actual_rolling_order() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -1834,6 +1892,12 @@ fn reducing_retention_requires_review_of_the_actual_rolling_order() {
     fs::write(&file, format!("{}\n[checkpoints]\nretain=1\n", read(&file))).unwrap();
     let preview = || f.ok(&["config", "refresh", "-n"]);
     let stale = preview();
+    let report = f.json(&["config", "explain", "checkpoints.retain"]);
+    assert_eq!(
+        report["lower_retention_next_save"]["candidate"]["expiring"],
+        serde_json::json!([first, second, third])
+    );
+    assert!(report["lower_retention_next_save"]["without_override"].is_null());
     for point in [&first, &second, &third] {
         assert!(stale.contains(point));
     }
