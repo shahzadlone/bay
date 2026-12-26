@@ -21,7 +21,10 @@ pub(crate) struct WriterRoot<P = PathBuf> {
     object: Option<(u64, u64)>,
 }
 
-impl<P: AsRef<Path>> WriterRoot<P> {
+impl<P> WriterRoot<P>
+where
+    P: AsRef<Path>,
+{
     pub(crate) fn new(path: P) -> Self {
         let root = path.as_ref();
         let object = fs::symlink_metadata(root)
