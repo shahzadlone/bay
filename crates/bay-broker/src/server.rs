@@ -1,4 +1,5 @@
 mod guest;
+pub(crate) mod publication;
 
 use crate::policy::{Lease, Operation, Policy, Route, Service};
 use crate::{Error, Result, model};

@@ -971,6 +971,20 @@ git -C recovered fsck --strict
 
 The [disposable recovery drill](../../scripts/rust-wip.py) checks Git SHA-1 and SHA-256 repositories, Draft and Live, ignored and staged changes, and damaged receipts and bundles. With `--cuts` and a debug build it also changes supervisor epochs during capture and limits the test process's observed space without filling a host disk.
 
+### Send one saved tree to a private Git repository
+
+For a **Balanced Process** Bay, use a private host account with `operation = "git.push"`, the exact HTTPS `.git` repository URL and a `max_ttl_seconds` of at least 120. The credential reference supplies the complete Authorization value. Verify repository access controls and CI triggers first: **a ref name is not a privacy boundary**. No run-wide push grant is needed. Off does not queue work for later.
+
+```sh
+bay wip publish --id project --account backup --label friday -n
+bay wip publish --id project --account backup --label friday --confirm "$plan_id"
+bay wip status --id project
+```
+
+Check the reviewed account, URL, sequence, commit, digest and `refs/heads/bay-wip/UUID/friday`. Labels take 1–48 ASCII letters, digits, hyphens or underscores. Preview makes no requests. Confirmation sends the reviewed bundle’s **entire reachable history**, not newer edits, using Git smart HTTP. Changing the local save, account, credential reference or workspace revision requires review again. A two-minute host operation can only request creation of this one ref. It cannot advance even a fast-forwardable branch. The receiving server must support Git status reporting and the same object format; redirects are refused.
+
+`confirmed` means the server acknowledged unpacking and that exact ref. It does not recheck what exists today. `attempted-unconfirmed` includes disconnects **after** creation. Inspect the remote before deciding to send again. Each attempt reserves its label locally, even after failures; preserve the `ref-*.json` records with the shelf. A new save starts at `not-attempted`; `last_attempt` and `last_confirmed` identify their own saves. If publication status is `unavailable`, local saves still work. Reconcile the shelf and remote before publishing again. No automated retry, remote cleanup or remote deletion on Restore.
+
 ## OMP and network access
 
 The default shell lets you start tools yourself. To stage an approved OMP executable and have Bay select a conversation, enroll a **new** project:

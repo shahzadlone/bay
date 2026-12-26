@@ -1,0 +1,218 @@
+#!/usr/bin/env -S python3 -IB
+"""Local Git receive-pack rehearsal. No remote accounts, routes or ambient Git config."""
+import argparse
+from http.server import ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import tempfile
+import threading
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from rust_git_probe import GitEndpoint
+
+
+class Endpoint(GitEndpoint):
+    def do_GET(self):
+        if self.server.fence:
+            self.server.fence.touch()
+        if self.server.ad is None:
+            return super().do_GET()
+        self.server.requests.append(('GET', self.path))
+        self.reply('advertisement', self.server.ad)
+
+    def reply(self, kind, data):
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/x-git-receive-pack-' + kind)
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        if self.server.bad_ack:
+            self.server.requests.append(('POST', self.path))
+            self.server.packet = self.rfile.read(int(self.headers['Content-Length']))
+            return self.reply('result', self.server.bad_ack)
+        if self.server.drop:
+            # Deliver the real pack, then suppress every byte of the reply.
+            import io
+            stream, self.wfile = self.wfile, io.BytesIO()
+            try:
+                super().do_POST()
+            finally:
+                self.wfile = stream
+                self.close_connection = True
+            return
+        super().do_POST()
+
+
+def exercise(base, private, bay, fmt):
+    root = base / 'registry'
+    repo = base / 'source'
+    remote = base / 'server/team/project.git'
+    repo.mkdir(parents=True)
+    remote.mkdir(parents=True)
+    env = dict(PATH='/usr/bin:/bin', HOME=str(base), BAY_HOME=str(root), GIT_CONFIG_NOSYSTEM='1',
+               GIT_CONFIG_GLOBAL='/dev/null', GIT_TERMINAL_PROMPT='0')
+    marker = secrets.token_hex(28)
+
+    def run(*cmd, cwd=repo, denied=False):
+        result = subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True, timeout=12)
+        assert marker not in result.stdout + result.stderr
+        if (result.returncode == 0) == denied:
+            raise RuntimeError((cmd, result.stdout, result.stderr))
+        return result.stdout.strip()
+
+    def git(*args, cwd=repo):
+        return run('git', '-c', 'user.name=Bay', '-c', 'user.email=test@example.invalid', *args, cwd=cwd)
+
+    for path in (repo, remote):
+        git('init', '--template=', '-q', '-b', 'main', '--object-format=' + fmt,
+            *(['--bare'] if path == remote else []), cwd=path)
+    (repo / 'data').write_text('initial')
+    git('add', 'data')
+    git('commit', '-qm', 'seed')
+    run(bay, 'init')
+    keys = root / 'accounts'
+    keys.mkdir(0o700)
+    auth = private / fmt
+    auth.write_text('Bearer ' + marker)
+    auth.chmod(0o600)
+    ids = [run(bay, 'enroll', mode, '--from', '.', '--network', mode, '--quiesced', '--yes')
+           for mode in ('off', 'balanced')]
+    off, wid = ids
+    project = root / 'workspaces' / wid / 'project'
+
+    def wip(*args, ident=wid, denied=False):
+        raw = run(bay, 'wip', *args, '--id', ident, denied=denied)
+        if not denied:
+            return json.loads(raw)
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as server:
+        server.root = base / 'server'
+        server.lab = SimpleNamespace(env=env)
+        server.requests = []
+        server.drop = False
+        server.fence = server.bad_ack = server.ad = None
+        server.markers = {'receive': marker}
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f'http://127.0.0.1:{server.server_port}/team/project.git'
+        slot = keys / 'backup.toml'
+        slot.write_text(f'''version = 1
+operation = "git.push"
+url = "{url}"
+credential_ref = "{auth}"
+header = "Authorization"
+max_ttl_seconds = 600
+''')
+        slot.chmod(0o600)
+        publish = ['publish', '--account', 'backup', '--label']
+        wip('save', ident=off)
+        wip(*publish, 'test', '-n', ident=off, denied=True)
+        wip(*publish, 'test', '-n', denied=True)
+        wip('save')
+        for label in ('../main', 'a/b', 'refs/heads/main', 'a.lock', 'a\n'):
+            wip(*publish, label, '-n', denied=True)
+        stale = wip(*publish, 'first', '-n')['plan_id']
+        slot.write_text(slot.read_text() + '\n')
+        wip(*publish, 'first', '--confirm', stale, denied=True)
+        stale = wip(*publish, 'first', '-n')['plan_id']
+        (project / 'data').write_text('approved')
+        saved = wip('save')['latest']
+        wip(*publish, 'first', '--confirm', stale, denied=True)
+        preview = wip(*publish, 'first', '-n')
+        ref = f'refs/heads/bay-wip/{wid}/first'
+        assert preview['review']['reference'] == ref and preview['review']['url'] == url
+        assert not server.requests
+        fence = root / 'workspaces' / wid / 'migrating'
+        fence.touch()
+        wip(*publish, 'first', '--confirm', preview['plan_id'], denied=True)
+        fence.unlink()
+        assert not server.requests
+        (project / 'data').write_text('later, not approved')
+        confirm = [*publish, 'first', '--confirm', preview['plan_id']]
+        result = wip(*confirm)
+        assert result['publication'] == 'confirmed' and result['last_confirmed']['git_commit'] == saved['git_commit']
+        assert git('show', ref + ':data', cwd=remote) == 'approved'
+        assert git('for-each-ref', '--format=%(refname)', cwd=remote) == ref
+        git('fsck', '--strict', cwd=remote)
+        wip(*confirm, denied=True)
+        assert len(server.requests) == 2
+        assert wip('save')['publication'] == 'not-attempted'
+        git('update-ref', ref + '-taken', saved['git_commit'], cwd=remote)
+        plan = wip(*publish, 'first-taken', '-n')['plan_id']
+        wip(*publish, 'first-taken', '--confirm', plan, denied=True)
+        assert len(server.requests) == 3 and git('rev-parse', ref + '-taken', cwd=remote) == saved['git_commit']
+        plan = wip(*publish, 'second', '-n')['plan_id']
+        second = wip(*publish, 'second', '--confirm', plan)['last_confirmed']
+        assert second['reference'].endswith('/second')
+        server.drop = True
+        plan = wip(*publish, 'interrupted', '-n')['plan_id']
+        for _ in range(2):
+            wip(*publish, 'interrupted', '--confirm', plan, denied=True)
+        current = wip('status')
+        assert current['publication'] == 'attempted-unconfirmed' and current['last_confirmed'] == second
+        assert current['last_attempt']['reference'].endswith('/interrupted')
+        assert git('rev-parse', current['last_attempt']['reference'], cwd=remote) == second['git_commit']
+        assert len(server.requests) == 7 and wip('save', '--if-changed')['outcome'] == 'unchanged'
+        shelf = root / 'wip' / wid
+        records = [json.loads(path.read_text()) for path in shelf.glob('ref-*.json')]
+        assert {r['attempt']['reference'].split('/')[-1]: r['status'] for r in records} == {
+            'first': 'confirmed', 'first-taken': 'attempted-unconfirmed',
+            'second': 'confirmed', 'interrupted': 'attempted-unconfirmed'}
+        server.drop = False
+
+        def denied(label, count):
+            before = len(server.requests)
+            plan = wip(*publish, label, '-n')['plan_id']
+            wip(*publish, label, '--confirm', plan, denied=True)
+            assert len(server.requests) == before + count
+            assert wip('status')['publication'] == 'attempted-unconfirmed'
+
+        server.fence = fence
+        denied('fenced', 1)
+        server.fence = None
+        fence.unlink()
+        if fmt == 'sha1':
+            def pkt(data):
+                return f'{4 + len(data):04x}'.encode() + data
+            service = pkt(b'# service=git-receive-pack\n') + b'0000'
+            good = pkt(b'1' * 40 + b' refs/heads/\xff\x00report-status\n')
+            for i, rows in enumerate([pkt(b'bad\x00report-status\n'), good + pkt(b'junk')]):
+                server.ad = service + rows + b'0000'
+                denied(f'invalid{i}', 1)
+            server.ad = service + good + b'0000'
+            for i, (status, end) in enumerate([('ok', b'+000'), ('ok', b'00000000'),
+                                                ('ng', b'0000'), ('wrong', b'0000')]):
+                label = f'ack{i}'
+                target = ref.rsplit('/', 1)[0] + '/' + label
+                line = 'ok refs/heads/wrong' if status == 'wrong' else status + ' ' + target
+                server.bad_ack = pkt(b'unpack ok\n') + pkt((line + '\n').encode()) + end
+                denied(label, 2)
+                assert b'\x00report-status\n0000PACK' in server.packet
+        (shelf / 'publication.json').write_text('{')
+        (project / 'data').write_text('local only')
+        result = wip('save')
+        assert result['publication'] == 'unavailable' and result['latest']['sequence'] > second['sequence']
+        assert wip('save', '--if-changed')['outcome'] == 'unchanged'
+        wip(*publish, 'unavailable', '-n', denied=True)
+        assert not (root / 'workspaces' / wid / 'broker.json').exists()
+        assert all(marker.encode() not in f.read_bytes() for f in (root / 'wip').rglob('*') if f.is_file())
+        server.shutdown()
+    print(fmt, 'smart HTTP: exact commit, off, stale approvals, occupied ref, disconnect and no replay passed')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bay', type=lambda p: Path(p).resolve(strict=True), required=True)
+    args = parser.parse_args()
+    if not __debug__ or not os.getuid():
+        parser.error('requires unprivileged Linux and asserts')
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir='/tmp') as lab, tempfile.TemporaryDirectory(dir='/dev/shm') as private:
+        for fmt in ('sha1', 'sha256'):
+            exercise(Path(lab) / fmt, Path(private), args.bay, fmt)

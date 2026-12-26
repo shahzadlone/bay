@@ -1,6 +1,7 @@
 pub(crate) mod account;
 pub(crate) mod decisions;
 pub(crate) mod operator;
+pub(crate) mod publication;
 
 use crate::audit::Audit;
 use crate::credential::{Credential, Stamp};

@@ -46,6 +46,7 @@ pub use policy::decisions::{policy_history, verify_policy_history};
 pub use policy::operator::{
     RouteSummary, check_ungranted, require_ungranted, revoke_all, routes, run,
 };
+pub use policy::publication::Publication;
 
 use policy::Policy;
 use std::fs::{self, Permissions};

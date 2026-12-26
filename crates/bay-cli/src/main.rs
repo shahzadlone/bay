@@ -95,6 +95,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter advance --resume ID --sha256 SHA --key KEY --out DEST ARCHIVE    one chunk per request
   bay trial create | list | inspect | exec | import | promote | discard
   bay wip save [--if-changed] | status   verified local Git bundle, separate from checkpoints
+  bay wip publish --account SLOT --label LABEL (-n | --confirm PLAN)   create a private WIP ref
   bay checkpoint [--save-anyway] [--label TEXT]   save a recovery point
   bay checkpoint create --scope workspace|host|paired [--quiesced] [--files-only] [--name TEXT] [-n | --confirm PLAN]
   bay checkpoint create --include-session --key KEY [--scope workspace|paired] [--quiesced] [-n | --confirm PLAN]

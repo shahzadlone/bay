@@ -1,4 +1,5 @@
 //! Separate Git recovery shelf. A verified local bundle is never a push.
+mod publish;
 use crate::{
     Error, Result, actions,
     config::{self, Config},
@@ -218,9 +219,14 @@ fn install(dir: &Path, cfg: &Config, save: &Save, staged: tempfile::NamedTempFil
 
 fn report(dir: &Path, save: Option<&Save>, outcome: &str) -> Result<()> {
     let path = save.map(|s| dir.join(format!("{}.bundle", s.bundle_sha256)));
-    actions::output(
-        &json!({"outcome":outcome,"latest":save,"bundle":path,"publication":"not-attempted"}),
-    )
+    let mut report = publish::status(dir, save).unwrap_or_else(|_|json!({
+        "publication":"unavailable",
+        "warning":"Local save verified. Inspect publication records and remote refs before further uploads."
+    }));
+    report["outcome"] = json!(outcome);
+    report["latest"] = json!(save);
+    report["bundle"] = json!(path);
+    actions::output(&report)
 }
 
 fn epoch(ws: &Path, cfg: &Config) -> Result<Option<Uuid>> {
@@ -249,6 +255,7 @@ fn previous(dir: &Path, cfg: &Config) -> Result<Option<Save>> {
 
 pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let (status, changed) = match args {
+        [s, ..] if s == "publish" => (true, false),
         [s] if s == "status" => (true, false),
         [s] if s == "save" => (false, false),
         [s, f] if s == "save" && f == "--if-changed" => (false, true),
@@ -268,6 +275,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     for path in [&shelf, &dir] {
         if status {
             if !workspace::present(path)? {
+                require!(args[0] == "status", "save a Git bundle before publication");
                 return report(&dir, None, "empty");
             }
             store::private(path)?;
@@ -277,6 +285,12 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     }
     let _lock = store::lock(&dir)?;
     let prior = previous(&dir, cfg)?;
+    if args[0] == "publish" {
+        let save = prior
+            .as_ref()
+            .ok_or_else(|| Error::Refused("save a Git bundle before publication".into()))?;
+        return publish::run(ws, &dir, cfg, save, args);
+    }
     if status {
         return report(
             &dir,
