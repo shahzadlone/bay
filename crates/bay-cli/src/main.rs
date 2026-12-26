@@ -72,6 +72,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay status [ID] --tab-label        name and mode for a new tab; never rename existing tabs
   bay resources [ID] [--storage] [--json]  inspect scope and host or measure disk use
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
+  bay open --id UUID --expect OWNER GENERATION    review a pinned host terminal launch
   bay start | stop | emergency-stop ID   supervise or end a run
   bay stop [ID] --checkpoint             save once before stopping, even under Manual
   bay emergency-stop --all               stop owned terminals, batches and Trials (not VMs)
@@ -403,6 +404,9 @@ fn take_id(args: &mut Vec<String>) -> Result<Option<String>> {
 }
 
 fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
+    if args[0] == "open" && args.iter().any(|arg| arg == "--expect") {
+        return opening::pinned(root, &args[1..]);
+    }
     let id = take_id(&mut args)?;
     let selected = workspace::select(root, id.as_deref(), args[0] == "open")?;
     let Some((ws, cfg)) = selected else {

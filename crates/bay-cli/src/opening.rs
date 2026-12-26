@@ -9,6 +9,7 @@ use clap::Parser;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
+    io::{self, IsTerminal},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
@@ -44,6 +45,64 @@ struct Choice {
 fn identity(path: &Path) -> Result<(u64, u64)> {
     let stat = path.metadata()?;
     Ok((stat.dev(), stat.ino()))
+}
+
+/// Host clients can request a review in their own terminal, not a launch
+/// through a read-only observer pipe. No selection by name, folder or default.
+pub(crate) fn pinned(root: &Path, args: &[String]) -> Result<()> {
+    let usage = || crate::Error::Refused("use bay open --id UUID --expect OWNER GENERATION".into());
+    let [flag, id, expect, owner, generation] = args else {
+        return Err(usage());
+    };
+    if flag != "--id"
+        || expect != "--expect"
+        || !Uuid::parse_str(id).is_ok_and(|parsed| parsed.to_string() == *id)
+    {
+        return Err(usage());
+    }
+    require!(
+        io::stdin().is_terminal() && io::stdout().is_terminal() && io::stderr().is_terminal(),
+        "interactive terminal required"
+    );
+    let base = root.join("workspaces");
+    let ws = base.join(id);
+    let load = || {
+        store::private(root)?;
+        store::private(&base)?;
+        store::private(&ws)?;
+        config::load(root, &ws).map_err(|_| {
+            crate::Error::Refused("workspace settings unavailable; refresh the launcher".into())
+        })
+    };
+    let registry = File::open(root)?;
+    let cfg = load()?;
+    require!(
+        cfg.owner == *owner && cfg.generation.to_string() == *generation,
+        "workspace selection changed; refresh the launcher"
+    );
+    let directory = File::open(&ws)?;
+    let mode = if let Some(path) = cfg.workspace.original() {
+        format!("LIVE: writes directly to {path:?}")
+    } else {
+        "Draft: edits stay in the private copy".into()
+    };
+    let answer = crate::workspace::prompt(&format!(
+        "{} · {id} · generation {generation}\n{mode}\n{} · network {} · entry {}\nResume or start the approved entry. Type open to continue, Enter to cancel: ",
+        cfg.name, cfg.barrier.kind, cfg.network.mode, cfg.entry.kind
+    ))?;
+    require!(answer == "open", "open cancelled");
+    let unchanged = |file: &File, path: &Path| -> Result<bool> {
+        let held = file.metadata()?;
+        Ok(identity(path)? == (held.dev(), held.ino()))
+    };
+    require!(
+        unchanged(&registry, root)? && unchanged(&directory, &ws)? && load()? == cfg,
+        "workspace selection changed; refresh the launcher"
+    );
+    if cfg.barrier.private_kernel() {
+        return crate::machine::handle(root, &ws, &cfg, &["open".into()], None);
+    }
+    crate::runtime::client(&ws, &cfg, "open")
 }
 
 fn record(root: &Path, folder: &Path) -> Result<(PathBuf, Option<Choice>)> {

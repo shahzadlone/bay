@@ -656,6 +656,8 @@ For a trusted status integration, `bay status --id UUID --compact --json` return
 
 Git is opt-in. With `--git`, check `git_state` before using `git`: only `observed` carries a report. `not_requested`, `guest_custody` and `unavailable` mean no observation, not a clean tree. Check `kind` before interpreting `dirty`, and use `ahead` and `behind` only for `tracking: "tracked"`. `source: "local"` uses local references. If guest custody changes during inspection, discard the failed snapshot and refresh. Recheck identity and freshness before acting; this snapshot does not authorize input or focus.
 
+A trusted launcher with a dedicated terminal can pass `bay open --id UUID --expect OWNER GENERATION` as separate arguments. Use the owner from the original registry binding and the generation from the selected status observation. Do not rediscover them from the destination at launch. Review the name, full UUID, mode, barrier, network and entry in the terminal. Type `open` to resume or start with the already approved settings, or press Enter to cancel. This form does not offer to adopt pending preferences. Use ordinary `bay open` to review those. Renames, changed settings and a replaced workspace during review require a new selection. A label is never a launch instruction or proof that an existing pane belongs to you.
+
 For a **new** Herdr tab, supply a name once at creation. Use the intended host session and workspace. This opens a labeled host tab, **not** a confined shell. Run `bay open --id UUID` there before starting an agent.
 
 ```sh

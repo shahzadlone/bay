@@ -308,6 +308,68 @@ def exercise(bay, base, stop_review):
         assert termios.tcgetattr(slave) == initial
         assert [run('checkpoint', 'list', '--id', ident) for ident in ids] == before
         assert not any(state.glob('workspaces/*/control.sock'))
+        def pinned(ident, owner, generation):
+            captured.clear()
+            return subprocess.Popen([bay, 'open', '--id', ident, '--expect', owner, str(generation)],
+                                    stdin=slave, stdout=slave, stderr=slave, env=env, cwd=base)
+
+        owner = run('owner')
+        generation = json.loads(run('status', '--compact', '--json', first))['generation']
+        for key, registry, revision in [(first, 'wrong', generation), (first, owner, generation+1),
+                                        ('atlas-one', owner, generation)]:
+            process = pinned(key, registry, revision)
+            assert process.wait(timeout=4) != 0
+        approved = lock.read_bytes()
+        try:
+            for during in (False, True):
+                if during:
+                    process = pinned(first, owner, generation)
+                    expect(b'Enter to cancel', first.encode())
+                lock.write_text('name = "private-malformed-sentinel"\nentry = [')
+                if during:
+                    send(b'open\r')
+                else:
+                    process = pinned(first, 'wrong', generation)
+                expect(b'workspace settings unavailable')
+                assert process.wait(timeout=4) != 0 and b'private-malformed-sentinel' not in captured
+                lock.write_bytes(approved)
+        finally:
+            lock.write_bytes(approved)
+        process = pinned(first, owner, generation)
+        expect(b'Enter to cancel', first.encode(), b'Draft:', b'network off')
+        send(b'\r')
+        assert process.wait(timeout=4) != 0
+        process = pinned(first, owner, generation)
+        expect(b'Enter to cancel', first.encode())
+        first_ws.rename(base / 'original-registration')
+        first_ws.mkdir(mode=0o700)
+        try:
+            send(b'open\r')
+            expect(b'selection changed')
+            assert process.wait(timeout=4) != 0
+        finally:
+            first_ws.rmdir()
+            (base / 'original-registration').rename(first_ws)
+        process = pinned(first, owner, generation)
+        expect(b'Enter to cancel', first.encode())
+        run('rename', 'new-name', '--id', first)
+        send(b'open\r')
+        expect(b'selection changed')
+        assert process.wait(timeout=4) != 0
+        assert not any(state.glob('workspaces/*/control.sock'))
+        if stop_review:
+            process = pinned(first, owner, generation+1)
+            try:
+                expect(b'Enter to cancel', b'new-name', first.encode())
+                send(b'open\r')
+                expect(b'Ctrl-]', timeout=8)
+                send(b'\x1d')
+                assert process.wait(timeout=5) == 0
+                assert json.loads(run('terminals', '--id', first))['primary']
+                assert not (state / 'workspaces' / target / 'control.sock').exists()
+            finally:
+                if (first_ws / 'control.sock').exists():
+                    run('stop', first)
         host = base / 'original'
         host.mkdir()
         (host / 'file').write_text('before')
@@ -347,6 +409,11 @@ def exercise(bay, base, stop_review):
         direct.mkdir()
         live = run('enroll', 'direct', '--from', direct, '--live', '--quiesced', '--yes')
         assert run('status', '--id', live, '--tab-label') == 'direct / LIVE'
+        process = pinned(live, owner, 1)
+        expect(live.encode(), b'LIVE: writes directly to', bytes(direct), b'Enter to cancel')
+        send(b'\r')
+        assert process.wait(timeout=4) != 0
+        assert not (state / 'workspaces' / live / 'control.sock').exists()
         opts = ['checkpoint', 'create', '--scope', 'workspace', '--id', live]
         assert subprocess.run([bay, *opts, '-n'], cwd=base, env=env, capture_output=True).returncode
         plan = json.loads(run(*opts, '--quiesced', '-n'))
