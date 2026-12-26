@@ -14,17 +14,19 @@ import termios
 import time
 
 
-def exercise(bay, base, private):
+def exercise(bay, base, private, pi):
     state = base / 'state'
     env = {'HOME': str(base), 'BAY_HOME': str(state), 'PATH': '/usr/bin:/bin', 'TERM': 'xterm-256color'}
 
-    def run(*args):
-        result = subprocess.run([bay, *args], cwd=base, env=env, check=True, timeout=5,
+    def run(*args, timeout=5):
+        result = subprocess.run([bay, *args], cwd=base, env=env, check=True, timeout=timeout,
                                 capture_output=True, text=True)
         return result.stdout.strip()
 
     run('init')
-    ident = run('enroll', 'project', '--empty', '--network', 'balanced', '--yes')
+    entry = ['--pi-binary', pi.resolve(strict=True), '--entry', 'pi'] if pi else []
+    ident = run('enroll', 'project', '--empty', '--network', 'balanced', '--yes', *entry,
+                timeout=30 if pi else 5)
     other = run('enroll', 'offline', '--empty', '--network', 'off', '--yes')
     ws = state / 'workspaces' / ident
     header = private / 'private-reference'
@@ -89,8 +91,11 @@ max_ttl_seconds = 3600
         library(b'', ident, '> project')
         frame(b'?', 'Review model, Git and package routes', 'Esc back')
         library(b'q', ident)
+        ready = ('Pi staged', 'model route eligible on next run', 'Provider not verified.', 'skips Pi') if pi else ()
         page = frame(b'r', 'BAY / Service routes', ident, 'not live access', 'model.chat · eligible',
-                     'git.fetch · eligible', 'git.push · eligible', 'package.download · eligible', 'left)', 'Esc back')
+                     'git.fetch · eligible', 'git.push · eligible', 'package.download · eligible',
+                     'left)', 'Esc back', *ready)
+        assert b'OMP' not in page
         assert all(str(route['expires']).encode() in page for route in routes)
         frame(b'ys\r', 'Service routes', 'Esc back')
         frame(b'\x1b[F', 'Package pins verify bytes', 'Esc back')
@@ -100,8 +105,9 @@ max_ttl_seconds = 3600
               'package.download · eligible', 'Esc back')
         library(b'q', ident)
         header.unlink()
+        unavailable = ('Pi staged', 'no eligible model route', 'Provider not verified.') if pi else ()
         frame(b'r', 'model.chat · withheld', 'git.fetch · withheld', 'git.push · eligible',
-              'package.download · eligible', 'Esc back')
+              'package.download · eligible', 'Esc back', *unavailable)
         library(b'q', ident)
         frame(b'k', '> offline', other)
         frame(b'r', 'Network off', 'No saved service routes', 'Esc back')
@@ -163,6 +169,7 @@ max_ttl_seconds = 3600
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, required=True)
+    parser.add_argument('--pi', type=Path, help='stage a trusted standalone Pi and check model route readiness')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir='/dev/shm') as private:
-        exercise(args.bay.resolve(strict=True), Path(tmp), Path(private))
+        exercise(args.bay.resolve(strict=True), Path(tmp), Path(private), args.pi)

@@ -439,19 +439,15 @@ pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
         println!("{status}");
         return Ok(());
     }
-    if op == "open"
-        && cfg.entry.kind == "omp"
-        && cfg.barrier.kind == "process"
-        && state(ws) == "stopped"
-    {
-        let readiness = match bay_broker::routes(ws) {
-            Ok(routes) => crate::dashboard::omp_readiness(ws, &routes),
-            Err(_) => "Model routes unverified. Inspect policy on the host.",
-        };
-        eprintln!(
-            "{readiness}\nHost: bay -i → r for routes. Private provider: docs/reference/rust.md.\nWhen stopped: bay shell --id {} skips OMP, not the approved network policy.",
-            cfg.id
-        );
+    if let ("open", Some(agent)) = (op, crate::dashboard::process_agent(cfg)) {
+        if state(ws) == "stopped" {
+            let routes = bay_broker::routes(ws).ok();
+            let readiness = crate::dashboard::readiness(ws, &cfg.entry.kind, routes.as_deref());
+            eprintln!(
+                "{agent} {readiness}\nHost: bay -i → r for routes. Private provider: docs/reference/rust.md.\nWhen stopped: bay shell --id {} skips {agent}, not the approved network policy.",
+                cfg.id
+            );
+        }
     }
     let mut s = if matches!(op, "open" | "shell" | "start") {
         launch(ws, cfg)?

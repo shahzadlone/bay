@@ -16,7 +16,7 @@ use std::{
 };
 
 mod access;
-pub(crate) use access::omp_readiness;
+pub(crate) use access::{process_agent, readiness};
 mod confirmation;
 mod details;
 pub(crate) use details::pager;

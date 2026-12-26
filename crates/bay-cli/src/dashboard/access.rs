@@ -7,20 +7,35 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub(crate) fn omp_readiness(ws: &Path, routes: &[bay_broker::RouteSummary]) -> &'static str {
-    if bay_sandbox::tools::installed_file(ws, "omp").is_err() {
-        return "OMP staging unverified; check the installed tool.";
+pub(crate) fn process_agent(cfg: &crate::config::Config) -> Option<&'static str> {
+    match (cfg.barrier.kind.as_str(), cfg.entry.kind.as_str()) {
+        ("process", "omp") => Some("OMP"),
+        ("process", "pi") => Some("Pi"),
+        _ => None,
     }
+}
+
+pub(crate) fn readiness(
+    ws: &Path,
+    kind: &str,
+    routes: Option<&[bay_broker::RouteSummary]>,
+) -> &'static str {
+    if bay_sandbox::tools::installed_file(ws, kind).is_err() {
+        return "staging unverified; check the installed tool.";
+    }
+    let Some(routes) = routes else {
+        return "staged · model routes unverified. Inspect policy on the host.";
+    };
     let mut models = routes
         .iter()
         .filter(|r| r.operation == "model.chat")
         .peekable();
     if models.peek().is_none() {
-        "OMP staged · no model route. Provider not verified."
+        "staged · no model route. Provider not verified."
     } else if models.any(|r| r.status == "eligible") {
-        "OMP staged · model route eligible on next run. Provider not verified."
+        "staged · model route eligible on next run. Provider not verified."
     } else {
-        "OMP staged · no eligible model route. Provider not verified."
+        "staged · no eligible model route. Provider not verified."
     }
 }
 
@@ -52,11 +67,11 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
     } else {
         out.push_str("Balanced allows brokered routes, not open Internet.\n");
     }
-    if cfg.entry.kind == "omp" && cfg.barrier.kind == "process" {
+    if let Some(agent) = process_agent(&cfg) {
         writeln!(
             out,
-            "{}\nPrivate provider setup: docs/reference/rust.md\nWhen stopped: bay shell --id {id} skips OMP. Same network policy.",
-            omp_readiness(&ws, &routes)
+            "{agent} {}\nPrivate provider setup: docs/reference/rust.md\nWhen stopped: bay shell --id {id} skips {agent}. Same network policy.",
+            readiness(&ws, &cfg.entry.kind, Some(&routes))
         )
         .unwrap();
     }
