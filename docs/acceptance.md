@@ -6,6 +6,66 @@
 
 ## Daily agent readiness
 
+### D6 · Quiet-host handoff · evaluation only
+
+**The six-control decision is open.** The prior `bef43c0d` run below has two passes, a pressure refusal before model work and three missing controls. None transfers to this candidate. The new Linux x86-64 preview was built with `make rust-package` from host sources at `8085644d48` and extracted with [the kit verifier](../scripts/rust-verify-kit.py). No model sequence was retried on the pressured host. Compare against independently trusted inputs; these local hashes identify observations, not a signature.
+
+| Input | SHA-256 |
+|---|---|
+| Archive | `9602df7cbd63754c02db64a470a7f4c6b7bf4c0f94257679176880b3d0686e66` |
+| Extracted Bay | `5836fd84d620731a568be47199c2d4984a49a8f2d50e6499b1c736d8b1a77de9` |
+| Shell image | `14c36f7167b1439befb1f2b270f6f640a22b8c2f3f4705deffc84c786180e516` |
+| Linux Process OMP 19.8.14 | `91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a` |
+| Six-control runner at `165ba5769e` | `afc755a47b0045ad7f094062c960622e6936d845dba2c03852a5d16441573384` |
+
+**What the extracted host proved here.** All controls below used disposable registries. The model inputs are not needed to repeat the offline checks.
+
+| Gate | Observation | Still required |
+|---|---|---|
+| D0–D1 | `rust-review.py` with private Herdr: noncreating discovery, one winner among competing creators, bad lock, missing store, missing tool and denied user namespaces refused. Two Drafts wrote separately, including nested offline OMP. | Repeat real parent and child model requests and live route withdrawal on this kit. |
+| D2 | Same review: controller loss preserved the newer Draft, original, private note and retained history. `rust-storage.py` recovered after ENOSPC at backup, journal, lock and receipt. `rust-rollback.py` restored both archives, previous `bef43c0d` → candidate → independent previous-version fork. | Independent restore on the destination platform, not just another kernel here. |
+| D3–D4 | `rust-resources.py` and `rust-palette.py` passed scoped terminal, observer, identity and cancellation cases. Networkless guest restored encrypted OMP data without the source. | All six [daily controls](planning/daily-agent.md#d6-daily-use-decision-and-staged-adoption) including cold continuation and actual model edits; multi-tab pressure and outcome checks remain separate. |
+| D5 | `rust-exchange-crash.py --syscall`: 6 forward cuts, 6 Undo cuts, 4 recovery cuts and 10 stale refusals. | Verify the same protections through the full assisted workflow. |
+| D6 | Warm reattach 1.88, 1.73 and 2.01 ms; native 1.32, 1.20 and 1.43 ms. Two-Draft lab anonymous memory 34,770,944 → 78,061,568 → 248,504,320 → 38,526,976 bytes. | Short-session CPU remains above target. No operator approval, fleet or production claim. |
+
+**Guest loss with a writer attached.** In the first Minimal drill, the guest's title sequence ran into the serial proof line. The host correctly refused the incomplete sequence before the cut. The guest now separates each report from terminal output; the host parser still requires an exact line prefix. On Q35/KVM with a disposable ext4 disk, run `rust-recovery.py --bay "$bay" --reboot --after-stop POLICY --guest-omp "$OMP"` separately with `minimal`, `manual`, `explicit`. All three recovered project and home writes after killing QEMU immediately on Stop acknowledgment, without another guest sync. OMP re-read them without the source executable. All earlier points survived (4, 3, 4 total respectively). The separate `--reboot --active-writer --inflight` drill retained synced state but lost the last unsynced byte. Diskless recovery with and without `--omp "$OMP"` passed, including the separate host and paired histories. None establishes physical device durability.
+
+**Cost.** Use the [phase procedure](#d6--where-the-cpu-time-went) below and omit `--phases "$fixture"` for the short session. Three samples, native → Draft, median / p95 wall ms: Git 9.44 / 10.21 → 8.86 / 9.77, incremental Rust 18.61 / 18.78 → 18.30 / 18.48, watcher 0.059 / 0.062 → 0.074 / 0.075. Whole-scope CPU including launch and Stop 159.56 → 201.60 ms (+26%). Warm edit CPU medians 32.41 → 31.51 ms repeated and 33.49 → 34.23 ms varied. This small sample cannot establish a general overhead percentage.
+
+<details>
+<summary>Run a fresh comparison on a quiet Linux host</summary>
+
+Use a dedicated unprivileged test account. Verify the archive, host and image first using the [independent-pin procedure](reference/rust.md#build-a-private-preview-kit). Set `KIT` to that extraction, `OMP` to the verified native executable, `MODEL` to the pinned Qwen3 1.7B Q8_0 GGUF and `BAY_E2E_FIXTURES` to an absolute trusted fixture directory with `bin/herdr`, `llama/llama-server` and its libraries. Require the same first-party test sources throughout. Validate tool provenance separately. Never use an existing Herdr server or a logged-in home. Use [the isolation and recovery checklist](planning/daily-agent.md#qualification-boundary) first.
+
+In Bash at the frozen checkout root, run once. Each step has its own scope. Any nonzero exit stops the sequence. Preserve that directory; never fill in the missing steps with another run. Do not change a guard or retry on pressure.
+
+```sh
+(
+  set -eu
+  umask 077
+  : "${KIT:?}" "${OMP:?}" "${MODEL:?}" "${BAY_E2E_FIXTURES:?}"
+  export BAY_E2E_FIXTURES
+  host=5836fd84d620731a568be47199c2d4984a49a8f2d50e6499b1c736d8b1a77de9
+  test "$(sha256sum < "$KIT/bay" | cut -d' ' -f1)" = "$host"
+  test "$(sha256sum < "$OMP" | cut -d' ' -f1)" = 91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a
+  test "$(sha256sum < "$MODEL" | cut -d' ' -f1)" = 061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a
+  receipts=$(mktemp -d /tmp/bay-daily.XXXXXXXX)
+  printf 'Private receipts: %s\n' "$receipts"
+  for control in withdrawal-only journal-cut-only daily-v3 delegation-only tracked-edit-only session-continuation-only; do
+    set -- --qwen3 "$MODEL"
+    case "$control" in withdrawal-only|journal-cut-only) set -- ;; esac
+    systemd-run --user --scope --quiet -p Delegate=yes -p MemoryMax=10G -p MemorySwapMax=0 -p TasksMax=2048 \
+      python3 -IB scripts/rust-daily.py --bay "$KIT/bay" --omp "$OMP" --sha256 "$host" \
+      --receipt "$receipts/$control.jsonl" "--$control" "$@"
+  done
+  python3 -IB scripts/rust_daily_card.py --sha256 "$host" "$receipts"/*.jsonl
+)
+```
+
+To **inspect only**, set `receipts` to the printed directory and `host` to the corresponding expected host SHA-256. Run `python3 -IB scripts/rust_daily_card.py --status --sha256 "$host" "$receipts"/*.jsonl`. Exit 1 means blocked (missing or failed controls); 2 means invalid, mixed or unreadable evidence. Exit 0 means comparable **evaluation** only. Compare the emitted runner and OMP pins with the table and inspect `model_correct` separately. The comparison cannot establish that attempts were never omitted. Do not publish the raw receipts.
+
+</details>
+
 ### Process terminal controls · 2026-12-26 · D4 partial
 
 These are developer builds, **not** a combined release result. Both used OMP 19.8.14 (`91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a`) with synthetic private homes. No user subscription, production workspace or remote model.
