@@ -1303,6 +1303,83 @@ def profile_settings(bay, base, env, run):
     finally:
         lock.write_bytes(original)
     assert (Path(env['BAY_HOME']) / 'workspaces' / follower.decode() / 'home' / src.name).read_text() == 'old private rules'
+    ws = lock.parent
+    private = ws / 'home' / src.name
+    before = run('checkpoint', 'list', '--id', follower)
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', follower)
+    try:
+        ui.step(None, QUIT)
+        ui.resize(100, 22)
+
+        def reveal(key=b'M'):
+            frame = ui.step(key, b'BAY / Inspect', b'Y confirm inspect', follower)
+            assert src.name.encode() not in frame and b'private rules' not in frame
+
+        def review(*expected):
+            frame = ui.step(b'Y', b'BAY / Repair', b'Y confirm repair', follower, published,
+                            src.name.encode(), *expected)
+            assert new not in frame and b'private rules' not in frame and b'diverged' not in frame
+
+        ui.palette(b':managed file', b'Ask before showing a path')
+        reveal(ENTER)
+        ui.step(b'Y', b'Approved managed files verified')
+        private.chmod(0o600)
+        private.write_text('diverged')
+        reveal()
+        ui.step(ESC, b'Cancelled')
+        reveal()
+        review(b'profile-recovery/1')
+        ui.step(b'y', b'Cancelled')
+        reveal()
+        review(b'profile-recovery/1')
+        private.write_text('diverged again')
+        ui.step(b'Y', b'Repair unavailable')
+        assert private.read_text() == 'diverged again' and not (ws / 'profile-recovery').exists()
+        reveal()
+        review(b'profile-recovery/1')
+        hold = ws / 'transfer.hold'
+        for marker in [hold, ws / 'machine.json']:
+            marker.symlink_to('missing')
+            ui.step(b'Y', b'Repair unavailable')
+            assert private.read_text() == 'diverged again' and marker.is_symlink()
+            assert not (ws / 'profile-recovery').exists()
+            marker.unlink()
+            ui.step(b'R', QUIT)
+            reveal()
+            review(b'profile-recovery/1')
+        capture = ws / 'history/capture'
+        capture.write_text('1')
+        hold.write_text('held')
+        ui.step(b'Y', b'Repair unavailable')
+        assert capture.read_text() == '1' and hold.read_text() == 'held'
+        refused = subprocess.run([bay, 'profile', 'repair', src.name, '--id', follower, '-n'],
+                                 env=env, cwd=base, capture_output=True, timeout=5)
+        assert refused.returncode and capture.read_text() == '1' and hold.read_text() == 'held'
+        assert private.read_text() == 'diverged again' and not (ws / 'profile-recovery').exists()
+        capture.unlink()
+        hold.unlink()
+        ui.step(b'R', QUIT)
+        reveal()
+        review(b'profile-recovery/1')
+        frame = ui.step(b'Y', b'One managed file repaired')
+        assert src.name.encode() not in frame and b'diverged' not in frame
+        assert private.read_text() == 'old private rules' and private.stat().st_mode & 0o777 == 0o400
+        assert (ws / 'profile-recovery/1').read_text() == 'diverged again'
+        private.unlink()
+        private.symlink_to(src)
+        reveal()
+        frame = ui.step(b'Y', b'Repair unavailable')
+        assert src.name.encode() not in frame and private.is_symlink()
+        private.unlink()
+        reveal()
+        review(b'Missing file')
+        ui.step(b'Y', b'One managed file repaired')
+        assert private.read_text() == 'old private rules' and not (ws / 'profile-recovery/2').exists()
+        assert src.read_text() == 'new private rules' and lock.read_bytes() == original
+        assert run('checkpoint', 'list', '--id', follower) == before
+    finally:
+        ui.abort()
+    print('Managed repair: disclosure, cancellation, drift, hold, recovery, link and missing copy passed')
 
 
 def exercise(bay, base):

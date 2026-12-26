@@ -149,6 +149,12 @@ const ACTIONS: &[Action] = &[
     ),
     action(
         "Settings",
+        "M",
+        "Managed file repair",
+        "Ask before showing a path. Repair one private copy.",
+    ),
+    action(
+        "Settings",
         "G",
         "Groups",
         "List local selections. Not proof of backup.",
@@ -343,7 +349,7 @@ impl Context<'_> {
             "a" | "b" if row["exchange"] != true => Some("Exchange disabled"),
             _ if view.compact() => Some("Enlarge to 60x12"),
             "H" | "F" => self.target.disabled(key),
-            "a" | "b" | "N" | "u" | "O" if phase != "stopped" => Some("Stop workspace first"),
+            "a" | "b" | "N" | "u" | "O" | "M" if phase != "stopped" => Some("Stop workspace first"),
             "u" if row["settings_review"] == "current" => Some("No pending changes"),
             "u" if row["settings_review"] != "pending" => Some("Check settings first"),
             "h" | "e" => None,

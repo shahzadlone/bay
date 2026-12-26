@@ -26,6 +26,7 @@ n   Review a Draft or Live workspace from the current unbound folder.
 E   Create an empty, unbound Draft. Neither action starts a workspace.
 N   Rename the selected stopped workspace without changing its ID.
 i   Compare approved settings and proposed sources. Does not adopt changes.
+M   Review the first managed file conflict. Ask before revealing its path or repairing.
 u   Review pending preferences while stopped. Full details in host terminal.
 p   Inspect the next open. J checks a displayed OMP or Pi journal on demand.
 r   Review model, Git and package routes, status and expiry. No changes.

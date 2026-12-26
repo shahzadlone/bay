@@ -23,6 +23,21 @@ where
     config::digest(&(cfg.id, cfg.generation, kind, state))
 }
 
+/// The caller holds stopped custody. Use the same review identity in the CLI and library.
+pub(crate) fn managed_repair(
+    ws: &Path,
+    cfg: &Config,
+    path: &str,
+) -> Result<(bay_profiles::Repair, String)> {
+    require!(
+        !cfg.barrier.private_kernel() && !workspace::present(&ws.join("transfer.hold"))?,
+        "managed home repair requires a host-managed workspace without a transfer hold"
+    );
+    let repair = bay_profiles::Repair::review(ws, &cfg.pins, path)?;
+    let plan = review_id(cfg, "managed-file-repair-v1", (&cfg.owner, &repair))?;
+    Ok((repair, plan))
+}
+
 fn preview(args: &[String], hash: &str) -> Result<bool> {
     match args {
         [] => Ok(true),
@@ -1319,7 +1334,9 @@ pub(crate) fn stopped_at(
             .get(1)
             .is_some_and(|op| matches!(op.as_str(), "select" | "reset"));
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
-    let lock = if inspecting || bounded_history || args == ["profile", "status", "--files"] {
+    let managed = args == ["profile", "status", "--files"]
+        || matches!(args, [cmd, op, ..] if cmd == "profile" && op == "repair");
+    let lock = if inspecting || bounded_history || managed {
         runtime::inspect_stopped(ws)
     } else if saved_only {
         runtime::offline_history(ws)
@@ -1436,13 +1453,8 @@ pub(crate) fn stopped_at(
                 );
             }
             [verb, path, options @ ..] if cmd == "profile" && verb == "repair" => {
-                require!(
-                    !cfg.barrier.private_kernel(),
-                    "managed home repair requires a host-managed workspace"
-                );
                 let path = path.strip_prefix("./").unwrap_or(path);
-                let repair = bay_profiles::Repair::review(ws, &cfg.pins, path)?;
-                let plan = review_id(&cfg, "managed-file-repair-v1", (&cfg.owner, &repair))?;
+                let (repair, plan) = managed_repair(ws, &cfg, path)?;
                 let dry_run = preview(options, &plan)?;
                 if !dry_run {
                     repair.commit()?;

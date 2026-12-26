@@ -24,6 +24,7 @@ pub(crate) use details::pager;
 mod exchange;
 mod history;
 mod launch;
+mod managed;
 mod palette;
 mod pending;
 mod refresh;
@@ -676,6 +677,11 @@ fn snapshot(
     })?;
     // Join the Git observer before opening any writer lock. A concurrently
     // spawned helper can inherit a flock until exec, even with CLOEXEC.
+    if action == "managed" {
+        *notice = managed::review(root, &inventory.items[selection.index.unwrap()]).unwrap_or_else(
+            |_| "Repair unavailable or changed. Check profile status on host.".into(),
+        );
+    }
     if action == "peer-pending" {
         *notice = pending::review(root, &inventory.items[selection.index.unwrap()])
             .unwrap_or_else(|e| format!("Peer queue: {}", e.to_string().escape_debug()));
@@ -920,6 +926,7 @@ pub(crate) fn browse(root: &Path, args: &[String]) -> Result<()> {
                 | "groups"
                 | "channels"
                 | "peer-pending"
+                | "managed"
                 | "settings"
                 | "history"
                 | "apply"
@@ -1276,6 +1283,11 @@ fn choose(
                 if rust && !compact && (key.modifiers - event::KeyModifiers::SHIFT).is_empty() =>
             {
                 return Ok("peer-pending");
+            }
+            KeyCode::Char('M')
+                if rust && !compact && (key.modifiers - event::KeyModifiers::SHIFT).is_empty() =>
+            {
+                return Ok("managed");
             }
             KeyCode::Char('i') if rust && key.modifiers.is_empty() => return Ok("settings"),
             KeyCode::Char('e') if rust && key.modifiers.is_empty() => return Ok("receipts"),

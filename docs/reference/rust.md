@@ -705,6 +705,8 @@ Missed a change while Bay was stopped? The next check compares current revisions
 
 ### Repair a managed file without adopting a newer profile
 
+In **`bay -i`**, select the stopped Bay and press **M** (or search `:managed file`). Use a private host terminal. The first **Y** lets Bay show the first conflicting destination and installed revision, not file contents. The second **Y**, after the last review page, restores just that copy. **Esc** cancels. A changed file or transfer hold invalidates the repair. Press **M** again to check remaining files. This does not adopt the newer profile or start the Bay. To choose a particular destination rather than the first conflict, use the commands below.
+
 On a stopped, host-managed workspace, use the **destination relative to the private home**, not a host source path. This command is newer than the frozen D6 kit.
 
 To see **all** managed destinations in one pass, run `bay profile status --files --id "$id"` in a private host terminal. Read `managed` in the JSON result: `verified`, `missing`, `content`, `permissions` or `content_and_permissions` compare each private copy with the installed revision. `unavailable` means Bay could not safely check that path (for example a link); investigate before repairing. A successful report does not mean every row verified. No seed files, file contents or private hashes are reported. This check neither follows channel updates nor repairs anything.
