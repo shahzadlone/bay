@@ -14,6 +14,8 @@
 
 ### Daily v3: independent transport and model scores
 
+**Six-control evaluation · not qualified.** Linux x86-64 archive `5239e4762b7f80442939e7fd9788bb51143ea4405c06b3ab3bdf87837521fbce`, extracted host `41ade85495294c52435a2fd701dfd0c151fc0623e127888e584025533b62202b`, native OMP `91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a`. Private Herdr, 10 GiB scope, swap disabled, 2,048 tasks. Withdrawal, interrupted journal recovery, daily-v3 transport and delegation passed. Parent answered `142` instead of `42`; nested answer `33` was correct. Host full memory pressure (10-second average) exceeded the 1% gate in tracked edit (1.07%) and separately in continuation (1.38%). Neither qualifies; both reported zero scope OOM kills. The aggregate rejected incomplete scenario or cleanup evidence. No retry or relaxed thresholds. This result does not cover subsequent console changes.
+
 **Packaged repeat · `21abe32c79` · partial, not nominated.** Linux x86-64 unsigned archive `2abb80111bd5a78a91b7530477ff6fe530f57dfa1e53c35735627d7979cf234b`, extracted host `cab842d33a986b57a6ec7448b97c2bc8518b230607d2d1f3a3ab220c20166dfa`. Guest image, native OMP and local Qwen3 pins as in the `9b904116c` run below. `make rust-package` passed using the operator verifier. [Cold rollback](../scripts/rust-rollback.py) from that older kit matched prior, candidate and rollback inventories; later edits matched independent inert extraction. The signer drill used a disposable identity on the **older** archive only.
 
 - A first launch with the Alpine guest OMP failed because the Process environment lacked its musl loader. The [daily runner](../scripts/rust-daily.py) now rejects that input and non-ELF scripts before starting the lab.
