@@ -2164,6 +2164,37 @@ fn explain_attributes_current_inputs_without_rewriting_the_approved_lock() {
 }
 
 #[test]
+fn broken_defaults_never_authorize_a_proposal_without_the_global_layer() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new();
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "[network]\nmode='off'\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let ws = f.enroll();
+    let approved = f.ok(&["config", "explain"]);
+    let previous = f.root.join("retired.toml");
+    fs::rename(&defaults, &previous).unwrap();
+    let hash = f
+        .ok(&["config", "refresh", "-n"])
+        .split_once("Review ID: ")
+        .unwrap()
+        .1
+        .to_owned();
+    for target in [f.root.join("absent"), previous.clone()] {
+        symlink(&target, &defaults).unwrap();
+        assert_eq!(f.json(&["plan"])["settings_review"], "unavailable");
+        f.bad(&["config", "refresh", "-n"]);
+        f.bad(&["config", "refresh", "--confirm", &hash]);
+        f.bad(&["enroll", "unapproved", "--empty", "--yes"]);
+        assert_eq!(f.ok(&["config", "explain"]), approved);
+        assert_eq!(read(&ws.join("bay.lock")).trim(), approved);
+        fs::remove_file(&defaults).unwrap();
+    }
+    fs::rename(previous, defaults).unwrap();
+    assert_eq!(f.json(&["plan"])["settings_review"], "current");
+}
+
+#[test]
 fn historical_sources_change_only_after_review_and_legacy_locks_stay_unknown() {
     let f = Fixture::new();
     let ws = f.enroll();

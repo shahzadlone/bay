@@ -610,9 +610,15 @@ fn read_preferences(
     let local: toml::Table = toml::from_str(text)?;
     let mut table: toml::Table = toml::from_str(BASE)?;
     note_sources(trace, "built-in", &table);
-    let defaults = root.join("defaults.toml");
-    if defaults.try_exists()? {
-        let overlay: toml::Table = toml::from_str(&store::read(&defaults)?)?;
+    // Only an absent file means no defaults. Open without following links
+    // rather than probing a link target and silently skipping a broken one.
+    let defaults = match store::read(&root.join("defaults.toml")) {
+        Ok(text) => Some(text),
+        Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    if let Some(text) = defaults {
+        let overlay: toml::Table = toml::from_str(&text)?;
         require!(
             overlay.keys().all(|k| matches!(
                 k.as_str(),
