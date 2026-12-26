@@ -167,7 +167,7 @@ pub(crate) fn prepare(ws: &Path, cfg: &Config) -> Result<(Scope, Option<bay_brok
     );
     require!(
         !ws.join("updating").try_exists()?,
-        "configuration update incomplete"
+        "configuration update incomplete; keep stopped and review bay config recover -n"
     );
     bay_history::verify_protected(ws)?;
     if cfg.workspace.exchange {

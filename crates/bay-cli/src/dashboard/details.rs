@@ -229,8 +229,13 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
         |_| crate::Error::Refused("Cannot verify approved settings; refresh the selection".into());
     let cfg = current(root, row).map_err(unavailable)?;
     let ws = root.join("workspaces").join(text(row, "id"));
-    let report = crate::config::explain_sources(root, &ws, &cfg, None)
-        .unwrap_or_else(|_| crate::config::approved_settings(&cfg));
+    let interrupted = ws.join("updating").try_exists()?;
+    let report = if interrupted {
+        crate::config::approved_settings(&cfg)
+    } else {
+        crate::config::explain_sources(root, &ws, &cfg, None)
+            .unwrap_or_else(|_| crate::config::approved_settings(&cfg))
+    };
     current(root, row).map_err(unavailable)?;
     let pending = report["pending"].as_bool();
     let mut out = format!(
@@ -241,10 +246,18 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
         match pending {
             Some(true) => "Pending changes",
             Some(false) => "No pending changes",
+            None if interrupted => "Interrupted settings update",
             None => "Proposed settings unavailable",
         }
     );
-    if pending.is_some() {
+    if interrupted {
+        writeln!(
+            out,
+            "Keep stopped. Review:\nbay config recover --id {} -n",
+            cfg.id
+        )
+        .unwrap();
+    } else if pending.is_some() {
         out.push_str("Approved -> proposed · source in brackets. No changes made.\n");
     } else {
         out.push_str("Approved only. Check host preferences and profiles. No changes made.\n");
@@ -298,6 +311,9 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
             }
         }
         out.push('\n');
+    }
+    if interrupted {
+        return Ok(out);
     }
     if pending.is_none() {
         write!(

@@ -1447,6 +1447,64 @@ fn profile_head_changes_require_review_for_each_follower() {
 }
 
 #[test]
+fn config_recovery_binds_the_private_marker_and_never_adopts_newer_preferences() {
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let old = read(&ws.join("bay.lock"));
+    let prefs = ws.join("bay.toml");
+    fs::write(&prefs, format!("{}\n[network]\nmode='off'\n", read(&prefs))).unwrap();
+    let review = f.ok(&["config", "refresh", "-n"]);
+    let id = review
+        .split_once("Review ID: ")
+        .unwrap()
+        .1
+        .lines()
+        .next()
+        .unwrap();
+    let marker = ws.join("updating");
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&marker)
+        .unwrap();
+    fs::write(&marker, id).unwrap();
+    let preview = ["config", "recover", "-n"];
+    let first = f.json(&preview);
+    assert!(marker.exists());
+    assert_eq!(
+        f.json(&["status", "--json"])["settings_review"],
+        "interrupted"
+    );
+    f.bad(&["config", "refresh", "--confirm", id]);
+    fs::write(&marker, "invalid").unwrap();
+    f.bad(&preview);
+    fs::write(&marker, "f".repeat(64)).unwrap();
+    f.bad(&[
+        "config",
+        "recover",
+        "--confirm",
+        first["plan_id"].as_str().unwrap(),
+    ]);
+    assert!(marker.exists());
+    let plan = f.json(&["config", "recover", "--dry-run"]);
+    let approve = [
+        "config",
+        "recover",
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ];
+    f.ok(&approve);
+    assert!(!marker.exists());
+    assert_eq!(read(&ws.join("bay.lock")), old);
+    assert_eq!(f.json(&["plan"])["network"], "balanced");
+    assert_eq!(f.json(&["plan"])["settings_review"], "pending");
+    f.bad(&approve);
+    f.bad(&preview);
+}
+
+#[test]
 fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
     use std::os::unix::fs::symlink;
     let f = Fixture::new();

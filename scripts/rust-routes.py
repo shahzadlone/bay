@@ -116,6 +116,13 @@ max_ttl_seconds = 3600
         approved = prefs.read_text()
         lock = prefs.with_name('bay.lock')
         prior = lock.read_bytes()
+        interrupted = prefs.with_name('updating')
+        interrupted.write_text('hidden-argument')
+        try:
+            frame(b'i', 'Interrupted settings update', 'bay config recover --id ' + other, 'Esc back')
+            library(b'q', other)
+        finally:
+            interrupted.unlink()
         for invalid in ("hidden-argument = [", "[updates]\napproval='hidden-argument'"):
             prefs.write_text(approved + '\n' + invalid)
             frame(b'i', other, 'Proposed settings unavailable', 'Approved only',

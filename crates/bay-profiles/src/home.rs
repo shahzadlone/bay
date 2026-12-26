@@ -19,7 +19,8 @@ use crate::{Error, Result, require};
 const LOCK: &str = "profiles.lock";
 const INTENT: &str = "profiles.pending";
 const MAX_LOCK: usize = 2 * BUNDLE;
-const INTERRUPTED: &str = "interrupted profile refresh; keep stopped and retry refresh";
+const INTERRUPTED: &str =
+    "interrupted profile refresh; keep stopped and review bay config recover -n";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -167,9 +168,14 @@ struct Intent {
 // Only files that are either absent or managed before this transaction can
 // appear in the intent. Rollback never needs to store a private home file.
 fn recover(ws: &Dir, home: &Dir, active: &Applied) -> Result<()> {
+    settle(ws, home, active, false).map(drop)
+}
+
+fn settle(ws: &Dir, home: &Dir, active: &Applied, preview: bool) -> Result<String> {
     let raw = ws.required(INTENT, 512 << 10)?;
     let intent: Intent = serde_json::from_slice(&raw).map_err(|_| Error::Invalid(INTERRUPTED))?;
     let id = digest(&serde_json::to_vec(active)?);
+    let mut rollback = Vec::new();
     if id == intent.next {
         active.verify(home)?;
     } else {
@@ -178,30 +184,86 @@ fn recover(ws: &Dir, home: &Dir, active: &Applied) -> Result<()> {
             "profile transaction does not match accepted lock",
         )?;
         let managed = active.managed();
-        for (path, after) in intent.changes {
-            safe_path(&path)?;
+        for (path, entry) in &managed {
+            if !intent.changes.contains_key(*path) && stamp(home, path)? != Some(Stamp::of(entry)) {
+                return Err(Error::Conflict((*path).into()));
+            }
+        }
+        for (path, after) in &intent.changes {
+            safe_path(path)?;
             let prior = managed.get(path.as_str()).copied();
-            let current = stamp(home, &path)?;
+            let current = stamp(home, path)?;
             if current == prior.map(Stamp::of) {
                 continue;
             }
-            if current != after {
-                return Err(Error::Conflict(path));
+            if &current != after {
+                return Err(Error::Conflict(path.clone()));
             }
-            let (parent, leaf) = split(&path);
-            let dir = home.create(parent)?;
-            match prior {
-                Some(e) => dir.write(
-                    leaf,
-                    e.text.as_bytes(),
-                    e.mode.permissions(),
-                    after.is_some(),
-                )?,
-                None => dir.remove(leaf)?,
+            rollback.push(path);
+        }
+        if !preview {
+            for path in &rollback {
+                let after = &intent.changes[*path];
+                if &stamp(home, path)? != after {
+                    return Err(Error::Conflict((*path).clone()));
+                }
+                let (parent, leaf) = split(path);
+                let dir = home.create(parent)?;
+                match managed.get(path.as_str()) {
+                    Some(e) => dir.write(
+                        leaf,
+                        e.text.as_bytes(),
+                        e.mode.permissions(),
+                        after.is_some(),
+                    )?,
+                    None => dir.remove(leaf)?,
+                }
             }
         }
     }
-    ws.remove(INTENT)
+    if !preview {
+        ws.remove(INTENT)?;
+    }
+    Ok(digest(&serde_json::to_vec(&(digest(&raw), rollback))?))
+}
+
+/// Inspect the durable home cutover without consulting a profile channel.
+/// Under the exclusive offline workspace lock, pass the same inspected
+/// revision back to settle only that transaction. Never install a new pin.
+#[derive(Serialize, PartialEq)]
+pub struct Recovery {
+    pub pins: Vec<String>,
+    pub ledger_present: bool,
+    accepted: String,
+    pending: Option<String>,
+}
+
+pub fn recover_home(ws: &Path, reviewed: Option<&Recovery>) -> Result<Recovery> {
+    let dir = Dir::open(ws)?;
+    let home = dir
+        .walk("home", false)?
+        .ok_or(Error::Invalid("missing private home"))?;
+    let active = Applied::load(&dir)?;
+    let pending = if dir.inspect(INTENT)?.is_some() {
+        Some(settle(&dir, &home, &active, true)?)
+    } else {
+        active.verify(&home)?;
+        None
+    };
+    let state = Recovery {
+        pins: active.profiles.iter().map(Snapshot::reference).collect(),
+        ledger_present: dir.inspect(LOCK)?.is_some(),
+        accepted: digest(&serde_json::to_vec(&active)?),
+        pending,
+    };
+    if let Some(reviewed) = reviewed {
+        require(&state == reviewed, "profile recovery review expired")?;
+        if state.pending.is_some() {
+            recover(&dir, &home, &active)?;
+            active.verify(&home)?;
+        }
+    }
+    Ok(state)
 }
 
 struct Change<'a> {

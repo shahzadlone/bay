@@ -1087,6 +1087,9 @@ pub(crate) fn stopped_at(
         },
         "rename" if rest.len() == 1 => return crate::migration::rename(root, ws, cfg, &rest[0]),
         "config" | "profile" => match rest {
+            [verb, options @ ..] if cmd == "config" && verb == "recover" => {
+                return workspace::adoption::recover(root, ws, &cfg, options);
+            }
             [verb] if verb == "explain" => println!("{}", toml::to_string_pretty(&cfg)?),
             [verb, field] if verb == "explain" => {
                 let key = (field != "--sources").then_some(field.as_str());

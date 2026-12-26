@@ -1,3 +1,4 @@
+pub(crate) mod adoption;
 mod picker;
 use crate::{
     Result,
@@ -7,7 +8,7 @@ use crate::{
 use clap::Parser;
 use serde::Serialize;
 use std::{
-    fs::{self, File},
+    fs::File,
     io::{self, IsTerminal, Write},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
@@ -974,6 +975,10 @@ fn preview(root: &Path, ws: &Path, cfg: &Config, next: &Config, hash: &str) -> R
 }
 
 pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Config>> {
+    require!(
+        !ws.join("updating").try_exists()?,
+        "configuration update incomplete; keep stopped and review bay config recover -n"
+    );
     if !io::stderr().is_terminal() || crate::runtime::state(ws) != "stopped" {
         return Ok(None);
     }
@@ -1019,21 +1024,17 @@ pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Confi
 }
 
 pub(crate) fn review(root: &Path, ws: &Path, cfg: &Config, confirm: Option<&str>) -> Result<()> {
+    require!(
+        !ws.join("updating").try_exists()?,
+        "configuration update incomplete; keep stopped and review bay config recover -n"
+    );
     let next = proposal(root, ws, cfg)?;
     let hash = settings_review(ws, cfg, &next, confirm.is_none())?;
     match confirm {
         None => preview(root, ws, cfg, &next, &hash)?,
         Some(id) => {
             require!(hash == id, "review expired; preview again");
-            bay_profiles::adopt(root, ws, &next.pins, || {
-                store::put(&ws.join("updating"), id.as_bytes()).map_err(io::Error::other)
-            })?;
-            store::put(
-                &ws.join("bay.lock"),
-                toml::to_string_pretty(&next)?.as_bytes(),
-            )?;
-            fs::remove_file(ws.join("updating"))?;
-            File::open(ws)?.sync_all()?;
+            adoption::commit(root, ws, cfg, &next, id)?;
         }
     }
     Ok(())

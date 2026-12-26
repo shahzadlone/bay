@@ -422,7 +422,26 @@ fn interrupted_refresh_requires_recovery_and_never_discards_later_edits() -> Res
     assert_eq!(fs::read_to_string(&seed)?, "private replacement");
     assert!(intent.exists());
     fs::rename(&seed, seed.with_extension("local"))?;
-    install(r, ws.path(), &names, false)?;
+    let review = recover_home(ws.path(), None)?;
+    assert_eq!(review.pins, names);
+    assert!(intent.exists());
+    assert_eq!(fs::read_to_string(&rc)?, "new");
+    fs::write(&seed, "starter")?;
+    fs::set_permissions(&seed, fs::Permissions::from_mode(0o600))?;
+    assert!(recover_home(ws.path(), Some(&review)).is_err());
+    assert_eq!(fs::read_to_string(&seed)?, "starter");
+    fs::remove_file(&seed)?;
+    let skill = ws.path().join("home/.agent/skills/rust-review/SKILL.md");
+    fs::set_permissions(&skill, fs::Permissions::from_mode(0o600))?;
+    fs::write(&skill, "private")?;
+    assert!(recover_home(ws.path(), None).is_err());
+    assert!(recover_home(ws.path(), Some(&review)).is_err());
+    assert_eq!(fs::read_to_string(&rc)?, "new");
+    assert!(intent.exists());
+    fs::write(&skill, "# review\n")?;
+    fs::set_permissions(&skill, fs::Permissions::from_mode(0o400))?;
+    recover_home(ws.path(), Some(&review))?;
+    assert!(recover_home(ws.path(), Some(&review)).is_err());
     assert_eq!(fs::read_to_string(&rc)?, "set number\n");
     assert_eq!(
         fs::read_to_string(seed.with_extension("local"))?,

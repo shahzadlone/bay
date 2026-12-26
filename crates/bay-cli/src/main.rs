@@ -128,6 +128,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay exchange receipts [PLAN_ID]         inspect local Apply, Absorb and Undo outcomes
   bay config explain [--sources | SECTION.FIELD]  approved settings or candidate origins
   bay config refresh [-n | --confirm PLAN] review or adopt settings
+  bay config recover [-n | --confirm PLAN] settle interrupted settings adoption
   bay profile list|diff|publish|resolve|status|refresh
   bay profile diff-tree --channel NAME --mode managed|seed [--to DIR] [--seed FILE]... [--managed FILE]... SOURCE_DIR
   bay profile track --channel NAME --to DEST ABSOLUTE_FILE {-n | --confirm REVIEW_ID}

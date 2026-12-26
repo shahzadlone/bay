@@ -190,6 +190,9 @@ fn decision(phase: &str) -> &'static str {
 }
 
 fn preference_state(root: &Path, ws: &Path, cfg: &Config) -> &'static str {
+    if !matches!(ws.join("updating").try_exists(), Ok(false)) {
+        return "interrupted";
+    }
     match config::pending(root, ws, cfg) {
         Ok(false) => "current",
         Ok(true) => "pending",
@@ -391,7 +394,10 @@ impl Filters {
 
     fn attention(row: &Value) -> bool {
         matches!(text(row, "phase"), "unknown" | "failed" | "maintenance")
-            || matches!(text(row, "settings_review"), "pending" | "unavailable")
+            || matches!(
+                text(row, "settings_review"),
+                "pending" | "unavailable" | "interrupted"
+            )
     }
 
     fn matches(&self, row: &Value) -> bool {
