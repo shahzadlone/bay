@@ -493,6 +493,48 @@ def narrow_exchange(bay, base, env, run):
                     assert b'Page Down' in frame
                     keys = b'\x1b[6~'
                 raise AssertionError('missing exchange confirmation')
+            # Identical trailing text must not disguise the selected path.
+            suffix = 'z' * 105 + '.txt'
+            paths = ['first-' + suffix, 'second-' + suffix] + [f'x-{i}' for i in range(8)]
+            for path in paths:
+                (incoming / path).write_text('never show or copy this')
+            screen(key, b'> example', b'Selected 1/11', b'Ctrl-F')
+            screen(b'\x1b[<35;5;6M', b'Preview 2/11', b'first-', b'> example')
+            ui.quiet(b'\x1b[<35;5;6M')
+            screen(b'\x1b[C', b'Preview 2/11', b'name 2/3', b'> example')
+            screen(b'\x1b[D', b'Preview 2/11', b'name 1/3', b'first-')
+            screen(ENTER, b'Selected 1/11', b'> example')
+            screen(b'\x1b[<35;5;6M', b'Preview 2/11')
+            screen(b'\x1b[<65;5;6M', b'Selected 2/11', b'first-')
+            screen(ENTER, b'Destination: ' + destination, b'first-')
+            ui.step(ESC, QUIT)
+            screen(key, b'Selected 1/11')
+            screen(b'\x1b[<0;5;9M', b'Selected 5/11')
+            screen(b'\x1b[<35;5;6M', b'Preview 2/11')
+            screen(b'\x1b[<65;5;6M', b'Selected 6/11', b'> x-2')
+            screen(b'\x1b[5~', b'Selected 1/11')
+            screen(b'\x1b[<0;5;7M', b'Selected 3/11', b'second-', b'name 1/3')
+            screen(b'\x1b[C', b'name 2/3')
+            screen(b'\x1b[C', b'name 3/3', b'.txt')
+            screen(b'\x1b[<65;5;7M', b'Selected 4/11', b'> x-0')
+            screen(b'\x1b[F', b'Selected 11/11', b'> x-7')
+            screen(b'\x1b[H', b'Selected 1/11', b'> example')
+            screen(b'\x06second', b'Filter: second', b'Selected 1/1', b'second-')
+            screen(b'!', b'No matching changed paths')
+            screen(ENTER, b'No matching changed paths')
+            screen(b'\x7f', b'Selected 1/1', b'second-')
+            frame = screen(ENTER, b'Destination: ' + destination, b'second-')
+            assert b'never show' not in frame
+            ui.step(ESC, QUIT)
+            screen(key, b'Selected 1/11')
+            screen(b'\x06example', b'Filter: example', b'Selected 1/1')
+            screen(b'\x06', b'Changed paths (11)')
+            ui.step(b'\x1b[200~example\r\x1b[201~', b'Cancelled')
+            screen(key, b'Selected 1/11')
+            ui.step(b'\x1b[O\r\x1b[I', b'Cancelled')
+            for path in paths:
+                assert not (target / path).exists()
+                (incoming / path).unlink()
             ui.resize(132, 35)
             ui.step(key, b'> example')
             ui.step(ENTER + key.upper(), b'Cancelled')
