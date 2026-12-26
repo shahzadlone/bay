@@ -259,8 +259,8 @@ pub(super) fn preview(ws: &File, cwd: &str) -> Result<crate::Conversation> {
 }
 
 pub(super) fn launch(ws: &File, argv: &[String], cwd: &str) -> Result<Vec<String>> {
-    let mut selection =
-        previous(ws, cwd)?.unwrap_or_else(|| Selection::new(Uuid::new_v4().to_string(), cwd, None));
+    let mut selection = launch_selection(ws, cwd)?
+        .unwrap_or_else(|| Selection::new(Uuid::new_v4().to_string(), cwd, None));
     selection.fresh = false;
     selection.save(ws)?;
     let mut result = Vec::with_capacity(argv.len().max(1) + 2);
@@ -288,14 +288,27 @@ pub(super) fn register(ws: &File, number: u32) -> Result<()> {
     selection.save(ws)
 }
 
+pub(super) fn bucket(cwd: &str) -> String {
+    let name = cwd[1..].replace(['/', '\\', ':'], "-");
+    format!("{}/--{name}--", Omp.root())
+}
+
+fn launch_selection(ws: &File, cwd: &str) -> Result<Option<Selection>> {
+    let selected = previous(ws, cwd)?;
+    if let Some(dir) = history::preview_dir(ws, "home/.omp/agent/terminal-sessions")? {
+        history::writable_dir(&dir)?;
+    }
+    // Until the first journal exists OMP must be able to create its session tree.
+    if selected.as_ref().is_none_or(|s| s.path.is_none()) {
+        if let Some(dir) = history::preview_dir(ws, &bucket(cwd))? {
+            history::writable_dir(&dir)?;
+        }
+    }
+    Ok(selected)
+}
+
 pub(super) fn check_launch(ws: &File, cwd: &str) -> Result<()> {
-    previous(ws, cwd)?;
-    history::below(
-        ws,
-        std::path::Path::new("home/.omp/agent/terminal-sessions"),
-        history::DIRECTORY,
-    )?;
-    Ok(())
+    launch_selection(ws, cwd).map(|_| ())
 }
 
 pub(super) fn retire_terminal(ws: &File, commit: bool) -> Result<()> {

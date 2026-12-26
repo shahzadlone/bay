@@ -571,10 +571,7 @@ pub fn import_snapshot(ws: &Path, data: &[u8], kind: &str, cwd: &str, new_id: &s
         return Err(Error::Collision);
     }
     let dir = match sessions {
-        Omp => {
-            let bucket = cwd[1..].replace(['/', '\\', ':'], "-");
-            history::private_dir(&root, &format!("{}/--{bucket}--", sessions.root()))?
-        }
+        Omp => history::private_dir(&root, &omp::bucket(cwd))?,
         Pi => history::private_dir(&root, sessions.root())?,
     };
     history::require_unused(&root, sessions, new_id, cwd)?;

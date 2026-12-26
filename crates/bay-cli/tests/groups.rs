@@ -377,6 +377,62 @@ fn cold_check_does_not_follow_replaced_working_directory() {
 }
 
 #[test]
+fn group_check_requires_writable_omp_state_before_the_first_turn() {
+    let h = Host::new();
+    let id = h.ok(&[
+        "enroll",
+        "agent",
+        "--empty",
+        "--entry",
+        "omp",
+        "--omp-binary",
+        "/usr/bin/true",
+        "--yes",
+    ]);
+    h.create(&id);
+    let ws = h.root.join("workspaces").join(id);
+    let agent = ws.join("home/.omp/agent");
+    let sessions = agent.join("sessions");
+    let markers = agent.join("terminal-sessions");
+    let check = || h.group(&["check", "space"]);
+    let blocked = || {
+        let report = check();
+        assert_eq!(report["ok"], false);
+        assert_eq!(report["members"][0]["blocked"], "conversation_unavailable");
+        assert!(!report.to_string().contains(".omp"));
+        assert!(!ws.join("entry-omp.json").exists() && !ws.join("control.sock").exists());
+    };
+    assert_eq!(check()["ok"], true);
+    fs::create_dir_all(&agent).unwrap();
+    fs::write(&sessions, "not a directory").unwrap();
+    blocked();
+    assert_eq!(fs::read_to_string(&sessions).unwrap(), "not a directory");
+    fs::remove_file(&sessions).unwrap();
+    if !rustix::process::geteuid().is_root() {
+        for path in [&agent, &markers, &sessions] {
+            fs::create_dir_all(path).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o500)).unwrap();
+            blocked();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+            assert_eq!(check()["ok"], true);
+            assert_eq!(fs::read_dir(path).unwrap().count(), 0);
+        }
+        let bucket = sessions.join("--work-repo--");
+        fs::write(&bucket, "not a directory").unwrap();
+        blocked();
+        fs::remove_file(&bucket).unwrap();
+        fs::create_dir(&bucket).unwrap();
+        fs::set_permissions(&bucket, fs::Permissions::from_mode(0o500)).unwrap();
+        blocked();
+        fs::set_permissions(&bucket, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&sessions, fs::Permissions::from_mode(0o500)).unwrap();
+        assert_eq!(check()["ok"], true);
+        fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(fs::read_dir(bucket).unwrap().count(), 0);
+    }
+}
+
+#[test]
 fn group_check_requires_resolvable_tools_without_starting_or_repairing_them() {
     let h = Host::new();
     let id = h.ok(&[
