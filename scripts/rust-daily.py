@@ -123,7 +123,13 @@ class Endpoint(BaseHTTPRequestHandler):
             return self.send_error(403)
         body = json.loads(self.rfile.read(size))
         self.server.requests += 1
-        if self.headers.get_all('Authorization') != ['Bearer ' + self.server.marker]:
+        if hasattr(self.server, 'tab_keys'):
+            keys = self.headers.get_all('Authorization') or []
+            self.tab = self.server.tab_keys.get(keys[0]) if len(keys) == 1 else None
+            authorized = self.tab is not None
+        else:
+            authorized = self.headers.get_all('Authorization') == ['Bearer ' + self.server.marker]
+        if not authorized:
             self.server.failure = 'operator header missing or duplicated'
             return self.send_error(403)
         if body['model'] != 'daily':
@@ -136,6 +142,8 @@ class Endpoint(BaseHTTPRequestHandler):
         reply = {'content': 'Daily'}
         stop = 'stop'
         lab = self.server
+        if getattr(lab, 'model_gate', None):
+            return lab.model_gate(self, body)
         if getattr(lab, 'turn_gate', None):
             return lab.turn_gate(self, messages)
         if getattr(lab, 'large_write', None) and 'write' in tools and last['role'] == 'user':
@@ -892,7 +900,7 @@ def first_use(lab):
     for label in ('winner', 'stale'):
         pane = lab.pane(label, attach=False)
         panes.append(pane)
-        lab.cmd([*lab.herd, 'pane', 'run', pane, f'cd {source} && bay'])
+        lab.cmd([*lab.herd, 'pane', 'run', pane, f'cd {source} && BAY_PLAIN=1 bay'])
         lab.screen(pane, label + '-name', 'Name:', 5)
         lab.send(pane, label)
         lab.screen(pane, label + '-copy', 'Type copy:', 5)
@@ -1184,7 +1192,7 @@ def offline(lab, endpoint):
     source.mkdir()
     (source / 'note').write_text('private original')
     pane = lab.pane('guided', attach=False)
-    lab.cmd([*lab.herd, 'pane', 'run', pane, f'cd {source} && bay && echo cancelled-\"ok\"'])
+    lab.cmd([*lab.herd, 'pane', 'run', pane, f'cd {source} && BAY_PLAIN=1 bay && echo cancelled-\"ok\"'])
     lab.screen(pane, 'name', 'Name:', 5)
     lab.send(pane, 'plain-off')
     lab.screen(pane, 'copy', 'Type copy:', 5)
@@ -1987,6 +1995,14 @@ def main():
     scenario = parser.add_mutually_exclusive_group()
     scenario.add_argument('--withdrawal-only', action='store_true',
                           help='stop active Process grants in disposable registries with local model and Git witnesses')
+    scenario.add_argument('--tabs-model-only', action='store_true',
+                          help='three independent Herdr sessions sharing one local model slot (requires --qwen3)')
+    scenario.add_argument('--tabs-stop-only', action='store_true',
+                          help='stop one authorized OMP stream while two other tabs continue (requires pyte)')
+    scenario.add_argument('--tabs-only', action='store_true',
+                          help='three concurrent OMP terminals with independent scripted streams (requires pyte)')
+    scenario.add_argument('--reattach-only', action='store_true',
+                          help='exercise OMP streaming, idle reattach and route revocation (requires pyte)')
     scenario.add_argument('--journal-cut-only', action='store_true',
                           help='interrupt real OMP at a scripted turn boundary and recover a torn journal')
     scenario.add_argument('--change-history-only', action='store_true',
@@ -2022,12 +2038,14 @@ def main():
     isolated = continuation_drill or args.delegation_only or args.tracked_edit_only
     if args.recovery_boot and not args.session_continuation_only:
         parser.error('--recovery-boot requires --session-continuation-only')
-    if (args.change_history_only or args.journal_cut_only or args.withdrawal_only) and (
+    if (args.change_history_only or args.journal_cut_only or args.withdrawal_only or args.reattach_only
+            or args.tabs_only or args.tabs_stop_only) and (
             args.qwen or args.native_tools or args.auto_tools or args.qwen3):
         parser.error('this control uses a scripted provider, not a model')
     if args.transport_only and (args.qwen or args.native_tools or args.auto_tools):
         parser.error('transport control is separate from model acceptance')
-    if (isolated or args.fixed_context_only or args.nested_only or args.write_only or args.daily_v2 or args.daily_v3) and not args.qwen3:
+    if (isolated or args.tabs_model_only or args.fixed_context_only or args.nested_only or args.write_only
+            or args.daily_v2 or args.daily_v3) and not args.qwen3:
         parser.error('selected model drill requires --qwen3')
     require(__debug__ and os.getuid() != 0, 'run unprivileged without -O')
     if not args.fixed_context_only:
@@ -2035,7 +2053,7 @@ def main():
     # Overlapping agents and long resumed prompts use the smaller prefill
     # microbatch. Keep the same context window and admission gates.
     args.scenario = 'daily'
-    args.work_pilot = args.delegation_only or continuation_drill
+    args.work_pilot = args.delegation_only or continuation_drill or args.tabs_model_only
     args.image = args.omp
     with (capture(args, FIX) as outcome, daily_root(outcome) as root,
           ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as endpoint):
@@ -2073,6 +2091,16 @@ def main():
                 return continuation(lab, args)
             with tempfile.TemporaryDirectory(dir='/dev/shm', prefix='bay-proof-') as inputs:
                 endpoint.inputs = Path(inputs)
+                if args.tabs_model_only:
+                    from rust_tab_model import exercise as tab_model
+                    generations = runpy.run_path(str(ROOT / 'scripts/rust-inference.py'))['generations_since']
+                    return tab_model(lab, endpoint, configure_daily, streamed_text, generations, CALCULATOR)
+                if args.tabs_only or args.tabs_stop_only:
+                    from rust_tabs import exercise as tabs
+                    return tabs(lab, endpoint, args.omp, configure_daily, stop_active=args.tabs_stop_only)
+                if args.reattach_only:
+                    from rust_reattach import exercise as reattach
+                    return reattach(lab, endpoint, args.omp, configure_daily)
                 if args.withdrawal_only:
                     lab.registry = 'daily'
                     lab.stores['daily'] = lab.root / 'private'

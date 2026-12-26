@@ -12,6 +12,15 @@ from pathlib import Path
 from lab import require
 
 
+def verify_import(original, recovered, source_id, fresh):
+    lines = original.splitlines(keepends=True)
+    slot = int(json.loads(lines[0])['type'] == 'title')
+    require(json.loads(lines[slot])['id'] == source_id and source_id != fresh,
+            'wrong source or destination conversation')
+    lines[slot] = lines[slot].replace(source_id.encode(), fresh.encode(), 1)
+    require(recovered.read_bytes() == b''.join(lines), 'recovered journal differs beyond its new ID')
+
+
 def interrupt_open(lab, ident, argv, journal, bay, ws):
     """Block the real harness's first writable open, before it can append."""
     points = bay('checkpoint', 'list')
@@ -193,11 +202,7 @@ def exercise(lab, endpoint, state):
     require(fresh == review['new_id'] and fresh not in (source_id, sid)
             and json.loads(bay('entry', 'status'))['omp'] == sid, 'restore changed identity or selection')
     recovered, = journal.parent.glob(f'*{fresh}.jsonl')
-    lines = (lab.root / 'withheld.jsonl').read_bytes().splitlines(keepends=True)
-    slot = int(json.loads(lines[0])['type'] == 'title')
-    require(json.loads(lines[slot])['id'] == source_id, 'wrong source conversation')
-    lines[slot] = lines[slot].replace(source_id.encode(), fresh.encode(), 1)
-    require(recovered.read_bytes() == b''.join(lines), 'recovered journal differs beyond its new ID')
+    verify_import((lab.root / 'withheld.jsonl').read_bytes(), recovered, source_id, fresh)
     require(inventory(recovered.with_suffix(''), ('.',)) == sidecars
             and (ws / 'home/.bay/recovered-notes' / fresh).read_bytes() == prior_note
             and note.read_bytes() == b'newer private note', 'managed recovery lost sidecars or replaced current note')
