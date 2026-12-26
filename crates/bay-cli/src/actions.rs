@@ -1063,10 +1063,12 @@ fn verify_entry(ws: &Path, cfg: &Config) -> Result<()> {
             "No saved conversation to verify. Inspect bay entry status.".into(),
         ));
     };
-    let inventory = bay_entry::snapshot_summary(&data).map_err(redacted)?;
+    let (inventory, recorded_stop_reason) =
+        bay_entry::snapshot_inspection(&data).map_err(redacted)?;
     output(&serde_json::json!({
         "workspace":cfg.id, "generation":cfg.generation, "adapter":kind, "id":id,
         "verified":"conversation_package", "inventory":inventory,
+        "recorded_stop_reason":recorded_stop_reason,
         "attachments":cfg.checkpoints.include_attachments,
         "private_notes":cfg.checkpoints.include_private_notes,
         "saved":false

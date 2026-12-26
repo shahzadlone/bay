@@ -24,6 +24,45 @@ fn journal(ws: &Path, dir: &str, row: Value) -> Result<PathBuf> {
 }
 
 #[test]
+fn recorded_reason_follows_the_last_branch_without_echoing_untrusted_fields() -> Result<()> {
+    for (kind, dir) in [("omp", BUCKET), ("pi", PI)] {
+        let tmp = tempdir()?;
+        let path = journal(tmp.path(), dir, message(json!("private")))?;
+        let base = fs::read_to_string(&path)?;
+        let reason = |rows: &[Value]| -> Result<Option<&'static str>> {
+            let mut text = base.clone();
+            for row in rows {
+                text.push_str(&row.to_string());
+                text.push('\n');
+            }
+            fs::write(&path, text)?;
+            let data = snapshot(tmp.path(), kind, OTHER, CWD)?;
+            let (summary, reason) = snapshot_inspection(&data)?;
+            assert_eq!(summary, snapshot_summary(&data)?);
+            assert!(!summary.to_string().contains("private"));
+            Ok(reason)
+        };
+        let reply = |id: &str, stop: &str| json!({"type":"message","id":id,"parentId":"a","message":{"role":"assistant","content":"private","stopReason":stop}});
+        let failed = reply("b", "error");
+        let stopped = reply("c", "stop");
+        let usage = if kind == "omp" {
+            "model_usage"
+        } else {
+            "usage"
+        };
+        let aux = json!({"type":usage,"id":"d","parentId":"b","purpose":"composer-prediction","stopReason":"stop"});
+        assert_eq!(reason(&[failed.clone(), stopped, aux])?, Some("error"));
+        let next = json!({"type":"message","id":"e","parentId":"b","message":{"role":"user","content":"private"}});
+        assert_eq!(reason(&[failed, next])?, None);
+        assert_eq!(reason(&[reply("x", "private\x1b")])?, None);
+        for stop in ["stop", "error", "length", "aborted", "toolUse"] {
+            assert_eq!(reason(&[reply("b", stop)])?, Some(stop));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn cold_guest_snapshot_requires_exact_verified_selection() -> Result<()> {
     for (kind, sessions) in [("omp", BUCKET), ("pi", PI)] {
         let dir = tempdir()?;

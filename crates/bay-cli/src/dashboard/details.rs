@@ -132,8 +132,14 @@ fn conversation(ws: &Path, cfg: &crate::config::Config, phase: &str) -> Result<S
                 .into(),
         }
     };
+    let inspect =
+        if phase == "stopped" && !cfg.barrier.private_kernel() && cfg.checkpoints.include_session {
+            format!("Inspect before retrying:\nbay entry verify --id {}", cfg.id)
+        } else {
+            "Check the journal before retrying.".to_owned()
+        };
     Ok(format!(
-        "\nConversation: {summary}\nLast turn: outcome unknown. Check the journal before retrying.\nChanged files: not verified by a saved reply. Inspect the workspace."
+        "\nConversation: {summary}\nLast turn: outcome unknown. {inspect}\nChanged files: not verified by a saved reply. Inspect the workspace."
     ))
 }
 

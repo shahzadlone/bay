@@ -217,6 +217,10 @@ For a stopped, host-managed OMP or Pi entry, **p** checks the conversation the n
 
 `"saved": false` is deliberate. This does not scan the project, test an encryption key, save a checkpoint or promise the harness will resume. To check an **existing encrypted save**, use `bay checkpoint verify POINT --include-session` instead.
 
+**Did the last answer finish?** A saved reply can be a partial stream. `bay entry verify` and `bay restore POINT --session-only -n` report `recorded_stop_reason` from the selected journal or the saved conversation respectively. In History press **r**, choose **Conversation only**, then cancel after inspecting the reason. No import is needed. Ordinary status and History listings don't read messages for this purpose.
+
+`error` or `aborted` can follow visible text. `length` means a limit; `toolUse` is a tool handoff. `stop` means the journal recorded a normal end, **not** proof of a successful task or a file edit. Check the diff separately before retrying. Bay follows parent links from the last record rather than borrowing another branch's answer. A new unanswered user message, an unsupported stop reason or no identifiable answer returns `null`. Auxiliary usage is not an answer. The workspace can write its own journal; this report never authorizes a retry.
+
 Neither `entry status` nor `entry verify` finishes an interrupted Restore for you. If recovery is pending, preserve both trees before requesting recovery. Don't delete a restore stage to unblock inspection.
 
 Keep the damaged file. To recover from an earlier session-inclusive checkpoint, run `bay restore POINT --session-only --key KEY -n`, review the inventory, then repeat with `--confirm PLAN_ID` instead of `-n`. This imports a new conversation without rewinding your project. Run `bay entry select NEW_UUID` to use it, or explicitly select another complete conversation. A project-only checkpoint has no conversation to import.

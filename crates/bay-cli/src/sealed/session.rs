@@ -735,9 +735,10 @@ impl Custody<'_> {
             } else {
                 "Import a new plaintext conversation into private home without selecting it. Existing conversations remain. If requested, restore files second; the new conversation remains if that restore fails."
             };
+            let (inventory, recorded_stop_reason) = bay_entry::snapshot_inspection(&data)?;
             return Ok(
                 json!({"plan_id":hash,"workspace":cfg.id,"point":point.id,"adapter":kind,"conversation":id,"bytes":data.len(),"new_id":new_id,"selected":current,
-                "inventory":bay_entry::snapshot_summary(&data)?,"source":point.workspace,"cwd":cwd,
+                "inventory":inventory,"recorded_stop_reason":recorded_stop_reason,"source":point.workspace,"cwd":cwd,
                 "files":files.as_ref().map(|r| &r.changes),"before_save":files.as_ref().and_then(|r| r.before_save.as_ref()),"original":files.as_ref().and_then(|_|cfg.workspace.original()),
                 "effect":effect,"fork_name":opts.new_bay}),
             );

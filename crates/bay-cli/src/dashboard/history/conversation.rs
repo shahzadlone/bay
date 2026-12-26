@@ -163,6 +163,7 @@ struct Preview {
     adapter: String,
     cwd: String,
     conversation: String,
+    recorded_stop_reason: Option<String>,
     new_id: String,
     inventory: serde_json::Map<String, Value>,
     effect: String,
@@ -274,6 +275,14 @@ fn approve(title: &str, point: &Point, plan: Preview) -> Result<Option<String>> 
             plan.cwd.escape_default()
         ),
         format!("Saved conversation: {}", plan.conversation),
+        format!(
+            "Journal stop reason: {}",
+            plan.recorded_stop_reason
+                .as_deref()
+                .unwrap_or("unknown")
+                .escape_default()
+        ),
+        "Not proof of completion or file changes.".into(),
         format!("Fresh conversation: {}", plan.new_id),
     ];
     if let Some(name) = plan.fork_name {

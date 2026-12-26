@@ -2,7 +2,7 @@ use crate::history::{MAX_ENTRIES, Sessions, Sessions::*};
 use crate::{Error, Result, check_cwd, valid_id};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
 
 // Reject foreign lineage, prompt-cache identities and extra working roots.
@@ -82,10 +82,30 @@ fn header<'a>(
     Ok(h)
 }
 
+// A statement from the journal, not proof that a provider completed a
+// request or a tool changed files. Never copy arbitrary record strings.
+fn recorded_reason(row: &Value, parent: Option<&'static str>) -> Option<&'static str> {
+    match row["type"].as_str()? {
+        "message" if row["message"]["role"] == "assistant" => {
+            match row["message"]["stopReason"].as_str()? {
+                "stop" => Some("stop"),
+                "error" => Some("error"),
+                "aborted" => Some("aborted"),
+                "length" => Some("length"),
+                "toolUse" => Some("toolUse"),
+                _ => None,
+            }
+        }
+        "message" | "reset_boundary" | "compaction" | "branch_summary" | "context_edit" => None,
+        _ => parent,
+    }
+}
+
 pub(super) struct Journal<'a> {
     pub id: &'a str,
     pub bytes: &'a [u8],
     pub hashes: BTreeSet<String>,
+    pub recorded_stop_reason: Option<&'static str>,
     timestamp: Option<&'a str>,
 }
 
@@ -105,7 +125,10 @@ impl<'a> Journal<'a> {
             return Err(Error::DirectoryChanged);
         }
         let mut hashes = BTreeSet::new();
-        let mut ids = HashSet::new();
+        // The last appended row selects a lineage. A physical backward scan
+        // could report the last assistant on an unrelated sibling branch.
+        let mut ids = HashMap::new();
+        let mut recorded_stop_reason = None;
         for line in lines {
             if ids.len() >= MAX_ENTRIES {
                 return Err(Error::HistoryLimit);
@@ -113,12 +136,15 @@ impl<'a> Journal<'a> {
             let mut row: Value =
                 serde_json::from_slice(line).map_err(|_| Error::UnsupportedHistory)?;
             let id = row["id"].as_str().ok_or(Error::UnsupportedHistory)?;
-            let linked = match row.get("parentId") {
-                Some(Value::Null) => true,
-                Some(Value::String(parent)) => ids.contains(parent),
-                _ => false,
+            let parent = match row.get("parentId") {
+                Some(Value::Null) => None,
+                Some(Value::String(parent)) => *ids.get(parent).ok_or(Error::UnsupportedHistory)?,
+                _ => return Err(Error::UnsupportedHistory),
             };
-            if id.is_empty() || !linked || !ids.insert(id.to_owned()) || !supported(&row, sessions)
+            recorded_stop_reason = recorded_reason(&row, parent);
+            if id.is_empty()
+                || ids.insert(id.to_owned(), recorded_stop_reason).is_some()
+                || !supported(&row, sessions)
             {
                 return Err(Error::UnsupportedHistory);
             }
@@ -136,6 +162,7 @@ impl<'a> Journal<'a> {
             timestamp: h.timestamp,
             bytes,
             hashes,
+            recorded_stop_reason,
         })
     }
 

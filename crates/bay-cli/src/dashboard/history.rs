@@ -282,6 +282,9 @@ fn help(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
              C   Save with a label.\n\
              v   Verify saved contents.\n",
         );
+        if point.session {
+            keys.push_str("r   Preview Conversation only to inspect the recorded stop reason. Cancel to avoid importing.\n");
+        }
         if point.pinned {
             keys.push_str("p   Review unpinning and possible expiration.\n");
         } else if cfg.checkpoints.allow_pinning {

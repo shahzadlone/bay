@@ -383,7 +383,17 @@ fn change_prefix(data: &[u8]) -> Option<&'static [u8]> {
 /// Sizes and versions only. Inline media counts toward the journal size;
 /// attachment totals count the unique external blobs in this package.
 pub fn snapshot_summary(data: &[u8]) -> Result<serde_json::Value> {
+    Ok(inventory(&decode(data, None)?))
+}
+
+/// Only for an explicit host review of a conversation. The stop reason
+/// describes the last recorded branch, not a trusted result or file changes.
+pub fn snapshot_inspection(data: &[u8]) -> Result<(serde_json::Value, Option<&'static str>)> {
     let package = decode(data, None)?;
+    Ok((inventory(&package), package.journal.recorded_stop_reason))
+}
+
+fn inventory(package: &Package<'_>) -> serde_json::Value {
     let mut summary = serde_json::json!({
         "adapter_version": 1,
         "transcript_version": 3,
@@ -403,7 +413,7 @@ pub fn snapshot_summary(data: &[u8]) -> Result<serde_json::Value> {
         summary["adapter_version"] = 5.into();
         summary["private_note_bytes"] = note.len().into();
     }
-    Ok(summary)
+    summary
 }
 
 // `decode` already validated every length and the exact end of these regions.

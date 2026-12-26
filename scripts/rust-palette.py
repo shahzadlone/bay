@@ -589,12 +589,30 @@ def mixed_history(bay, base, env, run):
     path = sessions / f'2026-01-01T00-00-00-000Z_{sid}.jsonl'
     header = dict(type='session', version=3, cwd='/work/repo', id=sid, timestamp='2026-01-01T00:00:00.000Z')
     record = dict(type='message', id='a', parentId=None, message=dict(role='user', content='private-canary'))
-    path.write_text(f'{json.dumps(header)}\n{json.dumps(record)}\n')
+    failed = dict(type='message', id='b', parentId='a', message=dict(
+        role='assistant', content='private-prefix', stopReason='error', errorMessage='private-503'))
+    path.write_text(''.join(json.dumps(row) + '\n' for row in (header, record, failed)))
     run('entry', 'select', sid, '--id', ident)
     project = base / 'state/workspaces' / ident.decode() / 'project'
     marker = project / 'note'
     marker.write_text('before')
+    verified = run('entry', 'verify', '--id', ident)
+    assert json.loads(verified)['recorded_stop_reason'] == 'error' and b'private-' not in verified
+    # The host terminal may still be in another Bay's bound folder.
+    other = base / 'other-bound'
+    other.mkdir()
+    neighbor = run('enroll', 'neighbor', '--from', other, '--quiesced', '--network', 'off', '--yes')
+    panel = Console(bay, other, env, '--id', ident)
+    try:
+        panel.step(None, QUIT)
+        panel.resize(116, 44)
+        frame = panel.step(b'p', b'bay entry verify --id ' + ident, b'Last turn: outcome unknown', BACK)
+        assert neighbor not in frame and b'private-prefix' not in frame and b'private-503' not in frame
+    finally:
+        panel.abort()
     saved = run('checkpoint', '--id', ident, '--label', 'covered')
+    preview = run('restore', saved, '--session-only', '--id', ident, '-n')
+    assert json.loads(preview)['recorded_stop_reason'] == 'error' and b'private-' not in preview
     path.rename(base / 'withheld')
     missed = run('checkpoint', '--id', ident, '--label', 'missing')
     marker.write_text('after')
@@ -643,14 +661,18 @@ def mixed_history(bay, base, env, run):
         assert not any(sessions.iterdir())
         ui.step(b'rjj', b'> Conversation only')
         key = ENTER
+        reason_seen = False
         for _ in range(12):
             frame = ui.step(key, b'Private home only', b'other key')
+            reason_seen |= b'Journal stop reason: error' in frame
+            assert b'private-prefix' not in frame and b'private-503' not in frame
             assert all(len(line) < 60 for line in frame.splitlines())
             if b'Y confirm restore' in frame:
                 break
             key = b' '
         else:
             raise AssertionError('missing session confirmation')
+        assert reason_seen
         ui.step(b'Y', b'not selected')
         assert len(list(sessions.rglob('*.jsonl'))) == 1
         assert selection == run('entry', 'status', '--id', ident)
