@@ -3513,14 +3513,20 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     f.bad(&[&both[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
     assert_eq!(fs::read_dir(&history).unwrap().count(), 3);
     let plan = f.json(&both);
-    f.ok(&[&both[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
+    let restored = f.json(&[&both[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
+    assert_eq!(restored["files_restored"], true);
     assert_eq!(read(&hello), "original");
     assert_eq!(f.json(&["entry", "status"])["pi"], recovered);
     assert_eq!(fs::read_dir(&history).unwrap().count(), 4);
-    let receipt = f.json(&["checkpoint", "receipts"])[0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let receipts = f.json(&["checkpoint", "receipts"]);
+    let plan = f.json(&both);
+    let same = f.json(&[&both[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
+    assert_eq!(same["files_restored"], false);
+    assert_eq!(same["selected"], recovered);
+    assert_eq!(same["imported"], plan["new_id"]);
+    assert_eq!(fs::read_dir(&history).unwrap().count(), 5);
+    assert_eq!(f.json(&["checkpoint", "receipts"]), receipts);
+    let receipt = receipts[0]["id"].as_str().unwrap().to_owned();
     let undo = ["restore", "--undo", &receipt];
     let plan = f.json(&undo);
     f.ok(&[&undo[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
@@ -3566,7 +3572,7 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
         plain["plan_id"].as_str().unwrap(),
     ]);
     assert_eq!(read(&hello), "original");
-    assert_eq!(fs::read_dir(&history).unwrap().count(), 4);
+    assert_eq!(fs::read_dir(&history).unwrap().count(), 5);
 
     let reset = [
         "checkpoint",
@@ -3615,7 +3621,7 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
         &["--confirm", review["plan_id"].as_str().unwrap()],
     ]
     .concat());
-    assert_eq!(fs::read_dir(&history).unwrap().count(), 5);
+    assert_eq!(fs::read_dir(&history).unwrap().count(), 6);
     assert_eq!(f.json(&["entry", "status"])["pi"], recovered);
 
     let another_key = root.join("next-key");
@@ -3676,7 +3682,7 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     let review = f.json(&explicit);
     assert_eq!(review["adapter"], "pi");
     assert_eq!(review["cwd"], "/work/repo");
-    assert_eq!(fs::read_dir(&history).unwrap().count(), 5);
+    assert_eq!(fs::read_dir(&history).unwrap().count(), 6);
     f.ok(&["export", "--key", wrong, "--out", "../retired.bay"]);
     let fork = ["fork", "retired", "--key", wrong, "../retired.bay"];
     let approval = f.json(&fork);

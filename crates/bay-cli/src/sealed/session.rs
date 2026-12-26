@@ -640,9 +640,14 @@ impl Custody<'_> {
         let new_id = uuid::Builder::from_random_bytes(bytes)
             .into_uuid()
             .to_string();
+        let replace = files
+            .as_ref()
+            .is_some_and(|review| review.changes.before_sha256 != review.changes.after_sha256);
         let Some(approval) = &opts.review.confirm else {
             let effect = if opts.new_bay.is_some() {
                 "Create a separate offline Draft with a shell and a fresh selected conversation. No host binding, credentials, tools, grants or previous history. The source is unchanged."
+            } else if files.is_some() && !replace {
+                "Import a new plaintext conversation into private home without selecting it. Project files already match. No file replacement or new Undo receipt."
             } else {
                 "Import a new plaintext conversation into private home without selecting it. Existing conversations remain. If requested, restore files second; the new conversation remains if that restore fails."
             };
@@ -678,6 +683,6 @@ impl Custody<'_> {
                 ))
             })?;
         }
-        Ok(json!({"imported":new_id,"selected":current,"files_restored":opts.include_session}))
+        Ok(json!({"imported":new_id,"selected":current,"files_restored":replace}))
     }
 }
