@@ -345,6 +345,47 @@ fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
 }
 
 #[test]
+fn group_check_requires_resolvable_tools_without_starting_or_repairing_them() {
+    let h = Host::new();
+    let id = h.ok(&[
+        "enroll",
+        "agent",
+        "--empty",
+        "--entry",
+        "pi",
+        "--pi-binary",
+        "/usr/bin/true",
+        "--yes",
+    ]);
+    h.create(&id);
+    let check = || h.group(&["check", "space"]);
+    let initial = check();
+    assert_eq!(initial["ok"], true);
+    let ws = h.root.join("workspaces").join(id);
+    let descriptor = ws.join("tools/pi");
+    let pin: Value = serde_json::from_slice(&fs::read(&descriptor).unwrap()).unwrap();
+    let object = h
+        .root
+        .join("tool-store")
+        .join(pin["sha256"].as_str().unwrap());
+    let hidden = h.dir.path().join("withheld");
+    for file in [&object, &descriptor] {
+        fs::rename(file, &hidden).unwrap();
+        let failed = check();
+        assert_eq!(failed["ok"], false);
+        assert_eq!(failed["members"][0]["blocked"], "tool_unavailable");
+        assert!(!failed.to_string().contains(pin["sha256"].as_str().unwrap()));
+        assert!(!file.exists() && !ws.join("scope").exists());
+        fs::rename(&hidden, file).unwrap();
+        assert_eq!(check(), initial);
+    }
+    fs::rename(&object, &hidden).unwrap();
+    fs::copy("/usr/bin/false", &object).unwrap();
+    fs::set_permissions(&object, fs::Permissions::from_mode(0o500)).unwrap();
+    assert_eq!(check()["members"][0]["blocked"], "tool_unavailable");
+}
+
+#[test]
 fn group_check_reports_every_member_and_never_repairs_bad_history() {
     let host = Host::new();
     let a = host.enroll("alpha");

@@ -18,6 +18,39 @@ fn image_available(root: &Path, ws: &Path, cfg: &config::Config) -> bool {
     }
 }
 
+// Match the tools that would be bound by the host sandbox. A private
+// kernel uses its own image; dormant host tools do not decide its health.
+fn check_tools(ws: &Path, cfg: &config::Config) -> Result<()> {
+    if cfg.barrier.private_kernel() {
+        return Ok(());
+    }
+    let tools = ws.join("tools");
+    match tools.symlink_metadata() {
+        Ok(_) => store::private(&tools)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
+    for name in bay_sandbox::tools::NAMES {
+        let required = cfg.entry.kind == name
+            || cfg
+                .entry
+                .argv
+                .first()
+                .and_then(|s| s.strip_prefix("/opt/bay/bin/"))
+                == Some(name);
+        if !required
+            && tools
+                .join(name)
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            continue;
+        }
+        bay_sandbox::tools::shared_digest(ws, name)?;
+    }
+    Ok(())
+}
+
 fn ancestor_points(ws: &Path) -> Result<usize> {
     if ws
         .join("fork.json")
@@ -50,6 +83,9 @@ fn member(root: &Path, base: &Path, id: Uuid) -> Value {
     };
     if cfg.workspace.original().is_some() {
         return blocked("live_original");
+    }
+    if check_tools(&ws, &cfg).is_err() {
+        return blocked("tool_unavailable");
     }
     let settings = matches!(config::pending(root, &ws, &cfg), Ok(false));
     let profiles = bay_profiles::verify_pins(&ws, &cfg.pins).is_ok();

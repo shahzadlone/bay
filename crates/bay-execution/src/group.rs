@@ -151,6 +151,7 @@ impl MemberCheck {
                             | "stop_or_recover"
                             | "invalid_lock"
                             | "live_original"
+                            | "tool_unavailable"
                     )
             }
             Self::Checked {
