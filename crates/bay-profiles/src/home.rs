@@ -9,7 +9,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
-use crate::catalog::{Catalog, Snapshot};
+use crate::catalog::{Catalog, Snapshot, store_revision};
 use crate::files::{self, Dir, split};
 use crate::model::{
     BUNDLE, Bundle, Entry, Mode, TEXT, digest, is_name, safe_path, validate_targets,
@@ -45,11 +45,8 @@ impl Applied {
         for path in &state.seeded {
             safe_path(path)?;
         }
+        validate_snapshots(&state.profiles)?;
         for snapshot in &state.profiles {
-            require(
-                snapshot.digest == snapshot.bundle.id()?,
-                "accepted profile digest mismatch",
-            )?;
             for entry in &snapshot.bundle.files {
                 require(
                     entry.mode == Mode::Managed || state.seeded.contains(&entry.to),
@@ -57,7 +54,6 @@ impl Applied {
                 )?;
             }
         }
-        validate_profiles(&state.profiles)?;
         Ok(state)
     }
 
@@ -100,6 +96,17 @@ impl Applied {
         }
         Ok(())
     }
+}
+
+fn validate_snapshots(profiles: &[Snapshot]) -> Result<()> {
+    require(profiles.len() <= 128, "oversized profile selection")?;
+    for snapshot in profiles {
+        require(
+            snapshot.digest == snapshot.bundle.id()?,
+            "accepted profile digest mismatch",
+        )?;
+    }
+    validate_profiles(profiles)
 }
 
 fn validate_profiles(profiles: &[Snapshot]) -> Result<()> {
@@ -381,7 +388,7 @@ fn verify_home(ws: &Path, pins: Option<&[String]>) -> Result<()> {
     require(dir.inspect(INTENT)?.is_none(), INTERRUPTED)?;
     let state = Applied::load(&dir)?;
     if let Some(pins) = pins {
-        check_pins(&state, pins)?;
+        check_pins(&state.profiles, pins)?;
     }
     state.verify(
         &dir.walk("home", false)?
@@ -399,10 +406,66 @@ pub fn verify_pins(ws: &Path, pins: &[String]) -> Result<()> {
     verify_home(ws, Some(pins))
 }
 
-fn check_pins(state: &Applied, pins: &[String]) -> Result<()> {
-    let matches = state.profiles.len() == pins.len()
-        && state
-            .profiles
+/// Only the accepted revisions. Deserialization does not establish approval;
+/// validate against the independently reviewed ordered pins before use.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileKit {
+    profiles: Vec<Snapshot>,
+}
+
+/// Capture from the committed lock, never from private files or channel heads.
+pub fn profile_kit(ws: &Path, pins: &[String]) -> Result<ProfileKit> {
+    let dir = Dir::open(ws)?;
+    require(
+        dir.inspect(INTENT)?.is_none() && dir.inspect("updating")?.is_none(),
+        INTERRUPTED,
+    )?;
+    let state = Applied::load(&dir)?;
+    check_pins(&state.profiles, pins)?;
+    Ok(ProfileKit {
+        profiles: state.profiles,
+    })
+}
+
+impl ProfileKit {
+    pub fn validate(&self, pins: &[String]) -> Result<()> {
+        check_pins(&self.profiles, pins)?;
+        validate_snapshots(&self.profiles)
+    }
+
+    /// Only for an independently approved kit and a fresh unpublished workspace.
+    /// Immutable pins may remain in the registry if staging subsequently fails.
+    pub fn install(&self, root: &Path, ws: &Path, pins: &[String]) -> Result<()> {
+        self.validate(pins)?;
+        let dir = Dir::open(ws)?;
+        let home = dir
+            .walk("home", false)?
+            .ok_or(Error::Invalid("missing private home"))?;
+        require(
+            dir.inspect(LOCK)?.is_none()
+                && dir.inspect(INTENT)?.is_none()
+                && home.entries()?.next().is_none(),
+            "profile restore requires a fresh workspace",
+        )?;
+        if pins.is_empty() {
+            return Ok(());
+        }
+        {
+            let catalog = Catalog::open(root, true)?;
+            for snapshot in &self.profiles {
+                let channel = catalog.directory(&snapshot.name, true)?;
+                store_revision(&channel, &snapshot.digest, &snapshot.bundle)?;
+            }
+        }
+        // Resolve through the same pinned reader used by later local reviews.
+        install(root, ws, pins, false)
+    }
+}
+
+fn check_pins(profiles: &[Snapshot], pins: &[String]) -> Result<()> {
+    let matches = profiles.len() == pins.len()
+        && profiles
             .iter()
             .zip(pins)
             .all(|(p, pin)| pin.split_once('@') == Some((p.name.as_str(), p.digest.as_str())));
@@ -463,7 +526,7 @@ impl Repair {
             INTERRUPTED,
         )?;
         let state = Applied::load(&dir)?;
-        check_pins(&state, pins)?;
+        check_pins(&state.profiles, pins)?;
         let (profile, entry) = state
             .profiles
             .into_iter()

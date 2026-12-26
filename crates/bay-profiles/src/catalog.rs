@@ -294,13 +294,18 @@ impl Channel {
     }
 
     pub fn publish(&self, id: &str, next: &Bundle) -> Result<()> {
-        let revision = self.dir.create(id)?;
-        let data = toml::to_string(next)?;
-        require(data.len() <= BUNDLE * 2, "encoded snapshot too large")?;
-        match revision.read("profile.toml", BUNDLE * 2)? {
-            Some(existing) => require(existing == data.as_bytes(), "corrupt immutable snapshot")?,
-            None => revision.write("profile.toml", data.as_bytes(), 0o400, false)?,
-        }
+        store_revision(&self.dir, id, next)?;
         self.save()
+    }
+}
+
+/// Store only the immutable record, independent of any local or signed head.
+pub(crate) fn store_revision(dir: &Dir, id: &str, next: &Bundle) -> Result<()> {
+    let data = toml::to_string(next)?;
+    require(data.len() <= BUNDLE * 2, "encoded snapshot too large")?;
+    let revision = dir.create(id)?;
+    match revision.read("profile.toml", BUNDLE * 2)? {
+        Some(existing) => require(existing == data.as_bytes(), "corrupt immutable snapshot"),
+        None => revision.write("profile.toml", data.as_bytes(), 0o400, false),
     }
 }

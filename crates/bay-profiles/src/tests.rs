@@ -99,6 +99,90 @@ fn daily(src: &Path) -> PathBuf {
 }
 
 #[test]
+fn profile_kit_rebuilds_offline_without_heads_or_private_history() -> Result<()> {
+    let root = private();
+    let r = root.path();
+    let src = private();
+    let ws = workspace();
+    let path = daily(src.path());
+    put(
+        src.path(),
+        "profile.toml",
+        &DAILY.replace("config.yml", "old.yml"),
+    );
+    put(src.path(), "old.yml", "retired");
+    publish(r, "daily", &path)?;
+    install(r, ws.path(), &["daily".into()], false)?;
+    put(src.path(), "profile.toml", DAILY);
+    publish(r, "daily", &path)?;
+    let pins = [pin(r, "daily")?];
+    install(r, ws.path(), &pins, false)?;
+    put(ws.path(), "home/.omp/agent/config.yml", "private edit");
+    fs::remove_dir_all(r.join("profiles"))?;
+    let raw = serde_json::to_string(&profile_kit(ws.path(), &pins)?)?;
+    assert!(!raw.contains("private edit") && !raw.contains("old.yml"));
+    let kit: ProfileKit = serde_json::from_str(&raw)?;
+    kit.validate(&pins)?;
+    assert!(!r.join("profiles").exists());
+    let fresh = workspace();
+    kit.install(r, fresh.path(), &pins)?;
+    verify_pins(fresh.path(), &pins)?;
+    assert_eq!(
+        fs::read_to_string(fresh.path().join("home/.omp/agent/config.yml"))?,
+        "theme: day\n"
+    );
+    assert_eq!(
+        fs::read_to_string(fresh.path().join("home/.vimrc"))?,
+        "set number\n"
+    );
+    assert!(!fs::read_to_string(fresh.path().join("profiles.lock"))?.contains("old.yml"));
+    assert!(pin(r, "@daily").is_err());
+    assert_eq!(pin(r, &pins[0])?, pins[0]);
+    assert_eq!(settings(r, &pins[0])?["entry"]["kind"].as_str(), Some("omp"));
+    install(r, fresh.path(), &pins, false)?;
+    put(src.path(), "rc", "set nonumber\n");
+    publish(r, "daily", &path)?;
+    let newer = pin(r, "daily")?;
+    assert_ne!(newer, pins[0]);
+    kit.install(r, workspace().path(), &pins)?;
+    assert_eq!(pin(r, "daily")?, newer);
+    Ok(())
+}
+
+#[test]
+fn profile_kit_rejects_mismatches_and_never_overwrites_records() -> Result<()> {
+    let root = private();
+    let r = root.path();
+    let src = private();
+    let ws = workspace();
+    publish(r, "daily", &daily(src.path()))?;
+    let pins = [pin(r, "daily")?];
+    install(r, ws.path(), &pins, false)?;
+    assert!(profile_kit(ws.path(), &[]).is_err());
+    let kit = profile_kit(ws.path(), &pins)?;
+    assert!(kit.validate(&["daily".into()]).is_err());
+    let mut json = serde_json::to_value(&kit)?;
+    json["profiles"][0]["bundle"]["files"][0]["text"] = "altered".into();
+    let altered: ProfileKit = serde_json::from_value(json)?;
+    let cold = private();
+    let fresh = workspace();
+    assert!(altered.validate(&pins).is_err());
+    assert!(altered.install(cold.path(), fresh.path(), &pins).is_err());
+    assert!(!cold.path().join("profiles").exists());
+    let id = pins[0].split_once('@').unwrap().1;
+    let record = put(
+        cold.path(),
+        &format!("profiles/daily/{id}/profile.toml"),
+        "other",
+    );
+    assert!(kit.install(cold.path(), fresh.path(), &pins).is_err());
+    assert_eq!(fs::read_to_string(record)?, "other");
+    assert!(!fresh.path().join("profiles.lock").exists());
+    assert!(fresh.path().join("home").read_dir()?.next().is_none());
+    Ok(())
+}
+
+#[test]
 fn capture_is_stable_and_adoption_is_per_workspace() -> Result<()> {
     let root = private();
     let src = private();
