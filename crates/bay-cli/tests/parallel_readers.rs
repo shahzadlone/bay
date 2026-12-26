@@ -61,11 +61,19 @@ impl Lab {
     }
 
     fn enroll(&self, name: &str) -> (String, String) {
+        let source = if name == "cobalt" {
+            let path = self.dir.path().join("unrelated");
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("note"), "other").unwrap();
+            path
+        } else {
+            self.source.clone()
+        };
         let id = self.ok(&[
             "enroll",
             name,
             "--from",
-            ".",
+            source.to_str().unwrap(),
             "--quiesced",
             "--allow-exchange",
             "--entry",
@@ -100,25 +108,31 @@ fn hold(path: &Path, mode: FlockOperation) -> File {
 }
 
 #[test]
-fn independent_session_checks_share_registry_but_exclude_restore() {
+fn private_imports_share_registry_but_exclude_competing_workspace_writers() {
     let lab = Lab::new();
     let (amber, point) = lab.enroll("amber");
-    let (birch, _) = lab.enroll("birch");
+    let (birch, second) = lab.enroll("birch");
+    let (cobalt, third) = lab.enroll("cobalt");
+    let cases = [
+        ("amber", &amber, &point),
+        ("birch", &birch, &second),
+        ("cobalt", &cobalt, &third),
+    ];
     let restore: &[&str] = &["restore", &point, "--session-only", "--id", "amber"];
     let preview: Value = serde_json::from_str(&lab.ok(&[restore, &["-n"]].concat())).unwrap();
 
     // Keep a reader present throughout, even if the scheduler runs the two
     // children serially. An exclusive verification would always fail here.
     let reader = hold(&lab.root, FlockOperation::NonBlockingLockShared);
-    let start = Barrier::new(2);
+    let start = Barrier::new(3);
     thread::scope(|scope| {
-        for (name, expected) in [("amber", amber.as_str()), ("birch", birch.as_str())] {
+        for (name, expected, _) in cases {
             let (lab, start) = (&lab, &start);
             scope.spawn(move || {
                 start.wait();
                 let out = lab.ok(&[VERIFY, &["--id", name]].concat());
                 let verified: Value = serde_json::from_str(&out).unwrap();
-                assert_eq!(verified["workspace"], expected);
+                assert_eq!(verified["workspace"], expected.as_str());
                 assert_eq!(verified["verified_points"], 2);
                 assert_eq!(verified["verified_sessions"], 1);
             });
@@ -129,25 +143,81 @@ fn independent_session_checks_share_registry_but_exclude_restore() {
         &["--confirm", preview["plan_id"].as_str().unwrap()],
     ]
     .concat();
+    let ws = lab.root.join("workspaces").join(&amber);
+    let busy = hold(&ws, FlockOperation::NonBlockingLockExclusive);
     let error = lab.refused(&approve);
     assert!(
-        error.contains("[registry_busy]")
-            && error.contains("session restore did not run")
-            && error.contains("[retry=review]"),
+        error.contains("[workspace_busy]") && error.contains("[retry=review]"),
         "{error}"
     );
-    let sessions = lab
-        .root
-        .join("workspaces")
-        .join(amber)
-        .join("home/.pi/agent/sessions");
-    assert_eq!(fs::read_dir(&sessions).unwrap().count(), 1);
+    assert_eq!(
+        fs::read_dir(ws.join("home/.pi/agent/sessions"))
+            .unwrap()
+            .count(),
+        1
+    );
+    drop(busy);
+    for flags in [
+        &["--include-session"][..],
+        &["--new-bay=copy"],
+        &["--session-only", "--key=/not-opened"],
+        &["--session-only", "--ancestry"],
+    ] {
+        let error = lab.refused(&[&["restore", &point, "--id", "amber"][..], flags].concat());
+        assert!(
+            error.contains("[registry_busy]") && error.contains("[retry=review]"),
+            "{error}"
+        );
+    }
+    let plans = cases.map(|(name, id, point)| {
+        let args = ["restore", point.as_str(), "--session-only", "--id", name];
+        let plan: Value = serde_json::from_str(&lab.ok(&[&args[..], &["-n"]].concat())).unwrap();
+        let sessions = lab
+            .root
+            .join("workspaces")
+            .join(id)
+            .join("home/.pi/agent/sessions");
+        let source = sessions.join(format!("2026-01-01T00-00-00-000Z_{id}.jsonl"));
+        let original = fs::read_to_string(&source).unwrap();
+        (name, id, args, plan, sessions, source, original)
+    });
+    thread::scope(|scope| {
+        for (name, id, args, plan, sessions, source, original) in plans {
+            let (lab, start) = (&lab, &start);
+            scope.spawn(move || {
+                start.wait();
+                let confirm =
+                    [&args[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat();
+                let result: Value = serde_json::from_str(&lab.ok(&confirm)).unwrap();
+                assert_eq!(result["imported"], plan["new_id"]);
+                assert_eq!(result["selected"], id.as_str());
+                let fresh = plan["new_id"].as_str().unwrap();
+                assert_ne!(fresh, id);
+                let files: Vec<_> = fs::read_dir(&sessions)
+                    .unwrap()
+                    .map(|f| f.unwrap().path())
+                    .collect();
+                assert_eq!(files.len(), 2);
+                let copy = files.iter().find(|p| **p != source).unwrap();
+                assert_eq!(
+                    fs::read_to_string(copy).unwrap(),
+                    original.replacen(id, fresh, 1)
+                );
+                assert_eq!(fs::read_to_string(source).unwrap(), original);
+                let status: Value =
+                    serde_json::from_str(&lab.ok(&["entry", "status", "--id", name])).unwrap();
+                assert_eq!(status["conversation"]["will_resume"], id.as_str());
+                lab.refused(&confirm);
+                assert_eq!(fs::read_dir(sessions).unwrap().count(), 2);
+            });
+        }
+    });
     drop(reader);
-    let fresh: Value = serde_json::from_str(&lab.ok(&[restore, &["-n"]].concat())).unwrap();
-    assert_eq!(fresh["plan_id"], preview["plan_id"]);
-    let result: Value = serde_json::from_str(&lab.ok(&approve)).unwrap();
-    assert_eq!(result["imported"], preview["new_id"]);
-    assert_eq!(fs::read_dir(sessions).unwrap().count(), 2);
+    assert_eq!(fs::read_to_string(lab.source.join("note")).unwrap(), "base");
+    assert_eq!(
+        fs::read_to_string(lab.dir.path().join("unrelated/note")).unwrap(),
+        "other"
+    );
 }
 
 #[test]

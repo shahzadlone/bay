@@ -168,9 +168,8 @@ impl Operation {
         self.busy("[registry_busy] Registry")
     }
 
-    // Only verification reads the registry and key exclusions without
-    // publishing changes. Even then, offline reconciliation needs exclusive
-    // workspace and Live-source custody. Keep all guards through verification.
+    // External-key exclusions and registry publication remain exclusive for
+    // writes. Private managed imports select their registry lock after parsing.
     fn mode(self) -> store::DirectoryLock {
         match self {
             Self::Verify => store::DirectoryLock::Shared,
@@ -178,8 +177,13 @@ impl Operation {
         }
     }
 
-    fn guards(self, root: &Path, ws: &Path) -> Result<(File, runtime::Locks)> {
-        let registry = self.mode().acquire(root).map_err(|e| match e {
+    fn guards(
+        self,
+        root: &Path,
+        ws: &Path,
+        mode: store::DirectoryLock,
+    ) -> Result<(File, runtime::Locks)> {
+        let registry = mode.acquire(root).map_err(|e| match e {
             Error::Busy(_) => self.registry_busy(),
             other => other,
         })?;
@@ -192,10 +196,14 @@ impl Operation {
     }
 
     pub(crate) fn run(self, root: &Path, ws: &Path, args: &[String]) -> Result<()> {
-        let (registry, _guard) = self.guards(root, ws)?;
+        if matches!(self, Self::Restore) {
+            let opts = Restore::try_parse_from(args)?;
+            return actions::output(&opts.reviewed(root, ws, None)?);
+        }
+        let (registry, _guard) = self.guards(root, ws, self.mode())?;
         let cfg = config::load(root, ws)?;
         require!(
-            !cfg.barrier.private_kernel() || matches!(self, Self::Restore | Self::Verify),
+            !cfg.barrier.private_kernel() || matches!(self, Self::Verify),
             "use a normal checkpoint to capture the stopped guest conversation"
         );
         if cfg.workspace.exchange {
@@ -256,12 +264,45 @@ impl Operation {
                     false,
                 )
             }
-            Self::Restore => {
-                let opts = Restore::try_parse_from(args)?;
-                let custody = open(opts.review.key.as_deref(), opts.ancestry)?;
-                actions::output(&custody.restore(&opts, None)?)
-            }
+            Self::Restore => unreachable!("parsed before locking"),
         }
+    }
+}
+
+impl Restore {
+    fn reviewed(
+        &self,
+        root: &Path,
+        ws: &Path,
+        point: Option<&bay_history::Point>,
+    ) -> Result<serde_json::Value> {
+        // A managed session-only import publishes exclusively into this Bay's
+        // private home. Never infer that scope from raw argv or a preview.
+        let mode = if self.session_only
+            && self.review.key.is_none()
+            && !self.ancestry
+            && self.new_bay.is_none()
+            && !self.include_session
+        {
+            store::DirectoryLock::Shared
+        } else {
+            store::DirectoryLock::Exclusive
+        };
+        let (registry, _guard) = Operation::Restore.guards(root, ws, mode)?;
+        let cfg = config::load(root, ws)?;
+        if cfg.workspace.exchange {
+            bay_reconcile::ensure_ready(ws)?;
+        }
+        let custody = Custody::acquire(
+            root,
+            ws,
+            &cfg,
+            &registry,
+            self.review.key.as_deref(),
+            self.ancestry,
+            Operation::Restore,
+        )?;
+        custody.restore(self, point)
     }
 }
 
@@ -273,12 +314,6 @@ pub(crate) fn interactive(
     fork: Option<&str>,
     confirm: Option<&str>,
 ) -> Result<serde_json::Value> {
-    let (registry, _guard) = Operation::Restore.guards(root, ws)?;
-    let cfg = config::load(root, ws)?;
-    if cfg.workspace.exchange {
-        bay_reconcile::ensure_ready(ws)?;
-    }
-    let custody = Custody::acquire(root, ws, &cfg, &registry, None, false, Operation::Restore)?;
     let request = Restore {
         point: point.id.clone(),
         session_only: !files && fork.is_none(),
@@ -293,7 +328,7 @@ pub(crate) fn interactive(
             confirm: confirm.map(str::to_owned),
         },
     };
-    custody.restore(&request, Some(point))
+    request.reviewed(root, ws, Some(point))
 }
 
 impl<'a> Custody<'a> {
