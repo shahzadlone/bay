@@ -121,6 +121,32 @@ pub(crate) struct Locks {
     _original: Option<File>,
 }
 
+/// Inspect only host-managed private state. Never settle a restore, clean up
+/// a previous supervisor or acquire authority over a Live project.
+pub(crate) fn inspect_entry(ws: &Path) -> Result<Locks> {
+    let workspace = store::lock(ws)?;
+    for marker in [
+        "scope",
+        "machine.json",
+        "updating",
+        "migrating",
+        "history/restore-stage",
+    ] {
+        require!(
+            !ws.join(marker).try_exists()?,
+            "finish Stop or pending recovery before inspecting an entry"
+        );
+    }
+    require!(
+        !bay_history::index_summary(ws)?.interrupted,
+        "finish checkpoint recovery before inspecting an entry"
+    );
+    Ok(Locks {
+        workspace,
+        _original: None,
+    })
+}
+
 pub(crate) fn offline(ws: &Path) -> Result<Locks> {
     let lock = store::lock(ws)?;
     Scope::reconcile(ws)?;

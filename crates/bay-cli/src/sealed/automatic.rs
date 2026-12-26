@@ -54,6 +54,10 @@ pub(super) fn open(
 }
 
 pub(crate) fn snapshot(ws: &Path, cfg: &Config) -> Result<Option<Vec<u8>>> {
+    Ok(selected_snapshot(ws, cfg)?.map(|(_, bytes)| bytes))
+}
+
+pub(crate) fn selected_snapshot(ws: &Path, cfg: &Config) -> Result<Option<(String, Vec<u8>)>> {
     let policy = &cfg.checkpoints;
     let kind = cfg.entry.kind.as_str();
     if !policy.include_session || !matches!(kind, "omp" | "pi") {
@@ -73,14 +77,15 @@ pub(crate) fn snapshot(ws: &Path, cfg: &Config) -> Result<Option<Vec<u8>>> {
         }
     };
     let Some(id) = selected else { return Ok(None) };
-    Ok(Some(bay_entry::snapshot_with_options(
+    let bytes = bay_entry::snapshot_with_options(
         ws,
         kind,
         &id,
         &cwd,
         policy.include_attachments,
         policy.include_private_notes,
-    )?))
+    )?;
+    Ok(Some((id, bytes)))
 }
 
 pub(crate) fn seal(ws: &Path, cfg: &Config, data: &[u8]) -> Result<Capture> {

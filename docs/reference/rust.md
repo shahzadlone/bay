@@ -209,6 +209,12 @@ For a stopped, host-managed OMP or Pi entry, **p** checks the conversation the n
 
 **Unfinished journal** means the selected file doesn't end at a record boundary. Bay refuses a managed cold launch rather than appending to the partial record. It doesn't truncate the file, switch to another conversation or repair invalid JSON. The newline check alone cannot prove all earlier records are intact. Output printed by the harness is not proof that it saved the turn.
 
+**Check before saving.** On a stopped, host-managed OMP or Pi Bay, run `bay entry verify --id demo` to validate the conversation the next cold launch would select. Unlike `entry status`, this reads the conversation records and checks their parent links and supported attachments under your approved checkpoint preferences. It reports the conversation ID, format versions, counts and lengths, not message text. No conversation selected, capture disabled, malformed records or a package over 16 MiB? Verification refuses; the original stays in place.
+
+`"saved": false` is deliberate. This does not scan the project, test an encryption key, save a checkpoint or promise the harness will resume. To check an **existing encrypted save**, use `bay checkpoint verify POINT --include-session` instead.
+
+Neither `entry status` nor `entry verify` finishes an interrupted Restore for you. If recovery is pending, preserve both trees before requesting recovery. Don't delete a restore stage to unblock inspection.
+
 Keep the damaged file. To recover from an earlier session-inclusive checkpoint, run `bay restore POINT --session-only --key KEY -n`, review the inventory, then repeat with `--confirm PLAN_ID` instead of `-n`. This imports a new conversation without rewinding your project. Run `bay entry select NEW_UUID` to use it, or explicitly select another complete conversation. A project-only checkpoint has no conversation to import.
 
 **Before relying on a conversation checkpoint**, pin it in History or review `bay checkpoint pin POINT -n` and confirm with `bay checkpoint pin POINT --confirm PLAN_ID`. Normal Stop points, including those from batch commands, can otherwise push the only conversation checkpoint out of rolling retention. Newer project-only points do not replace that conversation. Keep a separate verified backup and its key outside the Bay.

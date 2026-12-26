@@ -303,6 +303,48 @@ def kit_cut(bay, base, cut):
     run('exec', ident, '--', '/bin/sh', '-ec', 'test "$(cat ~/.vimrc)" = approved && test ! -e canary')
 
 
+def entry_restore_cut(bay, base):
+    root = base / 'registry'
+    env = dict(HOME=str(base), BAY_HOME=str(root), PATH='/usr/bin:/bin', LC_ALL='C', DEBUGINFOD_URLS='')
+
+    def run(*args):
+        return subprocess.check_output([bay, *args], cwd=base, env=env, text=True,
+                                       stderr=subprocess.PIPE, timeout=10).strip()
+
+    run('init')
+    wid = run('enroll', 'journal', '--empty', '--network', 'off', '--entry', 'pi',
+              '--pi-binary', '/usr/bin/true', '--yes')
+    ws = root / 'workspaces' / wid
+    session = '00000000-0000-4000-8000-000000000001'
+    journals = ws / 'home/.pi/agent/sessions'
+    journals.mkdir(parents=True)
+    journal = journals / f'source_{session}.jsonl'
+    journal.write_text(json.dumps(dict(type='session', version=3, id=session,
+                                       cwd='/work/repo', timestamp='2026-01-01T00:00:00.000Z')) + '\n')
+    run('entry', 'select', session, '--id', wid)
+    assert json.loads(run('entry', 'verify', '--id', wid))['id'] == session
+    (ws / 'project/unfinished').write_text('uncommitted')
+    restore = ['restore', 'origin', '--id', wid]
+    plan = json.loads(run(*restore, '-n'))['plan_id']
+    interrupt(base, env, [bay, *restore, '--confirm', plan], 'restore-stage')
+    stage = ws / 'history/restore-stage'
+    assert (stage / 'unfinished').read_text() == 'uncommitted' and not list((ws / 'project').iterdir())
+
+    def evidence():
+        return {p: (p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+                for p in ws.rglob('*')}
+
+    before = evidence()
+    for op in ('verify', 'status'):
+        result = subprocess.run([bay, 'entry', op, '--id', wid], cwd=base, env=env,
+                                capture_output=True, timeout=5)
+        assert result.returncode and b'pending recovery' in result.stderr
+        assert not result.stdout and before == evidence()
+    run('checkpoint', 'list', '--id', wid)
+    assert not stage.exists()
+    assert json.loads(run('entry', 'verify', '--id', wid))['id'] == session
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, required=True)
@@ -314,6 +356,9 @@ def main():
     if sha256(bay.read_bytes()).hexdigest() != args.sha256:
         parser.error('unexpected host digest')
     os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+        entry_restore_cut(bay, Path(tmp))
+    print('entry status and verify refused interrupted Restore without recovery')
     for rename, cuts in [(True, [('migrating', False), ('bay.lock', True), ('bay.toml', True)]),
                          (False, [('updating', False), ('profiles.pending', False), ('.vimrc', False),
                                   ('profiles.lock', True), ('bay.lock', True)])]:

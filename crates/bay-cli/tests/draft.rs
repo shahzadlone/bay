@@ -237,6 +237,75 @@ fn managed_pi(f: &Fixture) -> (String, &'static str, std::path::PathBuf, String)
 }
 
 #[test]
+fn entry_verification_reads_the_private_journal_without_touching_project_or_history() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let (uuid, id, journal, bytes) = managed_pi(&f);
+    let ws = f.root.join("workspaces").join(&uuid);
+    let before = f.json(&["checkpoint", "list"]);
+    let status = f.json(&["entry", "status"]);
+    let verify = ["entry", "verify"];
+    symlink("/outside", ws.join("project/private")).unwrap();
+    let summary = f.json(&verify);
+    assert_eq!(summary["id"], id);
+    assert_eq!(summary["workspace"], uuid);
+    assert_eq!(summary["saved"], false);
+    assert_eq!(summary["inventory"]["private_note_bytes"], 12);
+    assert_eq!(summary["inventory"]["transcript_bytes"], bytes.len());
+    assert!(!summary.to_string().contains("private transcript"));
+    assert!(!summary.to_string().contains("private note"));
+    for (broken, expected) in [
+        (
+            format!("{bytes}private transcript\n"),
+            "Unsupported or incomplete",
+        ),
+        (format!("{bytes}{{"), "Unfinished journal"),
+        (
+            bytes.replace("\"parentId\":null", "\"parentId\":\"absent\""),
+            "Unsupported or incomplete",
+        ),
+    ] {
+        fs::write(&journal, &broken).unwrap();
+        let error = f.run(&verify);
+        assert!(!error.status.success());
+        let message = String::from_utf8(error.stderr).unwrap();
+        assert!(message.contains(expected), "{message}");
+        assert!(!message.contains("private transcript"));
+        assert!(error.stdout.is_empty());
+        assert_eq!(read(&journal), broken);
+    }
+    fs::write(&journal, &bytes).unwrap();
+    assert_eq!(status, f.json(&["entry", "status"]));
+    assert_eq!(before, f.json(&["checkpoint", "list"]));
+    f.bad(&["entry", "verify", id]);
+    let note = ws.join("home/private-note");
+    fs::File::create(&note)
+        .unwrap()
+        .set_len(16 * 1024 * 1024)
+        .unwrap();
+    let result = f.run(&verify);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("16 MiB"));
+    f.ok(&["entry", "reset"]);
+    f.bad(&verify);
+}
+
+#[test]
+fn entry_verification_respects_disabled_capture_and_unsupported_entries() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "[checkpoints]\ninclude_session=false\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let (_, _, journal, _) = managed_pi(&f);
+    fs::remove_file(journal).unwrap();
+    let result = f.run(&["entry", "verify"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("capture disabled"));
+    f.ok(&["enroll", "plain", "--empty", "--yes"]);
+    f.bad(&["entry", "verify", "--id", "plain"]);
+}
+
+#[test]
 fn managed_key_continuity_outlives_last_rolling_conversation() {
     for torn in [false, true] {
         rolling_key_loss(torn);

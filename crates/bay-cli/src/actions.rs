@@ -986,6 +986,50 @@ pub(crate) fn conversation_issue(
     }
 }
 
+// Rehearse only the native package, without a project walk, key creation,
+// retention preview, or mutation of the active session breadcrumb.
+fn verify_entry(ws: &Path, cfg: &Config) -> Result<()> {
+    let kind = &cfg.entry.kind;
+    require!(
+        matches!(kind.as_str(), "omp" | "pi"),
+        "entry verify requires a managed OMP or Pi entry"
+    );
+    require!(
+        cfg.checkpoints.include_session,
+        "conversation capture disabled by checkpoint policy"
+    );
+    let redacted = |error: bay_entry::Error| {
+        let message = match error {
+            bay_entry::Error::UnsupportedHistory | bay_entry::Error::Snapshot => {
+                "Unsupported or incomplete conversation records. Preserve the journal and review recovery options."
+            }
+            bay_entry::Error::Attachment => {
+                "Attachment or sidecar missing, unsafe or unsupported. Preserve the original conversation."
+            }
+            bay_entry::Error::SnapshotLimit => "Conversation exceeds the 16 MiB package limit.",
+            _ => conversation_issue(kind, &error).1,
+        };
+        Error::Refused(message.into())
+    };
+    let selected = automatic::selected_snapshot(ws, cfg).map_err(|error| match error {
+        Error::Session(issue) => redacted(issue),
+        other => other,
+    })?;
+    let Some((id, data)) = selected else {
+        return Err(Error::Refused(
+            "No saved conversation to verify. Inspect bay entry status.".into(),
+        ));
+    };
+    let inventory = bay_entry::snapshot_summary(&data).map_err(redacted)?;
+    output(&serde_json::json!({
+        "workspace":cfg.id, "generation":cfg.generation, "adapter":kind, "id":id,
+        "verified":"conversation_package", "inventory":inventory,
+        "attachments":cfg.checkpoints.include_attachments,
+        "private_notes":cfg.checkpoints.include_private_notes,
+        "saved":false
+    }))
+}
+
 pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     stopped_at(root, ws, args, None)
 }
@@ -996,8 +1040,17 @@ pub(crate) fn stopped_at(
     args: &[String],
     generation: Option<u64>,
 ) -> Result<()> {
-    let _guard = runtime::offline(ws).map_err(|error| match error {
-        Error::Busy(path) if path == ws && args == ["entry", "status"] => Error::Refused(format!(
+    let inspecting = args.first().is_some_and(|cmd| cmd == "entry")
+        && !args
+            .get(1)
+            .is_some_and(|op| matches!(op.as_str(), "select" | "reset"));
+    let lock = if inspecting {
+        runtime::inspect_entry(ws)
+    } else {
+        runtime::offline(ws)
+    };
+    let _guard = lock.map_err(|error| match error {
+        Error::Busy(path) if path == ws && inspecting => Error::Refused(format!(
             "Workspace busy. Use bay status --id {} for runtime state. Stop before inspecting cold conversation selection.",
             ws.file_name().unwrap().to_string_lossy()
         )),
@@ -1033,6 +1086,7 @@ pub(crate) fn stopped_at(
             return output(&serde_json::json!({"entry":cfg.entry,"state":"guest"}));
         }
         "entry" => match rest {
+            [op] if op == "verify" => return verify_entry(ws, &cfg),
             [op] if op == "status" => {
                 let mut status = serde_json::json!({
                     "entry":cfg.entry,
@@ -1082,7 +1136,7 @@ pub(crate) fn stopped_at(
             }
             _ => {
                 return Err(Error::Refused(
-                    "entry status | reset | select UUID (OMP or Pi)".into(),
+                    "entry status | verify | reset | select UUID (OMP or Pi)".into(),
                 ));
             }
         },
