@@ -1,0 +1,327 @@
+//! Configuration recovery creates a new stopped Draft, never a new writer for
+//! the source project. Only approved snapshots, not private-home contents.
+mod restore;
+
+use crate::{
+    Error, Result, actions,
+    config::{self, Config},
+    recipe,
+    sealed::kit as custody,
+    store,
+};
+use clap::{Args, Parser, Subcommand};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+
+const LIMIT: usize = 32 << 20;
+
+#[derive(Args)]
+struct Approval {
+    #[arg(short = 'n', long, conflicts_with = "confirm")]
+    dry_run: bool,
+    #[arg(long)]
+    confirm: Option<String>,
+}
+
+#[derive(Parser)]
+#[command(name = "bay kit export")]
+struct Export {
+    #[arg(long)]
+    key: PathBuf,
+    #[arg(long)]
+    sign_key: PathBuf,
+    #[arg(long)]
+    out: PathBuf,
+    #[arg(long)]
+    sealed: Vec<Uuid>,
+    #[command(flatten)]
+    approval: Approval,
+}
+
+#[derive(Args)]
+struct Input {
+    archive: PathBuf,
+    #[arg(long)]
+    key: PathBuf,
+    #[arg(long)]
+    signer: String,
+}
+
+#[derive(Parser)]
+#[command(name = "bay kit")]
+struct Options {
+    #[command(subcommand)]
+    operation: Operation,
+}
+
+#[derive(Subcommand)]
+enum Operation {
+    Verify {
+        #[command(flatten)]
+        input: Input,
+        #[arg(long)]
+        show_profiles: bool,
+    },
+    Restore {
+        name: String,
+        #[command(flatten)]
+        input: Input,
+        #[arg(long)]
+        artifacts: Option<PathBuf>,
+        #[command(flatten)]
+        approval: Approval,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    schema: u8,
+    source: Uuid,
+    generation: u64,
+    mode: String,
+    entry_kind: String,
+    network: String,
+    recipe: recipe::Recipe,
+    checkpoints: config::Checkpoints,
+    lifecycle: config::Lifecycle,
+    max_storage: Option<u64>,
+    pins: Vec<String>,
+    policy_bytes: usize,
+    policy_sha256: String,
+    sealed: Vec<custody::Object>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Kit {
+    inventory: Manifest,
+    snapshots: bay_profiles::ProfileKit,
+}
+
+impl Manifest {
+    fn validate(&self, root: &Path) -> Result<()> {
+        let recipe = &self.recipe;
+        require!(
+            self.schema == 1
+                && self.generation > 0
+                && self.max_storage != Some(0)
+                && (recipe.barrier.kind != "fullvm" || self.entry_kind == "shell")
+                && matches!(self.mode.as_str(), "copy" | "original")
+                && matches!(self.network.as_str(), "off" | "balanced")
+                && matches!(
+                    self.entry_kind.as_str(),
+                    "shell" | "exec" | "none" | "omp" | "pi"
+                )
+                && recipe.version == 1
+                && recipe.platform == "linux/amd64"
+                && (!recipe.barrier.private_kernel() || recipe.tools.is_empty())
+                && recipe
+                    .tools
+                    .iter()
+                    .all(
+                        |(name, pin)| bay_sandbox::tools::NAMES.contains(&name.as_str())
+                            && bay_core::valid_digest(pin)
+                    ),
+            "unsupported configuration kit"
+        );
+        // Validate the signed policy itself, before synthesizing effective
+        // triggers or looking for an image on the receiving machine.
+        let (_, mut cfg) = config::isolated(root, self.source, "kit")?;
+        cfg.barrier = recipe.barrier.clone();
+        cfg.network.mode.clone_from(&self.network);
+        cfg.lifecycle = self.lifecycle.clone();
+        cfg.checkpoints = self.checkpoints.clone();
+        require!(
+            self.mode != "original" || (cfg.barrier.kind == "process" && self.network == "off"),
+            "invalid Live kit policy"
+        );
+        cfg.validate()
+    }
+
+    fn review(&self, signer: &str, digest: &str) -> Value {
+        json!({"inventory":self,"signer":signer,"inventory_and_policy_sha256":digest,
+            "effective_checkpoints":self.checkpoints.effective(),
+            "dependencies":{"image":self.recipe.barrier.image,"standalone_tools":self.recipe.tools,"host":"Compatible Linux/amd64 Bay installation and provider required"},
+            "scope":"Approved profile contents (including startup files), effective settings, policy decisions and selected recipient-encrypted files. Not a project backup.",
+            "excluded":"No project, private edits, login store, workspace entry override, host binding, grants, channel trust, peer links, running processes or checkpoints. Approved profiles can contain commands and sensitive text.",
+            "recovery":"New empty Draft, shell, network off, individual updates. Inspect startup files before opening. Sealed files and policy history remain inert host records."})
+    }
+}
+
+fn hash(data: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(data))
+}
+
+pub(crate) fn export(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    let opts = Export::try_parse_from(args)?;
+    let registry = store::lock(root)?;
+    let _key = custody::key_guard(root, &registry, &opts.key)?;
+    let _sign = custody::key_guard(root, &registry, &opts.sign_key)?;
+    let (_profiles, dir) = custody::destination(root, &registry, &opts.out)?;
+    let parent = dir.metadata()?;
+    let signer = bay_transfer::settings_signer(root, &opts.sign_key)?;
+    let key_id = bay_transfer::settings_key_id(root, &opts.key)?;
+    let mut selection = custody::Selection::review(root, cfg, &opts.sealed)?;
+    let policy = bay_broker::policy_history(ws, cfg.id)?;
+    let kit = Kit {
+        inventory: Manifest {
+            schema: 1,
+            source: cfg.id,
+            generation: cfg.generation,
+            mode: cfg.workspace.mode.clone(),
+            entry_kind: cfg.entry.kind.clone(),
+            network: cfg.network.mode.clone(),
+            recipe: recipe::current(ws, cfg)?,
+            checkpoints: cfg.checkpoints.clone(),
+            lifecycle: cfg.lifecycle.clone(),
+            max_storage: bay_history::retention(ws)?.max_storage,
+            pins: cfg.pins.clone(),
+            policy_sha256: hash(&policy),
+            policy_bytes: policy.len(),
+            sealed: std::mem::take(&mut selection.objects),
+        },
+        snapshots: bay_profiles::profile_kit(ws, &cfg.pins)?,
+    };
+    let mut payload = serde_json::to_vec(&kit)?;
+    payload.push(b'\n');
+    let total = payload.len()
+        + policy.len()
+        + kit
+            .inventory
+            .sealed
+            .iter()
+            .map(custody::Object::size)
+            .sum::<usize>();
+    require!(
+        total <= LIMIT,
+        "configuration kit exceeds 32 MiB; export fewer sealed revisions"
+    );
+    payload.reserve(total - payload.len());
+    payload.extend_from_slice(&policy);
+    kit.inventory.validate(root)?;
+    let mut review = kit.inventory.review(&signer, &hash(&payload));
+    review["out"] = json!(opts.out);
+    review["bytes"] = total.into();
+    let cursor = ws.join("kit-export");
+    let last = match store::read(&cursor) {
+        Ok(s) => Some(s),
+        Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let plan = actions::review_id(
+        cfg,
+        "kit-export-v1",
+        (
+            &cfg.owner,
+            &review,
+            &opts.key,
+            &key_id,
+            &opts.sign_key,
+            parent.dev(),
+            parent.ino(),
+            last,
+            &selection.cursors,
+        ),
+    )?;
+    let Some(approval) = opts.approval.confirm else {
+        return actions::output(&json!({"plan_id":plan,"review":review}));
+    };
+    selection.objects = kit.inventory.sealed;
+    if approval != plan {
+        selection.denied(root, cfg)?;
+        return Err(Error::Refused("configuration export review expired".into()));
+    }
+    store::put(&cursor, Uuid::new_v4().to_string().as_bytes())?;
+    let pending = selection.append(root, cfg, &mut payload)?;
+    let now = crate::sealed::export_parent(root, &registry, &opts.out)?.metadata()?;
+    require!(
+        (now.dev(), now.ino()) == (parent.dev(), parent.ino()),
+        "kit destination changed"
+    );
+    bay_transfer::seal_settings(
+        root,
+        &opts.key,
+        &key_id,
+        &opts.sign_key,
+        &signer,
+        &payload,
+        (&dir, &opts.out),
+    )?;
+    pending.complete()?;
+    actions::output(&review)
+}
+
+struct Opened<'a> {
+    kit: Kit,
+    policy: &'a [u8],
+    sealed: &'a [u8],
+    review: Value,
+}
+
+fn decode<'a>(root: &Path, data: &'a [u8], signer: &str) -> Result<Opened<'a>> {
+    let end = data
+        .iter()
+        .position(|b| *b == b'\n')
+        .ok_or_else(|| Error::Refused("invalid kit inventory".into()))?;
+    let kit: Kit = serde_json::from_slice(&data[..end])
+        .map_err(|_| Error::Refused("invalid kit inventory".into()))?;
+    let manifest = &kit.inventory;
+    manifest.validate(root)?;
+    kit.snapshots.validate(&manifest.pins)?;
+    let (policy, sealed) = data[end + 1..]
+        .split_at_checked(manifest.policy_bytes)
+        .ok_or_else(|| Error::Refused("incomplete kit history".into()))?;
+    require!(
+        hash(policy) == manifest.policy_sha256,
+        "invalid kit policy history"
+    );
+    bay_broker::verify_policy_history(policy, manifest.source)?;
+    custody::members(&manifest.sealed, sealed, None)?;
+    let review = manifest.review(signer, &hash(&data[..data.len() - sealed.len()]));
+    Ok(Opened {
+        kit,
+        policy,
+        sealed,
+        review,
+    })
+}
+
+pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
+    let opts = Options::try_parse_from(args)?;
+    let input = match &opts.operation {
+        Operation::Verify { input, .. } | Operation::Restore { input, .. } => input,
+    };
+    let registry = store::lock(root)?;
+    let data = {
+        let _guard = custody::key_guard(root, &registry, &input.key)?;
+        bay_transfer::open_settings(root, &input.key, &input.signer, &input.archive)?
+    };
+    let mut opened = decode(root, &data, &input.signer)?;
+    match opts.operation {
+        Operation::Verify { show_profiles, .. } => {
+            if show_profiles {
+                opened.review["approved_profiles"] = serde_json::to_value(&opened.kit.snapshots)?;
+            }
+            actions::output(&opened.review)
+        }
+        Operation::Restore {
+            name,
+            artifacts,
+            approval,
+            ..
+        } => restore::install(
+            root,
+            &name,
+            opened,
+            artifacts.as_deref(),
+            approval.confirm.as_deref(),
+        ),
+    }
+}

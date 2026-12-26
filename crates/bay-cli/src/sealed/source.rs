@@ -134,7 +134,11 @@ pub(super) fn profiles(root: &Path, path: &Path) -> Result<Option<File>> {
     profile_guard(root, path, store::DirectoryLock::Exclusive)
 }
 
-fn profile_guard(root: &Path, path: &Path, mode: store::DirectoryLock) -> Result<Option<File>> {
+pub(super) fn profile_guard(
+    root: &Path,
+    path: &Path,
+    mode: store::DirectoryLock,
+) -> Result<Option<File>> {
     #[derive(Deserialize)]
     struct Tracked {
         version: u8,

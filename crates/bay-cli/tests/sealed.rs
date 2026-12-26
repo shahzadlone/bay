@@ -270,6 +270,100 @@ fn decrypt(binary: &Path, identity: &Path, record: &Path) -> Output {
 
 #[test]
 #[ignore = "set BAY_TEST_AGE_DIR to a trusted directory containing age and age-keygen"]
+fn native_age_configuration_kit_has_only_reviewed_portable_ciphertext() {
+    let tools = PathBuf::from(std::env::var_os("BAY_TEST_AGE_DIR").unwrap());
+    let mut lab = Lab::new(tools.join("age"));
+    let base = lab.dir.path();
+    fs::set_permissions(base, Permissions::from_mode(0o700)).unwrap();
+    let identity_path = base.join("identity");
+    lab.key = identity(&tools.join("age-keygen"), &identity_path);
+    let key = base.join("key");
+    lab.ok(&["keygen", text(&key)]);
+    let signing = base.join("signing");
+    let signer = lab.ok(&["profile", "keygen", "--out", text(&signing)]);
+    let kit = base.join("kit");
+    for portable in [false, true] {
+        lab.portable = portable;
+        assert!(lab.capture(&lab.input, Some(&lab.plan())).status.success());
+        let rows = lab.list();
+        let row = rows
+            .iter()
+            .find(|r| r["portable"].as_bool().unwrap_or(false) == portable)
+            .unwrap();
+        let revision = row["revision"].as_str().unwrap();
+        let args = [
+            "kit",
+            "export",
+            "--id",
+            &lab.id,
+            "--key",
+            text(&key),
+            "--sign-key",
+            text(&signing),
+            "--out",
+            text(&kit),
+            "--sealed",
+            revision,
+        ];
+        if !portable {
+            assert!(!lab.run(&args).status.success());
+            continue;
+        }
+        let preview: Value = serde_json::from_str(&lab.ok(&args)).unwrap();
+        assert!(!kit.exists());
+        let confirm = [
+            &args[..],
+            &["--confirm", preview["plan_id"].as_str().unwrap()],
+        ]
+        .concat();
+        lab.ok(&confirm);
+        assert!(lab.audit().iter().any(|e| e["operation"] == "export"
+            && e["revision"] == revision
+            && e["outcome"] == "completed"));
+        let restore = [
+            "kit",
+            "restore",
+            "recovered",
+            text(&kit),
+            "--key",
+            text(&key),
+            "--signer",
+            &signer,
+        ];
+        let plan: Value = serde_json::from_str(&lab.ok(&restore)).unwrap();
+        let new = lab.ok(&[
+            &restore[..],
+            &["--confirm", plan["plan_id"].as_str().unwrap()],
+        ]
+        .concat());
+        let records = lab.root.join("workspaces").join(&new).join("kit-records");
+        let body = records.join(format!("{revision}.age"));
+        let opened = decrypt(&lab.binary, &identity_path, &body);
+        assert!(opened.status.success());
+        let mut parts = opened.stdout.splitn(2, |b| *b == b'\n');
+        let header: Value = serde_json::from_slice(parts.next().unwrap()).unwrap();
+        assert_eq!(header["revision"], revision);
+        assert_eq!(header["workspace"], lab.id);
+        assert_eq!(header["length"], DATA.len());
+        assert_eq!(&parts.next().unwrap()[..DATA.len()], DATA);
+        assert_eq!(fs::read_dir(records).unwrap().count(), 3);
+        assert_eq!(lab.ok(&["sealed", "list", "--id", &new]), "[]");
+        fs::remove_file(&kit).unwrap();
+        assert!(!lab.run(&confirm).status.success());
+        let withdraw = ["sealed", "withdraw", revision, "--id", &lab.id];
+        let plan: Value =
+            serde_json::from_str(&lab.ok(&[&withdraw[..], &["-n"]].concat())).unwrap();
+        lab.ok(&[
+            &withdraw[..],
+            &["--confirm", plan["plan_id"].as_str().unwrap()],
+        ]
+        .concat());
+        assert!(!lab.run(&args).status.success());
+    }
+}
+
+#[test]
+#[ignore = "set BAY_TEST_AGE_DIR to a trusted directory containing age and age-keygen"]
 fn native_age_verifies_binary_binding_history_and_tamper_refusal() {
     let tools = PathBuf::from(std::env::var_os("BAY_TEST_AGE_DIR").unwrap());
     let mut lab = Lab::new(tools.join("age"));

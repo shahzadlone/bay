@@ -422,7 +422,7 @@ fn approve_source(source: Option<(&Path, &bay_history::SeedReview)>) -> Result<b
     }
 }
 
-fn enrollment_id(confirmation: Option<&str>) -> Result<Uuid> {
+pub(crate) fn enrollment_id(confirmation: Option<&str>) -> Result<Uuid> {
     let Some(value) = confirmation else {
         return Ok(Uuid::new_v4());
     };

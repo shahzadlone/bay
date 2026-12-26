@@ -2671,6 +2671,264 @@ fn combined_draft_recovers_deletions_and_new_private_files() {
 }
 
 #[test]
+fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
+    let f = Fixture::new();
+    let disk = tempfile::tempdir_in("/tmp").unwrap();
+    let base = disk.path();
+    fs::set_permissions(base, fs::Permissions::from_mode(0o700)).unwrap();
+    let key = base.join("key");
+    let signing = base.join("signing");
+    let archive = base.join("settings.bay");
+    let tools = base.join("tools");
+    let key = key.to_str().unwrap();
+    let signing = signing.to_str().unwrap();
+    let file = archive.to_str().unwrap();
+    let tools = tools.to_str().unwrap();
+    f.ok(&["keygen", key]);
+    let signer = f.ok(&["profile", "keygen", "--out", signing]);
+    let editor = f._dir.path().join("editor");
+    fs::write(&editor, "approved-vimrc").unwrap();
+    let rev = f.ok(&[
+        "profile",
+        "diff-file",
+        "--channel",
+        "daily",
+        "--mode",
+        "managed",
+        "--to",
+        ".vimrc",
+        editor.to_str().unwrap(),
+    ]);
+    f.ok(&[
+        "profile",
+        "publish",
+        "--channel",
+        "daily",
+        "--approve-scope",
+        rev.split_whitespace().last().unwrap(),
+    ]);
+    let id = f.ok(&[
+        "enroll",
+        "demo",
+        "--from",
+        ".",
+        "--quiesced",
+        "--profile",
+        "daily",
+        "--pi-binary",
+        "/usr/bin/true",
+        "--yes",
+    ]);
+    let ws = f.root.join("workspaces").join(&id);
+    let rc = ws.join("home/.vimrc");
+    fs::set_permissions(&rc, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(rc, "private-vimrc").unwrap();
+    fs::write(ws.join("home/login"), "login-canary").unwrap();
+    let recipe = f.ok(&["recipe"]);
+    let bundle = f.json(&["recipe", "--bundle", tools, "-n"]);
+    f.ok(&[
+        "recipe",
+        "--bundle",
+        tools,
+        "--confirm",
+        bundle["plan_id"].as_str().unwrap(),
+    ]);
+    let export = [
+        "kit",
+        "export",
+        "--key",
+        key,
+        "--sign-key",
+        signing,
+        "--out",
+        file,
+    ];
+    let preview = || f.json(&[&export[..], &["-n"]].concat());
+    let stale = preview();
+    assert!(!archive.exists());
+    f.ok(&[
+        "policy",
+        "grant-model",
+        "chat",
+        "--url",
+        "https://example.org/v1/chat/completions",
+        "--model",
+        "test",
+        "--ttl",
+        "5m",
+    ]);
+    f.bad(
+        &[
+            &export[..],
+            &["--confirm", stale["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    let plan = preview();
+    assert_eq!(plan["review"]["signer"], signer);
+    assert!(!plan.to_string().contains("approved-vimrc"));
+    let confirm = [
+        &export[..],
+        &["--confirm", plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    f.ok(&confirm);
+    f.bad(&confirm);
+    let encrypted = fs::read(file).unwrap();
+    assert!(!String::from_utf8_lossy(&encrypted).contains("approved-vimrc"));
+    fs::rename(file, base.join("saved")).unwrap();
+    f.bad(&confirm);
+    fs::rename(base.join("saved"), file).unwrap();
+    // A trusted signer can still have a newer or ill-formed policy. Never
+    // normalize an unknown trigger away or defer validation until launch.
+    let raw = bay_transfer::open_settings(&f.root, Path::new(key), &signer, &archive).unwrap();
+    let split = raw.iter().position(|b| *b == b'\n').unwrap();
+    let key_id = bay_transfer::settings_key_id(&f.root, Path::new(key)).unwrap();
+    let mut guest: Value = serde_json::from_slice(&raw[..split]).unwrap();
+    guest["inventory"]["recipe"]["barrier"] =
+        serde_json::json!({"kind":"fullvm","image":"a".repeat(64)});
+    guest["inventory"]["recipe"]["tools"] = serde_json::json!({});
+    guest["inventory"]["network"] = "off".into();
+    guest["inventory"]["checkpoints"]["on_handoff"] = false.into();
+    guest["inventory"]["entry_kind"] = "exec".into();
+    let history = std::str::from_utf8(&raw[split + 1..]).unwrap();
+    let invalid_history = [
+        "{".to_owned(),
+        history.replace("\"version\":1", "\"version\":2"),
+        history.replace("\"version\":1", "\"version\":1,\"unexpected\":true"),
+        history.replace(&id, &uuid::Uuid::new_v4().to_string()),
+        history.replace("\"outcome\":\"approved\"", "\"outcome\":\"unknown\""),
+    ];
+    let invalid_settings = [
+        ("/inventory", guest["inventory"].take()),
+        ("/inventory/max_storage", serde_json::json!(0)),
+        (
+            "/inventory/recipe/barrier/kind",
+            serde_json::json!("unknown"),
+        ),
+        (
+            "/inventory/checkpoints/before_write",
+            serde_json::json!(["unknown"]),
+        ),
+        (
+            "/inventory/lifecycle/on_empty",
+            serde_json::json!("unknown"),
+        ),
+    ];
+    let header = || serde_json::from_slice::<Value>(&raw[..split]).unwrap();
+    let policies = invalid_history.iter().map(|changed| {
+        use sha2::{Digest, Sha256};
+        assert_ne!(changed, history);
+        let mut invalid = header();
+        invalid["inventory"]["policy_sha256"] = format!("{:x}", Sha256::digest(changed)).into();
+        invalid["inventory"]["policy_bytes"] = changed.len().into();
+        (invalid, changed.as_str())
+    });
+    let settings = invalid_settings.into_iter().map(|(field, value)| {
+        let mut invalid = header();
+        *invalid.pointer_mut(field).unwrap() = value;
+        (invalid, history)
+    });
+    for (invalid, policy) in settings.chain(policies) {
+        let mut data = serde_json::to_vec(&invalid).unwrap();
+        data.push(b'\n');
+        data.extend_from_slice(policy.as_bytes());
+        let out = base.join("invalid");
+        bay_transfer::seal_settings(
+            &f.root,
+            Path::new(key),
+            &key_id,
+            Path::new(signing),
+            &signer,
+            &data,
+            (&fs::File::open(base).unwrap(), &out),
+        )
+        .unwrap();
+        f.bad(&[
+            "kit",
+            "verify",
+            out.to_str().unwrap(),
+            "--key",
+            key,
+            "--signer",
+            &signer,
+        ]);
+        fs::remove_file(out).unwrap();
+    }
+    drop(f);
+    fs::remove_file(signing).unwrap();
+    let fresh = Fixture::new();
+    let defaults = fresh.root.join("defaults.toml");
+    fs::write(&defaults,"[entry]\nkind='exec'\nargv=['false']\n[checkpoints]\nretain=1\non_open=true\n[lifecycle]\nempty_preset='gentrix'\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let verify = ["kit", "verify", file, "--key", key, "--signer", &signer];
+    let inventory = fresh.json(&verify);
+    assert_eq!(inventory["inventory"]["source"], id);
+    assert!(!inventory.to_string().contains("approved-vimrc"));
+    let details = fresh.ok(&[&verify[..], &["--show-profiles"]].concat());
+    assert!(details.contains("approved-vimrc"));
+    for secret in ["private-vimrc", "login-canary", "example.org"] {
+        assert!(!details.contains(secret));
+    }
+    fresh.bad(&["verify", "--key", key, file]);
+    let restore = [
+        "kit",
+        "restore",
+        "recreated",
+        file,
+        "--key",
+        key,
+        "--signer",
+        &signer,
+    ];
+    fresh.bad(&[&restore[..], &["-n"]].concat());
+    let restore = [&restore[..], &["--artifacts", tools]].concat();
+    let plan = fresh.json(&[&restore[..], &["-n"]].concat());
+    assert!(!fresh.root.join("profiles").exists());
+    assert!(!fresh.root.join("tool-store").exists());
+    assert_eq!(
+        fs::read_dir(fresh.root.join("workspaces")).unwrap().count(),
+        0
+    );
+    let confirm = [
+        &restore[..],
+        &["--confirm", plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    let mut damaged = encrypted.clone();
+    *damaged.last_mut().unwrap() ^= 1;
+    fs::write(file, damaged).unwrap();
+    fresh.bad(&confirm);
+    fs::write(file, encrypted).unwrap();
+    let new_id = fresh.ok(&confirm);
+    assert_ne!(new_id, id);
+    assert_eq!(plan["review"]["new_id"], new_id);
+    let recovered = fresh.root.join("workspaces").join(&new_id);
+    let status = fresh.json(&["plan", &new_id]);
+    assert_eq!(status["network"], "off");
+    assert_eq!(status["settings_review"], "current");
+    assert_eq!(status["entry_kind"], "shell");
+    assert_eq!(status["checkpoints"]["on_open"], false);
+    assert_eq!(status["checkpoints"]["retain"], 3);
+    assert_eq!(status["binding"], Value::Null);
+    assert_eq!(status["phase"], "stopped");
+    assert_eq!(read(&recovered.join("home/.vimrc")), "approved-vimrc");
+    assert_eq!(fresh.ok(&["recipe", "--id", &new_id]), recipe);
+    assert!(!recovered.join("home/login").exists());
+    assert_eq!(fs::read_dir(recovered.join("project")).unwrap().count(), 0);
+    assert!(!recovered.join("broker.json").exists());
+    let audit = read(&recovered.join("kit-records/policy.json"));
+    assert!(audit.contains("approved") && !audit.contains("example.org"));
+    fresh.ok(&["checkpoint", "verify", "origin", "--id", &new_id]);
+    fresh.ok(&["rename", "different", "--id", &new_id]);
+    fresh.bad(&confirm);
+    assert_eq!(
+        fs::read_dir(fresh.root.join("workspaces")).unwrap().count(),
+        1
+    );
+}
+
+#[test]
 fn recipe_bundle_rebuilds_without_original_store_and_checks_approval_and_destination() {
     let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
     let root = f._dir.path();

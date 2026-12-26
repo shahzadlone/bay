@@ -4,6 +4,7 @@ mod audit;
 pub(crate) mod automatic;
 mod export;
 pub(crate) mod keys;
+pub(crate) mod kit;
 pub(crate) mod session;
 mod source;
 

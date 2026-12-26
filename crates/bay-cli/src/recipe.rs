@@ -19,10 +19,10 @@ use std::{
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Recipe {
-    version: u8,
-    platform: String,
-    barrier: config::Barrier,
-    tools: BTreeMap<String, String>,
+    pub version: u8,
+    pub platform: String,
+    pub barrier: config::Barrier,
+    pub tools: BTreeMap<String, String>,
 }
 
 #[derive(Parser)]

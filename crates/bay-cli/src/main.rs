@@ -12,6 +12,7 @@ mod git;
 mod group;
 mod image;
 mod join;
+mod kit;
 mod machine;
 mod migration;
 mod opening;
@@ -132,6 +133,9 @@ const HELP: &str = "Bay · Rust Linux preview
   bay config explain [--sources | SECTION.FIELD]  approved settings or candidate origins
   bay config refresh [-n | --confirm PLAN] review or adopt settings
   bay config recover [-n | --confirm PLAN] settle interrupted settings adoption
+  bay kit export --key KEY --sign-key PEM --out FILE [--sealed UUID] [-n | --confirm PLAN]
+  bay kit verify FILE --key KEY --signer HEX [--show-profiles]
+  bay kit restore NAME FILE --key KEY --signer HEX [--artifacts DIR] [-n | --confirm PLAN]
   bay profile list|diff|publish|resolve|status|refresh
   bay profile diff-tree --channel NAME --mode managed|seed [--to DIR] [--seed FILE]... [--managed FILE]... SOURCE_DIR
   bay profile track --channel NAME --to DEST ABSOLUTE_FILE {-n | --confirm REVIEW_ID}
@@ -314,6 +318,8 @@ fn run(mut args: Vec<String>) -> Result<()> {
         "trash" => trash::run(&root, &args[1..]),
         "default" => opening::run(&root, &owner, &args),
         "fork" => fork::run(&root, &args),
+        "kit" if args.get(1).is_some_and(|s| s == "export") => dispatch(&root, args, false),
+        "kit" => kit::run(&root, &args),
         "upgrade" => upgrade::run(&root, &args),
         "entry"
             if args

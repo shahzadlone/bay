@@ -82,12 +82,59 @@ impl Event<'_> {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Decision<'a> {
-    #[serde(flatten)]
+    #[serde(flatten, borrow)]
     start: Event<'a>,
     outcome: &'a str,
+    #[serde(deserialize_with = "Option::deserialize")]
     completed_at: Option<u64>,
+}
+
+// A flattened serde record can silently discard unknown fields. Match the
+// canonical writer byte for byte without allocating a second journal.
+struct Expected<'a>(&'a [u8]);
+
+impl std::io::Write for Expected<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self
+            .0
+            .strip_prefix(buf)
+            .ok_or(std::io::ErrorKind::InvalidData)?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A signed summary must still be a possible reconciliation of this workspace's
+/// audit. In particular an interrupted intent has no completion timestamp.
+pub fn verify_policy_history(bytes: &[u8], id: Uuid) -> Result<()> {
+    let rows: Vec<Decision<'_>> = serde_json::from_slice(bytes).map_err(|_| Error::Audit)?;
+    let mut expected = Expected(bytes);
+    serde_json::to_writer(&mut expected, &rows).map_err(|_| Error::Audit)?;
+    if !expected.0.is_empty() {
+        return Err(Error::Audit);
+    }
+    let mut seen = std::collections::HashSet::new();
+    for row in rows {
+        let start = row.start;
+        let valid = match (start.decision, row.outcome, row.completed_at) {
+            ("approval-intent" | "use-intent", "unknown", None)
+            | ("approval-intent", "approved", Some(_))
+            | ("use-intent", "accepted" | "rejected", Some(_)) => true,
+            ("revoked" | "denied", outcome, Some(t)) => {
+                outcome == start.decision && t == start.time
+            }
+            _ => false,
+        };
+        if !valid || !start.valid(id) || !seen.insert(start.correlation) {
+            return Err(Error::Audit);
+        }
+    }
+    Ok(())
 }
 
 fn reconcile(bytes: &[u8], ws: Uuid) -> Result<Vec<Decision<'_>>> {
