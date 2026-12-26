@@ -21,6 +21,65 @@ type InspectSession<'callback, E> = dyn FnMut(&str, &str, &str, &[u8]) -> Result
 
 #[cfg(test)]
 #[test]
+fn inherited_description_does_not_extend_history_custody() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let ws = tmp.path().join(Uuid::new_v4().to_string());
+    disk::mkdir(&ws)?;
+    disk::mkdir(&ws.join("project"))?;
+    crate::save(&ws, "origin", None, None)?;
+    let old = crate::save(&ws, "manual", None, None)?;
+    let origin = crate::list(&ws)?.pop().unwrap();
+
+    // dup and fork refer to the same open file description. Hold it
+    // across Store destruction, without depending on child scheduling.
+    let mut writer = Store::write(&ws)?;
+    let inherited = writer.lock.file.try_clone()?;
+    // A forked child sees a different current PID but the same open
+    // description. Dropping its guard must leave the actual writer active.
+    drop(HistoryLock {
+        file: writer.lock.file.try_clone()?,
+        owner: rustix::process::getppid().expect("test parent"),
+    });
+    writer.state.rolling.clear();
+    writer.state.collect = true;
+    disk::commit(&writer.dir, &writer.state)?;
+    assert!(matches!(
+        crate::index_summary(&ws),
+        Err(Error::Filesystem(rustix::io::Errno::AGAIN))
+    ));
+    drop(writer);
+    let summary = crate::index_summary(&ws).expect("writer dropped with an inherited descriptor");
+    assert!(summary.interrupted);
+    assert!(matches!(
+        origin.verify_selected(&ws),
+        Err(Error::Invalid(_))
+    ));
+    let reader = Store::read(&ws)?;
+    let reader_alias = reader.lock.file.try_clone()?;
+    let independent = Store::read(&ws)?;
+    drop(reader);
+    assert!(matches!(
+        crate::try_reconcile(&ws),
+        Err(Error::Filesystem(rustix::io::Errno::AGAIN))
+    ));
+    drop(independent);
+    crate::try_reconcile(&ws).expect("last independent reader dropped");
+    assert!(!crate::index_summary(&ws)?.interrupted);
+    origin.verify_selected(&ws)?;
+    assert!(matches!(crate::verify(&ws, &old), Err(Error::Expired(_))));
+    let independent = Store::write(&ws)?;
+    drop((inherited, reader_alias));
+    assert!(matches!(
+        Store::try_read(&ws),
+        Err(Error::Filesystem(rustix::io::Errno::AGAIN))
+    ));
+    drop(independent);
+    origin.verify_selected(&ws)?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
 fn changed_chunk_order_is_not_covered_by_a_matching_file_digest() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let ws = tmp.path().join(Uuid::new_v4().to_string());
@@ -546,13 +605,41 @@ pub(crate) fn timestamp() -> Result<u64> {
         .as_secs())
 }
 
+// One private open file description per admission. CLOEXEC only closes a
+// sibling's inherited descriptor *at* exec, not during the fork/exec gap.
+struct HistoryLock {
+    file: File,
+    owner: rustix::process::Pid,
+}
+
+impl HistoryLock {
+    fn acquire(dir: &Path, mode: FlockOperation) -> Result<Self> {
+        let file = disk::private_dir(dir)?;
+        flock(&file, mode)?;
+        Ok(Self {
+            file,
+            owner: rustix::process::getpid(),
+        })
+    }
+}
+
+impl Drop for HistoryLock {
+    fn drop(&mut self) {
+        // Only the acquiring process ends custody. A forked child dropping
+        // its copy must not unlock the parent's still-active transaction.
+        if self.owner == rustix::process::getpid() {
+            let _ = flock(&self.file, FlockOperation::Unlock);
+        }
+    }
+}
+
 pub(crate) struct Store {
     pub ws: PathBuf,
     pub dir: PathBuf,
     pub manifests: PathBuf,
     pub objects: PathBuf,
     pub state: State,
-    _lock: File,
+    lock: HistoryLock,
 }
 
 fn workspace_id(ws: &Path) -> Result<String> {
@@ -689,8 +776,7 @@ pub fn try_reconcile(ws: &Path) -> Result<()> {
 impl Store {
     pub fn create(ws: &Path, dir: &Path) -> Result<Self> {
         let state = State::new(workspace_id(ws)?);
-        let lock = disk::private_dir(dir)?;
-        flock(&lock, FlockOperation::LockExclusive)?;
+        let lock = HistoryLock::acquire(dir, FlockOperation::LockExclusive)?;
         let objects = dir.join("objects");
         let manifests = dir.join("manifests");
         disk::mkdir(&objects)?;
@@ -701,7 +787,7 @@ impl Store {
             objects,
             manifests,
             state,
-            _lock: lock,
+            lock,
         })
     }
 
@@ -750,8 +836,7 @@ impl Store {
     fn locked_index(ws: &Path, mode: FlockOperation) -> Result<(Self, String)> {
         let workspace = workspace_id(ws)?;
         let dir = ws.join("history");
-        let lock = disk::private_dir(&dir)?;
-        flock(&lock, mode)?;
+        let lock = HistoryLock::acquire(&dir, mode)?;
         let mount = disk::mount(ws)?;
         let objects = dir.join("objects");
         let manifests = dir.join("manifests");
@@ -767,7 +852,7 @@ impl Store {
             objects,
             manifests,
             state,
-            _lock: lock,
+            lock,
         };
         Ok((store, digest))
     }
@@ -867,13 +952,13 @@ impl Store {
         crate::publication::interrupt("marker");
         marker.write_all(b"1")?;
         marker.sync_all()?;
-        self._lock.sync_all()?;
+        self.lock.file.sync_all()?;
         Ok(())
     }
 
     pub fn finish_capture(&self) -> Result<()> {
         match fs::remove_file(self.dir.join("capture")) {
-            Ok(()) => self._lock.sync_all()?,
+            Ok(()) => self.lock.file.sync_all()?,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => return Err(err.into()),
         }
