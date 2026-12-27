@@ -6282,8 +6282,43 @@ fn mode_switch_preserves_identity_without_applying_divergent_work() {
     );
     assert!(!ws.join("original.json").exists());
     assert_eq!(f.json(&["checkpoint", "list", "--id", id]), history);
+    let generation = receipt["generation"].to_string();
+    let archived = base.join("relocated.bay");
+    fs::rename(&out, &archived).unwrap();
+    let verify = [
+        "migrate",
+        "verify",
+        &generation,
+        "--id",
+        id,
+        "--key",
+        key,
+        archived.to_str().unwrap(),
+    ];
+    let result = f.json(&verify);
+    assert_eq!(result["verified"], true);
+    assert_eq!(result["backup_sha256"], receipt["backup_sha256"]);
+    assert_eq!(result["workspace"], id);
+    assert!(!result.to_string().contains("relocated.bay"));
+    let mut wrong = verify;
+    wrong[7] = backup.to_str().unwrap();
+    f.bad(&wrong);
+    wrong = verify;
+    wrong[2] = "1";
+    f.bad(&wrong);
+    wrong = verify;
+    let other_key = base.join("other-key");
+    wrong[6] = other_key.to_str().unwrap();
+    f.ok(&["keygen", wrong[6]]);
+    f.bad(&wrong);
+    let marker = ws.join("history/capture");
+    fs::write(&marker, "1").unwrap();
+    f.bad(&verify);
+    assert_eq!(read(&marker), "1");
+    fs::remove_file(marker).unwrap();
+    assert_eq!(f.json(&verify), result);
     fs::remove_file(&backup).unwrap();
-    fs::remove_file(&out).unwrap();
+    fs::remove_file(&archived).unwrap();
     fs::remove_file(key).unwrap();
     let transitions = f.json(&["migrate", "receipts", "--id", id]);
     assert_eq!(transitions.as_array().unwrap().len(), 2);

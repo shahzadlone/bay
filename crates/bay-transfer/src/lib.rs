@@ -143,6 +143,18 @@ pub fn verify(key: &Path, archive: &Path) -> Result<Inventory> {
     verify_stream(&mut file, &*storage::key(key)?)
 }
 
+/// Authenticate one published workspace backup against a trusted local
+/// transition receipt. Neither archive nor key comes from receipt paths.
+pub fn verify_rollback(key: &Path, path: &Path, id: Uuid, expected: &str) -> Result<()> {
+    let file = storage::archive(path)?;
+    let revision = file.metadata()?;
+    let mut backup = PublishedBackup { file, revision };
+    if backup.authenticate(key, path, id)? != expected {
+        return Err(Error::WrongDigest);
+    }
+    Ok(())
+}
+
 fn verify_stream(input: &mut dyn io::Read, key: &[u8; 32]) -> Result<Inventory> {
     let reader = Reader::new(input, key)?;
     match reader.version {
@@ -249,7 +261,11 @@ impl PublishedBackup {
             file: self.file.try_clone()?,
             hash: Sha256::new(),
         };
-        let inventory = verify_stream(&mut wire, &*storage::key(key)?)?;
+        let reader = Reader::new(&mut wire, &*storage::key(key)?)?;
+        if reader.version != Version::Workspace {
+            return Err(Error::Inventory);
+        }
+        let inventory = workspace::receive(reader, None)?;
         if inventory.kind != "backup"
             || inventory.group.is_some()
             || inventory.projects != [id.to_string()]

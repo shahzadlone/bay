@@ -252,6 +252,36 @@ struct Transition {
     backup_sha256: serde_json::Value,
 }
 
+#[derive(Parser)]
+#[command(name = "bay migrate verify")]
+struct VerifyRollback {
+    generation: u64,
+    #[arg(long)]
+    key: PathBuf,
+    archive: PathBuf,
+}
+
+pub(super) fn verify_rollback(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    let opt = VerifyRollback::try_parse_from(
+        std::iter::once("verify").chain(args.iter().map(String::as_str)),
+    )?;
+    let (entries, _) = transition_index(ws, cfg, None)?;
+    let transition = entries
+        .iter()
+        .find(|e| e.generation == opt.generation)
+        .ok_or_else(|| Error::Refused("no transition receipt for this generation".into()))?;
+    let pin = transition
+        .backup_sha256
+        .as_str()
+        .filter(|_| matches!(transition.operation, "migrate" | "mode"))
+        .ok_or_else(|| Error::Refused("transition has no rollback archive pin".into()))?;
+    bay_transfer::verify_rollback(&opt.key, &opt.archive, cfg.id, pin)?;
+    actions::output(&serde_json::json!({
+        "workspace":cfg.id,"generation":opt.generation,"operation":transition.operation,
+        "backup_sha256":pin,"verified":true
+    }))
+}
+
 fn receipts(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let wanted = match args {
         [] => None,

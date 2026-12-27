@@ -2646,6 +2646,16 @@ Keep the successful `bay migrate` or `bay mode` receipt separately. Its `backup_
 
 **Lost the terminal after confirmation?** With the Bay stopped, run `bay migrate receipts --id demo`. This lists committed barrier, mode, exchange and shortcut changes newest first. Run `bay migrate receipts 3 --id demo` for the original JSON receipt for generation 3. Generation numbers can have gaps because other settings also advance the generation. A null digest means the record has no archive pin; older receipts are not retroactively verified. The list does not access keys, verify backup availability or restore anything. Full receipts can include private host paths.
 
+**Is this the rollback archive for that transition?** On the trusted
+host with the Bay stopped, run `bay migrate verify 3 --id demo --key "$key" "$archive"`.
+Use the generation **after** the switch. Bay checks the supplied file
+even if you moved it, never the path in the receipt. It checks the
+authenticated workspace ID and exact encrypted bytes, not just the
+key. A rename, missing digest or unrelated generation cannot authorize
+the check. No restoration or interrupted-operation recovery runs.
+Keep the returned `backup_sha256` separately. If the local registry
+isn't trusted, use the independently saved receipt instead.
+
 Use the **64 lowercase hex characters from the trusted receipt**, not a digest computed from the file you just received. Repeat the check on recovery: a prior verification cannot prevent a later file swap.
 
 ```sh

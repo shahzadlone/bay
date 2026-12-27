@@ -169,6 +169,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay image add --oci LAYOUT --digest sha256:HEX
   bay mode draft|live --quiesced --key KEY --out BACKUP -n   review where edits land
   bay migrate receipts [GENERATION]       list transitions or recover a committed receipt
+  bay migrate verify GENERATION --key KEY ARCHIVE  check rollback bytes against one receipt
   bay migrate --barrier process|container|gvisor [--oci DIGEST] --key KEY --out BACKUP -n
   bay migrate --barrier microvm|fullvm --image HEX --key KEY --out BACKUP -n
     Add --entry shell to either preview and confirmation for a shell at project root instead of current startup.

@@ -337,6 +337,31 @@ fn library_resolves_objects_by_kind_and_digest_and_checks_every_target() -> Resu
 }
 
 #[test]
+fn uuid_named_legacy_vm_is_not_a_workspace_rollback() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let key = dir.path().join("key");
+    fs::write(&key, [17; 32])?;
+    fs::set_permissions(&key, Permissions::from_mode(0o600))?;
+    let archive = dir.path().join("backup");
+    let id = uuid::Uuid::from_bytes([0xab; 16]);
+    let mut metadata = manifest().replace("alpha", &id.to_string());
+    let second = metadata.find(r#",{"id":"bravo""#).unwrap();
+    let end = metadata[second..].find(']').unwrap();
+    metadata.replace_range(second..second + end, "");
+    let bytes = sealed(&metadata, b"")?;
+    let pin = format!("{:x}", Sha256::digest(&bytes));
+    fs::write(&archive, bytes)?;
+    let legacy = crate::verify(&key, &archive)?;
+    assert_eq!(legacy.kind, "backup");
+    assert_eq!(legacy.projects, [id.to_string()]);
+    assert!(matches!(
+        crate::verify_rollback(&key, &archive, id, &pin),
+        Err(Error::Inventory)
+    ));
+    Ok(())
+}
+
+#[test]
 fn legacy_inventory_checks_payloads_and_canonical_encoding() -> Result<()> {
     let meta = manifest();
     assert_eq!(

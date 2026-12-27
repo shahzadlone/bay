@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**R1/R3 · Rollback receipt check (Partial).** Linux debug
+`c17ce0fb2715273d33aaada9b87989810a7acb4434baebd100bce1be3bf3c06d`.
+`bay migrate verify` passed with a relocated archive from Process →
+Container even after rename. Refused a generation without a pin and
+a truncated file. Seven transfer and CLI cases covered mode changes,
+another valid backup under the same key, wrong key, unchanged pending
+capture, prior export behavior and a UUID-named legacy VM archive
+with matching digest. Clippy and Dylint passed. Requires trusted
+receipts; authenticating the bytes does not exercise a restore.
+
 **R2/W7 · Trial promotion custody (Partial).** Linux debug
 `5944e971628ccb6758d1e76fd8a77d3a9b4e36831b503f094719a82b57c3ae10`.
 In `rust-trials.py`, removed the Trial marker and withheld the published

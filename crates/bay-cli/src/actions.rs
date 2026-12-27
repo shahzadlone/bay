@@ -1613,6 +1613,7 @@ pub(crate) fn stopped_at(
             .get(1)
             .is_some_and(|op| matches!(op.as_str(), "select" | "reset"));
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
+    let rollback = matches!(args, [cmd, op, ..] if cmd == "migrate" && op == "verify");
     let inventory = args == ["profile", "status", "--recovery"];
     let managed = inventory
         || args == ["profile", "status", "--files"]
@@ -1623,7 +1624,7 @@ pub(crate) fn stopped_at(
     let exporting = args == ["config", "explain", "--preferences"];
     let lock = if recovering_settings || refreshing {
         runtime::settings(ws, recovering_settings)
-    } else if inspecting || bounded_history || managed || exporting {
+    } else if inspecting || bounded_history || managed || exporting || rollback {
         runtime::inspect_stopped(ws)
     } else if saved_only {
         runtime::offline_history(ws)
@@ -1646,8 +1647,11 @@ pub(crate) fn stopped_at(
         generation.is_none_or(|g| g == cfg.generation),
         "Workspace changed; review again"
     );
-    if exporting || inventory {
+    if exporting || inventory || rollback {
         runtime::require_custody(ws)?;
+    }
+    if rollback {
+        return crate::migration::verify_rollback(ws, &cfg, &args[2..]);
     }
     if inventory {
         return output(&serde_json::json!({
