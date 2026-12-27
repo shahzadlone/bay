@@ -82,6 +82,41 @@ fn mixed_git_history_rejects_unsigned_changes_and_downgrades() -> Result<()> {
 }
 
 #[test]
+fn signed_recovery_refuses_private_labels_and_changed_protection() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let id = Uuid::new_v4().to_string();
+    let sample = |latest: &str| {
+        observe_draft(
+            root,
+            &id,
+            None,
+            Samples {
+                recovery: Some(Recovery {
+                    latest: latest.into(),
+                    protected: "origin".into(),
+                    retained: 2,
+                    export: Export::Unavailable {},
+                }),
+                ..Default::default()
+            },
+        )
+    };
+    assert!(matches!(sample("private-label"), Err(Error::Integrity)));
+    sample(&Uuid::new_v4().to_string())?;
+    let path = root.join("catalog/00000000000000000001");
+    let mut event: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    let recovery = &mut event["observation"]["recovery"];
+    recovery["protected"] = recovery["latest"].clone();
+    fs::write(&path, serde_json::to_vec(&event)?)?;
+    assert!(matches!(
+        journal::read(root, true, None),
+        Err(Error::Integrity)
+    ));
+    Ok(())
+}
+
+#[test]
 fn signed_barrier_history_rejects_relabeling_and_omission() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
@@ -95,7 +130,15 @@ fn signed_barrier_history_rejects_relabeling_and_omission() -> Result<()> {
         Barrier::Microvm,
         Barrier::Fullvm,
     ] {
-        observe_barrier(root, &id, None, None, barrier)?;
+        observe_draft(
+            root,
+            &id,
+            None,
+            Samples {
+                barrier: Some(barrier),
+                ..Default::default()
+            },
+        )?;
     }
     assert_eq!(journal::read(root, true, None)?.cursor, 7);
     let path = root.join("catalog/00000000000000000003");

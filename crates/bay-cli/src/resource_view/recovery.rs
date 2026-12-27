@@ -85,6 +85,33 @@ impl Export {
     }
 }
 
+/// Capture index and receipt metadata only. Do not expose archive or index digests.
+pub(crate) fn catalog(ws: &Path, cfg: &Config) -> Result<bay_catalog::Recovery> {
+    use bay_catalog::Export as Evidence;
+    let index = bay_history::index_summary(ws)?;
+    require!(
+        !index.interrupted,
+        "finish checkpoint recovery before observation"
+    );
+    let export = match Export::read(ws, cfg, unix_seconds()?) {
+        Export::NotRecorded => Evidence::NotRecorded {},
+        Export::Unavailable => Evidence::Unavailable {},
+        Export::Recorded(receipt) => Evidence::Recorded {
+            verified_unix_seconds: receipt.verified_unix_seconds,
+            generation_matches_export: receipt.generation == cfg.generation,
+            index_matches_export: receipt
+                .index_sha256
+                .map(|digest| digest == index.index_sha256),
+        },
+    };
+    Ok(bay_catalog::Recovery {
+        latest: index.latest,
+        protected: index.protected,
+        retained: index.retained,
+        export,
+    })
+}
+
 /// Caller holds the stopped Draft lock. Only compare the committed index;
 /// these receipts say nothing about archive availability or unsaved edits.
 pub(crate) fn export_summary(ws: &Path, cfg: &Config, now: u64, limit: u64) -> serde_json::Value {

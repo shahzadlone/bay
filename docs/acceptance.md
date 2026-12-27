@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Stopped Draft recovery observations (Partial).** Linux debug
+`0c58ad2535d79899a42de7101cce117473e4615f7ff639f1f84cffd4f14fc918`.
+Private DefraDB replay and reconstruction preserved a combined v4
+sample. A full export tracked index changes after a save, while older
+receipts lacked that comparison. Live and held workspaces refused
+recovery sampling. This is neither backup verification nor evidence of
+availability on another device.
+
 **X2 · Approved barrier observations (Partial).** Linux debug
 `a8758925f243abd95f36854a0341df862c44ac4854d4cfd6c9eb172114af36d4`.
 Mixed v1/v2/v3 replay covered all five provider labels and refused

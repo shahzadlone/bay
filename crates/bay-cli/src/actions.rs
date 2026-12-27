@@ -1721,23 +1721,22 @@ pub(crate) fn stopped_at(
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
     let rollback = matches!(args, [cmd, op, ..] if cmd == "migrate" && op == "verify");
     let inventory = args == ["profile", "status", "--recovery"];
-    let (observe_git, observe_barrier) = match args {
-        [cmd, flags @ ..] if cmd == "observe" => match flags {
-            [] => (false, false),
-            [flag] if flag == "--git" => (true, false),
-            [flag] if flag == "--barrier" => (false, true),
-            [a, b] if (a == "--git" && b == "--barrier") || (a == "--barrier" && b == "--git") => {
-                (true, true)
+    let (mut observe_git, mut observe_barrier, mut observe_recovery) = (false, false, false);
+    if args[0] == "observe" {
+        for flag in &args[1..] {
+            match flag.as_str() {
+                "--git" if !observe_git => observe_git = true,
+                "--barrier" if !observe_barrier => observe_barrier = true,
+                "--recovery" if !observe_recovery => observe_recovery = true,
+                _ => {
+                    return Err(Error::Refused(
+                        "usage: bay observe [--git] [--barrier] [--recovery]".into(),
+                    ));
+                }
             }
-            _ => {
-                return Err(Error::Refused(
-                    "usage: bay observe [--git] [--barrier]".into(),
-                ));
-            }
-        },
-        _ => (false, false),
-    };
-    let sampling = observe_git || observe_barrier;
+        }
+    }
+    let sampling = observe_git || observe_barrier || observe_recovery;
     let managed = inventory
         || args == ["profile", "status", "--files"]
         || matches!(args, [cmd, op, ..] if cmd == "profile" && op == "repair");
@@ -2013,7 +2012,7 @@ pub(crate) fn stopped_at(
                 !sampling
                     || (cfg.workspace.mode == "copy"
                         && !workspace::present(&ws.join("original.json"))?),
-                "Git and barrier observations require a stopped Draft"
+                "Git, barrier and recovery observations require a stopped Draft"
             );
             let changed = if cfg.workspace.exchange {
                 Some(bay_reconcile::changed(ws)?)
@@ -2035,19 +2034,33 @@ pub(crate) fn stopped_at(
                     },
                 }
             });
-            if observe_barrier {
+            let barrier = if observe_barrier {
                 use bay_catalog::Barrier;
-                let barrier = match cfg.barrier.kind.as_str() {
+                Some(match cfg.barrier.kind.as_str() {
                     "process" => Barrier::Process,
                     "container" => Barrier::Container,
                     "gvisor" => Barrier::Gvisor,
                     "microvm" => Barrier::Microvm,
                     "fullvm" => Barrier::Fullvm,
                     _ => return Err(Error::Refused("Unsupported observation barrier".into())),
-                };
-                bay_catalog::observe_barrier(root, &cfg.id.to_string(), changed, git, barrier)?;
-            } else if let Some(git) = git {
-                bay_catalog::observe_git(root, &cfg.id.to_string(), changed, git)?;
+                })
+            } else {
+                None
+            };
+            let recovery = observe_recovery
+                .then(|| crate::resource_view::recovery::catalog(ws, &cfg))
+                .transpose()?;
+            if sampling {
+                bay_catalog::observe_draft(
+                    root,
+                    &cfg.id.to_string(),
+                    changed,
+                    bay_catalog::Samples {
+                        git,
+                        barrier,
+                        recovery,
+                    },
+                )?;
             } else {
                 bay_catalog::observe(root, &cfg.id.to_string(), "stopped", changed)?;
             }

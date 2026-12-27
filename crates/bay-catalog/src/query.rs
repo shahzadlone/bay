@@ -46,6 +46,8 @@ struct Row {
     git: Option<journal::Git>,
     #[serde(skip_serializing_if = "Option::is_none")]
     barrier: Option<journal::Barrier>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery: Option<journal::Recovery>,
 }
 
 #[derive(Serialize)]
@@ -99,6 +101,7 @@ fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report
                 unapplied,
                 git: observation.git,
                 barrier: observation.barrier,
+                recovery: observation.recovery,
             })
         })
         .collect();
@@ -142,6 +145,8 @@ struct Member {
     git: Option<journal::Git>,
     #[serde(skip_serializing_if = "Option::is_none")]
     barrier: Option<journal::Barrier>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery: Option<journal::Recovery>,
 }
 
 /// Last-observed evidence only; it does not check registration or live state.
@@ -214,7 +219,7 @@ pub fn coverage(root: &Path, ids: &[Uuid], max_age_ms: u64, defra: bool) -> Resu
     let members: Vec<_> = ids
         .iter()
         .map(|&id| {
-            let entry = snapshot.latest.remove(&id);
+            let mut entry = snapshot.latest.remove(&id);
             let observed_at_ms = entry.as_ref().map(|row| row.observed_at_ms);
             Member {
                 id,
@@ -224,6 +229,7 @@ pub fn coverage(root: &Path, ids: &[Uuid], max_age_ms: u64, defra: bool) -> Resu
                 unapplied_paths: entry.as_ref().and_then(|row| row.dirty),
                 git: entry.as_ref().and_then(|row| row.git),
                 barrier: entry.as_ref().and_then(|row| row.barrier),
+                recovery: entry.as_mut().and_then(|row| row.recovery.take()),
                 phase: entry.map(|row| row.phase),
             }
         })
@@ -316,6 +322,30 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
                 "{} {:?} unapplied paths: {dirty} | observed {} (Unix ms), age {age}",
                 row.id, row.phase, row.observed_at_ms
             );
+            if let Some(recovery) = row.recovery {
+                use journal::Export;
+                let export = match recovery.export {
+                    Export::NotRecorded {} => "not recorded",
+                    Export::Unavailable {} => "receipt unavailable",
+                    Export::Recorded {
+                        index_matches_export: None,
+                        ..
+                    } => "index comparison unavailable",
+                    Export::Recorded {
+                        index_matches_export: Some(false),
+                        ..
+                    } => "index changed",
+                    Export::Recorded {
+                        index_matches_export: Some(true),
+                        ..
+                    } => "index matches",
+                };
+                println!(
+                    "  Retained {} · latest {} · protected {}",
+                    recovery.retained, recovery.latest, recovery.protected
+                );
+                println!("  Full export: {export}; archive and working files not checked");
+            }
             if let Some(barrier) = row.barrier {
                 println!("  Approved Draft barrier: {barrier:?}");
             }
@@ -379,6 +409,11 @@ pub(crate) fn compare_unapplied(root: &Path, changed: Uuid, cursor: u64) -> Resu
         if left.id == changed {
             assert!(matches!(left.barrier, Some(journal::Barrier::Gvisor)));
             assert!(matches!(right.barrier, Some(journal::Barrier::Gvisor)));
+            assert_eq!(left.recovery.as_ref().unwrap().retained, 1);
+            assert_eq!(
+                serde_json::to_value(&left.recovery)?,
+                serde_json::to_value(&right.recovery)?
+            );
         }
         assert_eq!(
             serde_json::to_value(left.git)?,

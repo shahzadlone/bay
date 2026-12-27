@@ -547,6 +547,7 @@ fn plain_observation_preserves_unrelated_runtime_state_and_checks_live_identity(
     ]);
     live.ok(&["observe"]);
     live.bad(&["observe", "--barrier"]);
+    live.bad(&["observe", "--recovery"]);
     live.bad(&["observe", "--git"]);
     let ws = live.root.join("workspaces").join(&id);
     let binding = ws.join("original.json");
@@ -612,6 +613,7 @@ fn git_observation_never_labels_a_held_or_recovering_tree_as_current() {
         f.bad(&["observe", "--git"]);
         f.bad(&["observe", "--barrier"]);
         f.bad(&["observe", "--git", "--barrier"]);
+        f.bad(&["observe", "--recovery"]);
         assert!(!f.root.join("catalog").exists());
         let row = f.json(&status);
         assert_eq!(row["git"], "unknown", "{marker}");
@@ -7867,6 +7869,12 @@ fn verified_export_records_history_not_a_promise_of_availability() {
     let ws = f.enroll();
     let recovery = || f.json(&["resources", "--recovery", "--json"]);
     assert_eq!(recovery()["last_verified_export"]["state"], "not_recorded");
+    let sample = || {
+        f.ok(&["observe", "--recovery"]);
+        f.json(&["catalog", "query", "--json"])["observations"][0]["recovery"].clone()
+    };
+    f.bad(&["observe", "--recovery", "--recovery"]);
+    assert_eq!(sample()["export"]["state"], "not_recorded");
     assert!(recovery()["index_matches_export"].is_null());
     f.ok(&["keygen", "../key"]);
     let args = [
@@ -7881,6 +7889,16 @@ fn verified_export_records_history_not_a_promise_of_availability() {
     let verified = f.json(&["verify", "--receipt", "--key", "../key", "../first.bay"]);
     assert_eq!(receipt["backup_sha256"], verified["backup_sha256"]);
     let status = recovery();
+    let recorded = sample();
+    assert_eq!(recorded["export"]["index_matches_export"], true);
+    assert_eq!(recorded["export"]["generation_matches_export"], true);
+    for field in ["backup_sha256", "index_sha256"] {
+        assert!(
+            !recorded
+                .to_string()
+                .contains(receipt[field].as_str().unwrap())
+        );
+    }
     assert_eq!(status["terminals"]["occupancy"]["state"], "stopped");
     assert_eq!(status["last_verified_export"]["state"], "recorded");
     assert_eq!(status["index_matches_export"], true);
@@ -7893,6 +7911,10 @@ fn verified_export_records_history_not_a_promise_of_availability() {
         verified["backup_sha256"]
     );
     assert!(!status.to_string().contains("first.bay"));
+    f.ok(&["rename", "after-export"]);
+    let renamed = sample();
+    assert_eq!(renamed["export"]["generation_matches_export"], false);
+    assert_eq!(renamed["export"]["index_matches_export"], true);
     f.bad(&args);
     f.bad(&[
         "export",
@@ -7915,6 +7937,16 @@ fn verified_export_records_history_not_a_promise_of_availability() {
     let saved = f.ok(&["checkpoint"]);
     let later = recovery();
     assert_eq!(later["checkpoint_index"]["latest_retained"], saved);
+    let updated = sample();
+    assert_eq!(updated["latest"], saved);
+    assert_eq!(updated["export"]["index_matches_export"], false);
+    assert!(f.ok(&["catalog", "query"]).contains("index changed"));
+    f.ok(&["observe"]);
+    assert!(
+        f.json(&["catalog", "query", "--json"])["observations"][0]
+            .get("recovery")
+            .is_none()
+    );
     assert_eq!(later["index_matches_export"], false);
     assert_eq!(
         later["last_verified_export"],
@@ -7925,6 +7957,7 @@ fn verified_export_records_history_not_a_promise_of_availability() {
     future["verified_unix_seconds"] = u64::MAX.into();
     fs::write(&marker, future.to_string()).unwrap();
     let impossible = recovery();
+    assert_eq!(sample()["export"]["state"], "unavailable");
     assert_eq!(impossible["last_verified_export"]["state"], "unavailable");
     assert!(impossible["index_matches_export"].is_null());
     let mut legacy = receipt.clone();
@@ -7935,11 +7968,15 @@ fn verified_export_records_history_not_a_promise_of_availability() {
     fs::write(&marker, legacy.to_string()).unwrap();
     let old = recovery();
     assert_eq!(old["last_verified_export"]["state"], "recorded");
+    let legacy_export = sample();
+    assert_eq!(legacy_export["export"]["state"], "recorded");
+    assert!(legacy_export["export"]["index_matches_export"].is_null());
     assert!(old["index_matches_export"].is_null());
     let mut bad = receipt;
     bad["workspace_id"] = serde_json::json!("00000000-0000-4000-8000-000000000001");
     fs::write(&marker, bad.to_string()).unwrap();
     assert_eq!(recovery()["last_verified_export"]["state"], "unavailable");
+    assert_eq!(sample()["export"]["state"], "unavailable");
     fs::remove_file(&marker).unwrap();
     fs::create_dir(&marker).unwrap();
     let failed = f.run(&args);

@@ -4050,13 +4050,30 @@ The native trial does not put Vera in front of every database protocol message. 
 `bay observe` records a stopped workspace without finishing interrupted
 operations or cleaning up a stale terminal socket. Finish Stop or recovery
 first. Plain observation checks the original folder's identity for Live;
-the optional Git and barrier samples require a stopped Draft.
+the optional Git, barrier and recovery samples require a stopped Draft.
+
+**Did my checkpoint history change since export?** Run
+`bay observe --recovery` and then `bay catalog query --id "$id" --json`.
+The optional `recovery` field shows the latest and protected checkpoint
+IDs, retained count, and last verified full export receipt status.
+`export.state` distinguishes `not_recorded`, `unavailable` and `recorded`.
+For a recorded receipt, compare `verified_unix_seconds`,
+`generation_matches_export` and `index_matches_export` (null for older
+receipts without an index digest). A match does **not** verify the
+archive still exists, include unsaved edits or check checkpoint contents.
+No archive path, digest, conversation metadata or label is recorded.
+
+`--recovery` writes signed v4 observations even when combined with
+`--git` or `--barrier`. Older readers cannot replay that journal.
+Group observations use only the latest sample per member. A subsequent
+observation without `--recovery` omits it, but earlier samples remain
+eligible for private replay; preview `missing_recovery` before submitting.
 
 **Which barrier was approved?** `bay observe --barrier` records the
 stopped Draft's approved provider (`process`, `container`, `gvisor`,
 `microvm` or `fullvm`), not a proposed change or proof of enforcement.
-Combine with `--git` for a single observation. The first `--barrier`
-writes a signed v3 event; older readers cannot replay the journal.
+Combine with `--git` for a single observation. Without `--recovery`,
+`--barrier` writes a signed v3 event; older readers cannot replay the journal.
 This does not record image names, paths or policy. `catalog query` and
 `group observations` show `barrier` only when present in the latest
 sample. Private DefraDB replay includes earlier samples too. Its
@@ -4088,7 +4105,7 @@ No Git probe runs. Unobserved Bays are absent; check group coverage for
 gaps. Use `bay list --git-review` for a new local check. `--unapplied`
 is a separate filter and cannot be combined with `--git-review`.
 
-**Before opting in:** `--git` without `--barrier` adds a signed v2 event.
+**Before opting in:** `--git` alone adds a signed v2 event.
 Older readers cannot replay that journal. Existing v1 records stay intact.
 Git fields contain no paths, branches, commit IDs, provider or remote URLs.
 Counts persist in history even after another observation replaces the

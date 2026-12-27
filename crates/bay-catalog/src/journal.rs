@@ -57,6 +57,34 @@ pub enum Barrier {
     Fullvm,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Export {
+    NotRecorded {},
+    Unavailable {},
+    Recorded {
+        verified_unix_seconds: u64,
+        generation_matches_export: bool,
+        index_matches_export: Option<bool>,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recovery {
+    pub latest: String,
+    pub protected: String,
+    pub retained: usize,
+    pub export: Export,
+}
+
+#[derive(Default)]
+pub struct Samples {
+    pub git: Option<Git>,
+    pub barrier: Option<Barrier>,
+    pub recovery: Option<Recovery>,
+}
+
 fn present<'de, D, T>(de: D) -> std::result::Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -86,15 +114,35 @@ pub(crate) struct Observation {
         skip_serializing_if = "Option::is_none"
     )]
     pub barrier: Option<Barrier>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub recovery: Option<Recovery>,
 }
 
 impl Observation {
     fn digest(&self) -> Result<[u8; 32]> {
         let mut digest = Sha256::new();
-        if (self.git.is_some() || self.barrier.is_some()) && !matches!(self.phase, Phase::Stopped) {
+        if (self.git.is_some() || self.barrier.is_some() || self.recovery.is_some())
+            && !matches!(self.phase, Phase::Stopped)
+        {
             return Err(Error::Integrity);
         }
-        if self.barrier.is_some() {
+        if let Some(recovery) = &self.recovery {
+            for id in [&recovery.latest, &recovery.protected] {
+                if id != "origin" && parse_id(id).is_err() {
+                    return Err(Error::Integrity);
+                }
+            }
+            if recovery.retained == 0
+                || matches!(recovery.export, Export::Recorded { verified_unix_seconds, .. } if verified_unix_seconds > self.observed_at_ms / 1000)
+            {
+                return Err(Error::Integrity);
+            }
+            digest.update(b"bay:operator:workspace-observation:v4\0");
+        } else if self.barrier.is_some() {
             digest.update(b"bay:operator:workspace-observation:v3\0");
         } else if self.git.is_some() {
             digest.update(b"bay:operator:workspace-observation:v2\0");
@@ -258,9 +306,13 @@ pub(crate) fn append(
     id: &str,
     phase: &str,
     dirty: Option<u64>,
-    git: Option<Git>,
-    barrier: Option<Barrier>,
+    samples: Samples,
 ) -> Result<()> {
+    let Samples {
+        git,
+        barrier,
+        recovery,
+    } = samples;
     let id = parse_id(id)?;
     let phase = match phase {
         "running" => Phase::Running,
@@ -269,7 +321,9 @@ pub(crate) fn append(
         "unknown" => Phase::Unknown,
         _ => return Err(Error::Observation),
     };
-    if (git.is_some() || barrier.is_some()) && !matches!(phase, Phase::Stopped) {
+    if (git.is_some() || barrier.is_some() || recovery.is_some())
+        && !matches!(phase, Phase::Stopped)
+    {
         return Err(Error::Observation);
     }
     let path = root.join(JOURNAL);
@@ -295,6 +349,7 @@ pub(crate) fn append(
         predecessor,
         git,
         barrier,
+        recovery,
     };
     let record = Record {
         signature: hex::encode(key.sign(&observation.digest()?).to_bytes()),

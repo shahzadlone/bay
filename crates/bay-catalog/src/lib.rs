@@ -174,31 +174,38 @@ fn now_ms() -> Result<u64> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64)
 }
 
-pub use journal::{Barrier, Git, Tracking};
+pub use journal::{Barrier, Export, Git, Recovery, Samples, Tracking};
 pub use query::{Counts, Coverage, coverage};
 
 /// Explicitly record a host observation. `dirty` counts paths changed from the
 /// reconciliation base (not Git status); pass `None` for unavailable evidence.
 /// This operation is local even if a DefraDB service has been provisioned.
 pub fn observe(root: &Path, id: &str, phase: &str, dirty: Option<u64>) -> Result<()> {
-    journal::append(root, id, phase, dirty, None, None)
+    journal::append(root, id, phase, dirty, Samples::default())
 }
 
 /// Record a stopped Draft's explicitly requested Git counters independently
 /// of paths changed relative to the reconciliation base.
 pub fn observe_git(root: &Path, id: &str, unapplied: Option<u64>, git: Git) -> Result<()> {
-    journal::append(root, id, "stopped", unapplied, Some(git), None)
+    observe_draft(
+        root,
+        id,
+        unapplied,
+        Samples {
+            git: Some(git),
+            ..Default::default()
+        },
+    )
 }
 
-/// Record the approved provider of a stopped Draft without image or policy details.
-pub fn observe_barrier(
+/// Submit all explicitly selected samples in a single stopped Draft observation.
+pub fn observe_draft(
     root: &Path,
     id: &str,
     unapplied: Option<u64>,
-    git: Option<Git>,
-    barrier: Barrier,
+    samples: Samples,
 ) -> Result<()> {
-    journal::append(root, id, "stopped", unapplied, git, Some(barrier))
+    journal::append(root, id, "stopped", unapplied, samples)
 }
 
 /// `args` starts with `catalog`. The caller verifies the host operator root.
@@ -229,11 +236,12 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                     println!("{}", serde_json::to_string(&preview)?);
                 } else {
                     println!(
-                        "DefraDB preview: {} missing of {} observations ({} include Git, {} include barrier); no writes",
+                        "DefraDB preview: {} missing of {} observations ({} include Git, {} include barrier, {} include recovery); no writes",
                         preview.missing,
                         preview.cursor,
                         preview.missing_git,
-                        preview.missing_barrier
+                        preview.missing_barrier,
+                        preview.missing_recovery
                     );
                     println!("bay catalog rebuild --defra --confirm {}", preview.plan_id);
                 }
