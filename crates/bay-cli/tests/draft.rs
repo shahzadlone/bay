@@ -8687,30 +8687,56 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
         fs::write(&marker, "held").unwrap();
         f.bad(&view);
         f.bad(&diff);
+        f.bad(&verify);
+        f.bad(&["ancestry", "--id", "recovered"]);
         assert_eq!(read(&marker), "held");
         fs::remove_file(marker).unwrap();
     }
     let inherited = current.join("ancestry").join(source).join("history");
+    let review = base.join("pending-review");
+    fs::create_dir(&review).unwrap();
+    fs::set_permissions(&review, fs::Permissions::from_mode(0o700)).unwrap();
+    let points = ["ancestry", "--id", "recovered"];
+    let receipts = ["ancestry", "--id", "recovered", "--receipts"];
+    let extract = [
+        "ancestry",
+        "--id",
+        "recovered",
+        &id,
+        "--out",
+        review.to_str().unwrap(),
+    ];
     let unavailable = || {
         for args in [&verify[..], &host, &diff] {
             let out = f.run(args);
             assert!(!out.status.success() && out.stdout.is_empty());
         }
     };
+    let unsettled = || {
+        unavailable();
+        for args in [&points[..], &receipts, &extract] {
+            let result = f.run(args);
+            assert!(!result.status.success() && result.stdout.is_empty());
+        }
+        assert!(fs::read_dir(&review).unwrap().next().is_none());
+    };
     let lock = fs::File::open(&inherited).unwrap();
     rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
-    unavailable();
+    unsettled();
     drop(lock);
     let stage = inherited.join("restore-stage");
     std::os::unix::fs::symlink("absent", &stage).unwrap();
-    unavailable();
+    unsettled();
     assert!(stage.is_symlink());
     fs::remove_file(stage).unwrap();
     let capture = inherited.join("capture");
     fs::write(&capture, "pending").unwrap();
-    unavailable();
+    unsettled();
     assert_eq!(read(&capture), "pending");
     fs::remove_file(capture).unwrap();
+    assert_eq!(f.json(&receipts), serde_json::json!([]));
+    f.ok(&extract);
+    assert_eq!(read(&review.join("hello")), "old draft");
     assert_eq!(f.ok(&view), "old draft");
     f.bad(&["ancestry", "--id", "recovered", "--verify", "--receipts"]);
     // The host half is not present in the new Draft or its Beginning.

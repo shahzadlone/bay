@@ -210,12 +210,9 @@ fn inspect_occupied(root: &Path, row: &Value, ws: &Path, id: &str) -> Result<()>
 }
 
 fn inherited(root: &Path, row: &Value, ws: &Path, verify: bool) -> Result<String> {
-    let _lock = crate::store::lock(ws)?;
+    let _lock = crate::runtime::inspect_stopped(ws)?;
+    crate::runtime::require_custody(ws)?;
     let cfg = current(root, row)?;
-    require!(
-        !crate::machine::present(ws)?,
-        "Stop the guest before inspecting ancestry"
-    );
     require!(
         ws.join("fork.json").try_exists()?,
         "No inherited history for this workspace"
@@ -223,12 +220,12 @@ fn inherited(root: &Path, row: &Value, ws: &Path, verify: bool) -> Result<String
     let old = crate::fork::ancestor(ws)?;
     let source = old.file_name().unwrap().to_string_lossy();
     if verify {
-        let count = bay_history::verify_all(&old)?;
+        let count = bay_history::verify_settled(&old)?;
         return Ok(format!(
             "Source: {source}\nVerified inherited checkpoints: {count}\nIncludes saved objects and Undo data. Conversations were not decrypted.\nCurrent workspace files and local checkpoints were not checked."
         ));
     }
-    let points = bay_history::list(&old)?;
+    let points = bay_history::settled_points(&old)?;
     let mut out = format!(
         "Source: {source}\nRead-only · {} inherited checkpoints · metadata only\nOutside local retention. Return to History and press V to verify.\n\
          Extract separately: bay ancestry --id {} POINT --out EMPTY_PRIVATE_DIR\n",
@@ -651,10 +648,17 @@ fn inspect(root: &Path, row: &Value, p: &Point, mut summary: String) -> Result<(
         if let Some(image) = &record.image_sha256 {
             writeln!(summary, "Image SHA-256: {image}").unwrap();
         }
-        writeln!(summary,"Profile set SHA-256: {}\nApproved lock SHA-256: {}",record.profile_set_sha256,record.lock_sha256).unwrap();
+        writeln!(
+            summary,
+            "Profile set SHA-256: {}\nApproved lock SHA-256: {}",
+            record.profile_set_sha256, record.lock_sha256
+        )
+        .unwrap();
         match approved_comparison(root, row, record) {
             Ok(comparison) => summary.push_str(&comparison),
-            Err(_) => summary.push_str("Current settings unavailable. Refresh the workspace list.\n"),
+            Err(_) => {
+                summary.push_str("Current settings unavailable. Refresh the workspace list.\n")
+            }
         }
         summary.push_str("For comparison only. Restore does not adopt these settings.\n");
     } else {

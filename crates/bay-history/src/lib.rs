@@ -436,6 +436,18 @@ fn cold_history(ws: &Path) -> Result<Store> {
     }
 }
 
+/// Metadata only. Do not repair an inherited store or wait on its writer.
+pub fn settled_points(ws: &Path) -> Result<Vec<Point>> {
+    cold_history(ws)?.points(&mut |_, _| Ok(()))
+}
+
+/// Newest first, like `receipts`, but only from a settled store.
+pub fn settled_receipts(ws: &Path) -> Result<Vec<Receipt>> {
+    let mut receipts = cold_history(ws)?.state.receipts;
+    receipts.reverse();
+    Ok(receipts)
+}
+
 /// Verify only settled history, without waiting for a history writer.
 pub fn verify_settled(ws: &Path) -> Result<usize> {
     cold_history(ws)?.verify_retained()
@@ -689,11 +701,8 @@ pub fn verify_seed(ws: &Path, host: &Path) -> Result<()> {
 /// extraction directory stays private even if the project root was mode 0755.
 /// Return the sealed manifest digest so callers can distinguish reused `origin` IDs.
 pub fn materialize(ws: &Path, id: &str, dest: &Path) -> Result<String> {
-    let store = extraction_store(ws, dest)?;
-    store
-        .verified(id)?
-        .workspace_tree()?
-        .extract(&store.objects, dest, true)?;
+    let store = Store::read(ws)?;
+    extract_component(&store, ws, id, dest, Component::Workspace)?;
     Ok(store.manifest_digest(id)?.to_owned())
 }
 
@@ -747,34 +756,54 @@ impl TrialSelection<'_> {
 }
 
 pub fn materialize_host(ws: &Path, id: &str, dest: &Path) -> Result<()> {
-    let store = extraction_store(ws, dest)?;
-    store
-        .verified(id)?
-        .host
-        .ok_or(Error::Invalid("checkpoint has no host component"))?
-        .extract(&store.objects, dest, true)?;
-    Ok(())
+    extract_component(&Store::read(ws)?, ws, id, dest, Component::Host)
 }
 
 /// A retired receipt can supply files for review, never an in-place Undo.
 pub fn materialize_receipt(ws: &Path, id: &str, dest: &Path) -> Result<()> {
-    let store = extraction_store(ws, dest)?;
-    let receipt = store
-        .state
-        .receipts
-        .iter()
-        .find(|r| r.id == id)
-        .ok_or(Error::Invalid("unknown restore receipt"))?;
-    let tree = store.undo_tree(receipt)?;
-    tree.verify(&store.objects)?;
-    tree.extract(&store.objects, dest, true)?;
-    Ok(())
+    extract_component(&Store::read(ws)?, ws, id, dest, Component::Receipt)
 }
 
-fn extraction_store(ws: &Path, dest: &Path) -> Result<Store> {
-    let store = Store::read(ws)?;
+pub enum Component {
+    Workspace,
+    Host,
+    Receipt,
+}
+
+/// Inherited stores have no local writer to reconcile an interrupted save.
+/// Ordinary recovery must still be able to extract the last committed generation.
+pub fn extract_inherited(ws: &Path, id: &str, dest: &Path, component: Component) -> Result<()> {
+    extract_component(&cold_history(ws)?, ws, id, dest, component)
+}
+
+fn extract_component(
+    store: &Store,
+    ws: &Path,
+    id: &str,
+    dest: &Path,
+    component: Component,
+) -> Result<()> {
     check_destination(ws, dest)?;
-    Ok(store)
+    let tree = match component {
+        Component::Workspace => store.verified(id)?.into_workspace()?,
+        Component::Host => store
+            .verified(id)?
+            .host
+            .ok_or(Error::Invalid("checkpoint has no host component"))?,
+        Component::Receipt => {
+            let receipt = store
+                .state
+                .receipts
+                .iter()
+                .find(|r| r.id == id)
+                .ok_or(Error::Invalid("unknown restore receipt"))?;
+            let tree = store.undo_tree(receipt)?;
+            tree.verify(&store.objects)?;
+            tree
+        }
+    };
+    tree.extract(&store.objects, dest, true)?;
+    Ok(())
 }
 
 fn check_destination(ws: &Path, dest: &Path) -> Result<()> {

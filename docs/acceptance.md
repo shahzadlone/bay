@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D2/W5 · Interrupted save versus inherited data (Partial).** Linux debug
+`47ac6f847aaa917aa1998c8330428ebf7ffd10b8346818b0609b3d6ee7a42469`.
+28 focused tests passed. Kill Stop at staged, renamed and published
+index barriers: in each case local extraction recovered the committed
+generation before cleanup. In contrast, listing a fork's inherited history,
+reading its receipts and extracting refused busy, pending or dangling
+recovery state, leaving the destination empty. In a PTY, History **A**
+and **V** refused a held writer and succeeded after release without
+restarting the console. This does not simulate a physical power loss.
+
 **W5/R1 · Review before extracting (Partial).** Linux debug
 `75c72819121f909ad34ae7664e38e3994ee1e9e688339ea54f38242ca7c5dd1b`.
 Nine Draft and two history cases passed. After removing the original

@@ -1896,9 +1896,11 @@ oversized files. `ancestry diff` compares only inherited snapshots:
 `--paired` compares Host to Draft, `--parent` uses the immediate saved
 parent, and two IDs with `--host` compare host components. Neither
 command uses the current checkout, extracts files or imports conversations.
-A busy inherited history or unfinished capture or restore blocks these
-reads and `ancestry --verify`. Wait for the writer to finish. If the
-interruption persists, keep the damaged copy and recover separately.
+A busy inherited history or unfinished capture or restore blocks listing,
+verification and extraction in the CLI and inspection in the console.
+Bay does not finish local recovery on your behalf when you inspect a fork.
+Wait for the writer to finish. If the interruption persists, keep the
+damaged copy and recover separately.
 
 A fork has its own UUID, Beginning and offline shell. Even a Live backup opens as a private Draft. It restores project and private home, not permission to use a host directory, account, channel or startup command. Review private files for embedded secrets and executable startup hooks. By default, reinstall the exact pinned image first. For file recovery without it, add `--defer-images` to both preview and confirmation. `image_verification_deferred: true` means the image pin was retained but local availability was not checked. You can verify history before reinstalling. Execution still needs the approved image; Bay never substitutes host tools. Source checkpoints are separately browsable, not part of the fork's rolling retention. Keep the original archive: exporting a fork does not recursively archive its ancestors.
 

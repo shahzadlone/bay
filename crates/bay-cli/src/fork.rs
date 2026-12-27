@@ -368,12 +368,14 @@ pub(crate) fn ancestry(ws: &Path, args: &[String]) -> Result<()> {
     let old = ancestor(ws)?;
     let source = old.file_name().unwrap().to_str().unwrap();
     match args {
-        [] => actions::output(&json!({"source":source,"points":bay_history::list(&old)?})),
+        [] => {
+            actions::output(&json!({"source":source,"points":bay_history::settled_points(&old)?}))
+        }
         [flag] if flag == "--verify" => {
             let count = bay_history::verify_settled(&old)?;
             actions::output(&json!({"source":source,"verified_points":count}))
         }
-        [flag] if flag == "--receipts" => actions::output(&bay_history::receipts(&old)?),
+        [flag] if flag == "--receipts" => actions::output(&bay_history::settled_receipts(&old)?),
         [point, flag, path, options @ ..]
             if flag == "--out"
                 && (options.is_empty() || options == ["--host"] || options == ["--receipt"]) =>
@@ -384,13 +386,14 @@ pub(crate) fn ancestry(ws: &Path, args: &[String]) -> Result<()> {
                 !dest.canonicalize()?.starts_with(registry),
                 "extract outside BAY_HOME"
             );
-            if options == ["--receipt"] {
-                bay_history::materialize_receipt(&old, point, dest)?;
+            let component = if options == ["--receipt"] {
+                bay_history::Component::Receipt
             } else if options == ["--host"] {
-                bay_history::materialize_host(&old, point, dest)?;
+                bay_history::Component::Host
             } else {
-                bay_history::materialize(&old, point, dest)?;
-            }
+                bay_history::Component::Workspace
+            };
+            bay_history::extract_inherited(&old, point, dest, component)?;
             Ok(())
         }
         _ => Err(Error::Refused(

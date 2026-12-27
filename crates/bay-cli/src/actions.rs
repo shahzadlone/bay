@@ -1830,6 +1830,7 @@ pub(crate) fn stopped_at(
             .is_some_and(|op| matches!(op.as_str(), "select" | "reset"));
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
     let rollback = matches!(args, [cmd, op, ..] if cmd == "migrate" && matches!(op.as_str(), "verify" | "identify"));
+    let ancestry = args[0] == "ancestry";
     let inventory = args == ["profile", "status", "--recovery"];
     let (mut observe_git, mut observe_barrier, mut observe_recovery) = (false, false, false);
     let mut observe_profiles = false;
@@ -1897,7 +1898,14 @@ pub(crate) fn stopped_at(
         runtime::settings(ws, recovering_settings)
     } else if args == ["observe"] {
         runtime::catalog_sample(ws)
-    } else if inspecting || bounded_history || managed || explaining || rollback || sampling {
+    } else if inspecting
+        || bounded_history
+        || managed
+        || explaining
+        || rollback
+        || sampling
+        || ancestry
+    {
         runtime::inspect_stopped(ws)
     } else if saved_only {
         runtime::offline_history(ws)
@@ -1925,7 +1933,7 @@ pub(crate) fn stopped_at(
         generation.is_none_or(|g| g == cfg.generation),
         "Workspace changed; review again"
     );
-    if explaining || inventory || rollback || sampling {
+    if explaining || inventory || rollback || sampling || ancestry {
         runtime::require_custody(ws)?;
     }
     if rollback {
