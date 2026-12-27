@@ -574,6 +574,64 @@ fn plain_observation_preserves_unrelated_runtime_state_and_checks_live_identity(
 }
 
 #[test]
+fn policy_observation_uses_the_approved_lock_not_pending_preferences() {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let lock = ws.join("bay.lock");
+    let sample = || {
+        f.ok(&["observe", "--policy"]);
+        let row = f.json(&["catalog", "query", "--json"])["observations"][0].clone();
+        assert!(!row.to_string().contains("private-marker"));
+        assert!(row.get("profiles").is_none());
+        let policy = row["policy"].clone();
+        assert_eq!(
+            policy["lock_sha256"],
+            format!("{:x}", Sha256::digest(fs::read(&lock).unwrap()))
+        );
+        policy
+    };
+    let before = sample();
+    let preferences = ws.join("bay.toml");
+    fs::write(
+        &preferences,
+        format!(
+            "{}\n# private-marker\n",
+            fs::read_to_string(&preferences).unwrap()
+        ),
+    )
+    .unwrap();
+    assert_eq!(sample(), before);
+    let proposal = f.ok(&["config", "refresh", "-n"]);
+    f.ok(&[
+        "config",
+        "refresh",
+        "--confirm",
+        proposal
+            .split_once("Review ID: ")
+            .unwrap()
+            .1
+            .lines()
+            .next()
+            .unwrap(),
+    ]);
+    let after = sample();
+    assert_ne!(before["generation"], after["generation"]);
+    assert_ne!(before["lock_sha256"], after["lock_sha256"]);
+    f.bad(&["observe", "--policy", "--policy"]);
+    f.ok(&["observe"]);
+    assert!(
+        f.json(&["catalog", "query", "--json"])["observations"][0]
+            .get("policy")
+            .is_none()
+    );
+    assert_eq!(
+        f.json(&["catalog", "query", "--at", "1", "--json"])["observations"][0]["policy"],
+        before
+    );
+}
+
+#[test]
 fn observation_anchor_compares_an_independent_prefix_without_disclosing_samples() {
     let f = Fixture::new();
     let ws = f.enroll();

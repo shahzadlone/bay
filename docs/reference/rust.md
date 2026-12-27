@@ -4095,8 +4095,18 @@ operations or cleaning up a stale terminal socket. Finish Stop or recovery
 first. Plain observation checks the original folder's identity for Live;
 all additional samples require a stopped Draft. The highest selected
 format wins: plain v1, Git v2, barrier v3, recovery v4, profile counts v5,
-one profile revision v6, verified checkpoint v7, Restore receipt v8. Upgrade readers first;
+one profile revision v6, verified checkpoint v7, Restore receipt v8 and
+approved policy v9. Upgrade readers first;
 older readers cannot replay journals that contain newer records.
+
+**Which settings were approved?** `bay observe --policy` samples the
+generation and SHA-256 of the exact `bay.lock` bytes Bay validated. It
+does not record `bay.toml`, pending settings, credentials or policy text.
+Compare `policy.lock_sha256` with checkpoint provenance, or compare two
+positions with `bay catalog query --at`. This is a sampled history;
+intermediate approvals can be absent. A digest may identify a known
+configuration. Check `missing_policy` before privately replaying records.
+The catalog cannot restore settings, authorize access or prove enforcement.
 
 **Which Bays follow changed profiles?** Run `bay observe --profiles` on
 each selected Bay and inspect `bay catalog query --json`. `profiles`

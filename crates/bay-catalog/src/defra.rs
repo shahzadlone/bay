@@ -140,6 +140,7 @@ pub(crate) struct Preview {
     pub missing_profile_revisions: usize,
     pub missing_verified_points: usize,
     pub missing_verified_receipts: usize,
+    pub missing_policy: usize,
 }
 
 fn plan_id(snapshot: &Snapshot, pending: &[&Document]) -> Result<String> {
@@ -172,6 +173,7 @@ pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
         profiles: Option<ProfileSample>,
         verified_point: Option<serde::de::IgnoredAny>,
         verified_receipt: Option<serde::de::IgnoredAny>,
+        policy: Option<serde::de::IgnoredAny>,
     }
     #[derive(Deserialize)]
     struct ProfileSample {
@@ -186,6 +188,7 @@ pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
     let mut missing_profile_revisions = 0;
     let mut missing_verified_points = 0;
     let mut missing_verified_receipts = 0;
+    let mut missing_policy = 0;
     for document in &pending {
         // Count the actual historical records, not just the latest per workspace.
         let record: Saved = serde_json::from_str(&document.record)?;
@@ -195,6 +198,7 @@ pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
         missing_profiles += usize::from(record.observation.profiles.is_some());
         missing_verified_points += usize::from(record.observation.verified_point.is_some());
         missing_verified_receipts += usize::from(record.observation.verified_receipt.is_some());
+        missing_policy += usize::from(record.observation.policy.is_some());
         missing_profile_revisions += usize::from(
             record
                 .observation
@@ -213,6 +217,7 @@ pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
         missing_profile_revisions,
         missing_verified_points,
         missing_verified_receipts,
+        missing_policy,
     })
 }
 

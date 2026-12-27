@@ -209,8 +209,8 @@ fn now_ms() -> Result<u64> {
 }
 
 pub use journal::{
-    Barrier, Export, Git, ProfileHead, ProfileRevision, Profiles, ReceiptSource, Recovery, Samples,
-    Tracking, VerifiedPoint, VerifiedReceipt,
+    Barrier, Export, Git, Policy, ProfileHead, ProfileRevision, Profiles, ReceiptSource, Recovery,
+    Samples, Tracking, VerifiedPoint, VerifiedReceipt,
 };
 pub use query::{Counts, Coverage, coverage};
 
@@ -282,7 +282,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                     println!("{}", serde_json::to_string(&preview)?);
                 } else {
                     println!(
-                        "DefraDB preview: {} missing of {} observations ({} include Git, {} include barrier, {} include recovery, {} include profiles, {} include profile digests, {} include verified checkpoints, {} include Restore receipts); no writes",
+                        "DefraDB preview: {} missing of {} observations ({} include Git, {} include barrier, {} include recovery, {} include profiles, {} include profile digests, {} include verified checkpoints, {} include Restore receipts, {} include policy digests); no writes",
                         preview.missing,
                         preview.cursor,
                         preview.missing_git,
@@ -291,7 +291,8 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                         preview.missing_profiles,
                         preview.missing_profile_revisions,
                         preview.missing_verified_points,
-                        preview.missing_verified_receipts
+                        preview.missing_verified_receipts,
+                        preview.missing_policy
                     );
                     println!("bay catalog rebuild --defra --confirm {}", preview.plan_id);
                 }

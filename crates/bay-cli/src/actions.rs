@@ -1808,6 +1808,7 @@ pub(crate) fn stopped_at(
     let mut profile_revision = None;
     let mut checkpoint_selection = None;
     let mut restore_receipt = None;
+    let mut observe_policy = false;
     if args[0] == "observe" {
         let mut flags = args[1..].iter();
         while let Some(flag) = flags.next() {
@@ -1816,6 +1817,7 @@ pub(crate) fn stopped_at(
                 "--barrier" if !observe_barrier => observe_barrier = true,
                 "--recovery" if !observe_recovery => observe_recovery = true,
                 "--profiles" if !observe_profiles => observe_profiles = true,
+                "--policy" if !observe_policy => observe_policy = true,
                 "--restore-receipt" if restore_receipt.is_none() => {
                     restore_receipt =
                         Some(flags.next().ok_or_else(|| {
@@ -1842,7 +1844,7 @@ pub(crate) fn stopped_at(
                 }
                 _ => {
                     return Err(Error::Refused(
-                        "usage: bay observe [--git] [--barrier] [--recovery] [--profiles] [--profile-revision SHA256] [--checkpoint HISTORY_UUID POINT] [--restore-receipt UUID]".into(),
+                        "usage: bay observe [--git] [--barrier] [--recovery] [--profiles] [--profile-revision SHA256] [--checkpoint HISTORY_UUID POINT] [--restore-receipt UUID] [--policy]".into(),
                     ));
                 }
             }
@@ -1854,7 +1856,8 @@ pub(crate) fn stopped_at(
         || observe_recovery
         || observe_profiles
         || checkpoint_selection.is_some()
-        || restore_receipt.is_some();
+        || restore_receipt.is_some()
+        || observe_policy;
     let managed = inventory
         || args == ["profile", "status", "--files"]
         || matches!(args, [cmd, op, ..] if cmd == "profile" && op == "repair");
@@ -1884,7 +1887,12 @@ pub(crate) fn stopped_at(
         )),
         other => other,
     })?;
-    let cfg = config::load(root, ws)?;
+    let (cfg, lock) = config::load_source(root, ws)?;
+    let policy = observe_policy.then(|| bay_catalog::Policy {
+        generation: cfg.generation,
+        lock_sha256: config::digest_source(&lock),
+    });
+    drop(lock);
     require!(
         generation.is_none_or(|g| g == cfg.generation),
         "Workspace changed; review again"
@@ -2174,6 +2182,7 @@ pub(crate) fn stopped_at(
                     &cfg.id.to_string(),
                     changed,
                     bay_catalog::Samples {
+                        policy,
                         verified_receipt: restore_receipt
                             .map(|id| receipt_observation(ws, id))
                             .transpose()?,

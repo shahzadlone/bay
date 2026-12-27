@@ -193,6 +193,10 @@ fn private_defra_scoped_projection() -> Result<()> {
                     }),
                 }),
                 barrier: Some(crate::Barrier::Gvisor),
+                policy: Some(crate::Policy {
+                    generation: 3,
+                    lock_sha256: "f".repeat(64),
+                }),
                 verified_receipt: Some(crate::VerifiedReceipt {
                     history_id: Uuid::new_v4().to_string(),
                     id: Uuid::new_v4().to_string(),
@@ -236,6 +240,7 @@ fn private_defra_scoped_projection() -> Result<()> {
         assert_eq!(pending.missing_profile_revisions, 1);
         assert_eq!(pending.missing_verified_points, 1);
         assert_eq!(pending.missing_verified_receipts, 1);
+        assert_eq!(pending.missing_policy, 1);
         assert_eq!(
             (
                 pending.missing,

@@ -210,8 +210,16 @@ impl VerifiedReceipt {
     }
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    pub generation: u64,
+    pub lock_sha256: String,
+}
+
 #[derive(Default)]
 pub struct Samples {
+    pub policy: Option<Policy>,
     pub verified_receipt: Option<VerifiedReceipt>,
     pub verified_point: Option<VerifiedPoint>,
     pub profiles: Option<Profiles>,
@@ -273,6 +281,12 @@ pub(crate) struct Observation {
         skip_serializing_if = "Option::is_none"
     )]
     pub verified_receipt: Option<VerifiedReceipt>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub policy: Option<Policy>,
 }
 
 impl Observation {
@@ -283,7 +297,8 @@ impl Observation {
             || self.recovery.is_some()
             || self.profiles.is_some()
             || self.verified_point.is_some()
-            || self.verified_receipt.is_some())
+            || self.verified_receipt.is_some()
+            || self.policy.is_some())
             && !matches!(self.phase, Phase::Stopped)
         {
             return Err(Error::Integrity);
@@ -316,6 +331,19 @@ impl Observation {
         }
         if let Some(receipt) = &self.verified_receipt {
             receipt.validate(self.observed_at_ms)?;
+        }
+        if let Some(policy) = &self.policy {
+            if policy.generation == 0
+                || policy.lock_sha256.len() != 64
+                || !policy
+                    .lock_sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            {
+                return Err(Error::Integrity);
+            }
+            digest.update(b"bay:operator:workspace-observation:v9\0");
+        } else if self.verified_receipt.is_some() {
             digest.update(b"bay:operator:workspace-observation:v8\0");
         } else if self.verified_point.is_some() {
             digest.update(b"bay:operator:workspace-observation:v7\0");
@@ -514,6 +542,7 @@ fn append_with_clock(
         profiles,
         verified_point,
         verified_receipt,
+        policy,
     } = samples;
     let id = parse_id(id)?;
     let phase = match phase {
@@ -528,7 +557,8 @@ fn append_with_clock(
         || recovery.is_some()
         || profiles.is_some()
         || verified_point.is_some()
-        || verified_receipt.is_some())
+        || verified_receipt.is_some()
+        || policy.is_some())
         && !matches!(phase, Phase::Stopped)
     {
         return Err(Error::Observation);
@@ -560,6 +590,7 @@ fn append_with_clock(
         profiles,
         verified_point,
         verified_receipt,
+        policy,
     };
     let record = Record {
         signature: hex::encode(key.sign(&observation.digest()?).to_bytes()),

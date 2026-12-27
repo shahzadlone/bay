@@ -1404,14 +1404,19 @@ fn resolve_image(
 }
 
 pub(crate) fn load(root: &Path, ws: &Path) -> Result<Config> {
-    let config: Config = toml::from_str(&store::read(&ws.join("bay.lock"))?)?;
+    load_source(root, ws).map(|(config, _)| config)
+}
+
+pub(crate) fn load_source(root: &Path, ws: &Path) -> Result<(Config, String)> {
+    let source = store::read(&ws.join("bay.lock"))?;
+    let config: Config = toml::from_str(&source)?;
     require!(
         ws.file_name().unwrap() == config.id.to_string().as_str()
             && config.owner == store::owner(root)?,
         "workspace ID or owner mismatch"
     );
     config.validate()?;
-    Ok(config)
+    Ok((config, source))
 }
 
 pub(crate) fn digest_source(text: &str) -> String {

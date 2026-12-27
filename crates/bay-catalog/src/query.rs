@@ -66,6 +66,8 @@ struct Row {
     verified_point: Option<journal::VerifiedPoint>,
     #[serde(skip_serializing_if = "Option::is_none")]
     verified_receipt: Option<journal::VerifiedReceipt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    policy: Option<journal::Policy>,
 }
 
 #[derive(Serialize)]
@@ -148,6 +150,7 @@ fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report
                 profiles: observation.profiles,
                 verified_point: observation.verified_point,
                 verified_receipt: observation.verified_receipt,
+                policy: observation.policy,
             })
         })
         .collect();
@@ -201,6 +204,8 @@ struct Member {
     verified_point: Option<journal::VerifiedPoint>,
     #[serde(skip_serializing_if = "Option::is_none")]
     verified_receipt: Option<journal::VerifiedReceipt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    policy: Option<journal::Policy>,
 }
 
 /// Last-observed evidence only; it does not check registration or live state.
@@ -297,6 +302,7 @@ pub fn coverage(root: &Path, ids: &[Uuid], max_age_ms: u64, defra: bool) -> Resu
                 profiles: entry.as_mut().and_then(|row| row.profiles.take()),
                 verified_point: entry.as_mut().and_then(|row| row.verified_point.take()),
                 verified_receipt: entry.as_mut().and_then(|row| row.verified_receipt.take()),
+                policy: entry.as_mut().and_then(|row| row.policy.take()),
                 phase: entry.map(|row| row.phase),
             }
         })
@@ -444,6 +450,12 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
                 "{} {:?} unapplied paths: {dirty} | observed {} (Unix ms), age {age}",
                 row.id, row.phase, row.observed_at_ms
             );
+            if let Some(policy) = row.policy {
+                println!(
+                    "  Approved generation {} · lock SHA-256 {}",
+                    policy.generation, policy.lock_sha256
+                );
+            }
             if let Some(receipt) = row.verified_receipt {
                 use journal::ReceiptSource;
                 println!(
@@ -639,6 +651,8 @@ pub(crate) fn compare_unapplied(root: &Path, changed: Uuid, cursor: u64) -> Resu
             assert_eq!(left.verified_point, right.verified_point);
             assert!(left.verified_receipt.is_some());
             assert_eq!(left.verified_receipt, right.verified_receipt);
+            assert_eq!(left.policy.as_ref().unwrap().generation, 3);
+            assert_eq!(left.policy, right.policy);
             assert_eq!(
                 serde_json::to_value(&left.recovery)?,
                 serde_json::to_value(&right.recovery)?
