@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R2 · Trial run budgets (Partial).** Linux debug
+`645b8307fd23379aea061abbc9e92208f13489d9e0ae93a10ab8f7b5cb43fddf`.
+`rust-trials.py` checked exact per-stream capture, zero and truncated
+output, invalid limits, timeout, same-ID replay, altered argv, missing
+receipts and sibling separation. A two-second Trial expired before a
+300000 ms task budget. The host still read both its timeout and the
+preceding successful run after `/dev/full`; one marker write survived.
+No aggregate memory or storage guarantee.
+
 **W6 · Peer Undo with independent triggers (Partial).** Linux debug
 `07879b6b55c36b9696bbbc888d518e0a1a2fc57b84d6ef20dbb67f7432392958`.
 With only `restore` enabled, `rust-peer-crash.py` withheld a file unique

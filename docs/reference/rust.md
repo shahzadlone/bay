@@ -1868,6 +1868,26 @@ Bay verifies the selected checkpoint, not every older manifest. A missing
 newest manifest never causes fallback. Use `bay checkpoint verify --all`
 to check the rest of the history.
 
+**Bound a command and recover its outcome.** Choose a fresh run UUID
+before execution when you may lose the terminal. Without `--operation`
+Bay generates one. Receipts live with the Trial, not the parent.
+
+```sh
+run_id=$(uuidgen)
+bay trial exec "$attempt" --operation "$run_id" --timeout-ms 10000 --output-limit 65536 -- bash -c 'wc -l src/lib.rs'
+bay trial receipt "$attempt" "$run_id"
+```
+
+`--timeout-ms` accepts 1–300000, default 300000. The earlier of the run
+deadline and Trial expiry wins. `--output-limit` bounds each captured
+stream separately (0–8388608 bytes, default 8388608). Bay keeps draining
+excess output and reports truncation as failure even for exit code zero.
+These are not disk or RAM quotas. The receipt shows state, exit, signal,
+truncation and measured usage, not the command or stream contents. It
+does not replay output. A recorded operation cannot run again in that
+Trial. A missing receipt is not proof that a command never started.
+Inspect the private files before deciding whether to use a fresh ID.
+
 To run a staged harness in a Trial, add `--tool gents` (or `omp` or `pi`) to **both** creation commands. Review the exact SHA-256 in the preview. Bay copies a pin, not the executable or the parent identity. A parent update does not change an existing Trial. Omit `--tool` to grant no staged binaries. Promotions copy project data only; install any required tools separately.
 
 For a stopped **Process** parent, select the checkpoint inputs explicitly. Each Trial receives a different UUID, a private copy of the selected project data, an empty home and, by default, no grants or network. It never runs the parent's entry command. Review the selected manifests, including ignored files, before confirmation.

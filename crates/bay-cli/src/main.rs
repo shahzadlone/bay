@@ -109,6 +109,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter transfer --resume ID --key KEY --out DEST ARCHIVE    read-only observation pipe
   bay adapter advance --resume ID --sha256 SHA --key KEY --out DEST [--through-chunk N] [--bytes-per-second BYTES] ARCHIVE
   bay trial create | list | inspect | exec | import | promote | discard
+  bay trial exec UUID [--operation RUN_ID] [--timeout-ms MS] [--output-limit BYTES] -- ARGV...
+  bay trial receipt UUID RUN_ID           inspect one run without repeating it
   bay trial compare UUID --path FILE [--text]   compare base, stopped Draft and result
   bay trial cleanup [UUID {-n | --confirm PLAN}]  find or finish interrupted discards
   bay trial cleanup --staged [UUID {-n | --confirm PLAN}]  recover interrupted staging

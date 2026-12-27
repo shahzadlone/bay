@@ -164,6 +164,40 @@ def exercise(bay, base):
     assert json.loads(run('trial', 'inspect', left))['trial']['id'] == left
     right = approved(*create)
     assert len({parent, left, right}) == 3
+    operation = str(uuid.uuid4())
+    bounded = ('trial', 'exec', left, '--operation', operation, '--output-limit', '3')
+    args = (*bounded, '--', 'bash', '-c', 'echo once >> ~/proof; printf abc; printf def >&2')
+    receipt_args = ('trial', 'receipt', left, operation)
+    run(*receipt_args, ok=False)
+    assert run(*args) == 'abc'
+    receipt = json.loads(run(*receipt_args))
+    assert receipt['state'] == 'exited' and receipt['code'] == 0
+    assert receipt['usage']['stdout_bytes'] == receipt['usage']['stderr_bytes'] == 3
+    assert 'once' not in json.dumps(receipt)
+    run('trial', 'receipt', right, operation, ok=False)
+    run('trial', 'receipt', parent, operation, ok=False)
+    run(*args, ok=False)
+    run(*bounded, '--', 'touch', 'wrong', ok=False)
+    record = state / 'trials' / left / 'operations' / operation / 'receipt'
+    record.rename(base / 'withheld')
+    try:
+        run(*args, ok=False)
+    finally:
+        (base / 'withheld').rename(record)
+    assert execute(left, 'cat ~/proof; test ! -e wrong') == 'once'
+    for flag, value in [('--timeout-ms', '0'), ('--timeout-ms', '300001'), ('--output-limit', '8388609')]:
+        run('trial', 'exec', left, flag, value, '--', 'touch', 'wrong', ok=False)
+    for limit in (0, 3):
+        op = str(uuid.uuid4())
+        run('trial','exec',left,'--operation',op,'--output-limit',str(limit),'--','bash','-c',
+            'printf abcd; printf z >&2', ok=False)
+        row = json.loads(run('trial','receipt',left,op))
+        assert row['stdout_truncated'] and row['stderr_truncated'] == (limit == 0)
+        assert row['usage']['stdout_bytes'] == limit
+    op = str(uuid.uuid4())
+    run('trial', 'exec', left, '--operation', op, '--timeout-ms', '200', '--', 'sleep', '30', ok=False)
+    assert json.loads(run('trial', 'receipt', left, op))['state'] == 'timed_out'
+    assert execute(left, 'test ! -e wrong; echo ready') == 'ready'
     assert len(json.loads(run('trial', 'list'))) == 2
     for ident, data in [(left, 'left'), (right, 'right')]:
         execute(ident, 'test "$(cat work)" = start; test ! -e private; test ! -e .secret; '

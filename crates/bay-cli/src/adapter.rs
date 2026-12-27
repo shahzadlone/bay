@@ -416,38 +416,53 @@ fn target(ws: &Path, cfg: &Config, access: Option<&crate::trial::Access>) -> Res
         policy,
     })
 }
-pub(crate) fn trial_exec(root: &Path, id: Uuid, argv: Vec<String>) -> Result<()> {
+pub(crate) fn trial_receipt(root: &Path, id: Uuid, operation: Uuid) -> Result<()> {
+    let ws = root.join("trials").join(id.to_string());
+    store::private(&ws)?;
+    let cfg = config::load(root, &ws)?;
+    let mut response = Response::new(Uuid::new_v4());
+    observe(&ws, &cfg, operation, None, &mut response)?;
+    crate::actions::output(&response.meta.receipt)
+}
+
+pub(crate) fn trial_exec(root: &Path, id: Uuid, operation: Uuid, task: Task) -> Result<()> {
     let ws = root.join("trials").join(id.to_string());
     store::private(&ws)?;
     let cfg = config::load(root, &ws)?;
     let target = target(&ws, &cfg, Some(&crate::trial::access(&ws, &cfg)?))?;
-    let task = Task::Exec {
-        argv,
-        timeout_ms: api::MAX_MS,
-        limit: api::MAX_DATA,
-    };
     let mut response = Response::new(Uuid::new_v4());
     dispatch(
         root,
         Action::Run {
             target,
-            operation: Uuid::new_v4(),
+            operation,
             task,
         },
         &[],
         &mut response,
     )?;
-    io::stdout().write_all(&response.out)?;
-    io::stderr().write_all(&response.err)?;
+    require!(
+        !response.meta.replay,
+        "Trial operation already recorded. No rerun or output replay. Inspect bay trial receipt {id} {operation}"
+    );
+    io::stdout()
+        .write_all(&response.out)
+        .and_then(|()| io::stdout().flush())
+        .and_then(|()| io::stderr().write_all(&response.err))
+        .map_err(|_| {
+            crate::Error::Refused(format!(
+                "Trial output failed. Check bay trial receipt {id} {operation} before retrying."
+            ))
+        })?;
     require!(
         response.meta.state == State::Exited,
-        "Trial execution: {:?}",
+        "Trial execution: {:?} (operation {operation})",
         response.meta.state
     );
     let receipt = response.meta.receipt.unwrap();
     require!(
         !receipt.stdout_truncated && !receipt.stderr_truncated,
-        "Trial output truncated"
+        "Trial output truncated (operation {operation})"
     );
     match receipt.code {
         Some(0) => Ok(()),
@@ -644,17 +659,21 @@ fn observe(
 ) -> Result<()> {
     let dir = journal(ws, op);
     store::private(&dir)?;
-    let mut receipt: Receipt = serde_json::from_str(&store::read(&dir.join("receipt"))?)?;
-    require!(
-        receipt.target.workspace == cfg.id
-            && receipt.target.owner == cfg.owner
-            && receipt.operation == op,
-        "wrong operation owner"
-    );
+    let read = || -> Result<Receipt> {
+        let receipt: Receipt = serde_json::from_str(&store::read(&dir.join("receipt"))?)?;
+        require!(
+            receipt.target.workspace == cfg.id
+                && receipt.target.owner == cfg.owner
+                && receipt.operation == op,
+            "wrong operation owner"
+        );
+        Ok(receipt)
+    };
+    let mut receipt = read()?;
     if receipt.state == State::Running {
         if let Ok(_guard) = store::lock(&dir) {
             // A lost writer must never turn a receipt lookup into another execution.
-            receipt = serde_json::from_str(&store::read(&dir.join("receipt"))?)?;
+            receipt = read()?;
             if receipt.state == State::Running {
                 receipt.state = if ws.join("scope").try_exists()? {
                     State::CleanupPending
@@ -687,11 +706,14 @@ impl Job<'_> {
     fn run(&self, task: Task, input: &[u8], response: &mut Response) -> Result<()> {
         let dir = journal(self.ws, self.operation);
         store::dir(dir.parent().unwrap())?;
+        // The caller holds the workspace writer. An existing run directory
+        // without a readable receipt is not authority to repeat its task.
+        let existing = crate::workspace::present(&dir)?;
         store::dir(&dir)?;
         let _lease = store::lock(&dir)?;
         let path = dir.join("receipt");
         let digest = config::digest(&(&self.target, &task, Sha256::digest(input).as_slice()))?;
-        if path.try_exists()? {
+        if existing {
             let mut receipt: Receipt = serde_json::from_str(&store::read(&path)?)?;
             if receipt.digest != digest || receipt.operation != self.operation {
                 response.meta.state = State::Stale;

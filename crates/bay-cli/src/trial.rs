@@ -66,8 +66,21 @@ enum Command {
     },
     Exec {
         id: Uuid,
+        /// Reserve this run ID for later receipt lookup. Never reuse it.
+        #[arg(long)]
+        operation: Option<Uuid>,
+        #[arg(long, default_value_t = api::MAX_MS, value_parser = clap::value_parser!(u64).range(1..=api::MAX_MS))]
+        timeout_ms: u64,
+        /// Maximum captured bytes per stream, not a limit on file writes.
+        #[arg(long, default_value_t = api::MAX_DATA)]
+        output_limit: usize,
         #[arg(last = true, required = true)]
         argv: Vec<String>,
+    },
+    /// Read a recorded operation without starting or extending a Trial.
+    Receipt {
+        id: Uuid,
+        operation: Uuid,
     },
     /// Inspect one shared result against its starting version and stopped Draft.
     Compare {
@@ -839,7 +852,30 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             review,
         } => return cleanup(root, id, &review),
         Command::Inspect { id } => return actions::output(&status(root, id)?),
-        Command::Exec { id, argv } => return adapter::trial_exec(root, id, argv),
+        Command::Receipt { id, operation } => return adapter::trial_receipt(root, id, operation),
+        Command::Exec {
+            id,
+            operation,
+            argv,
+            timeout_ms,
+            output_limit,
+        } => {
+            require!(
+                output_limit <= api::MAX_DATA,
+                "Trial output limit exceeds {} bytes per stream",
+                api::MAX_DATA
+            );
+            return adapter::trial_exec(
+                root,
+                id,
+                operation.unwrap_or_else(Uuid::new_v4),
+                api::Task::Exec {
+                    argv,
+                    timeout_ms,
+                    limit: output_limit,
+                },
+            );
+        }
         Command::Compare { id, path, text } => return compare::run(root, id, &path, text),
         Command::Import { id, .. } | Command::Promote { id, .. } | Command::Discard { id, .. } => {
             id
