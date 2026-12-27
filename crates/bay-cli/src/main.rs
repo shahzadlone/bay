@@ -198,6 +198,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay config recover [-n | --confirm PLAN] settle interrupted settings adoption
   bay kit export --key KEY --sign-key PEM --out FILE [--sealed UUID] [--include-entries] [-n | --confirm PLAN]
   bay kit verify FILE --key KEY --signer HEX [--check-image] [--bundle DIR] [--records UUID] [--show-profiles] [--show-entries]
+  bay kit verify FILE --key KEY --signer HEX --entries-toml   private launch settings only
   bay kit restore NAME FILE --key KEY --signer HEX [--artifacts DIR] [-n | --confirm PLAN]
   bay profile list|diff|publish|resolve|status|refresh
   bay profile diff-tree --channel NAME --mode managed|seed [--to DIR] [--seed FILE]... [--managed FILE]... SOURCE_DIR

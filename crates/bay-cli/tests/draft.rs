@@ -5688,7 +5688,7 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
     let ws = source.root.join("workspaces").join(id);
     let prefs = ws.join("bay.toml");
     let saved = format!(
-        "{}\n[entries.hiddenName]\nkind='exec'\nargv=['/bin/echo','privateArg']\ncwd='project:/privateDir'\nwhen='cold-open'\non_exit='hold-output'\n",
+        "{}\n[entries.\"hidden.Name\"]\nkind='exec'\nargv=['/bin/echo','privateArg', '', \"\\n[network]\\nmode='off'\\u001B\\u202E\", '文𐐀\\\"']\ncwd='project:/privateDir'\nwhen='cold-open'\non_exit='hold-output'\n",
         read(&prefs)
     );
     fs::write(&prefs, &saved).unwrap();
@@ -5725,7 +5725,7 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
     let private = |text: &str| {
         for canary in [
             "main-private",
-            "hiddenName",
+            "hidden.Name",
             "privateArg",
             "privateDir",
             "pendingArg",
@@ -5763,13 +5763,47 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
     let detail = fresh.json(&[&verify[..], &["--records", &new, "--show-entries"]].concat());
     let entries = &detail["approved_entries"];
     assert_eq!(entries["entry"]["argv"][1], "main-private");
-    let preset = &entries["entries"]["hiddenName"];
+    let preset = &entries["entries"]["hidden.Name"];
     assert_eq!(preset["argv"][1], "privateArg");
     assert_eq!(preset["cwd"], "project:/privateDir");
     assert_eq!(preset["when"], "cold-open");
     assert_eq!(preset["on_exit"], "hold-output");
     assert!(!detail.to_string().contains("profile-default"));
     assert_eq!(fresh.json(&["plan", &new])["phase"], "stopped");
+    let fragment_args = [&verify[..], &["--entries-toml"]].concat();
+    for flags in [
+        &["--show-profiles"][..],
+        &["--show-entries"],
+        &["--records", &new],
+        &["--bundle", "."],
+        &["--check-image"],
+    ] {
+        let result = fresh.run(&[&fragment_args[..], flags].concat());
+        assert!(!result.status.success() && result.stdout.is_empty());
+    }
+    let prefs = recovered.join("bay.toml");
+    let before = read(&prefs);
+    let fragment = fresh.ok(&fragment_args);
+    assert_eq!(read(&prefs), before);
+    assert!(
+        fragment
+            .bytes()
+            .all(|b| b == b'\n' || (32..127).contains(&b))
+    );
+    assert!(!fragment.contains("\n[network]"));
+    let tables: toml::Table = toml::from_str(&fragment).unwrap();
+    assert_eq!(serde_json::to_value(&tables).unwrap(), *entries);
+    let mut settings: toml::Table = toml::from_str(&before).unwrap();
+    settings.extend(tables);
+    fs::write(&prefs, toml::to_string(&settings).unwrap()).unwrap();
+    let review = fresh.json(&["config", "explain", "--sources", "--id", &new]);
+    assert_eq!(review["candidate"]["entries"], entries["entries"]);
+    assert_eq!(
+        review["candidate"]["entry"]["argv"],
+        entries["entry"]["argv"]
+    );
+    assert_eq!(review["candidate"]["network"]["mode"], "off");
+    assert_eq!(review["active"]["entry"]["kind"], "shell");
 }
 
 #[test]
@@ -5998,6 +6032,8 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
     fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
     let verify = ["kit", "verify", file, "--key", key, "--signer", &signer];
     fresh.bad(&[&verify[..], &["--show-entries"]].concat());
+    let absent = fresh.run(&[&verify[..], &["--entries-toml"]].concat());
+    assert!(!absent.status.success() && absent.stdout.is_empty());
     let inventory = fresh.json(&verify);
     assert_eq!(inventory["inventory"]["source"], id);
     assert!(!inventory.to_string().contains("approved-vimrc"));

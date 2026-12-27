@@ -2669,6 +2669,21 @@ review `bay config refresh -n`. **A new Bay has no previous command
 receipts.** Reinstating a one-shot command can repeat an external action.
 Native conversation pointers are not included either.
 
+For a copyable **TOML fragment** instead of JSON, use this separate
+verification in a private host terminal:
+
+```sh
+bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" --entries-toml
+```
+
+Inspect each argument, including escaped characters. Replace the existing
+`[entry]` and all `[entries.NAME]` tables in the destination `bay.toml`
+with only the definitions you trust. Don't append duplicate tables or
+redirect over your preferences. Keep the complete file within 1 MiB.
+Compare active and proposed settings with `bay config explain --sources`
+before reviewing `bay config refresh -n`.
+Printing the fragment neither changes the workspace nor starts a command.
+
 **On the destination.** Use an initialized registry. Check the signer against your independent copy. A valid signature identifies the signer, not the latest version or the safety of a shell startup file. Compare `inventory_and_policy_sha256` with the saved review. In a private terminal use `--show-profiles` to inspect the approved text, including scripts, before authorizing installation.
 
 ```sh

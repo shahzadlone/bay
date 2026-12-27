@@ -71,6 +71,8 @@ enum Operation {
         show_profiles: bool,
         #[arg(long)]
         show_entries: bool,
+        #[arg(long, conflicts_with_all = ["show_entries", "show_profiles", "records", "bundle", "check_image"])]
+        entries_toml: bool,
         #[arg(long)]
         bundle: Option<PathBuf>,
         #[arg(long)]
@@ -125,6 +127,43 @@ struct Startup {
     entry: config::Entry,
     #[serde(deserialize_with = "crate::bounded_map::decode::<_, _, {config::MAX_PRESETS}>")]
     entries: std::collections::BTreeMap<String, config::Entry>,
+}
+
+impl Startup {
+    fn fragment(&self) -> Result<String> {
+        use std::fmt::Write;
+        let mut text = String::from(
+            "# Sensitive launch settings. Replace [entry] and all [entries.*] sections.\n\
+             # Review before approval: no receipts or conversation selections. Commands can run again.\n",
+        );
+        let mut table = |heading: &str, entry: &config::Entry| -> Result<()> {
+            writeln!(text, "\n[{heading}]").unwrap();
+            // Entry fields are strings or arrays of strings. JSON emits those
+            // in TOML basic-string syntax without multiline literal strings.
+            for (key, value) in serde_json::to_value(entry)?.as_object().unwrap() {
+                write!(text, "{key} = ").unwrap();
+                for ch in serde_json::to_string(value)?.chars() {
+                    if ch.is_ascii_graphic() || ch == ' ' {
+                        text.push(ch);
+                    } else {
+                        write!(text, "\\U{:08X}", ch as u32).unwrap();
+                    }
+                }
+                text.push('\n');
+            }
+            Ok(())
+        };
+        table("entry", &self.entry)?;
+        // Names already passed the ASCII identifier check, including dots.
+        for (name, entry) in &self.entries {
+            table(&format!("entries.\"{name}\""), entry)?;
+        }
+        require!(
+            text.len() <= 1 << 20,
+            "entry fragment exceeds the workspace preference limit; inspect --show-entries instead"
+        );
+        Ok(text)
+    }
 }
 
 impl Kit {
@@ -362,6 +401,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         Operation::Verify {
             show_profiles,
             show_entries,
+            entries_toml,
             bundle,
             records,
             check_image,
@@ -402,10 +442,17 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 opened.review["verified_bundle"] =
                     recipe::kit_bundle(&dir, &opened.kit.inventory.recipe)?;
             }
-            if show_entries {
+            if show_entries || entries_toml {
                 let startup = opened.kit.startup.as_ref().ok_or_else(|| {
                     Error::Refused("this kit has no workspace entry definitions".into())
                 })?;
+                if entries_toml {
+                    use std::io::Write;
+                    let text = startup.fragment()?;
+                    let mut out = std::io::stdout().lock();
+                    out.write_all(text.as_bytes())?;
+                    return Ok(out.flush()?);
+                }
                 opened.review["approved_entries"] = serde_json::to_value(startup)?;
             }
             if show_profiles {
