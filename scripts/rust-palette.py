@@ -1010,6 +1010,7 @@ def history_reset(bay, base, env, run):
                         for line in frame.replace(b'\r', b'').splitlines()[2:-1]
                         for word in line.split())
         assert saved in text and digest in text and b'Independentbackupnotverified' in text, pages
+        assert b'Stagebeforeretiring:' in text and b'newfileobjects' in text and b'inodes.' in text, pages
         ui.step(b'Y', b'Type reset and Enter')
     try:
         ui.step(None, QUIT)

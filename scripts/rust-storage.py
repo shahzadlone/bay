@@ -69,10 +69,10 @@ def inventory(ws):
 
 
 @contextmanager
-def console():
+def console(size=(35, 132)):
     master, slave = pty.openpty()
     try:
-        termios.tcsetwinsize(slave, (35, 132))
+        termios.tcsetwinsize(slave, size)
         with subprocess.Popen(['/bay', '-i'], stdin=slave, stdout=slave, stderr=slave,
                               env=dict(os.environ, TERM='xterm-256color')) as child:
             def step(keys, expected):
@@ -212,6 +212,37 @@ def save_pressure(ws):
         require(ids == ({p['id'] for p in json.loads(prior)} - set(victims)) | {point}, ids)
     print('Host and paired: low-space review, reserve refusal, retry and exact rolling expiry passed', flush=True)
     print('Checkpoint: low-space refusal, PTY cancel/save, reserve and interrupted capture passed', flush=True)
+
+
+def reset_receipt():
+    root = VOLUME / 'reset-receipt'
+    root.mkdir()
+    os.chdir(root)
+    os.environ['BAY_HOME'] = str(root / 'state')
+    bay('init')
+    ident = bay('enroll', 'receipt', '--empty', '--yes')
+    def checkpoint(*args):
+        return bay('checkpoint', *args, '--id', ident)
+    checkpoint('--save-anyway', '--label', 'old')
+    before = json.loads(checkpoint('usage'))['allocated_bytes']
+    with console((12, 60)) as step:
+        step(b'h', b'BAY / History')
+        page = step(b'Z', b'any other key cancels')
+        while b'Space next page' in page:
+            page = step(b' ', b'any other key cancels')
+        require(b'Y confirm reset review' in page, page)
+        step(b'Y', b'Type reset and Enter')
+        frame = step(b'reset\r', b'Reset done. Low space.')
+        if b'Esc back' not in frame:
+            frame += step(b'', b'Esc back')
+        after = json.loads(checkpoint('usage'))['allocated_bytes']
+        require(f'History {after - before:+} B'.encode() in frame, frame)
+        step(b'\x1b', b'Enter open')
+    point, = json.loads(checkpoint('list'))
+    require(point['protected'] and point['id'] == 'origin', point)
+    os.chdir(VOLUME)
+    shutil.rmtree(root)
+    print('Reset: low-space receipt kept measured allocation change at 60 columns', flush=True)
 
 
 def promotion_pressure():
@@ -371,6 +402,10 @@ def warning_boundary():
     marker.write_bytes(b'p' * 65536)
     healthy = json.loads(bay(*args, '-n'))
     require(not healthy['storage']['low'], healthy)
+    reset = ['checkpoint', 'reset']
+    healthy_reset = bay(*reset, '-n')
+    reset_id = healthy_reset.rsplit('Review ID: ', 1)[1]
+    require('Low checkpoint space' not in healthy_reset and '69632 estimated bytes' in healthy_reset, healthy_reset)
     with tempfile.TemporaryFile(dir=root) as hold:
         remaining = (256 << 20) + 32768
         os.posix_fallocate(hold.fileno(), 0, healthy['storage']['available_bytes'] - remaining)
@@ -380,6 +415,11 @@ def warning_boundary():
         stale = subprocess.run(['/bay', *args, '--confirm', healthy['plan_id']], capture_output=True, timeout=10)
         require(stale.returncode and b'review changed' in stale.stderr, stale)
         require(bay('checkpoint', 'list') == initial, 'projected warning silently accepted')
+        projected_reset = bay(*reset, '-n')
+        require('Low checkpoint space' in projected_reset and reset_id not in projected_reset, projected_reset)
+        stale = subprocess.run(['/bay', *reset, '--confirm', reset_id], capture_output=True, timeout=10)
+        require(stale.returncode and b'stale review' in stale.stderr, stale)
+        require(bay('checkpoint', 'list') == initial, 'stale Reset retired history')
     marker.unlink()
     clear = json.loads(bay(*args, '-n'))
     with console() as step, tempfile.TemporaryFile(dir=root) as hold:
@@ -520,6 +560,7 @@ def trial():
     Path('/restore').chmod(0o700)
     warning_boundary()
     promotion_pressure()
+    reset_receipt()
     encrypted_reset_pressure()
     group_pressure()
     for stage, blocks in [('backup', 2), ('journal', 0), ('lock', 1), ('receipt', 2)]:

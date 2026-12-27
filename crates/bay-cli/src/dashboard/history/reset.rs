@@ -5,7 +5,10 @@ use serde_json::Value;
 use std::path::Path;
 
 pub(super) enum Outcome {
-    Replaced { allocation_change: Option<i128> },
+    Replaced {
+        allocation_change: Option<i128>,
+        low: Option<bool>,
+    },
     CleanupPending,
     Unchanged(&'static str),
 }
@@ -75,6 +78,9 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path) -> Result<Outcome> {
     match actions::reset_commit(ws, &cfg, &id) {
         Ok(result) => Ok(Outcome::Replaced {
             allocation_change: result.allocation_change(),
+            low: bay_history::capacity(&ws.join("history"))
+                .ok()
+                .map(|space| space.low()),
         }),
         Err(crate::Error::History(bay_history::Error::Cleanup(_))) => Ok(Outcome::CleanupPending),
         Err(error) => Err(error),

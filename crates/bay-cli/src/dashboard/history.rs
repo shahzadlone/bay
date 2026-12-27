@@ -864,9 +864,20 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                                 " New Beginning protected. Cleanup pending.".into()
                             }
                             reset::Outcome::Replaced {
-                                allocation_change: Some(delta),
-                            } => format!(" New Beginning protected. History {delta:+} B"),
-                            _ => " New Beginning protected. Allocation unknown.".into(),
+                                allocation_change,
+                                low,
+                            } => {
+                                let status = match low {
+                                    Some(true) => "Reset done. Low space.",
+                                    Some(false) => "New Beginning protected.",
+                                    None => "Reset done. Space unknown.",
+                                };
+                                match allocation_change {
+                                    Some(delta) => format!(" {status} History {delta:+} B"),
+                                    None => format!(" {status} Allocation unknown."),
+                                }
+                            }
+                            reset::Outcome::Unchanged(_) => unreachable!(),
                         }
                     }
                     Err(crate::Error::Busy(_)) => {
@@ -875,6 +886,9 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     Err(crate::Error::History(bay_history::Error::Invalid(
                         "unpin all pinned checkpoints before reset",
                     ))) => " Reset blocked by pins. Use I to inspect.".into(),
+                    Err(crate::Error::History(
+                        bay_history::Error::Space { .. } | bay_history::Error::Inodes { .. },
+                    )) => " Reset blocked. Free space or inodes; review again.".into(),
                     Err(_) => " Reset unconfirmed. Reload; check checkpoint reset -n.".into(),
                 };
             }

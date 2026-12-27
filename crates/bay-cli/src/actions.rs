@@ -748,6 +748,7 @@ fn reset_history(ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
     };
     println!("Created a new protected Beginning. Workspace files unchanged.");
     println!("{}", reset_result(&result));
+    after_save(&ws.join("history"));
     Ok(())
 }
 
@@ -774,23 +775,39 @@ fn reset_source<'a>(
     Ok((source, source.map(store::lock_directory).transpose()?))
 }
 
-fn reset_id(
+fn reset_decision(
+    ws: &Path,
     cfg: &Config,
     source: Option<&Path>,
     review: &bay_history::CaptureReview,
     session: Option<&[u8]>,
-) -> Result<String> {
+) -> Result<(String, bay_history::Capacity, bool)> {
     use sha2::Digest;
     let digest = session.map(|data| <[u8; 32]>::from(sha2::Sha256::digest(data)));
-    review_id(cfg, "reset", (review, source, digest))
+    let space = bay_history::capacity(&ws.join("history"))?;
+    space.check_write(1)?;
+    let low = review.files.low_after(space);
+    let id = review_id(cfg, "reset", (review, source, digest, low))?;
+    Ok((id, space, low))
 }
 
 pub(crate) fn reset_preview(ws: &Path, cfg: &Config) -> Result<(String, Vec<String>)> {
     let (source, _host) = reset_source(ws, cfg)?;
     let session = automatic::snapshot(ws, cfg)?;
     let impact = bay_history::reset_impact(ws, source)?;
-    let id = reset_id(cfg, source, &impact.review, session.as_deref())?;
+    let (id, space, low) = reset_decision(ws, cfg, source, &impact.review, session.as_deref())?;
     let mut lines = reset_summary(ws, cfg, source, &impact);
+    let files = impact.review.files;
+    let inodes = space
+        .available_inodes
+        .map_or_else(|| "unknown".into(), |n| n.to_string());
+    lines.push(format!(
+        "Stage before retiring: {} estimated bytes for {} new file objects. Excludes metadata and conversations. Available: {} bytes, {inodes} inodes.",
+        files.estimated_bytes, files.new_objects, space.available_bytes
+    ));
+    if low {
+        lines.push("Low checkpoint space now or after estimated file writes. Confirm only to reset anyway. The hard reserve still applies.".into());
+    }
     if let Some(data) = session {
         lines.push(format!(
             "New Beginning includes an encrypted conversation ({} bytes before encryption).",
@@ -824,8 +841,9 @@ pub(crate) fn reset_commit(ws: &Path, cfg: &Config, id: &str) -> Result<bay_hist
     // Re-read managed journals after interactive approval, not just on --confirm.
     let session = automatic::snapshot(ws, cfg)?;
     let review = bay_history::review_reset(ws, source)?;
+    let (current, _, _) = reset_decision(ws, cfg, source, &review, session.as_deref())?;
     require!(
-        reset_id(cfg, source, &review, session.as_deref())? == id,
+        current == id,
         "invalid or stale review; run --dry-run first"
     );
     let capture = match session {
