@@ -133,6 +133,28 @@ def exercise(bay, base, direction, completed, reversing, syscall, counts):
     interrupt(operation, plan, completed)
     record = json.loads(run('exchange', 'receipts'))[0]
     assert record['pending'] and record['id'] == plan and record['direction'] == direction
+    run('trash', 'put', ident, '-n', refused=True)
+    if completed == 1 and not reversing:
+        # Recreate an older host's quarantine of a genuinely interrupted exchange.
+        trash = Path(env['BAY_HOME']) / 'trash'
+        trash.mkdir(mode=0o700, exist_ok=True)
+        capture = ws / 'history/capture'
+        if direction == 'absorb':
+            capture.write_bytes(b'1')
+            capture.chmod(0o400)
+        ws.rename(trash / ident)
+        for verb in ('restore', 'purge'):
+            run('trash', verb, ident, '-n', refused=True)
+        review = json.loads(run('trash', 'recover', ident, '-n'))
+        assert review['review']['recovery']['pending_exchange'] == plan
+        assert review['review']['recovery']['checkpoint_cleanup'] == (direction == 'absorb')
+        run('trash', 'recover', ident, '--confirm', review['plan_id'])
+        if direction == 'absorb':
+            assert capture.read_bytes() == b'1'
+            run('undo', plan, '-n', refused=True)
+            run('checkpoint', 'list', '--id', ident, refused=True)
+            assert not capture.exists()
+        assert json.loads(run('exchange', 'receipts', plan)) == record
     assert [(dst / name).read_text() for name in names] == [after] * completed + [before] * (2 - completed)
     counts['undo_cuts' if reversing else 'forward_cuts'] += 1
     status = json.loads(run('plan'))

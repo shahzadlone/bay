@@ -249,6 +249,55 @@ fn finish(root: &Path, key: &str, hash: &str) -> Result<()> {
     actions::output(&json!({"id":key,"phase":"purged"}))
 }
 
+// Older hosts could move a stopped Bay while capture or exchange was
+// unfinished. Re-register it for recovery without performing that work.
+fn recovery(ws: &Path, cfg: &config::Config) -> Result<Option<Value>> {
+    let index = bay_history::index_summary(ws)?;
+    let marker = ws.join("history/capture");
+    if exists(&marker)? {
+        let meta = marker.symlink_metadata()?;
+        require!(
+            meta.is_file()
+                && meta.nlink() == 1
+                && meta.len() <= 1
+                && meta.uid() == rustix::process::getuid().as_raw()
+                && meta.mode() & 0o077 == 0,
+            "invalid capture marker"
+        );
+    }
+    let stage = ws.join("history/restore-stage");
+    if exists(&stage)? {
+        // The private history directory encloses a staged Draft whose
+        // project permissions have already been restored by extraction.
+        let meta = stage.symlink_metadata()?;
+        let mode = meta.mode() & 0o7777;
+        require!(
+            index.interrupted
+                && meta.is_dir()
+                && meta.uid() == rustix::process::getuid().as_raw()
+                && mode <= 0o777
+                && mode & 0o500 == 0o500
+                && (cfg.workspace.original().is_none() || mode == 0o700),
+            "unrecognized Restore stage"
+        );
+    }
+    let mut pending = None;
+    if cfg.workspace.exchange {
+        match bay_reconcile::ensure_ready(ws) {
+            Ok(()) => (),
+            Err(bay_reconcile::Error::Pending(id)) if bay_core::valid_digest(&id) => {
+                pending = Some(id)
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok((index.interrupted || pending.is_some()).then(|| json!({
+        "checkpoint_cleanup":index.interrupted,
+        "pending_exchange":pending,
+        "effect":"Return this UUID to the library stopped. No repair, boot or host write. Review recovery before opening."
+    })))
+}
+
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let _registry = store::lock(root)?;
     if matches!(args, [cmd] if cmd == "list") {
@@ -256,11 +305,11 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     }
     let [action, id, flags @ ..] = args else {
         return Err(Error::Refused(
-            "usage: bay trash put|restore|purge UUID -n|--confirm ID".into(),
+            "usage: bay trash put|restore|recover|purge UUID -n|--confirm ID".into(),
         ));
     };
     require!(
-        matches!(action.as_str(), "put" | "restore" | "purge"),
+        matches!(action.as_str(), "put" | "restore" | "recover" | "purge"),
         "unknown trash operation"
     );
     let key = if action == "put" {
@@ -317,12 +366,30 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         );
     }
     let cfg = config::load(root, ws)?;
+    let original = ws.join("original.json");
+    require!(
+        if cfg.workspace.original().is_some() {
+            original.symlink_metadata()?.is_file() && !exists(&ws.join("project"))?
+        } else {
+            !exists(&original)?
+        },
+        "resolve conflicting Live ownership before changing quarantine"
+    );
+    let recovery = recovery(ws, &cfg)?;
+    require!(
+        recovery.is_none() || action == "recover",
+        "unfinished work: recover in the active library first; for legacy quarantine review bay trash recover UUID -n"
+    );
+    require!(
+        action != "recover" || recovery.is_some(),
+        "no unfinished work; use bay trash restore UUID -n"
+    );
     bay_broker::check_ungranted(ws)?;
     require!(
         cfg.peers == bay_peers::Peers::default(),
         "remove peer channels before quarantine"
     );
-    if action == "restore" {
+    if matches!(action.as_str(), "restore" | "recover") {
         workspace::unique(root, &cfg.name, None)?;
         workspace::check_overlap(root, &cfg.workspace, None)?;
         if let Some(path) = cfg.workspace.original() {
@@ -337,12 +404,16 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     );
     let info = describe(root, ws)?;
     let mut details = json!({"action":action,"workspace":info,"permanent":action=="purge","host_tree":"unchanged"});
+    if let Some(recovery) = recovery {
+        details["recovery"] = recovery;
+    }
     let groups = crate::group::memberships(root, cfg.id)?;
     if !groups.is_empty() {
         details["groups"] = serde_json::to_value(groups)?;
         details["group_effect"] = match action.as_str() {
             "put" => "This member becomes unavailable until restored. Group backups will be blocked.",
             "restore" => "This UUID becomes available to these group selections again.",
+            "recover" => "Membership returns. Backups remain blocked until recovery is complete.",
             _ => "This UUID becomes permanently unavailable. Update or remove these selections before another group backup.",
         }.into();
     }

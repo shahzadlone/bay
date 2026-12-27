@@ -2412,6 +2412,118 @@ fn trash_requires_explicit_withdrawal_and_keeps_removed_group_members_visible() 
 }
 
 #[test]
+fn legacy_quarantine_can_return_an_unfinished_capture_without_settling_it() {
+    let f = Fixture::new();
+    let active = f.enroll();
+    let id = active.file_name().unwrap().to_str().unwrap();
+    let put = f.json(&["trash", "put", id, "-n"]);
+    f.ok(&[
+        "trash",
+        "put",
+        id,
+        "--confirm",
+        put["plan_id"].as_str().unwrap(),
+    ]);
+    let archived = f.root.join("trash").join(id);
+    f.bad(&["trash", "recover", id, "-n"]);
+    let capture = archived.join("history/capture");
+    fs::write(&capture, "1").unwrap();
+    fs::set_permissions(&capture, fs::Permissions::from_mode(0o400)).unwrap();
+    let stage = archived.join("history/restore-stage");
+    fs::create_dir(&stage).unwrap();
+    fs::write(stage.join("file"), "staged").unwrap();
+    fs::set_permissions(&stage, fs::Permissions::from_mode(0o755)).unwrap();
+    for verb in ["restore", "purge"] {
+        f.bad(&["trash", verb, id, "-n"]);
+    }
+    let review = f.json(&["trash", "recover", id, "-n"]);
+    assert_eq!(review["review"]["recovery"]["checkpoint_cleanup"], true);
+    let confirm = [
+        "trash",
+        "recover",
+        id,
+        "--confirm",
+        review["plan_id"].as_str().unwrap(),
+    ];
+    fs::write(archived.join("project/unsent"), "keep").unwrap();
+    f.bad(&confirm);
+    let fresh = f.json(&["trash", "recover", id, "-n"]);
+    f.ok(&[
+        "trash",
+        "recover",
+        id,
+        "--confirm",
+        fresh["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(read(&active.join("history/capture")), "1");
+    let stage = active.join("history/restore-stage");
+    assert_eq!(read(&stage.join("file")), "staged");
+    assert_eq!(
+        stage.metadata().unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+    assert_eq!(read(&active.join("project/unsent")), "keep");
+    assert!(!active.join("control.sock").exists());
+    f.bad(&confirm);
+    f.ok(&["checkpoint", "list", "--id", id]);
+    assert!(!active.join("history/capture").exists() && !stage.exists());
+}
+
+#[test]
+fn quarantine_preserves_incomplete_operations_on_both_sides() {
+    let f = Fixture::new();
+    let active = f.enroll();
+    let id = active.file_name().unwrap().to_str().unwrap();
+    let archived = f.root.join("trash").join(id);
+    let plan = |verb| {
+        f.json(&["trash", verb, id, "-n"])["plan_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    for (ws, verb) in [
+        (&active, "put"),
+        (&archived, "restore"),
+        (&archived, "purge"),
+    ] {
+        let approval = plan(verb);
+        let refuse = || {
+            f.bad(&["trash", verb, id, "-n"]);
+            f.bad(&["trash", verb, id, "--confirm", &approval]);
+            assert!(ws.is_dir());
+            assert!(!f.root.join("registrations").join(id).join("purge").exists());
+        };
+        for marker in [
+            "history/capture",
+            "history/restore-stage",
+            "original.json",
+            "transfer.hold",
+        ] {
+            let path = ws.join(marker);
+            std::os::unix::fs::symlink("missing", &path).unwrap();
+            refuse();
+            assert!(path.is_symlink());
+            fs::remove_file(path).unwrap();
+        }
+        let journal = ws.join("reconcile/state.json");
+        let saved = fs::read(&journal).unwrap();
+        fs::write(&journal, "broken").unwrap();
+        refuse();
+        assert_eq!(fs::read(&journal).unwrap(), b"broken");
+        fs::write(&journal, saved).unwrap();
+        let lock = fs::File::open(ws.join("history")).unwrap();
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+        refuse();
+        drop(lock);
+        if verb == "put" {
+            f.ok(&["trash", verb, id, "--confirm", &plan(verb)]);
+        }
+    }
+    f.ok(&["trash", "restore", id, "--confirm", &plan("restore")]);
+    assert_eq!(read(&active.join("project/hello")), "original");
+}
+
+#[test]
 fn trash_refuses_running_or_unresolved_state() {
     let f = Fixture::new();
     let ws = f.enroll();

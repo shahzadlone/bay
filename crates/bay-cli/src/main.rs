@@ -65,6 +65,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay transfer --key KEY --out NEW_ARCHIVE [--sha256 DIGEST] [--dry-run | --begin ID | --resume ID [--inspect | --repair | --cancel]] [--max-chunks N | --through-chunk N] [--bytes-per-second N] ARCHIVE
   bay trash put NAME | list              quarantine a stopped Bay or inspect retained data
   bay trash restore | purge UUID         preview recovery or permanent removal; --confirm PLAN
+  bay trash recover UUID -n              review legacy quarantine with unfinished work
   bay enroll NAME --from DIR --quiesced [--live | --allow-exchange] [-n [--inventory] | --confirm REVIEW | --yes]
   bay enroll NAME --empty --barrier container|gvisor --oci sha256:HEX
   bay enroll NAME --empty [--bind DIR] [--barrier process] [--network off|restricted|balanced]

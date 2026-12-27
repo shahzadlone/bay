@@ -432,6 +432,26 @@ not check restore eligibility. A committed purge awaiting cleanup shows
 only the UUID and directions to `bay trash list`, never a confirmation
 value. Close and reopen the list to refresh it.
 
+Quarantine, restoration and permanent removal require a stopped Bay
+with settled history and no pending host exchange. A busy checkpoint
+store, unfinished capture or Restore, conflicting Live marker or unreadable
+exchange journal blocks the operation even with an old confirmation.
+These commands never finish another operation to make a review succeed.
+Keep both trees intact, finish recovery and obtain a fresh preview.
+
+**Already in quarantine on an older host?** If an unfinished capture
+or exchange blocks restoration, preview `bay trash recover UUID -n`.
+Check the cleanup indication and pending exchange ID. Confirm with
+`bay trash recover UUID --confirm PLAN`. This only brings that stopped
+registration back into the library. It does not finish the interrupted
+operation, grant access, start a shell or edit the host. If the review
+showed `checkpoint_cleanup`, run `bay checkpoint list --id UUID` **first**
+without any filters. With both operations pending, this can clean up the
+abandoned capture and then refuse the listing because an exchange remains.
+Inspect `bay exchange receipts --id UUID` and review `bay undo PLAN_ID --id UUID -n`
+separately. Check `bay plan UUID` before opening. Settled Bays still use
+`bay trash restore`.
+
 Use the full UUID from the list. Resolve name collisions by renaming the active Bay first. Each review lists affected groups and their revisions. A membership change requires fresh approval. Quarantine blocks those group backups until restoration or a membership update. Purge leaves the missing UUID in the selection; a new workspace with the same name cannot replace it automatically. Live restoration rechecks original folder identity and ownership. To **destroy the quarantined copy including protected checkpoints and pins**, review `bay trash purge UUID -n` separately, then `bay trash purge UUID --confirm PURGE_PLAN`. Never automatic. Byte counts sum entry lengths and allocated blocks, not guaranteed reclaimable space. Shared executable objects are collected separately. If cleanup was interrupted after the purge decision, `bay trash list` shows `purging` and the confirmation for retry; that decision cannot be undone.
 
 In `bay -i`, select a Bay and press **h** for History. Press **f** to see only the selected event type, such as `manual`, `stop` or `apply-matched`. **R** refreshes the filtered list; **f** again shows all points. If the last matching point expires, History shows all points and explains why. The selected stop shows its reason, including whether the operator explicitly requested a checkpoint. The CLI `--cause` filter matches the exact cause, not a label, and returns an empty array when none match.

@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Unfinished quarantine (Partial).** Debug host
+`22f3ce5a876f21ed34bab92e9699e5fdadf10bc1f92b95a38a14cf3836d14bbf`:
+eight Draft cases, one group case, trash PTYs, interrupted purge, CLI
+Clippy/Dylint and `rust-exchange-crash.py` passed (six forward, six Undo,
+four recovery cuts). Legacy quarantine was simulated after interrupted
+Apply and Absorb; the latter also carried a checkpoint cleanup marker.
+Re-registration preserved the pending journal. A 0755 Restore stage
+remained untouched until separate checkpoint cleanup. Not a cross-version
+binary or power-loss test.
+
 **D5 · Guided offline fork (Partial).** Debug host
 `f07a294b95f65aeb077ffa158ecbb7f0bc4a19a6b6201a752b40c7f79865dd6c`:
 six Draft and two group cases, `rust-palette.py` import and quarantine
