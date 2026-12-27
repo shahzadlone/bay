@@ -65,15 +65,18 @@ fn announce(window: tauri::WebviewWindow, state: State<'_, Snapshot>, id: Option
 }
 
 // WebKitGTK does not always map the GTK 3 desktop theme to prefers-contrast.
-// Only pass a fixed palette choice at startup, never the desktop setting itself.
+// Only pass fixed palette choices, never the desktop setting itself.
 #[cfg(target_os = "linux")]
-fn contrast_script() -> &'static str {
+fn contrast_script(settings: &gtk::Settings) -> &'static str {
     use gtk::prelude::*;
-    let theme = gtk::Settings::default().and_then(|settings| settings.gtk_theme_name());
-    match theme.as_deref() {
-        Some("HighContrast") => "window.bayContrast = 'light';",
-        Some("HighContrastInverse") => "window.bayContrast = 'dark';",
-        _ => "",
+    match settings.gtk_theme_name().as_deref() {
+        Some("HighContrast") => {
+            "window.bayContrast = 'light'; window.dispatchEvent(new Event('bay-contrast'));"
+        }
+        Some("HighContrastInverse") => {
+            "window.bayContrast = 'dark'; window.dispatchEvent(new Event('bay-contrast'));"
+        }
+        _ => "window.bayContrast = ''; window.dispatchEvent(new Event('bay-contrast'));",
     }
 }
 
@@ -86,8 +89,25 @@ fn main() -> Result<(), String> {
             let builder =
                 WebviewWindowBuilder::new(app, "inspector", WebviewUrl::App("index.html".into()));
             #[cfg(target_os = "linux")]
-            let builder = builder.initialization_script(contrast_script());
-            builder
+            let builder = if let Some(settings) = gtk::Settings::default() {
+                // Re-sample after navigation: GTK may change while the initial
+                // document is loading, before it can receive a notification.
+                builder
+                    .initialization_script(contrast_script(&settings))
+                    .on_page_load(|window, page| {
+                        if matches!(page.event(), tauri::webview::PageLoadEvent::Finished) {
+                            let target = window.clone();
+                            let _ = window.run_on_main_thread(move || {
+                                if let Some(settings) = gtk::Settings::default() {
+                                    let _ = target.eval(contrast_script(&settings));
+                                }
+                            });
+                        }
+                    })
+            } else {
+                builder
+            };
+            let _window = builder
                 .title("Bay Inspector")
                 .inner_size(1080.0, 740.0)
                 .prevent_overflow()
@@ -97,6 +117,13 @@ fn main() -> Result<(), String> {
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_download(|_, _| false)
                 .build()?;
+            #[cfg(target_os = "linux")]
+            if let Some(settings) = gtk::Settings::default() {
+                use gtk::prelude::*;
+                settings.connect_notify_local(Some("gtk-theme-name"), move |settings, _| {
+                    let _ = _window.eval(contrast_script(settings));
+                });
+            }
             Ok(())
         })
         .run(tauri::generate_context!())

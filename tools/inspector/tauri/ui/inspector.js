@@ -9,6 +9,7 @@ function updateContrast() {
   document.documentElement.dataset.contrast = window.bayContrast || (contrast.matches ? "dark" : "");
 }
 contrast.addEventListener("change", updateContrast);
+window.addEventListener("bay-contrast", updateContrast);
 updateContrast();
 
 let lastMessage = "";

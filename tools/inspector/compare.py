@@ -89,7 +89,7 @@ def check_guide(pid, workspace, template):
         time.sleep(.1)
 
 
-def capture(binary, out, scale, data, theme=None):
+def capture(binary, out, scale, data, theme=None, live=False):
     import gi
     gi.require_version('Gdk', '3.0')
     from gi.repository import Gdk
@@ -125,13 +125,32 @@ def capture(binary, out, scale, data, theme=None):
         x('windowfocus', '--sync', window)
         def device(*values):
             return [value * scale for value in values]
-        def image(suffix, expected, geometry=None):
+        def image(suffix, expected, geometry=None, palette=None):
             deadline = time.monotonic() + 12
             path = out / f'{label}-{suffix}.png'
             while True:
                 geom = dict(line.split('=', 1) for line in x('getwindowgeometry', '--shell', window).splitlines())
                 rect = [int(geom[k]) for k in ('X', 'Y', 'WIDTH', 'HEIGHT')]
                 frame = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), *rect)
+                if theme:
+                    background = 255 if (palette or theme) == 'HighContrast' else 0
+                    pixels = frame.get_pixels()
+                    def pixel(x, y):
+                        x, y = device(x, y)
+                        offset = y * frame.get_rowstride() + x * frame.get_n_channels()
+                        return pixels[offset:offset+3]
+                    # OCR cannot distinguish a focus change or palette repaint.
+                    # Wait for selection and focus in the same frame we inspect.
+                    if suffix in ('down', 'focus', 'enter') or palette:
+                        search = suffix == 'focus' or palette is not None
+                        paper, ink = bytes([background])*3, bytes([255-background])*3
+                        if (pixel(190, 270) != ink or pixel(7, 270) != (paper if search else ink)
+                                or pixel(16, 143) != (ink if search else paper)):
+                            if time.monotonic() >= deadline or child.poll() is not None:
+                                frame.savev(str(path), 'png', [], [])
+                                raise RuntimeError((label, suffix, 'selection or focus not painted'))
+                            time.sleep(.05)
+                            continue
                 frame.savev(str(path), 'png', [], [])
                 observed = ''
                 # Text in independent columns can be misread as a single line.
@@ -144,23 +163,12 @@ def capture(binary, out, scale, data, theme=None):
                     if (not geometry or rect[2:] == geometry) and all(
                             term.replace(' ', '') in compact for term in expected):
                         if theme:
-                            background = 255 if theme == 'HighContrast' else 0
-                            pixels = frame.get_pixels()
-                            def pixel(x, y):
-                                x, y = device(x, y)
-                                offset = y * frame.get_rowstride() + x * frame.get_n_channels()
-                                return pixels[offset:offset+3]
                             modal = suffix in ('commands', 'commands-history', 'commands-empty')
                             if modal:
                                 assert pixel(231, rect[3]//(2*scale)) == bytes([background])*3, (label, suffix)
                             else:
                                 assert pixel(rect[2]//scale-10, rect[3]//scale-10) == bytes([background])*3, (label, suffix)
-                            if suffix in ('down', 'focus', 'enter'):
-                                for x_pos, y_pos, focused in [(7, 270, suffix != 'focus'),
-                                                              (16, 143, suffix == 'focus')]:
-                                    shade = 255 - background if focused else background
-                                    assert pixel(x_pos, y_pos) == bytes([shade])*3, (label, suffix, x_pos)
-                            if suffix in ('start', 'down', 'focus', 'enter'):
+                            if suffix in ('start', 'down', 'focus', 'enter') or palette:
                                 for y, selected in [(196, suffix == 'start'), (270, suffix != 'start')]:
                                     shade = 255 - background if selected else background
                                     assert pixel(190, y) == bytes([shade])*3, (label, suffix, y)
@@ -196,6 +204,27 @@ def capture(binary, out, scale, data, theme=None):
             pss = None
         if theme:
             assert size == device(1080, 740), (label, size)
+        if live:
+            import signal
+            x('key', 'Down', 'ctrl+f')
+            image('focus', ['birch', 'pending'])
+            conf = config / 'xsettings.conf'
+            conf.write_text('Net/ThemeName "HighContrastInverse"\n')
+            daemon = subprocess.Popen(['xsettingsd', '-c', conf])
+            try:
+                for name in ('HighContrastInverse', 'HighContrast'):
+                    if name == 'HighContrast':
+                        conf.write_text('Net/ThemeName "HighContrast"\n')
+                        daemon.send_signal(signal.SIGHUP)
+                    image('live-' + name, ['birch', 'pending', 'container'], palette=name)
+                    assert daemon.poll() is None
+                x('type', '--delay', '100', 'cobalt')
+                image('search', ['cobalt', 'microvm'])
+                print(f'{label}: live inverse and return preserved selection and search focus', flush=True)
+            finally:
+                daemon.terminate()
+                daemon.wait(timeout=3)
+            return
         if scale == 1 or theme:
             x('key', 'Down')
             image('down', ['birch', 'pending', 'container'])
@@ -259,6 +288,7 @@ def arguments(argv):
     drill = parser.add_mutually_exclusive_group()
     drill.add_argument('--orca', action='store_true', help='require spoken selection and search focus via Orca')
     drill.add_argument('--contrast', action='store_true', help='check GTK high contrast and inverse at 1x and 2x')
+    drill.add_argument('--live-contrast', action='store_true', help='switch GTK themes with xsettingsd on the private display')
     parser.add_argument('out', type=Path)
     parser.add_argument('binary', type=Path, nargs='+')
     return parser.parse_args(argv)
@@ -295,7 +325,10 @@ def exercise(argv):
     for binary in args.binary:
         malformed=subprocess.run([binary.resolve()],input=b'{',capture_output=True,timeout=5)
         assert malformed.returncode != 0
-        if args.contrast:
+        if args.live_contrast:
+            for scale in (1, 2):
+                capture(binary.resolve(), args.out, scale, data, 'HighContrast', live=True)
+        elif args.contrast:
             for theme in ('HighContrast', 'HighContrastInverse'):
                 for scale in (1, 2):
                     capture(binary.resolve(), args.out, scale, data, theme)
