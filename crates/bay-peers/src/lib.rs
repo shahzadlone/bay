@@ -29,7 +29,7 @@ use zeroize::Zeroizing;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(
-        "peer note TARGET_UUID CHANNEL < TEXT | file|reference TARGET_UUID CHANNEL CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID [--pending | --exchange EXCHANGE_ID] | cancel TARGET_UUID EXCHANGE_ID | reject SOURCE_UUID EXCHANGE_ID"
+        "peer note TARGET_UUID CHANNEL < TEXT | file|reference TARGET_UUID CHANNEL CHECKPOINT | compare SOURCE_UUID EXCHANGE_ID LOCAL_CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID [--pending | --exchange EXCHANGE_ID] | cancel TARGET_UUID EXCHANGE_ID | reject SOURCE_UUID EXCHANGE_ID"
     )]
     Usage,
     #[error(
@@ -129,6 +129,7 @@ enum Action<'a> {
         kind: policy::Kind,
     },
     AcceptFile(Uuid, Option<&'a str>, Acceptance),
+    Compare(Uuid, &'a str),
     Projected {
         permit: &'a Projection,
         text: Zeroizing<String>,
@@ -187,6 +188,7 @@ where
                 Action::Receive(uuid(id)?, plan)
             }
         }
+        ("compare", [id, checkpoint]) => Action::Compare(uuid(id)?, checkpoint),
         ("cancel", [id]) => Action::Cancel(uuid(id)?),
         ("reject", [id]) => Action::Reject(uuid(id)?),
         ("list", []) => Action::List,

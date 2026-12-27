@@ -347,6 +347,12 @@ fn private_pair_requires_real_vera_and_pinc() -> Result<()> {
     let release = Action::Release(id, input["plan_id"].as_str());
     let staged = pair.act(pair.a, release, now)?;
     assert_eq!(staged["state"], "staged");
+    fs::rename(dir.join("bay-vera"), dir.join("held"))?;
+    assert!(matches!(
+        pair.act(pair.b, Action::Compare(id, "origin"), now),
+        Err(Error::Denied)
+    ));
+    fs::rename(dir.join("held"), dir.join("bay-vera"))?;
     let review = pair.act(pair.b, Action::Receive(id, None), now)?;
     assert_eq!(review["escaped_text"], NOTE.escape_default().to_string());
     let received = pair.act(pair.b, Action::Receive(id, review["plan_id"].as_str()), now)?;

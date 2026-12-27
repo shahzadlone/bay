@@ -46,6 +46,12 @@ impl Queue {
                 ("To", offer.target, "release")
             } else if offer.kind == "files.v1" {
                 ("From", offer.source, "accept-file")
+            } else if offer.kind == "checkpoint-ref.v1" {
+                (
+                    "From",
+                    offer.source,
+                    "compare with a saved point or receive",
+                )
             } else {
                 ("From", offer.source, "receive")
             };

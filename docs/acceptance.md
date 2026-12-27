@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Receiver-local comparison (Partial).** Linux debug
+`f1ab48266fdc36441d1fa3a411423289f3c2bc8da2da68362c4ebfb77da8ad90`.
+The queue PTY compared matching and same-length differing saved files
+after removing the checkout copy. The sender's view did not change.
+Missing points, wrong side, already consumed offers and expiry before
+display refused. Failed output did not consume the offer. The real
+PINC/Vera note test refused Compare before invoking a missing helper,
+then delivered the note normally after the helper was restored.
+
 **X1 · Saved file references (Partial).** Linux debug
 `569bca863e2b5a3d968d06813585c9096712c8dcc9405493a7479bad063c8129`.
 The local peer queue PTY reviewed a saved fingerprint after the working

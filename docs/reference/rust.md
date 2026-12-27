@@ -2862,12 +2862,21 @@ review = "each"
 ```sh
 bay peer --id "$sender" reference "$receiver" compare "$checkpoint"
 bay peer --id "$sender" release "$receiver" "$exchange" --confirm "$release_plan"
+bay peer --id "$receiver" compare "$sender" "$exchange" "$local_checkpoint"
 bay peer --id "$receiver" receive "$sender" "$exchange" -n
 bay peer --id "$receiver" receive "$sender" "$exchange" --confirm "$receive_plan"
 ```
 
-Review `file_bytes` and `file_sha256`. Compare them with your own copy
-before confirming. `bytes` counts the encoded projection, not file size.
+**Compare** is optional. Use a retained ID from `bay checkpoint list`
+in the receiving Bay while the offer is staged, not `latest`.
+`matches` compares the saved bytes at the
+agreed path, not the current checkout, permissions or other files.
+A missing or invalid selection is an error, not a mismatch. The answer
+stays local, reveals neither fingerprint and does not consume the offer.
+As with other peer reviews, expiry or changed grants can retire offers.
+
+**Receive** shows `file_bytes` and `file_sha256` for private review before
+confirmation. `bytes` counts the encoded projection, not file size.
 The controller reads one independent saved project file (up to 32 KiB),
 not the current tree. The offer contains only its length and SHA-256.
 The exchange ID does not grant access to the checkpoint. No file is

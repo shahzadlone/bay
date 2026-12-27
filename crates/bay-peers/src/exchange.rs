@@ -247,6 +247,20 @@ impl Journal {
     }
 }
 
+enum Review<'a> {
+    Release,
+    Receive,
+    Import(crate::Acceptance),
+    Compare(&'a str),
+}
+
+fn selection(root: &Path, id: Uuid, checkpoint: &str, path: &str) -> Result<Zeroizing<Vec<u8>>> {
+    let ws = root.join("workspaces").join(id.to_string());
+    bay_history::saved_file(&ws, checkpoint, path, crate::policy::MAX_BYTES / 2)
+        .map(Zeroizing::new)
+        .map_err(|_| Error::Selection)
+}
+
 pub(crate) struct Consent<'a> {
     pub root: &'a Path,
     pub actor: &'a Endpoint,
@@ -381,10 +395,10 @@ impl Store {
         &mut self,
         consent: &Consent<'_>,
         id: Uuid,
-        release: bool,
+        review: Review<'_>,
         confirm: Option<&str>,
-        file: Option<crate::Acceptance>,
     ) -> Result<Value> {
+        let release = matches!(review, Review::Release);
         let (source, target) = if release {
             (consent.actor, consent.peer)
         } else {
@@ -404,6 +418,9 @@ impl Store {
         if e.expires_at != e.created_at + ttl || self.journal.recorded_at >= e.expires_at {
             return Err(Error::Replay);
         }
+        if matches!(review, Review::Compare(_)) && e.kind != Kind::Reference {
+            return Err(Error::Denied);
+        }
         let receipt = self.authenticate("staged", e)?;
         if !release && record.staged_receipt.as_ref() != Some(&receipt) {
             return Err(Error::Custody);
@@ -420,10 +437,24 @@ impl Store {
         if payload.kind() != e.kind {
             return Err(Error::Custody);
         }
-        if !release && (e.kind == Kind::Files) != file.is_some() {
+        if !release && (e.kind == Kind::Files) != matches!(review, Review::Import(_)) {
             return Err(Error::Denied);
         }
-        if let Some(policy) = file {
+        if let Review::Compare(checkpoint) = review {
+            let Payload::Reference {
+                file_bytes,
+                file_sha256,
+            } = payload
+            else {
+                return Err(Error::Denied);
+            };
+            let path = source.file_path(target, &e.channel, Kind::Reference)?;
+            let local = selection(consent.root, actor, checkpoint, path)?;
+            let mut view = record.view(actor);
+            view["matches"] = (local.len() == file_bytes && digest(&local) == file_sha256).into();
+            return Ok(view);
+        }
+        if let Review::Import(policy) = review {
             let Payload::File { text } = &payload else {
                 return Err(Error::Denied);
             };
@@ -514,11 +545,7 @@ impl Store {
                 kind,
             } => {
                 let path = actor.file_path(peer, channel, kind)?;
-                let ws = consent.root.join("workspaces").join(a.to_string());
-                let bytes = Zeroizing::new(
-                    bay_history::saved_file(&ws, checkpoint, path, crate::policy::MAX_BYTES / 2)
-                        .map_err(|_| Error::Selection)?,
-                );
+                let bytes = selection(consent.root, a, checkpoint, path)?;
                 if kind == Kind::Reference {
                     return self.prepare(
                         actor,
@@ -540,10 +567,11 @@ impl Store {
                     },
                 )
             }
-            Action::Release(id, plan) => self.review(consent, id, true, plan, None),
-            Action::Receive(id, plan) => self.review(consent, id, false, plan, None),
+            Action::Release(id, plan) => self.review(consent, id, Review::Release, plan),
+            Action::Receive(id, plan) => self.review(consent, id, Review::Receive, plan),
+            Action::Compare(id, point) => self.review(consent, id, Review::Compare(point), None),
             Action::AcceptFile(id, plan, policy) => {
-                self.review(consent, id, false, plan, Some(policy))
+                self.review(consent, id, Review::Import(policy), plan)
             }
             Action::Cancel(id) | Action::Reject(id) => {
                 let record = self.journal.items.get_mut(&id).ok_or(Error::Replay)?;

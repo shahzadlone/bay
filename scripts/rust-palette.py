@@ -1626,16 +1626,40 @@ ttl_seconds = 120
     ref = out['exchange_id']
     assert ref.encode() not in snapshot(b, b'Visible decisions: 0')
     run('peer', '--id', a, 'release', b, ref, '--confirm', out['plan_id'])
-    queue = snapshot(b, ref.encode(), b'checkpoint-ref.v1', b'receive -n')
+    queue = snapshot(b, ref.encode(), b'checkpoint-ref.v1', b'compare', b'receive -n')
     for data in (queue, run('peer', 'pending', '--id', b), run('peer', 'list', a, '--exchange', ref, '--id', b)):
         assert sha.encode() not in data and secret not in data and b'share/report' not in data
+    local = root / 'workspaces' / b.decode() / 'project/share/report'
+    compare = ['peer', '--id', b, 'compare', a, ref]
+    device(env, *compare, 'origin', refused=True)
+    local.parent.mkdir()
+    local.write_bytes(secret)
+    same = run('checkpoint', '--id', b)
+    local.write_bytes(secret[::-1])
+    different = run('checkpoint', '--id', b)
+    local.unlink()
+    local.parent.rmdir()
     before = run('checkpoint', 'list', '--id', b)
+    sender_view = run('peer', '--id', a, 'list', b, '--exchange', ref)
+    with open('/dev/full', 'wb') as blocked:
+        failed = subprocess.run([bay, *compare, same], cwd=base, env=env, stdout=blocked,
+                                stderr=subprocess.PIPE, timeout=5)
+        assert failed.returncode == 1 and b'decision recorded' not in failed.stderr
+    device(env, *compare, 'latest', refused=True)
+    for checkpoint, expected in [(same, True), (different, False)]:
+        report = json.loads(run(*compare, checkpoint))
+        assert report['matches'] is expected and report['state'] == 'staged'
+        assert not {'file_bytes', 'file_sha256', 'path', 'plan_id'} & report.keys()
+    assert run('peer', '--id', a, 'list', b, '--exchange', ref) == sender_view
+    device(env, 'peer', 'compare', b, ref, point, '--id', a, refused=True)
+    device(env, *compare, same, '--confirm', out['plan_id'], refused=True)
     device(env, 'peer', 'accept-file', a, ref, '-n', '--id', b, refused=True)
     receive = ['peer', '--id', b, 'receive', a, ref]
     review = json.loads(run(*receive, '-n'))
     assert review['file_sha256'] == sha and review['path'] == 'share/report'
     assert not {'hex', 'escaped_text', 'checkpoint'} & review.keys()
     assert json.loads(run(*receive, '--confirm', review['plan_id']))['state'] == 'received'
+    device(env, *compare, same, refused=True)
     assert not (root / 'workspaces' / b.decode() / 'project/share').exists()
     assert run('checkpoint', 'list', '--id', b) == before
 

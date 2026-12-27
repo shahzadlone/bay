@@ -246,6 +246,40 @@ fn successful_pairwise_review_persists_the_publication_second() -> Result<()> {
 }
 
 #[test]
+fn expired_reference_withholds_the_comparison_result() -> Result<()> {
+    let p = Pair::new();
+    for (id, peer, direction) in [(p.a, p.b, "out"), (p.b, p.a, "in")] {
+        let channel = policy(peer, direction, direction, 256, 60)
+            .replace("note.v1", "checkpoint-ref.v1")
+            + "path = \"share/report\"\n";
+        p.configure(id, 2, &channel);
+        let ws = p.ws(id);
+        fs::create_dir(ws.join("project/share"))?;
+        fs::write(ws.join("project/share/report"), "same")?;
+        bay_history::save(&ws, "origin", None, Some(3))?;
+    }
+    let out = p.act(
+        p.a,
+        Action::File {
+            channel: "review",
+            checkpoint: "origin",
+            kind: policy::Kind::Reference,
+        },
+        100,
+    )?;
+    let id = uuid(out["exchange_id"].as_str().unwrap())?;
+    let compare = || Action::Compare(id, "origin");
+    assert!(matches!(p.act(p.b, compare(), 100), Err(Error::Replay)));
+    p.act(p.a, Action::Release(id, out["plan_id"].as_str()), 101)?;
+    let clock = Cell::new(159);
+    let result =
+        Host::lock(p.root.path(), &p.ws(p.b), p.a)?.execute(compare(), || Ok(clock.replace(160)));
+    assert!(matches!(result, Err(Error::Replay)));
+    assert_eq!(p.act(p.b, Action::List, 160)?[0]["state"], "expired");
+    Ok(())
+}
+
+#[test]
 fn expiry_at_delivery_or_display_retires_custody_before_returning() -> Result<()> {
     for released in [false, true] {
         let p = Pair::new();
