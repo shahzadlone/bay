@@ -9,7 +9,7 @@ use std::num::NonZeroU64;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
-use rustix::fs::{self as sys, CWD, FlockOperation, Mode, OFlags, RenameFlags};
+use rustix::fs::{self as sys, FlockOperation, Mode, OFlags, RenameFlags};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -644,7 +644,8 @@ impl Stage {
     // or a publication rename that has not reached both directories yet.
     fn observe(&mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Progress> {
         if self.published {
-            self.sync_publication(plan)?;
+            let parent = self.publication_parent(plan)?;
+            sync_publication(&parent, &self.dir, plan.id)?;
         } else {
             self.payload.sync_all()?;
         }
@@ -742,26 +743,41 @@ impl Stage {
 
     fn finish(mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<()> {
         self.verify_complete(plan, args, key)?;
+        let parent = self.publication_parent(plan)?;
         sys::renameat_with(
             &self.dir,
             PAYLOAD,
-            CWD,
-            plan.out.path(),
+            &parent,
+            plan.out.path().file_name().ok_or(Error::Output)?,
             RenameFlags::NOREPLACE,
         )?;
         self.published = true;
         // Rename changes ctime, so metadata cannot prove the first published
         // generation still contains the bytes authenticated before rename.
-        self.sync_publication(plan)?;
+        sync_publication(&parent, &self.dir, plan.id)?;
         self.verify_complete(plan, args, key)
+            .map_err(|_| Error::TransferPublished(plan.id))
     }
 
-    fn sync_publication(&self, plan: &Plan) -> Result<()> {
-        // A retry may have arrived just after rename, before either fsync.
-        File::open(plan.out.path().parent().ok_or(Error::Output)?)?.sync_all()?;
-        self.dir.sync_all()?;
-        Ok(())
+    fn publication_parent(&self, plan: &Plan) -> Result<File> {
+        let parent = File::from(sys::openat(
+            &self.dir,
+            "..",
+            OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        plan.out.check_parent(&parent)?;
+        Ok(parent)
     }
+}
+
+// A retry may have arrived just after rename, before either fsync.
+fn sync_publication(parent: &File, journal: &File, id: Uuid) -> Result<()> {
+    let installed = parent.sync_all();
+    let removed = journal.sync_all();
+    installed
+        .and(removed)
+        .map_err(|_| Error::TransferPublished(id))
 }
 
 #[derive(Serialize)]
@@ -1020,6 +1036,14 @@ fn preview(plan: Plan<'_>, args: &Args, key: &[u8; 32]) -> Result<Outcome> {
     })
 }
 
+pub(super) fn report(root: &Path, args: &Args) -> Result<()> {
+    let outcome = transfer(root, args)?;
+    crate::report(&outcome).map_err(|err| match outcome {
+        Outcome::Progress(progress) if !args.dry_run => Error::TransferReply(progress.transfer_id),
+        _ => err,
+    })
+}
+
 pub(super) fn transfer(root: &Path, args: &Args) -> Result<Outcome> {
     let key = storage::key(&args.key)?;
     let plan = Plan::new(root, args)?;
@@ -1061,6 +1085,29 @@ fn copy(root: &Path, args: &Args, key: &[u8; 32], plan: Plan<'_>) -> Result<Prog
 #[cfg(test)]
 mod tests {
     use super::{CHUNK, required_chunk};
+
+    #[test]
+    fn transfer_sync_failure_reports_the_existing_publication() -> crate::Result<()> {
+        use rustix::fs::{Mode, OFlags, open};
+        use std::fs::File;
+        let lab = tempfile::tempdir()?;
+        let dest = lab.path().join("copy");
+        let journal = lab.path().join("journal");
+        std::fs::create_dir(&journal)?;
+        let payload = journal.join("payload");
+        std::fs::write(&payload, b"sealed")?;
+        std::fs::rename(&payload, &dest)?;
+        let id = uuid::Uuid::new_v4();
+        let parent = File::open(lab.path())?;
+        let dir = File::open(&journal)?;
+        let bad = File::from(open(&journal, OFlags::PATH, Mode::empty())?);
+        assert!(
+            matches!(super::sync_publication(&parent,&bad,id),Err(crate::Error::TransferPublished(reported)) if reported==id)
+        );
+        super::sync_publication(&parent, &dir, id)?;
+        assert_eq!(std::fs::read(dest)?, b"sealed");
+        Ok(())
+    }
 
     #[test]
     fn whole_copy_admission_includes_the_journal_even_for_a_bounded_step() -> crate::Result<()> {

@@ -144,6 +144,14 @@ pub enum Error {
     Space,
     #[error("transfer ID, source generation, destination or private staging does not match")]
     Transfer,
+    #[error(
+        "Transfer destination published but final verification or durability uncertain. Preserve both files and the journal. Inspect with the same inputs and --resume {0} --inspect."
+    )]
+    TransferPublished(Uuid),
+    #[error(
+        "Transfer reply lost. Keep the journal. Check progress with the same paths, key and pin and --resume {0} --inspect before copying more."
+    )]
+    TransferReply(Uuid),
     #[error("transfer exceeds the authorized chunk range")]
     ProgressLimit,
     #[error("transfer chunk failed its length or checksum check; staging not published")]
@@ -675,7 +683,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 report(&verified)
             }
         }
-        Command::Transfer(args) => report(&resume::transfer(root, &args)?),
+        Command::Transfer(args) => resume::report(root, &args),
         Command::Rekey {
             key,
             new_key,

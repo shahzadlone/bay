@@ -1901,6 +1901,13 @@ does not repair, copy or publish. Repeat any original `--sha256` pin.
 
 `--max-chunks` counts additional 1 MiB chunks. `--bytes-per-second 4194304` limits new ciphertext writes to 4 MiB/s for this invocation, not reads, verification, metadata or other transfers. Repeat the flag to keep the limit on resume. Omit it for unrestricted copying.
 
+**Lost progress output?** Keep the journal and use the ID from stderr
+or the UUID you saved before Begin. Repeat only the same paths, key and
+original digest pin with `--resume ID --inspect`. Do not include a write
+limit or Cancel for this check. Inspect can confirm publication without
+authorizing more writes. If durability is uncertain, preserve the source
+and verify the destination before relying on it.
+
 **Retry without extending the copy.** Use `--through-chunk 5` instead of `--max-chunks 5` for an absolute ceiling. Repeating Resume with the same ceiling rechecks the first five chunks without copying a sixth. Raise the ceiling to continue, or omit it to finish. A lower ceiling never removes earlier progress. A partially written chunk counts only after verification, and a fully staged file needs a ceiling covering its final chunk to publish. Repeat the ceiling on every invocation; it is not a persistent quota. You can combine it with the rate limit, not with Inspect, Repair or Cancel.
 
 If a launcher might lose the **first** response, generate and persist a fresh UUID before starting and pass `--begin UUID`. Retry with the same UUID, key, archive and output. Once the journal exists, repeating Begin only inspects it, even if the first call paused. IDs are scoped to the destination directory, not a global registry. Use `--resume UUID` to continue copying.
@@ -1958,6 +1965,10 @@ transfer ID and verify the destination before trusting it. Likewise,
 `staged` requires the destination to remain unoccupied.
 
 For a trusted host UI, launch `bay adapter transfer --resume TRANSFER_ID --key KEY --out DEST ARCHIVE` over private framed stdio. Require `transfer_inspect_v1` and call `Client::inspect_transfer` with the trusted registry owner and transfer UUID. Only the launcher chooses paths; the client cannot supply new paths, resume the copy or run workspace actions on this pipe. The regular `bay adapter` does not offer this capability. A failed observation is not evidence of zero progress or permission to start over.
+
+A framed transfer reply of `lost` can mean the destination was published
+but its directory sync or final verification failed. Keep the journal
+and inspect again. Do not start a second transfer or infer a byte count.
 
 **Delegate bounded progress.** Only for a copy started with the same archive pin, the operator can instead launch `bay adapter advance --resume TRANSFER_ID --sha256 SHA --key KEY --out DEST ARCHIVE`. Require `transfer_advance_v1` explicitly at connection time. Inspect first, then pass the trusted owner and that observation to `Client::advance_transfer`. Each request can write at most one additional 1 MiB chunk and the final request publishes the verified copy. A fully staged copy needs just publication. The client can repeat requests to finish the entire copy, but cannot start another, change paths, repair or cancel. Close the pipe to stop delegating; an in-flight step may finish.
 

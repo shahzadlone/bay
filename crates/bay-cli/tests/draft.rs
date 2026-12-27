@@ -8658,6 +8658,85 @@ fn full_checks_cover_data_reachable_only_from_restore_receipts() {
 }
 
 #[test]
+fn lost_transfer_replies_allow_inspection_without_authorizing_more_work() {
+    let f = Fixture::new();
+    fs::set_permissions(f._dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let ws = f.enroll();
+    fs::write(ws.join("project/content"), vec![17; 1_100_000]).unwrap();
+    f.ok(&["keygen", "../key"]);
+    let receipt = f.json(&[
+        "export",
+        "--key",
+        "../key",
+        "--out",
+        "../archive",
+        "--verify",
+    ]);
+    let pin = receipt["backup_sha256"].as_str().unwrap();
+    for cancel in [false, true] {
+        let id = uuid::Uuid::new_v4().to_string();
+        let out = if cancel {
+            "../cancelled"
+        } else {
+            "../completed"
+        };
+        let args = [
+            "transfer",
+            "--key",
+            "../key",
+            "--out",
+            out,
+            "--sha256",
+            pin,
+            "../archive",
+        ];
+        let lose = |flags: &[&str]| {
+            let result = Command::new(env!("CARGO_BIN_EXE_bay"))
+                .env_clear()
+                .env("BAY_HOME", &f.root)
+                .current_dir(&f.src)
+                .args(args)
+                .args(flags)
+                .stdout(
+                    fs::OpenOptions::new()
+                        .write(true)
+                        .open("/dev/full")
+                        .unwrap(),
+                )
+                .output()
+                .unwrap();
+            let err = String::from_utf8_lossy(&result.stderr);
+            assert!(
+                !result.status.success() && err.contains(&format!("--resume {id} --inspect")),
+                "{err}"
+            );
+            assert!(!err.contains(pin) && !err.contains("../archive"));
+        };
+        lose(&["--begin", &id, "--through-chunk", "1"]);
+        let inspect = || f.json(&[&args[..], &["--resume", &id, "--inspect"]].concat());
+        let paused = inspect();
+        assert_eq!(paused["phase"], "paused");
+        assert_eq!(paused["verified_bytes"], 1 << 20);
+        assert_eq!(paused["copied_bytes"], 0);
+        assert!(!f.src.join(out).exists());
+        if cancel {
+            lose(&["--resume", &id, "--cancel"]);
+            assert_eq!(inspect()["phase"], "cancelled");
+            assert!(!f.src.join(out).exists());
+        } else {
+            lose(&["--resume", &id]);
+            let complete = inspect();
+            assert_eq!(complete["phase"], "complete");
+            assert_eq!(complete["copied_bytes"], 0);
+            assert_eq!(
+                fs::read(f.src.join(out)).unwrap(),
+                fs::read(f.src.join("../archive")).unwrap()
+            );
+        }
+    }
+}
+
+#[test]
 fn compare_export_checks_unsaved_files_home_and_history_without_updating_receipts() {
     let f = Fixture::new();
     let base = f._dir.path();

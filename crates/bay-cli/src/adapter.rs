@@ -442,6 +442,7 @@ fn transfer_request(
         }
         Ok(None) => State::Stale,
         Err(bay_transfer::Error::ProgressLimit) => State::PolicyDenied,
+        Err(bay_transfer::Error::TransferPublished(_)) => State::Lost,
         Err(_) => State::SetupFailed,
     }
 }

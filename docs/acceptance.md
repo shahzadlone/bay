@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Resumable copy replies (Partial).** Linux debug
+`1e8ec1f188112d87984ca701e736b395cc006450394aee1717d8dabec8d6b9b3`.
+Seven transfer and three CLI/adapter cases passed. Lost replies to
+`/dev/full` at pause, cancel and publication identified the correct
+Inspect command without printing private paths or the pin. Inspect
+reported zero new bytes. A separate `O_PATH` sync failure retained the
+published file and reported its transfer UUID. The framed adapter cases
+covered reconnection and bounded advancement, not an injected sync failure
+through a running pipe or an independent client host.
+
 **R1 · Lost registry publication reply (Partial).** Linux debug
 `ca9fb078cf863746334419f50608bc72ee18a5739f1512f64c275c034ea85e64`.
 `published_group_survives`, `lost_group_fork_reply` and `whole_group_fork`
