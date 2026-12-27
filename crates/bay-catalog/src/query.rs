@@ -600,7 +600,10 @@ pub(crate) fn compare_unapplied(root: &Path, changed: Uuid, cursor: u64) -> Resu
     assert!(before.observations.is_empty());
     assert_eq!(before.cursor, cursor);
     assert!(
-        matches!(&historic.observations[..], [row] if row.id == changed && row.sequence == 1 && row.dirty == Some(1) && row.profiles.is_none())
+        matches!(&historic.observations[..], [row] if row.id == changed && row.sequence == 1
+            && row.dirty == Some(u64::MAX)
+            && row.profiles.as_ref().is_some_and(|p| p.changed == u32::MAX)
+            && row.policy.as_ref().is_some_and(|p| p.generation == u64::MAX))
     );
     let mut options = Options {
         unapplied: true,

@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Approved settings and dense projection (Partial).** Debug Bay
+`25e1dc8ae3c84681060e9378e1e39faefface8b6ea451db2b6f3be99dad8b457`
+kept the previous generation and lock digest through an unapproved edit,
+then sampled the new lock after refresh. A private native DefraDB test
+replayed a page of 24 signed v9 records with every sample selected and
+wide counters, followed by a plain record and another observed revision.
+Two fresh stores returned the first and latest settings correctly within
+the unchanged 2 KiB record and 64 KiB response limits. This is local
+operator evidence, not replication or proof of policy enforcement.
+
 **X2 · Restore observations (Partial).** Debug Bay
 `d6433f12eb2ecda8fea721df363c28b296172e18c2f5ff02ace3fcbe4984ac25`
 verified a Trial preimage after discard and paired Reset, while in-place

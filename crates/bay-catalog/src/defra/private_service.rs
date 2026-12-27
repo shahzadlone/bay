@@ -132,6 +132,65 @@ fn private_defra_release_refusal() -> Result<()> {
     Ok(())
 }
 
+// A short v1 page cannot expose overflow of the response budget after the
+// signed JSON is escaped into a GraphQL string. Exercise every optional field.
+fn dense_sample() -> crate::Samples {
+    let uuid = || Uuid::new_v4().to_string();
+    let protected = uuid();
+    let created_at = 1_700_000_000;
+    crate::Samples {
+        policy: Some(crate::Policy {
+            generation: u64::MAX,
+            lock_sha256: "a".repeat(64),
+        }),
+        barrier: Some(crate::Barrier::Container),
+        git: Some(crate::Git::Repo {
+            dirty_paths: u64::MAX,
+            tracking: Some(crate::Tracking {
+                ahead: u64::MAX,
+                behind: u64::MAX,
+            }),
+        }),
+        recovery: Some(crate::Recovery {
+            latest: uuid(),
+            protected,
+            retained: usize::MAX,
+            export: crate::Export::Recorded {
+                verified_unix_seconds: created_at,
+                generation_matches_export: false,
+                index_matches_export: Some(false),
+            },
+        }),
+        verified_point: Some(crate::VerifiedPoint {
+            history_id: uuid(),
+            id: uuid(),
+            created_at,
+            cause: "apply-matched".into(),
+            coverage: "workspace".into(),
+            protected: false,
+            pinned: false,
+        }),
+        verified_receipt: Some(crate::VerifiedReceipt {
+            history_id: uuid(),
+            id: uuid(),
+            created_at,
+            source: crate::ReceiptSource::Selected { point: uuid() },
+        }),
+        profiles: Some(crate::Profiles {
+            pinned: u32::MAX,
+            current: u32::MAX,
+            changed: u32::MAX,
+            unavailable: u32::MAX,
+            revision: Some(crate::ProfileRevision {
+                approved: "b".repeat(64),
+                head: crate::ProfileHead::Published {
+                    sha256: "c".repeat(64),
+                },
+            }),
+        }),
+    }
+}
+
 #[test]
 #[ignore = "opt-in pinned native DefraDB projection; see bay-catalog crate docs"]
 fn private_defra_scoped_projection() -> Result<()> {
@@ -154,8 +213,8 @@ fn private_defra_scoped_projection() -> Result<()> {
     let first = env::var("BAY_PROOF_STAGE").unwrap() == "first";
     if first {
         let id = Uuid::new_v4().to_string();
-        for count in 1..=PAGE {
-            observe(root, &id, "running", Some(count as u64))?;
+        for _ in 0..PAGE {
+            crate::observe_draft(root, &id, Some(u64::MAX), dense_sample())?;
         }
         observe(root, &Uuid::new_v4().to_string(), "unknown", None)?;
     }
@@ -163,6 +222,8 @@ fn private_defra_scoped_projection() -> Result<()> {
     assert!(matches!(verify(root, &snapshot, None), Err(Error::Stale)));
     let plan = preview(root, &snapshot)?;
     assert_eq!(plan.missing as u64, snapshot.cursor);
+    assert_eq!(plan.missing_policy, PAGE + usize::from(!first));
+    assert_eq!(plan.missing_verified_receipts, plan.missing_policy);
     assert!(matches!(verify(root, &snapshot, None), Err(Error::Stale)));
     if first {
         // An interrupted replay left the last document but not its predecessors.
