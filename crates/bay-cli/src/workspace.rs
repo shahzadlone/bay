@@ -520,6 +520,9 @@ fn create(
     store::private(&base)?;
     let storage = File::open(&base)?;
     let source = opt.from.as_ref().map(|p| path(root, p)).transpose()?;
+    if source.is_some() && !opt.live {
+        check_copy_tool()?;
+    }
     let binding = opt
         .bind
         .as_ref()
@@ -836,7 +839,7 @@ fn create(
         bay_history::save(&ws, "origin", None, locked.checkpoints.limit())?;
     } else if let Some(src) = &workspace.source {
         require!(path(root, src)? == *src, "source changed during review");
-        copy_project(src, &project)?;
+        copy_project(src, &project, std::process::Stdio::null())?;
         bay_history::save_origin_copy(&ws, src, locked.checkpoints.limit())?;
     } else {
         bay_history::save(&ws, "origin", None, locked.checkpoints.limit())?;
@@ -869,14 +872,33 @@ fn create(
     Ok(Some(id))
 }
 
-pub(crate) fn copy_project(src: &Path, project: &Path) -> Result<()> {
-    let status = Command::new("/usr/bin/cp")
+const COPY_TOOL: &str = "/usr/bin/cp";
+
+pub(crate) fn check_copy_tool() -> Result<()> {
+    use rustix::fs::{Access, AtFlags, CWD, accessat};
+    require!(
+        Path::new(COPY_TOOL).is_file()
+            && accessat(CWD, COPY_TOOL, Access::EXEC_OK, AtFlags::EACCESS).is_ok(),
+        "Draft copy requires executable /usr/bin/cp on the host; install GNU coreutils"
+    );
+    Ok(())
+}
+
+pub(crate) fn copy_project(src: &Path, project: &Path, stdin: std::process::Stdio) -> Result<()> {
+    let status = Command::new(COPY_TOOL)
+        .stdin(stdin)
         .env_clear()
         .args(["--archive", "--one-file-system", "--reflink=auto", "--"])
         .arg(src.join("."))
         .arg(project)
-        .status()?;
-    require!(status.success(), "could not make an independent copy");
+        .status()
+        .map_err(|e| {
+            crate::Error::Refused(format!("Cannot run host {COPY_TOOL} for Draft copy: {e}"))
+        })?;
+    require!(
+        status.success(),
+        "Draft copy failed ({status}); check GNU coreutils at /usr/bin/cp, file permissions and free space"
+    );
     Ok(())
 }
 

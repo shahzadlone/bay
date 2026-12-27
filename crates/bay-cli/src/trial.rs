@@ -830,6 +830,7 @@ fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approva
         "promotion already recorded; recover the original workspace"
     );
     workspace::unique(root, &name, None)?;
+    workspace::check_copy_tool()?;
     let project = ws.join("project");
     let digest = bay_history::fingerprint(&project)?;
     let details = json!({"action":"promote","trial":trial.id,"workspace":id,"name":name,"project":digest,"effect":"Entire current project including generated and ignored files. Fresh offline Draft, new Beginning and empty home. Trial locked until discarded."});
@@ -840,15 +841,9 @@ fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approva
     let stage = scratch.payload();
     let result = stage.join("project");
     store::dir(&result)?;
-    let status = std::process::Command::new("/usr/bin/cp")
-        .stdin(scratch.copy_guard()?)
-        .env_clear()
-        .args(["--archive", "--one-file-system", "--reflink=auto", "--"])
-        .arg(project.join("."))
-        .arg(&result)
-        .status()?;
+    workspace::copy_project(&project, &result, scratch.copy_guard()?.into())?;
     require!(
-        status.success() && bay_history::fingerprint(&result)? == digest,
+        bay_history::fingerprint(&result)? == digest,
         "promotion copy mismatch"
     );
     initialize(root, &stage, id, &name)?;

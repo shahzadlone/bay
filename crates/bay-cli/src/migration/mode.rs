@@ -175,7 +175,7 @@ fn stage(
     } else {
         let copy = dir.join("project");
         store::dir(&copy)?;
-        workspace::copy_project(host, &copy)?;
+        workspace::copy_project(host, &copy, std::process::Stdio::null())?;
         require!(
             bay_history::fingerprint(host)? == bay_history::fingerprint(&copy)?,
             "original changed while staging Draft"
@@ -222,6 +222,9 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         .source
         .as_deref()
         .ok_or_else(|| Error::Refused("mode switch needs an enrolled original".into()))?;
+    if !live {
+        workspace::check_copy_tool()?;
+    }
     let _registry = store::lock(root)?;
     let _wip = crate::wip::transition_guard(root, cfg.id, opt.confirm.is_some())?;
     require!(

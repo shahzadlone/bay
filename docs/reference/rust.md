@@ -6,6 +6,13 @@ Start with a **disposable, synthetic project**. This is a separate binary from t
 
 ### Which executable do I need?
 
+Copying a folder into a Draft, switching Live to Draft and promoting a
+Trial need GNU coreutils at `/usr/bin/cp` **on the host**. Review checks
+for an executable file without running it. Actual copying needs archive,
+one-filesystem and automatic reflink support; an ordinary copy is used
+where reflinks aren't available. A failed copy doesn't switch to Live.
+Empty enrollment and Live enrollment don't need this helper.
+
 For a Process shell, build **only the Rust host**. `make build` is the separate Go microVM workflow. No guest image, Go, KVM, OMP or model service is required to try the Rust shell. On unprivileged x86-64 Linux, check the pinned Rust 1.85.1 compiler from the checkout (not just `cargo --version`), Bubblewrap 0.13.1, user namespaces, cgroup v2 and the seccomp development files (`libseccomp-dev` and `pkg-config` on Debian). Managed wrappers may select their own compiler.
 
 ```bash
