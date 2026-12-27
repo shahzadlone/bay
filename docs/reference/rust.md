@@ -4238,6 +4238,15 @@ is local to this journal, not a wall-clock time or proof of continuity.
 No continuation is issued. Do not combine `--at` with `--after`, `--since`
 or `--max-age-ms`. This is an inspection, not a Restore.
 
+For a clock cutoff, use `bay catalog query --at-ms "$unix_ms" --json`
+instead. Copy `observed_at_ms` from a prior observation. This includes
+**all** events at that millisecond; the highest sequence wins for each
+Bay. `as_of_ms` echoes the cutoff and `as_of_sequence` gives the last
+included journal position (zero before the first record). Later samples
+can change a repeated time lookup. If signed timestamps ever move
+backwards anywhere in the journal, use `--at` instead. Timestamps reflect
+the recording host's clock, not independent proof of when work changed.
+
 **Reconnect without skipping a replaced journal.** Save `continuation`
 from a successful JSON response, including one with no matching rows.
 Keep the same `--id`, `--defra` selection and optional filter

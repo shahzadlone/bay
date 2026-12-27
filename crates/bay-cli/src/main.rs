@@ -245,7 +245,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay sealed audit [--unknown | --inventory | --budget REVISION]   inspect custody and attempts
   bay observe [--git] [--barrier] [--recovery] [--profiles]   opt into journal v2 / v3 / v4 / v5 respectively
   bay catalog query [--git-review | --recovery-review | --profile-review | --unapplied] [--defra] [--json]   last observations, not live status
-  bay catalog query --at SEQUENCE [--id UUID]   historical observations through this journal position
+  bay catalog query (--at SEQUENCE | --at-ms UNIX_MS) [--id UUID]   historical observations through this point
   bay catalog rebuild --defra [-n | --confirm PLAN]   preview or submit missing observations
   bay keygen FILE
   bay verify --key KEY [--sha256 DIGEST] [--receipt] ARCHIVE

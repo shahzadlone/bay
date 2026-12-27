@@ -26,6 +26,9 @@ pub(crate) struct Options {
     /// Last observation per workspace through this inclusive journal sequence.
     #[arg(long, conflicts_with_all = ["after", "since", "max_age_ms"])]
     at: Option<u64>,
+    /// Last observations through this inclusive Unix millisecond.
+    #[arg(long, conflicts_with_all = ["at", "after", "since", "max_age_ms"])]
+    at_ms: Option<u64>,
     /// Return updates after this local journal cursor.
     #[arg(long, default_value_t = 0)]
     after: u64,
@@ -68,6 +71,8 @@ struct Report {
     cursor: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     as_of_sequence: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    as_of_ms: Option<u64>,
     continuation: Option<String>,
     unknown: usize,
     observations: Vec<Row>,
@@ -144,7 +149,8 @@ fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report
         source: if options.defra { "defra" } else { "journal" },
         scope: "operator",
         cursor: snapshot.cursor,
-        as_of_sequence: options.at,
+        as_of_sequence: snapshot.as_of_sequence,
+        as_of_ms: options.at_ms,
         continuation: snapshot.continuation,
         unknown,
         observations,
@@ -331,6 +337,7 @@ fn query(root: &Path, options: &Options) -> Result<Report> {
             recovery_review: options.recovery_review,
             profile_review: options.profile_review,
             at: options.at,
+            at_ms: options.at_ms,
             since,
         }),
     )?;
@@ -359,6 +366,9 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
     if options.json {
         println!("{}", serde_json::to_string(&result)?);
     } else {
+        if let Some(ms) = result.as_of_ms {
+            println!("Time cutoff: {ms} Unix ms (inclusive)");
+        }
         if let Some(at) = result.as_of_sequence {
             println!(
                 "{} | historical through sequence {at} | verified cursor {} | unknown {} | not live",
@@ -471,6 +481,17 @@ pub(crate) fn compare_unapplied(root: &Path, changed: Uuid, cursor: u64) -> Resu
     )?;
     assert_eq!(historic.cursor, cursor);
     assert!(historic.continuation.is_none());
+    let before = query(
+        root,
+        &Options {
+            at_ms: Some(0),
+            defra: true,
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(before.as_of_sequence, Some(0));
+    assert!(before.observations.is_empty());
+    assert_eq!(before.cursor, cursor);
     assert!(
         matches!(&historic.observations[..], [row] if row.id == changed && row.sequence == 1 && row.dirty == Some(1) && row.profiles.is_none())
     );

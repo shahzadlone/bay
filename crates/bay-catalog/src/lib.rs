@@ -142,7 +142,11 @@ pub enum Error {
     #[error("historical sequence must be between 1 and the current journal cursor")]
     Position,
     #[error(
-        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog rebuild --defra [--dry-run | --confirm PLAN] [--json]"
+        "observation timestamps moved backwards; inspect by journal sequence with --at instead"
+    )]
+    TimeOrder,
+    #[error(
+        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog rebuild --defra [--dry-run | --confirm PLAN] [--json]"
     )]
     Usage,
 }

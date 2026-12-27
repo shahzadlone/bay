@@ -595,6 +595,19 @@ fn barrier_observation_is_explicit_and_does_not_repeat_an_old_sample() {
     let historic = f.json(&["catalog", "query", "--at", "1", "--json"]);
     assert_eq!(historic["as_of_sequence"], 1);
     assert_eq!(historic["cursor"], 4);
+    let at = current()["observed_at_ms"].to_string();
+    let timed = f.json(&["catalog", "query", "--at-ms", &at, "--json"]);
+    assert_eq!(timed["as_of_ms"].to_string(), at);
+    assert_eq!(timed["as_of_sequence"], 4);
+    assert_eq!(timed["observations"][0]["sequence"], 4);
+    assert!(timed["continuation"].is_null());
+    assert!(
+        f.ok(&["catalog", "query", "--at-ms", "0"])
+            .contains("historical through sequence 0")
+    );
+    for flag in ["--at", "--after", "--since", "--max-age-ms"] {
+        f.bad(&["catalog", "query", "--at-ms", &at, flag, "1"]);
+    }
     assert!(historic["continuation"].is_null());
     assert_eq!(historic["observations"][0]["barrier"], "process");
     assert!(historic["observations"][0].get("git").is_none());

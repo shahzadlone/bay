@@ -190,6 +190,7 @@ pub(crate) struct Snapshot {
     pub cursor: u64,
     pub continuation: Option<String>,
     pub audience: Option<String>,
+    pub as_of_sequence: Option<u64>,
     pub latest: BTreeMap<Uuid, Observation>,
     pub documents: Vec<Document>,
 }
@@ -332,6 +333,20 @@ pub(crate) fn append(
     dirty: Option<u64>,
     samples: Samples,
 ) -> Result<()> {
+    append_with_clock(root, id, phase, dirty, samples, now_ms)
+}
+
+trait Clock: FnOnce() -> Result<u64> {}
+impl<T> Clock for T where T: FnOnce() -> Result<u64> {}
+
+fn append_with_clock(
+    root: &Path,
+    id: &str,
+    phase: &str,
+    dirty: Option<u64>,
+    samples: Samples,
+    clock: impl Clock,
+) -> Result<()> {
     let Samples {
         git,
         barrier,
@@ -370,7 +385,7 @@ pub(crate) fn append(
         id,
         phase,
         dirty,
-        observed_at_ms: now_ms()?,
+        observed_at_ms: clock()?,
         predecessor,
         git,
         barrier,
@@ -385,11 +400,14 @@ pub(crate) fn append(
     publish(root, &destination, &serde_json::to_vec(&record)?, &dir)
 }
 
-fn empty(project: bool) -> Result<Snapshot> {
+fn empty(project: bool, at_ms: Option<u64>) -> Result<Snapshot> {
     if project {
         Err(Error::Empty)
     } else {
-        Ok(Snapshot::default())
+        Ok(Snapshot {
+            as_of_sequence: at_ms.map(|_| 0),
+            ..Default::default()
+        })
     }
 }
 
@@ -406,6 +424,7 @@ pub(crate) struct Selection<'a> {
     pub profile_review: bool,
     pub since: Option<(u64, &'a str)>,
     pub at: Option<u64>,
+    pub at_ms: Option<u64>,
 }
 
 pub(crate) fn replay(
@@ -416,6 +435,8 @@ pub(crate) fn replay(
 ) -> Result<Snapshot> {
     let since = selection.as_ref().and_then(|s| s.since);
     let at = selection.as_ref().and_then(|s| s.at);
+    let at_ms = selection.as_ref().and_then(|s| s.at_ms);
+    let historical = at.is_some() || at_ms.is_some();
     let path = root.join(JOURNAL);
     let lock = match directory(&path, false) {
         Ok(dir) => dir,
@@ -426,11 +447,10 @@ pub(crate) fn replay(
             if at.is_some() {
                 return Err(Error::Position);
             }
-            return if since.is_some() {
-                Err(Error::Continuation)
-            } else {
-                empty(project)
-            };
+            if since.is_some() {
+                return Err(Error::Continuation);
+            }
+            return empty(project, at_ms);
         }
         Err(e) => return Err(e),
     };
@@ -442,23 +462,35 @@ pub(crate) fn replay(
         return Err(Error::Continuation);
     }
     if cursor == 0 {
-        return empty(project);
+        return empty(project, at_ms);
     }
     let key = signing_key(root, false)?.verifying_key();
     // Immutable prefix: no writer lock across the replay or optional service I/O.
     drop(lock);
     let mut snapshot = Snapshot {
         cursor,
+        as_of_sequence: at.or_else(|| at_ms.map(|_| 0)),
         audience: project.then(|| format!("operator:{}", hex::encode(key.as_bytes()))),
         ..Default::default()
     };
     let mut predecessor = None;
+    let mut previous_ms = 0;
     for sequence in 1..=cursor {
         let (record, digest) = verified(&path, sequence, &key)?;
         if record.observation.predecessor != predecessor {
             return Err(Error::Integrity);
         }
-        if let Some(scope) = selection.as_ref().filter(|_| at.is_none()) {
+        if let Some(cutoff) = at_ms {
+            let observed = record.observation.observed_at_ms;
+            if observed < previous_ms {
+                return Err(Error::TimeOrder);
+            }
+            if observed <= cutoff {
+                snapshot.as_of_sequence = Some(sequence);
+            }
+            previous_ms = observed;
+        }
+        if let Some(scope) = selection.as_ref().filter(|_| !historical) {
             let previous = since.filter(|(position, _)| *position == sequence);
             if sequence == cursor || previous.is_some() {
                 let mut hash = Sha256::new();
@@ -501,9 +533,66 @@ pub(crate) fn replay(
             });
         }
         // History bounds the result only, never signature or projection verification.
-        if at.is_none_or(|position| sequence <= position) {
+        if snapshot
+            .as_of_sequence
+            .is_none_or(|position| sequence <= position)
+        {
             snapshot.latest.insert(workspace, record.observation);
         }
     }
     Ok(snapshot)
+}
+
+#[cfg(test)]
+#[test]
+fn time_snapshots_include_all_ties_and_refuse_a_reversed_clock() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let id = Uuid::new_v4();
+    let add = |ms, count| {
+        append_with_clock(
+            root,
+            &id.to_string(),
+            "stopped",
+            Some(count),
+            Samples::default(),
+            || Ok(ms),
+        )
+    };
+    let through = |ms| {
+        replay(
+            root,
+            false,
+            Some(id),
+            Some(Selection {
+                at_ms: Some(ms),
+                at: None,
+                since: None,
+                unapplied: false,
+                git_review: false,
+                profile_review: false,
+                recovery_review: false,
+            }),
+        )
+    };
+    assert_eq!(through(0)?.as_of_sequence, Some(0));
+    add(100, 1)?;
+    add(100, 2)?;
+    add(101, 3)?;
+    assert!(through(99)?.latest.is_empty());
+    let tied = through(100)?;
+    assert_eq!(tied.as_of_sequence, Some(2));
+    assert_eq!(tied.latest[&id].dirty, Some(2));
+    assert_eq!(through(101)?.latest[&id].dirty, Some(3));
+    append_with_clock(
+        root,
+        &Uuid::new_v4().to_string(),
+        "stopped",
+        None,
+        Samples::default(),
+        || Ok(99),
+    )?;
+    assert!(matches!(through(100), Err(Error::TimeOrder)));
+    assert_eq!(read(root, false, None)?.latest[&id].dirty, Some(3));
+    Ok(())
 }
