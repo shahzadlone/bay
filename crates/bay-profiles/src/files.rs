@@ -42,15 +42,25 @@ pub(super) fn regular(meta: &Metadata) -> Result<()> {
 
 impl Dir {
     pub fn open(path: &Path) -> Result<Self> {
-        let mut file = File::open("/")?;
-        for part in std::path::absolute(path)?.components() {
+        // A private registry may sit below a searchable but non-listable
+        // parent (0711). Only the selected directory needs a readable fd.
+        let path = std::path::absolute(path)?;
+        let mut parts = path.components();
+        let Some(Component::Normal(leaf)) = parts.next_back() else {
+            return Err(Error::Invalid("invalid directory path"));
+        };
+        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
+        let mut parent = at::open("/", flags, Mode::empty())?;
+        for part in parts {
             match part {
                 Component::RootDir | Component::CurDir => continue,
-                Component::Normal(leaf) => file = directory(&file, Path::new(leaf))?,
+                Component::Normal(name) => {
+                    parent = at::openat(&parent, name, flags, Mode::empty())?
+                }
                 _ => return Err(Error::Invalid("invalid directory path")),
             }
         }
-        Self::checked(file)
+        Self::checked(directory(&parent.into(), Path::new(leaf))?)
     }
 
     fn checked(file: File) -> Result<Self> {

@@ -20,6 +20,28 @@ fn workspace() -> TempDir {
     ws
 }
 
+#[test]
+fn private_home_under_search_only_parent() -> Result<()> {
+    let base = private();
+    let parent = base.path().join("accounts");
+    let ws = parent.join("operator");
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(ws.join("home"))?;
+    symlink(&parent, base.path().join("alias"))?;
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o111))?;
+    let result = verify_pins(&ws, &[]);
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o700))?;
+    result?;
+    assert!(verify_pins(&base.path().join("alias/operator"), &[]).is_err());
+    assert!(verify_pins(&parent.join("../accounts/operator"), &[]).is_err());
+    fs::set_permissions(&ws, fs::Permissions::from_mode(0o777))?;
+    assert!(verify_pins(&ws, &[]).is_err());
+    Ok(())
+}
+
 fn put(dir: &Path, path: &str, text: &str) -> PathBuf {
     let path = dir.join(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
