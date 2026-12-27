@@ -350,6 +350,13 @@ Hover previews the full consequence without selecting it. Click to focus, then E
 
 A connection menu ignores input while the terminal reports it is unfocused. To approve a handoff or the last writer's `on_detach = "stop"` prompt, the current writer must press plain **y** with the complete question visible. If the window is too small or changes size during review, the writer keeps control. Resize and retry with Ctrl-]. A declined handoff needs a new request.
 
+While attached, a **Ctrl-]** byte inside a reported bracketed paste
+stays in the pasted text. It cannot open a handoff prompt or leave Watch.
+Watch discards the paste. The writer forwards it to the application;
+this does not make pasted commands safe. If a paste is interrupted before
+its end marker and detach stops responding, use a separate host terminal
+to inspect `bay terminals` and Stop if necessary.
+
 If the terminal reports a paste or loss of focus, the host cancels
 the review. Press **Esc** to return to the application. Bay asks the
 terminal to report both events; terminals without bracketed paste

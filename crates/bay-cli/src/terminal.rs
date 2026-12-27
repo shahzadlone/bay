@@ -254,6 +254,58 @@ impl Drop for Raw {
     }
 }
 
+// Paste delimiters can span reads. Only interpret a detach key outside
+// a reported paste; the writer receives the original input unchanged.
+#[derive(Default)]
+struct DetachKey {
+    pasting: bool,
+    matched: usize,
+}
+
+impl DetachKey {
+    fn position(&mut self, input: &[u8]) -> usize {
+        for (i, &byte) in input.iter().enumerate() {
+            if !self.pasting && byte == 0x1d {
+                self.matched = 0;
+                return i;
+            }
+            let marker = if self.pasting {
+                b"\x1b[201~"
+            } else {
+                b"\x1b[200~"
+            };
+            if byte == marker[self.matched] {
+                self.matched += 1;
+                if self.matched == marker.len() {
+                    self.pasting = !self.pasting;
+                    self.matched = 0;
+                }
+            } else {
+                self.matched = usize::from(byte == marker[0]);
+            }
+        }
+        input.len()
+    }
+}
+
+#[test]
+fn detach_requires_a_key_outside_paste_even_across_split_delimiters() {
+    let data = b"\x1b[20\x1b[200~a\x1d\x1b[201x\x1d\x1b\x1b[201~\x1b[200~\x1d\x1b[201~\x1d";
+    for width in 1..=data.len() {
+        let mut key = DetachKey::default();
+        let mut sent = 0;
+        for part in data.chunks(width) {
+            let count = key.position(part);
+            sent += count;
+            if count < part.len() {
+                break;
+            }
+        }
+        assert_eq!(sent, data.len() - 1);
+        assert_eq!(key.position(b"abc\x1d"), 3);
+    }
+}
+
 pub(crate) fn attach(
     mut stream: UnixStream,
     watch: bool,
@@ -286,6 +338,7 @@ pub(crate) fn attach(
     // A completed primary can still have output in the socket. Stop sending
     // input once the writer closes, but drain the display before the outcome.
     let mut draining = false;
+    let mut detach = DetachKey::default();
     loop {
         if !watch && !draining {
             let now = tty::size()?;
@@ -310,7 +363,7 @@ pub(crate) fn attach(
             if n == 0 {
                 break;
             }
-            let len = buf[..n].iter().position(|b| *b == 0x1d).unwrap_or(n);
+            let len = detach.position(&buf[..n]);
             if !watch && len != 0 {
                 let [a, b, c, d] = (len as u32).to_be_bytes();
                 if !send_frame(&mut stream, &[1, a, b, c, d], &buf[..len])? {

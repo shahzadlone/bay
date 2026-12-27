@@ -541,6 +541,9 @@ def exercise(bay, base, runsc):
             expect(viewing, watch_title)
             assert b'input disabled' in viewing.captured and b'Ctrl-] to leave' in viewing.captured
             viewing.send(b'echo leaked > mistake\r')
+            viewing.send(b'\x1b[200~\x1dy\r\x1b[201~')
+            current.step(b"\x1b[200~p='a\x1db'; echo paste-size=${#p}\x1b[201~\r", b'paste-size=3')
+            expect(viewing, b'paste-size=3')
             current.send(br"printf '\033]52;c;YWJj\007\033]2;private\007visible=%s\n' ok" + b'\r')
             expect(current, b'visible=ok')
             expect(viewing, b'visible=ok')

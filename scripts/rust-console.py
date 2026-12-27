@@ -558,6 +558,9 @@ def live_stop(bay, base, env, ident, run):
             for interrupt in (b'\x1b[200~y\x1b[201~', b'\x1b[O'):
                 interrupted = connect(b'request ' + occupied.split()[1])
                 assert census()['request_pending']
+                writer_step(b"\x1b[200~p='a\x1dy'; echo paste-size=${#p}\x1b[201~\r", b'paste-size=3')
+                held = census()
+                assert held['writer'] and held['request_pending']
                 writer_step(b'\x1d', b'Hand control')
                 writer_step(interrupt, b'Review cancelled')
                 assert b'request declined' in response(interrupted)

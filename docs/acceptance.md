@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**D4 · Pasted detach key (Partial).** Linux debug
+`833a2288ff336fe4745e3cfd8f51eeff485d7980a448481abf12413055e3971f`.
+Eleven terminal tests, `rust-entry-exit.py` and `rust-console.py
+--stop-review` passed in private PTYs. A bracketed Ctrl-] followed by
+`y` reached Bash as data while the writer retained control and the
+request stayed pending. Watch ignored the paste. Ordinary detach still
+entered review. Unframed input is indistinguishable from typing.
+
 **D0/D2 · Interrupted registration (Partial).** Linux debug
 `29745a55569a7f7708e8bce3ade9a81b4018fe2c63bbda69029edac5876f8c08`.
 Six Draft tests and `rust-settings-crash.py` workspace kit and published
