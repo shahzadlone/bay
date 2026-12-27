@@ -70,7 +70,7 @@ def accessibility(pid):
     return sorted({role for _, role in accessible_nodes(pid)})
 
 
-def check_guide(pid, workspace, template):
+def check_guide(pid, workspace, template, *, all_commands=False):
     import gi
     gi.require_version('Atspi', '2.0')
     from gi.repository import Atspi
@@ -81,12 +81,25 @@ def check_guide(pid, workspace, template):
                   if role != 'entry' and 'Text' in node.get_interfaces()]
         # WebKit exposes both the code element and its text child.
         commands = {text for text in labels if text.startswith('bay ')}
-        if (f'{workspace} · {ident}' in labels and '1 of 5 commands' in labels
-                and commands == {template.format(ident)}):
+        count = 5 if all_commands else 1
+        if (f'{workspace} · {ident}' in labels and f'{count} of 5 commands' in labels
+                and len(commands) == count and template.format(ident) in commands
+                and all(ident in cmd for cmd in commands)):
             return
         if time.monotonic() >= deadline:
             raise RuntimeError(('command reference', workspace, labels))
         time.sleep(.1)
+
+
+def wait_for_library(pid):
+    deadline = time.monotonic() + 4
+    while True:
+        fields = [node.get_name() for node, role in accessible_nodes(pid) if role == 'entry']
+        if fields == ['Find a workspace by name or UUID']:
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(('workspace search not restored', fields))
+        time.sleep(.05)
 
 
 def capture(binary, out, scale, data, theme=None, live=False):
@@ -141,6 +154,13 @@ def capture(binary, out, scale, data, theme=None, live=False):
                         return pixels[offset:offset+3]
                     # OCR cannot distinguish a focus change or palette repaint.
                     # Wait for selection and focus in the same frame we inspect.
+                    if suffix.startswith('returned-') and (
+                            pixel(20, 196) != bytes([255-background])*3
+                            or pixel(20, 270) != bytes([background])*3):
+                        if time.monotonic() >= deadline:
+                            raise RuntimeError((label, suffix, 'library not repainted'))
+                        time.sleep(.05)
+                        continue
                     if suffix in ('down', 'focus', 'enter') or palette:
                         search = suffix == 'focus' or palette is not None
                         paper, ink = bytes([background])*3, bytes([255-background])*3
@@ -163,10 +183,9 @@ def capture(binary, out, scale, data, theme=None, live=False):
                     if (not geometry or rect[2:] == geometry) and all(
                             term.replace(' ', '') in compact for term in expected):
                         if theme:
-                            modal = suffix in ('commands', 'commands-history', 'commands-empty')
-                            if modal:
+                            if suffix in ('commands', 'commands-history', 'commands-empty'):
                                 assert pixel(231, rect[3]//(2*scale)) == bytes([background])*3, (label, suffix)
-                            else:
+                            elif not suffix.startswith('commands-'):
                                 assert pixel(rect[2]//scale-10, rect[3]//scale-10) == bytes([background])*3, (label, suffix)
                             if suffix in ('start', 'down', 'focus', 'enter') or palette:
                                 for y, selected in [(196, suffix == 'start'), (270, suffix != 'start')]:
@@ -272,6 +291,28 @@ def capture(binary, out, scale, data, theme=None, live=False):
             image('history', ['beginning', 'protected'])
             x('key', 'Page_Up', 'Page_Up')
             image('overview', ['uuid', 'process'])
+            if binary.name == 'bay-inspector-tauri':
+                for height in (470, 380):
+                    shape = device(660, height)
+                    x('windowsize', '--sync', window, *map(str, shape))
+                    x('key', 'ctrl+k')
+                    dialog = f'commands-{height}'
+                    image(dialog, ['host command', 'git and run status'], shape)
+                    x('key', *(['Page_Down'] * 6))
+                    image(dialog + '-end', ['configuration', 'config explain'], shape)
+                    check_guide(child.pid, 'atlas', 'bay config explain --id {}', all_commands=True)
+                    x('key', 'Escape')
+                    wait_for_library(child.pid)
+                    image('returned-end-' + str(height), ['uuid', 'process'], shape)
+                    x('key', 'ctrl+k', *(['Page_Down'] * 6))
+                    image(dialog + '-reopened', ['configuration', 'config explain'], shape)
+                    x('key', *(['Page_Up'] * 6))
+                    image(dialog + '-top', ['host command', 'git and run status'], shape)
+                    x('type', '--delay', '100', 'memory')
+                    check_guide(child.pid, 'atlas', 'bay resources {}')
+                    x('key', 'Escape')
+                    wait_for_library(child.pid)
+                    image('returned-' + str(height), ['uuid', 'process'], shape)
         print(json.dumps(dict(renderer=label, mapped_ms=mapped, size=size, pss_kib=pss,
                               bytes=binary.stat().st_size, atspi_roles=accessibility(child.pid))), flush=True)
     finally:

@@ -81,6 +81,7 @@ function showGuide(row) {
       return section;
     }));
     examples.scrollTop = 0;
+    guide.scrollTop = 0;
   }
   find.value = "";
   find.oninput = filterExamples;
@@ -88,6 +89,15 @@ function showGuide(row) {
   guide.showModal();
   find.focus();
 }
+guide.addEventListener("keydown", event => {
+  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.key !== "PageDown" && event.key !== "PageUp") return;
+  event.preventDefault();
+  // Short windows scroll the whole dialog instead of a nested results region.
+  const pane = getComputedStyle(examples).overflowY === "visible" ? guide : examples;
+  const delta = event.key === "PageDown" ? 1 : -1;
+  pane.scrollBy(0, delta * pane.clientHeight * 0.8);
+});
 byId("dismiss").addEventListener("click", () => guide.close());
 
 function inspect({ captured, rows }) {

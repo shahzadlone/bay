@@ -597,6 +597,8 @@ The reader drill uses synthetic data only. It checks Orca's speech output log, n
 
 **Live GTK changes · Partial.** WebKitGTK `ff14405535d71b8f2b888e9c0fde43d4f33a6340dd3aa409dd063f304a44b433` passed `--contrast` and `--live-contrast` at 1× and 2×. The latter needs `xsettingsd` on the private X display. With Birch selected and focus in search, the drill switched to inverse and back, checked the outlines and selection in the rendered frames, then filtered to Cobalt without refocusing. The data remains a frozen snapshot.
 
+**Command guide paging · Partial.** WebKitGTK `e1ba05117d9413b9029fb84e5e2b89c8f7397cf42dbcf37c6eac455b94268ed8` passed the default 1× and both contrast drills at 1× and 2×. At 660×470 and 660×380 logical pixels, Page Down reached Configuration, AT-SPI verified its full command and selected UUID, and Escape returned to the workspace overview. A second opening verified Page Up and immediate filtering from the keyboard.
+
 ### Local file offers · process death
 
 [Peer interruption drill](../scripts/rust-peer-crash.py) with `--bay target/debug/bay` in an unprivileged private scope (GDB, debug symbols): killed the accepting process before directory exchange, just afterwards and before the peer decision was published. In both Draft and Live, the old and new trees were distinguishable, no extra registry-root scratch directory survived, and repeated receipt inspection reconciled to zero or one import as appropriate. Fresh review and confirmation produced exactly one reversible receipt, preserved Beginning and rejected replay. Undo removed the added file and kept an unrelated file. Six local process-death cases, not power-loss or remote-device evidence.
