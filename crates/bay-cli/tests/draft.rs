@@ -4082,18 +4082,39 @@ fn profile_head_changes_require_review_for_each_follower() {
         report["observations"][0]["profiles"].clone()
     };
     f.bad(&["observe", "--profiles", "--profiles", "--id", "left"]);
+    let review = || f.json(&["catalog", "query", "--profile-review", "--json"]);
+    for filter in ["--git-review", "--recovery-review", "--unapplied"] {
+        f.bad(&["catalog", "query", "--profile-review", filter]);
+    }
     assert_eq!(sample()["current"], 1);
+    let clean = review();
+    assert_eq!(clean["observations"], serde_json::json!([]));
+    let since = clean["continuation"].as_str().unwrap();
+    f.bad(&["catalog", "query", "--recovery-review", "--since", since]);
     publish("set nonumber\n");
     assert_eq!(
         sample(),
         serde_json::json!({"pinned":0,"current":0,"changed":1,"unavailable":0})
     );
     assert!(f.ok(&["catalog", "query"]).contains("0 current, 1 changed"));
+    let delta = f.json(&[
+        "catalog",
+        "query",
+        "--profile-review",
+        "--since",
+        since,
+        "--json",
+    ]);
+    assert_eq!(delta["observations"][0]["profiles"]["changed"], 1);
     f.ok(&["observe", "--id", "left"]);
     assert!(
         f.json(&["catalog", "query", "--json"])["observations"][0]
             .get("profiles")
             .is_none()
+    );
+    assert!(
+        f.ok(&["catalog", "query", "--profile-review"])
+            .contains("Profiles not sampled")
     );
     let pinned = f.ok(&["config", "explain", "--preferences", "--id", "left"]);
     let frozen: toml::Table = toml::from_str(&pinned).unwrap();
@@ -4121,6 +4142,10 @@ fn profile_head_changes_require_review_for_each_follower() {
         report["observations"][0]["profiles"],
         serde_json::json!({"pinned":1, "current":0, "changed":0, "unavailable":0})
     );
+    let pending = review();
+    let rows = pending["observations"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["profiles"]["unavailable"], 1);
     fs::rename(saved, head).unwrap();
     for name in ["left", "right"] {
         assert_eq!(f.json(&["plan", name])["settings_review"], "pending");

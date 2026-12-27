@@ -20,6 +20,9 @@ pub(crate) struct Options {
     /// Include unsampled recovery, missing comparisons and settings or index drift.
     #[arg(long, conflicts_with_all = ["unapplied", "git_review"])]
     recovery_review: bool,
+    /// Include changed or unavailable followed heads and missing samples.
+    #[arg(long, conflicts_with_all = ["unapplied", "git_review", "recovery_review"])]
+    profile_review: bool,
     /// Return updates after this local journal cursor.
     #[arg(long, default_value_t = 0)]
     after: u64,
@@ -65,6 +68,10 @@ struct Report {
     observations: Vec<Row>,
 }
 
+fn needs_profile_review(sample: Option<&journal::Profiles>) -> bool {
+    sample.is_none_or(|p| p.changed != 0 || p.unavailable != 0)
+}
+
 fn needs_recovery_review(sample: Option<&journal::Recovery>) -> bool {
     !matches!(
         sample.map(|r| r.export),
@@ -108,6 +115,9 @@ fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report
                 return None;
             }
             if options.recovery_review && !needs_recovery_review(observation.recovery.as_ref()) {
+                return None;
+            }
+            if options.profile_review && !needs_profile_review(observation.profiles.as_ref()) {
                 return None;
             }
             Some(Row {
@@ -308,6 +318,7 @@ fn query(root: &Path, options: &Options) -> Result<Report> {
             unapplied: options.unapplied,
             git_review: options.git_review,
             recovery_review: options.recovery_review,
+            profile_review: options.profile_review,
             since,
         }),
     )?;
@@ -356,6 +367,8 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
                     "  Profiles: {} pinned; followed heads: {} current, {} changed, {} unavailable",
                     p.pinned, p.current, p.changed, p.unavailable
                 );
+            } else if options.profile_review {
+                println!("  Profiles not sampled");
             }
             if let Some(recovery) = row.recovery {
                 use journal::Export;
@@ -454,6 +467,11 @@ pub(crate) fn compare_unapplied(root: &Path, changed: Uuid, cursor: u64) -> Resu
     assert_eq!(review.observations.len(), 2);
     assert!(review.observations.iter().any(|row| row.recovery.is_none()));
     options.recovery_review = false;
+    options.profile_review = true;
+    let review = query(root, &options)?;
+    assert_eq!(review.observations.len(), 2);
+    assert!(review.observations.iter().any(|row| row.profiles.is_none()));
+    options.profile_review = false;
     options.git_review = true;
     let projected = query(root, &options)?;
     options.defra = false;
@@ -705,6 +723,9 @@ mod tests {
         opts.recovery_review = true;
         assert!(matches!(query(root, &opts), Err(Error::Continuation)));
         opts.recovery_review = false;
+        opts.profile_review = true;
+        assert!(matches!(query(root, &opts), Err(Error::Continuation)));
+        opts.profile_review = false;
         opts.id = None;
         assert!(matches!(query(root, &opts), Err(Error::Continuation)));
         opts.id = Some(selected.clone());

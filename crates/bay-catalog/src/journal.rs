@@ -403,6 +403,7 @@ pub(crate) struct Selection<'a> {
     pub unapplied: bool,
     pub git_review: bool,
     pub recovery_review: bool,
+    pub profile_review: bool,
     pub since: Option<(u64, &'a str)>,
 }
 
@@ -455,8 +456,10 @@ pub(crate) fn replay(
                 let mut hash = Sha256::new();
                 hash.update(b"bay:operator:catalog-continuation:v1\0");
                 hash.update(key.as_bytes());
-                // Preserve all (0), unapplied (1) and Git review (2) tokens.
-                let filter = if scope.recovery_review {
+                // Existing filter tags are part of the continuation format.
+                let filter = if scope.profile_review {
+                    4
+                } else if scope.recovery_review {
                     3
                 } else if scope.git_review {
                     2

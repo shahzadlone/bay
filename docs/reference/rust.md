@@ -4110,6 +4110,13 @@ private replay preview before submitting historical records.
 earlier readers cannot replay this journal. Omission means **not sampled**,
 not zero changes.
 
+`bay catalog query --profile-review` lists the latest observations
+with changed or unavailable followed heads, plus rows with no profile
+sample. A fixed pin alone does not need channel review. The query does
+not read the current channel or list Bays that have never been observed.
+Use `--max-age-ms` to require recent observations. Check proposed settings
+on the selected Bay with `bay config refresh --id "$id" -n`.
+
 **Did my checkpoint history change since export?** Run
 `bay observe --recovery` and then `bay catalog query --id "$id" --json`.
 The optional `recovery` field shows the latest and protected checkpoint
@@ -4212,7 +4219,7 @@ it does not fall back to local results. No peer receives this report.
 **Reconnect without skipping a replaced journal.** Save `continuation`
 from a successful JSON response, including one with no matching rows.
 Keep the same `--id`, `--defra` selection and optional filter
-(`--unapplied`, `--git-review` or `--recovery-review`):
+(`--unapplied`, `--git-review`, `--recovery-review` or `--profile-review`):
 
 ```sh
 bay catalog query --id "$id" --json
