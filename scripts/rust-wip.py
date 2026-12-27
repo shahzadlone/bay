@@ -42,6 +42,10 @@ def exercise(base, bay, live, fmt, cuts):
     def wip(*args):
         return json.loads(run(bay, 'wip', *args, '--id', ident))
 
+    assert wip('list')['latest_receipt'] == 'absent'
+    assert not (root/'wip'/ident).exists()
+    for bad in ('0','01','-1','18446744073709551616'):
+        run(bay,'wip','list','--before',bad,'--id',ident,denied=True)
     assert wip('status')['outcome'] == 'empty'
     history = run(bay, 'checkpoint', 'list', '--id', ident)
     git('rm', '--cached', 'formerly-tracked', cwd=tree)
@@ -158,6 +162,8 @@ end'''
         first.unlink()
         # Simulate a cut after preserving #1, before switching latest.
         first.write_bytes(record.read_bytes())
+        catalog = wip('list')
+        assert catalog['latest_sequence'] == 1 and catalog['archived_candidates'] == [1]
         assert wip('save', '--if-changed')['latest']['sequence'] == 2
         assert wip('save', '--if-changed')['outcome'] == 'unchanged'
         run(bay, 'stop', ident)
@@ -173,9 +179,14 @@ end'''
     assert wip('inspect','2')['save'] == second['latest']
     record.unlink()
     assert wip('status')['outcome'] == 'missing-baseline'
+    catalog = wip('list')
+    assert catalog['latest_receipt'] == 'absent' and catalog['archived_candidates'] == [2,1]
     run(bay,'wip','save','--id',ident,denied=True)
     assert wip('inspect','1')['save'] == receipt
     record.write_bytes(b'damaged')
+    catalog = wip('list')
+    assert catalog['latest_receipt'] == 'unavailable' and catalog['latest_sequence'] is None
+    assert catalog['archived_candidates'] == [2,1]
     assert wip('inspect','1')['save'] == receipt
     record.write_bytes(latest)
     prior = first.read_bytes()
@@ -197,6 +208,22 @@ end'''
     absent = subprocess.run([bay,'wip','inspect','999','--id',ident], env=env, cwd=project,
                             text=True, capture_output=True, timeout=5)
     assert absent.returncode and 'no matching Git recovery receipt' in absent.stderr
+    # Names are candidates only. Even unreadable receipts remain discoverable.
+    numbers = [2**64-1, *range(87, 3, -2), 2, 1]
+    for n in numbers[:-2]:
+        (archive/f'{n}.json').write_text('invalid')
+    (archive/'03.json').write_text('invalid')
+    (archive/'99.json').symlink_to(first)
+    before = set(archive.iterdir())
+    page = wip('list')
+    for offset in range(0,len(numbers),20):
+        assert page['latest_receipt'] == 'recorded' and page['latest_sequence'] == 3
+        assert page['archived_candidates'] == numbers[offset:offset+20] and page['skipped_entries']
+        if offset+20 < len(numbers):
+            assert page['next_before'] == numbers[offset+19]
+            page = wip('list','--before',str(page['next_before']))
+    assert page['next_before'] is None and set(archive.iterdir()) == before
+    assert not wip('list','--before','1')['archived_candidates']
     print(fmt, 'Live' if live else 'Draft', 'verified independent recovery, retained receipts, active save and corruption refusal')
 
 

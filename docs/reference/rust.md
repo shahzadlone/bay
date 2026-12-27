@@ -1853,6 +1853,7 @@ A Git bundle is for recovering the working tree **and its reachable Git history*
 bay wip save --id project
 bay wip status --id project
 bay wip save --id project --if-changed
+bay wip list --id project
 bay wip inspect 1 --id project
 ```
 
@@ -1868,6 +1869,15 @@ git clone --no-local --template= -- "$bundle" recovered
 git -C recovered rev-parse HEAD
 git -C recovered fsck --strict
 ```
+
+**Lost the save number?** `bay wip list` reports the latest receipt
+(`recorded`, `absent` or `unavailable`) separately from up to 20 older
+candidate numbers. A recorded receipt does **not** verify the bundle.
+The archive lists filenames, not validated receipts. `skipped_entries`
+flags unexpected names or file types. If `next_before` is not null, use
+`bay wip list --before NUMBER` with that value for the next page. During
+an interrupted save, the current number can also appear in the archive.
+No remote, publication record or project file is read.
 
 **Need an earlier save?** `bay wip inspect 1` verifies save #1 against
 its own receipt and returns `bundle` and `save`, not a publication

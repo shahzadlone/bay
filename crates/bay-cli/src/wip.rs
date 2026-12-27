@@ -57,7 +57,7 @@ fn hash(file: &mut File) -> Result<String> {
 }
 
 impl Save {
-    fn verify(&self, dir: &Path, cfg: &Config) -> Result<()> {
+    fn validate(&self, cfg: &Config) -> Result<()> {
         require!(
             self.version == 1
                 && self.workspace == cfg.id
@@ -70,6 +70,11 @@ impl Save {
                     .all(|v| hex(v) && v.len() == self.parent.len()),
             "invalid Git recovery receipt"
         );
+        Ok(())
+    }
+
+    fn verify(&self, dir: &Path, cfg: &Config) -> Result<()> {
+        self.validate(cfg)?;
         let mut file = fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -329,6 +334,66 @@ fn archive(dir: &Path, save: &Save) -> Result<()> {
     Ok(())
 }
 
+// Catalog candidates, not verified saves. A damaged pointer must not hide
+// older recovery numbers or trigger reads of arbitrary bundle payloads.
+fn list(dir: Option<&Path>, cfg: &Config, before: Option<u64>) -> Result<()> {
+    const LIMIT: usize = 20;
+    let mut numbers = std::collections::BTreeSet::new();
+    let mut latest = None;
+    let mut unknown = false;
+    let mut skipped = false;
+    if let Some(dir) = dir {
+        let _guard = store::DirectoryLock::Shared.acquire(dir)?;
+        let last = dir.join("latest.json");
+        if workspace::present(&last)? {
+            match receipt_at(&last) {
+                Ok(save) if save.validate(cfg).is_ok() => latest = Some(save.sequence),
+                _ => unknown = true,
+            }
+        }
+        let history = dir.join("history");
+        if workspace::present(&history)? {
+            store::private(&history)?;
+            for item in fs::read_dir(history)? {
+                let item = item?;
+                let Some(seq) = item
+                    .file_name()
+                    .to_str()
+                    .and_then(|s| s.strip_suffix(".json"))
+                    .and_then(|s| number(s).ok())
+                else {
+                    skipped = true;
+                    continue;
+                };
+                if !item.file_type()?.is_file() {
+                    skipped = true;
+                    continue;
+                }
+                if before.is_none_or(|end| seq < end) {
+                    numbers.insert(seq);
+                    if numbers.len() > LIMIT + 1 {
+                        numbers.pop_first();
+                    }
+                }
+            }
+        }
+    }
+    let next = if numbers.len() > LIMIT {
+        numbers.pop_first();
+        numbers.first().copied()
+    } else {
+        None
+    };
+    actions::output(&json!({
+        "latest_receipt": if unknown {"unavailable"} else if latest.is_some() {"recorded"} else {"absent"},
+        "latest_sequence": latest,
+        "archived_candidates": numbers.into_iter().rev().collect::<Vec<_>>(),
+        "next_before":next,
+        "skipped_entries":skipped,
+        "scope":"Receipt pointer and archive names only. Verify each bundle with bay wip inspect NUMBER. No publication check."
+    }))
+}
+
 fn inspect(dir: &Path, cfg: &Config, seq: u64) -> Result<()> {
     let _lock = store::DirectoryLock::Shared.acquire(dir)?;
     let history = dir.join("history");
@@ -405,6 +470,8 @@ pub(crate) fn overview(root: &Path, cfg: &Config) -> Result<String> {
 
 pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let (status, changed) = match args {
+        [s] if s == "list" => (true, false),
+        [s, f, _] if s == "list" && f == "--before" => (true, false),
         [s, ..] if matches!(s.as_str(), "publish" | "schedule") => (true, false),
         [s] if s == "unschedule" => (true, false),
         [s, f, _] if s == "tick" && f == "--policy" => (false, true),
@@ -414,8 +481,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         [s, f] if s == "save" && f == "--if-changed" => (false, true),
         _ => {
             return Err(Error::Refused(
-                "use bay wip status, inspect NUMBER, save, publish, schedule, tick or unschedule"
-                    .into(),
+                "use bay wip status, list [--before NUMBER], inspect NUMBER, save, publish, schedule, tick or unschedule".into(),
             ));
         }
     };
@@ -426,6 +492,16 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     );
     let shelf = root.join("wip");
     let dir = shelf.join(cfg.id.to_string());
+    if args[0] == "list" {
+        let before = args.get(2).map(|s| number(s)).transpose()?;
+        for path in [&shelf, &dir] {
+            if !workspace::present(path)? {
+                return list(None, cfg, before);
+            }
+            store::private(path)?;
+        }
+        return list(Some(&dir), cfg, before);
+    }
     for path in [&shelf, &dir] {
         if status {
             if !workspace::present(path)? {

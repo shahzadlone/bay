@@ -121,6 +121,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay trial cleanup [UUID {-n | --confirm PLAN}]  find or finish interrupted discards
   bay trial cleanup --staged [UUID {-n | --confirm PLAN}]  recover interrupted staging
   bay wip save [--if-changed] | status   verified local Git bundle, separate from checkpoints
+  bay wip list [--before NUMBER]          find earlier Git save numbers
   bay wip inspect NUMBER                  verify one retained local Git save
   bay wip publish --account SLOT --label LABEL (-n | --confirm PLAN)   create a private WIP ref
   bay wip schedule --account SLOT --prefix daily- --interval-seconds 300 (-n | --confirm PLAN)

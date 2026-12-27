@@ -597,20 +597,25 @@ fn trials(root: &Path, row: &Value) -> Result<String> {
 
 fn wip(root: &Path, row: &Value) -> Result<String> {
     let unavailable = |_| {
-        crate::Error::Refused(
-            "Git WIP unavailable. Refresh and inspect in a private host shell.".into(),
-        )
+        crate::Error::Refused("Git WIP unavailable. Refresh and reselect the workspace.".into())
     };
     let _registry = crate::store::DirectoryLock::Shared
         .acquire(root)
         .map_err(unavailable)?;
     let cfg = current(root, row).map_err(unavailable)?;
-    let report = crate::wip::overview(root, &cfg).map_err(unavailable)?;
+    let report = match crate::wip::overview(root, &cfg) {
+        Ok(report) => report,
+        Err(error @ crate::Error::Busy(_)) => return Err(unavailable(error)),
+        Err(_) => "Git WIP unavailable. Inspect local receipts in a private host shell.".into(),
+    };
     require!(
         current(root, row).map_err(unavailable)? == cfg,
         "Workspace changed. Refresh first."
     );
-    Ok(format!("Bay: {}\n{report}", cfg.id))
+    Ok(format!(
+        "Bay: {}\n{report}\nEarlier saves: bay wip list --id {}",
+        cfg.id, cfg.id
+    ))
 }
 
 fn tools(root: &Path, row: &Value) -> Result<String> {

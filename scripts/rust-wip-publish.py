@@ -148,6 +148,10 @@ max_ttl_seconds = 600
         wip('save')
         shelf = root / 'wip' / wid
         old_baseline = (shelf / 'latest.json').read_bytes()
+        (shelf / 'latest.json').write_text('private-damage')
+        for plain in (True, False):
+            inspect(b'Git WIP unavailable', b'bay wip list --id ' + wid.encode(), plain=plain)
+        (shelf / 'latest.json').write_bytes(old_baseline)
         inspect(b'Local save #1 verified', b'No recorded attempt', b'Recurring policy: none')
         fd = os.open(shelf, os.O_DIRECTORY)
         try:
@@ -164,6 +168,7 @@ max_ttl_seconds = 600
         (project / 'data').write_text('approved')
         saved = wip('save')['latest']
         assert wip('inspect', '1')['save']['sequence'] == 1 and not server.requests
+        assert wip('list')['archived_candidates'] == [1] and not server.requests
         wip(*publish, 'first', '--confirm', stale, denied=True)
         preview = wip(*publish, 'first', '-n')
         ref = f'refs/heads/bay-wip/{wid}/first'
@@ -262,7 +267,8 @@ max_ttl_seconds = 600
             path.write_bytes(saved_record)
             assert wip('status')['publication'] == 'attempted-unconfirmed'
         baseline.unlink()
-        inspect(b'Missing baseline', b'Do not resend')
+        inspect(b'Missing baseline', b'Do not resend', b'bay wip list')
+        assert wip('list')['latest_receipt'] == 'absent'
         for remove_summary in (False, True):
             if remove_summary:
                 summary.unlink()
