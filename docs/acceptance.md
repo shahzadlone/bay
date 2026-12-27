@@ -6,6 +6,34 @@
 
 ## Development checks outside the frozen kit
 
+**Candidate-bound supplemental costs**
+
+Use a quiet Linux machine with an isolated systemd scope. This checks
+local repeatability, **not** distribution trust or D6. Review the hashes
+against independently trusted artifacts before running the second command.
+Do not accept a fresh review automatically after any change or refusal.
+
+```sh
+cost() {
+  systemd-run --user --scope --quiet -p Delegate=yes -p MemoryMax=10G \
+    -p MemorySwapMax=0 -p TasksMax=2048 \
+    python3 -IB scripts/rust-cost-evidence.py --bay "$bay" "$@"
+}
+cost --case batch --review
+cost --case batch --expect "$plan_id"
+```
+
+Use `--case tools --mib 1` for executable sharing, or `--case repeated`
+or `--case varied` with a trusted standalone `--sysroot` for interactive
+edits. Repeat identical options on both calls. Batch without a sysroot
+can omit incremental compilation. Compare only like fixtures. The review
+binds the candidate, drivers, named executables, selected compiler inputs,
+sample count and local scope settings. It does not pin the entire OS or
+dynamic libraries. A completed run reports before/after admission readings
+and checks for remaining processes. No report means no result. Inspect any
+retained lab privately before cleanup. Never combine these measurements
+with daily-control receipts.
+
 **D2/W5 · Interrupted conversation key rotation (Partial).** Linux x86-64
 debug `0e592b6ea4f2574f4d49264c4f737e38171fa928073853ea3a05ecd7326efb31`.
 Both `managed_key_rotation` cases and all eight `rust-settings-crash.py

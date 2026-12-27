@@ -86,14 +86,19 @@ def blocks(root):
     return sum(path.lstat().st_blocks * 512 for path in [root, *root.rglob('*')])
 
 
-def compiler(sysroot, dest):
-    # A private copy: never bind or hard-link a developer's toolchain.
+def compiler_files(sysroot):
     libs = Path('lib/rustlib/x86_64-unknown-linux-gnu/lib')
     files = [sysroot / 'bin/rustc', *(sysroot / 'lib').glob('libLLVM*'),
              *(sysroot / 'lib').glob('librustc_driver-*.so'), *(sysroot / libs).glob('*.rlib')]
     for path in files:
         if not path.is_file() or not path.resolve().is_relative_to(sysroot):
             raise RuntimeError('expected a standalone Linux Rust sysroot')
+        yield path
+
+
+def compiler(sysroot, dest):
+    # A private copy: never bind or hard-link a developer's toolchain.
+    for path in compiler_files(sysroot):
         target = dest / path.relative_to(sysroot)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(path, target)
