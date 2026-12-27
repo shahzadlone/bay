@@ -943,7 +943,29 @@ bay checkpoint verify --all --key "$keys/session"
 bay checkpoint verify --all --key "$keys/session" --ancestry --id recovered
 ```
 
-`--all` checks the entire chosen history, including Restore Undo data. At least one session must exist, and **every** saved session must open with its assigned key and adapter context. A failed check gives no partial success report. If you changed adapters or working directories, run the ordinary keyless `verify --all` for file integrity, then check each session point individually with its original key. Add `--adapter pi --cwd project:/` or `--adapter omp --cwd project:/backend` if the original entry has since changed. `--ancestry` checks the fork’s source history instead of its current saves. None of these checks verifies an independent backup.
+`--all` checks the entire chosen history, including Restore Undo data. At least one session must exist, and **every** saved session must open with its assigned key and adapter context. A failed check gives no partial success report. `--ancestry` checks the fork’s source history instead of its current saves. None of these checks verifies an independent backup.
+
+For a single checkpoint, choose either `--include-session` for local
+custody or `--key FILE` for an explicit key. Combining them is only
+valid for `--all` with both kinds of conversation.
+
+**Changed harnesses or working directories?** Give the original context
+for each exception to the current entry. For example, after moving from Pi
+at the root to OMP in `backend`:
+
+```sh
+bay checkpoint verify --all --include-session \
+  --adapter omp --cwd project:/backend \
+  --point-context "$earlier=pi:project:/"
+```
+
+Repeat `--point-context` for each exception. With a shell entry, map
+every saved conversation or supply a default `--adapter` and `--cwd`
+for those left unmapped. Each assignment must match one retained
+conversation. Duplicate, unmatched and unused explicit defaults fail.
+Bay never guesses a different adapter, directory or key. Context hints
+can be combined with the recovery key assignments below. Verification
+does not change the active entry or select a different conversation.
 
 **Several generations, same adapter and directory?** Use the exact checkpoint IDs from the chosen history. Assign each older conversation its own key, repeating the file if necessary:
 

@@ -53,7 +53,7 @@ struct Review {
 #[derive(Parser)]
 #[command(name = "bay checkpoint verify")]
 struct Verify {
-    #[arg(required_unless_present = "all", conflicts_with = "all")]
+    #[arg(required_unless_present = "all", conflicts_with_all = ["all", "managed_key", "point_key", "point_context"])]
     point: Option<String>,
     #[arg(long)]
     all: bool,
@@ -63,6 +63,8 @@ struct Verify {
     managed_key: Option<PathBuf>,
     #[arg(long, requires_all = ["all", "key"], conflicts_with_all = ["include_session", "managed_key"], value_name = "POINT=FILE")]
     point_key: Vec<String>,
+    #[arg(long, requires = "all", value_name = "POINT=ADAPTER:project:/PATH")]
+    point_context: Vec<String>,
     #[arg(long)]
     include_session: bool,
     #[arg(long)]
@@ -227,9 +229,13 @@ impl Operation {
         match self {
             Self::Verify => {
                 let opts = verify.expect("verification parsed before locking");
+                require!(
+                    opts.all || !opts.include_session || opts.key.is_none(),
+                    "for one checkpoint choose --include-session or --key, not both"
+                );
                 if opts.key.is_none() && !opts.include_session {
                     require!(
-                        !opts.ancestry && opts.adapter.is_none(),
+                        !opts.ancestry && opts.adapter.is_none() && opts.point_context.is_empty(),
                         "ancestry and adapter options require --include-session or --key"
                     );
                     if let Some(id) = opts.point {
@@ -695,12 +701,22 @@ impl Custody<'_> {
             .then(|| crate::fork::ancestor(self.ws))
             .transpose()?;
         let source = old.as_deref().unwrap_or(self.ws);
-        let (kind, cwd) = adapter(
-            self.cfg,
-            old.as_deref(),
-            opts.adapter.as_deref(),
-            opts.cwd.as_deref(),
-        )?;
+        let mut contexts = std::collections::BTreeMap::new();
+        for mapping in &opts.point_context {
+            let (point, (kind, cwd)) = mapping
+                .split_once('=')
+                .and_then(|(point, context)| Some((point, context.split_once(':')?)))
+                .filter(|(point, _)| !point.is_empty())
+                .ok_or_else(|| {
+                    Error::Refused("expected --point-context POINT=ADAPTER:project:/PATH".into())
+                })?;
+            let context = adapter(self.cfg, None, Some(kind), Some(cwd))?;
+            require!(
+                contexts.insert(point, context).is_none(),
+                "duplicate checkpoint context assignment"
+            );
+        }
+        let mut default_context = None;
         // Never silently substitute a local key for a supplied recovery key.
         // Mixed custody is opt-in, and still requires both keys to validate.
         let mut checked_external = false;
@@ -718,11 +734,33 @@ impl Custody<'_> {
                     checked_external = true;
                     self
                 };
-                let data = key.decrypt(workspace, kind, &cwd, operation, sealed)?;
-                bay_entry::inspect_snapshot(&data, kind, &cwd)?;
+                let assigned = contexts.remove(point);
+                let (kind, cwd) = if let Some(context) = assigned.as_ref() {
+                    context
+                } else {
+                    if default_context.is_none() {
+                        default_context = Some(adapter(
+                            self.cfg,
+                            old.as_deref(),
+                            opts.adapter.as_deref(),
+                            opts.cwd.as_deref(),
+                        )?);
+                    }
+                    default_context.as_ref().unwrap()
+                };
+                let data = key.decrypt(workspace, kind, cwd, operation, sealed)?;
+                bay_entry::inspect_snapshot(&data, kind, cwd)?;
                 Ok(())
             },
         )?;
+        require!(
+            contexts.is_empty(),
+            "point context did not match a retained conversation"
+        );
+        require!(
+            opts.adapter.is_none() || default_context.is_some(),
+            "no conversation used the default --adapter and --cwd"
+        );
         require!(
             assignments.is_empty(),
             "point key did not match a retained conversation"

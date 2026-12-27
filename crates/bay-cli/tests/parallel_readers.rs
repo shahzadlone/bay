@@ -337,6 +337,7 @@ fn writer_contention_is_not_a_verification_result() {
         &["--ancestry"][..],
         &["--adapter", "pi", "--cwd", "project:/"],
         &["--point-key", "origin=/missing"],
+        &["--point-context", "origin=pi:project:/"],
         &["--managed-key", "/missing"],
     ] {
         let out = lab.run(&[&["checkpoint", "verify", "--all"][..], flags].concat());

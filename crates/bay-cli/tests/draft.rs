@@ -622,6 +622,145 @@ fn pi_workspace(f: &Fixture, access: &str) -> (String, &'static str, std::path::
 }
 
 #[test]
+fn mixed_context_verification_uses_each_exact_directory_without_fallback() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let (uuid, id, journal, bytes) = managed_pi(&f);
+    let ws = f.root.join("workspaces").join(uuid);
+    let first = f.ok(&["checkpoint"]);
+    let prefs = ws.join("bay.toml");
+    let mut cfg = read(&prefs).parse::<toml::Table>().unwrap();
+    let sub = "api=v2:dev";
+    fs::create_dir(ws.join("project").join(sub)).unwrap();
+    cfg["entry"]
+        .as_table_mut()
+        .unwrap()
+        .insert("cwd".into(), format!("project:/{sub}").into());
+    fs::write(&prefs, toml::to_string(&cfg).unwrap()).unwrap();
+    let approval = f.ok(&["config", "refresh", "-n"]);
+    f.ok(&[
+        "config",
+        "refresh",
+        "--confirm",
+        approval.split_whitespace().last().unwrap(),
+    ]);
+    let other = "00000000-0000-4000-8000-000000000002";
+    let next = journal.with_file_name(format!("2026-01-01T00-00-00-000Z_{other}.jsonl"));
+    fs::write(
+        &next,
+        bytes
+            .replace(id, other)
+            .replace("/work/repo", &format!("/work/repo/{sub}")),
+    )
+    .unwrap();
+    f.ok(&["entry", "select", other]);
+    let second = f.ok(&["checkpoint"]);
+    let all = ["checkpoint", "verify", "--all", "--include-session"];
+    f.bad(&all);
+    let one = format!("{first}=pi:project:/");
+    let two = format!("{second}=pi:project:/{sub}");
+    let scoped = [&all[..], &["--point-context", &one]].concat();
+    assert_eq!(f.json(&scoped)["verified_sessions"], 2);
+    let both = [&scoped[..], &["--point-context", &two]].concat();
+    let verified = f.json(&both);
+    assert_eq!(verified["verified_sessions"], 2);
+    assert!(!verified.to_string().contains(sub));
+    f.bad(&[&both[..], &["--adapter", "pi", "--cwd", "project:/"]].concat());
+    for extra in [
+        &one,
+        "origin=pi:project:/",
+        "bad",
+        "=pi:project:/",
+        &format!("{second}=omp:project:/{sub}"),
+        &format!("{second}=pi:project:/"),
+        &format!("{second}=pi:project:/../bad"),
+    ] {
+        let failure = f.run(&[&scoped[..], &["--point-context", extra]].concat());
+        assert!(!failure.status.success() && failure.stdout.is_empty());
+    }
+    f.bad(&[
+        "checkpoint",
+        "verify",
+        &first,
+        "--include-session",
+        "--point-context",
+        &one,
+    ]);
+    assert!(f.ok(&["help", "checkpoint"]).contains("--point-context"));
+    assert_eq!(f.json(&["entry", "status"])["pi"], other);
+    assert_eq!(read(&journal), bytes);
+}
+
+#[test]
+fn mixed_harness_verification_checks_pi_and_omp_in_one_history() {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let (uuid, _, _, _) = managed_pi(&f);
+    let first = f.ok(&["checkpoint"]);
+    let pin = format!("{:x}", Sha256::digest(fs::read("/usr/bin/true").unwrap()));
+    let add = [
+        "recipe",
+        "--add",
+        "omp",
+        "--from",
+        "/usr/bin/true",
+        "--sha256",
+        &pin,
+    ];
+    let review = f.json(&[&add[..], &["-n"]].concat());
+    f.ok(&[
+        &add[..],
+        &["--confirm", review["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let ws = f.root.join("workspaces").join(uuid);
+    let prefs = ws.join("bay.toml");
+    let mut cfg = read(&prefs).parse::<toml::Table>().unwrap();
+    cfg.insert(
+        "entry".into(),
+        toml::Value::Table("kind='omp'".parse().unwrap()),
+    );
+    fs::write(&prefs, toml::to_string(&cfg).unwrap()).unwrap();
+    let approval = f.ok(&["config", "refresh", "-n"]);
+    f.ok(&[
+        "config",
+        "refresh",
+        "--confirm",
+        approval.split_whitespace().last().unwrap(),
+    ]);
+    let dir = ws.join("home/.omp/agent/sessions/--work-repo--");
+    fs::create_dir_all(&dir).unwrap();
+    let id = "00000000-0000-4000-8000-000000000003";
+    let header = serde_json::json!({"type":"session","version":3,"id":id,"cwd":"/work/repo","timestamp":"2026-01-01T00:00:00.000Z"});
+    let message = serde_json::json!({"type":"message","id":"b","parentId":null,"message":{"role":"user","content":"private omp"}});
+    fs::write(
+        dir.join(format!("2026-01-01T00-00-00-000Z_{id}.jsonl")),
+        format!("{header}\n{message}\n"),
+    )
+    .unwrap();
+    f.ok(&["entry", "select", id]);
+    let second = f.ok(&["checkpoint"]);
+    f.ok(&["checkpoint", "verify", &second, "--include-session"]);
+    let verify = ["checkpoint", "verify", "--all", "--include-session"];
+    f.bad(&verify);
+    let report = f.json(
+        &[
+            &verify[..],
+            &[
+                "--adapter",
+                "omp",
+                "--cwd",
+                "project:/",
+                "--point-context",
+                &format!("{first}=pi:project:/"),
+            ],
+        ]
+        .concat(),
+    );
+    assert_eq!(report["verified_sessions"], 2);
+    assert_eq!(f.json(&["entry", "status"])["omp"], id);
+}
+
+#[test]
 fn managed_verification_after_live_loss_authenticates_only_saved_bytes() {
     let mut f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
     fs::set_permissions(&f.src, fs::Permissions::from_mode(0o700)).unwrap();
@@ -1406,6 +1545,22 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
         &["--confirm", plan["plan_id"].as_str().unwrap()],
     ]
     .concat());
+    // Clap can waive a requires_all condition when a positional conflicts
+    // with --all. No supplied recovery key may ever be silently ignored.
+    let single = ["checkpoint", "verify", &external_point, "--key", other_key];
+    f.ok(&single);
+    let ambiguous = f.run(&[&single[..], &["--include-session"]].concat());
+    assert!(!ambiguous.status.success() && ambiguous.stdout.is_empty());
+    let ignored = f.run(&[&single[..], &["--include-session", "--managed-key", key]].concat());
+    assert!(!ignored.status.success() && ignored.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&ignored.stderr).contains(key));
+    f.bad(
+        &[
+            &single[..],
+            &["--point-key", &format!("{external_point}={other_key}")],
+        ]
+        .concat(),
+    );
     let mixed = [&verify[..], &["--key", other_key]].concat();
     let assigned = f.json(&[
         "checkpoint",
@@ -9270,6 +9425,24 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     .concat());
     let ancestry = ["--ancestry", "--id", &new_id];
     f.bad(&[&recover[..], &ancestry].concat());
+    let second_key = format!("{second}={another_key}");
+    let second_context = format!("{second}=pi:project:/");
+    let partial = [
+        &all[..],
+        &[
+            "--point-key",
+            &second_key,
+            "--point-context",
+            "origin=pi:project:/",
+        ],
+    ]
+    .concat();
+    for target in [&[][..], &ancestry[..]] {
+        f.bad(&[&partial[..], target].concat());
+        let result =
+            f.json(&[&partial[..], &["--point-context", &second_context], target].concat());
+        assert_eq!(result["verified_sessions"], 2);
+    }
     let args = [&explicit[..], &ancestry].concat();
     f.ok(&[&old_point[..], &hints, &ancestry].concat());
     let review = f.json(&args);
