@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Verify a base and delta together (Partial).** Linux debug
+`9b778a3ba1fab994a542529abca69aaaa57fb5332d9c6c98c627e4c838e999af`.
+`rust-cold-git.py` removed the source registry before preview. Draft
+and Live previews matched the original export receipts and subsequent
+archive lengths. Failed output left no destination. Full and incremental
+restores preserved Git index, worktree, home, history and tool pins.
+Focused tests refused a wrong key, base or pin, malformed frames,
+invalid inventory and occupied output. Same machine, separate roots.
+
 **R1 · Repair cost before writing (Partial).** Linux debug
 `ab5e476581af5133716df21e3cbf27b78dbef3525cadf5316940df7c7d7952de`.
 22 transfer/resume tests and two CLI adapter cases passed. Preview on

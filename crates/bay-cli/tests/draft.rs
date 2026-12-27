@@ -5154,10 +5154,10 @@ fn combined_draft_recovers_deletions_and_new_private_files() {
     f.ok(&["export", "--key", "../key", "--out", "../base"]);
     fs::remove_file(ws.join("project/hello")).unwrap();
     fs::write(ws.join("home/work"), "retained").unwrap();
-    f.ok(&[
+    let receipt = f.json(&[
         "export", "--key", "../key", "--base", "../base", "--out", "../delta",
     ]);
-    f.ok(&[
+    let combine = [
         "combine",
         "--key",
         "../key",
@@ -5167,7 +5167,36 @@ fn combined_draft_recovers_deletions_and_new_private_files() {
         "../delta",
         "--out",
         "../combined",
-    ]);
+    ];
+    let pin = receipt["delta_sha256"].as_str().unwrap();
+    f.ok(&["keygen", "../other-key"]);
+    f.ok(&["export", "--key", "../key", "--out", "../other-base"]);
+    let wire = fs::read(f._dir.path().join("delta")).unwrap();
+    for damaged in [&wire[..wire.len() - 1], &[wire.as_slice(), b"x"].concat()] {
+        fs::write(f._dir.path().join("damaged"), damaged).unwrap();
+        let mut bad = combine;
+        bad[6] = "../damaged";
+        f.bad(&[&bad[..], &["-n"]].concat());
+    }
+    for (field, wrong) in [(2, "../other-key"), (4, "../other-base")] {
+        let mut bad = combine;
+        bad[field] = wrong;
+        f.bad(&[&bad[..], &["-n"]].concat());
+    }
+    let preview = f.json(&[&combine[..], &["-n"]].concat());
+    assert_eq!(preview["inputs"], receipt);
+    assert_eq!(preview["pinned"], false);
+    assert!(preview.get("backup_sha256").is_none());
+    f.bad(&[&combine[..], &["-n", "--sha256", &"0".repeat(64)]].concat());
+    f.bad(&[&combine[..], &["-n", "--receipt"]].concat());
+    let pinned = f.json(&[&combine[..], &["--dry-run", "--sha256", pin]].concat());
+    assert_eq!(pinned["pinned"], true);
+    assert_eq!(pinned["inputs"], receipt);
+    let path = f._dir.path().join("combined");
+    assert!(!path.exists());
+    f.ok(&combine);
+    assert_eq!(preview["archive_bytes"], path.metadata().unwrap().len());
+    f.bad(&[&combine[..], &["-n"]].concat());
     f.ok(&[
         "import",
         "--key",

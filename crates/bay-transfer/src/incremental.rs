@@ -330,18 +330,84 @@ pub fn materialize_incremental(
         plain = storage::archive(delta)?;
         &mut plain
     };
-    let mut delta = Reader::new(input, &key)?;
+    let output = storage::Output::new(root, dest, false)?;
+    let mut file = output.temporary()?;
+    let (inventory, _) = reconstruct(&key, base, input, file.as_file_mut())?;
+    if let (Some(wire), Some(pin)) = (pinned, delta_sha256) {
+        wire.check_digest(pin)?;
+    }
+    let staged = file.as_file().metadata()?;
+    let result = verify_rebuilt(&key, file.as_file_mut(), &inventory, receipt)?;
+    let pin = result.as_ref().map(|r| r.backup_sha256.as_str());
+    publish_checked(output, file, dest, staged, pin)?;
+    Ok(result)
+}
+
+#[derive(serde::Serialize)]
+pub struct CombinePreview {
+    pub inputs: DeltaReceipt,
+    pub archive_bytes: u64,
+    pub pinned: bool,
+}
+
+/// Validate the complete reconstructed inventory without publishing a file.
+/// The scratch archive is encrypted and unnamed; its fresh digest is not a pin
+/// for a later reconstruction.
+pub fn preview_incremental(
+    root: &Path,
+    key: &Path,
+    base: &Path,
+    delta: &Path,
+    dest: &Path,
+    delta_sha256: Option<&str>,
+) -> Result<CombinePreview> {
+    let key = storage::key(key)?;
+    let mut wire = match delta_sha256 {
+        Some(pin) => crate::pinned_wire(delta, pin)?,
+        None => Wire {
+            file: storage::archive(delta)?,
+            hash: Sha256::new(),
+        },
+    };
+    let output = storage::Output::new(root, dest, false)?;
+    let parent = output.path().parent().ok_or(Error::Output)?;
+    let mut scratch = tempfile::tempfile_in(parent)?;
+    let (inventory, identity) = reconstruct(&key, base, &mut wire, &mut scratch)?;
+    let digest = format!("{:x}", wire.hash.finalize());
+    if delta_sha256.is_some_and(|pin| digest != pin) {
+        return Err(Error::WrongDigest);
+    }
+    scratch.sync_data()?;
+    verify_rebuilt(&key, &mut scratch, &inventory, false)?;
+    output.require_new()?;
+    Ok(CombinePreview {
+        inputs: DeltaReceipt {
+            workspace_id: inventory.projects.into_iter().next().ok_or(Error::Base)?,
+            base_sha256: format!("{:x}", sha2::digest::Output::<Sha256>::from(identity)),
+            delta_sha256: digest,
+            delta_bytes: wire.file.stream_position()?,
+        },
+        archive_bytes: scratch.metadata()?.len(),
+        pinned: delta_sha256.is_some(),
+    })
+}
+
+fn reconstruct(
+    key: &[u8; 32],
+    base: &Path,
+    input: &mut dyn Read,
+    file: &mut File,
+) -> Result<(Inventory, Hash)> {
+    let mut delta = Reader::new(input, key)?;
     if delta.version != Version::Incremental {
         return Err(Error::Unsupported);
     }
     let expected = delta.array::<32>()?;
     let base = storage::archive(base)?;
-    let output = storage::Output::new(root, dest, false)?;
-    let mut file = output.temporary()?;
-    let mut full = Sealer::new(&mut file, &key, Version::Workspace)?;
+    let mut full = Sealer::new(file, key, Version::Workspace)?;
     let mut target = Sha256::new();
     let mut wanted = literals(&mut delta, &mut full, &mut target)?;
-    let (inventory, identity) = scan(base, &key, &mut |ordinal, data| {
+    let (inventory, identity) = scan(base, key, &mut |ordinal, data| {
         if wanted == Some(ordinal) {
             target.update(data);
             full.write(data)?;
@@ -359,26 +425,28 @@ pub fn materialize_incremental(
         return Err(Error::Inventory);
     }
     delta.finish()?;
-    if let (Some(wire), Some(pin)) = (pinned, delta_sha256) {
-        wire.check_digest(pin)?;
-    }
     full.finish()?;
-    let staged = file.as_file().metadata()?;
+    Ok((inventory, identity))
+}
+
+fn verify_rebuilt(
+    key: &[u8; 32],
+    file: &mut File,
+    inventory: &Inventory,
+    receipt: bool,
+) -> Result<Option<crate::BackupReceipt>> {
     file.rewind()?;
     let mut wire = Wire {
-        file: &mut file,
+        file,
         hash: Sha256::new(),
     };
     let input: &mut dyn Read = if receipt { &mut wire } else { wire.file };
-    let verified = workspace::receive(Reader::new(input, &key)?, None)?;
+    let verified = workspace::receive(Reader::new(input, key)?, None)?;
     if verified.projects != inventory.projects {
         return Err(Error::Base);
     }
-    let result = receipt.then(|| crate::BackupReceipt {
+    Ok(receipt.then(|| crate::BackupReceipt {
         verified,
         backup_sha256: format!("{:x}", wire.hash.finalize()),
-    });
-    let pin = result.as_ref().map(|r| r.backup_sha256.as_str());
-    publish_checked(output, file, dest, staged, pin)?;
-    Ok(result)
+    }))
 }

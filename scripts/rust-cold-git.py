@@ -113,8 +113,16 @@ def drill(bay, base, live, incremental):
         combine = ('combine', '--key', key, '--base', baseline, '--out', archive,
                    '--sha256', delta_pin, '--receipt', '--delta')
         cli(*combine, disk / 'prior.delta', refuse='SHA-256')
-        assert not archive.exists()
+        check = (*combine[:-2], '--delta')
+        before = set(disk.iterdir())
+        cli(*check, disk / 'prior.delta', '-n', refuse='SHA-256')
+        with open('/dev/full', 'wb') as blocked:
+            cli(*check, delta, '-n', stdout=blocked, refuse='Combine preview output failed; no archive published')
+        estimate = preview(*check, delta)
+        assert estimate['inputs'] == receipt and estimate['pinned']
+        assert not archive.exists() and set(disk.iterdir()) == before
         line = cli(*combine, delta)
+        assert estimate['archive_bytes'] == archive.stat().st_size
         receipt = json.loads(line)
         digest = receipt['backup_sha256']
         assert '\n' not in line

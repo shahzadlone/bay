@@ -16,7 +16,7 @@ pub(crate) fn archive_receipt(json: &str) -> Result<()> {
 pub(crate) fn delta_receipt(receipt: &bay_transfer::DeltaReceipt) -> Result<()> {
     deliver(
         &serde_json::to_string_pretty(receipt)?,
-        "Delta published but receipt output failed. Keep the base. Export again to a fresh path for a trusted delta pin.",
+        "Delta published but receipt output failed. Keep the base. Use bay combine -n to identify the pair, or export again to a fresh path for a trusted delta pin.",
     )
 }
 
@@ -46,8 +46,24 @@ pub(crate) fn combine(root: &Path, args: &[String]) -> Result<()> {
         out: PathBuf,
         #[arg(long)]
         receipt: bool,
+        #[arg(short = 'n', long, conflicts_with = "receipt")]
+        dry_run: bool,
     }
     let opts = Combine::try_parse_from(args)?;
+    if opts.dry_run {
+        let preview = bay_transfer::preview_incremental(
+            root,
+            &opts.key,
+            &opts.base,
+            &opts.delta,
+            &opts.out,
+            opts.sha256.as_deref(),
+        )?;
+        return deliver(
+            &serde_json::to_string(&preview)?,
+            "Combine preview output failed; no archive published.",
+        );
+    }
     if let Some(receipt) = bay_transfer::materialize_incremental(
         root,
         &opts.key,

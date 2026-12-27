@@ -136,6 +136,7 @@ fn incremental_rechecks_target_identity_and_inventory_even_with_valid_tags() -> 
             crate::materialize_incremental(&root, &key_path, &base, &delta, &out, None, true)
                 .is_err()
         );
+        assert!(crate::preview_incremental(&root, &key_path, &base, &delta, &out, None).is_err());
         assert!(!out.exists() && !root.exists() && !tmp.path().join("outside").exists());
     }
     Ok(())

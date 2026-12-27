@@ -17,7 +17,8 @@ mod stream;
 mod workspace;
 
 pub use incremental::{
-    DeltaReceipt, export_incremental, export_original_incremental, materialize_incremental,
+    CombinePreview, DeltaReceipt, export_incremental, export_original_incremental,
+    materialize_incremental, preview_incremental,
 };
 pub use legacy::{
     VmBackup, VmCapture, VmExport, VmLibrary, stage_handoff, stage_library, stage_vm,

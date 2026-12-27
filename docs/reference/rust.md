@@ -1434,6 +1434,15 @@ bay verify --key "$lab/key" --sha256 "$new_pin" "$lab/new.bay"
 
 `combine` produces a new encrypted archive, not another writer. Never discard the base until the new archive has passed recovery. A migration still requires its own full rollback backup.
 
+**Check the pair before publishing.** Replace `--receipt` with `-n`.
+Bay reconstructs and verifies the entire inventory using an unnamed
+encrypted scratch file beside the proposed output. Allow space for a
+full archive. It creates no destination and extracts no working tree.
+`inputs` identifies the base, delta, delta length and workspace;
+`archive_bytes` is the reconstructed size. `pinned` means the delta
+matched the supplied `--sha256`. The scratch file is discarded. Only
+the subsequent real Combine can give you a pin for the published file.
+
 `combine --receipt` prints the same `verified` inventory and `backup_sha256`
 as `verify --receipt` for the **new full archive**. Each reconstruction
 uses fresh encryption, so keep the receipt for the copy you actually move.
@@ -1452,9 +1461,11 @@ export shown in Resources does not advance.
 
 **If receipt output fails:** a verified full export can still be recorded
 in Resources. Compare its digest with `bay verify --receipt` on the archive
-before using that record. A delta has no registry receipt. Keep its full
-base and repeat the export to a **new** path while the source is still
-available. The new receipt describes only the new delta.
+before using that record. A delta has no registry receipt. With its full
+base, `bay combine -n` can recover the identity of the pair in hand.
+Without a separately trusted pin this cannot prove which version you
+intended. If uncertain, export again to a **new** path while the source
+is still available. The new receipt describes only the new delta.
 
 `--sha256` identifies the exact encrypted **delta**, not the base or the
 newly encrypted result. Without it, another valid delta for the same base
