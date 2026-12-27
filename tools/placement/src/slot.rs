@@ -37,9 +37,23 @@ impl State {
     }
 }
 
+struct SlotLock {
+    file: File,
+    owner: rustix::process::Pid,
+}
+
+impl Drop for SlotLock {
+    fn drop(&mut self) {
+        // A concurrent fork may still hold this description until exec.
+        if self.owner == rustix::process::getpid() {
+            let _ = flock(&self.file, FlockOperation::Unlock);
+        }
+    }
+}
+
 struct Slot<'a> {
     root: &'a Path,
-    lock: File,
+    lock: SlotLock,
     job: Job,
     state: State,
     reserved_until: Option<Instant>,
@@ -49,12 +63,18 @@ impl<'a> Slot<'a> {
     fn open(root: &'a Path, job: Job, resume: bool) -> Result<Self> {
         let lock = File::open(root)?;
         flock(&lock, FlockOperation::NonBlockingLockExclusive).map_err(io::Error::from)?;
+        let lock = SlotLock {
+            file: lock,
+            owner: rustix::process::getpid(),
+        };
         let record = root.join("slot");
         let state = if resume {
             let (saved, state): (Job, State) = crate::journal::read(&record)?;
             if saved != job || !state.valid(job) {
                 return Err(Error::Protocol);
             }
+            // A previous owner may have died after rename but before fsync.
+            lock.file.sync_all()?;
             state
         } else {
             if !matches!(record.symlink_metadata(), Err(err) if err.kind() == io::ErrorKind::NotFound)
@@ -77,7 +97,7 @@ impl<'a> Slot<'a> {
         serde_json::to_writer(file.as_file(), &(self.job, state))?;
         file.as_file().sync_all()?;
         file.persist(self.root.join("slot")).map_err(|e| e.error)?;
-        self.lock.sync_all()?;
+        self.lock.file.sync_all()?;
         self.state = state;
         Ok(())
     }
@@ -298,18 +318,36 @@ mod tests {
 
     #[test]
     fn restart_never_renews_a_reservation_in_either_epoch() {
-        let dir = tempfile::tempdir().unwrap();
+        use rustix::process::{Signal, getpid, kill_process};
+        use std::{env, os::unix::process::ExitStatusExt, process::Command};
         let job = [6; 32];
-        let mut slot = Slot::open(dir.path(), job, false).unwrap();
-        for epoch in 1..=2 {
+        const CHILD: &str = "BAY_PLACEMENT_TEST_RESERVATION";
+        if let Ok(raw) = env::var(CHILD) {
+            let epoch = raw.parse().unwrap();
             let lease = Lease { job, epoch };
+            let mut slot = Slot::open(Path::new("."), job, epoch == 2).unwrap();
             assert_eq!(
                 slot.handle(Request::Reserve(lease)).unwrap(),
                 Reply::Reserved(lease)
             );
-            drop(slot);
+            kill_process(getpid(), Signal::KILL).unwrap();
+            panic!("worker survived kill");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        for epoch in 1..=2 {
+            let lease = Lease { job, epoch };
+            let status = Command::new(env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "slot::tests::restart_never_renews_a_reservation_in_either_epoch",
+                ])
+                .env(CHILD, epoch.to_string())
+                .current_dir(dir.path())
+                .status()
+                .unwrap();
+            assert_eq!(status.signal(), Some(9));
             assert!(Slot::open(dir.path(), job, false).is_err());
-            slot = Slot::open(dir.path(), job, true).unwrap();
+            let mut slot = Slot::open(dir.path(), job, true).unwrap();
             for request in [Request::Reserve(lease), Request::Assign(lease)] {
                 assert_eq!(slot.handle(request).unwrap(), Reply::Denied);
             }
@@ -352,6 +390,11 @@ mod tests {
         let second = Lease { epoch: 2, ..first };
         let mut slot = Slot::open(dir.path(), first.job, false).unwrap();
         slot.store(State::Running(first)).unwrap();
+        let _inherited = slot.lock.file.try_clone().unwrap();
+        drop(SlotLock {
+            file: slot.lock.file.try_clone().unwrap(),
+            owner: rustix::process::getppid().unwrap(),
+        });
         assert!(Slot::open(dir.path(), first.job, true).is_err());
         drop(slot);
         assert!(Slot::open(dir.path(), first.job, false).is_err());

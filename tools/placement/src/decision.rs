@@ -23,6 +23,8 @@ fn recover(root: &Path, expected: Grade) -> Result<Grade> {
     if recorded != expected {
         return Err(Error::Protocol);
     }
+    // Never acknowledge a visible but not yet durable directory entry.
+    File::open(root)?.sync_all()?;
     Ok(recorded)
 }
 
