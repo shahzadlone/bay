@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Required routes during clone (Partial).** Debug host
+`d6a1ab95bc59967fb4d0c6c93f861fab76e1ee12d02be56e6b0bbcaa426194f2`
+passed `scripts/rust-clone.py --interrupt` in a delegated scope. A second
+approved fetch naming the same upstream could not satisfy the required
+route. Both preview and confirmation refused before HTTP. Balanced
+(SHA-1) used a synthetic header; Restricted (SHA-256) rejected credential
+configuration and the local witness observed no Authorization header.
+Withdrawal blocked the next launch plan. No external account used.
+
 **W1 · Private clone listener recovery (Partial).** Debug host
 `3f59c0af5fd7b3f16aa9b45dfe860afa35b56b6d9361c2c3624dcc8551b5e3f8`
 passed `scripts/rust-clone.py --interrupt` under a delegated scope.

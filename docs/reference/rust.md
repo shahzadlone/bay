@@ -1342,7 +1342,14 @@ bay open project
 ```
 
 `bay clone` needs a stopped Process Draft enrolled with `--empty` and
-a current fetch grant. Preview does not contact the server. Confirmation
+a current fetch grant on Balanced or Restricted. On Restricted, omit
+credentials, preview the grant with `-n` and approve it with `--confirm`
+before reviewing the separate clone. If `network.required`
+is set, only the selected fetch (for example `readgit:git.fetch`) can
+be required. Bay refuses other dependencies rather than exposing extra
+routes to Git. Revoking a required fetch will block the next normal
+launch until it is approved again or the requirement is removed.
+Preview does not contact the server. Confirmation
 uses just that route and a disposable home, not your Bay's own Git settings
 or tools. Bay checks the default branch tip against the full lowercase
 commit ID before checkout. Only that branch is cloned, without tags or

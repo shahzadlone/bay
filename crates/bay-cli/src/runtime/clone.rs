@@ -75,6 +75,7 @@ fn checkout(
         options.commit.clone(),
     ];
     let broker = fetch.start(stage)?;
+    super::require_routes(cfg, Some(&broker))?;
     let scope = Scope::create(ws)?;
     let mut cmd = bay_sandbox::command(stage, &argv, "/work/repo", Some(broker.socket()))?;
     cmd.stdin(Stdio::null())
@@ -118,6 +119,12 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     let _lock = super::exchange(ws)?;
     let target = empty(root, ws, cfg)?;
     let fetch = GitFetch::review(ws, cfg.generation, &options.route)?;
+    for spec in cfg.network.required.iter().flatten() {
+        require!(
+            spec.split_once(':') == Some((options.route.as_str(), "git.fetch")),
+            "clone admits only the selected Git fetch; required route {spec} cannot be provided. Review workspace network settings before cloning."
+        );
+    }
     let review = json!({"action":"clone","workspace":cfg.id,"name":cfg.name,"generation":cfg.generation,"fetch":fetch,"commit":options.commit,
         "effect":"Replace only the empty private project with the verified default branch. No submodules, host checkout, launch or checkpoint. Review the files and revoke the grant before opening."});
     let plan = config::digest(&(&review, target, &cfg.owner))?;

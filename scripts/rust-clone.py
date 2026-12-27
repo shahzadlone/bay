@@ -5,6 +5,7 @@ from http.server import ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import runpy
 import secrets
 import shlex
 import subprocess
@@ -17,11 +18,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rust_git_probe import GitEndpoint
 
 
-class Endpoint(GitEndpoint):
-    def do_POST(self):
-        if self.server.intervene and self.server.intervene():
-            return
-        super().do_GET()
+def endpoint(handler):
+    class Endpoint(handler):
+        def do_POST(self):
+            if self.server.intervene and self.server.intervene():
+                return
+            super().do_POST()
+
+    return Endpoint
 
 
 def exercise(bay, base, private, fmt, interrupt):
@@ -55,23 +59,38 @@ def exercise(bay, base, private, fmt, interrupt):
     git('push', upstream, 'HEAD:main')
     oid = git('rev-parse', 'HEAD')
     run(bay, 'init')
-    wid = run(bay, 'enroll', 'project', '--empty', '--network', 'balanced', '--yes')
+    defaults = root / 'defaults.toml'
+    defaults.write_text('[network]\nrequired = ["readgit:git.fetch"]\n')
+    network = 'restricted' if fmt == 'sha256' else 'balanced'
+    wid = run(bay, 'enroll', 'project', '--empty', '--network', network, '--yes')
     ws = root / 'workspaces' / wid
     project = ws / 'project'
     home = ws / 'home'
     (home / '.gitconfig').write_text('invalid fixture settings')
     history = (ws / 'history/index').read_bytes()
-    with ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as server:
+    restricted = network == 'restricted'
+    handler = runpy.run_path(str(Path(__file__).with_name('rust-restricted.py')))['Witness'] if restricted else GitEndpoint
+    with ThreadingHTTPServer(('127.0.0.1', 0), endpoint(handler)) as server:
         server.root = base / 'server'
-        server.requests = []
+        server.seen = server.requests = []
+        server.env = env
         server.intervene = None
         server.lab = SimpleNamespace(env=env)
         server.markers = {'upload': marker, 'receive': 'not-approved'}
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f'http://127.0.0.1:{server.server_port}/team/project.git'
         grant = [bay, 'policy', 'grant-git', 'readgit', '--id', wid, '--url', url,
-                 '--operation', 'fetch', '--ttl', '5m', '--header', 'Authorization',
-                 '--credential-ref', header]
+                 '--operation', 'fetch', '--ttl', '5m']
+        credential = ['--header', 'Authorization', '--credential-ref', header]
+        if restricted:
+            run(*grant, *credential, '-n', denied=True)
+        else:
+            grant.extend(credential)
+
+        def authorize(args):
+            plan = json.loads(run(*args, '-n'))['plan_id']
+            run(*args, '--confirm', plan)
+
         revoke = [bay, 'policy', 'revoke', 'readgit', '--id', wid]
         command = [bay, 'clone', '--id', wid, '--route', 'readgit', '--commit']
 
@@ -84,11 +103,18 @@ def exercise(bay, base, private, fmt, interrupt):
             return data['plan_id']
 
         run(*command, oid, '-n', denied=True)
-        run(*grant)
+        authorize(grant)
+        other = grant.copy()
+        other[other.index('readgit')] = 'mirror'
+        authorize(other)
+        for option in (['-n'], ['--confirm', 'unreviewed']):
+            run(bay, 'clone', '--id', wid, '--route', 'mirror', '--commit', oid, *option, denied=True)
+        assert not server.requests
+        run(bay, 'policy', 'revoke', 'mirror', '--id', wid)
         run(*command, oid[:12], '-n', denied=True)
         plan = preview(oid)
         run(*revoke)
-        run(*grant)
+        authorize(grant)
         run(*command, oid, '--confirm', plan, denied=True)
         assert not server.requests
         mismatch = '1' * len(oid)
@@ -171,7 +197,7 @@ def exercise(bay, base, private, fmt, interrupt):
                 cwd=base, env=env, timeout=20, text=True, capture_output=True, check=True)
             assert 'fetch approval changed before installation' in cut.stderr
             assert not list(project.iterdir())
-            run(*grant)
+            authorize(grant)
         plan = preview(oid)
         result = json.loads(run(*command, oid, '--confirm', plan))
         assert result['phase'] == 'installed' and result['commit'] == oid
@@ -186,7 +212,10 @@ def exercise(bay, base, private, fmt, interrupt):
         run(*command, oid, '--confirm', plan, denied=True)
         run(*command, oid, '-n', denied=True)
         run(*revoke)
-        assert len(server.requests) == before and all('upload-pack' in path for _, path in server.requests)
+        assert len(server.requests) == before and all('upload-pack' in entry[1] for entry in server.requests)
+        if restricted:
+            assert all(entry[2] is None for entry in server.seen)
+        assert json.loads(run(bay, 'plan', wid))['required_routes'] == 'blocked'
         assert (home / '.gitconfig').read_text() == 'invalid fixture settings'
         assert not list((root / 'trial-staging').iterdir())
         run(bay, 'checkpoint', '--id', wid, '--label', 'cloned')
