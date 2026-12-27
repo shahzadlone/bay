@@ -191,9 +191,10 @@ impl Operation {
             other => other,
         })?;
         let guard = match (self, verify) {
-            (Self::Verify, Some(opts)) => {
-                runtime::verification(ws, opts.key.is_some() || !opts.point_key.is_empty())
-            }
+            (Self::Verify, Some(opts)) => runtime::verification(
+                ws,
+                opts.key.is_some() || opts.managed_key.is_some() || !opts.point_key.is_empty(),
+            ),
             _ => runtime::transition(ws),
         }
         .map_err(|e| match e {
@@ -343,7 +344,14 @@ pub(crate) struct JournalReview<'a> {
     changed_files: &'static str,
 }
 
-/// Inspect one managed package. Never consult current journals, mint an
+#[derive(Default)]
+pub(crate) struct JournalOptions<'a> {
+    pub context: Option<(&'a str, &'a str)>,
+    pub ancestry: bool,
+    pub key: Option<&'a Path>,
+}
+
+/// Inspect one saved package. Never consult current journals, mint an
 /// import ID, or run recovery as a side effect of browsing.
 pub(crate) fn journal<'a>(
     root: &Path,
@@ -351,32 +359,76 @@ pub(crate) fn journal<'a>(
     id: &'a str,
     generation: Option<u64>,
     selected: Option<&bay_history::Point>,
-    context: Option<(&str, &str)>,
+    options: JournalOptions<'_>,
 ) -> Result<JournalReview<'a>> {
     let registry = store::DirectoryLock::Shared.acquire(root)?;
-    let _guard = runtime::inspect_stopped(ws)?;
+    let _guard = if options.key.is_some() {
+        runtime::catalog_sample(ws).map_err(|error| match error {
+            Error::Busy(path) if path != ws => Operation::Verify.busy("[source_busy] Live source"),
+            other => other,
+        })?
+    } else {
+        runtime::inspect_stopped(ws)?
+    };
     let cfg = config::load(root, ws)?;
     require!(
         generation.is_none_or(|g| g == cfg.generation),
         "Workspace changed; review again"
     );
-    let ciphertext = match selected {
+    if options.key.is_some() && cfg.workspace.exchange {
+        bay_reconcile::ensure_ready(ws)?;
+    }
+    let old = if options.ancestry {
+        runtime::require_custody(ws)?;
+        Some(crate::fork::ancestor(ws)?)
+    } else {
+        None
+    };
+    let source = old.as_deref().unwrap_or(ws);
+    let loaded;
+    let point = match selected {
         Some(point) => {
             require!(
-                point.id == id && point.workspace == cfg.id.to_string() && point.session,
+                !options.ancestry
+                    && point.id == id
+                    && point.workspace == cfg.id.to_string()
+                    && point.session,
                 "Select a checkpoint with a saved conversation"
             );
-            point.selected_session(ws)?
+            point
         }
-        None => bay_history::session_bytes(ws, id)?,
+        None => {
+            loaded = bay_history::retained_point(source, id)?;
+            &loaded
+        }
     };
+    let ciphertext = point.selected_session(source)?;
     require!(
-        automatic::managed(&ciphertext),
-        "Use checkpoint verify with the external key for this conversation"
+        options.key.is_some() || automatic::managed(&ciphertext),
+        "Supply --key on the CLI for this externally encrypted conversation"
     );
-    let (kind, cwd) = adapter(&cfg, None, context.map(|v| v.0), context.map(|v| v.1))?;
-    let custody = Custody::acquire(root, ws, &cfg, &registry, None, false, Operation::Verify)?;
-    let data = automatic::open(&custody.path, &cfg.id.to_string(), kind, &cwd, &ciphertext)?;
+    let (kind, cwd) = adapter(
+        &cfg,
+        old.as_deref(),
+        options.context.map(|v| v.0),
+        options.context.map(|v| v.1),
+    )?;
+    let custody = Custody::acquire(
+        root,
+        ws,
+        &cfg,
+        &registry,
+        options.key,
+        options.ancestry,
+        Operation::Verify,
+    )?;
+    let data = custody.decrypt(
+        &point.workspace,
+        kind,
+        &cwd,
+        point.operation.as_deref().unwrap_or_default(),
+        &ciphertext,
+    )?;
     let (inventory, recorded_stop_reason) = bay_entry::snapshot_inspection(&data, kind, &cwd)?;
     custody.check()?;
     Ok(JournalReview {

@@ -1180,13 +1180,27 @@ fn managed_verification_after_live_loss_authenticates_only_saved_bytes() {
         &uuid,
     ];
     f.ok(&external);
+    let browse = [
+        "checkpoint",
+        "browse",
+        &point,
+        "--conversation",
+        "--id",
+        &uuid,
+    ];
+    let inspect = [&browse[..], &["--key", backup.to_str().unwrap()]].concat();
+    assert_eq!(f.json(&inspect), f.json(&browse));
     let lock = fs::File::open(&f.src).unwrap();
     rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
-    let refused = f.run(&external);
-    assert!(
-        !refused.status.success()
-            && String::from_utf8_lossy(&refused.stderr).contains("[source_busy]")
-    );
+    for args in [&external[..], &inspect] {
+        let refused = f.run(args);
+        assert!(
+            !refused.status.success()
+                && refused.stdout.is_empty()
+                && String::from_utf8_lossy(&refused.stderr).contains("[source_busy]")
+        );
+    }
+    f.ok(&browse);
     f.ok(&[
         "checkpoint",
         "verify",
@@ -1212,14 +1226,7 @@ fn managed_verification_after_live_loss_authenticates_only_saved_bytes() {
     };
     assert_eq!(check(&point)["verified_sessions"], 1);
     assert_eq!(check("--all")["verified_points"], 2);
-    let browse = [
-        "checkpoint",
-        "browse",
-        &point,
-        "--conversation",
-        "--id",
-        &uuid,
-    ];
+    f.bad(&inspect);
     let saved = f.json(&browse);
     assert_eq!(saved["checkpoint"], point);
     assert_eq!(saved["inventory"]["private_note_bytes"], 12);
@@ -1550,6 +1557,17 @@ fn managed_key_rotation_resumes_only_the_reviewed_pair_on_either_side_of_rename(
         "-n",
     ];
     f.ok(&ancestor);
+    let inspect = [
+        "ancestry",
+        "browse",
+        &first,
+        "--conversation",
+        "--id",
+        &child,
+    ];
+    let journal = f.json(&inspect);
+    assert_eq!(journal["adapter"], "pi");
+    f.bad(&[&inspect[..], &["--key", new]].concat());
     let marker = f.root.join("key-identities").join(&id);
     let directory = f.root.join("session-keys").join(&id);
     let local = directory.join("key");
@@ -1568,6 +1586,8 @@ fn managed_key_rotation_resumes_only_the_reviewed_pair_on_either_side_of_rename(
     fs::remove_file(directory.join("birth")).unwrap();
     approve_key(&f, &rotate);
     f.bad(&ancestor);
+    f.bad(&inspect);
+    assert_eq!(f.json(&[&inspect[..], &["--key", old]].concat()), journal);
     f.ok(&[
         "checkpoint",
         "verify",
@@ -10189,6 +10209,20 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     assert!(!list.to_string().contains(selected));
     let data = bay_history::session_bytes(&ws, &point).unwrap();
     assert!(!String::from_utf8_lossy(&data).contains("private-updated"));
+    let browse = [
+        "checkpoint",
+        "browse",
+        &point,
+        "--conversation",
+        "--key",
+        key,
+    ];
+    let journal = f.json(&browse);
+    assert_eq!(journal["adapter"], "pi");
+    assert_eq!(journal["outcome"], "unknown");
+    assert!(!journal.to_string().contains("private-updated"));
+    f.bad(&browse[..4]);
+    f.bad(&["checkpoint", "browse", &point, "--key", key]);
     let verify = ["checkpoint", "verify", &point, "--key", key];
     let report = f.json(&all);
     assert_eq!(
@@ -10327,6 +10361,39 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     ]
     .concat());
     let ancestor = [&restore[..], &["--ancestry", "--id", &new_ws]].concat();
+    let inspect = [
+        "ancestry",
+        "browse",
+        &point,
+        "--conversation",
+        "--id",
+        &new_ws,
+        "--key",
+    ];
+    let inherited_review = [&inspect[..], &[key]].concat();
+    let headers = f.json(&["entry", "status", "--id", &new_ws]);
+    assert_eq!(f.json(&inherited_review), journal);
+    let rejected = f.run(&[&inspect[..], &[wrong]].concat());
+    assert!(!rejected.status.success() && rejected.stdout.is_empty());
+    f.bad(
+        &[
+            &inherited_review[..],
+            &["--adapter", "omp", "--cwd", "project:/"],
+        ]
+        .concat(),
+    );
+    let stage = f
+        .root
+        .join("workspaces")
+        .join(&new_ws)
+        .join("ancestry")
+        .join(list[0]["workspace"].as_str().unwrap())
+        .join("history/restore-stage");
+    std::os::unix::fs::symlink("missing", &stage).unwrap();
+    f.bad(&inherited_review);
+    fs::remove_file(stage).unwrap();
+    assert_eq!(f.json(&inherited_review), journal);
+    assert_eq!(f.json(&["entry", "status", "--id", &new_ws]), headers);
     let inherited = f.json(&[&all[..], &["--ancestry", "--id", &new_ws]].concat());
     assert_eq!(inherited["workspace"], new_ws);
     assert_eq!(inherited["source"], list[0]["workspace"]);

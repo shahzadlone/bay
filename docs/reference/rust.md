@@ -898,7 +898,25 @@ Bay verifies the checkpoint before displaying it. No fallback to current files. 
 
 **Did the last reply finish?** On a stopped Bay, `bay checkpoint browse POINT --conversation` or History → **J** explicitly authenticates one saved managed OMP or Pi conversation without starting Restore. It shows package sizes, versions and the recorded stop reason on the journal's last branch, not prompts, replies or error text. Even `stop` is a journal claim, not proof of completion. No current transcript is needed, nothing is imported and no request is retried. Use **D** separately to check file changes.
 
-If the Bay now opens a shell or uses a different adapter or folder, supply the original context: `bay checkpoint browse origin --conversation --adapter pi --cwd project:/ --id UUID`. Both flags are required together and must authenticate against the saved package. For an external key use `bay restore POINT --session-only -n --key FILE` with the original context instead.
+If the Bay now opens a shell or uses a different adapter or folder, supply the original context: `bay checkpoint browse origin --conversation --adapter pi --cwd project:/ --id UUID`. Both flags are required together and must authenticate against the saved package.
+
+**Inspect before importing.** `--key` selects an explicit conversation
+key, including an earlier generation. A wrong key fails even if Bay has
+the right one locally. The workspace backup key is not a substitute.
+On a fork, `ancestry browse` reads the source checkpoint and uses the
+archived entry unless you specify its original adapter and folder.
+
+```sh
+bay checkpoint browse POINT --conversation --key "$keys/previous"
+bay ancestry browse POINT --conversation --id recovered --key "$keys/session"
+```
+
+Neither command selects a conversation or prepares an import. On the
+original machine you can omit `--key` for a managed save if the source
+key still matches. An externally encrypted save always needs its own key.
+On Live, explicit key paths require the approved original folder to be
+available and locked. A managed-key preview without `--key` still works
+if the original is gone.
 
 **Compare before recovering.** In History press **d** on a paired point to compare its saved host with its saved Draft. This is read-only, including when you press **Y**. A changed `.` denotes root metadata. Paths include Git administrative files, unlike an Apply review.
 

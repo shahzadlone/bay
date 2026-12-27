@@ -1268,6 +1268,8 @@ pub(crate) fn budget_limit(amount: &str) -> Result<Option<u64>> {
 #[derive(clap::Parser)]
 struct Browse {
     id: String,
+    #[arg(long, requires = "conversation")]
+    key: Option<std::path::PathBuf>,
     #[arg(long,conflicts_with_all=["host","text"])]
     conversation: bool,
     #[arg(long,requires_all=["conversation","cwd"],value_parser=["omp","pi"])]
@@ -1295,17 +1297,17 @@ fn browse(root: &Path, ws: &Path, args: &[String], generation: Option<u64>) -> R
     let request = Browse::try_parse_from(&args[1..]).map_err(|e| Error::Refused(e.to_string()))?;
     let ancestry = args[0] == "ancestry";
     if request.conversation {
-        require!(
-            !ancestry,
-            "use checkpoint verify --ancestry for inherited conversations"
-        );
         return output(&crate::sealed::session::journal(
             root,
             ws,
             &request.id,
             generation,
             None,
-            request.adapter.as_deref().zip(request.cwd.as_deref()),
+            crate::sealed::session::JournalOptions {
+                ancestry,
+                key: request.key.as_deref(),
+                context: request.adapter.as_deref().zip(request.cwd.as_deref()),
+            },
         )?);
     }
     let guard = runtime::inspect_stopped(ws)?;

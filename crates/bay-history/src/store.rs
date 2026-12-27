@@ -832,7 +832,7 @@ impl Point {
     /// Use the exact manifest shown in History, including when Reset has
     /// since reused the display ID "origin".
     pub fn selected_session(&self, ws: &Path) -> Result<Vec<u8>> {
-        let store = Store::read(ws)?;
+        let store = crate::cold_history(ws)?;
         check(
             store.manifest_digest(&self.id)? == self.manifest_sha256,
             "checkpoint changed; reload History",

@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D2/BAY-20 · Inspect before importing (Partial).** Linux debug
+`786c338df0d3553685b5bf47ce13df7e41e38215b703a2751c971744889f116c`.
+13 session and 14 CLI tests plus the mixed History PTY passed.
+Using synthetic Pi history, compare an encrypted checkpoint with its
+fork's inherited journal, then rotate the source key. Only the matching
+generation worked. Wrong adapter, archive key and dangling restore
+stage refused. Explicit keys required the Live original lock; managed
+inspection survived loss of both original and current journal. No
+selection changed. This verifies saved metadata, not model completion.
+
 **D3/W3 · Explain required routes (Partial).** Linux debug
 `a4426cd4467c76a00c9fba1cc7f73196d1b8b32678074b6c5795b19db5444c7e`.
 `rust-restricted.py` and both `rust-routes.py` modes passed, as did

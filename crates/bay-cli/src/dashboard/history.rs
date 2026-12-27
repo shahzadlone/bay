@@ -553,7 +553,7 @@ fn journal(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
         &point.id,
         Some(cfg.generation),
         Some(point),
-        None,
+        Default::default(),
     )?;
     pager(
         "History / Saved journal",
