@@ -336,6 +336,7 @@ fn case_alias_in_a_sibling_folder_refuses_before_retention() -> Result<()> {
             plan,
             Acceptance {
                 generation: 2,
+                save_before_restore: false,
                 before_save: Some(|ws, _| {
                     bay_history::save(ws, "peer-accept", None, Some(1))
                         .map(|_| ())
@@ -370,6 +371,7 @@ fn failed_inbox_publication_reports_the_committed_live_receipt() -> Result<()> {
             plan,
             Acceptance {
                 generation: 2,
+                save_before_restore: false,
                 before_save: None,
                 retain: Some(3),
             },
@@ -413,6 +415,7 @@ fn expiry_after_staging_withholds_the_prepared_exchange() -> Result<()> {
             plan,
             Acceptance {
                 generation: 2,
+                save_before_restore: false,
                 before_save: None,
                 retain: Some(3),
             },
@@ -450,6 +453,7 @@ fn withdrawal_during_before_save_cannot_be_replayed_after_repair() -> Result<()>
             plan,
             Acceptance {
                 generation: 2,
+                save_before_restore: false,
                 before_save: Some(|ws, operation| {
                     bay_history::save_once(ws, "peer-accept", None, Some(3), operation)
                         .map_err(std::io::Error::other)?;

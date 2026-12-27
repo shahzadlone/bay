@@ -2778,6 +2778,12 @@ The receiving operator reviews the current tree, content hash, exact bytes and c
 
 The `peer-accept` checkpoint trigger applies if enabled. Acceptance never advances protection. Keep the returned `undo_receipt` and preview `bay restore --id "$receiver" --undo "$undo_receipt" -n`. If interrupted, keep both trees intact, finish stopped-workspace recovery and inspect `bay checkpoint receipts --id "$receiver"` before retrying. A committed receipt prevents a second import even after Undo. Later edits block Undo rather than being overwritten.
 
+If either `peer-accept` or `restore` needs an automatic checkpoint,
+Bay verifies protected file objects before accepting. For example,
+with `before_write = ["restore"]`, acceptance makes no extra checkpoint,
+but a missing Beginning object could otherwise prevent Undo immediately.
+This check is not a reservation of future free space.
+
 `undo_preview` gives the exact command for the receiving Bay. A prior
 receipt is evidence of an earlier write, not proof that the file is
 still present. If output fails after acknowledgment, use the command on

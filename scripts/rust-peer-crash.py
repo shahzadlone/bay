@@ -36,13 +36,16 @@ def exercise(bay, base, live, cut):
 
     run('init')
     sender = run('enroll', 'sender', '--from', '.', '--quiesced', '--yes')
-    if live:
-        project = base / 'original'
-        project.mkdir(mode=0o700)
-        receiver = run('enroll', 'receiver', '--from', project, '--live', '--quiesced', '--yes')
-    else:
-        receiver = run('enroll', 'receiver', '--empty', '--yes')
-        project = state / 'workspaces' / receiver / 'project'
+    original = base / 'original'
+    original.mkdir(mode=0o700)
+    if cut == 'lost-output':
+        (state / 'defaults.toml').write_text("[checkpoints]\nbefore_write=['restore']\n")
+        (original / 'gone').write_text('only in Beginning')
+    mode = ['--live'] if live else []
+    receiver = run('enroll', 'receiver', '--from', original, *mode, '--quiesced', '--yes')
+    project = original if live else state / 'workspaces' / receiver / 'project'
+    if cut == 'lost-output':
+        (project / 'gone').unlink()
     (project / 'share').mkdir()
     (project / 'other').write_bytes(b'keep')
     incoming = project / 'share/report'
@@ -81,6 +84,13 @@ ttl_seconds = 300
         denied = subprocess.run(confirm, cwd=source, env=env, capture_output=True, timeout=10)
         assert denied.returncode > 0 and not incoming.exists() and not (history / 'capture').exists()
         held.rename(manifest)
+        assert review['review']['before_save'] is None
+        obj, = (history / 'objects').iterdir()
+        obj.rename(held)
+        for args in ([bay, *accept, '-n'], confirm):
+            denied = subprocess.run(args, cwd=source, env=env, capture_output=True, timeout=10)
+            assert denied.returncode > 0 and not incoming.exists() and not (history / 'capture').exists()
+        held.rename(obj)
         with open('/dev/full', 'wb') as out:
             lost = subprocess.run(confirm, cwd=source, env=env, stdout=out, stderr=subprocess.PIPE,
                                   text=True, timeout=10)

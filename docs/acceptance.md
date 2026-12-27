@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W6 · Peer Undo with independent triggers (Partial).** Linux debug
+`07879b6b55c36b9696bbbc888d518e0a1a2fc57b84d6ef20dbb67f7432392958`.
+With only `restore` enabled, `rust-peer-crash.py` withheld a file unique
+to Beginning. Neither preview nor confirmation allowed acceptance in
+Live or Draft. After repair, `/dev/full` still yielded the exact Undo
+command on stderr. All ten interruption and receipt cases passed.
+This does not reserve space for a later Restore.
+
 **W1/R2 · Shortcut and Trial recovery (Partial).** Linux debug
 `3d1c089f280b316b30200ae6b7ac0064793d46ba73fa673aec79880f63c8b8e8`.
 Nested quarantine and return agreed with `default --show`; a changed

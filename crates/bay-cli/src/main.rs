@@ -601,6 +601,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         "peer" if rest.first().is_some_and(|v| v == "accept-file") => {
             let policy = bay_peers::Acceptance {
                 generation: cfg.generation,
+                save_before_restore: cfg.checkpoints.before("restore"),
                 before_save: cfg
                     .checkpoints
                     .before("peer-accept")

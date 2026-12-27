@@ -263,11 +263,15 @@ pub struct Addition<'a> {
 pub trait Authorize<E>: FnOnce() -> Result<(), E> {}
 impl<F, E> Authorize<E> for F where F: FnOnce() -> Result<(), E> {}
 
-pub fn add_file<E>(ws: &Path, addition: Addition<'_>, authorize: impl Authorize<E>) -> Result<(), E>
+pub fn add_file<E>(
+    ws: &Path,
+    addition: Addition<'_>,
+    authorize: impl Authorize<E>,
+) -> Result<String, E>
 where
     E: From<Error>,
 {
-    commit_file(ws, addition, None, authorize).map(drop)
+    commit_file(ws, addition, None, authorize)
 }
 
 /// The parent is a stopped private Draft. Only a reviewed Trial result

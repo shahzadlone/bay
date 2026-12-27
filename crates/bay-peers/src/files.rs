@@ -33,6 +33,8 @@ pub struct Acceptance {
     pub generation: u64,
     /// Called under the receiver's writer lock only after approval.
     pub before_save: Option<BeforeSave>,
+    /// Undo may require a protected checkpoint even without pre-accept capture.
+    pub save_before_restore: bool,
     pub retain: Option<usize>,
 }
 
@@ -128,7 +130,10 @@ impl Offer<'_> {
         if collision {
             return Err(Error::Destination);
         }
-        bay_history::check_restore_inputs(&ws, policy.before_save.is_some())?;
+        bay_history::check_restore_inputs(
+            &ws,
+            policy.before_save.is_some() || policy.save_before_restore,
+        )?;
         let before = &tree.digest;
         let bytes = Zeroizing::new(hex::decode(self.text).map_err(|_| Error::Custody)?);
         let save = policy
@@ -168,20 +173,11 @@ impl Offer<'_> {
             before: &tree,
             source: &operation,
         };
-        bay_history::add_file(&ws, addition, || {
+        let undo = bay_history::add_file(&ws, addition, || {
             validate()?;
             recheck()
         })?;
-        let undo = bay_history::receipts(&ws)
-            .map_err(Error::from)
-            .and_then(|records| {
-                records
-                    .into_iter()
-                    .find(|r| r.source == operation)
-                    .ok_or(Error::Destination)
-            })
-            .map_err(|err| Error::Imported(self.target.revision.id, Box::new(err)))?;
-        view["undo_receipt"] = undo.id.into();
+        view["undo_receipt"] = undo.into();
         Ok(true)
     }
 }
