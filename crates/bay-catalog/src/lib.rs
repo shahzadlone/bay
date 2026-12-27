@@ -130,7 +130,11 @@ pub enum Error {
     )]
     Freshness,
     #[error(
-        "usage: catalog query [--id UUID] [--unapplied] [--after SEQUENCE] [--max-age-ms MS] [--defra] [--json] | catalog rebuild --defra [--json]"
+        "catalog continuation does not match this journal prefix and selection; inspect the source before starting a fresh query"
+    )]
+    Continuation,
+    #[error(
+        "usage: catalog query [--id UUID] [--unapplied] [--after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog rebuild --defra [--json]"
     )]
     Usage,
 }

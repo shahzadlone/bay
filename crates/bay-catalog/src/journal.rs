@@ -59,6 +59,7 @@ struct Record {
 #[derive(Default)]
 pub(crate) struct Snapshot {
     pub cursor: u64,
+    pub continuation: Option<String>,
     pub audience: Option<String>,
     pub latest: BTreeMap<Uuid, Observation>,
     pub documents: Vec<Document>,
@@ -232,6 +233,23 @@ fn empty(project: bool) -> Result<Snapshot> {
 }
 
 pub(crate) fn read(root: &Path, project: bool, id: Option<Uuid>) -> Result<Snapshot> {
+    replay(root, project, id, None)
+}
+
+// Pin the observation chain even for a filtered result with no matching rows.
+// This is a continuity check, not a new authority or a freshness guarantee.
+pub(crate) struct Selection<'a> {
+    pub unapplied: bool,
+    pub since: Option<(u64, &'a str)>,
+}
+
+pub(crate) fn replay(
+    root: &Path,
+    project: bool,
+    id: Option<Uuid>,
+    selection: Option<Selection<'_>>,
+) -> Result<Snapshot> {
+    let since = selection.as_ref().and_then(|s| s.since);
     let path = root.join(JOURNAL);
     let lock = match directory(&path, false) {
         Ok(dir) => dir,
@@ -239,11 +257,18 @@ pub(crate) fn read(root: &Path, project: bool, id: Option<Uuid>) -> Result<Snaps
             if root.join(KEY).try_exists()? {
                 return Err(Error::Integrity);
             }
-            return empty(project);
+            return if since.is_some() {
+                Err(Error::Continuation)
+            } else {
+                empty(project)
+            };
         }
         Err(e) => return Err(e),
     };
     let cursor = count(&path)?;
+    if since.is_some_and(|(position, _)| position == 0 || position > cursor) {
+        return Err(Error::Continuation);
+    }
     if cursor == 0 {
         return empty(project);
     }
@@ -260,6 +285,24 @@ pub(crate) fn read(root: &Path, project: bool, id: Option<Uuid>) -> Result<Snaps
         let (record, digest) = verified(&path, sequence, &key)?;
         if record.observation.predecessor != predecessor {
             return Err(Error::Integrity);
+        }
+        if let Some(scope) = &selection {
+            let previous = since.filter(|(position, _)| *position == sequence);
+            if sequence == cursor || previous.is_some() {
+                let mut hash = Sha256::new();
+                hash.update(b"bay:operator:catalog-continuation:v1\0");
+                hash.update(key.as_bytes());
+                hash.update([u8::from(project), u8::from(scope.unapplied)]);
+                hash.update(id.unwrap_or_default().as_bytes());
+                hash.update(digest.as_bytes());
+                let token = format!("{sequence}:{:x}", hash.finalize());
+                if previous.is_some_and(|(_, expected)| token != expected) {
+                    return Err(Error::Continuation);
+                }
+                if sequence == cursor {
+                    snapshot.continuation = Some(token);
+                }
+            }
         }
         predecessor = Some(digest);
         let workspace = record.observation.id;

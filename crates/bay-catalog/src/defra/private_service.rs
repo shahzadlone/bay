@@ -166,16 +166,30 @@ fn private_defra_scoped_projection() -> Result<()> {
         assert_eq!(rebuild(root, &snapshot)?, PAGE);
         verify(root, &snapshot, None)?;
         let id = snapshot.documents[0].workspace;
+        let (token, position) = crate::query::projected_since(root, id, None)?;
+        assert_eq!(position, Some(PAGE as u64));
         observe(root, &id.to_string(), "stopped", Some(2))?;
+        assert!(matches!(
+            crate::query::projected_since(root, id, Some(token.clone())),
+            Err(Error::Stale)
+        ));
         let changed = journal::read(root, true, Some(id))?;
         assert!(matches!(
             verify(root, &changed, Some(id)),
             Err(Error::Stale)
         ));
         assert_eq!(rebuild(root, &journal::read(root, true, None)?)?, 1);
+        let (next, position) = crate::query::projected_since(root, id, Some(token))?;
+        assert_eq!(position, Some((PAGE + 2) as u64));
+        fs::write("continuation", next)?;
     } else {
         // A new in-memory store and fresh principals, same signed local journal.
         assert_eq!(rebuild(root, &snapshot)?, PAGE + 2);
+        let token = fs::read_to_string("continuation")?;
+        let id = snapshot.documents[0].workspace;
+        let (same, position) = crate::query::projected_since(root, id, Some(token.clone()))?;
+        assert_eq!(position, None);
+        assert_eq!(same, token);
     }
 
     let projected = journal::read(root, true, None)?;

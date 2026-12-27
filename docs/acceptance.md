@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Catalog continuation (Partial).** Debug host
+`6d4e5a6c35b1b10808e89d895d1e187418757610faaff4660430135a11844cad`:
+eight focused catalog tests, disposable CLI continuation and conflicting
+`--after 0`, catalog Clippy/Dylint and `private_defra_scoped_projection`
+passed. The isolated DefraDB.rs service refused a stale result, returned
+the new observation after rebuild, then returned no duplicates with the
+same token after replacing the in-memory node and principals. A changed
+selection, truncated or divergent journal failed locally. Synthetic
+operator scope only; no remote authority or production replication claim.
+
 **W7 · Group fork evidence (Partial).** Debug host
 `e7df4238f725f536698a58bf5d25ee9a2cfb87a2579a0d308796c4afa4cd8f22`:
 `whole_group_fork_publishes_one_independent_offline_registry` and CLI

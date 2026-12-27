@@ -17,6 +17,9 @@ pub(crate) struct Options {
     /// Return updates after this local journal cursor.
     #[arg(long, default_value_t = 0)]
     after: u64,
+    /// Resume the same query from a verified journal prefix.
+    #[arg(long, conflicts_with = "after")]
+    since: Option<String>,
     /// Refuse missing, future or older observations before applying output filters.
     #[arg(long)]
     max_age_ms: Option<u64>,
@@ -43,16 +46,17 @@ struct Report {
     source: &'static str,
     scope: &'static str,
     cursor: u64,
+    continuation: Option<String>,
     unknown: usize,
     observations: Vec<Row>,
 }
 
-fn report(snapshot: Snapshot, options: &Options, now: u64) -> Report {
+fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report {
     let mut unknown = 0;
     let observations = snapshot
         .latest
         .into_values()
-        .filter(|observation| observation.sequence > options.after)
+        .filter(|observation| observation.sequence > after)
         .filter_map(|observation| {
             let unapplied = observation.dirty.map(|n| n != 0);
             unknown += usize::from(unapplied.is_none());
@@ -74,6 +78,7 @@ fn report(snapshot: Snapshot, options: &Options, now: u64) -> Report {
         source: if options.defra { "defra" } else { "journal" },
         scope: "operator",
         cursor: snapshot.cursor,
+        continuation: snapshot.continuation,
         unknown,
         observations,
     }
@@ -93,7 +98,29 @@ fn require_recent(snapshot: &Snapshot, now: u64, limit: u64) -> Result<()> {
 
 fn query(root: &Path, options: &Options) -> Result<Report> {
     let id = options.id.as_deref().map(journal::parse_id).transpose()?;
-    let snapshot = journal::read(root, options.defra, id)?;
+    let since = options
+        .since
+        .as_deref()
+        .map(|token| {
+            let (position, tag) = token.split_once(':').ok_or(Error::Continuation)?;
+            if tag.len() != 64 {
+                return Err(Error::Continuation);
+            }
+            Ok((
+                position.parse::<u64>().map_err(|_| Error::Continuation)?,
+                token,
+            ))
+        })
+        .transpose()?;
+    let snapshot = journal::replay(
+        root,
+        options.defra,
+        id,
+        Some(journal::Selection {
+            unapplied: options.unapplied,
+            since,
+        }),
+    )?;
     if options.after > snapshot.cursor {
         return Err(Error::Usage);
     }
@@ -106,7 +133,12 @@ fn query(root: &Path, options: &Options) -> Result<Report> {
     if let Some(limit) = options.max_age_ms {
         require_recent(&snapshot, now, limit)?;
     }
-    Ok(report(snapshot, options, now))
+    Ok(report(
+        snapshot,
+        options,
+        since.map_or(options.after, |(n, _)| n),
+        now,
+    ))
 }
 
 pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
@@ -158,6 +190,27 @@ pub(crate) fn compare_unapplied(root: &Path, changed: Uuid, cursor: u64) -> Resu
     Ok(())
 }
 
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+pub(crate) fn projected_since(
+    root: &Path,
+    id: Uuid,
+    since: Option<String>,
+) -> Result<(String, Option<u64>)> {
+    let result = query(
+        root,
+        &Options {
+            id: Some(id.to_string()),
+            defra: true,
+            since,
+            ..Default::default()
+        },
+    )?;
+    Ok((
+        result.continuation.unwrap(),
+        result.observations.first().map(|row| row.sequence),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,6 +243,52 @@ mod tests {
             require_recent(&snapshot, at - 1, u64::MAX),
             Err(Error::Freshness)
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn continuation_requires_the_same_verified_prefix_even_for_empty_results() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let other = tempfile::tempdir()?;
+        let selected = Uuid::new_v4().to_string();
+        let hidden = Uuid::new_v4().to_string();
+        let mut opts = Options {
+            id: Some(selected.clone()),
+            ..Default::default()
+        };
+        assert!(query(root, &opts)?.continuation.is_none());
+        observe(root, &hidden, "running", Some(4))?;
+        let first = query(root, &opts)?;
+        assert!(first.observations.is_empty());
+        opts.since = Some(first.continuation.unwrap());
+        assert!(matches!(
+            query(other.path(), &opts),
+            Err(Error::Continuation)
+        ));
+        observe(other.path(), &hidden, "running", Some(4))?;
+        assert!(matches!(
+            query(other.path(), &opts),
+            Err(Error::Continuation)
+        ));
+        opts.defra = true;
+        assert!(matches!(query(root, &opts), Err(Error::Continuation)));
+        opts.defra = false;
+        opts.unapplied = true;
+        assert!(matches!(query(root, &opts), Err(Error::Continuation)));
+        opts.unapplied = false;
+        opts.id = None;
+        assert!(matches!(query(root, &opts), Err(Error::Continuation)));
+        opts.id = Some(selected.clone());
+        observe(root, &selected, "stopped", Some(1))?;
+        let advanced = query(root, &opts)?;
+        assert!(matches!(&advanced.observations[..], [row] if row.sequence == 2));
+        opts.since = advanced.continuation;
+        assert!(query(root, &opts)?.observations.is_empty());
+        std::fs::remove_file(root.join("catalog/00000000000000000002"))?;
+        assert!(matches!(query(root, &opts), Err(Error::Continuation)));
+        observe(root, &hidden, "detached", None)?;
+        assert!(matches!(query(root, &opts), Err(Error::Continuation)));
         Ok(())
     }
 
