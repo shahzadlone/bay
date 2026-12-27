@@ -15,6 +15,12 @@ destination. Returning the original allowed the same confirmation to
 repair the marker. Trial adapter inventory, console and plain PTYs, CLI
 Clippy and Dylint passed. Not recovery from losing all three records.
 
+Repeated with a previously issued adapter target. A real offline Trial
+command appended one byte and a download returned it. With only the
+registration left, inspect, download, retry and a fresh operation all
+refused without data. The same pipe returned the original receipt and
+the witness remained exactly one byte.
+
 **X4 · Placement journal recovery (Partial).** Linux lab binary
 `9ec8953034a235746b05da42b33500d83064ef958652158e83e00accb9ecf881`.
 From `tools/placement`, `cargo +nightly-2026-08-20 test --offline --locked

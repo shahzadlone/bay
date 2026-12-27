@@ -340,6 +340,17 @@ def exercise(bay, base):
         run(*revert, '--confirm', json.loads(run(*revert, '-n'))['plan_id'])
         assert not output.exists()
     run('trial', 'import', right, '--path', 'work', '-n', ok=False)
+    protocol = runpy.run_path(str(Path(__file__).with_name('rust-adapter.py')))
+    with protocol['connect'](bay, env) as pipe:
+        call = protocol['call']
+        target = call(pipe, dict(op='inspect', workspace=right))[0]['target']
+        job = dict(op='run', target=target, operation=str(uuid.uuid4()),
+                   task=dict(kind='exec', argv=['bash', '-ec', 'printf x >> witness'],
+                             timeout_ms=5000, limit=100))
+        prior = call(pipe, job)[0]
+        assert prior['state'] == 'exited' and prior['receipt']['code'] == 0
+        fetch = dict(op='download', target=target, path='witness')
+        assert call(pipe, fetch)[1] == b'x'
     promote = ('promote', right, '--name', 'alternative')
     confirm = preview(*promote)
     def commit():
@@ -355,6 +366,15 @@ def exercise(bay, base):
     published.rename(withheld)
     try:
         assert json.loads(run('trial', 'inspect', right))['promoted']
+        with protocol['connect'](bay, env) as pipe:
+            for stale in (dict(op='inspect', workspace=right), fetch, job,
+                          dict(job, operation=str(uuid.uuid4()))):
+                denied, out, err = call(pipe, stale)
+                assert denied['state'] == 'setup_failed' and not out and not err
+            proof, out, err = call(pipe, dict(op='receipt', workspace=right,
+                                               operation=job['operation']))
+            assert proof['receipt'] == prior['receipt'] and not out and not err
+        assert (state / 'trials' / right / 'project/witness').read_bytes() == b'x'
         execute(right, 'echo rerun > rerun', ok=False)
         run('trial', *promote, '--confirm', confirm, ok=False)
         assert not published.exists() and not marker.exists()
@@ -456,7 +476,6 @@ def exercise(bay, base):
         assert run('trial', *discard, '--confirm', confirm) == ident
         assert outside.read_bytes() == b'keep' and outside.stat().st_mode & 0o777 == 0o400
     # The original adapter request remains idempotent after host cleanup.
-    protocol = runpy.run_path(str(Path(__file__).with_name('rust-adapter.py')))
     operation = str(uuid.uuid4())
     request = dict(op='provision', operation=operation, parent=parent, point='latest',
                    paths=['work'], tools=[], ttl=3600, approval=preview(*create))
