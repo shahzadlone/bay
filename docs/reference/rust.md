@@ -3956,6 +3956,10 @@ without the signed packet, expired answer or changed approval cannot
 return status. Only new direct poll acceptances retain the signed answer
 in the private journal; older Bay readers cannot use that journal until
 those records are retired and the extra field is gone.
+On the next peer journal advance at or after the answer deadline, Bay
+drops the answer and cached packet from active state. It keeps a spent
+request ID until the question and rate-limit windows have both ended.
+This is not secure erasure of previous journal copies.
 
 For two directly reachable Linux hosts, first compare the UUID, `peer_key` **and** `pinc_key` shown by `bay peer identity` on each. Use the `status.v1` channel above. Install both helpers on each host as for the local note exercise. Instead of a note bridge, append this table to the status channel. These are documentation addresses, not reachable endpoints. Substitute your own dedicated local and remote IPv4 sockets, the **other** workspace’s `pinc_key`, and the checksums of **your own** installed helpers.
 

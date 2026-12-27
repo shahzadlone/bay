@@ -189,7 +189,48 @@ fn receipt_expires_at_the_shorter_answer_deadline() -> Result<()> {
     let recover = |at| link.call("receipt", &answer, at, || unreachable!());
     assert_eq!(recover(39)?, accepted);
     assert!(matches!(recover(40), Err(Error::Replay)));
+    // The signed question remains valid for another 30 seconds. Its nonce
+    // must remain spent without retaining the expired status on either side.
+    assert!(
+        link.call("answer", &request, 40, || unreachable!())
+            .is_err()
+    );
+    for endpoint in [&link.sender, &link.receiver] {
+        let store = store::Store::open(endpoint.root.path(), OWNER)?;
+        let slot = store
+            .journal
+            .devices
+            .saved_status(uuid(accepted["request"].as_str().unwrap())?)?;
+        assert_eq!(slot["retired"], true);
+        assert!(slot["answer"].is_null());
+    }
     assert!(matches!(recover(39), Err(Error::Rollback)));
+    Ok(())
+}
+
+#[test]
+fn direct_packet_is_removed_before_the_longer_challenge_expires() -> Result<()> {
+    let link = Link::new();
+    let request = link.ask();
+    let answer = link.call("answer", &request, 12, || Status::Dirty)?;
+    let id = link.receiver.a;
+    let endpoint = Endpoint::load(&link.receiver.ws(id), id, OWNER)?;
+    let mut store = store::Store::open(link.receiver.root.path(), OWNER)?;
+    let devices = &mut store.journal.devices;
+    let nonce = uuid(request["body"]["nonce"].as_str().unwrap())?;
+    devices.accept_direct_for_test(&endpoint, link.sender.a, &answer)?;
+    devices.expire(39);
+    assert_eq!(
+        devices.saved_status(nonce)?["accepted_packet"],
+        answer.to_string()
+    );
+    devices.expire(40);
+    let spent = devices.saved_status(nonce)?;
+    assert!(spent.get("accepted_packet").is_none());
+    assert!(spent["answer"].is_null());
+    assert_eq!(spent["retired"], true);
+    devices.expire(70);
+    assert!(matches!(devices.saved_status(nonce), Err(Error::Replay)));
     Ok(())
 }
 

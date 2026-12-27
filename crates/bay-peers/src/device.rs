@@ -50,22 +50,36 @@ struct Slot {
     recorded: u64,
 }
 
+impl Slot {
+    fn retire(&mut self) {
+        self.retired = true;
+        self.answer = None;
+        self.accepted_packet = None;
+    }
+}
+
 impl Devices {
     pub fn empty(&self) -> bool {
         self.keys.is_empty() && self.requests.is_empty()
     }
 
     pub fn expire(&mut self, now: u64) {
-        self.requests
-            .retain(|_, slot| now < slot.question.until || now - slot.recorded < 60);
+        self.requests.retain(|_, slot| {
+            if now >= slot.question.until && now - slot.recorded >= 60 {
+                return false;
+            }
+            // Keep the nonce and quota charge, not a shorter-lived response.
+            if now >= slot.question.until || slot.answer.as_ref().is_some_and(|a| now >= a.until) {
+                slot.retire();
+            }
+            true
+        });
     }
 
     pub fn observe(&mut self, id: Uuid, revision: Option<&Revision>) {
         for slot in self.requests.values_mut().filter(|s| s.revision.id == id) {
             if Some(&slot.revision) != revision {
-                slot.retired = true;
-                slot.answer = None;
-                slot.accepted_packet = None;
+                slot.retire();
             }
         }
     }
@@ -222,6 +236,27 @@ impl Devices {
             ),
             _ => Err(Error::DeviceUsage),
         }
+    }
+}
+
+#[cfg(test)]
+impl Devices {
+    pub(crate) fn saved_status(&self, nonce: Uuid) -> Result<Value> {
+        Ok(serde_json::to_value(
+            self.requests.get(&nonce).ok_or(Error::Replay)?,
+        )?)
+    }
+
+    pub(crate) fn accept_direct_for_test(
+        &mut self,
+        endpoint: &Endpoint,
+        sender: Uuid,
+        answer: &Value,
+    ) -> Result<()> {
+        let key = self.identity(endpoint.revision.id, false)?;
+        let grant = Grant::new(endpoint, key, sender, "review", false, 13)?;
+        self.receive(&grant, &serde_json::to_vec(answer)?, false, true)?;
+        Ok(())
     }
 }
 
