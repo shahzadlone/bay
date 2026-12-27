@@ -90,9 +90,22 @@ pub(crate) fn archive(path: &Path) -> Result<File> {
     Ok(f)
 }
 
-pub(crate) fn check_space(dir: &Path, bytes: u64) -> Result<()> {
+pub(super) const RESERVE: u64 = 256 << 20;
+
+pub(super) fn available(dir: &Path) -> Result<u64> {
     let stats = statvfs(dir)?;
-    if stats.f_bavail.saturating_mul(stats.f_frsize) < bytes + (256 << 20) {
+    Ok(stats.f_bavail.saturating_mul(stats.f_frsize))
+}
+
+pub(super) fn shortfall(available: u64, bytes: u64) -> Result<u64> {
+    Ok(bytes
+        .checked_add(RESERVE)
+        .ok_or(Error::Space)?
+        .saturating_sub(available))
+}
+
+pub(crate) fn check_space(dir: &Path, bytes: u64) -> Result<()> {
+    if shortfall(available(dir)?, bytes)? != 0 {
         return Err(Error::Space);
     }
     Ok(())

@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Encrypted copy preview (Partial).** Debug host
+`d45d380142c01347e5c56f61f0e6c2e8ce49d4a194f3c4717ceb0d309139b7e7`:
+20 transfer, two adapter cases, transfer/CLI Clippy and Dylint passed.
+A disposable CLI export preview created no journal or output, reported
+the independent archive digest and led to a byte-identical pinned copy.
+Tests compared predicted and actual manifest length, checked one byte
+below reserve, a torn source, pin mismatch, occupied output and extreme
+chunk ceilings. Local filesystem only; no bandwidth measurement.
+
 **D5 · Cold group consistency (Partial).** Debug host
 `97be4ed047c158d0f04ee50c56cd529955d9a2c67dbf5a6e40c5f8780453ab7b`:
 22 focused checks passed across history lifecycle, Draft, groups, adapter

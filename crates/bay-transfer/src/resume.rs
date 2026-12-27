@@ -31,6 +31,9 @@ pub(super) struct Args {
     /// Pin the exact encrypted backup. Repeat this digest on every invocation.
     #[arg(long)]
     sha256: Option<String>,
+    /// Authenticate a new copy and show size, reserve and pacing without writing.
+    #[arg(short = 'n', long, conflicts_with_all = ["begin", "resume", "cancel", "repair", "inspect"])]
+    dry_run: bool,
     /// Retire this unpublished copy and release its payload space.
     #[arg(long, requires = "resume", conflicts_with_all = ["inspect","repair","max_chunks","bytes_per_second"])]
     cancel: bool,
@@ -143,6 +146,7 @@ impl TransferObserver {
             archive: host.archive,
             resume: Some(host.resume),
             sha256: host.sha256,
+            dry_run: false,
             cancel: false,
             begin: None,
             repair: false,
@@ -356,7 +360,8 @@ impl Stage {
         plan.out.require_new()?;
         let chunks = manifest::scan(&plan.source, key, plan.size, args.sha256.as_deref())?;
         plan.recheck(args)?;
-        plan.out.check_space(plan.size)?;
+        plan.out
+            .check_space(plan.size + manifest::sealed_bytes(plan.size))?;
         let journal = storage::Output::new(root, &plan.stage, false)?;
         let temp = journal.stage()?;
         let dir = lock(temp.dir.path())?;
@@ -715,20 +720,97 @@ impl Stage {
     }
 }
 
-pub(super) fn transfer(root: &Path, args: &Args) -> Result<Progress> {
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum Outcome {
+    Progress(Progress),
+    Preview {
+        phase: &'static str,
+        backup_sha256: String,
+        total_bytes: u64,
+        total_chunks: u64,
+        invocation_bytes: u64,
+        manifest_bytes: u64,
+        minimum_write_ms: Option<u64>,
+        available_bytes: u64,
+        reserve_bytes: u64,
+        shortfall_bytes: u64,
+        same_filesystem: bool,
+    },
+}
+
+fn preview(plan: Plan<'_>, args: &Args, key: &[u8; 32]) -> Result<Outcome> {
+    // Verify in one streaming pass. Without a journal there is no need to
+    // allocate or compute an extra digest per chunk.
+    let mut wire = crate::Wire {
+        file: plan.source.try_clone()?,
+        hash: Sha256::new(),
+    };
+    if crate::verify_stream(&mut wire, key)?
+        .destination_owner
+        .is_some()
+    {
+        return Err(Error::MoveImport);
+    }
+    let backup_sha256 = format!("{:x}", wire.hash.finalize());
+    if args
+        .sha256
+        .as_ref()
+        .is_some_and(|pin| pin != &backup_sha256)
+    {
+        return Err(Error::WrongDigest);
+    }
+    plan.recheck(args)?;
+    plan.out.require_new()?;
+    let parent = plan.out.path().parent().ok_or(Error::Output)?;
+    let available_bytes = storage::available(parent)?;
+    let total_chunks = plan.size.div_ceil(CHUNK);
+    let manifest_bytes = manifest::sealed_bytes(plan.size);
+    let limit = args.max_chunks.or(args.through_chunk);
+    let invocation_bytes =
+        limit.map_or(plan.size, |n| plan.size.min(n.get().saturating_mul(CHUNK)));
+    let minimum_write_ms = args
+        .bytes_per_second
+        .map(|rate| (u128::from(invocation_bytes) * 1000).div_ceil(u128::from(rate.get())))
+        .map(u64::try_from)
+        .transpose()
+        .map_err(|_| Error::StreamLimit)?;
+    Ok(Outcome::Preview {
+        phase: "preview",
+        backup_sha256,
+        total_bytes: plan.size,
+        total_chunks,
+        invocation_bytes,
+        manifest_bytes,
+        minimum_write_ms,
+        available_bytes,
+        reserve_bytes: storage::RESERVE,
+        shortfall_bytes: storage::shortfall(available_bytes, plan.size + manifest_bytes)?,
+        same_filesystem: plan.source.metadata()?.dev() == parent.metadata()?.dev(),
+    })
+}
+
+pub(super) fn transfer(root: &Path, args: &Args) -> Result<Outcome> {
     let key = storage::key(&args.key)?;
     let plan = Plan::new(root, args)?;
+    if args.dry_run {
+        return preview(plan, args, &key);
+    }
+    copy(root, args, &key, plan).map(Outcome::Progress)
+}
+
+fn copy(root: &Path, args: &Args, key: &[u8; 32], plan: Plan<'_>) -> Result<Progress> {
     let observe = args.inspect || (args.begin.is_some() && plan.stage.try_exists()?);
     let stage = if args.resume.is_some() || observe {
-        Stage::resume(&plan, &key, observe)?
+        Stage::resume(&plan, key, observe)?
     } else {
-        Stage::begin(root, args, &plan, &key)?
+        Stage::begin(root, args, &plan, key)?
     };
     if stage.cancelled || (args.cancel && !stage.published) {
-        return stage.retire(&plan, args, &key);
+        return stage.retire(&plan, args, key);
     }
     if observe || args.cancel {
-        return stage.observe(&plan, args, &key);
+        return stage.observe(&plan, args, key);
     }
     let present = stage.payload.metadata()?.len();
     // An earlier call may have reached the ceiling or left a torn suffix
@@ -738,14 +820,28 @@ pub(super) fn transfer(root: &Path, args: &Args) -> Result<Progress> {
             .through_chunk
             .is_some_and(|limit| required_chunk(present, plan.size) > limit.get())
     {
-        return stage.observe(&plan, args, &key);
+        return stage.observe(&plan, args, key);
     }
-    stage.publish_step(&plan, args, &key, present)
+    stage.publish_step(&plan, args, key, present)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{CHUNK, required_chunk};
+
+    #[test]
+    fn whole_copy_admission_includes_the_journal_even_for_a_bounded_step() -> crate::Result<()> {
+        use crate::storage::{RESERVE, shortfall};
+        let size = 1 << 30;
+        let payload_only = size + RESERVE;
+        let journal = super::manifest::sealed_bytes(size);
+        let available = payload_only + (16 << 10);
+        assert_eq!(shortfall(available, size)?, 0);
+        assert!(shortfall(available, size + journal)? > 16 << 10);
+        assert_eq!(shortfall(payload_only + journal, size + journal)?, 0);
+        assert_eq!(shortfall(payload_only + journal - 1, size + journal)?, 1);
+        Ok(())
+    }
 
     #[test]
     fn publication_requires_the_last_chunk_not_an_extra_one() {

@@ -1144,11 +1144,24 @@ Bay authenticates the input and checks the new encrypted inventory before publis
 **Resume a local copy of a full encrypted backup.** Use an absolute, new output path in a private directory. Each invocation verifies the source; only missing ciphertext is copied. Use the returned `transfer_id` to resume with the same source, key and destination.
 
 ```sh
+bay transfer --key "$lab/key" --out "$lab/second.bay" --max-chunks 5 --dry-run "$lab/demo.bay"
 bay transfer --key "$lab/key" --out "$lab/second.bay" --max-chunks 5 "$lab/demo.bay"
 bay transfer --key "$lab/key" --out "$lab/second.bay" --resume TRANSFER_ID --inspect "$lab/demo.bay"
 bay transfer --key "$lab/key" --out "$lab/second.bay" --resume TRANSFER_ID "$lab/demo.bay"
 bay verify --key "$lab/key" "$lab/second.bay"
 ```
+
+**Preview a new encrypted copy** with `--dry-run` (`-n`). Bay authenticates
+the entire archive, checks the new output path and reports `backup_sha256`,
+`total_bytes`, `total_chunks` and the first invocation's `invocation_bytes`.
+With a rate limit, `minimum_write_ms` excludes verification and disk delays.
+`shortfall_bytes` includes the full copy, its encrypted journal manifest
+(`manifest_bytes`) and the 256 MiB reserve even for a bounded first step.
+Zero shortfall does not reserve space or account for allocation rounding,
+filesystem metadata, quotas, permissions or free inodes. `same_filesystem`
+is not a test of backup independence. No journal, ID or output is created.
+Use an independently saved `--sha256` to identify the intended backup.
+For existing transfers use `--resume ID --inspect` instead.
 
 `--max-chunks` counts additional 1 MiB chunks. `--bytes-per-second 4194304` limits new ciphertext writes to 4 MiB/s for this invocation, not reads, verification, metadata or other transfers. Repeat the flag to keep the limit on resume. Omit it for unrestricted copying.
 

@@ -76,6 +76,66 @@ impl Fixture {
 }
 
 #[test]
+fn preview_authenticates_new_copies_without_publishing_or_reserving() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new(MIB + 13)?;
+    let count = || fs::read_dir(f.dir.path()).map(Iterator::count);
+    let before = count()?;
+    let source = fs::read(&f.source)?;
+    let pin = format!("{:x}", Sha256::digest(&source));
+    let report = f.options(&[
+        "-n",
+        "--sha256",
+        &pin,
+        "--max-chunks",
+        "1",
+        "--bytes-per-second",
+        "3000000",
+    ])?;
+    assert_eq!(report["phase"], "preview");
+    assert_eq!(report["backup_sha256"], pin);
+    assert_eq!(report["total_bytes"], source.len());
+    assert_eq!(report["total_chunks"], 2);
+    assert_eq!(report["invocation_bytes"], MIB);
+    assert_eq!(report["minimum_write_ms"], 350);
+    assert_eq!(report["reserve_bytes"], 256 * MIB);
+    assert_eq!(report["shortfall_bytes"], 0);
+    assert_eq!(report["same_filesystem"], true);
+    assert!(!report.to_string().contains("private-"));
+    assert!(report.get("transfer_id").is_none());
+    let full = f.options(&["--dry-run", "--through-chunk", &u64::MAX.to_string()])?;
+    assert_eq!(full["invocation_bytes"], source.len());
+    assert!(full["minimum_write_ms"].is_null());
+    assert!(matches!(
+        f.options(&["-n", "--sha256", &"0".repeat(64)]),
+        Err(Error::WrongDigest)
+    ));
+    for flag in ["--begin", "--resume"] {
+        assert!(
+            f.options(&["-n", flag, &uuid::Uuid::new_v4().to_string()])
+                .is_err()
+        );
+    }
+    assert_eq!(count()?, before);
+    assert!(!f.out.exists() && !f.root.exists());
+    fs::write(&f.out, b"keep")?;
+    assert!(matches!(f.options(&["-n"]), Err(Error::Output)));
+    assert_eq!(fs::read(&f.out)?, b"keep");
+    fs::remove_file(&f.out)?;
+    fs::write(&f.source, &source[..source.len() - 1])?;
+    assert!(f.options(&["-n"]).is_err());
+    assert_eq!(count()?, before);
+    fs::write(&f.source, source)?;
+    let paused = f.copy(None, "1")?;
+    let journal = f.stage(paused["transfer_id"].as_str().unwrap());
+    assert_eq!(
+        report["manifest_bytes"],
+        journal.join("manifest").metadata()?.len()
+    );
+    Ok(())
+}
+
+#[test]
 fn pinned_transfer_rejects_changed_or_missing_receipt_and_preserves_publication() -> Result<()> {
     use sha2::{Digest, Sha256};
     let f = Fixture::new(MIB + 17)?;

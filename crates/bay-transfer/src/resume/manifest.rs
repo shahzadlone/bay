@@ -107,6 +107,12 @@ pub(super) fn scan(file: &File, key: &[u8; 32], size: u64, pin: Option<&str>) ->
     Ok(wire.chunks)
 }
 
+pub(super) fn sealed_bytes(size: u64) -> u64 {
+    // Archive length is bounded at open. One binding, the payload inode,
+    // then one digest per full or partial ciphertext chunk.
+    Version::Transfer.packed_len(32 + 8 + size.div_ceil(CHUNK) as usize * 32)
+}
+
 pub(super) fn seal(
     file: &mut File,
     key: &[u8; 32],
