@@ -747,6 +747,13 @@ Use the full UUID from the list. Resolve name collisions by renaming the active 
 
 In `bay -i`, select a Bay and press **h** for History. Press **f** to see only the selected event type, such as `manual`, `stop` or `apply-matched`. **R** refreshes the filtered list; **f** again shows all points. If the last matching point expires, History shows all points and explains why. The selected stop shows its reason, including whether the operator explicitly requested a checkpoint. The CLI `--cause` filter matches the exact cause, not a label, and returns an empty array when none match.
 
+**Find a checkpoint.** Press **/**, type part of a label or checkpoint
+ID and press **Enter**. Bay moves to the next match across all pages of
+the current list, wrapping at the end. **n** repeats forward; **N** goes
+backward. ASCII letters ignore case. Esc cancels. No match leaves the
+selection in place. Search never opens files, decrypts messages or
+starts a restore. Refresh with **R** to include new saves.
+
 | History key | Retained points | `bay checkpoint list` option |
 |---|---|---|
 | **P** | Current protected point | `--protected` |

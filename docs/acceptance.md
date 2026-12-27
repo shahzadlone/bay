@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W4b · Search retained points (Partial).** Linux debug
+`b38c5a031bc660af512d35ff78053e9a88c1ca9bcc5373411e8fd0568eecce6d`.
+The `rust-palette.py` `history_pages` drill passed on a monochrome
+60×12 PTY: find a mixed-case label, wrap in both directions, find
+`origin`, cancel and search outside a filter. The point list was
+unchanged on exit. `rust-console.py` passed including help at 60×13.
+This checks keyboard selection, not screen-reader navigation.
+
 **D2/W5 · Interrupted save versus inherited data (Partial).** Linux debug
 `47ac6f847aaa917aa1998c8330428ebf7ffd10b8346818b0609b3d6ee7a42469`.
 28 focused tests passed. Kill Stop at staged, renamed and published

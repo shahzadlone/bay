@@ -294,6 +294,8 @@ fn help(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
          Click a row     Select only. Moving the pointer never changes the target.\n\
          PgUp/PgDn       Move one page.\n\
          Enter           Details, Unix seconds and full notice.\n\
+         /               Find a label or ID. Selects only.\n\
+         n / N           Next / previous match. Wraps.\n\
          R               Reload, keeping the selected point.\n\
          s               Inspect storage and retention.\n\
          Esc or q        Back to the library.\n\n\
@@ -669,7 +671,7 @@ fn inspect(root: &Path, row: &Value, p: &Point, mut summary: String) -> Result<(
 
 fn shortcuts(width: usize, stopped: bool, point: &Point) -> String {
     const BACK: &str = "  ? keys  Esc back";
-    let mut keys = String::from(" j/k move  Enter details");
+    let mut keys = String::from(" j/k move  Enter details  / find");
     let review = stopped && width >= 78;
     for (available, hint) in [
         (
@@ -924,6 +926,24 @@ fn draw(row: &Value, points: &[Point], at: usize, filtered: Filter, message: &st
     Ok(Page { size, count: page })
 }
 
+fn find_point(points: &[Point], at: usize, query: &str, reverse: bool) -> Option<usize> {
+    // Search the view already on screen, without opening any saved objects.
+    let contains = |s: &str| {
+        s.as_bytes()
+            .windows(query.len())
+            .any(|part| part.eq_ignore_ascii_case(query.as_bytes()))
+    };
+    (1..=points.len())
+        .map(|step| {
+            let offset = if reverse { points.len() - step } else { step };
+            (at + offset) % points.len()
+        })
+        .find(|&index| {
+            let point = &points[index];
+            contains(&point.id) || point.label.as_deref().is_some_and(contains)
+        })
+}
+
 pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
     require!(row["version"] == 2, "History requires a Rust workspace");
     let ws = root.join("workspaces").join(text(row, "id"));
@@ -937,6 +957,7 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
     let mut at = 0;
     let mut message = String::new();
     let mut filtered = Filter::All;
+    let mut search = None;
     loop {
         let page = draw(row, &points, at, filtered, &message)?;
         let key = match page.read(at, points.len())? {
@@ -1078,6 +1099,30 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                         message = format!(" Save failed: need {minimum} B. s floor, L budget. {e}");
                     }
                     Err(e) => message = format!(" Save failed: {e}"),
+                }
+            }
+            KeyCode::Char(op @ ('/' | 'n' | 'N'))
+                if (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
+            {
+                if op == '/' {
+                    let Some(query) = recovery::input(
+                        terminal::size()?,
+                        "BAY / Find checkpoint\nLabel or ID in this list. Enter moves only. Esc cancels.",
+                    )?
+                    else {
+                        continue;
+                    };
+                    search = Some(query);
+                }
+                let Some(query) = search.as_deref() else {
+                    message = " Press / to find a label or ID.".into();
+                    continue;
+                };
+                if let Some(index) = find_point(&points, at, query, op == 'N') {
+                    at = index;
+                    message = " Match. n next / N previous.".into();
+                } else {
+                    message = " No match in this list. Selection unchanged.".into();
                 }
             }
             KeyCode::Down | KeyCode::Char('j') => at = (at + 1).min(points.len() - 1),
