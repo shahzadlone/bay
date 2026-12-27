@@ -274,7 +274,7 @@ max_ttl_seconds=300
             prefs.write_text(head + '\n[barrier]\n' + proposal + '\n' + boundary + tail)
             hint = json.loads(run(bay, 'config', 'explain', 'barrier', '--id', member))['migration']
             assert hint == dict(target_args=expected, needs_draft=member == live,
-                                local_edits=True, needs_shell_override=member == nested)
+                                local_edits=True, needs_entry_override=member == nested)
         finally:
             prefs.write_bytes(approved)
     archive = base / 'custom.bay'
@@ -287,7 +287,7 @@ max_ttl_seconds=300
         explanation = json.loads(run(bay, 'config', 'explain', 'barrier', '--id', source))
         hint = explanation['migration']
         assert hint == dict(target_args=['--barrier', 'container', '--oci', digest],
-                            needs_draft=False, local_edits=False, needs_shell_override=True)
+                            needs_draft=False, local_edits=False, needs_entry_override=True)
         assert 'private-arg' not in str(explanation)
         assert 'migration' not in json.loads(run(bay, 'config', 'explain', 'entry', '--id', source))
         prefs = custom / 'bay.toml'
@@ -316,6 +316,12 @@ max_ttl_seconds=300
     assert transition['previous_entry_kind'] == 'exec' and 'private-arg' not in str(review)
     assert transition['open_command'] == {'before': None, 'after': ['/bin/bash', '-i']}
     run(*change, '--confirm', review['plan_id'], denied=True)
+    parked_change = [*change, '--entry', 'none']
+    parked_plan = json.loads(run(*parked_change, '-n'))
+    assert parked_plan['transition']['open_command'] == {'before': None, 'after': []}
+    assert 'private-arg' not in str(parked_plan)
+    run(*parked_change, '--confirm', review['plan_id'], denied=True)
+    run(*shell, '--confirm', parked_plan['plan_id'], denied=True)
     assert not archive.exists() and (custom / 'bay.lock').read_bytes() == before
     receipt = json.loads(run(*shell, '--confirm', review['plan_id']))
     assert receipt['entry_override'] == 'shell' and 'private-arg' not in str(receipt)
@@ -351,6 +357,10 @@ max_ttl_seconds=300
     new = immediate['transition']['startup_review']['review_id']
     assert old != new
     run(*switch, '--confirm', immediate['plan_id'], '--approve-startup', old, denied=True)
+    explicit = [*convert, '--entry', 'none']
+    reviewed = json.loads(run(*explicit, '-n'))
+    assert reviewed['transition']['startup_review']['review_id'] == old
+    run(*explicit, '--confirm', reviewed['plan_id'], '--approve-startup', new, denied=True)
     selected = dict(version=1, id='00000000-0000-4000-8000-000000000001',
                     cwd='/work/repo', path=None, observing=True)
     record = member / 'entry-pi.json'
@@ -363,6 +373,21 @@ max_ttl_seconds=300
     pointer.unlink()
     run(*switch, '-n')
     assert (member / 'bay.lock').read_bytes() == parked and not (base / 'manual.bay').exists()
+    private = run(bay, 'enroll', 'defer', '--empty', '--network', 'off', '--entry', 'exec',
+                  '--yes', '--', '/usr/bin/echo', 'private-arg')
+    deferred = [bay, 'migrate', '--id', private, '--barrier', 'container', '--oci', digest,
+                '--key', key, '--out', base / 'defer.bay', '--entry', 'none']
+    intent = json.loads(run(*deferred, '-n'))
+    receipt = json.loads(run(*deferred, '--confirm', intent['plan_id']))
+    assert receipt['entry_override'] == 'none' and 'private-arg' not in str(receipt)
+    assert receipt['previous_entry_kind'] == 'exec' and receipt['entry']['cwd'] == 'project:/'
+    assert receipt['open_command'] == {'before': None, 'after': []}
+    active = json.loads(run(bay, 'config', 'explain', 'entry', '--id', private))
+    assert active['active'] == active['candidate'] and active['active']['kind'] == 'none'
+    assert active['active_sources'] == active['candidate_sources']
+    recovered = base / 'old-defer'
+    run(bay, 'import', '--key', key, '--sha256', receipt['backup_sha256'], '--out', recovered, base / 'defer.bay')
+    assert tomllib.loads((recovered / 'bay.lock').read_text())['entry']['argv'][-1] == 'private-arg'
     server.shutdown()
     print('Restricted Process: model, pinned package and Git clone passed; direct, wrong-model, redirect, push and revoked routes denied')
 

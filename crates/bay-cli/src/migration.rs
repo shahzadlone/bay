@@ -19,8 +19,8 @@ use std::{
 struct Options {
     #[arg(long)]
     barrier: String,
-    /// Replace startup with the target's default shell at project root.
-    #[arg(long, value_parser = ["shell"])]
+    /// Replace startup with a default shell or manual entry at project root.
+    #[arg(long, value_parser = ["shell","none"])]
     entry: Option<String>,
     #[arg(long)]
     oci: Option<String>,
@@ -435,14 +435,14 @@ pub(crate) fn guidance(active: &Config, candidate: &Config) -> serde_json::Value
         "target_args": args,
         "needs_draft": active.workspace.original().is_some(),
         "local_edits": active.digest != candidate.digest,
-        "needs_shell_override": args.is_some().then(|| !keeps_entry(&active.entry, &target.kind)),
+        "needs_entry_override": args.is_some().then(|| !keeps_entry(&active.entry, &target.kind)),
     })
 }
 
 fn prepare_entry(updated: &mut Config, prefs: &mut toml::Table, opt: &Options) -> Result<()> {
-    if opt.entry.is_some() {
+    if let Some(kind) = &opt.entry {
         updated.entry = config::Entry {
-            kind: "shell".into(),
+            kind: kind.clone(),
             argv: Vec::new(),
             cwd: "project:/".into(),
             on_exit: None,
@@ -459,7 +459,7 @@ fn prepare_entry(updated: &mut Config, prefs: &mut toml::Table, opt: &Options) -
     }
     require!(
         keeps_entry(&updated.entry, &opt.barrier),
-        "use --entry shell to switch to a project-root terminal; Full VM requires the default shell or manual entry at project root"
+        "use --entry shell or --entry none for manual startup; Full VM requires the default shell or manual entry at project root"
     );
     Ok(())
 }

@@ -183,7 +183,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay migrate verify GENERATION --key KEY ARCHIVE  check rollback bytes against one receipt
   bay migrate --barrier process|container|gvisor [--oci DIGEST] --key KEY --out BACKUP -n
   bay migrate --barrier microvm|fullvm --image HEX --key KEY --out BACKUP -n
-    Add --entry shell to either preview and confirmation for a shell at project root instead of current startup.
+  bay migrate ... [--entry shell|none]   replace startup at project root; repeat on confirmation
   bay image add --qemu BOOT_DIR           pin Q35 guest and firmware
   bay image add [--sha256 HEX] TAR       register a VM shell image
   bay enroll --image HEX [--entry shell|none|exec|omp|pi] ID [-- COMMAND ...]

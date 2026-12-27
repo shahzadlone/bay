@@ -102,7 +102,7 @@ def exercise(bay, base):
             global_settings.write_text(f'[barrier]\nkind="{provider}"\nimage="{image}"\n')
             hint = json.loads(run('config', 'explain', 'barrier'))['migration']
             assert hint['target_args'] == (['--barrier', provider, flag, image] if flag else None)
-            assert (hint['needs_shell_override'] is None) == (flag is None)
+            assert (hint['needs_entry_override'] is None) == (flag is None)
         global_settings.write_text('broken = [')
         assert json.loads(run('plan'))['migration_required'] is None
     finally:

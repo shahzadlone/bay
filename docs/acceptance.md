@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**R3 · Migrate to manual startup (Partial).** Linux debug `e972ed4e3b2277007327ddf02b9a9739f248406b758653a39ebcffa6d5e396fa`. `rust-restricted.py` migrated a custom Process entry to Container with `--entry none`, checked the command-free receipt and recovered the original argv from the encrypted archive. Crossed shell/manual plans and startup approvals failed. Guarded local microVM and Full VM drills switched from custom startup to manual, reattached after F6, then recovered terminal edits on Stop. No live memory transfer or second-machine qualification.
+
 **W5 · Mixed conversation histories (Partial).** Linux debug `959a39f061329bddb21b9bf6e5b15982cce32d638dd2d2b04a759ed01828138a`. `draft` and `parallel_readers` cases verified synthetic Pi and OMP v3 journals together, distinct directories containing `=` and `:`, a shell migration, fork ancestry, multiple keys and contention. Wrong, duplicate, unused and missing assignments failed without a partial success report. No model execution, independent machine or external backup qualification.
 
 **W6 · Earlier Git saves (Partial).** Linux debug `151b2dbc76844666e7adb84cb5a3d6e6a570ce6cb19094b753187bd1fcca73d3`. `scripts/rust-wip.py --cuts` verified an earlier save with a missing or corrupt latest receipt and damaged current bundle, refused a rolled-back baseline and wrong-slot or linked receipts, and resumed from an already retained receipt. Draft Git SHA-1 and Live Git SHA-256 passed. `scripts/rust-wip-publish.py` checked both formats against local smart HTTP, including no requests from inspection and independent pre-history publication guards. Not an independent backup, signed history or external server test.

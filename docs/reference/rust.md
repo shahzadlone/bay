@@ -1157,8 +1157,8 @@ For a changed barrier, `bay config explain barrier` also shows
 these arguments with `bay migrate --id UUID --key KEY --out NEW_BACKUP -n`.
 A null target means the provider or digest format is unsupported. Check
 `needs_draft` before leaving Live and `local_edits` before replacing
-any preferences. `needs_shell_override: true` means the **approved**
-startup cannot carry over; consider adding `--entry shell` to both
+any preferences. `needs_entry_override: true` means the **approved**
+startup cannot carry over; add `--entry shell` or `--entry none` to both
 preview and confirmation. Other proposed settings aren't adopted by
 this operation. Only the separate migration preview checks the installed
 target and reviews the actual transition. Never execute candidate text
@@ -3011,10 +3011,12 @@ bay migrate --id demo --barrier container --oci "$digest" --key "$lab/key" --out
 Use a stopped Draft with the default shell or manual startup, no grants and no peer channels. Repeat with `--confirm PLAN_ID` instead of `-n` after review. The destination runs offline. The UUID, files and history stay together; live memory does not migrate. Return with `--barrier process`, omitting `--oci` and choosing a new backup path. A changed image or stale review is not approval.
 
 **Moving a Bay that starts an agent or custom command?** Add `--entry shell`
-to both preview and confirmation. This changes the destination, not the
-source. The old startup stays active until cutover. The new workspace
-override starts the target's default shell at the project root, even if
-you used a nested directory or inherited startup from a profile. No agent is
+for the target's default shell or `--entry none` for the manual behavior
+above. Repeat the same choice on preview and confirmation. This is a saved
+destination setting, unlike a one-time `bay open --entry none`. The old
+startup stays active until cutover. Either override sets the configured
+directory to the project root, even for an inherited command. Check a
+returning microVM's remembered directory separately. No agent is
 launched by the migration. Review `transition.previous_entry_kind`,
 `entry_override`, `entry.cwd` and `open_command.after`. With the override,
 `open_command.before` is null so saved receipts don't copy private arguments.
