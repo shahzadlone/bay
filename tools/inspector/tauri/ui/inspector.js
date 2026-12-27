@@ -223,7 +223,8 @@ function inspect({ captured, rows }) {
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const delta = event.key === "ArrowDown" ? 1 : -1;
-      select(visible[visible.indexOf(selected) + delta], event.target !== query);
+      const index = selected ? visible.indexOf(selected) + delta : delta > 0 ? 0 : visible.length - 1;
+      select(visible[index], event.target !== query);
     } else if (event.key === "PageUp" || event.key === "PageDown") {
       event.preventDefault();
       main.scrollBy(0, (event.key === "PageUp" ? -1 : 1) * main.clientHeight * 0.8);

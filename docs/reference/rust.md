@@ -2532,6 +2532,8 @@ Linux tests use X11 and software rendering. Iced needs the X11 and font librarie
 
 **Watch** sends a newline-delimited observation, then waits five seconds after each delivery. It does not run Git, managed-file comparisons, route checks, exchange checks or checkpoint inventory on a loop. Use a one-shot snapshot for these. **Limited checks** is not a clean bill of health. The inspector samples the newest complete frame once a second. It follows the selected UUID through reordering; if the workspace disappears, select another row. A registry replacement ends the producer instead of switching owners.
 
+**Selection no longer available** stays visible even if the same UUID returns after an empty update. Press **↓** for the first visible workspace or **↑** for the last. Once selected, the arrows stop at the ends. Changing the search also lets you choose a new match.
+
 **Stale** means at least ten seconds old or a future capture time. **Disconnected** means end of input, including when the producer failed. **Invalid feed** means an incomplete, oversized, invalid or out-of-order update. The last good frame stays visible. Check the producer's terminal and restart the pipe. Never feed a watch stream into a client without `--watch`: the default expects one closed document.
 
 In the Linux WebKit view, **Enter** moves from search to the selected row. Orca can announce selection changes and empty results; the native notification path needs ATK 2.50 or later. Identical labels include the UUID. The inspector follows GTK 3 `HighContrast` and `HighContrastInverse` changes while open. The filled row stays selected while the double outline follows keyboard focus. These accessibility checks do not extend to the Iced prototype.

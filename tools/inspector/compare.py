@@ -257,9 +257,25 @@ def capture(binary, out, scale, data, theme=None, live=False, watch=False):
             image('removed', ['selection', 'available'])
             x('key', 'Down')
             image('reselected', ['pine', 'reordered'])
+            # Neither an empty registry nor the same UUID returning later
+            # authorizes a replacement selection. Up picks the last visible row.
+            publish([])
+            image('empty', ['selection', 'available'])
+            rows[-1].update(name='willow', history='Restored')
+            publish(rows)
+            image('returned', ['selection', 'available', 'willow'])
+            x('key', 'Up')
+            image('last', ['willow', 'restored'])
+            x('key', 'Down')
+            rows[-1]['history'] = 'Steady'
+            publish(rows)
+            image('bounded', ['willow', 'steady'])
+            x('key', 'ctrl+f')
+            x('type', 'pine')
+            image('filtered-again', ['pine', 'reordered'])
             child.stdin.close()
             image('ended', ['disconnected', 'pine'])
-            print(json.dumps(dict(renderer=label, watch='reorder, removal, reselection, EOF')), flush=True)
+            print(json.dumps(dict(renderer=label, watch='reorder, removal, empty, return, Up/Down, EOF')), flush=True)
             return
         try:
             pss = tree_kib(child.pid)
