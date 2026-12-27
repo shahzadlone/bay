@@ -4135,6 +4135,12 @@ an access grant or proof that the files are current.
 
 `bay catalog query --id UUID --max-age-ms 60000 --json` requires an observation no more than one minute old. Missing, expired or future observations fail the query, even behind `--after` or `--unapplied`. Without `--id` the limit covers each workspace in the journal, not unobserved registrations. `--defra` also requires the private projection to match that journal prefix. Neither a matching replica nor a recent observation proves the files are still unchanged. A recent unknown remains unknown. This command never refreshes workspaces or grants access.
 
+Each DefraDB operation uses one private `defra.sock` listener. Linux
+must provide `/proc/self/fd`. Replacing the listener during a query or
+replay interrupts the operation; check the approved service and preview
+again. This checks local socket continuity, not the identity of a node
+behind a relay.
+
 **Before replaying private observations**, run
 `bay catalog rebuild --defra --dry-run --json` (or `-n`). The query
 identity reads the operator's projection without a write probe or rebuild

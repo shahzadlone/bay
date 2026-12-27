@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -23,6 +24,7 @@ pub(crate) enum Access {
 
 pub(crate) struct Client<'root> {
     root: &'root Path,
+    listener: fs::File,
     token: Zeroizing<Vec<u8>>,
 }
 
@@ -57,15 +59,36 @@ impl<'root> Client<'root> {
         if parts.next().is_some() {
             return Err(Error::Authorization);
         }
-        Ok(Self { root, token })
+        let listener = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
+            .open(root.join("defra.sock"))?;
+        let client = Self {
+            root,
+            listener,
+            token,
+        };
+        client.check_listener()?;
+        Ok(client)
+    }
+
+    fn check_listener(&self) -> Result<()> {
+        let pinned = self.listener.metadata()?;
+        let named = fs::symlink_metadata(self.root.join("defra.sock"))?;
+        if !pinned.file_type().is_socket()
+            || !private(&pinned)
+            || pinned.nlink() != 1
+            || (named.dev(), named.ino()) != (pinned.dev(), pinned.ino())
+        {
+            return Err(Error::Authorization);
+        }
+        Ok(())
     }
 
     fn connect(&self) -> Result<UnixStream> {
-        let path = self.root.join("defra.sock");
-        let metadata = fs::symlink_metadata(&path)?;
-        if !metadata.file_type().is_socket() || !private(&metadata) || metadata.nlink() != 1 {
-            return Err(Error::Authorization);
-        }
+        self.check_listener()?;
+        // Resolve the pinned socket, never a replacement at the approved name.
+        let path = format!("/proc/self/fd/{}", self.listener.as_raw_fd());
         // A saturated Unix listener must not stall an operator command forever.
         let address = SocketAddrUnix::new(path).map_err(std::io::Error::from)?;
         let fd = socket_with(
@@ -80,6 +103,7 @@ impl<'root> Client<'root> {
         if peer.uid != rustix::process::geteuid() {
             return Err(Error::Authorization);
         }
+        self.check_listener()?;
         let stream = UnixStream::from(fd);
         stream.set_nonblocking(false)?;
         stream.set_write_timeout(Some(TIMEOUT))?;
@@ -98,7 +122,9 @@ impl<'root> Client<'root> {
         }
         write!(stream, "Content-Length: {}\r\n\r\n", body.len())?;
         stream.write_all(&body)?;
-        response(stream)
+        let value = response(stream)?;
+        self.check_listener()?;
+        Ok(value)
     }
 }
 

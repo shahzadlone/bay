@@ -191,6 +191,30 @@ fn partial_error_foreign_record_and_stale_membership_are_not_answers() -> Result
 }
 
 #[test]
+fn a_rebound_socket_cannot_inherit_the_prior_denial_probe() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let socket = root.join("defra.sock");
+    let server = serve(root, vec![Step::DenyRead], false)?;
+    let client = Client::open(root, Access::Query)?;
+    require_denied(&client, READ_PROBE)?;
+    server.join().unwrap()?;
+    fs::rename(&socket, root.join("prior.sock"))?;
+    let replacement = UnixListener::bind(&socket)?;
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
+    replacement.set_nonblocking(true)?;
+    assert!(matches!(
+        client.post(READ_PROBE, true),
+        Err(Error::Authorization)
+    ));
+    assert_eq!(
+        replacement.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    Ok(())
+}
+
+#[test]
 fn public_or_header_injecting_credentials_never_reach_the_socket() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
