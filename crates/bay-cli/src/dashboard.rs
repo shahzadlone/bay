@@ -942,6 +942,24 @@ fn invoke(root: &Path, row: &Value, action: &str, selection: &Selection) -> Resu
             row["phase"] != "unknown" && row["phase"] == runtime::state(&ws),
             "Workspace state changed or unknown; review the refreshed row"
         );
+        if action == "keep-running" {
+            let token = selection
+                .terminal_review
+                .as_deref()
+                .ok_or_else(|| crate::Error::Refused("Review the shutdown timer again".into()))?;
+            let reply = runtime::request(
+                &mut runtime::connect(&ws)?,
+                &format!("keep-running {token}"),
+            )?;
+            let report: Value = serde_json::from_str(&reply)?;
+            require!(
+                report["countdown"]
+                    .as_str()
+                    .is_some_and(|v| v != token && uuid::Uuid::parse_str(v).is_ok()),
+                "Reset unconfirmed; check bay terminals"
+            );
+            return Ok(());
+        }
         if action == "preset" {
             require!(row["phase"] == "stopped", "Stop before opening a preset");
             return selection
@@ -1181,6 +1199,8 @@ pub(crate) fn browse(root: &Path, args: &[String]) -> Result<()> {
                     _ => "Action failed",
                 };
                 notice = format!("{summary}: {}", reason.escape_debug());
+            } else if action == "keep-running" {
+                notice = "Shutdown countdown reset once".into();
             } else if action == "rename" {
                 selection.query.clear();
                 notice = format!("Renamed · ID unchanged: {}", text(row, "id"));
@@ -1227,6 +1247,44 @@ fn rename_prompt(root: &Path, row: &Value) -> Result<Option<String>> {
     cfg.validate()?;
     crate::workspace::unique(root, &cfg.name, Some(cfg.id))?;
     Ok(Some(cfg.name))
+}
+
+fn countdown_effect(root: &Path, row: &Value) -> Result<(String, String)> {
+    let cfg = current(root, row)?;
+    require!(
+        !cfg.barrier.private_kernel()
+            && matches!(row["phase"].as_str(), Some("running" | "detached")),
+        "No host shutdown countdown"
+    );
+    let ws = root.join("workspaces").join(cfg.id.to_string());
+    let report: Value =
+        serde_json::from_str(&runtime::request(&mut runtime::connect(&ws)?, "terminals")?)?;
+    let clock = &report["shutdown"];
+    let (Some(token), Some(seconds)) = (
+        clock["countdown"]
+            .as_str()
+            .and_then(|v| uuid::Uuid::parse_str(v).ok()),
+        clock["remaining_seconds"].as_u64(),
+    ) else {
+        return Err(crate::Error::Refused(
+            "No active countdown; check bay terminals".into(),
+        ));
+    };
+    let (kind, delay) = match clock["reason"].as_str() {
+        Some("empty") => ("Verified empty", cfg.lifecycle.grace()),
+        Some("idle") => ("Idle", cfg.lifecycle.idle_shutdown_minutes * 60),
+        _ => return Err(crate::Error::Refused("Unknown shutdown reason".into())),
+    };
+    require!(
+        seconds > 0 && seconds <= delay && clock["policy"] == cfg.lifecycle.summary(),
+        "Shutdown policy changed; refresh"
+    );
+    Ok((
+        token.to_string(),
+        format!(
+            "{kind}: {seconds}s left at review. Reset to {delay}s. The clock keeps running during review."
+        ),
+    ))
 }
 
 fn save_effect(
@@ -1598,6 +1656,11 @@ fn choose(
                 Ok(None) => *notice = "Rename cancelled".into(),
                 Err(e) => *notice = format!("Cannot rename: {}", e.to_string().escape_debug()),
             },
+            KeyCode::Char('B')
+                if rust && (key.modifiers - event::KeyModifiers::SHIFT).is_empty() =>
+            {
+                pending = Some("keep-running")
+            }
             KeyCode::Char('s') => pending = Some("start"),
             KeyCode::Char('S') => pending = Some("stop"),
             KeyCode::Char('c') => pending = Some("checkpoint"),
@@ -1623,6 +1686,18 @@ fn choose(
         clients = false;
         selection.save_review = None;
         selection.terminal_review = None;
+        if pending == Some("keep-running") {
+            match countdown_effect(root, selected.unwrap()) {
+                Ok((token, description)) => {
+                    selection.terminal_review = Some(token);
+                    effect = description;
+                }
+                Err(error) => {
+                    pending = None;
+                    *notice = format!("Review unavailable: {}", error.to_string().escape_debug());
+                }
+            }
+        }
         if let Some(op @ ("open" | "watch")) = pending {
             let row = selected.unwrap();
             if row["version"] == 2 && matches!(row["phase"].as_str(), Some("running" | "detached"))

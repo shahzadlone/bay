@@ -249,6 +249,28 @@ def exercise(bay, base):
         token = initial['countdown']
         assert initial['reason'] == 'idle' and token
         postpone(active, token, refused=True)
+        console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+        ui = console(bay, base, env, '--id', idle.name, size=(115, 26))
+        try:
+            ui.step(None, b'Workspaces')
+            ui.step(b':keep running', b'Keep running', b'running_')
+            ui.step(b'\r', b'Confirm keep-running?', b'Reset to 60s')
+            ui.step(b'\x1b', b'Workspaces')
+            assert terminals(idle)['shutdown']['countdown'] == token
+            ui.step(b'B', b'Confirm keep-running?')
+            token = json.loads(postpone(idle, token))['countdown']
+            ui.step(b'y', b'countdown changed')
+            assert terminals(idle)['shutdown']['countdown'] == token
+            ui.step(b'B', b'Confirm keep-running?')
+            ui.step(b'y', b'Shutdown countdown reset once')
+            fresh = terminals(idle)['shutdown']['countdown']
+            assert fresh and fresh != token
+            token = fresh
+        except BaseException:
+            ui.abort()
+            raise
+        else:
+            ui.close()
         later = json.loads(postpone(idle, token))
         assert later['epoch'] == initial['epoch'] and later['countdown'] != token
         postpone(idle, token, refused=True)

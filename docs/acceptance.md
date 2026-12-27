@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Console countdown review (Partial).** Linux debug
+`75809b3e4e4891fbe29091f4da8b30b7391dba2c19fdd769385a8a5da91afaaa`.
+`rust-grace.py` exercised the action picker, cancellation, an intervening
+CLI reset, stale approval and a successful fresh approval on a real
+Process timer. `rust-palette.py` pointer replay checked disabled Keep
+running and Plan at 90×13. `rust-console.py --stop-review` passed.
+Time remaining is a sample, not a clock paused by the review.
+
 **W4 · Keep running (Partial).** Linux debug
 `ca163cc19304ce7a5b08df464df41692209b9a193e4d3d7a6e74ef46bf06139a`.
 Four `runtime::empty` clock tests and `scripts/rust-grace.py` passed.

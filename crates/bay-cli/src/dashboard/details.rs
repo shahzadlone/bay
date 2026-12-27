@@ -47,6 +47,7 @@ g   Count recent and missing observations in these groups. Local journal only.
 Enter   Review opening or rejoining the selected workspace.
 s   Start without entering. w requests an output-only view.
 S   Review Stop. Durable files remain. Unsaved process memory is lost.
+B   Keep running. Review restarting the current idle or empty countdown.
 c   Review a workspace save. l names a save. C requests a checkpoint before Stop.
 h   Browse history. In a fork, A lists inherited points; V verifies ancestry.
 a   Review Apply from the private Draft to the host.

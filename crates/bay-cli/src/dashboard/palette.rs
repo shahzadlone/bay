@@ -64,6 +64,12 @@ const ACTIONS: &[Action] = &[
         "Review a saved entry for one start. Keep the default.",
     ),
     action(
+        "Open",
+        "B",
+        "Keep running",
+        "Restart one active empty or idle delay. No policy change.",
+    ),
+    action(
         "Inspect",
         "p",
         "Plan",
@@ -387,7 +393,10 @@ impl Context<'_> {
         match key {
             _ if row["unavailable"] == true => Some("Check bay.lock"),
             _ if !native && !matches!(key, "Enter" | "s" | "S") => Some("Not for legacy VMs"),
-            "P" if matches!(text(row, "barrier"), "microvm" | "fullvm") => Some("Inactive on VM"),
+            "P" | "B" if matches!(text(row, "barrier"), "microvm" | "fullvm") => {
+                Some("Inactive on VM")
+            }
+            "B" if phase == "stopped" => Some("No active shutdown countdown"),
             "T" | "V" | "P" if phase != "stopped" => Some("Stop workspace first"),
             "p" | "r" | "i" | "o" | "A" | "K" | "T" | "V" | "t" | "G" | "g" | "W" => {
                 (width < 40).then_some("Enlarge to 40 columns")

@@ -1561,6 +1561,11 @@ read `shutdown.reason`, `remaining_seconds` and `countdown` in
 bay keep-running --id "$id" --confirm "$countdown"
 ```
 
+In `bay -i` press **B** or choose **Keep running** from `:`. The review
+shows the reason, time left when opened and length of the new interval.
+The clock does not pause. Press **y** to reset or **Esc** to cancel. A
+reset by another terminal invalidates the open review.
+
 Use the countdown UUID, not the run epoch. A null countdown means there
 is no delay to extend. Success returns the new shutdown report with a
 different countdown. A duplicate request cannot extend it twice. Check

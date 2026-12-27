@@ -34,6 +34,9 @@ fn consequence(op: &str) -> &'static str {
         }
         "watch" => "View terminal output only. Ctrl-] leaves the writer and the job running.",
         "stop" => "End this run, including unsaved process memory. Durable workspace files remain.",
+        "keep-running" => {
+            "Restart this countdown once from approval. Policy stays unchanged. Explicit Stop still applies."
+        }
         "checkpoint-stop" => {
             "Save one stop checkpoint even under Manual. Stop only if capture succeeds. Unsaved process memory will be lost."
         }

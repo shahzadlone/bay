@@ -135,9 +135,9 @@ def review_times(ui, ident):
 
 
 def pointer(ui, ident):
-    ui.palette(b':', b'Review joining', b'Open', b'Inspect', b'Git WIP')
+    ui.palette(b':', b'Review joining', b'Open', b'Inspect', b'Keep running')
     assert b'\x1b[?1003h' in ui.captured
-    ui.palette(b'\x1b[6~', b'Changes', b'Apply')
+    ui.palette(b'\x1b[6~', b'Changes', b'Apply', b'Git WIP')
     ui.palette(b'\x1b[5~', b'Review joining')
     ui.quiet()
     # SGR motion previews Start without stealing keyboard focus from Open.
@@ -152,7 +152,8 @@ def pointer(ui, ident):
     ui.palette(b'\x1b[<0;6;6M', b'Unsaved memory', b'Disabled: Already stopped')
     ui.quiet(ENTER)
     # Clicking Plan selects but cannot leave the palette. Only Enter opens it.
-    ui.palette(b'\x1b[<0;6;8M', b'Preview the next open')
+    ui.palette(b'\x1b[<0;6;8M', b'Disabled: No active shutdown countdown')
+    ui.palette(b'\x1b[<0;6;9M', b'Preview the next open')
     ui.step(ENTER, b'BAY / Next open', ident, BACK)
     assert b'\x1b[?1003l' in ui.captured
     ui.step(ESC, QUIT, ident)
