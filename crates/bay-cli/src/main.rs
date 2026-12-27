@@ -250,6 +250,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay catalog query [--git-review | --recovery-review | --profile-review | --unapplied] [--defra] [--json]   last observations, not live status
   bay catalog query (--at SEQUENCE | --at-ms UNIX_MS) [--id UUID]   historical observations through this point
   bay catalog anchor [--at SEQUENCE | --check] [--defra]   save a signed head or compare one from stdin
+  bay catalog receipt UUID --id WORKSPACE_UUID [--defra]   last verified Restore observation
   bay catalog rebuild --defra [-n | --confirm PLAN]   preview or submit missing observations
   bay keygen FILE
   bay verify --key KEY [--sha256 DIGEST] [--receipt] ARCHIVE

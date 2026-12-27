@@ -323,6 +323,45 @@ fn require_recent(snapshot: &Snapshot, now: u64, limit: u64) -> Result<()> {
     Ok(())
 }
 
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub(crate) struct ReceiptReport {
+    workspace: Uuid,
+    cursor: u64,
+    sequence: u64,
+    observed_at_ms: u64,
+    verified_receipt: journal::VerifiedReceipt,
+}
+
+pub(crate) fn receipt(
+    root: &Path,
+    workspace: &str,
+    receipt: &str,
+    project: bool,
+) -> Result<ReceiptReport> {
+    let id = journal::parse_id(workspace)?;
+    journal::parse_id(receipt)?;
+    let mut snapshot = journal::replay(
+        root,
+        project,
+        Some(id),
+        Some(journal::Selection {
+            receipt: Some(receipt),
+            ..Default::default()
+        }),
+    )?;
+    if project {
+        defra::verify(root, &snapshot, Some(id))?;
+    }
+    let row = snapshot.latest.remove(&id).ok_or(Error::ReceiptMissing)?;
+    Ok(ReceiptReport {
+        workspace: id,
+        cursor: snapshot.cursor,
+        sequence: row.sequence,
+        observed_at_ms: row.observed_at_ms,
+        verified_receipt: row.verified_receipt.ok_or(Error::Integrity)?,
+    })
+}
+
 fn query(root: &Path, options: &Options) -> Result<Report> {
     let id = options.id.as_deref().map(journal::parse_id).transpose()?;
     let since = options
@@ -352,6 +391,7 @@ fn query(root: &Path, options: &Options) -> Result<Report> {
             at_ms: options.at_ms,
             since,
             anchor: false,
+            receipt: None,
         }),
     )?;
     if options.after > snapshot.cursor {
@@ -637,6 +677,44 @@ pub(crate) fn projected_since(
 mod tests {
     use super::*;
     use crate::observe;
+
+    #[test]
+    fn receipt_lookup_rejects_conflicting_claims_and_omits_other_samples() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let id = Uuid::new_v4().to_string();
+        let receipt_id = Uuid::new_v4().to_string();
+        let history = Uuid::new_v4().to_string();
+        let sample = |created_at| {
+            crate::observe_draft(
+                root,
+                &id,
+                None,
+                crate::Samples {
+                    barrier: Some(crate::Barrier::Fullvm),
+                    verified_receipt: Some(crate::VerifiedReceipt {
+                        id: receipt_id.clone(),
+                        history_id: history.clone(),
+                        created_at,
+                        source: crate::ReceiptSource::Trial {},
+                    }),
+                    ..Default::default()
+                },
+            )
+        };
+        sample(1)?;
+        sample(1)?;
+        observe(root, &id, "stopped", None)?;
+        let result = receipt(root, &id, &receipt_id, false)?;
+        assert_eq!((result.sequence, result.cursor), (2, 3));
+        assert!(!serde_json::to_string(&result)?.contains("barrier"));
+        sample(2)?;
+        assert!(matches!(
+            receipt(root, &id, &receipt_id, false),
+            Err(Error::ReceiptConflict)
+        ));
+        Ok(())
+    }
 
     #[test]
     fn historical_observations_verify_later_records_and_filter_after_selection() -> Result<()> {

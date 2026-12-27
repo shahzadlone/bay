@@ -261,6 +261,11 @@ fn private_defra_scoped_projection() -> Result<()> {
             Err(Error::Stale)
         ));
         let changed = journal::read(root, true, Some(id))?;
+        let selected = &changed.latest[&id].verified_receipt.as_ref().unwrap().id;
+        assert!(matches!(
+            crate::query::receipt(root, &id.to_string(), selected, true),
+            Err(Error::Stale)
+        ));
         assert!(matches!(
             verify(root, &changed, Some(id)),
             Err(Error::Stale)
@@ -286,6 +291,14 @@ fn private_defra_scoped_projection() -> Result<()> {
         );
     }
     let projected = journal::read(root, true, None)?;
+    let workspace = projected.documents[0].workspace;
+    let selected = &projected.latest[&workspace]
+        .verified_receipt
+        .as_ref()
+        .unwrap()
+        .id;
+    let lookup = |project| crate::query::receipt(root, &workspace.to_string(), selected, project);
+    assert_eq!(lookup(false)?, lookup(true)?);
     assert_eq!(rebuild(root, &projected, None)?, 0);
     let current = preview(root, &projected)?;
     assert_eq!((current.missing, current.missing_git), (0, 0));

@@ -4156,6 +4156,19 @@ The result does not prove current checkout contents, successful agent
 recovery or that Undo still applies. Even an older history can retain
 an extractable preimage. Preview `missing_verified_receipts` before replay.
 
+To find the last recorded verification even after later unrelated samples:
+
+```sh
+bay catalog receipt "$receipt" --id "$workspace_uuid"
+```
+
+Use both canonical UUIDs. This returns only the recorded receipt, workspace,
+observation sequence and timestamp, and verified cursor. It never opens
+the project or rechecks today's objects. A missing observation is not a
+missing Restore. Conflicting claims for the same receipt fail rather than
+selecting the newest. `--defra` also checks the selected workspace's
+entire projection, including later unrelated observations.
+
 **Did my checkpoint history change since export?** Run
 `bay observe --recovery` and then `bay catalog query --id "$id" --json`.
 The optional `recovery` field shows the latest and protected checkpoint

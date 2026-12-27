@@ -600,6 +600,7 @@ pub(crate) struct Selection<'a> {
     pub at: Option<u64>,
     pub at_ms: Option<u64>,
     pub anchor: bool,
+    pub receipt: Option<&'a str>,
 }
 
 pub(crate) fn replay(
@@ -613,6 +614,7 @@ pub(crate) fn replay(
     let at_ms = selection.as_ref().and_then(|s| s.at_ms);
     let historical = at.is_some() || at_ms.is_some();
     let anchoring = selection.as_ref().is_some_and(|s| s.anchor);
+    let receipt = selection.as_ref().and_then(|s| s.receipt);
     let path = root.join(JOURNAL);
     let lock = match directory(&path, false) {
         Ok(dir) => dir,
@@ -674,7 +676,10 @@ pub(crate) fn replay(
                 signature: record.signature.clone(),
             });
         }
-        if let Some(scope) = selection.as_ref().filter(|_| !historical && !anchoring) {
+        if let Some(scope) = selection
+            .as_ref()
+            .filter(|_| !historical && !anchoring && receipt.is_none())
+        {
             let previous = since.filter(|(position, _)| *position == sequence);
             if sequence == cursor || previous.is_some() {
                 let mut hash = Sha256::new();
@@ -717,6 +722,23 @@ pub(crate) fn replay(
             });
         }
         // History bounds the result only, never signature or projection verification.
+        if let Some(wanted) = receipt {
+            let Some(found) = record
+                .observation
+                .verified_receipt
+                .as_ref()
+                .filter(|r| r.id == wanted)
+            else {
+                continue;
+            };
+            if snapshot
+                .latest
+                .get(&workspace)
+                .is_some_and(|previous| previous.verified_receipt.as_ref() != Some(found))
+            {
+                return Err(Error::ReceiptConflict);
+            }
+        }
         if !anchoring
             && snapshot
                 .as_of_sequence

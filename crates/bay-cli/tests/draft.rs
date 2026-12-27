@@ -8098,11 +8098,21 @@ fn full_checks_cover_data_reachable_only_from_restore_receipts() {
     ]);
     let receipts = f.json(&["checkpoint", "receipts"]);
     let receipt = receipts[0]["id"].as_str().unwrap();
+    let find = ["catalog", "receipt", receipt, "--id", id];
+    f.bad(&find);
     let observe = ["observe", "--restore-receipt", receipt];
     f.ok(&observe);
     let recorded = f.json(&["catalog", "query", "--json"]);
     let evidence = &recorded["observations"][0]["verified_receipt"];
     assert_eq!(evidence["id"], receipt);
+    f.ok(&["observe", "--barrier"]);
+    let found = f.json(&find);
+    assert_eq!(found["verified_receipt"], *evidence);
+    assert_eq!(found["sequence"], 1);
+    assert_eq!(found["cursor"], 2);
+    assert!(found.get("barrier").is_none());
+    f.bad(&["catalog", "receipt", receipt, "--id", receipt]);
+    f.bad(&["catalog", "receipt", receipt]);
     assert_eq!(
         evidence["source"],
         serde_json::json!({"kind":"restore","point":"origin"})
@@ -8121,7 +8131,7 @@ fn full_checks_cover_data_reachable_only_from_restore_receipts() {
         f.bad(&undo);
         f.bad(&export);
         f.bad(&observe);
-        assert_eq!(f.json(&["catalog", "query", "--json"])["cursor"], 1);
+        assert_eq!(f.json(&find), found);
         assert_eq!(f.json(&check)["ok"], false);
         assert!(!base.join("good.bay").exists());
         assert_eq!(read(&current), "original");

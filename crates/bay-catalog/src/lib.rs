@@ -151,7 +151,13 @@ pub enum Error {
     )]
     Anchor,
     #[error(
-        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog anchor [--at SEQUENCE | --check] [--defra] | catalog rebuild --defra [--dry-run | --confirm PLAN] [--json]"
+        "no verified Restore observation for that workspace and receipt; check bay checkpoint receipts on the original host"
+    )]
+    ReceiptMissing,
+    #[error("conflicting observations for this Restore receipt; inspect the original history")]
+    ReceiptConflict,
+    #[error(
+        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog receipt UUID --id WORKSPACE_UUID [--defra] | catalog anchor [--at SEQUENCE | --check] [--defra] | catalog rebuild --defra [--dry-run | --confirm PLAN] [--json]"
     )]
     Usage,
 }
@@ -166,6 +172,14 @@ struct Cli {
 enum Action {
     /// List the most recent observation per Draft. No refresh or implicit service access.
     Query(query::Options),
+    /// Inspect the last verification of a Restore receipt, not current Undo availability.
+    Receipt {
+        #[arg(long)]
+        id: String,
+        receipt: String,
+        #[arg(long)]
+        defra: bool,
+    },
     /// Export one signed observation head or compare a retained head from stdin.
     Anchor {
         #[arg(long)]
@@ -246,6 +260,14 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     };
     match cli.action {
         Action::Query(options) => query::run(root, options),
+        Action::Receipt { id, receipt, defra } => {
+            use std::io::Write;
+            let report = query::receipt(root, &id, &receipt, defra)?;
+            let mut out = std::io::stdout().lock();
+            serde_json::to_writer(&mut out, &report)?;
+            writeln!(out)?;
+            Ok(out.flush()?)
+        }
         Action::Anchor { at, check, defra } => anchor::run(root, defra, at, check),
         Action::Rebuild {
             defra: true,
