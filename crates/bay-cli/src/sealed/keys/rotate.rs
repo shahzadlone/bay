@@ -239,11 +239,15 @@ pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     } else {
         target(root, &registry, id, true)?.0
     };
+    require!(store::read(&marker)? == saved, "key identity changed");
+    if resume {
+        // A prior rename can be visible before the witness directory
+        // sync succeeded. Fence it before replacing or finalizing the key.
+        File::open(marker.parent().unwrap())?.sync_all()?;
+    } else {
+        store::put(&marker, pending.as_bytes())?;
+    }
     if !installed {
-        require!(store::read(&marker)? == saved, "key identity changed");
-        if !resume {
-            store::put(&marker, pending.as_bytes())?;
-        }
         install(&parent, &stage_path, stage, local.as_ref(), &old, &mut next)?;
     }
     parent.sync_all()?;

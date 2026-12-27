@@ -516,6 +516,44 @@ quit 1
     assert (base / 'destination').read_bytes() == (base / 'archive').read_bytes()
 
 
+def interrupt_rotation(base, env, command, target, *, creating=False):
+    # Observe creation at openat return, or fail a particular fsync at
+    # entry without letting it reach the real descriptor. Never log bytes.
+    script = base / 'key-cut.gdb'
+    script.write_text(f'''set confirm off
+set disable-randomization off
+catch syscall {"openat" if creating else "fsync"}
+commands
+silent
+if {"$rax >= 0" if creating else "$rax == -38"}
+  python
+import os
+fd = int(gdb.parse_and_eval('{"$rax" if creating else "$rdi"}'))
+path = os.readlink('/proc/%s/fd/%s' % (gdb.selected_inferior().pid, fd))
+gdb.set_convenience_variable('matched', int(path == {str(target)!r}))
+  end
+  if $matched
+    echo rotation boundary\\n
+    {"kill" if creating else "set $rdi=-1"}
+    {"quit 0" if creating else ""}
+  end
+end
+continue
+end
+run
+if $_exitcode == 1
+  quit 0
+end
+quit 1
+''')
+    result = subprocess.run(['gdb', '-nx', '-batch', '-iex', 'set auto-load off', '-x', script,
+                             '--args', *command], cwd=base, env=env, text=True,
+                            capture_output=True, timeout=20)
+    assert not result.returncode and 'rotation boundary' in result.stdout, result
+    assert 'rotate_managed_key' not in result.stdout
+    assert 'killed' in result.stdout if creating else 'bay:' in result.stderr
+
+
 def rotation_cut(bay, base, phase):
     env, run, wid, ws, _ = journal_fixture(bay, base)
     root = Path(env['BAY_HOME'])
@@ -531,8 +569,20 @@ def rotation_cut(bay, base, phase):
     target = {'cursor': (b'key-reviews', b''), 'pending': (b'key-identities', b'rotating-v1:'),
               'committed': (b'key-identities', b'rotated-v1:')}
     displaced = phase == 'displaced'
-    interrupt(base, env, command, 'key' if phase == 'installed' else wid,
-              publication=target.get('pending' if displaced else phase), move_backup=displaced)
+    stage = key_dir / 'key.next'
+    if phase in ('stage-created', 'stage-sync'):
+        interrupt_rotation(base, env, command, stage, creating=phase == 'stage-created')
+        assert stage.stat().st_size == (0 if phase == 'stage-created' else 32)
+    elif phase == 'resume-sync':
+        interrupt(base, env, command, wid, publication=target['pending'])
+        retry = json.loads(run(*rotate, '-n'))
+        assert retry['review']['resume']
+        replay = [bay, *rotate, '--confirm', retry['plan_id']]
+        interrupt_rotation(base, env, replay, root / 'key-identities')
+        assert not stage.exists() and json.loads(run(*rotate, '-n'))['plan_id'] != retry['plan_id']
+    else:
+        interrupt(base, env, command, 'key' if phase == 'installed' else wid,
+                  publication=target.get('pending' if displaced else phase), move_backup=displaced)
     if displaced:
         assert not old.exists() and (key_dir / 'key.next').read_bytes() == new.read_bytes()
         (base / 'displaced').rename(old)
@@ -632,7 +682,8 @@ def main():
             print('transfer', change, 'refused stale progress and recovered', flush=True)
         return
     if args.rotation:
-        for phase in ('cursor', 'pending', 'displaced', 'installed', 'committed'):
+        for phase in ('cursor', 'pending', 'resume-sync', 'stage-created', 'stage-sync',
+                      'displaced', 'installed', 'committed'):
             with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
                 rotation_cut(bay, Path(tmp), phase)
             print('rotation', phase, 'recovered both generations without source custody', flush=True)

@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D2/W5 · Interrupted conversation key rotation (Partial).** Linux x86-64
+debug `0e592b6ea4f2574f4d49264c4f737e38171fa928073853ea3a05ecd7326efb31`.
+Both `managed_key_rotation` cases and all eight `rust-settings-crash.py
+--rotation` cases passed. The new cuts killed the process immediately
+after staging-file creation, failed the file sync, and failed the witness
+directory sync on retry after an interrupted rename. No failed attempt
+replaced the old key in these three cases. Fresh review recovered both
+generations from separate backups after deleting the disposable registry.
+Process and syscall faults on one machine, not physical power-loss proof.
+
 **D4 · Actual tmux status strip (Partial).** Linux debug
 `9a8a1ad685341365d23b6ef07ff9662719eb62477b8d51dcd63afe0fb46dc925`,
 tmux 3.8. Run `python3 -IB scripts/rust-tmux.py --bay target/debug/bay --tmux /absolute/path/to/tmux --strip`
