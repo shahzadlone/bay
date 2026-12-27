@@ -2661,7 +2661,11 @@ Use `bay checkpoint list --sealed REVISION` to find points that name
 one exact input. Omit the revision for all such points, or type
 `history sealed` in the plain console. These filters read only history.
 
-History details show the IDs. Status checks local ciphertext, not the
+History details show the IDs. In **h** History, select a checkpoint and
+press **K** for each revision's local status (`present`, `missing` or
+`mismatch`). This reads the local encrypted inventory only on request.
+From the main dashboard **K** instead checks the whole Bay's custody
+audit. Status checks local ciphertext, not the
 ability to decrypt or export. A missing revision does not block file
 recovery. Corrupt local records fail inspection; investigate with
 `bay sealed audit --inventory`. Restore never grants access, and withdrawal

@@ -157,15 +157,38 @@ pub(crate) fn references(
         .collect()
 }
 
-fn point_status(root: &Path, ws: &Path, id: Uuid, point: &str) -> Result<()> {
-    let saved = bay_history::retained_point(ws, point)?;
-    let refs = saved.provenance.map(|p| p.sealed).unwrap_or_default();
+#[derive(Serialize)]
+pub(crate) struct LocalInput {
+    pub revision: Uuid,
+    pub ciphertext: &'static str,
+}
+
+pub(crate) fn local_inputs(
+    root: &Path,
+    ws: &Path,
+    id: Uuid,
+    saved: &bay_history::Point,
+) -> Result<Vec<LocalInput>> {
+    require!(
+        saved.workspace.parse::<Uuid>().ok() == Some(id),
+        "checkpoint belongs to another workspace"
+    );
+    let refs = saved
+        .provenance
+        .as_ref()
+        .map_or(&[][..], |p| p.sealed.as_slice());
     let rows = if refs.is_empty() {
         Vec::new()
     } else {
         receipts(root, id)?
     };
-    let status: Vec<_> = refs
+    // The running supervisor owns the workspace lock. The registry read
+    // lease protects custody; recheck retention after the inventory scan.
+    require!(
+        bay_history::retained_point(ws, &saved.id)?.manifest_sha256 == saved.manifest_sha256,
+        "checkpoint selection changed"
+    );
+    Ok(refs
         .iter()
         .map(|r| {
             let state = match rows.iter().find(|row| row.receipt.revision == r.revision) {
@@ -173,9 +196,17 @@ fn point_status(root: &Path, ws: &Path, id: Uuid, point: &str) -> Result<()> {
                 Some(row) if row.receipt.ciphertext_sha256 == r.ciphertext_sha256 => "present",
                 Some(_) => "mismatch",
             };
-            json!({"revision":r.revision,"ciphertext":state})
+            LocalInput {
+                revision: r.revision,
+                ciphertext: state,
+            }
         })
-        .collect();
+        .collect())
+}
+
+fn point_status(root: &Path, ws: &Path, id: Uuid, point: &str) -> Result<()> {
+    let saved = bay_history::retained_point(ws, point)?;
+    let status = local_inputs(root, ws, id, &saved)?;
     actions::output(&json!({"point":saved.id,"references":status}))
 }
 
@@ -388,12 +419,15 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     if matches!(args.get(1).map(String::as_str), Some("verify" | "validate")) {
         return verify::run(root, ws, &args[1..]);
     }
+    if args.len() == 4 && args[1] == "status" && args[2] == "--point" {
+        let _registry = store::DirectoryLock::Shared.acquire(root)?;
+        return point_status(root, ws, config::load(root, ws)?.id, &args[3]);
+    }
     let registry = store::lock(root)?;
     let _workspace = store::lock(ws)?;
     let cfg = config::load(root, ws)?;
     match args.get(1).map(String::as_str) {
         Some("list") if args.len() == 2 => actions::output(&policy_records(root, cfg.id)?),
-        Some("status") if args.len()==4 && args[2]=="--point" =>point_status(root,ws,cfg.id,&args[3]),
         Some("audit") => audit::inspect(root, cfg.id, &args[2..]),
         Some("export") => export::run(root, &registry, &cfg, &args[1..]),
         Some("withdraw") => export::withdraw(root, &cfg, &args[1..]),

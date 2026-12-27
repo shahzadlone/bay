@@ -307,6 +307,7 @@ fn help(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
          m   Manual saves. g shows event saves, including Stop and matched Apply.\n\
          S   Checkpoints with encrypted conversations.\n\
          E   Sealed input references only; not proof of local custody.\n\
+         K   Check local ciphertext for this point. No decryption.\n\
          !   Conversation capture issues.\n",
     );
     if row["phase"] == "stopped" {
@@ -567,6 +568,29 @@ fn journal(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
     )
 }
 
+fn inputs(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<String> {
+    let _registry = crate::store::DirectoryLock::Shared.acquire(root)?;
+    let cfg = current(root, row)?;
+    let local = crate::sealed::local_inputs(root, ws, cfg.id, point)?;
+    current(root, row)?;
+    let mut content = format!("Checkpoint {}\n", point.id);
+    if local.is_empty() {
+        content.push_str("No sealed input references at this checkpoint.");
+        return Ok(content);
+    }
+    content.push_str("Local ciphertext only. No key, export or backup check.\n");
+    for input in local {
+        writeln!(content, "{}  {}", input.ciphertext, input.revision).unwrap();
+    }
+    write!(
+        content,
+        "\nMissing or mismatched? Inspect host records:\nbay sealed audit --inventory --id {}",
+        cfg.id
+    )
+    .unwrap();
+    Ok(content)
+}
+
 fn inspect(p: &Point, mut summary: String) -> Result<()> {
     writeln!(
         summary,
@@ -616,6 +640,13 @@ fn shortcuts(width: usize, stopped: bool, point: &Point) -> String {
     let mut keys = String::from(" j/k move  Enter details");
     let review = stopped && width >= 78;
     for (available, hint) in [
+        (
+            point
+                .provenance
+                .as_ref()
+                .is_some_and(|p| !p.sealed.is_empty()),
+            "  K inputs",
+        ),
         (review, "  c save"),
         (review && point.tree_sha256.is_some(), "  r restore"),
         (stopped && point.session, "  J journal"),
@@ -1148,6 +1179,18 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             KeyCode::Char(op @ ('d' | 'D')) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
                 if let Err(e) = recovery::compare(&ws, &points[at], op == 'D') {
                     message = format!(" Comparison unavailable: {e}");
+                }
+            }
+            KeyCode::Char('K') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
+                draw(row, &points, at, filtered, " Checking local ciphertext...")?;
+                match inputs(root, row, &ws, &points[at]) {
+                    Ok(view) => pager("History / Sealed inputs", &view)?,
+                    Err(crate::Error::Busy(_)) => message = " Busy. Wait, then retry K.".into(),
+                    Err(_) => {
+                        message =
+                            " Inputs unavailable. Reload or inspect bay sealed audit --inventory."
+                                .into()
+                    }
                 }
             }
             KeyCode::Char('J') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
