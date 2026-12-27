@@ -339,6 +339,7 @@ fn query(root: &Path, options: &Options) -> Result<Report> {
             at: options.at,
             at_ms: options.at_ms,
             since,
+            anchor: false,
         }),
     )?;
     if options.after > snapshot.cursor {

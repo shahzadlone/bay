@@ -76,6 +76,7 @@
 //! and contents; they are not independent evidence against rollback by the owner.
 //! This projection carries no grants and supports no PINC or Vera exchange.
 
+mod anchor;
 mod defra;
 mod journal;
 mod query;
@@ -146,7 +147,11 @@ pub enum Error {
     )]
     TimeOrder,
     #[error(
-        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog rebuild --defra [--dry-run | --confirm PLAN] [--json]"
+        "invalid or mismatched catalog anchor; check the saved anchor and registry before relying on this journal"
+    )]
+    Anchor,
+    #[error(
+        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog anchor [--at SEQUENCE | --check] [--defra] | catalog rebuild --defra [--dry-run | --confirm PLAN] [--json]"
     )]
     Usage,
 }
@@ -161,6 +166,15 @@ struct Cli {
 enum Action {
     /// List the most recent observation per Draft. No refresh or implicit service access.
     Query(query::Options),
+    /// Export one signed observation head or compare a retained head from stdin.
+    Anchor {
+        #[arg(long)]
+        at: Option<u64>,
+        #[arg(long, conflicts_with = "at")]
+        check: bool,
+        #[arg(long)]
+        defra: bool,
+    },
     /// Submit only missing observations to the approved private DefraDB.rs service.
     Rebuild {
         #[arg(long, required = true)]
@@ -229,6 +243,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     };
     match cli.action {
         Action::Query(options) => query::run(root, options),
+        Action::Anchor { at, check, defra } => anchor::run(root, defra, at, check),
         Action::Rebuild {
             defra: true,
             json,

@@ -4247,6 +4247,25 @@ can change a repeated time lookup. If signed timestamps ever move
 backwards anywhere in the journal, use `--at` instead. Timestamps reflect
 the recording host's clock, not independent proof of when work changed.
 
+**Did this journal retain a previously observed prefix?** Save a signed
+head outside the registry in a new private file, then check it later:
+
+```sh
+(umask 077; set -C; bay catalog anchor > observation-head.json)
+bay catalog anchor --check < observation-head.json
+```
+
+The JSON contains only the issuer public key, sequence, observation digest
+(`head`) and its existing signature. It can correlate registries; keep it
+private. Use `--at 12` to export an earlier head. `--check` reads one
+anchor (up to 1024 bytes), verifies the current chain, and compares that
+exact signed position. `matched_sequence` may be lower than
+`verified_cursor` after new observations. Add `--defra` to also require
+the full private projection to match. A missing, shorter or divergent
+prefix fails; never replace a trusted copy just because comparison failed.
+An anchor cannot establish what was never recorded, detect rollback
+after its own sequence, or protect against losing both copies.
+
 **Reconnect without skipping a replaced journal.** Save `continuation`
 from a successful JSON response, including one with no matching rows.
 Keep the same `--id`, `--defra` selection and optional filter

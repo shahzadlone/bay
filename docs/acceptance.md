@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Observation history and retained anchors (Partial).** Debug Bay
+`f20d9a9fa0282c1671d6f5386a3501596f7459ab34ac9394b421c134c7113e9c`
+checked earlier positions after later observations, tied timestamps and
+reversed clocks. A different registry and a damaged suffix both failed
+anchor comparison. The private DefraDB drill refused an earlier anchor
+with a later gap and matched first and latest heads on two successive
+local stores. This does not establish an independent witness.
+
 **X2 · Profile adoption samples (Partial).** Debug Bay
 `3a211a85ed0e2ef48a4c662cc87fa96a5dd6d5a541a32b3c7567cfc38f219015`
 distinguished fixed pins from current, changed and unavailable channel

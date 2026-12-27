@@ -191,6 +191,7 @@ pub(crate) struct Snapshot {
     pub continuation: Option<String>,
     pub audience: Option<String>,
     pub as_of_sequence: Option<u64>,
+    pub anchor: Option<crate::anchor::Anchor>,
     pub latest: BTreeMap<Uuid, Observation>,
     pub documents: Vec<Document>,
 }
@@ -417,6 +418,7 @@ pub(crate) fn read(root: &Path, project: bool, id: Option<Uuid>) -> Result<Snaps
 
 // Pin the observation chain even for a filtered result with no matching rows.
 // This is a continuity check, not a new authority or a freshness guarantee.
+#[derive(Default)]
 pub(crate) struct Selection<'a> {
     pub unapplied: bool,
     pub git_review: bool,
@@ -425,6 +427,7 @@ pub(crate) struct Selection<'a> {
     pub since: Option<(u64, &'a str)>,
     pub at: Option<u64>,
     pub at_ms: Option<u64>,
+    pub anchor: bool,
 }
 
 pub(crate) fn replay(
@@ -437,6 +440,7 @@ pub(crate) fn replay(
     let at = selection.as_ref().and_then(|s| s.at);
     let at_ms = selection.as_ref().and_then(|s| s.at_ms);
     let historical = at.is_some() || at_ms.is_some();
+    let anchoring = selection.as_ref().is_some_and(|s| s.anchor);
     let path = root.join(JOURNAL);
     let lock = match directory(&path, false) {
         Ok(dir) => dir,
@@ -490,7 +494,15 @@ pub(crate) fn replay(
             }
             previous_ms = observed;
         }
-        if let Some(scope) = selection.as_ref().filter(|_| !historical) {
+        if anchoring && sequence == at.unwrap_or(cursor) {
+            snapshot.anchor = Some(crate::anchor::Anchor {
+                issuer: hex::encode(key.as_bytes()),
+                sequence,
+                head: digest.clone(),
+                signature: record.signature.clone(),
+            });
+        }
+        if let Some(scope) = selection.as_ref().filter(|_| !historical && !anchoring) {
             let previous = since.filter(|(position, _)| *position == sequence);
             if sequence == cursor || previous.is_some() {
                 let mut hash = Sha256::new();
@@ -533,9 +545,10 @@ pub(crate) fn replay(
             });
         }
         // History bounds the result only, never signature or projection verification.
-        if snapshot
-            .as_of_sequence
-            .is_none_or(|position| sequence <= position)
+        if !anchoring
+            && snapshot
+                .as_of_sequence
+                .is_none_or(|position| sequence <= position)
         {
             snapshot.latest.insert(workspace, record.observation);
         }
@@ -566,12 +579,7 @@ fn time_snapshots_include_all_ties_and_refuse_a_reversed_clock() -> Result<()> {
             Some(id),
             Some(Selection {
                 at_ms: Some(ms),
-                at: None,
-                since: None,
-                unapplied: false,
-                git_review: false,
-                profile_review: false,
-                recovery_review: false,
+                ..Default::default()
             }),
         )
     };

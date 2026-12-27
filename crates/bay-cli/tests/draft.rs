@@ -574,6 +574,55 @@ fn plain_observation_preserves_unrelated_runtime_state_and_checks_live_identity(
 }
 
 #[test]
+fn observation_anchor_compares_an_independent_prefix_without_disclosing_samples() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let anchor = ["catalog", "anchor"];
+    f.bad(&anchor);
+    f.ok(&["observe", "--barrier"]);
+    let first = f.ok(&anchor);
+    let check = |fixture: &Fixture, data: &str, expected: bool| {
+        let input = fixture._dir.path().join("saved-anchor");
+        fs::write(&input, data).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", &fixture.root)
+            .current_dir(&fixture.src)
+            .args(["catalog", "anchor", "--check"])
+            .stdin(fs::File::open(input).unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), expected);
+        if !expected {
+            assert!(out.stdout.is_empty());
+            assert!(!String::from_utf8_lossy(&out.stderr).contains("private-marker"));
+        }
+        out.stdout
+    };
+    assert!(!first.contains(ws.file_name().unwrap().to_str().unwrap()));
+    assert!(!first.contains("process"));
+    f.ok(&["observe", "--git"]);
+    assert_eq!(first, f.ok(&["catalog", "anchor", "--at", "1"]));
+    let result: Value = serde_json::from_slice(&check(&f, &first, true)).unwrap();
+    assert_eq!(result["matched_sequence"], 1);
+    assert_eq!(result["verified_cursor"], 2);
+    let other = Fixture::new();
+    other.enroll();
+    other.ok(&["observe", "--barrier"]);
+    check(&other, &first, false);
+    let second = f.ok(&anchor);
+    check(&other, &second, false);
+    let mut changed: Value = serde_json::from_str(&first).unwrap();
+    changed["sequence"] = 2.into();
+    check(&f, &changed.to_string(), false);
+    check(&f, &format!("{first}private-marker"), false);
+    check(&f, &format!("{first}{}", " ".repeat(1025)), false);
+    f.bad(&["catalog", "anchor", "--check", "--at", "1"]);
+    fs::write(f.root.join("catalog/00000000000000000002"), b"damaged").unwrap();
+    check(&f, &first, false);
+}
+
+#[test]
 fn barrier_observation_is_explicit_and_does_not_repeat_an_old_sample() {
     let f = Fixture::new();
     f.enroll();

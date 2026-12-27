@@ -222,6 +222,10 @@ fn private_defra_scoped_projection() -> Result<()> {
             crate::query::projected_since(root, id, Some(token.clone())),
             Err(Error::Stale)
         ));
+        assert!(matches!(
+            crate::anchor::load(root, true, Some(1)),
+            Err(Error::Stale)
+        ));
         // This other member is current, but the operator projection is not.
         let other = snapshot.documents[PAGE].workspace;
         assert_ne!(id, other);
@@ -249,6 +253,12 @@ fn private_defra_scoped_projection() -> Result<()> {
         assert_eq!(same, token);
     }
 
+    for at in [Some(1), None] {
+        assert_eq!(
+            crate::anchor::load(root, true, at)?,
+            crate::anchor::load(root, false, at)?
+        );
+    }
     let projected = journal::read(root, true, None)?;
     assert_eq!(rebuild(root, &projected, None)?, 0);
     let current = preview(root, &projected)?;
