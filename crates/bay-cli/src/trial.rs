@@ -96,11 +96,11 @@ enum Command {
         id: Uuid,
         operation: Uuid,
     },
-    /// Inspect one shared result against its starting version and stopped Draft.
+    /// Inspect up to eight selected results against their starting versions and stopped Draft.
     Compare {
         id: Uuid,
-        #[arg(long)]
-        path: String,
+        #[arg(long, required = true)]
+        path: Vec<String>,
         /// Include escaped UTF-8 contents (64 KiB per file).
         #[arg(long)]
         text: bool,

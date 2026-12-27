@@ -587,12 +587,14 @@ def exercise(bay, base):
     (result_dir / 'zero').touch()
     (result_dir / 'bin').write_bytes(b'\x00')
     run('trial', 'compare', branch, '--path', 'src/bin', '--text', ok=False)
+    assert not run('trial', 'compare', branch, '--path', 'added', '--path', 'src/bin', '--text', ok=False)
     (result_dir / 'bin').write_bytes(b'\xff')
     run('trial', 'compare', branch, '--path', 'src/bin', '--text', ok=False)
     (result_dir / 'bin').write_bytes(b'a' * 65536)
     assert compare('src/bin', '--text')['result']['bytes'] == 65536
     (result_dir / 'bin').write_bytes(b'a' * 65537)
     run('trial', 'compare', branch, '--path', 'src/bin', '--text', ok=False)
+    assert not run('trial', 'compare', branch, '--path', 'added', '--path', 'src/bin', '--text', ok=False)
     (result_dir / 'bin').write_bytes(b'\x1b[31m')
     assert compare('src/bin', '--text')['result']['escaped_text'] == r'\u{1b}[31m'
     (result_dir / 'bin').write_bytes(b'revised')
@@ -614,6 +616,23 @@ def exercise(bay, base):
     run('trial', *change, '--confirm', prior, ok=False)
     (nested / 'bin').write_bytes(b'parent edit')
     assert compare('src/zero')['state'] == 'parent_changed'
+    files = ['src/zero', 'src/bin', 'added']
+    batch = compare(files[0], '--path', files[1], '--path', files[2])
+    assert batch == [compare(path) for path in files]
+    assert [item['state'] for item in batch] == ['parent_changed', 'conflict', 'trial_changed']
+    assert 'escaped_text' not in json.dumps(batch)
+    assert compare('src/bin', '--path', 'added', '--text') == [
+        compare('src/bin', '--text'), compare('added', '--text')]
+    for last in ('src/bin', 'private', 'src/alias', 'src/.private'):
+        assert not run('trial', 'compare', branch, '--path', 'src/bin', '--path', last, '--text', ok=False)
+    paths = []
+    for number in range(9):
+        filename = f'added-{number}'
+        (result_dir / filename).write_text(str(number))
+        paths.extend(['--path', 'src/' + filename])
+    assert len(json.loads(run('trial', 'compare', branch, *paths[:-2]))) == 8
+    assert not run('trial', 'compare', branch, *paths, ok=False)
+    assert not run('trial', 'compare', branch, ok=False)
     report = compare('src/bin', '--text')
     assert report['state'] == 'conflict' and 'plan_id' not in report
     assert [report[k]['escaped_text'] for k in ('base', 'draft', 'result')] == ['run', 'parent edit', 'revised']

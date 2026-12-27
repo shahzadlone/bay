@@ -74,7 +74,17 @@ fn current(ws: &Path, path: &str, text: bool, shared: bool) -> Result<Value> {
     describe(&bundle, text.then_some(&data))
 }
 
-pub(super) fn run(root: &Path, id: Uuid, path: &str, text: bool) -> Result<()> {
+pub(super) fn run(root: &Path, id: Uuid, paths: &[String], text: bool) -> Result<()> {
+    require!(
+        (1..=8).contains(&paths.len()),
+        "compare one to eight Trial files"
+    );
+    for (i, path) in paths.iter().enumerate() {
+        require!(
+            !paths[..i].contains(path),
+            "duplicate Trial comparison path"
+        );
+    }
     let ws = root.join("trials").join(id.to_string());
     store::private(&ws)?;
     let _child = runtime::inspect_stopped(&ws)?;
@@ -94,22 +104,35 @@ pub(super) fn run(root: &Path, id: Uuid, path: &str, text: bool) -> Result<()> {
             && cfg.workspace.original().is_none(),
         "comparison requires the original Draft policy"
     );
-    let base = if let Some(bundle) = result_base(&trial, path)? {
+    let mut reports = Vec::with_capacity(paths.len());
+    for path in paths {
+        require!(super::now()? < trial.expires, "expired Trial");
+        reports.push(compare(&trial, &ws, &parent, path, text)?);
+    }
+    require!(super::now()? < trial.expires, "expired Trial");
+    if reports.len() == 1 {
+        return actions::output(&reports[0]);
+    }
+    actions::output(&reports)
+}
+
+fn compare(trial: &Trial, ws: &Path, parent: &Path, path: &str, text: bool) -> Result<Value> {
+    let base = if let Some(bundle) = result_base(trial, path)? {
         let bytes = text
-            .then(|| bay_history::saved_file(&ws, "origin", path, TEXT_LIMIT))
+            .then(|| bay_history::saved_file(ws, "origin", path, TEXT_LIMIT))
             .transpose()?;
         describe(&bundle, bytes.as_deref())?
     } else {
         Value::Null
     };
-    let result = current(&ws, path, text, true)?;
+    let result = current(ws, path, text, true)?;
     require!(
         !base.is_null() || !result.is_null(),
         "no shared input or Trial result at this path"
     );
     // Only a shared directory proves that a missing child was absent at
     // creation. A new top-level name may collide with an omitted parent file.
-    let draft = current(&parent, path, text, !base.is_null() || path.contains('/'))?;
+    let draft = current(parent, path, text, !base.is_null() || path.contains('/'))?;
     let state = if base == draft && draft == result {
         "unchanged"
     } else if draft == result {
@@ -121,8 +144,7 @@ pub(super) fn run(root: &Path, id: Uuid, path: &str, text: bool) -> Result<()> {
     } else {
         "conflict"
     };
-    require!(super::now()? < trial.expires, "expired Trial");
-    actions::output(
-        &json!({"trial":id,"parent":trial.parent,"path":path.escape_default().to_string(),"state":state,"base":base,"draft":draft,"result":result}),
+    Ok(
+        json!({"trial":trial.id,"parent":trial.parent,"path":path.escape_default().to_string(),"state":state,"base":base,"draft":draft,"result":result}),
     )
 }

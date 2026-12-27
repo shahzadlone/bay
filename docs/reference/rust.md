@@ -2406,6 +2406,17 @@ bay trial import "$attempt" --path result.txt --confirm "$import_id" --receipt
 
 Add `--text` **only in a private terminal** to include all three escaped contents, including any private changes made in the parent. Each file must be UTF-8 without NUL and at most 64 KiB. Compare before lease expiry or promotion. This uses the Trial's own Beginning, not a rolling parent checkpoint.
 
+Repeat `--path` for up to eight distinct files to review related edits
+while both workspaces stay stopped. A single path returns one JSON object;
+multiple paths return an array in the order requested. `--text` applies
+to **every** selection. If any file fails review or the lease expires
+during comparison, Bay withholds the entire report. Import still requires
+a separate review for each file.
+
+```sh
+bay trial compare "$attempt" --path src/lib.rs --path src/tests.rs
+```
+
 Use the `plan_id` from each separate preview. A new latest point invalidates an earlier approval. Once created, a Trial has an independent Beginning; rotating the parent history does not invalidate it. `import` accepts one regular file into a stopped Draft. For example, after selecting `src`, use `bay trial import "$attempt" --path src/lib.rs -n` to review just that file. An existing file must still match the shared input, including its permissions. A new file must be absent from the parent and either at the project root or in a directory shared at creation and still present. Hidden components, links and newly created directory trees are not imported. Promote instead to keep a larger result. Review changes to the parent or result again. Import preserves the reviewed file permissions, including executable bits. Bay stages the result under the parent's recovery journal and checks expiry immediately before replacing the Draft. If interrupted, run `bay checkpoint receipts` on the stopped parent before retrying. A committed import has a `trial:UUID` source and an Undo ID. Nothing reaches the original without Apply. For a Live parent or divergent work, keep an independent alternative instead:
 
 `import` checks retained parent manifests and Undo records before staging
