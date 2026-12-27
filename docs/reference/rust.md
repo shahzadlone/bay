@@ -4233,6 +4233,15 @@ bay peer --id "$sender" cancel "$receiver" "$exchange"
 
 A sender sees `staged` as a historical receipt, not a live inbox status. Check `expires_at` separately. Neither expiry nor a policy change reveals whether the receiver acted. Cancel closes any remaining local offer. For a staged exchange, `cancelled` acknowledges the sender's request even if the recipient already acted. It cannot recall bytes, reverse an import or overwrite the recipient's decision.
 
+**Local offer limits.** Each endpoint allows 32 reservations and 256 KiB
+of encoded offers in total, counting both directions. A staged offer
+keeps its reservation until its deadline or sender cancellation, even
+after a private decision. The reservation does not keep the payload key
+alive. This keeps new offer admission from reporting a recipient’s choice.
+Each endpoint also allows eight new offers per rolling minute. Cancellation
+does not refund that rate limit. The registry holds up to 2,048 offers
+including replay records retained for two hours from creation.
+
 **Lost the reply?** Use the `--exchange` command on stderr rather than
 creating another offer or repeating the decision. It returns one visible
 metadata row or `[]` for an unknown or invisible exchange. It has the same

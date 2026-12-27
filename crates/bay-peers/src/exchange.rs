@@ -188,6 +188,16 @@ impl Record {
         self.key = None;
     }
 
+    // Retiring the payload is private. Until the sender closes the offer
+    // or its deadline arrives, keep charging both endpoints equally.
+    fn reserved(&self, now: u64) -> bool {
+        self.key.is_some()
+            || (self.staged_receipt.is_some()
+                && self.envelope.expires_at > now
+                && self.state != State::Cancelled
+                && !self.cancellation_requested)
+    }
+
     fn visible(&self, actor: Uuid, peer: Uuid) -> bool {
         self.envelope.pair(actor, peer)
             && (self.envelope.source.id == actor || self.staged_receipt.is_some())
@@ -337,7 +347,7 @@ impl Journal {
         let mut bytes = length;
         let mut recent = 0;
         for record in self.items.values().filter(|r| r.envelope.involves(id)) {
-            if record.key.is_some() {
+            if record.reserved(self.recorded_at) {
                 active += 1;
                 bytes += record.envelope.bytes;
             }

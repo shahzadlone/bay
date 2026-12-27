@@ -1241,6 +1241,75 @@ fn rechecks_both_candidates_owners_and_exact_revisions() {
 }
 
 #[test]
+fn staged_byte_reservations_ignore_private_decisions() -> Result<()> {
+    for decision in ["received", "rejected", "untouched"] {
+        let p = Pair::new();
+        p.configure(p.a, 1, &policy(p.b, "out", "out", 65536, 120));
+        p.configure(p.b, 1, &policy(p.a, "in", "in", 65536, 120));
+        let payload = "x".repeat(60000);
+        let first = p.note(&payload)?;
+        let id = uuid(first["exchange_id"].as_str().unwrap())?;
+        for _ in 0..3 {
+            p.note(&payload)?;
+        }
+        p.act(p.a, Action::Release(id, first["plan_id"].as_str()), 101)?;
+        match decision {
+            "received" => {
+                let review = p.act(p.b, Action::Receive(id, None), 102)?;
+                p.act(p.b, Action::Receive(id, review["plan_id"].as_str()), 103)?;
+            }
+            "rejected" => {
+                p.act(p.b, Action::Reject(id), 102)?;
+            }
+            _ => {}
+        }
+        let send = |now| {
+            p.act(
+                p.a,
+                Action::Note {
+                    channel: "review",
+                    text: Zeroizing::new(payload.clone()),
+                },
+                now,
+            )
+        };
+        assert!(matches!(send(104), Err(Error::Quota)));
+        p.act(p.a, Action::Cancel(id), 105)?;
+        send(106)?;
+        assert!(matches!(send(107), Err(Error::Quota)));
+        send(220)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn staged_slot_reservations_expire_at_the_original_deadline() -> Result<()> {
+    let p = Pair::new();
+    p.configure(p.a, 1, &policy(p.b, "out", "out", 2048, 300));
+    p.configure(p.b, 1, &policy(p.a, "in", "in", 1024, 300));
+    let (id, release) = p.prepare();
+    p.act(p.a, Action::Release(id, Some(&release)), 101)?;
+    p.act(p.b, Action::Reject(id), 102)?;
+    let send = |now| {
+        p.act(
+            p.a,
+            Action::Note {
+                channel: "review",
+                text: Zeroizing::new(NOTE.into()),
+            },
+            now,
+        )
+    };
+    for i in 1..32 {
+        send(110 + (i / 8) * 60)?;
+    }
+    assert!(matches!(send(399), Err(Error::Quota)));
+    send(400)?;
+    assert!(matches!(send(401), Err(Error::Quota)));
+    Ok(())
+}
+
+#[test]
 fn canonical_size_and_rate_are_bounded_even_after_cancellation() {
     let p = Pair::new();
     assert!(matches!(p.note(&"x".repeat(1024)), Err(Error::Quota)));

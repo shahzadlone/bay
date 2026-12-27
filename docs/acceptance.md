@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Local peer reservations (Partial).** Linux debug
+`d562aa91c37ddeff91bc3042c6965718f8ed6bc1bfa082c8064a876a19407f86`.
+Eight peer cases and two Live/Draft acceptance cases passed. Staged
+notes counted toward the same encoded-byte limit after receipt,
+rejection or no action. Sender cancellation freed the reservation, not
+the rate charge. A full 32-slot endpoint admitted one replacement at
+the original expiry, not one second earlier. Local journal only.
+
 **W4d · Inspect registered terminals (Partial).** Linux debug
 `af64c65f0d9db86e8303ff7fd57aad0fde91936f1b8b1ec1494e09c744537238`.
 Private Herdr, tmux and Zellij PTYs retained focus on the original
