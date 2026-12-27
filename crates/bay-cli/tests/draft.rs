@@ -7465,6 +7465,74 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
 }
 
 #[test]
+fn lost_tool_receipts_leave_verifiable_bundles_restores_and_prunes() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let base = f._dir.path();
+    fs::set_permissions(base, fs::Permissions::from_mode(0o700)).unwrap();
+    let id = f.ok(&[
+        "enroll",
+        "consumer",
+        "--empty",
+        "--pi-binary",
+        "/usr/bin/true",
+        "--yes",
+    ]);
+    let lost = |args: &[&str], guidance: &str| {
+        let plan = f.json(&[args, &["-n"]].concat());
+        let result = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", &f.root)
+            .current_dir(&f.src)
+            .args(args)
+            .args(["--confirm", plan["plan_id"].as_str().unwrap()])
+            .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
+            .output()
+            .unwrap();
+        let err = String::from_utf8(result.stderr).unwrap();
+        assert!(
+            !result.status.success()
+                && err.contains(guidance)
+                && !err.contains("panicked")
+                && !err.contains(base.to_str().unwrap()),
+            "{err}"
+        );
+        plan
+    };
+    let bundle = base.join("private-binaries");
+    let path = bundle.to_str().unwrap();
+    let review = lost(
+        &["recipe", "--id", &id, "--bundle", path],
+        "bay tool verify --bundle",
+    );
+    let manifest = review["review"]["manifest_sha256"].as_str().unwrap();
+    let verified = f.json(&["tool", "verify", "--bundle", path, "--sha256", manifest]);
+    let pin = verified["tools"]["pi"].as_str().unwrap();
+    let object = f.root.join("tool-store").join(pin);
+    fs::remove_file(&object).unwrap();
+    lost(
+        &[
+            "tool",
+            "restore",
+            pin,
+            "--from",
+            bundle.join(pin).to_str().unwrap(),
+        ],
+        "bay tool verify",
+    );
+    assert_eq!(f.json(&["tool", "verify"])[pin]["state"], "verified");
+    let remove = ["recipe", "--id", &id, "--remove", "pi"];
+    let plan = f.json(&[&remove[..], &["-n"]].concat());
+    f.ok(&[
+        &remove[..],
+        &["--confirm", plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    lost(&["tool", "prune", pin], "bay tool list");
+    assert!(!object.exists());
+    assert_eq!(f.json(&["tool", "list"]), serde_json::json!({}));
+}
+
+#[test]
 fn recipe_bundle_rebuilds_without_original_store_and_checks_approval_and_destination() {
     let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
     let root = f._dir.path();

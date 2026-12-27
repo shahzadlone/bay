@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W2/R1 · Offline tool receipts (Partial).** Linux debug
+`c26e7cba09f72146748f3b0b09d07ef765d4dbdbbc02c005deeab5aa23344df3`.
+Ten Draft tool controls passed. `/dev/full` interrupted Bundle, Restore
+and Prune replies. Independent bundle validation, shared object verification
+and inventory confirmed the effects. GDB simulated EIO on the second
+Restore fsync return: Bay reported uncertainty and the restored bytes
+verified. No actual power loss.
+
 **W2/X1 · Signed tool changes (Partial).** Linux debug
 `62f16d9740f365e1c9726a385eabfd4905e0aa285c4cf6358fa0b754ef8a99b8`.
 Eight Draft recipe/tool tests and `scripts/rust-operator.py` passed

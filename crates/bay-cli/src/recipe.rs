@@ -539,6 +539,8 @@ fn bundle(
         (&review, installation(ws)?, meta.dev(), meta.ino()),
     )?;
     let Some(id) = approval else {
+        drop(_profiles);
+        drop(registry);
         return actions::output(&serde_json::json!({"plan_id":plan,"review":review}));
     };
     require!(id == plan, "bundle review expired");
@@ -573,6 +575,13 @@ fn bundle(
         RenameFlags::NOREPLACE,
     )?;
     stage.disable_cleanup(true);
-    parent.sync_all()?;
-    actions::output(&review)
+    parent.sync_all().map_err(|_|crate::Error::Refused(
+        "Tool bundle published but storage sync failed. Check storage and bay tool verify --bundle before use.".into()
+    ))?;
+    drop(_profiles);
+    drop(registry);
+    actions::committed(
+        &review,
+        "Tool bundle published but output failed. Use bay tool verify --bundle with the reviewed manifest pin; do not repeat confirmation.",
+    )
 }

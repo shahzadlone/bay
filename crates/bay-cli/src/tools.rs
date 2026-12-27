@@ -146,6 +146,8 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
                 rows.insert(name, json!({"bytes":item.metadata()?.len(),"pins":pins}));
             }
         }
+        drop(inventory);
+        drop(_registry);
         return actions::output(&rows);
     };
     require!(
@@ -175,6 +177,8 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
         stamp(&dir.metadata()?),
     ))?;
     let Some(approval) = confirm else {
+        drop(inventory);
+        drop(_registry);
         return actions::output(&json!({"plan_id":plan,"sha256":pin,"bytes":meta.len(),
             "effect":"Delete this unused executable permanently. External recipes and backups are not pins. Keep independent bytes for rollback."}));
     };
@@ -183,8 +187,15 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
         "tool review expired"
     );
     rustix::fs::unlinkat(&dir, pin.as_str(), rustix::fs::AtFlags::empty())?;
-    dir.sync_all()?;
-    actions::output(&json!({"removed":pin,"bytes":meta.len()}))
+    dir.sync_all().map_err(|_| Error::Refused(
+        "Tool unlinked but storage sync failed. Check bay tool list and storage before retrying.".into()
+    ))?;
+    drop(inventory);
+    drop(_registry);
+    actions::committed(
+        &json!({"removed":pin,"bytes":meta.len()}),
+        "Tool pruned but output failed. Check bay tool list; do not repeat confirmation.",
+    )
 }
 
 fn object_state(objects: &Path, store: &Result<bool>, digest: &str) -> &'static str {
@@ -294,6 +305,8 @@ fn verify(root: &Path, all: bool) -> Result<()> {
         complete &= state == "verified";
         rows.insert(digest, json!({"state":state,"pins":pins}));
     }
+    drop(inventory.guards);
+    drop(_registry);
     actions::output(&rows)?;
     require!(
         !unexpected,
@@ -342,10 +355,19 @@ fn restore(root: &Path, owner: &str, pin: &str, source: &Path, approval: &[Strin
     let review = json!({"sha256":pin, "bytes":input.metadata()?.len(), "pins":pins,
         "effect":"Restore this missing executable for every listed pin. No changes to settings or grants."});
     let Some(approval) = confirm else {
+        drop(inventory);
+        drop(_registry);
         return actions::output(&json!({"plan_id":plan,"restore":review}));
     };
     require!(*approval == plan, "tool restore review expired");
     store::dir(&objects)?;
-    bay_sandbox::tools::restore(&objects, input, pin)?;
-    actions::output(&review)
+    bay_sandbox::tools::restore(&objects, input, pin).map_err(|_| Error::Refused(
+        "Tool restore unconfirmed. Check storage and bay tool verify before retrying; the object may already be present.".into()
+    ))?;
+    drop(inventory);
+    drop(_registry);
+    actions::committed(
+        &review,
+        "Tool restored but output failed. Check bay tool verify; do not repeat confirmation.",
+    )
 }
