@@ -2966,6 +2966,14 @@ Host clients can require `group_inventory_v1` during `bay adapter` negotiation a
 
 For the deeper check negotiate `group_check_v1` as well. Pass the trusted owner and that inventory to `Client::group_check`. The client compares the exact ordered IDs, approved generations and barriers of inspected members. A changed generation requires refreshing the inventory. A blocked member can still be reported without opening it. A report with missing members, inconsistent totals, a claimed runtime probe or a writer transfer is rejected.
 
+For export reminders negotiate `group_exports_v1` and call
+`Client::group_exports(owner, &inventory, max_age_seconds)` on the same
+host. The reader checks sample time, requested age limit, membership,
+observed Draft generations and matching count. Refresh the inventory
+after settings changes. A blocked member contributes no match. A matching
+receipt can outlive the archive: verify the file separately before relying
+on it. This reader never receives a key, archive path or digest.
+
 For overlap review, negotiate `group_writers_v1` and call `Client::group_writers` with the trusted owner and inventory. Review `outside_selection` counts and the selected UUIDs in `shared_with`. The client checks membership, access types and reciprocal overlaps. Two Bays referencing the same original must include each other and agree on other potential writers, even if only one still matches its enrolled folder. An unavailable member or inconsistent result requires a fresh review. Membership revision does not freeze the filesystem or workspace settings. Even a complete scan with zero overlaps leaves external writers unknown; it never authorizes a move.
 
 **Back up the entire selection.** Stop every member, finish pending updates and keep outside writers stopped. One Live, unavailable, busy or inconsistent member blocks the group. If a default, followed profile or workspace setting changes after preview, Bay refuses the backup without adopting the change. Inspect `bay config refresh --id ID -n`, resolve the pending input and preview the group again. Use private, absolute paths outside the registry and original folders. Keep the key separately from the backup.

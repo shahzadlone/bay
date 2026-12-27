@@ -2,8 +2,9 @@
 //! No process inside a workspace receives this transport.
 mod group;
 pub use group::{
-    GROUP_CHECK, GROUP_INVENTORY, GROUP_WRITERS, GroupCheck, GroupInventory, GroupMember,
-    GroupWriters, MemberCheck, Resource, WriterReview,
+    ExportBlock, ExportState, GROUP_CHECK, GROUP_EXPORTS, GROUP_INVENTORY, GROUP_WRITERS,
+    GroupCheck, GroupExports, GroupInventory, GroupMember, GroupWriters, MemberCheck, MemberExport,
+    Resource, WriterReview,
 };
 pub mod history;
 mod progress;
@@ -78,6 +79,7 @@ pub const FEATURES: &[&str] = &[
     "trial_model",
     GROUP_INVENTORY,
     GROUP_CHECK,
+    GROUP_EXPORTS,
     GROUP_WRITERS,
 ];
 
@@ -183,6 +185,12 @@ pub enum Action {
         owner: String,
         group: Uuid,
         revision: u64,
+    },
+    GroupExports {
+        owner: String,
+        group: Uuid,
+        revision: u64,
+        max_age_seconds: u64,
     },
     Provision(Provision),
     Dispose {

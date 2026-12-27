@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W7 · Export reminders (Partial).** Linux debug
+`4595da9d87d24500fbcc43d061a114ccd771136db05be392e2de3163f4cc7cf0`.
+Three execution group tests and five CLI adapter/group cases passed;
+`group_graph` passed under umask 022 and 077. A verified receipt outlived
+the removed archive, a new checkpoint cleared the match, stale generation
+and unexpected input refused, and recovery markers survived inspection.
+This measures receipt coverage only, not recoverability or ownership.
+
 **W6 · Identify a moved rollback archive (Partial).** Linux debug
 `de2d208e56f0b4782372230be5094abbb62903ca5602da5d33ca0734eadb51bb`.
 Draft `mode_switch_preserves` and `transition_receipts` plus transfer

@@ -514,10 +514,19 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
             ref owner,
             group,
             revision,
+        }
+        | Action::GroupExports {
+            ref owner,
+            group,
+            revision,
+            ..
         } => {
             let kind = match action {
                 Action::GroupWriters { .. } => Observation::Writers,
                 Action::GroupCheck { .. } => Observation::Check,
+                Action::GroupExports {
+                    max_age_seconds, ..
+                } => Observation::Exports(max_age_seconds),
                 _ => Observation::Inventory,
             };
             if !input.is_empty() {

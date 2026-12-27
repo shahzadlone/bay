@@ -813,6 +813,8 @@ fn cold_group_and_adapter_require_the_same_named_operation_without_starting() {
 #[test]
 fn group_graph_requires_owner_and_revision_but_never_starts_the_member() {
     let h = Host::new();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(h.dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
     let owner = h.cli(&["owner"]);
     let plan: serde_json::Value =
         serde_json::from_str(&h.cli(&["group", "create", "team", "trial", "-n"])).unwrap();
@@ -830,6 +832,35 @@ fn group_graph_requires_owner_and_revision_but_never_starts_the_member() {
     let inventory = pipe.client.group_inventory(&owner, id, 1).unwrap();
     let checked = pipe.client.group_check(&owner, &inventory).unwrap();
     assert!(checked.ok && !checked.runtime_probed && !checked.writer_transfer);
+    let mut reader = h.pipe(&[], bay_execution::GROUP_EXPORTS);
+    let exports = reader
+        .client
+        .group_exports(&owner, &inventory, 3600)
+        .unwrap();
+    assert!(matches!(
+        exports.members[0],
+        bay_execution::MemberExport::Observed(bay_execution::ExportState::NotRecorded { .. })
+    ));
+    h.cli(&["keygen", "key"]);
+    h.cli(&[
+        "export", "--verify", "--id", "trial", "--key", "key", "--out", "copy.bay",
+    ]);
+    fs::remove_file(h.dir.path().join("copy.bay")).unwrap();
+    let exports = reader
+        .client
+        .group_exports(&owner, &inventory, 3600)
+        .unwrap();
+    assert_eq!(exports.recent_matching, 1);
+    assert!(!exports.archives_checked && !exports.working_files_compared);
+    h.cli(&["checkpoint", "--id", "trial"]);
+    assert_eq!(
+        reader
+            .client
+            .group_exports(&owner, &inventory, 3600)
+            .unwrap()
+            .recent_matching,
+        0
+    );
     assert!(matches!(
         checked.members[0],
         bay_execution::MemberCheck::Checked {
@@ -847,6 +878,17 @@ fn group_graph_requires_owner_and_revision_but_never_starts_the_member() {
         let hold = h.workspace().join(marker);
         fs::write(&hold, "sensitive reason").unwrap();
         let blocked = pipe.client.group_check(&owner, &inventory).unwrap();
+        let report = reader
+            .client
+            .group_exports(&owner, &inventory, 3600)
+            .unwrap();
+        assert!(matches!(
+            report.members[0],
+            bay_execution::MemberExport::Blocked {
+                blocked: bay_execution::ExportBlock::StopOrRecover,
+                ..
+            }
+        ));
         assert!(!blocked.ok);
         assert!(
             matches!(&blocked.members[0], bay_execution::MemberCheck::Blocked {
@@ -863,6 +905,7 @@ fn group_graph_requires_owner_and_revision_but_never_starts_the_member() {
         *config_generation += 1;
     }
     assert!(pipe.client.group_check(&owner, &stale).is_err());
+    assert!(reader.client.group_exports(&owner, &stale, 3600).is_err());
     stale.members.clear();
     assert!(pipe.client.group_check(&owner, &stale).is_err());
     assert_eq!(inventory.members[0].id(), h.id);
@@ -877,6 +920,17 @@ fn group_graph_requires_owner_and_revision_but_never_starts_the_member() {
                 owner: expected.into(),
                 group: id,
                 revision,
+            },
+            data,
+        );
+        assert_eq!(reply.state, state);
+        assert!(out.is_empty() && err.is_empty());
+        let (reply, out, err) = pipe.call(
+            Action::GroupExports {
+                owner: expected.into(),
+                group: id,
+                revision,
+                max_age_seconds: 3600,
             },
             data,
         );

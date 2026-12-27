@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 pub const GROUP_INVENTORY: &str = "group_inventory_v1";
 pub const GROUP_CHECK: &str = "group_check_v1";
+pub const GROUP_EXPORTS: &str = "group_exports_v1";
 pub const GROUP_WRITERS: &str = "group_writers_v1";
 
 #[derive(Debug, Deserialize)]
@@ -220,6 +221,113 @@ impl MemberCheck {
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupExports {
+    pub schema: String,
+    pub id: Uuid,
+    pub revision: u64,
+    pub as_of_unix_seconds: u64,
+    pub max_age_seconds: u64,
+    pub recent_matching: usize,
+    pub members: Vec<MemberExport>,
+    pub archives_checked: bool,
+    pub working_files_compared: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportBlock {
+    Unavailable,
+    BusyOrUnavailable,
+    StopOrRecover,
+    InvalidLock,
+    LiveOriginal,
+    HistoryUnavailable,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ExportState {
+    NotRecorded {
+        id: Uuid,
+        generation: u64,
+    },
+    Unavailable {
+        id: Uuid,
+        generation: u64,
+    },
+    Recorded {
+        id: Uuid,
+        generation: u64,
+        age_seconds: u64,
+        recent: bool,
+        generation_matches_export: bool,
+        index_matches_export: Option<bool>,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum MemberExport {
+    Blocked { id: Uuid, blocked: ExportBlock },
+    Observed(ExportState),
+}
+
+impl GroupExports {
+    fn matches(&self, expected: &GroupInventory, limit: u64) -> bool {
+        if self.schema != "bay.group.exports.v1"
+            || self.id != expected.id
+            || self.revision != expected.revision
+            || self.max_age_seconds != limit
+            || self.archives_checked
+            || self.working_files_compared
+            || self.members.is_empty()
+            || self.members.len() != expected.members.len()
+        {
+            return false;
+        }
+        let mut matching = 0;
+        for (member, expected) in self.members.iter().zip(&expected.members) {
+            match member {
+                MemberExport::Blocked { id, .. } if *id == expected.id() => continue,
+                MemberExport::Observed(state) => {
+                    let (ExportState::NotRecorded { id, generation }
+                    | ExportState::Unavailable { id, generation }
+                    | ExportState::Recorded { id, generation, .. }) = state;
+                    if !matches!(expected, GroupMember::Registered { id: original, config_generation, mode, .. }
+                        if id == original && generation == config_generation && mode == "copy")
+                    {
+                        return false;
+                    }
+                    if let ExportState::Recorded {
+                        age_seconds,
+                        recent,
+                        generation_matches_export,
+                        index_matches_export,
+                        ..
+                    } = state
+                    {
+                        if *age_seconds > self.as_of_unix_seconds
+                            || *recent != (*age_seconds <= limit)
+                        {
+                            return false;
+                        }
+                        if *recent
+                            && *generation_matches_export
+                            && *index_matches_export == Some(true)
+                        {
+                            matching += 1;
+                        }
+                    }
+                }
+                _ => return false,
+            }
+        }
+        matching == self.recent_matching
+    }
+}
+
 impl GroupCheck {
     fn matches(&self, expected: &GroupInventory) -> bool {
         self.schema == "bay.group.check.v1"
@@ -295,6 +403,38 @@ where
     R: Read,
     W: Write,
 {
+    /// Compare export receipts only. This does not authenticate an archive or inspect working files.
+    pub fn group_exports(
+        &mut self,
+        owner: &str,
+        expected: &GroupInventory,
+        max_age_seconds: u64,
+    ) -> Result<GroupExports> {
+        let now = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|time| time.as_secs())
+                .map_err(|_| Error::Frame)
+        };
+        let start = now()?;
+        let report: GroupExports = self.group_report(
+            owner,
+            GROUP_EXPORTS,
+            Action::GroupExports {
+                owner: owner.to_owned(),
+                group: expected.id,
+                revision: expected.revision,
+                max_age_seconds,
+            },
+        )?;
+        if !(start..=now()?).contains(&report.as_of_unix_seconds)
+            || !report.matches(expected, max_age_seconds)
+        {
+            return Err(Error::Frame);
+        }
+        Ok(report)
+    }
+
     /// Observe potential overlaps, never permission to move or start a writer.
     pub fn group_writers(
         &mut self,
@@ -401,6 +541,49 @@ where
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn export_review_checks_the_clock_window_and_each_member() -> Result<()> {
+        let id = Uuid::new_v4();
+        let member = Uuid::new_v4();
+        let inventory: GroupInventory = serde_json::from_value(json!({
+            "schema":"bay.group.inventory.v1","id":id,"name":"pair","revision":2,
+            "writer_closure":"unknown","move_supported":false,"unknown":[],
+            "members":[{"id":member,"status":"registered","name":"example","mode":"copy",
+                "config_generation":3,"barrier":"process","entry":"shell","dependencies":[]}]
+        }))?;
+        let valid = json!({
+            "schema":"bay.group.exports.v1","id":id,"revision":2,"max_age_seconds":10,
+            "as_of_unix_seconds":100,"archives_checked":false,"working_files_compared":false,
+            "recent_matching":1,"members":[{"id":member,"generation":3,"state":"recorded",
+                "age_seconds":10,"recent":true,"generation_matches_export":true,"index_matches_export":true}]
+        });
+        assert!(serde_json::from_value::<GroupExports>(valid.clone())?.matches(&inventory, 10));
+        for (path, value) in [
+            ("/revision", json!(1)),
+            ("/max_age_seconds", json!(11)),
+            ("/recent_matching", json!(0)),
+            ("/archives_checked", json!(true)),
+            ("/working_files_compared", json!(true)),
+            ("/members/0/generation", json!(4)),
+            ("/members/0/id", json!(id)),
+            ("/members/0/index_matches_export", json!(null)),
+            ("/members/0/recent", json!(false)),
+            ("/members/0/age_seconds", json!(11)),
+            ("/as_of_unix_seconds", json!(9)),
+        ] {
+            let mut bad = valid.clone();
+            *bad.pointer_mut(path).unwrap() = value;
+            assert!(
+                !serde_json::from_value::<GroupExports>(bad)?.matches(&inventory, 10),
+                "{path}"
+            );
+        }
+        let mut extra = valid;
+        extra["members"][0]["blocked"] = json!("busy_or_unavailable");
+        assert!(serde_json::from_value::<GroupExports>(extra).is_err());
+        Ok(())
+    }
 
     #[test]
     fn overlap_reviews_require_reciprocal_selected_writers_and_honest_limits() -> Result<()> {

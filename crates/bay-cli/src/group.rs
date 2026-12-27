@@ -258,6 +258,7 @@ pub(crate) enum Observation {
     Inventory,
     Check,
     Writers,
+    Exports(u64),
 }
 
 pub(crate) fn observation(
@@ -281,6 +282,7 @@ pub(crate) fn observation(
     };
     let report = match kind {
         Observation::Check => serde_json::to_vec(&check::inspect(root, selected)?)?,
+        Observation::Exports(limit) => serde_json::to_vec(&check::exports(root, selected, limit)?)?,
         Observation::Inventory => serde_json::to_vec(&Inventory::inspect(root, selected)?)?,
         Observation::Writers => serde_json::to_vec(&writers::inspect(root, selected)?)?,
     };

@@ -124,11 +124,11 @@ pub(crate) fn export_summary(ws: &Path, cfg: &Config, now: u64, limit: u64) -> s
         return json!({"id":id,"blocked":"stop_or_recover"});
     }
     match Export::read(ws, cfg, now) {
-        Export::NotRecorded => json!({"id":id,"state":"not_recorded"}),
-        Export::Unavailable => json!({"id":id,"state":"unavailable"}),
+        Export::NotRecorded => json!({"id":id,"generation":cfg.generation,"state":"not_recorded"}),
+        Export::Unavailable => json!({"id":id,"generation":cfg.generation,"state":"unavailable"}),
         Export::Recorded(r) => {
             let age = now - r.verified_unix_seconds;
-            json!({"id":id,"state":"recorded","age_seconds":age,"recent":age<=limit,
+            json!({"id":id,"generation":cfg.generation,"state":"recorded","age_seconds":age,"recent":age<=limit,
                 "generation_matches_export":r.generation==cfg.generation,
                 "index_matches_export":r.index_sha256.map(|d|d==index.index_sha256)})
         }
