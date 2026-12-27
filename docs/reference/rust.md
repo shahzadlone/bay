@@ -3137,6 +3137,15 @@ An empty selection, missing or mismatched ciphertext, local-only record,
 pending or completed withdrawal, or kit over 32 MiB refuses the whole
 selection. To export a subset, review individual IDs instead.
 
+**Take one checkpoint's inputs.** Use `--sealed-history --point POINT`
+on both `kit export` commands. Check the selected ID and `manifest_sha256`
+in `review.sealed_history` before confirming. Even if two saves reference
+the same inputs, approval is for one specific manifest. A later local-only
+save does not block exporting a retained portable save. The selected
+checkpoint cannot contain any local-only or withdrawn references. This
+chooses the inputs only: settings are still the current approved settings,
+not a reconstruction of historical preferences.
+
 The kit still contains **no checkpoints or decryption keys**. Save the
 project archive separately. Keep the reviewed history digest to identify
 the selection. Plain `kit verify` checks the signed inventory alone.

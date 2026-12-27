@@ -1041,6 +1041,23 @@ fn native_age_history_kit_requires_the_whole_reviewed_selection() {
     assert!(!lab.root.join("sealed").exists());
     fs::rename(&lab.root, base.join("destination")).unwrap();
     fs::rename(&source, &lab.root).unwrap();
+    let alternate = base.join("alternate.kit");
+    let pinned = [
+        &args[..9],
+        &[text(&alternate), "--sealed-history", "--point", &portable],
+    ]
+    .concat();
+    let pin = preview(&pinned);
+    let switched = [
+        &pinned[..pinned.len() - 1],
+        &[&oldest, "--confirm", pin["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    let result = lab.run(&switched);
+    assert!(!result.status.success() && !alternate.exists());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("configuration export review expired")
+    );
     let local_only = save(&ids[2]);
     let saved: Value = serde_json::from_str(&lab.ok(&[
         "checkpoint",
@@ -1074,6 +1091,26 @@ fn native_age_history_kit_requires_the_whole_reviewed_selection() {
     assert!(String::from_utf8_lossy(&gap.stderr).contains("kit missing 1 of"));
     fs::rename(&output, base.join("complete")).unwrap();
     assert!(!lab.run(&args).status.success() && !output.exists());
+    let specific = [&args[..], &one].concat();
+    let plan = preview(&specific);
+    let proof = &plan["review"]["sealed_history"];
+    assert_eq!(proof["manifest_sha256"], selected["manifest_sha256"]);
+    assert_eq!(proof["point"], portable);
+    let confirm = ["--confirm", plan["plan_id"].as_str().unwrap()];
+    for invalid in [
+        [&args[..10], &one].concat(),
+        [&args[..], &["--point", &local_only]].concat(),
+        [&args[..], &["--point", "origin"]].concat(),
+        [&args[..], &confirm].concat(),
+        [&args[..], &["--point", &oldest], &confirm].concat(),
+    ] {
+        assert!(!lab.run(&invalid).status.success() && !output.exists());
+    }
+    lab.ok(&[&specific[..], &confirm].concat());
+    let result: Value = serde_json::from_str(&lab.ok(&[&check[..], &one].concat())).unwrap();
+    assert_eq!(result["inventory"]["sealed"][0]["revision"], ids[0]);
+    assert_eq!(result["verified_checkpoint_inputs"]["extra_revisions"], 0);
+    assert!(!lab.run(&check).status.success());
 }
 
 #[test]

@@ -237,10 +237,10 @@ impl Selection {
     pub fn from_history(
         root: &Path,
         cfg: &Config,
-        history: &bay_history::PortableHistory,
+        revisions: &BTreeMap<Uuid, String>,
     ) -> Result<Self> {
-        let selected = Self::select(root, cfg, history.sealed.keys().copied().collect())?;
-        verify_dependencies(&history.sealed, &selected.objects)?;
+        let selected = Self::select(root, cfg, revisions.keys().copied().collect())?;
+        verify_dependencies(revisions, &selected.objects)?;
         Ok(selected)
     }
 

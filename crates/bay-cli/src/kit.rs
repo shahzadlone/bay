@@ -42,6 +42,8 @@ struct Export {
     sealed: Vec<Uuid>,
     #[arg(long, conflicts_with = "sealed")]
     sealed_history: bool,
+    #[arg(long, requires = "sealed_history")]
+    point: Option<String>,
     #[arg(long)]
     include_entries: bool,
     #[command(flatten)]
@@ -255,6 +257,41 @@ fn hash(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
 
+struct InputCoverage {
+    report: Value,
+    revisions: std::collections::BTreeMap<Uuid, String>,
+}
+
+impl InputCoverage {
+    fn read(ws: &Path, point: Option<&str>) -> Result<Self> {
+        if let Some(point) = point {
+            let saved = bay_history::retained_point(ws, point)?;
+            let revisions: std::collections::BTreeMap<_, _> = saved
+                .provenance
+                .into_iter()
+                .flat_map(|p| p.sealed)
+                .map(|r| (r.revision, r.ciphertext_sha256))
+                .collect();
+            require!(
+                !revisions.is_empty(),
+                "no sealed inputs referenced by the selected checkpoint"
+            );
+            Ok(Self {
+                report: json!({"point":saved.id,"manifest_sha256":saved.manifest_sha256,"points":1,
+                    "distinct_revisions":revisions.len()}),
+                revisions,
+            })
+        } else {
+            let history = bay_history::portable_history(ws, false)?;
+            Ok(Self {
+                report: json!({"points":history.points,"history_sha256":history.digest,
+                    "distinct_revisions":history.sealed.len()}),
+                revisions: history.sealed,
+            })
+        }
+    }
+}
+
 pub(crate) fn export(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let opts = Export::try_parse_from(args)?;
     let registry = store::lock(root)?;
@@ -266,10 +303,10 @@ pub(crate) fn export(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> R
     let key_id = bay_transfer::settings_key_id(root, &opts.key)?;
     let history = opts
         .sealed_history
-        .then(|| bay_history::portable_history(ws, false))
+        .then(|| InputCoverage::read(ws, opts.point.as_deref()))
         .transpose()?;
     let mut selection = match &history {
-        Some(history) => custody::Selection::from_history(root, cfg, history)?,
+        Some(history) => custody::Selection::from_history(root, cfg, &history.revisions)?,
         None => custody::Selection::review(root, cfg, &opts.sealed)?,
     };
     let policy = bay_broker::policy_history(ws, cfg.id)?;
@@ -315,10 +352,17 @@ pub(crate) fn export(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> R
     payload.extend_from_slice(&policy);
     kit.inventory.validate(root, kit.startup.as_ref())?;
     let mut review = kit.review(&signer, &hash(&payload));
-    if let Some(history) = history {
-        review["sealed_history"] = json!({"points":history.points,"history_sha256":history.digest,
-            "distinct_revisions":history.sealed.len(),
-            "scope":"All sealed inputs referenced by retained checkpoints. No checkpoints, identities or permissions included."});
+    if let Some(mut history) = history {
+        history.report["scope"] = if opts.point.is_some() {
+            json!(
+                "All sealed inputs referenced by this checkpoint only. No checkpoints, identities or permissions included."
+            )
+        } else {
+            json!(
+                "All sealed inputs referenced by retained checkpoints. No checkpoints, identities or permissions included."
+            )
+        };
+        review["sealed_history"] = history.report;
     }
     review["out"] = json!(opts.out);
     review["bytes"] = total.into();
@@ -472,38 +516,15 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                         == Some(&manifest.source.to_string()),
                     "settings kit belongs to another workspace"
                 );
-                let (mut report, expected) = if let Some(point) = point {
-                    let saved = bay_history::retained_point(&history_root, &point)?;
-                    require!(
-                        saved
-                            .provenance
-                            .as_ref()
-                            .is_some_and(|p| !p.sealed.is_empty()),
-                        "no sealed inputs referenced by the selected checkpoint"
-                    );
-                    let refs = saved
-                        .provenance
-                        .into_iter()
-                        .flat_map(|p| p.sealed)
-                        .map(|r| (r.revision, r.ciphertext_sha256))
-                        .collect();
-                    (
-                        json!({"point":saved.id, "manifest_sha256":saved.manifest_sha256, "points":1}),
-                        refs,
-                    )
-                } else {
-                    let history = bay_history::portable_history(&history_root, false)?;
-                    (
-                        json!({"history_sha256":history.digest, "points":history.points}),
-                        history.sealed,
-                    )
-                };
-                custody::verify_dependencies(&expected, &manifest.sealed)?;
+                let InputCoverage {
+                    mut report,
+                    revisions,
+                } = InputCoverage::read(&history_root, point.as_deref())?;
+                custody::verify_dependencies(&revisions, &manifest.sealed)?;
                 report["workspace"] = json!(id);
                 report["source"] = json!(manifest.source);
                 report["ancestry"] = json!(ancestry);
-                report["distinct_revisions"] = json!(expected.len());
-                report["extra_revisions"] = json!(manifest.sealed.len() - expected.len());
+                report["extra_revisions"] = json!(manifest.sealed.len() - revisions.len());
                 report["scope"] = json!(
                     "Signed ciphertext matches retained references only. No project data, decryption, local custody or permission checks."
                 );

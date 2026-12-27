@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R1/W3 · Export a single selection (Partial).** Linux debug
+`0132a8b35dede74448f8af450cccb69c8f85ee289b9a44e3b0eaba92476ab6c6`.
+Both native age kit tests and five associated CLI cases passed.
+Substituting another retained point referencing the same ciphertext
+invalidated confirmation without producing an archive. A fresh review
+of the portable point after a local-only save exported one member;
+selective verification succeeded and full-history verification refused.
+Only the sealed input selection is historical, not settings or files.
+
 **R1/W3 · Selected kit coverage (Partial).** Linux debug
 `98d8ae1509f218fb7562eca0dede18638bddc1c135fde53540e7ae88ff00747f`.
 Two native age kit tests and five related CLI tests passed. One signed
