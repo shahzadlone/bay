@@ -65,7 +65,12 @@ struct Verify {
     key: Option<PathBuf>,
     #[arg(long, requires_all = ["all", "key", "include_session"])]
     managed_key: Option<PathBuf>,
-    #[arg(long, requires_all = ["all", "key"], conflicts_with_all = ["include_session", "managed_key"], value_name = "POINT=FILE")]
+    #[arg(
+        long,
+        requires = "all",
+        conflicts_with = "managed_key",
+        value_name = "POINT=FILE"
+    )]
     point_key: Vec<String>,
     #[arg(long, requires = "all", value_name = "POINT=ADAPTER:project:/PATH")]
     point_context: Vec<String>,
@@ -186,7 +191,9 @@ impl Operation {
             other => other,
         })?;
         let guard = match (self, verify) {
-            (Self::Verify, Some(opts)) => runtime::verification(ws, opts.key.is_some()),
+            (Self::Verify, Some(opts)) => {
+                runtime::verification(ws, opts.key.is_some() || !opts.point_key.is_empty())
+            }
             _ => runtime::transition(ws),
         }
         .map_err(|e| match e {
@@ -237,10 +244,15 @@ impl Operation {
                     opts.all || !opts.include_session || opts.key.is_none(),
                     "for one checkpoint choose --include-session or --key, not both"
                 );
-                if opts.key.is_none() && !opts.include_session {
+                require!(
+                    opts.point_key.is_empty()
+                        || (opts.all && !(opts.include_session && opts.key.is_some())),
+                    "point keys require --all and at most one default: --key or --include-session"
+                );
+                if opts.key.is_none() && !opts.include_session && opts.point_key.is_empty() {
                     require!(
                         !opts.ancestry && opts.adapter.is_none() && opts.point_context.is_empty(),
-                        "ancestry and adapter options require --include-session or --key"
+                        "ancestry and adapter options require --include-session, --key or --point-key"
                     );
                     if let Some(id) = opts.point {
                         bay_history::verify(ws, &id)?;
@@ -252,8 +264,10 @@ impl Operation {
                         "workspace":cfg.id, "verified_points":count
                     }));
                 }
-                let custody = open(opts.key.as_deref(), opts.ancestry)?;
-                let managed = (opts.all && opts.include_session && custody.external)
+                let default = (opts.key.is_some() || opts.include_session)
+                    .then(|| open(opts.key.as_deref(), opts.ancestry))
+                    .transpose()?;
+                let managed = (opts.all && opts.include_session && opts.key.is_some())
                     .then(|| open(opts.managed_key.as_deref(), opts.ancestry))
                     .transpose()?;
                 let mut assignments = std::collections::BTreeMap::new();
@@ -272,7 +286,13 @@ impl Operation {
                         entry.insert(open(Some(Path::new(file)), opts.ancestry)?);
                     }
                 }
-                custody.verify(&opts, managed.as_ref(), assignments, &backups)
+                VerificationKeys {
+                    default,
+                    managed,
+                    assignments,
+                    backups,
+                }
+                .verify(&opts, ws, &cfg)
             }
             Self::Reset => {
                 let opts = Reset::try_parse_from(&args[1..])?;
@@ -701,19 +721,26 @@ pub(super) fn adapter(
     Ok((kind, entry.path()?))
 }
 
-impl Custody<'_> {
-    fn verify(
-        &self,
-        opts: &Verify,
-        managed: Option<&Custody<'_>>,
-        mut assignments: std::collections::BTreeMap<&str, &str>,
-        backups: &std::collections::BTreeMap<&str, Custody<'_>>,
-    ) -> Result<()> {
+struct VerificationKeys<'a> {
+    default: Option<Custody<'a>>,
+    managed: Option<Custody<'a>>,
+    assignments: std::collections::BTreeMap<&'a str, &'a str>,
+    backups: std::collections::BTreeMap<&'a str, Custody<'a>>,
+}
+
+impl VerificationKeys<'_> {
+    fn verify(self, opts: &Verify, ws: &Path, cfg: &Config) -> Result<()> {
+        let Self {
+            default,
+            managed,
+            mut assignments,
+            backups,
+        } = self;
         let old = opts
             .ancestry
-            .then(|| crate::fork::ancestor(self.ws))
+            .then(|| crate::fork::ancestor(ws))
             .transpose()?;
-        let source = old.as_deref().unwrap_or(self.ws);
+        let source = old.as_deref().unwrap_or(ws);
         let mut contexts = std::collections::BTreeMap::new();
         for mapping in &opts.point_context {
             let (point, (kind, cwd)) = mapping
@@ -723,7 +750,7 @@ impl Custody<'_> {
                 .ok_or_else(|| {
                     Error::Refused("expected --point-context POINT=ADAPTER:project:/PATH".into())
                 })?;
-            let context = adapter(self.cfg, None, Some(kind), Some(cwd))?;
+            let context = adapter(cfg, None, Some(kind), Some(cwd))?;
             require!(
                 contexts.insert(point, context).is_none(),
                 "duplicate checkpoint context assignment"
@@ -732,7 +759,7 @@ impl Custody<'_> {
         let mut default_context = None;
         // Never silently substitute a local key for a supplied recovery key.
         // Mixed custody is opt-in, and still requires both keys to validate.
-        let mut checked_external = false;
+        let mut checked_default = false;
         let mut checked_managed = false;
         let (points, sessions) = bay_history::verify_sessions(
             source,
@@ -740,12 +767,14 @@ impl Custody<'_> {
             &mut |point, workspace, operation, sealed| -> Result<()> {
                 let key = if let Some(path) = assignments.remove(point) {
                     &backups[path]
-                } else if let Some(key) = managed.filter(|_| automatic::managed(sealed)) {
+                } else if let Some(key) = managed.as_ref().filter(|_| automatic::managed(sealed)) {
                     checked_managed = true;
                     key
                 } else {
-                    checked_external = true;
-                    self
+                    checked_default = true;
+                    default.as_ref().ok_or_else(|| Error::Refused(format!(
+                        "No key assigned for checkpoint {point}; supply --point-key for every conversation or select a default"
+                    )))?
                 };
                 let assigned = contexts.remove(point);
                 let (kind, cwd) = if let Some(context) = assigned.as_ref() {
@@ -753,7 +782,7 @@ impl Custody<'_> {
                 } else {
                     if default_context.is_none() {
                         default_context = Some(adapter(
-                            self.cfg,
+                            cfg,
                             old.as_deref(),
                             opts.adapter.as_deref(),
                             opts.cwd.as_deref(),
@@ -779,26 +808,30 @@ impl Custody<'_> {
             "point key did not match a retained conversation"
         );
         require!(
-            backups.is_empty() || checked_external,
-            "no conversation used the default --key"
+            default.is_none() || checked_default,
+            "no conversation used the default key"
         );
         for backup in backups.values() {
             backup.check()?;
         }
         if let Some(key) = managed {
             require!(
-                checked_external && checked_managed,
+                checked_managed,
                 "expected both managed and externally keyed sessions; verify with --key alone"
             );
             key.check()?;
         }
-        self.check()?;
+        if let Some(key) = default {
+            key.check()?;
+        }
         actions::output(
-            &json!({"workspace": self.cfg.id, "source": source.file_name().unwrap().to_str(),
+            &json!({"workspace": cfg.id, "source": source.file_name().unwrap().to_str(),
             "verified_points": points, "verified_sessions": sessions}),
         )
     }
+}
 
+impl Custody<'_> {
     fn restore(
         &self,
         opts: &Restore,

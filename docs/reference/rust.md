@@ -1033,7 +1033,19 @@ bay checkpoint verify --all --key "$keys/current" \
   --point-key "$first=$keys/old" --point-key "$second=$keys/old"
 ```
 
-Add `--ancestry --id recovered` to check an offline fork's source. Bay uses the default file only for unassigned points. It never tries another key after a failure. Each assignment must match one retained conversation; duplicate IDs, unused assignments and an unused default fail the entire check. Do not combine this form with `--include-session` or `--managed-key`. No key is installed and the report contains counts, not file paths.
+Add `--ancestry --id recovered` to check an offline fork's source. Bay uses the default file only for unassigned points. It never tries another key after a failure. Each assignment must match one retained conversation; duplicate IDs, unused assignments and an unused default fail the entire check. No key is installed and the report contains counts, not file paths.
+
+**No default key?** Assign every retained conversation explicitly. This
+also works with `--point-context` after changing adapters. On the original
+host, use `--include-session` instead of a default file to check unassigned
+managed conversations with the local key. An external conversation never
+uses the local key. Do not combine point keys with `--managed-key` or with
+both defaults together.
+
+```sh
+bay checkpoint verify --all --point-key "$first=$keys/old" --point-key "$second=$keys/new"
+bay checkpoint verify --all --include-session --point-key "$first=$keys/old"
+```
 
 **Check mixed custody away from the original host.** If some sessions used automatic capture and others used one explicit key, check both separately backed-up keys in one pass without installing either:
 

@@ -1389,6 +1389,22 @@ fn managed_key_rotation_preserves_old_points_and_requires_each_generation() {
         let keys = ["--point-key", &two, "--point-key", &three];
         let all = [&verify[..], &keys].concat();
         assert_eq!(f.json(&all)["verified_sessions"], 3);
+        let one = format!("{first}={old}");
+        let assigned = ["checkpoint", "verify", "--all", "--point-key", &one];
+        let exact = [&assigned[..], &keys].concat();
+        assert_eq!(f.json(&exact), f.json(&all));
+        let implicit = [&assigned[..], &["--include-session"]].concat();
+        assert_eq!(f.json(&implicit), f.json(&all));
+        for invalid in [
+            assigned.to_vec(),
+            [&exact[..], &["--include-session"]].concat(),
+            [&assigned[..], &["--point-key", &one]].concat(),
+            [&implicit[..], &["--point-key", &format!("{second}={old}")]].concat(),
+        ] {
+            let out = f.run(&invalid);
+            assert!(!out.status.success() && out.stdout.is_empty());
+            assert!(!String::from_utf8_lossy(&out.stderr).contains(old));
+        }
         let late = f.run(&[&verify[..], &keys[..2]].concat());
         assert_eq!(late.status.code(), Some(1));
         assert!(late.stdout.is_empty());
@@ -10318,6 +10334,26 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
         let result =
             f.json(&[&partial[..], &["--point-context", &second_context], target].concat());
         assert_eq!(result["verified_sessions"], 2);
+        let exact = [
+            "checkpoint",
+            "verify",
+            "--all",
+            "--point-key",
+            &format!("origin={key}"),
+            "--point-key",
+            &second_key,
+            "--point-context",
+            "origin=pi:project:/",
+            "--point-context",
+            &second_context,
+        ];
+        assert_eq!(f.json(&[&exact[..], target].concat()), result);
+        let missing = f.run(&[&exact[..3], &exact[5..], target].concat());
+        assert!(!missing.status.success() && missing.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&missing.stderr)
+                .contains("No key assigned for checkpoint origin")
+        );
     }
     let args = [&explicit[..], &ancestry].concat();
     f.ok(&[&old_point[..], &hints, &ancestry].concat());

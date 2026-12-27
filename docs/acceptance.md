@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**D2/W5 · Multiple key generations (Partial).** Linux debug
+`3580595a0677567a780aba6acf688592d2b6a9ea1d155c02f80689f12997f22e`
+verified all-explicit key assignments in an original history and fork
+ancestry after retiring the Pi entry. The rotation fixture checked a
+local default plus older external copies, a wrong per-point key, duplicate
+and missing mappings, and an unused default. Eight focused Draft tests and
+three parallel-reader tests passed. No independent-device claim.
+
 **W3/W6 · Account rotation (Partial).** Debug Bay
 `993458480e111d7f20f648b0458ccc06195a83a0c6702a7499522d4d50560433`
 passed `scripts/rust-wip-publish.py` with SHA-1 and SHA-256 Git repositories.
