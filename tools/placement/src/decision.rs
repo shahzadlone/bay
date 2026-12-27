@@ -4,9 +4,19 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-use crate::{Error, Grade, Result};
+use crate::{CASES, Error, Grade, Job, MAX_FRAME, Result, link};
+
+fn valid(grade: Grade, job: Job) -> bool {
+    // Epoch one is deliberately interrupted and expires in this protocol.
+    grade.lease.job == job
+        && grade.lease.epoch == 2
+        && grade.passed == CASES.map(|(value, estimate)| value.isqrt() == estimate)
+}
 
 fn commit(root: &Path, grade: Grade) -> Result<()> {
+    if !valid(grade, grade.lease.job) {
+        return Err(Error::Protocol);
+    }
     let temp = tempfile::NamedTempFile::new_in(root)?;
     serde_json::to_writer(temp.as_file(), &grade)?;
     temp.as_file().sync_all()?;
@@ -16,9 +26,9 @@ fn commit(root: &Path, grade: Grade) -> Result<()> {
     Ok(())
 }
 
-fn recover(root: &Path, expected: Grade) -> Result<Grade> {
+fn recover(root: &Path, job: Job) -> Result<Grade> {
     let recorded: Grade = crate::journal::read(&root.join("decision"))?;
-    if recorded != expected {
+    if !valid(recorded, job) {
         return Err(Error::Protocol);
     }
     // Never acknowledge a visible but not yet durable directory entry.
@@ -40,6 +50,18 @@ pub(super) fn writer() -> Result<()> {
     Err(Error::Protocol)
 }
 
+pub(super) fn reader() -> Result<()> {
+    let mut job = [0; 32];
+    io::stdin().lock().read_exact(&mut job)?;
+    let grade = recover(Path::new("."), job)?;
+    let mut frame = [0; MAX_FRAME];
+    let len = link::encode(&grade, &mut frame)?;
+    let mut out = io::stdout().lock();
+    out.write_all(&frame[..len])?;
+    out.flush()?;
+    Ok(())
+}
+
 pub(super) async fn interrupt(grade: Grade) -> Result<Grade> {
     let mut child = crate::child::Helper::spawn("decide")?;
     let mut mark = [0];
@@ -52,7 +74,23 @@ pub(super) async fn interrupt(grade: Grade) -> Result<Grade> {
     if mark != *b"!" {
         return Err(Error::Protocol);
     }
-    recover(Path::new("."), grade)
+    // The replacement sees the job pin, not a copy of the original result.
+    let reader = crate::child::Helper::spawn("verify")?;
+    tokio::time::timeout(crate::LEASE, async {
+        reader.send(&grade.lease.job).await?;
+        let mut header = [0; 2];
+        reader.receive(&mut header).await?;
+        let mut frame = [0; MAX_FRAME];
+        let body = link::body(header, &mut frame)?;
+        reader.receive(body).await?;
+        let recorded: Grade = serde_json::from_slice(body)?;
+        reader.finish().await?;
+        if recorded != grade {
+            return Err(Error::Protocol);
+        }
+        Ok(recorded)
+    })
+    .await?
 }
 
 #[cfg(test)]
@@ -71,14 +109,34 @@ mod tests {
             },
             passed: [true, true, false, true],
         };
-        assert!(recover(root, grade).is_err());
+        let job = grade.lease.job;
+        assert!(recover(root, job).is_err());
         commit(root, grade).unwrap();
         let mut other = grade;
-        other.lease.epoch = 1;
+        other.lease.job = [2; 32];
         assert!(commit(root, other).is_err());
-        assert!(recover(root, other).is_err());
-        assert_eq!(recover(root, grade).unwrap(), grade);
-        std::fs::write(root.join("decision"), b"{").unwrap();
-        assert!(recover(root, grade).is_err());
+        assert!(recover(root, other.lease.job).is_err());
+        assert_eq!(recover(root, job).unwrap(), grade);
+        let path = root.join("decision");
+        for invalid in [
+            Grade {
+                lease: Lease { job, epoch: 1 },
+                ..grade
+            },
+            Grade {
+                passed: [true; 4],
+                ..grade
+            },
+        ] {
+            std::fs::remove_file(&path).unwrap();
+            assert!(commit(root, invalid).is_err());
+            assert!(!path.exists());
+            let file = tempfile::NamedTempFile::new_in(root).unwrap();
+            serde_json::to_writer(file.as_file(), &invalid).unwrap();
+            file.persist(&path).unwrap();
+            assert!(recover(root, job).is_err());
+        }
+        std::fs::write(path, b"{").unwrap();
+        assert!(recover(root, job).is_err());
     }
 }

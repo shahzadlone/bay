@@ -160,7 +160,10 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     }
     let result = assignment.result.ok_or(Error::Protocol)?;
     let passed = result.passed.iter().filter(|&&value| value).count();
-    println!("\nPLACEMENT recovered {} {passed}", result.lease.epoch);
+    println!(
+        "\nPLACEMENT recovered {} {passed} fresh-reader",
+        result.lease.epoch
+    );
     Ok(())
 }
 

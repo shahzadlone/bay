@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**X4 · Decision reader restart (Partial).** Linux placement v2 debug
+`72e867b4e3e7ef6bbec379f4ccfd26cf553bd793879522989cf31436c724154f`.
+Twelve tests, Clippy, Dylint and `rust-pair.py --placement` passed.
+The restarted verifier recovered the 3/4 result from disk with only
+a job pin after writer loss. Wrong job, earlier epoch, conflicting
+outcome and malformed records failed locally. Both guests checked the
+old protocol against admission and stopped. The v1 rejection was a
+policy check, not a mixed-binary run. No supervisor restart claim.
+
 **X4 · Lost retirement and revocation acknowledgments (Partial).**
 Linux placement lab `f1753c6785e7685fbe2407081d8e5466ac5f2a6a82fc82a54974b1bc6c7ab105`.
 Twelve local tests, Clippy, Dylint and guarded `rust-pair.py --placement`

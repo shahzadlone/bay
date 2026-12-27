@@ -14,7 +14,7 @@ use tokio::net::UdpSocket;
 
 use crate::{CASES, Error, MAX_FRAME, Result, coordinator, worker};
 
-const ALPN: &[u8] = b"bay/vm-lab/placement/1";
+const ALPN: &[u8] = b"bay/vm-lab/placement/2";
 const ACK: u64 = 0x41434b;
 
 struct Pin(NodeId, Direction);
@@ -150,7 +150,9 @@ pub(super) async fn run(sender: bool) -> Result<()> {
         Direction::Inbound
     };
     let pin = Pin(peer, direction);
-    if pin.admit(&identity.node_id(), ALPN, direction) {
+    if pin.admit(&identity.node_id(), ALPN, direction)
+        || pin.admit(&peer, b"bay/vm-lab/placement/1", direction)
+    {
         return Err(Error::Protocol);
     }
     let endpoint = Pinc::builder()

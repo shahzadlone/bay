@@ -87,6 +87,7 @@ fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     match args.next() {
         Some(mode) if sender && args.len() == 0 && mode == "decide" => decision::writer(),
+        Some(mode) if sender && args.len() == 0 && mode == "verify" => decision::reader(),
         Some(mode) if !sender && args.len() == 0 && (mode == "slot" || mode == "resume") => {
             slot::run(mode == "resume")
         }
