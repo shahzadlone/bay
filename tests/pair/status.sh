@@ -104,6 +104,14 @@ for observation in unknown clean dirty restored unsafe; do
         echo STATUS listening
         wait "$server"
     else
+        offline=$(sent)
+        prepared=$(bay peer prepare-poll "$remote" work --id "$id")
+        test "$(bay peer prepare-poll "$remote" work --id "$id")" = "$prepared"
+        pin=$(printf '%s' "$prepared" | sed -n 's/.*"request":"\([^"]*\)".*/\1/p')
+        test -n "$pin"
+        if bay peer poll "$remote" work --request "$id" --id "$id" >../output 2>../error; then exit 1; fi
+        test ! -s ../output
+        test "$(sent)" = "$offline"
         echo STATUS ready
         read -r signal
         test "$signal" = listening
@@ -113,11 +121,13 @@ for observation in unknown clean dirty restored unsafe; do
             test -n "$request" || { cat ../lost >&2; exit 1; }
             receipt=$(recover)
         else
-            receipt=$(exchange)
+            receipt=$(bay peer poll "$remote" work --request "$pin" --id "$id")
             request=$(printf '%s' "$receipt" | sed -n 's/.*"request":"\([^"]*\)".*/\1/p')
         fi
-        test -n "$request"
+        test "$request" = "$pin"
         offline=$(sent)
+        if bay peer poll "$remote" work --request "$pin" --id "$id" >../output 2>../error; then exit 1; fi
+        test ! -s ../output
         test "$(recover)" = "$receipt"
         if bay peer poll-receipt "$remote" work "$id" --id "$id" >../output 2>../error; then exit 1; fi
         test ! -s ../output

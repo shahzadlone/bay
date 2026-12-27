@@ -152,9 +152,12 @@ impl Devices {
         grant: &Grant<'_>,
         bytes: &[u8],
         lookup: bool,
-        direct: bool,
+        expected: Option<Uuid>,
     ) -> Result<Value> {
         let answer: Response = grant.open(bytes)?;
+        if expected.is_some_and(|nonce| nonce != answer.nonce) {
+            return Err(Error::Replay);
+        }
         let slot = self.requests.get_mut(&answer.nonce).ok_or(Error::Replay)?;
         if slot.retired || &slot.revision != grant.local {
             return Err(Error::Replay);
@@ -168,7 +171,7 @@ impl Devices {
         }
         let receipt = receipt(grant, &answer);
         if !lookup {
-            if direct {
+            if expected.is_some() {
                 slot.accepted_packet = Some(
                     std::str::from_utf8(bytes)
                         .map_err(|_| Error::Denied)?
@@ -187,6 +190,7 @@ impl Devices {
         bytes: &[u8],
         now: u64,
         probe: impl Probe,
+        expected: Option<Uuid>,
     ) -> Result<Value> {
         let id = endpoint.revision.id;
         let key = self.identity(id, args == ["identity"])?;
@@ -201,7 +205,7 @@ impl Devices {
         };
         let grant = Grant::new(endpoint, key, uuid(other)?, channel, verb == "answer", now)?;
         match verb.as_str() {
-            "request" => {
+            "request" | "prepared" => {
                 if endpoint
                     .status_grant(grant.remote, channel, false)?
                     .direct
@@ -219,21 +223,16 @@ impl Devices {
                         return grant.sign(&slot.question);
                     }
                 }
+                if verb == "prepared" {
+                    return Err(Error::Replay);
+                }
                 let question = grant.ask();
                 let packet = grant.sign(&question)?;
                 self.reserve(&grant, question, None)?;
                 Ok(packet)
             }
             "answer" => self.answer(&grant, bytes, probe),
-            "accept" | "receipt" => self.receive(
-                &grant,
-                bytes,
-                verb == "receipt",
-                endpoint
-                    .status_grant(grant.remote, channel, false)?
-                    .direct
-                    .is_some(),
-            ),
+            "accept" | "receipt" => self.receive(&grant, bytes, verb == "receipt", expected),
             _ => Err(Error::DeviceUsage),
         }
     }
@@ -251,11 +250,12 @@ impl Devices {
         &mut self,
         endpoint: &Endpoint,
         sender: Uuid,
+        expected: Uuid,
         answer: &Value,
     ) -> Result<()> {
         let key = self.identity(endpoint.revision.id, false)?;
         let grant = Grant::new(endpoint, key, sender, "review", false, 13)?;
-        self.receive(&grant, &serde_json::to_vec(answer)?, false, true)?;
+        self.receive(&grant, &serde_json::to_vec(answer)?, false, Some(expected))?;
         Ok(())
     }
 }
@@ -366,6 +366,7 @@ fn process(
             match (connection, grant.direct) {
                 (Some(route), Some(_)) if route.matches(&endpoint, peer, channel) => {
                     if verb == "accept" {
+                        route.expected.ok_or(Error::Replay)?;
                         route.authorize(root, id, bytes)?;
                     }
                 }
@@ -373,10 +374,14 @@ fn process(
                 _ => return Err(Error::Denied),
             }
         }
-        let packet = state
-            .journal
-            .devices
-            .apply(&endpoint, args, bytes, start, probe)?;
+        let packet = state.journal.devices.apply(
+            &endpoint,
+            args,
+            bytes,
+            start,
+            probe,
+            connection.and_then(|r| r.expected),
+        )?;
         if let Some(route) = connection.filter(|_| args[0] == "answer") {
             route.authorize(root, uuid(&args[1])?, &serde_json::to_vec(&packet)?)?;
         }
@@ -418,9 +423,24 @@ pub fn device(root: &Path, ws: &Path, args: &[String], probe: WorktreeProbe) -> 
             let route = direct::Route::load(root, ws, uuid(other)?, channel, false)?;
             process(root, ws, args, &[], now, || unreachable!(), Some(&route))?
         }
-        [verb, other, channel] if matches!(verb.as_str(), "poll" | "serve-status") => {
-            direct::exchange(root, ws, verb, uuid(other)?, channel, probe)?
+        [verb, other, channel] if verb == "prepare-poll" => {
+            direct::prepare(root, ws, uuid(other)?, channel)?
         }
+        [verb, other, channel, flag, request] if verb == "poll" && flag == "--request" => {
+            direct::exchange(
+                root,
+                ws,
+                verb,
+                uuid(other)?,
+                channel,
+                probe,
+                Some(uuid(request)?),
+            )?
+        }
+        [verb, other, channel] if matches!(verb.as_str(), "poll" | "serve-status") => {
+            direct::exchange(root, ws, verb, uuid(other)?, channel, probe, None)?
+        }
+        [verb, ..] if verb == "prepared" => return Err(Error::DeviceUsage),
         _ => transact(root, ws, args, &bytes, now, || probe(ws))?,
     };
     let mut output = io::stdout().lock();

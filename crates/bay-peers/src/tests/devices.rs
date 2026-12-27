@@ -211,6 +211,8 @@ fn receipt_expires_at_the_shorter_answer_deadline() -> Result<()> {
 #[test]
 fn direct_packet_is_removed_before_the_longer_challenge_expires() -> Result<()> {
     let link = Link::new();
+    let previous = link.ask();
+    let prior_nonce = uuid(previous["body"]["nonce"].as_str().unwrap())?;
     let request = link.ask();
     let answer = link.call("answer", &request, 12, || Status::Dirty)?;
     let id = link.receiver.a;
@@ -218,7 +220,14 @@ fn direct_packet_is_removed_before_the_longer_challenge_expires() -> Result<()> 
     let mut store = store::Store::open(link.receiver.root.path(), OWNER)?;
     let devices = &mut store.journal.devices;
     let nonce = uuid(request["body"]["nonce"].as_str().unwrap())?;
-    devices.accept_direct_for_test(&endpoint, link.sender.a, &answer)?;
+    assert!(matches!(
+        devices.accept_direct_for_test(&endpoint, link.sender.a, prior_nonce, &answer),
+        Err(Error::Replay)
+    ));
+    for pending in [prior_nonce, nonce] {
+        assert!(devices.saved_status(pending)?["answer"].is_null());
+    }
+    devices.accept_direct_for_test(&endpoint, link.sender.a, nonce, &answer)?;
     devices.expire(39);
     assert_eq!(
         devices.saved_status(nonce)?["accepted_packet"],

@@ -3946,6 +3946,23 @@ On **both** channel entries, below `review = "each"`, add `[peers.channels.bridg
 
 ### One status exchange over PINC
 
+For automation, save the request UUID **before** sending:
+
+```sh
+bay peer prepare-poll "$peer" work
+# Save the returned request UUID as $request, then:
+bay peer poll "$peer" work --request "$request"
+bay peer poll-receipt "$peer" work "$request"
+```
+
+Preparation checks the local approval and helper pins and records a
+single-use question against the local quota. It does not dial or print
+the signed packet. Repeating it returns the same pending ID and deadline.
+A pinned poll refuses a different, expired or already answered question
+before dialing. It never substitutes a new question. If delivery is
+uncertain, check the receipt first. An absent receipt is not proof the
+sender never received the request.
+
 If an accepted poll loses its output, keep the request UUID from stderr
 or the sender's delivery receipt. On the same receiving Bay use
 `bay peer poll-receipt PEER_UUID CHANNEL REQUEST_UUID` before expiry.

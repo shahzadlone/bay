@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**X3 · Prepare and pin a direct poll (Partial).** Stripped build
+`064186148d513d6971138b8ab11a1cc9442df939cced763160a585527fd3cba9`.
+The two-guest rerun stopped at the unchanged host pressure guard
+(memory full avg10 1.08); it did not qualify this revision. On isolated
+loopback, separate disposable registries with real PINC and Vera
+recovered normal and lost-output polls under the prepared request IDs.
+Wrong and consumed IDs failed. A signed response for a different pending
+question left both slots unanswered in the device test.
+
 **X3 · Local PINC poll receipts (Partial).** Two disposable Linux
 guests on one host, stripped Bay
 `37d1c89af136b245fbc00ca05fa99a1bc2982660b18a21b722fc883b0bb56ff4`.

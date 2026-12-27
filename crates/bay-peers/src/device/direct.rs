@@ -66,6 +66,7 @@ pub(super) struct Route {
     vera: File,
     pinc: File,
     transport: Zeroizing<[u8; 32]>,
+    pub(super) expected: Option<Uuid>,
 }
 
 impl Route {
@@ -117,6 +118,7 @@ impl Route {
             vera,
             pinc,
             transport: seed(&signing),
+            expected: None,
         })
     }
 
@@ -234,6 +236,21 @@ impl Session {
     }
 }
 
+/// Reserve the same single-use question that poll will send, without dialing.
+pub(super) fn prepare(root: &Path, ws: &Path, peer: Uuid, channel: &str) -> Result<Value> {
+    let route = Route::load(root, ws, peer, channel, false)?;
+    let packet = process(
+        root,
+        ws,
+        &["request".into(), peer.to_string(), channel.into()],
+        &[],
+        now,
+        || unreachable!(),
+        Some(&route),
+    )?;
+    Ok(json!({"request":packet["body"]["nonce"], "expires_at":packet["body"]["until"]}))
+}
+
 pub(super) fn exchange(
     root: &Path,
     ws: &Path,
@@ -241,10 +258,11 @@ pub(super) fn exchange(
     peer: Uuid,
     channel: &str,
     probe: WorktreeProbe,
+    request: Option<Uuid>,
 ) -> Result<Value> {
     let serve = verb == "serve-status";
-    let route = Route::load(root, ws, peer, channel, serve)?;
-    let act = |op: &str, bytes: &[u8]| {
+    let mut route = Route::load(root, ws, peer, channel, serve)?;
+    let act = |route: &Route, op: &str, bytes: &[u8]| {
         process(
             root,
             ws,
@@ -252,21 +270,33 @@ pub(super) fn exchange(
             bytes,
             now,
             || probe(ws),
-            Some(&route),
+            Some(route),
         )
     };
-    let mut session = route.start(verb)?;
     if serve {
+        let mut session = route.start(verb)?;
         let question = session.receive()?;
-        let answer = act("answer", &question)?;
+        let answer = act(&route, "answer", &question)?;
         session.send(&answer)?;
         session.finish()?;
         // Transport completion says nothing about the peer's local decision.
         Ok(json!({"transport":"delivered", "request":answer["body"]["nonce"]}))
     } else {
-        session.send(&act("request", &[])?)?;
+        let op = if request.is_some() {
+            "prepared"
+        } else {
+            "request"
+        };
+        let question = act(&route, op, &[])?;
+        let nonce = uuid(question["body"]["nonce"].as_str().ok_or(Error::Replay)?)?;
+        if request.is_some_and(|expected| expected != nonce) {
+            return Err(Error::Replay);
+        }
+        route.expected = Some(nonce);
+        let mut session = route.start(verb)?;
+        session.send(&question)?;
         let answer = session.receive()?;
         session.finish()?;
-        act("accept", &answer)
+        act(&route, "accept", &answer)
     }
 }

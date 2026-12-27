@@ -53,7 +53,7 @@ pub enum Error {
     #[error("workspace approval is missing, stale or belongs to another owner")]
     Approval,
     #[error(
-        "peer identity | request|answer|accept|receipt OTHER_UUID CHANNEL | poll-receipt OTHER_UUID CHANNEL REQUEST_UUID (answer, accept and receipt read signed JSON from stdin)"
+        "peer identity | request|answer|accept|receipt OTHER_UUID CHANNEL | prepare-poll|serve-status OTHER_UUID CHANNEL | poll OTHER_UUID CHANNEL [--request UUID] | poll-receipt OTHER_UUID CHANNEL REQUEST_UUID (answer, accept and receipt read signed JSON from stdin)"
     )]
     DeviceUsage,
     #[error(
