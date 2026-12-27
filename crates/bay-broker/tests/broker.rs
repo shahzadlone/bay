@@ -1207,6 +1207,13 @@ fn expired_withdrawal_preserves_unexpired_routes_and_refuses_ambiguous_requests(
         assert!(command(&ws, &[&["revoke", "--expired"][..], conflict].concat()).is_err());
         assert_eq!(fs::read(&policy).unwrap(), prior);
     }
+    let through = later["expires"].as_u64().unwrap();
+    assert_eq!(bay_broker::expiring(&ws, through - 1).unwrap().len(), 2);
+    assert!(
+        bay_broker::expiring(&ws, through)
+            .unwrap()
+            .contains(&("model.chat", through))
+    );
     let expired = ["revoke", "--expired"];
     command(&ws, &expired).unwrap();
     let remaining = fs::read(&policy).unwrap();

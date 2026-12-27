@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Saved grant deadlines (Partial).** Linux debug
+`5ed7be5b3822536c0c2b7fd125f6c5526ef8042ce6a9d374ef60e60f0140b317`.
+Four broker and four Draft controls plus `scripts/rust-operator.py`
+checked the inclusive deadline, direct and withheld routes across UUIDs,
+a foreign policy alongside a valid expired record, field redaction and
+a clean scan after withdrawal. Saved state only; not provider availability.
+
 **W3 · Expired grant withdrawal (Partial).** Linux debug
 `709106628b3bdd04186f012477476aca35e0fbb510cf72731a3d864947f7b40e`.
 Four broker and four Draft controls plus `scripts/rust-operator.py`

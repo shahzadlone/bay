@@ -323,6 +323,36 @@ fn belongs_to(ws: &Path, config: &Config) -> bool {
     })
 }
 
+fn inventory(ws: &Path) -> Result<Option<Record>> {
+    workspace(ws)?;
+    let Some(record) = Config::read(ws)? else {
+        return Ok(None);
+    };
+    verify(belongs_to(ws, &record.config), "unexpected policy identity")?;
+    record.config.validate()?;
+    verify(
+        record.source.unchanged() && record.head.as_ref().is_none_or(Approval::unchanged),
+        "policy changed during inventory",
+    )?;
+    Ok(Some(record))
+}
+
+/// Deadlines on saved grants, including withheld ones. No credential lookups.
+pub fn expiring(ws: &Path, through: u64) -> Result<Vec<(&'static str, u64)>> {
+    let Some(record) = inventory(ws)? else {
+        return Ok(Vec::new());
+    };
+    Ok(record
+        .config
+        .grants
+        .iter()
+        .filter_map(|grant| {
+            let (_, operation, expires) = grant.scope();
+            (expires <= through).then_some((operation, expires))
+        })
+        .collect())
+}
+
 /// Exact saved alias, independent of whether the host binding still exists.
 pub struct AccountFilter<'a>(&'a str);
 
@@ -334,22 +364,11 @@ impl<'a> AccountFilter<'a> {
 
     /// Report saved scope only. No account file or credential is consulted.
     pub fn inventory(&self, ws: &Path) -> Result<Vec<Value>> {
-        workspace(ws)?;
-        let Some(record) = Config::read(ws)? else {
-            return Ok(Vec::new());
-        };
-        let rows = self.saved(ws, &record.config)?;
-        verify(
-            record.source.unchanged() && record.head.as_ref().is_none_or(Approval::unchanged),
-            "policy changed during inventory",
-        )?;
-        Ok(rows)
+        Ok(inventory(ws)?.map_or_else(Vec::new, |record| self.saved(&record.config)))
     }
 
-    fn saved(&self, ws: &Path, config: &Config) -> Result<Vec<Value>> {
-        verify(belongs_to(ws, config), "unexpected policy identity")?;
-        config.validate()?;
-        Ok(config
+    fn saved(&self, config: &Config) -> Vec<Value> {
+        config
             .grants
             .iter()
             .filter(|g| g.uses_account(self.0))
@@ -357,20 +376,20 @@ impl<'a> AccountFilter<'a> {
                 let (_, operation, expires) = g.scope();
                 json!({"operation":operation,"expires":expires})
             })
-            .collect())
+            .collect()
     }
 
     /// Lock only an existing managed policy. No slot resolution, credential
     /// access, lock creation or broad fallback to all-route revocation.
     pub fn withdrawal(&self, ws: &Path) -> Result<AccountWithdrawal<'a>> {
         let guard = acquire_policy(ws, false, false)?;
-        let record = Config::read(ws)?.ok_or(Error::Denied)?;
+        let record = inventory(ws)?.ok_or(Error::Denied)?;
         let head = record.head.as_ref().ok_or(Error::Denied)?;
         verify(
             Stamp::from(&head.metadata) == Stamp::from(&guard.metadata()?),
             "unexpected policy identity",
         )?;
-        let saved = self.saved(ws, &record.config)?;
+        let saved = self.saved(&record.config);
         verify(!saved.is_empty(), "no matching account grants")?;
         let pin = serde_json::to_vec(&(
             &record.config.revision,
@@ -900,9 +919,7 @@ impl PolicyCommand {
                 // Do not create an approval head for a failed cleanup. A first
                 // grant review binds the absence of that file. revoke_record
                 // checks the exact source and managed head again under lock.
-                workspace(ws)?;
-                let record = Config::read(ws)?.ok_or(Error::Denied)?;
-                record.config.validate()?;
+                let record = inventory(ws)?.ok_or(Error::Denied)?;
                 let cutoff = unix_time();
                 verify(
                     record.config.grants.iter().any(|g| g.fields().2 <= cutoff),

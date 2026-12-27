@@ -806,12 +806,24 @@ def exercise(bay, base, races):
                 interactive(transition(short), 'ok')
                 rows = json.loads(run(*listing))
                 deadline = next(row['expires'] for row in rows if row['name'] == 'brief')
+                deadlines = ['policy', 'inventory', '--expires-within']
+                for invalid in ('86401', '-1', '30m'):
+                    run(*deadlines, invalid, ok=False)
+                report = json.loads(run(*deadlines, '86400'))
+                assert report['through'] == report['as_of'] + 86400 and not report['unavailable']
+                assert [row['expires'] for row in report['matches']] == sorted(row['expires'] for row in rows)
+                assert all(set(row) == {'id', 'operation', 'expires', 'expired'} for row in report['matches'])
                 time.sleep(max(0, deadline - time.time() + 0.05))
                 foreign = run('enroll', 'other-policy', '--empty', '--yes')
                 destination = root / 'workspaces' / foreign
                 pair = {name: (ws / name).read_bytes() for name in ('broker.json', 'broker.lock')}
                 for name, body in pair.items():
                     (destination / name).write_bytes(body)
+                partial = subprocess.run([bay, *deadlines, '0'], cwd=base, env=env, capture_output=True, timeout=5)
+                assert partial.returncode == 1
+                report = json.loads(partial.stdout)
+                assert report['unavailable'] == [foreign]
+                assert report['matches'] == [dict(id=ident, operation='model.chat', expires=deadline, expired=True)]
                 for selection in ('--expired', 'brief'):
                     assert 'unexpected policy identity' in run('policy', 'revoke', selection, '--id', foreign, ok=False)
                     assert all((destination / name).read_bytes() == body for name, body in pair.items())
@@ -823,6 +835,7 @@ def exercise(bay, base, races):
                 gate.write_bytes(public)
                 remaining, = json.loads(run(*listing))
                 assert remaining['name'] == 'route' and remaining['status'] == 'eligible'
+                assert not json.loads(run(*deadlines, '0'))['matches']
                 audit = json.loads(run('policy', 'audit', '--id', ident))
                 assert audit[-1]['outcome'] == 'revoked'
             run('policy', 'revoke', '--all', '--id', ident)

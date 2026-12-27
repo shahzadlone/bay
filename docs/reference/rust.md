@@ -2790,6 +2790,17 @@ with a missing body or empty standalone policy, review `bay trash revoke UUID -n
 `bay trash revoke UUID --confirm PLAN` to clear just the orphaned approval.
 This does not restore or purge the Bay. Preview restoration separately.
 
+**Which Bays need attention soon?** `bay policy inventory --expires-within 900`
+lists saved grants due by the next 15 minutes, earliest first. Use `0`
+for already expired grants or `86400` for the full day. The inclusive
+window is in seconds. `as_of`, `through` and `expires` use Unix seconds.
+Each match identifies only the workspace UUID, operation, deadline and
+whether it has passed. More than one grant may have the same values.
+This reads no account files or credentials. It includes withheld grants,
+not running leases, independent WIP schedules, Trials or trash.
+A nonzero exit with `unavailable` UUIDs means the report is partial.
+The scan is not atomic; check `bay policy list --id UUID` before acting.
+
 **Clear expired routes only.** Check `bay policy list --id UUID`, then
 use `bay policy revoke --expired --id UUID`. This withdraws all routes
 whose saved deadlines have passed at execution, not just those expired

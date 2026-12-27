@@ -53,6 +53,73 @@ pub(crate) fn counts(
     Ok(sample)
 }
 
+pub(crate) fn deadlines(root: &Path, seconds: &str) -> Result<()> {
+    use crate::store;
+    use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    #[derive(Serialize)]
+    struct Deadline<'a> {
+        id: &'a str,
+        operation: &'static str,
+        expires: u64,
+        expired: bool,
+    }
+    #[derive(Serialize)]
+    struct Report<'a> {
+        as_of: u64,
+        through: u64,
+        examined: usize,
+        matches: Vec<Deadline<'a>>,
+        unavailable: Vec<&'a str>,
+    }
+    let seconds = seconds
+        .parse::<u64>()
+        .ok()
+        .filter(|n| *n <= 86400)
+        .ok_or_else(|| Error::Refused("Use a deadline window of 0 to 86400 seconds".into()))?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::Refused("Check host clock".into()))?
+        .as_secs();
+    let through = now + seconds;
+    let workspaces = store::workspaces(root)?;
+    let mut unavailable = Vec::new();
+    let mut deadlines = Vec::new();
+    for ws in &workspaces {
+        let id = ws.file_name().unwrap().to_str().unwrap();
+        match config::load(root, ws).and_then(|_| Ok(bay_broker::expiring(ws, through)?)) {
+            Ok(rows) => deadlines.extend(rows.into_iter().map(|(operation, expires)| Deadline {
+                id,
+                operation,
+                expires,
+                expired: expires <= now,
+            })),
+            Err(_) => unavailable.push(id),
+        }
+    }
+    require!(
+        store::workspaces(root)? == workspaces,
+        "workspace inventory changed; retry"
+    );
+    deadlines.sort_unstable_by_key(|row| (row.expires, row.id, row.operation));
+    let report = Report {
+        as_of: now,
+        through,
+        examined: workspaces.len(),
+        matches: deadlines,
+        unavailable,
+    };
+    let mut out = std::io::stdout().lock();
+    serde_json::to_writer_pretty(&mut out, &report)?;
+    writeln!(out)?;
+    out.flush()?;
+    require!(
+        report.unavailable.is_empty(),
+        "deadline inventory incomplete; check unavailable workspaces"
+    );
+    Ok(())
+}
+
 pub(crate) fn required(root: &Path, ws: &Path) -> Result<()> {
     let guard = super::inspect_stopped(ws)?;
     super::require_custody(ws)?;

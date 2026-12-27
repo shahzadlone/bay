@@ -3469,6 +3469,22 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
     fs::remove_file(&slot).unwrap();
     let inventory = ["policy", "inventory", "--account", "work"];
     let saved = f.json(&inventory);
+    let deadlines = f.json(&["policy", "inventory", "--expires-within", "86400"]);
+    let reported = deadlines["matches"].as_array().unwrap();
+    // The direct route named "work" is not backed by the removed account.
+    for (id, count) in [
+        (ws.file_name().unwrap().to_str().unwrap(), 3),
+        (other.as_str(), 1),
+    ] {
+        assert_eq!(
+            reported
+                .iter()
+                .filter(|row| row["id"] == id && row["operation"] == "model.chat")
+                .count(),
+            count
+        );
+    }
+    assert!(!deadlines.to_string().contains("example.org"));
     assert_eq!(saved["examined"], 2);
     let ids = saved["matches"].as_array().unwrap();
     assert_eq!(ids.len(), 2);
