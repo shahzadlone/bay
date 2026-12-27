@@ -346,6 +346,26 @@ def exercise(bay, base):
         return run('trial', *promote, '--confirm', confirm)
     alternative = lost_output('Trial promotion', *promote, confirmation=confirm)
     assert alternative == commit() and alternative not in {parent, left, right}
+    # The destination was registered, but a restart has neither its
+    # published directory nor the final per-Trial marker. Never re-run.
+    marker = state / 'trials' / right / 'promoted'
+    marker.unlink()
+    published = state / 'workspaces' / alternative
+    withheld = state / 'held-promotion'
+    published.rename(withheld)
+    try:
+        assert json.loads(run('trial', 'inspect', right))['promoted']
+        execute(right, 'echo rerun > rerun', ok=False)
+        run('trial', *promote, '--confirm', confirm, ok=False)
+        assert not published.exists() and not marker.exists()
+        assert not (state / 'trials' / right / 'project/rerun').exists()
+        published.symlink_to(withheld)
+        run('trial', *promote, '--confirm', confirm, ok=False)
+        assert not marker.exists()
+        published.unlink()
+    finally:
+        withheld.rename(published)
+    assert commit() == alternative and marker.read_text() == alternative
     execute(right, 'true', ok=False)
     run('trial', 'compare', right, '--path', 'work', ok=False)
     assert json.loads(run('trial', 'storage', right))['size']['allocated_bytes'] > 0

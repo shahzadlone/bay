@@ -174,6 +174,15 @@ impl Access {
     }
 }
 
+// Publication, registration and the final Trial marker are separate
+// durable steps. Losing any one is not permission to run the child again.
+fn promotion_fenced(root: &Path, ws: &Path, trial: &Trial) -> Result<bool> {
+    let key = trial.promotion.to_string();
+    Ok(workspace::present(&ws.join("promoted"))?
+        || workspace::present(&root.join("workspaces").join(&key))?
+        || workspace::present(&root.join("registrations").join(key))?)
+}
+
 pub(crate) fn access(ws: &Path, cfg: &Config) -> Result<Access> {
     let trial = load(ws, cfg)?;
     let root = ws.parent().unwrap().parent().unwrap();
@@ -181,11 +190,7 @@ pub(crate) fn access(ws: &Path, cfg: &Config) -> Result<Access> {
     require!(
         config::digest(&approved)? == config::digest(cfg)?
             && tool_pins(ws)? == trial.tools
-            && !root
-                .join("workspaces")
-                .join(trial.promotion.to_string())
-                .try_exists()?
-            && !ws.join("promoted").try_exists()?,
+            && !promotion_fenced(root, ws, &trial)?,
         "Trial policy changed or promoted"
     );
     Ok(Access {
@@ -581,11 +586,7 @@ fn registration(root: &Path, id: Uuid) -> Result<(Trial, bool)> {
     store::private(&ws)?;
     let cfg = config::load(root, &ws)?;
     let trial = load(&ws, &cfg)?;
-    let promoted = ws.join("promoted").try_exists()?
-        || root
-            .join("workspaces")
-            .join(trial.promotion.to_string())
-            .try_exists()?;
+    let promoted = promotion_fenced(root, &ws, &trial)?;
     Ok((trial, promoted))
 }
 
@@ -703,7 +704,11 @@ pub(crate) fn overview(root: &Path, parent: Uuid) -> Result<String> {
         let lease = if entry.expired { "expired" } else { "expires" };
         writeln!(out,"\n{} · {state}\nBase: {} · {lease} at {} Unix ms\n{} input roots · {} tool pins · {route}",entry.id,entry.point,entry.expires,entry.inputs,entry.tools).unwrap();
         if let Some(id) = entry.promoted {
-            writeln!(out, "Promotion recorded: {id}").unwrap();
+            writeln!(
+                out,
+                "Promotion fence: {id} (check Draft availability separately)"
+            )
+            .unwrap();
         }
     }
     if found {
@@ -794,7 +799,8 @@ fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approva
     let id = trial.promotion;
     let published = dest.join(id.to_string());
     available_identity(root, id)?;
-    if published.try_exists()? {
+    if workspace::present(&published)? {
+        store::private(&published)?;
         let proof = store::read(&published.join("trial-source"))?;
         require!(
             proof == config::digest(&(trial, &name, &request.confirm))?,
@@ -806,8 +812,7 @@ fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approva
     }
     require!(now()? < trial.expires, "expired Trial");
     require!(
-        !workspace::present(&root.join("registrations").join(id.to_string()))?
-            && !workspace::present(&ws.join("promoted"))?,
+        !promotion_fenced(root, ws, trial)?,
         "promotion already recorded; recover the original workspace"
     );
     workspace::unique(root, &name, None)?;

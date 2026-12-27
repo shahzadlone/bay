@@ -2031,6 +2031,14 @@ Promotion preserves the whole current project in a new offline Draft, not the Tr
 
 **Interrupted while creating or promoting?** First check `bay trial list` and `bay list --json` for a published result. Then use `bay trial cleanup --staged` to list inactive staging attempts. The staging UUID is **not** the destination UUID. Review `bay trial cleanup --staged UUID -n` and confirm with `bay trial cleanup --staged UUID --confirm PLAN` to remove that attempt’s remaining private copy, not a published result. If interrupted again, preview again. Active copies are locked. Unmarked, replaced or otherwise unverified directories are preserved; this command never sweeps old `.attempt-*` paths. Staging is temporary storage, not a checkpoint or a resume mechanism.
 
+**Promotion recorded but the Draft is missing?** `promoted` is a safety
+fence, not a health check. A destination directory, registered identity
+or local promotion marker blocks further work in that Trial. Inspect
+`bay status UUID` for the destination separately. Keep both records
+and recover the original Draft; never erase a marker to restart a child.
+If publication succeeded but the final receipt was lost, repeat the
+original promotion confirmation against the intact destination.
+
 **How much storage is left behind?** Measure a single private directory
 on demand. Use the UUID from the corresponding list, not the parent ID.
 

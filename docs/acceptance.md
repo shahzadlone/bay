@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R2/W7 · Trial promotion custody (Partial).** Linux debug
+`5944e971628ccb6758d1e76fd8a77d3a9b4e36831b503f094719a82b57c3ae10`.
+In `rust-trials.py`, removed the Trial marker and withheld the published
+Draft, leaving only its registration. Inspection still reported promotion.
+Execution and promotion retry refused. A symlink could not replace the
+destination. Returning the original allowed the same confirmation to
+repair the marker. Trial adapter inventory, console and plain PTYs, CLI
+Clippy and Dylint passed. Not recovery from losing all three records.
+
 **X4 · Placement journal recovery (Partial).** Linux lab binary
 `9ec8953034a235746b05da42b33500d83064ef958652158e83e00accb9ecf881`.
 From `tools/placement`, `cargo +nightly-2026-08-20 test --offline --locked
