@@ -1224,6 +1224,20 @@ bay checkpoint create --scope paired --quiesced --name before-review --confirm P
 
 One rolling checkpoint records both trees and the comparison baseline's generation and digest. The trees may differ. Nothing is copied between them and protection does not move. Extract the Draft with `bay checkpoint extract POINT --out NEW_DIRECTORY` and the original with `--host` into another directory. The baseline digest identifies the comparison state; extraction does not roll back the exchange journal. If files or history change, preview again.
 
+**Recover files without rewinding.** In `bay -i`, select a stopped
+Bay and press **h**. Select the point, then **e** for its workspace
+or **H** for its saved host tree. The **:** menu offers only available
+sides. Type a new absolute directory under an existing private parent
+outside the registry and original. Read the checkpoint, side, tree
+digest and output path; press **Space** through longer reviews and
+**Y** on the last page. A changed checkpoint or replaced parent
+requires a new review. Extraction never overwrites a directory, runs
+the recovered code, imports a conversation or changes either working
+tree. Treat the extracted files as private and untrusted.
+Keep the parent in place until the command returns. **Files published;
+durability uncertain** means the new directory is already visible but
+the final directory sync failed. Check it before retrying.
+
 **Start a new history** only if you want to discard all retained checkpoints, including the protected one. Stop the Bay and external writers first. `bay checkpoint reset -n` lists the retiring timeline, changes since the newest retained **workspace** component and any separate host capture. A newer host-only save is not a Draft baseline. The byte estimate excludes objects reused by the new Beginning and Undo receipts; it is not a prediction of free disk space. Pinned saves block reset.
 
 Use `bay export` first to keep a backup. `bay checkpoint reset` in a terminal asks you to type `reset`; Enter cancels. Without a terminal it only previews. `bay checkpoint reset --confirm REVIEW_ID` executes the reviewed replacement. Bay protects current files, not the last checkpoint. Host and Draft may differ: neither overwrites the other. Changed history or changed contents on either side invalidate approval.

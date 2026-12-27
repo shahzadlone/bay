@@ -463,6 +463,12 @@ fn actions(
                 "Workspace file",
                 "Read one saved workspace text file by path.",
             ));
+            items.push(action(
+                "Recover",
+                "e",
+                "Extract workspace",
+                "Copy saved workspace files to a new private directory. No Restore.",
+            ));
             if !live && cfg.workspace.exchange && cfg.workspace.source.is_some() {
                 items.push(action(
                     "Exchange",
@@ -493,6 +499,12 @@ fn actions(
             ));
         }
         if point.host_sha256.is_some() {
+            items.push(action(
+                "Recover",
+                "H",
+                "Extract host",
+                "Copy saved host files to a new private directory. No Restore.",
+            ));
             items.push(action(
                 "Inspect",
                 "W",
@@ -680,6 +692,77 @@ fn summary(p: &Point, live: bool, message: &str) -> String {
         writeln!(out, " {}", message.trim().escape_default()).unwrap();
     }
     out
+}
+
+fn extract(root: &Path, row: &Value, ws: &Path, point: &Point, host: bool) -> Result<String> {
+    use crate::{actions, runtime};
+    let (title, component, digest) = if host {
+        ("Host", bay_history::Component::Host, &point.host_sha256)
+    } else {
+        (
+            "Workspace",
+            bay_history::Component::Workspace,
+            &point.tree_sha256,
+        )
+    };
+    let Some(digest) = digest else {
+        return Ok(format!(" No saved {title} component"));
+    };
+    require!(row["phase"] == "stopped", "Stop before extracting files");
+    let Some(path) = prompt(
+        &format!("Extract {title}"),
+        "Saved project files only. Existing destinations are never replaced.",
+        "New absolute directory",
+    )?
+    else {
+        return Ok(" Cancelled".into());
+    };
+    let dest = Path::new(&path);
+    let check = || -> Result<_> {
+        let guard = runtime::inspect_stopped(ws)?;
+        let cfg = current(root, row)?;
+        if cfg.workspace.exchange {
+            bay_reconcile::ensure_ready(ws)?;
+        }
+        Ok((guard, cfg))
+    };
+    let parent = {
+        let (_guard, cfg) = check()?;
+        actions::extraction_parent(ws, &cfg, dest)?
+    };
+    let lines = [
+        format!("Bay: {} / {}", name(row), text(row, "id")),
+        format!("Checkpoint: {}", point.id),
+        format!("Saved {title} tree: {digest}"),
+        format!("New directory: {}", path.escape_default()),
+        "Includes ignored files and Git metadata. May contain secrets and untrusted code.".into(),
+        "No private home or conversation. Current files and history stay unchanged.".into(),
+    ];
+    if !confirm_pages(
+        terminal::size()?,
+        "Extract",
+        title,
+        "New directory on the HOST",
+        &lines,
+    )? {
+        return Ok(" Cancelled".into());
+    }
+    let (_guard, cfg) = check()?;
+    let saved = match bay_history::retained_point(ws, &point.id) {
+        Ok(saved) => saved,
+        Err(bay_history::Error::Expired(_) | bay_history::Error::Missing(_)) => {
+            return Err(crate::Error::Refused(
+                "checkpoint changed; reload History".into(),
+            ));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    require!(
+        saved.manifest_sha256 == point.manifest_sha256,
+        "checkpoint changed; reload History"
+    );
+    actions::extract(ws, &cfg, &point.id, dest, component, Some(&parent))?;
+    Ok(format!(" Extracted {title} to {}", path.escape_default()))
 }
 
 fn browse(root: &Path, row: &Value, ws: &Path, point: &Point, op: char) -> Result<()> {
@@ -1466,6 +1549,13 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     Ok(content) => pager("Ancestry", &content)?,
                     Err(e) => message = format!(" Ancestry unavailable: {e}"),
                 }
+            }
+            KeyCode::Char(op @ ('e' | 'H')) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
+                message = match extract(root, row, &ws, &points[at], op == 'H') {
+                    Ok(message) => message,
+                    Err(e @ crate::Error::ExtractionPublished { .. }) => format!(" {e}"),
+                    Err(e) => format!(" Extraction failed: {e}"),
+                };
             }
             KeyCode::Char(op @ ('w' | 'W' | 'x' | 'X'))
                 if (key.modifiers - KeyModifiers::SHIFT).is_empty() =>

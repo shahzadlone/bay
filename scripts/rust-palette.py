@@ -966,6 +966,93 @@ def narrow_exchange(bay, base, env, run):
             ui.abort()
 
 
+def history_extract(bay, base, env, run):
+    source = base / 'extract-source'
+    source.mkdir(mode=0o700)
+    host = source / 'note'
+    host.write_text('saved host')
+    ident = run('enroll', 'extract', '--from', source, '--allow-exchange', '--quiesced', '--yes')
+    private = base / 'state/workspaces' / ident.decode() / 'project/note'
+    private.write_text('saved draft')
+    save = ('checkpoint', 'create', '--id', ident, '--scope', 'paired', '--quiesced')
+    run(*save, '--confirm', json.loads(run(*save, '-n'))['plan_id'])
+    private.write_text('current draft')
+    host.write_text('current host')
+    out = base / 'new parent'
+    out.mkdir(mode=0o700)
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident, size=(100, 18))
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'h', b'BAY / History')
+        ui.palette(b':extract host', b'Extract host')
+        ui.step(ENTER, b'New absolute directory')
+        ui.step(os.fsencode(out / 'host') + ENTER, b'Saved Host tree', b'Y confirm extract')
+        ui.step(ESC, b'Cancelled')
+        assert not (out / 'host').exists()
+
+        def review(key, name):
+            ui.step(key, b'New absolute directory')
+            ui.step(os.fsencode(out / name) + ENTER, b'New directory on the HOST', b'Y confirm extract')
+
+        review(b'H', 'blocked')
+        marker = private.parent.parent / 'original.json'
+        marker.symlink_to('missing')
+        ui.step(b'Y', b'binding disagrees')
+        marker.unlink()
+        assert not (out / 'blocked').exists()
+        review(b'e', 'occupied')
+        (out / 'occupied').write_text('keep')
+        ui.step(b'Y', b'Extraction failed')
+        assert (out / 'occupied').read_text() == 'keep'
+        (out / 'occupied').unlink()
+        review(b'H', 'host')
+        out.rename(base / 'retired-parent')
+        out.mkdir(mode=0o700)
+        ui.step(b'Y', b'parent changed')
+        assert not list(out.iterdir()) and not list((base / 'retired-parent').iterdir())
+        review(b'H', 'host')
+        ui.step(b'Y', b'Extracted Host')
+        assert (out / 'host/note').read_text() == 'saved host'
+        review(b'e', 'draft')
+        ui.step(b'Y', b'Extracted Workspace')
+        assert (out / 'draft/note').read_text() == 'saved draft'
+        ui.step(b'H', b'New absolute directory')
+        ui.step(os.fsencode(out / 'draft') + ENTER, b'Extraction failed')
+        assert (out / 'draft/note').read_text() == 'saved draft'
+        review(b'e', 'stale')
+        for _ in range(3):
+            run('checkpoint', '--id', ident)
+        ui.step(b'Y', b'checkpoint changed')
+        assert not (out / 'stale').exists()
+        assert private.read_text() == 'current draft' and host.read_text() == 'current host'
+        ui.step(b'j', b'ID: origin')
+        review(b'e', 'old-origin')
+        reset = ('checkpoint', 'reset', '--id', ident)
+        plan = run(*reset, '-n').rsplit(b'Review ID: ', 1)[1].split()[0]
+        run(*reset, '--confirm', plan)
+        ui.step(b'Y', b'checkpoint changed')
+        assert not (out / 'old-origin').exists()
+        save = ('checkpoint', 'create', '--id', ident, '--scope', 'host', '--quiesced')
+        run(*save, '--confirm', json.loads(run(*save, '-n'))['plan_id'])
+        ui.step(ESC, QUIT)
+        ui.step(b'h', b'BAY / History')
+        ui.step(b'e', b'No saved Workspace')
+        ui.resize(60, 12)
+        ui.step(b'\x0c', b'BAY / History', b'Esc back')
+        ui.step(b'H', b'New absolute directory')
+        ui.step(os.fsencode(out / 'small') + ENTER, b'Space next page')
+        ui.step(b'\x1b[OY\x1b[I', b'Cancelled')
+        ui.step(b'H', b'New absolute directory')
+        ui.step(os.fsencode(out / 'small') + ENTER, b'Space next page')
+        ui.step(b' Y', b'Cancelled')
+        assert not (out / 'small').exists()
+        ui.step(ESC, QUIT)
+    except BaseException:
+        ui.abort()
+        raise
+    ui.close()
+
+
 def narrow_recovery(bay, base, env, run):
     for width, live in ((60, True), (78, False)):
         source = base / ('host-' + 'z' * 64 + str(width))
@@ -2602,6 +2689,7 @@ def exercise(bay, base):
     history_budget(bay, base, env, run)
     history_reset(bay, base, env, run)
     mixed_history(bay, base, env, run)
+    history_extract(bay, base, env, run)
     narrow_recovery(bay, base, env, run)
     guided_resolve(bay, base, env, run)
     marked_exchange(bay, base, env, run)

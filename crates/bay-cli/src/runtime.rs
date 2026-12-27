@@ -201,6 +201,11 @@ pub(crate) fn offline_history(ws: &Path) -> Result<Locks> {
 
 fn offline_config(ws: &Path) -> Result<Config> {
     let cfg = config::load(ws.parent().unwrap().parent().unwrap(), ws)?;
+    check_binding(ws, &cfg)?;
+    Ok(cfg)
+}
+
+pub(crate) fn check_binding(ws: &Path, cfg: &Config) -> Result<()> {
     let live = cfg.workspace.original().is_some();
     let valid = match ws.join("original.json").symlink_metadata() {
         Ok(metadata) => live && metadata.is_file(),
@@ -208,7 +213,7 @@ fn offline_config(ws: &Path) -> Result<Config> {
         Err(error) => return Err(error.into()),
     };
     require!(valid, "workspace binding disagrees with Live authority");
-    Ok(cfg)
+    Ok(())
 }
 
 /// Only settled, saved data can be verified under a shared workspace lease.

@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**W4/W5 · Extract elsewhere (Partial).** Linux debug
+`ef69458dbf00b6c022d7d178b66593fa6ae53eabef61bf4ae0a3bddeb63671ba`.
+In disposable registries, `scripts/rust-palette.py` routines
+`history_extract` and `narrow_recovery` passed. Recovered distinct
+Draft and host files without changing either working tree. Cancellation,
+parent replacement, occupied output, inconsistent Live marker, expired
+point, reused Beginning, missing side, focus loss and queued confirmation
+produced no extraction. Tested at 100×18 and 60×12. Eight Draft tests and
+a directory sync refusal after publication passed. Keep the extraction
+parent stable; not a power-loss or hostile-host test.
+
 **W4 · Host confirmation (Partial).** Linux debug
 `e5e58d9e77c1f8138599d4c02db08bcf250c6a3e82a77aad8dd0ce40e88741bb`.
 Ten terminal cases and `scripts/rust-console.py --bay target/debug/bay

@@ -18,6 +18,11 @@ pub(crate) enum Error {
         "Stop unconfirmed. Check status and checkpoint history before retrying; Bay did not resend the request."
     )]
     StopUnconfirmed,
+    #[error("Files published; durability uncertain. Check {path:?} before retrying: {source}")]
+    ExtractionPublished {
+        path: std::path::PathBuf,
+        source: io::Error,
+    },
     #[error(
         "Budget change unconfirmed. Check History > Storage before retrying; Bay did not resend the request."
     )]

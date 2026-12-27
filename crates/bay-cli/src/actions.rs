@@ -567,8 +567,8 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     restore_result(ws, cfg, &review.changes, path, false)
 }
 
-fn extract(ws: &Path, cfg: &Config, id: &str, dest: &Path, options: &[String]) -> Result<()> {
-    use rustix::fs::{CWD, RenameFlags, renameat_with};
+pub(crate) fn extraction_parent(ws: &Path, cfg: &Config, dest: &Path) -> Result<std::fs::File> {
+    runtime::check_binding(ws, cfg)?;
     let parent = dest
         .parent()
         .ok_or_else(|| Error::Refused("expected an absolute output path".into()))?;
@@ -581,32 +581,93 @@ fn extract(ws: &Path, cfg: &Config, id: &str, dest: &Path, options: &[String]) -
                 .source
                 .as_ref()
                 .is_some_and(|src| dest.starts_with(src))
-            && !dest.try_exists()?,
+            && dest
+                .file_name()
+                .is_some_and(|leaf| parent.join(leaf).as_os_str() == dest.as_os_str())
+            && !workspace::present(dest)?,
         "use a new directory outside the registry and original workspace"
     );
     if let Some(live) = cfg.workspace.original() {
         bay_history::check_live_extraction(ws, live, parent)?;
     }
-    use std::os::unix::fs::PermissionsExt;
+    Ok(std::fs::File::open(parent)?)
+}
+
+pub(crate) fn extract(
+    ws: &Path,
+    cfg: &Config,
+    id: &str,
+    dest: &Path,
+    component: bay_history::Component,
+    reviewed: Option<&std::fs::File>,
+) -> Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let parent = dest
+        .parent()
+        .ok_or_else(|| Error::Refused("expected an absolute output path".into()))?;
+    let dir = extraction_parent(ws, cfg, dest)?;
+    let same = |other: &std::fs::File| -> Result<()> {
+        let a = dir.metadata()?;
+        let b = other.metadata()?;
+        require!(
+            (a.dev(), a.ino()) == (b.dev(), b.ino()),
+            "extraction parent changed; review again"
+        );
+        Ok(())
+    };
+    if let Some(reviewed) = reviewed {
+        same(reviewed)?;
+    }
     let staging = tempfile::Builder::new()
         .prefix(".bay-extract-")
         .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in(parent)?;
-    match options {
-        [] => {
+    match component {
+        bay_history::Component::Workspace => {
             bay_history::materialize(ws, id, staging.path())?;
         }
-        [flag] if flag == "--host" => bay_history::materialize_host(ws, id, staging.path())?,
-        [flag] if flag == "--receipt" => bay_history::materialize_receipt(ws, id, staging.path())?,
-        _ => {
-            return Err(Error::Refused(
-                "checkpoint extract ID --out NEW_DIRECTORY [--host | --receipt]".into(),
-            ));
+        bay_history::Component::Host => bay_history::materialize_host(ws, id, staging.path())?,
+        bay_history::Component::Receipt => {
+            bay_history::materialize_receipt(ws, id, staging.path())?
         }
     }
-    renameat_with(CWD, staging.path(), CWD, dest, RenameFlags::NOREPLACE)?;
+    same(&extraction_parent(ws, cfg, dest)?)?;
+    publish_extraction(&dir, staging, dest)
+}
+
+fn publish_extraction(dir: &std::fs::File, staging: tempfile::TempDir, dest: &Path) -> Result<()> {
+    use rustix::fs::{RenameFlags, renameat_with};
+    renameat_with(
+        dir,
+        staging.path().file_name().unwrap(),
+        dir,
+        dest.file_name().unwrap(),
+        RenameFlags::NOREPLACE,
+    )?;
     let _ = staging.keep();
-    std::fs::File::open(parent)?.sync_all()?;
+    dir.sync_all().map_err(|source| Error::ExtractionPublished {
+        path: dest.to_owned(),
+        source,
+    })
+}
+
+#[test]
+fn extracted_files_are_reported_after_publication_even_when_sync_fails() -> Result<()> {
+    use rustix::fs::{Mode, OFlags, open};
+    let root = tempfile::tempdir()?;
+    // O_PATH permits descriptor-relative rename, but not fsync.
+    let dir = std::fs::File::from(open(
+        root.path(),
+        OFlags::PATH | OFlags::DIRECTORY,
+        Mode::empty(),
+    )?);
+    let staging = tempfile::tempdir_in(root.path())?;
+    std::fs::write(staging.path().join("note"), "private")?;
+    let dest = root.path().join("review");
+    assert!(
+        matches!(publish_extraction(&dir,staging,&dest),Err(Error::ExtractionPublished {path,..}) if path == dest)
+    );
+    assert_eq!(std::fs::read(dest.join("note"))?, b"private");
     Ok(())
 }
 
@@ -1433,7 +1494,13 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         }
         [cmd,id] if cmd=="diff"=>return output(&bay_history::preview(ws,id)?),
         [cmd,id,flag,path,options @ ..] if cmd=="extract" && flag=="--out"=>{
-            return extract(ws,cfg,id,Path::new(path),options)
+            let side = match options {
+                [] => bay_history::Component::Workspace,
+                [flag] if flag == "--host" => bay_history::Component::Host,
+                [flag] if flag == "--receipt" => bay_history::Component::Receipt,
+                _ => return Err(Error::Refused("checkpoint extract ID --out NEW_DIRECTORY [--host | --receipt]".into())),
+            };
+            return extract(ws,cfg,id,Path::new(path),side,None)
         }
         [cmd,id,options @ ..] if cmd=="pin"||cmd=="unpin"=>{
             let review=pin_review(ws,cfg,id,cmd=="pin",None)?;
