@@ -64,6 +64,7 @@ pub(crate) fn choose(
 ) -> Result<Option<&'static str>> {
     let name = &cfg.name;
     let blocked = disabled(status);
+    let target = crate::runtime::primary_label(cfg, status)?;
     let effect = match cfg.workspace.original() {
         Some(path) => {
             // Keep paging in terminal cells even with wide or bidi filenames.
@@ -100,7 +101,12 @@ pub(crate) fn choose(
             previous = (width, height);
         }
         let choice = hover.unwrap_or(focus);
-        let mut help = CHOICES[choice].1.to_owned();
+        let fits_header = target.len() + 2 <= usize::from(width);
+        let mut help = if fits_header {
+            CHOICES[choice].1.to_owned()
+        } else {
+            format!("{target}. {}", CHOICES[choice].1)
+        };
         if matches!(choice, 1 | 2) {
             help.push(' ');
             help.push_str(&effect);
@@ -121,8 +127,9 @@ pub(crate) fn choose(
         } else {
             writeln!(
                 out,
-                " {name:.18} · In use · {}\r\n What would you like to do?\r\n\r",
-                &terminal_id[..8]
+                " {name:.18} · In use · {}\r\n What would you like to do?\r\n {}\r",
+                &terminal_id[..8],
+                if fits_header { &target } else { "" }
             )?;
             for (i, (title, _)) in CHOICES.iter().enumerate() {
                 writeln!(

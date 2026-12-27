@@ -660,6 +660,7 @@ struct Selection {
     filters: Filters,
     query: String,
     save_review: Option<String>,
+    terminal_review: Option<String>,
     label: Option<String>,
 }
 
@@ -934,6 +935,15 @@ fn invoke(root: &Path, row: &Value, action: &str, selection: &Selection) -> Resu
         if cfg.barrier.private_kernel() {
             require!(action != "watch", "VM Draft does not support Watch");
             return crate::machine::handle(root, &ws, &cfg, &args, None);
+        }
+        if matches!(action, "open" | "watch")
+            && matches!(row["phase"].as_str(), Some("running" | "detached"))
+        {
+            let revision = selection
+                .terminal_review
+                .as_deref()
+                .ok_or_else(|| crate::Error::Refused("Reopen the terminal review".into()))?;
+            return runtime::enter_reviewed(&ws, &cfg, action, revision);
         }
         crate::terminal_action(root, &ws, &cfg, action)
     } else {
@@ -1547,6 +1557,25 @@ fn choose(
         effect.clear();
         clients = false;
         selection.save_review = None;
+        selection.terminal_review = None;
+        if let Some(op @ ("open" | "watch")) = pending {
+            let row = selected.unwrap();
+            if row["version"] == 2 && matches!(row["phase"].as_str(), Some("running" | "detached"))
+            {
+                let ws = root.join("workspaces").join(text(row, "id"));
+                match current(root, row).and_then(|cfg| runtime::review_terminal(&ws, &cfg, op)) {
+                    Ok((revision, description)) => {
+                        selection.terminal_review = Some(revision);
+                        effect = description;
+                    }
+                    Err(error) => {
+                        pending = None;
+                        *notice =
+                            format!("Review unavailable: {}", error.to_string().escape_debug());
+                    }
+                }
+            }
+        }
         if let Some(op @ ("stop" | "checkpoint-stop" | "checkpoint")) = pending {
             let row = selected.unwrap();
             if row["version"] == 2 {

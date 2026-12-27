@@ -127,7 +127,7 @@ pub(crate) fn tab_label(cfg: &Config) -> String {
 pub(crate) fn occupied(ws: &Path, cfg: &Config, lease: &str) -> Result<()> {
     let token =
         Uuid::parse_str(lease).map_err(|_| Error::Refused("invalid session owner".into()))?;
-    let status = request(&mut connect(ws)?, "terminals")?;
+    let status = request(&mut connect(ws)?, &format!("occupied-status {token}"))?;
     let Some(action) =
         crate::join::choose(cfg, &token.to_string(), &serde_json::from_str(&status)?)?
     else {

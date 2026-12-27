@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D4/W4 · Reviewed warm terminals (Partial).** Linux debug
+`1864008b26ab0db6100f655663b3686230f787a346afff418263f2c4c147d3c5`.
+The entry PTY drill rejected a same-generation lock change, idle-to-busy
+transition, equal-count viewer replacement, replacement of the same preset,
+command-to-Bash transition and Stop/restart. Watch saw output but could
+not write the marker. Stale approvals added no Open or reattach points.
+The Live join drill and console Stop review passed. Scope: host-managed
+warm Open and Watch from the library, not guest consoles or external
+terminal launchers.
+
 **W4 · Named local entries (Partial).** Linux debug
 `9a4cd6c11673d084954f66c6437e3607b73b0b2193ddc51ff54664173e1be384`.
 `scripts/rust-entry-exit.py` ran two different commands in a kept

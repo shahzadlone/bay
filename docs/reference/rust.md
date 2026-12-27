@@ -409,6 +409,17 @@ conversation recovery.
 `bay entry list` also works while attached or detached. Its `when`
 is null for shells and headless presets. `bay terminals` reports
 `primary_preset` while a named terminal is live, otherwise null.
+`primary_shell` is true for a Bay-launched Bash, false for another
+primary, and null when absent. This describes the program Bay launched,
+not what someone later typed inside it.
+
+Before Open or Watch in `bay -i`, check **Current** against the default
+entry. A named command that has finished and left you in Bash keeps its
+preset name but shows Bash. The review covers this run and primary,
+including the current writer and viewers. If the terminal changes, review
+again. A stale warm approval never starts a stopped workspace. When a
+writer is present, the co-access menu identifies the same primary before
+you choose Watch, Request control or Open separate shell.
 
 Ordinary Open rejoins the existing primary, including a named command
 or its successor Bash. A different name cannot take its place. Close

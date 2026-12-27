@@ -50,7 +50,7 @@ fn summary(row: &Value, op: &str, label: Option<&str>, effect: &str) -> String {
     );
     if row["version"] == 2 {
         body.push_str(&format!(
-            "Barrier: {} | Entry: {}\n",
+            "Barrier: {} | Default Entry: {}\n",
             text(row, "barrier"),
             text(row, "entry_kind")
         ));

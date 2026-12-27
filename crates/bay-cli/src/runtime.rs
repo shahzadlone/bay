@@ -6,6 +6,7 @@ mod durability;
 pub(crate) use durability::{finish, retired};
 mod empty;
 mod stop;
+mod target;
 use crate::clients::{self, Pending, Shell};
 use crate::{
     Error, Result,
@@ -31,6 +32,7 @@ use std::{
     process::{Child, Command, Stdio},
     time::Duration,
 };
+pub(crate) use target::{enter_reviewed, primary_label, review_terminal};
 use uuid::Uuid;
 
 fn endpoint(dir: &File) -> PathBuf {
@@ -860,6 +862,7 @@ struct Run<'a> {
     job: Option<(File, Child)>,
     one_shot: bool,
     primary_name: Option<String>,
+    primary_launch: Uuid,
     exec_started: Vec<Option<String>>,
     primary_shell: bool,
     after_exit: config::OnExit,
@@ -934,6 +937,7 @@ impl Run<'_> {
             self.exec_started.push(name.clone());
         }
         self.primary_name = name;
+        self.primary_launch = Uuid::new_v4();
         self.primary_shell = shell || (kind == "shell" && entry.argv.is_empty());
         self.follow_offer = None;
         self.after_exit = if shell {
@@ -1132,14 +1136,24 @@ impl Run<'_> {
                 )?;
             }
             "stop-census" => writeln!(s, "{}", serde_json::to_string(&self.census()?)?)?,
-            "terminals" => writeln!(
-                s,
-                "{}",
-                serde_json::json!({"primary":self.job.is_some(),"writer":self.writer.is_some(),"viewers":self.watchers.len(),"request_pending":self.pending.is_some(),"error":self.problem,
+            query if query.starts_with("terminal-preview ") => self.preview(s, query)?,
+            query if query == "terminals" || query.starts_with("occupied-status ") => {
+                if let Some(lease) = query.strip_prefix("occupied-status ") {
+                    require!(
+                        self.writer.is_some() && lease == self.lease.to_string(),
+                        "Writer changed; rejoin again"
+                    );
+                }
+                writeln!(
+                    s,
+                    "{}",
+                    serde_json::json!({"primary":self.job.is_some(),"writer":self.writer.is_some(),"viewers":self.watchers.len(),"request_pending":self.pending.is_some(),"error":self.problem,
                     "primary_preset":self.job.as_ref().and(self.primary_name.as_deref()),
+                    "primary_shell":self.job.as_ref().map(|_|self.primary_shell),
                     "shutdown":self.empty.report(&self.cfg.lifecycle, self.problem.is_some()),
                     "shells":self.shells.iter().map(|sh|serde_json::json!({"id":sh.id,"attached":sh.stream.is_some()})).collect::<Vec<_>>()})
-            )?,
+                )?;
+            }
             "start" => {
                 self.opened = true;
                 writeln!(s, "running")?;
@@ -1391,6 +1405,9 @@ impl Run<'_> {
                             "workspace settings changed; review again".into(),
                         )),
                         Some((_, action)) => Ok(action),
+                        None if op.starts_with("terminal-enter ") => {
+                            self.validate_target(&op, launch_pin)
+                        }
                         None if op.starts_with("named ") => Err(Error::Refused(
                             "named entries require a pinned launch".into(),
                         )),
@@ -1487,6 +1504,7 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         one_shot: false,
         exec_started: Vec::new(),
         primary_name: None,
+        primary_launch: Uuid::nil(),
         primary_shell: false,
         after_exit: config::OnExit::Close,
         follow_offer: None,

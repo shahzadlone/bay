@@ -406,9 +406,112 @@ def exercise(bay, base, runsc):
             if (ws / 'control.sock').exists():
                 run('emergency-stop', ident)
 
+    def warm_review():
+        ident = run('enroll', 'targets', '--empty', '--network', 'off', '--yes')
+        ws = state / 'workspaces' / ident
+        with (ws / 'bay.toml').open('a') as f:
+            f.write('\n[entries.work]\nkind="shell"\n[entries.task]\nkind="exec"\non_exit="shell"\n'
+                    'argv=["/bin/bash","-c","echo task-ready; read private; echo finished"]\n')
+        refresh = ['config', 'refresh', '--id', ident]
+        run(*refresh, '--confirm', run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0])
+        clients = []
+
+        def client(cmd, *args):
+            c = Console(bay, base, env, '--id', ident, *args, command=cmd, size=(120, 32))
+            clients.append(c)
+            return c
+
+        def review(key, label):
+            ui = client('-i')
+            ui.step(None, b'Workspaces')
+            frame = ui.step(key, b'Confirm ', label)
+            assert b'private;' not in frame
+            return ui
+
+        def primary():
+            ui = client('open', '--entry', 'work')
+            expect(ui, b'Ctrl-]')
+            return ui
+
+        def finish(ui, keys):
+            ui.send(keys)
+            assert ui.process.wait(6) == 0
+
+        try:
+            run('start', ident)
+            changed = review(b'\r', b'No primary terminal')
+            lock = ws / 'bay.lock'
+            saved = lock.read_text()
+            alternate = saved.replace('[entry]\nkind = "shell"', '[entry]\nkind = "none"', 1)
+            assert alternate != saved
+            try:
+                lock.write_text(alternate)
+                changed.step(b'y', b'Terminal changed')
+            finally:
+                lock.write_text(saved)
+            assert not json.loads(run('terminals', '--id', ident))['primary']
+            idle = review(b'\r', b'No primary terminal')
+            current = primary()
+            idle.step(b'y', b'Terminal changed')
+            label = b'Current: work (Bash)'
+            viewing = review(b'w', label)
+            viewing.send(b'y')
+            expect(viewing, b'watching')
+            viewing.send(b'echo leaked > mistake\r')
+            current.step(b'echo result=$((84*2))\r', b'result=168')
+            expect(viewing, b'result=168')
+            blocked = review(b'\r', label)
+            viewing.step(b'\x1d', b'Workspaces')
+            another = client('watch')
+            expect(another, b'watching')
+            blocked.step(b'y', b'Terminal changed')
+            finish(another, b'\x1d')
+            menu = client('open')
+            menu.step(None, b'What would you like to do?', label)
+            finish(current, b'exit\r')
+            current = primary()
+            menu.step(b'\x1b[A\x1b[A\x1b[A', b'>  Watch')
+            menu.send(b'\r')
+            assert menu.process.wait(6) != 0
+            finish(current, b'\x1d')
+            old = review(b'\r', label)
+            finish(primary(), b'exit\r')
+            finish(primary(), b'\x1d')
+            old.step(b'y', b'Terminal changed')
+            control = review(b'\r', label)
+            control.send(b'y')
+            expect(control, b'Ctrl-]')
+            control.step(b'exit\r', b'Workspaces')
+            task = client('open', '--entry', 'task')
+            expect(task, b'task-ready')
+            before = review(b'w', b'Current: task (exec)')
+            task.send(b'finish\r')
+            expect(task, FOLLOW)
+            before.step(b'y', b'Terminal changed')
+            shell = review(b'w', b'Current: task (Bash)')
+            shell.step(b'\x1b', b'Workspaces')
+            finish(task, b'exit\r')
+            old = review(b'\r', b'No primary terminal')
+            run('stop', ident)
+            run('start', ident)
+            old.step(b'y', b'Terminal changed')
+            assert not json.loads(run('terminals', '--id', ident))['primary']
+            run('stop', ident)
+            assert not (ws / 'project/mistake').exists()
+            points = json.loads(run('checkpoint', 'list', '--id', ident))
+            assert sum(p['cause'] == 'open' for p in points) == 5
+            assert sum(p['cause'] == 'reattach' for p in points) == 2
+            print('Warm review: idle, Watch, equal viewers, co-access lease, same preset, successor shell and restart')
+        finally:
+            for ui in clients:
+                ui.abort()
+            if (ws / 'control.sock').exists():
+                run('emergency-stop', ident)
+
     recurring()
     override()
     presets()
+    warm_review()
     check('fast')
     check('success', detach=True)
     check('failure', exit_code=23)
