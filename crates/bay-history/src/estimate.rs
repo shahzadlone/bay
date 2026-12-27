@@ -20,6 +20,34 @@ impl FileEstimate {
     }
 }
 
+impl crate::TrialSelection<'_> {
+    /// Working files plus an independent default-layout Beginning. Repeated
+    /// contents need separate writable copies but only one saved object.
+    pub fn estimate(&self, space: Capacity) -> Result<(u64, FileEstimate)> {
+        let mut working = 0u128;
+        let mut history = 0u128;
+        let mut objects = HashSet::new();
+        for file in self.tree.files() {
+            working += space.rounded(file.size);
+            for (id, size) in file.file_objects(Deduplication::default()) {
+                if objects.insert(id) {
+                    history += space.rounded(size);
+                }
+            }
+        }
+        let bytes =
+            |n: u128| u64::try_from(n).map_err(|_| Error::Invalid("Trial estimate overflow"));
+        Ok((
+            bytes(working)?,
+            FileEstimate {
+                logical_bytes: self.tree.bytes()?,
+                estimated_bytes: bytes(history)?,
+                new_objects: objects.len() as u64,
+            },
+        ))
+    }
+}
+
 pub(super) struct Counter<'a> {
     pub files: FileEstimate,
     objects: &'a Path,

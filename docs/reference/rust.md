@@ -2402,6 +2402,16 @@ bay trial import "$attempt" --path result.txt -n
 bay trial import "$attempt" --path result.txt --confirm "$import_id" --receipt
 ```
 
+**How much space will a Trial add?** Before confirming Create, read
+`storage.working_file_bytes` and `storage.beginning`. Each writable file
+needs its own copy. The new Beginning can reuse identical content within
+that Trial, but cannot count on its parent's object store. `estimated_bytes`
+sums the two estimates before compression, rounded to filesystem blocks.
+`low_after` warns about low projected space or inodes. This is not a
+reservation: metadata, private home, logs and later edits are extra.
+Bay checks working-file space again before staging. Free-space changes
+alone do not invalidate your approved input selection.
+
 **Compare before importing.** With the Trial and its original Draft stopped, `bay trial compare UUID --path src/lib.rs` shows size, mode and digest at creation (`base`), in the parent now (`draft`) and in the Trial (`result`). A missing file is `null`; a missing containing directory or an unsafe path stops the comparison. Select a shared file or an actual Trial result. A new top-level result that collides with an unshared Draft file is refused without reading that file. `unchanged` means all three agree. `matched` means both sides made the same change. `parent_changed` and `trial_changed` identify a one-sided edit; `conflict` means the two edits differ. This inspection grants no approval. A deleted file cannot be imported as a deletion.
 
 Add `--text` **only in a private terminal** to include all three escaped contents, including any private changes made in the parent. Each file must be UTF-8 without NUL and at most 64 KiB. Compare before lease expiry or promotion. This uses the Trial's own Beginning, not a rolling parent checkpoint.

@@ -177,6 +177,7 @@ def exercise(bay, base):
     (source / 'work').write_text('start')
     (source / 'private').write_text('omit')
     (source / '.secret').write_text('omit')
+    (source / 'twin').write_text('start')
     parent = run('enroll', 'parent', '--from', '.', '--quiesced', '--yes')
     ws = state / 'workspaces' / parent
     (ws / 'home/private').write_text('omit')
@@ -184,6 +185,11 @@ def exercise(bay, base):
     create = ('create', '--from', 'latest', '--path', 'work')
     stamp = state.stat().st_mtime_ns
     old = preview(*create)
+    duplicate = json.loads(run('trial', *create, '--path', 'twin', '-n'))['storage']
+    single = json.loads(run('trial', *create, '-n'))['storage']
+    assert duplicate['working_file_bytes'] == 2 * single['working_file_bytes']
+    assert duplicate['beginning']['new_objects'] == single['beginning']['new_objects'] == 1
+    assert duplicate['beginning']['estimated_bytes'] == single['beginning']['estimated_bytes']
     assert not (state / 'trials').exists() and state.stat().st_mtime_ns == stamp
     nested = ws / 'project/src'
     nested.mkdir()
@@ -215,6 +221,14 @@ def exercise(bay, base):
     info = receipt['review']
     assert info['point'] == latest and info['digest'] == recent['manifest_sha256']
     assert info['input_bytes'] == 8 and info['input_files'] == 3
+    estimate = receipt['storage']
+    block = os.statvfs(state).f_frsize
+    assert estimate['working_file_bytes'] == 2 * block
+    assert estimate['beginning']['logical_bytes'] == 8
+    assert estimate['beginning']['estimated_bytes'] >= 2 * block
+    assert estimate['estimated_bytes'] == estimate['working_file_bytes'] + estimate['beginning']['estimated_bytes']
+    assert estimate['available_bytes'] > estimate['estimated_bytes']
+    assert preview(*both) == receipt['plan_id']
     assert [entry['path'] for entry in info['inputs']] == ['work', 'src']
     selected = run('trial', *both, '--confirm', receipt['plan_id'])
     contents = state / 'trials' / selected / 'project/src'

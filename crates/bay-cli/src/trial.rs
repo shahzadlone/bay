@@ -527,9 +527,23 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
         details["model"] = json!(route);
         details["effect"] = "Private Process copy including selected ignored files and named tools. All Trial processes may send data to this local model and check its availability through filtered GET /v1/models. No other routes, credentials, home data, automatic entry or host binding.".into();
     }
-    let Some(hash) = review(&request, details)? else {
-        return Ok(());
+    // Keep volatile capacity and filesystem rounding out of the approval
+    // hash. A replay still authorizes exactly the reviewed input manifest.
+    let space = bay_history::capacity(root)?;
+    let (working, beginning) = selection.estimate(space)?;
+    let hash = config::digest(&details)?;
+    let Some(given) = request.confirm else {
+        let mut combined = beginning;
+        combined.estimated_bytes = working.saturating_add(beginning.estimated_bytes);
+        combined.new_objects += inputs.iter().map(|b| b.entries.len() as u64).sum::<u64>();
+        return actions::output(&json!({"plan_id":hash,"review":details,
+            "storage":{"working_file_bytes":working,"beginning":beginning,"estimated_bytes":combined.estimated_bytes,
+                "available_bytes":space.available_bytes,"available_inodes":space.available_inodes,
+                "low_after":combined.low_after(space),
+                "scope":"Private working files and Beginning objects before compression. Excludes metadata, logs and subsequent writes. No reservation."}}));
     };
+    require!(given == hash, "stale Trial approval; preview again");
+    space.check_write(working)?;
     let id = operation.unwrap_or_else(Uuid::new_v4);
     let scratch = staging::Scratch::create(root, id)?;
     let stage = scratch.payload();
