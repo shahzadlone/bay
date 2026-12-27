@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W6 · Offline Git recovery (Partial).** Linux debug `28760ba7286ff11aa0aa1a1713406969e23ed1d4f1d86da8004ea47cbecb15f3`.
+`scripts/rust-wip.py --cuts` recovered archived save 1 after damage to
+save 3 from SHA-1 Draft and SHA-256 Live into separate network-off Drafts.
+Verified parent, tree, working bytes, executable bit, symlink, absent
+remote, unchanged Beginning and source edits. Refused active sources,
+transfer holds, stale approvals, nonempty destinations and correctly
+checksummed bundles containing unrelated commits. `scripts/rust-clone.py
+--interrupt` passed both formats including late withdrawal and controller
+loss. Same registry only; not an independent backup or host-loss drill.
+
 **X4 · Abrupt worker loss (Partial).** Linux lab `e49bcb9f86b2c90380588c4ce678b23cc4f0e7c887958a41278bf8f7140b57f8`. Eight placement tests, build, Clippy and Dylint passed. SIGKILL after reservation in both epochs left the slot unavailable for reissue until explicit retirement. A duplicated directory descriptor did not retain a released lock. The journal recovery paths sync before replying; no power loss or injection between rename and sync was tested.
 
 **X4 · Worker reservation loss (Partial).** Linux lab `60c8de24679b47f8834dc5c8fc9e5d4a59c4c9187d42c1d7a328cddd4269a5c9`. Eight placement tests, build, Clippy and Dylint passed. Reopening a reserved slot in either epoch did not renew the start deadline. A delayed durable start left an interrupted job without a grade. These are local journal checks, not guest reboot or physical-device evidence.

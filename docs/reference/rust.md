@@ -1943,6 +1943,31 @@ protect against rollback by the operator.
 
 The [disposable recovery drill](../../scripts/rust-wip.py) checks Git SHA-1 and SHA-256 repositories, Draft and Live, ignored and staged changes, and damaged receipts and bundles. With `--cuts` and a debug build it also changes supervisor epochs during capture and limits the test process's observed space without filling a host disk.
 
+**Recover without running Git on the host.** Stop the source Bay. Use
+its full UUID and the `save.git_commit` returned by `wip inspect`. In
+the same registry, enroll a separate empty Process Draft:
+
+```sh
+bay wip inspect 1 --id "$source_uuid"
+bay enroll recovered --empty --network off --yes
+bay clone --id recovered --wip "$source_uuid" --save 1 --commit "$oid" -n
+bay clone --id recovered --wip "$source_uuid" --save 1 --commit "$oid" --confirm "$plan"
+bay clone --id recovered --verify --commit "$oid"
+```
+
+Review the destination, save number, bundle digest, tree and parent before
+confirming. Even if the latest save is damaged, an intact older receipt and
+bundle work. Bay verifies the staged copy, imports Git objects offline in
+isolation and checks out the synthetic commit on `main`. This transfers
+reachable history, including deleted content in earlier commits. There is
+no remote, route, private home transfer or launch. Neither Bay may be
+running, awaiting a transfer or mid-checkpoint. The destination must
+not require routes. Objects outside the selected commit's history
+prevent installation, even in a bundle with a matching checksum.
+A nonempty project blocks installation. After a lost reply check local
+HEAD before retrying. Beginning stays empty: checkpoint the result before
+working. The source shelf, edits and checkpoints do not change.
+
 ### Send one saved tree to a private Git repository
 
 For a **Balanced Process** Bay, use a private host account with `operation = "git.push"`, the exact HTTPS `.git` repository URL and a `max_ttl_seconds` of at least 120. The credential reference supplies the complete Authorization value. Verify repository access controls and CI triggers first: **a ref name is not a privacy boundary**. No run-wide push grant is needed. Off does not queue work for later.

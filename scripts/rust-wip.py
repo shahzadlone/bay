@@ -90,6 +90,22 @@ def exercise(base, bay, live, fmt, cuts):
     assert wip('inspect', '1') == {'save': receipt, 'bundle': str(bundle)}
     for bad in ('0', '01', '+1', '-1', '2', '../1', '18446744073709551616'):
         run(bay, 'wip', 'inspect', bad, '--id', ident, denied=True)
+    fresh = run(bay, 'enroll', 'recovered', '--empty', '--network', 'off', '--yes')
+    destination = root / 'workspaces' / fresh / 'project'
+    beginning = run(bay, 'checkpoint', 'list', '--id', fresh)
+    clone = [bay, 'clone', '--id', fresh, '--wip', ident, '--save', '1', '--commit']
+    recover = [*clone, receipt['git_commit']]
+    for extra in (['--route','readgit'], ['--verify'], ['--recipe','bad']):
+        run(*recover, *extra, '-n', denied=True)
+    run(*clone, head, '-n', denied=True)
+    run(*clone[:6], '--commit', receipt['git_commit'], '-n', denied=True)
+    initial = json.loads(run(*recover, '-n'))
+    assert initial['review']['save']['bundle_sha256'] == receipt['bundle_sha256']
+    assert initial['review']['save']['source'] == ident and not list(destination.iterdir())
+    (destination / 'late').touch()
+    run(*recover, '--confirm', initial['plan_id'], denied=True)
+    (destination / 'late').unlink()
+    run(*recover, '--confirm', initial['plan_id'], denied=True)
     original = record.read_bytes()
     for key in ('tree', 'parent', 'git_commit', 'sequence'):
         damaged = json.loads(original)
@@ -134,6 +150,7 @@ run
 
     try:
         run(bay, 'start', ident)
+        run(*recover, '-n', denied=True)
         if cuts:
             restart = '''disable 1
 python
@@ -205,6 +222,44 @@ end'''
     assert hashlib.sha256(bundle.read_bytes()).hexdigest() == receipt['bundle_sha256']
     assert wip('inspect','1') == {'save': receipt, 'bundle': str(bundle)}
     run(bay,'wip','inspect','3','--id',ident,denied=True)
+    run(*clone[:-2], '3', '--commit', json.loads(latest)['latest']['git_commit'], '-n', denied=True)
+    hold = ws / 'transfer.hold'
+    hold.touch()
+    run(*recover, '-n', denied=True)
+    hold.unlink()
+    assert not list(destination.iterdir())
+    # A valid bundle can also contain objects outside the reviewed commit.
+    extra = git('commit-tree', receipt['tree'], '-m', 'unrelated history', cwd=recovered)
+    git('update-ref', 'refs/heads/other', extra, cwd=recovered)
+    mixed = base / 'mixed.bundle'
+    git('bundle', 'create', mixed, 'HEAD', 'refs/heads/main', 'refs/heads/other', cwd=recovered)
+    digest = hashlib.sha256(mixed.read_bytes()).hexdigest()
+    # Preserve the on-disk receipt field order, not the sorted CLI output.
+    changed = dict(json.loads(prior)['latest'], bundle_sha256=digest, bytes=mixed.stat().st_size)
+    mixed.rename(bundle.parent / (digest + '.bundle'))
+    checksum = hashlib.sha256(json.dumps(changed, separators=(',', ':')).encode()).hexdigest()
+    first.write_text(json.dumps(dict(latest=changed, checksum=checksum)))
+    mixed_plan = json.loads(run(*recover, '-n'))['plan_id']
+    run(*recover, '--confirm', mixed_plan, denied=True)
+    assert not list(destination.iterdir())
+    first.write_bytes(prior)
+    run(*recover, '--confirm', mixed_plan, denied=True)
+    plan = json.loads(run(*recover, '-n'))['plan_id']
+    installed = json.loads(run(*recover, '--confirm', plan))
+    assert installed['phase'] == 'installed' and not installed['checkpoint_created']
+    run(*recover, '--confirm', plan, denied=True)
+    run(bay, 'clone', '--id', fresh, '--verify', '--commit', receipt['git_commit'])
+    assert not git('remote',cwd=destination)
+    assert git('rev-parse', 'HEAD^{tree}', cwd=destination) == receipt['tree']
+    assert git('rev-parse', 'HEAD^', cwd=destination) == head
+    assert (destination / 'tracked').read_bytes() == b'working\n'
+    assert not (destination / 'private').exists() and not (destination / 'remove').exists()
+    assert os.readlink(destination / 'link') == 'tracked'
+    assert (destination / 'script').stat().st_mode & 0o100
+    assert run(bay, 'checkpoint', 'list', '--id', fresh) == beginning
+    assert not (destination.parent/'home/save.bundle').exists()
+    assert (tree / 'tracked').read_text() == 'new bytes\n'
+    print(fmt, 'offline recovery of archived #1 with damaged #3 into fresh Draft passed')
     absent = subprocess.run([bay,'wip','inspect','999','--id',ident], env=env, cwd=project,
                             text=True, capture_output=True, timeout=5)
     assert absent.returncode and 'no matching Git recovery receipt' in absent.stderr

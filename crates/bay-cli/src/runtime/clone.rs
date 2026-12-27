@@ -20,8 +20,12 @@ struct Seed {
 #[derive(Parser)]
 #[command(name = "bay clone", no_binary_name = true)]
 struct Options {
-    #[arg(long, required_unless_present = "verify")]
+    #[arg(long, required_unless_present_any = ["verify","wip"])]
     route: Option<String>,
+    #[arg(long, requires="save", conflicts_with_all=["verify","recipe","route"])]
+    wip: Option<uuid::Uuid>,
+    #[arg(long, requires = "wip")]
+    save: Option<String>,
     #[arg(long, conflicts_with_all = ["route", "dry_run", "confirm"])]
     verify: bool,
     #[arg(long, required_unless_present = "recipe")]
@@ -58,6 +62,24 @@ test "$(/usr/bin/git rev-parse --verify HEAD^{commit})" = "$2"
 /usr/bin/git -c core.hooksPath=/dev/null reset --hard HEAD
 "#;
 
+// Import objects, never a remote, the source's index, config or hooks.
+// Only a synthetic single-parent commit matching the reviewed tree qualifies.
+const RECOVER: &str = r#"
+set -eu
+export GIT_ALLOW_PROTOCOL= GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_CONFIG_GLOBAL=/dev/null
+format=sha1
+if test "${#1}" = 64; then format=sha256; fi
+/usr/bin/git init --template= -q -b main --object-format="$format" .
+/usr/bin/git bundle unbundle /home/dev/save.bundle >/dev/null
+test "$(/usr/bin/git rev-list --parents -1 "$1")" = "$1 $3"
+test "$(/usr/bin/git rev-parse --verify "$1^{tree}")" = "$2"
+/usr/bin/git update-ref refs/heads/main "$1"
+# fsck reports unreachable objects on stdout with a successful exit code.
+/usr/bin/git fsck --strict --no-reflogs --unreachable "$1" >/tmp/unreachable
+test ! -s /tmp/unreachable
+/usr/bin/git -c core.hooksPath=/dev/null reset --hard HEAD
+"#;
+
 fn empty(root: &Path, ws: &Path, cfg: &Config) -> Result<(u64, u64, i64, i64)> {
     super::require_custody(ws)?;
     require!(
@@ -74,26 +96,49 @@ fn empty(root: &Path, ws: &Path, cfg: &Config) -> Result<(u64, u64, i64, i64)> {
     Ok((m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
 }
 
+enum Source {
+    Local(crate::wip::Recovery),
+    Remote(Box<GitFetch>),
+}
+
 fn checkout(
     ws: &Path,
     cfg: &Config,
     stage: &Path,
-    fetch: GitFetch,
-    route: &str,
+    source: Source,
     commit: &str,
-) -> Result<bay_broker::Broker> {
-    let argv = [
-        "/bin/sh".into(),
-        "-c".into(),
-        CHECKOUT.into(),
-        "bay-clone".into(),
-        fetch.local_url()?,
-        commit.into(),
-    ];
-    let broker = fetch.start(stage)?;
-    super::require_routes(cfg, Some(&broker))?;
+) -> Result<Option<bay_broker::Broker>> {
+    let mut argv = vec!["/bin/sh".into(), "-c".into()];
+    let broker = match source {
+        Source::Local(bundle) => {
+            let [tree, parent] = bundle.prepare(stage)?;
+            argv.extend([
+                RECOVER.into(),
+                "bay-recover".into(),
+                commit.into(),
+                tree,
+                parent,
+            ]);
+            None
+        }
+        Source::Remote(fetch) => {
+            argv.extend([
+                CHECKOUT.into(),
+                "bay-clone".into(),
+                fetch.local_url()?,
+                commit.into(),
+            ]);
+            Some(fetch.start(stage)?)
+        }
+    };
+    super::require_routes(cfg, broker.as_ref())?;
     let scope = Scope::create(ws)?;
-    let mut cmd = bay_sandbox::command(stage, &argv, "/work/repo", Some(broker.socket()))?;
+    let mut cmd = bay_sandbox::command(
+        stage,
+        &argv,
+        "/work/repo",
+        broker.as_ref().map(|b| b.socket()),
+    )?;
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -104,14 +149,17 @@ fn checkout(
     scope.clear()?;
     let status = child.wait()?;
     require!(!interrupted?, "clone stopped before publication");
-    require!(
-        status.success(),
-        "clone failed; check Git fetch access and the exact default-branch commit. Project unchanged."
-    );
-    require!(
-        broker.admits(route, "git.fetch"),
-        "fetch approval changed before checkout finished"
-    );
+    if broker.is_none() {
+        require!(
+            status.success(),
+            "offline Git recovery failed verification or checkout. Project unchanged."
+        );
+    } else {
+        require!(
+            status.success(),
+            "clone failed; check Git fetch access and the exact default-branch commit. Project unchanged."
+        );
+    }
     Ok(broker)
 }
 
@@ -144,7 +192,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         "clone requires a stopped Process Draft enrolled with --empty"
     );
     let _lock = super::exchange(ws)?;
-    let Some(route) = options.route.as_deref() else {
+    if options.verify {
         require!(
             &config::load(root, ws)? == cfg,
             "workspace changed; review again"
@@ -158,26 +206,42 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
             "phase":"local_head_matches","git":report.label(),"remote_checked":false}));
     };
     let target = empty(root, ws, cfg)?;
-    let fetch = GitFetch::review(ws, cfg.generation, route)?;
-    if let Some(seed) = &seed {
+    let (source, review) = if let Some(source) = options.wip {
+        super::require_routes(cfg, None)?;
         require!(
-            seed.version == 1 && seed.url == fetch.upstream(),
-            "clone recipe version or upstream does not match the approved Git fetch"
+            source != cfg.id,
+            "select a different empty Draft for Git recovery"
         );
-    }
-    for spec in cfg.network.required.iter().flatten() {
-        require!(
-            spec.split_once(':') == Some((route, "git.fetch")),
-            "clone admits only the selected Git fetch; required route {spec} cannot be provided. Review workspace network settings before cloning."
-        );
-    }
-    let recipe = toml::to_string(&Seed {
-        version: 1,
-        url: fetch.upstream().into(),
-        commit: commit.into(),
-    })?;
-    let review = json!({"action":"clone","workspace":cfg.id,"name":cfg.name,"generation":cfg.generation,"fetch":fetch,"commit":commit,"recipe_toml":recipe,
+        let save =
+            crate::wip::Recovery::open(root, source, options.save.as_deref().unwrap(), commit)?;
+        let review = json!({"action":"recover-wip","workspace":cfg.id,"name":cfg.name,"generation":cfg.generation,
+            "save":save.review(),"commit":commit,
+            "effect":"Copy this saved commit and reachable Git history into the empty private project as main. No remote, network, launch or checkpoint. Review destination access before opening."});
+        (Source::Local(save), review)
+    } else {
+        let route = options.route.as_deref().unwrap();
+        let fetch = GitFetch::review(ws, cfg.generation, route)?;
+        if let Some(seed) = &seed {
+            require!(
+                seed.version == 1 && seed.url == fetch.upstream(),
+                "clone recipe version or upstream does not match the approved Git fetch"
+            );
+        }
+        for spec in cfg.network.required.iter().flatten() {
+            require!(
+                spec.split_once(':') == Some((route, "git.fetch")),
+                "clone admits only the selected Git fetch; required route {spec} cannot be provided. Review workspace network settings before cloning."
+            );
+        }
+        let recipe = toml::to_string(&Seed {
+            version: 1,
+            url: fetch.upstream().into(),
+            commit: commit.into(),
+        })?;
+        let review = json!({"action":"clone","workspace":cfg.id,"name":cfg.name,"generation":cfg.generation,"fetch":fetch,"commit":commit,"recipe_toml":recipe,
         "effect":"Replace only the empty private project with the verified default branch. No submodules, host checkout, launch or checkpoint. Review the files and revoke the grant before opening."});
+        (Source::Remote(Box::new(fetch)), review)
+    };
     let plan = config::digest(&(&review, target, &cfg.owner))?;
     let Some(approval) = &options.confirm else {
         return actions::output(&json!({"plan_id":plan,"review":review}));
@@ -189,7 +253,13 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     let stage = scratch.payload();
     store::dir(&stage.join("project"))?;
     store::dir(&stage.join("home"))?;
-    let broker = checkout(ws, cfg, &stage, fetch, route, commit)?;
+    let broker = checkout(ws, cfg, &stage, source, commit)?;
+    if let Some(broker) = &broker {
+        require!(
+            broker.admits(options.route.as_deref().unwrap(), "git.fetch"),
+            "fetch approval changed before checkout finished"
+        );
+    }
     super::retired(ws)?;
     let staged = stage.join("project");
     let tree = bay_history::fingerprint(&staged)?;
@@ -201,10 +271,12 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     );
     // Linux directory rename cannot replace a nonempty destination. Do not
     // remove it first: a competing writer must win over this installation.
-    require!(
-        broker.admits(route, "git.fetch"),
-        "fetch approval changed before installation; project unchanged"
-    );
+    if let Some(broker) = &broker {
+        require!(
+            broker.admits(options.route.as_deref().unwrap(), "git.fetch"),
+            "fetch approval changed before installation; project unchanged"
+        );
+    }
     fs::rename(&staged, ws.join("project"))?;
     File::open(ws)?.sync_all()?;
     dir.sync_all()?;

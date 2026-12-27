@@ -75,6 +75,10 @@ impl Save {
     }
 
     fn verify(&self, dir: &Path, cfg: &Config) -> Result<()> {
+        self.open_verified(dir, cfg).map(drop)
+    }
+
+    fn open_verified(&self, dir: &Path, cfg: &Config) -> Result<File> {
         self.validate(cfg)?;
         let mut file = fs::OpenOptions::new()
             .read(true)
@@ -91,7 +95,8 @@ impl Save {
                 && head(&mut file)? == self.git_commit,
             "Git recovery bundle damaged or unavailable"
         );
-        Ok(())
+        file.rewind()?;
+        Ok(file)
     }
 }
 
@@ -395,8 +400,7 @@ fn list(dir: Option<&Path>, cfg: &Config, before: Option<u64>) -> Result<()> {
     }))
 }
 
-fn inspect(dir: &Path, cfg: &Config, seq: u64) -> Result<()> {
-    let _lock = store::DirectoryLock::Shared.acquire(dir)?;
+fn selected(dir: &Path, seq: u64) -> Result<Save> {
     let history = dir.join("history");
     let mut path = dir.join("latest.json");
     if workspace::present(&history)? {
@@ -408,10 +412,77 @@ fn inspect(dir: &Path, cfg: &Config, seq: u64) -> Result<()> {
     }
     let save = receipt_at(&path)?;
     require!(save.sequence == seq, "no matching Git recovery receipt");
+    Ok(save)
+}
+
+fn inspect(dir: &Path, cfg: &Config, seq: u64) -> Result<()> {
+    let _lock = store::DirectoryLock::Shared.acquire(dir)?;
+    let save = selected(dir, seq)?;
     save.verify(dir, cfg)?;
     actions::output(
         &json!({"save":save,"bundle":dir.join(format!("{}.bundle",save.bundle_sha256))}),
     )
+}
+
+pub(crate) struct Recovery {
+    _registry: File,
+    _workspace: File,
+    _shelf: File,
+    save: Save,
+    bundle: File,
+}
+
+impl Recovery {
+    pub(crate) fn open(root: &Path, source: Uuid, sequence: &str, commit: &str) -> Result<Self> {
+        let seq = number(sequence)?;
+        let registry = store::DirectoryLock::Shared.acquire(root)?;
+        let ws = root.join("workspaces").join(source.to_string());
+        store::private(&ws)?;
+        let workspace = runtime::history_reader(&ws)?;
+        runtime::require_custody(&ws)?;
+        let cfg = config::load(root, &ws)?;
+        let shelf = root.join("wip");
+        let dir = shelf.join(source.to_string());
+        store::private(&shelf)?;
+        store::private(&dir)?;
+        let shelf = store::DirectoryLock::Shared.acquire(&dir)?;
+        let save = selected(&dir, seq)?;
+        require!(
+            save.git_commit == commit,
+            "Git save does not match the expected commit"
+        );
+        let bundle = save.open_verified(&dir, &cfg)?;
+        Ok(Self {
+            _registry: registry,
+            _workspace: workspace,
+            _shelf: shelf,
+            save,
+            bundle,
+        })
+    }
+
+    pub(crate) fn review(&self) -> serde_json::Value {
+        let s = &self.save;
+        json!({"source":s.workspace,"sequence":s.sequence,"parent":s.parent,"tree":s.tree,
+            "bundle_sha256":s.bundle_sha256,"bytes":s.bytes})
+    }
+
+    pub(crate) fn prepare(self, stage: &Path) -> Result<[String; 2]> {
+        let s = &self.save;
+        bay_history::capacity(stage)?.check_write(s.bytes)?;
+        let mut copy = fs::OpenOptions::new()
+            .mode(0o600)
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(stage.join("home/save.bundle"))?;
+        require!(
+            io::copy(&mut self.bundle.take(s.bytes + 1), &mut copy)? == s.bytes
+                && hash(&mut copy)? == s.bundle_sha256,
+            "Git bundle changed while staging"
+        );
+        Ok([self.save.tree, self.save.parent])
+    }
 }
 
 fn missing_baseline(dir: &Path, prior: Option<&Save>) -> Result<bool> {

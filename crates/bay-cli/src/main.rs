@@ -103,6 +103,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay exec ID -- COMMAND ...             batch command on stopped workspace
   bay clone --id ID --route NAME --commit FULL_OID -n | --confirm PLAN
   bay clone --id ID --route NAME --recipe SEED.toml -n | --confirm PLAN
+  bay clone --id ID --wip SOURCE_UUID --save NUMBER --commit FULL_OID -n | --confirm PLAN
   bay clone --id ID --verify --commit FULL_OID   compare local HEAD offline
   bay adapter                            private framed host stdio (v1)
   bay adapter resources UUID             read-only metrics for one pinned workspace
