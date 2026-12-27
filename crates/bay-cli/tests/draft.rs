@@ -6934,6 +6934,63 @@ fn fork_retains_preset_triggers_and_binds_budget_and_storage_to_approval() {
 }
 
 #[test]
+fn live_delta_requires_registered_root_and_external_media() {
+    let f = Fixture::new();
+    for dir in [f._dir.path(), &f.src] {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let id = f.ok(&[
+        "enroll",
+        "live",
+        "--from",
+        ".",
+        "--quiesced",
+        "--live",
+        "--yes",
+    ]);
+    f.ok(&["keygen", "../key"]);
+    let base = f.json(&["export", "--key", "../key", "--out", "../full", "--verify"]);
+    let plan = [
+        "export",
+        "--id",
+        &id,
+        "--base",
+        "../full",
+        "--key",
+        "../key",
+        "--out",
+        "../changes",
+        "--base-sha256",
+        base["backup_sha256"].as_str().unwrap(),
+    ];
+    for (idx, file) in [(4, "full"), (6, "key"), (8, "changes")] {
+        let mut inside = plan;
+        inside[idx] = file;
+        if idx != 8 {
+            fs::copy(f._dir.path().join(file), f.src.join(file)).unwrap();
+        }
+        f.bad(&inside);
+        assert!(!f.src.join("changes").exists() && !f._dir.path().join("changes").exists());
+        if idx != 8 {
+            fs::remove_file(f.src.join(file)).unwrap();
+        }
+    }
+    let away = f._dir.path().join("away");
+    fs::rename(&f.src, &away).unwrap();
+    fs::create_dir(&f.src).unwrap();
+    fs::set_permissions(&f.src, fs::Permissions::from_mode(0o700)).unwrap();
+    let replaced = f.run(&plan);
+    let error = String::from_utf8(replaced.stderr).unwrap();
+    assert_eq!(replaced.status.code(), Some(1));
+    assert!(error.contains("original directory replaced"), "{error}");
+    assert!(!f._dir.path().join("changes").exists());
+    fs::remove_dir(&f.src).unwrap();
+    fs::rename(away, &f.src).unwrap();
+    fs::write(f.src.join("hello"), "latest").unwrap();
+    assert_eq!(f.json(&plan)["workspace_id"], id);
+}
+
+#[test]
 fn live_backup_forks_privately_with_independent_history() {
     let f = Fixture::new();
     let base = f._dir.path();

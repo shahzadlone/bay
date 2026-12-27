@@ -16,7 +16,9 @@ mod storage;
 mod stream;
 mod workspace;
 
-pub use incremental::{DeltaReceipt, export_incremental, materialize_incremental};
+pub use incremental::{
+    DeltaReceipt, export_incremental, export_original_incremental, materialize_incremental,
+};
 pub use legacy::{
     VmBackup, VmCapture, VmExport, VmLibrary, stage_handoff, stage_library, stage_vm,
 };
@@ -72,7 +74,7 @@ pub enum Error {
     Unsupported,
     #[error("materialize this incremental archive with its exact full base first")]
     Incremental,
-    #[error("incremental transfer requires the matching full archive of the same UUID Draft")]
+    #[error("incremental transfer requires the matching full archive of the same workspace UUID")]
     Base,
     #[error("archive SHA-256 differs from the supplied receipt")]
     WrongDigest,
@@ -160,6 +162,11 @@ pub fn export_original(
     original: &Path,
     dir: std::fs::File,
 ) -> Result<PublishedBackup> {
+    check_original_output(original, key, dest)?;
+    export_tree(ws, key, dest, Some((original, dir)))
+}
+
+fn check_original_output(original: &Path, key: &Path, dest: &Path) -> Result<()> {
     let parent = dest
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -167,7 +174,7 @@ pub fn export_original(
     if key.canonicalize()?.starts_with(original) || parent.canonicalize()?.starts_with(original) {
         return Err(Error::Output);
     }
-    export_tree(ws, key, dest, Some((original, dir)))
+    Ok(())
 }
 
 fn export_root<'a>(ws: &'a Path, key: &Path) -> Result<&'a Path> {

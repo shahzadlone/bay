@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 
-def drill(bay, base, live):
+def drill(bay, base, live, incremental):
     source, target, disk = (base / name for name in ('source', 'destination', 'media'))
     for path in (source, target, disk):
         path.mkdir(mode=0o700)
@@ -60,7 +60,7 @@ def drill(bay, base, live):
     point = cli('checkpoint', '--id', old)
     key, archive = target / 'recovery.key', disk / 'backup.bay'
     cli('keygen', key)
-    if not live:
+    if incremental:
         baseline = disk / 'base.bay'
         delta = disk / 'current.delta'
         full = json.loads(cli('export', '--id', old, '--key', key, '--out', baseline, '--verify'))
@@ -82,7 +82,7 @@ def drill(bay, base, live):
     review = preview(*export_tools)
     manifest = review['review']['manifest_sha256']
     confirm(export_tools, review)
-    if live:
+    if not incremental:
         receipt = json.loads(cli('export', '--id', old, '--key', key, '--out', archive, '--verify'))
         digest = receipt['backup_sha256']
     else:
@@ -98,7 +98,7 @@ def drill(bay, base, live):
         assert recovery['last_verified_export']['backup_sha256'] == full['backup_sha256']
     host = target
     shutil.rmtree(source)
-    if not live:
+    if incremental:
         combine = ('combine', '--key', key, '--base', baseline, '--out', archive,
                    '--sha256', delta_pin, '--delta')
         cli(*combine, disk / 'prior.delta', refuse='SHA-256')
@@ -150,7 +150,8 @@ def drill(bay, base, live):
     assert json.loads(cli('status', new, '--json'))['phase'] == 'stopped'
     cli('checkpoint', 'verify', '--all', '--id', new)
     cli('ancestry', '--verify', '--id', new)
-    print('Live' if live else 'Draft', '→ offline Draft: Git index, worktree, home, history and tools passed')
+    print('Live' if live else 'Draft', 'incremental' if incremental else 'full',
+          '→ offline Draft: Git index, worktree, home, history and tools passed')
 
 
 def main():
@@ -161,8 +162,9 @@ def main():
         raise RuntimeError('assertions required')
     os.umask(0o077)
     for live in (False, True):
-        with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-cold-git-') as path:
-            drill(bay, Path(path), live)
+        for incremental in (False, True):
+            with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-cold-git-') as path:
+                drill(bay, Path(path), live, incremental)
 
 
 if __name__ == '__main__':

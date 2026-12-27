@@ -1704,17 +1704,18 @@ pub(crate) fn stopped_at(
             };
             bay_profiles::verify_pins(ws, &cfg.pins)?;
             let mut published = if let Some(original) = cfg.workspace.original() {
-                require!(
-                    base.is_none(),
-                    "incremental export requires a stopped Draft"
-                );
-                bay_transfer::export_original(
-                    ws,
-                    &path,
-                    &dest,
-                    original,
-                    bay_history::original_directory(ws, original)?,
-                )?
+                let approved = bay_history::original_directory(ws, original)?;
+                if let Some(base) = base {
+                    return output(&bay_transfer::export_original_incremental(
+                        ws,
+                        &path,
+                        &base,
+                        &dest,
+                        base_sha256.as_deref(),
+                        (original, approved),
+                    )?);
+                }
+                bay_transfer::export_original(ws, &path, &dest, original, approved)?
             } else if let Some(base) = base {
                 return output(&bay_transfer::export_incremental(
                     ws,

@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Live incremental recovery (Partial).** Debug
+`31c36fdcbebbf8e27bcf1115081d650dcebf5014bc05675be499f2cdc17837b6`.
+`scripts/rust-cold-git.py` exercised all four combinations of Live/Draft
+and full/incremental export through source deletion and offline recovery.
+`live_delta_requires_registered_root_and_external_media` refused a key,
+base or output inside the Live folder and a private replacement root.
+Same-host, stopped-writer evidence only.
+
 **R1 · Exact incremental export (Partial).** Debug
 `d00a15e7b5df71d1599d6c6e19ec4c6ff7c53dac89cf0f9f438d0d6d84d53c6c`.
 The cold Git drill compared ciphertext length and SHA-256 against the

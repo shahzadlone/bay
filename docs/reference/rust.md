@@ -1286,7 +1286,16 @@ If `phase` is `paused` **or the final reply was lost**, retry with `--resume` an
 
 Stop OMP before export. Its leftover Unix sockets `~/.omp/run/daemon/{daemon,touch}.sock` are runtime endpoints, not recoverable conversations. Bay omits those two sockets, keeps regular files even at the same names and refuses unexpected sockets. Conversation files can contain sensitive text; protect the archive and key separately.
 
-For a stopped UUID Draft with a verified full backup, transfer only the changes to a destination that already has that base. Keep the original base and the same private key. A delta is not a standalone recovery archive.
+For a stopped Draft or Live workspace with a verified full backup, transfer
+only the changes to a destination that already has that base. Keep the
+original base and the same private key. A delta is not a standalone
+recovery archive.
+
+For **Live**, stop outside writers too. Keep the key, base and output
+outside the original folder. Bay reads the enrolled original, not a private
+project copy, and refuses a replacement directory at the same path. This
+is not a filesystem snapshot. Recovery creates an offline Draft, never
+a new writer to that original.
 
 ```sh
 # Use backup_sha256 from the original full export --verify receipt.

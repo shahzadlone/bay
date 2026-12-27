@@ -166,6 +166,34 @@ pub fn export_incremental(
     dest: &Path,
     expected_base: Option<&str>,
 ) -> Result<DeltaReceipt> {
+    capture(ws, key, base, dest, expected_base, None)
+}
+
+/// Like `export_original`, requires the caller's stopped and original locks
+/// and the descriptor verified against the enrolled original identity.
+pub fn export_original_incremental(
+    ws: &Path,
+    key: &Path,
+    base: &Path,
+    dest: &Path,
+    expected_base: Option<&str>,
+    original: (&Path, File),
+) -> Result<DeltaReceipt> {
+    crate::check_original_output(original.0, key, dest)?;
+    if base.canonicalize()?.starts_with(original.0) {
+        return Err(Error::Output);
+    }
+    capture(ws, key, base, dest, expected_base, Some(original))
+}
+
+fn capture(
+    ws: &Path,
+    key: &Path,
+    base: &Path,
+    dest: &Path,
+    expected_base: Option<&str>,
+    original: Option<(&Path, File)>,
+) -> Result<DeltaReceipt> {
     if expected_base.is_some_and(|pin| !bay_core::valid_digest(pin)) {
         return Err(Error::WrongDigest);
     }
@@ -203,7 +231,7 @@ pub fn export_incremental(
         next: 0,
         buffer: vec![0; BLOCK],
     };
-    workspace::send(ws, &mut capture, None)?;
+    workspace::send(ws, &mut capture, original)?;
     let Recipe {
         mut writer, target, ..
     } = capture.recipe;
