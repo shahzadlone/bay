@@ -555,6 +555,7 @@ quit 1
 
 
 def rotation_cut(bay, base, phase):
+    import shutil
     env, run, wid, ws, _ = journal_fixture(bay, base)
     root = Path(env['BAY_HOME'])
     key_dir = root / 'session-keys' / wid
@@ -562,6 +563,16 @@ def rotation_cut(bay, base, phase):
     first = run('checkpoint', '--id', wid)
     export = ['checkpoint', 'key', '--id', wid, '--out', old]
     run(*export, '--confirm', json.loads(run(*export, '-n'))['plan_id'])
+    if phase == 'custody-sync':
+        shutil.rmtree(root / 'session-keys')
+        recover = ['checkpoint', 'key', 'recover', '--id', wid, '--from', old]
+        for _ in range(2):
+            token = json.loads(run(*recover, '-n'))['plan_id']
+            interrupt_rotation(base, env, [bay, *recover, '--confirm', token], root)
+            assert (root / 'session-keys').is_dir() and not key_dir.exists()
+            assert json.loads(run(*recover, '-n'))['plan_id'] != token
+        run(*recover, '--confirm', json.loads(run(*recover, '-n'))['plan_id'])
+        run('checkpoint', 'verify', first, '--id', wid)
     run('keygen', new)
     rotate = ['checkpoint', 'key', 'rotate', '--id', wid, '--previous', old, '--next', new]
     plan = json.loads(run(*rotate, '-n'))['plan_id']
@@ -573,6 +584,17 @@ def rotation_cut(bay, base, phase):
     if phase in ('stage-created', 'stage-sync'):
         interrupt_rotation(base, env, command, stage, creating=phase == 'stage-created')
         assert stage.stat().st_size == (0 if phase == 'stage-created' else 32)
+    elif phase == 'custody-sync':
+        interrupt(base, env, command, wid, publication=target['pending'])
+        shutil.rmtree(root / 'session-keys')
+        # Fail the parent sync immediately after mkdir, then once again
+        # when the next attempt sees an existing but not yet durable entry.
+        for _ in range(2):
+            retry = json.loads(run(*rotate, '-n'))
+            assert retry['review']['resume'] and retry['review']['recover_missing']
+            replay = [bay, *rotate, '--confirm', retry['plan_id']]
+            interrupt_rotation(base, env, replay, root / 'session-keys')
+            assert key_dir.is_dir() and not list(key_dir.iterdir())
     elif phase == 'resume-sync':
         interrupt(base, env, command, wid, publication=target['pending'])
         retry = json.loads(run(*rotate, '-n'))
@@ -586,7 +608,8 @@ def rotation_cut(bay, base, phase):
     if displaced:
         assert not old.exists() and (key_dir / 'key.next').read_bytes() == new.read_bytes()
         (base / 'displaced').rename(old)
-    assert (key_dir / 'key').read_bytes() == (new if phase in ('installed', 'committed') else old).read_bytes()
+    if phase != 'custody-sync':
+        assert (key_dir / 'key').read_bytes() == (new if phase in ('installed', 'committed') else old).read_bytes()
     stale = subprocess.run(command, cwd=base, env=env, capture_output=True, timeout=10)
     assert stale.returncode == 1 and not stale.stdout
     run('checkpoint', 'verify', first, '--id', wid, '--key', old)
@@ -601,7 +624,6 @@ def rotation_cut(bay, base, phase):
     run('keygen', outer)
     run('export', '--id', wid, '--key', outer, '--out', archive)
     # Destroy the disposable source, including every local key, before opening the kit.
-    import shutil
     shutil.rmtree(root)
     run('init')
     fork = ['fork', 'offline', '--key', outer, archive]
@@ -683,7 +705,7 @@ def main():
         return
     if args.rotation:
         for phase in ('cursor', 'pending', 'resume-sync', 'stage-created', 'stage-sync',
-                      'displaced', 'installed', 'committed'):
+                      'custody-sync', 'displaced', 'installed', 'committed'):
             with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
                 rotation_cut(bay, Path(tmp), phase)
             print('rotation', phase, 'recovered both generations without source custody', flush=True)

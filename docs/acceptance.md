@@ -44,6 +44,14 @@ replaced the old key in these three cases. Fresh review recovered both
 generations from separate backups after deleting the disposable registry.
 Process and syscall faults on one machine, not physical power-loss proof.
 
+Follow-up `b89c5c16dad7acaf5f546e1fae40f00069e9a197e8960a14d08124fba45a130d`:
+three `managed_key` tests and nine rotation drills passed. `custody-sync`
+removed the disposable key store twice. Ordinary recovery failed the
+registry sync at creation and retry; rotation failed the key-store sync
+at creation and retry. Neither advanced past the unsynced directory.
+A fresh confirmation recovered the original point, then both generations
+survived export, source deletion and independent offline import.
+
 **D4 · Actual tmux status strip (Partial).** Linux debug
 `9a8a1ad685341365d23b6ef07ff9662719eb62477b8d51dcd63afe0fb46dc925`,
 tmux 3.8. Run `python3 -IB scripts/rust-tmux.py --bay target/debug/bay --tmux /absolute/path/to/tmux --strip`

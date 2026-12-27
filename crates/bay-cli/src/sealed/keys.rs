@@ -351,6 +351,10 @@ fn locate(root: &Path, registry: &File, id: Uuid, create: bool) -> Result<(File,
                 return Ok((parent, depth));
             }
             store::dir(&path)?;
+        } else if create {
+            // A previous recovery may have created this entry and then
+            // failed its parent sync. Visibility alone is not durability.
+            parent.sync_all()?;
         }
         local_dir(&parent, &path)?;
         parent = File::open(&path)?;
