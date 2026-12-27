@@ -82,6 +82,40 @@ fn mixed_git_history_rejects_unsigned_changes_and_downgrades() -> Result<()> {
 }
 
 #[test]
+fn signed_profiles_reject_inconsistent_or_non_digest_revisions() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let id = Uuid::new_v4().to_string();
+    let sample = |approved, head| {
+        observe_draft(
+            dir.path(),
+            &id,
+            None,
+            Samples {
+                profiles: Some(Profiles {
+                    changed: 1,
+                    revision: Some(ProfileRevision {
+                        approved,
+                        head: ProfileHead::Published { sha256: head },
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+    };
+    for (approved, head) in [
+        ("a".repeat(64), "a".repeat(64)),
+        ("private".into(), "b".repeat(64)),
+        ("a".repeat(64), "private".into()),
+    ] {
+        assert!(matches!(sample(approved, head), Err(Error::Integrity)));
+    }
+    sample("a".repeat(64), "b".repeat(64))?;
+    assert_eq!(journal::read(dir.path(), true, None)?.cursor, 1);
+    Ok(())
+}
+
+#[test]
 fn signed_profiles_reject_count_changes_and_names() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
@@ -97,6 +131,7 @@ fn signed_profiles_reject_count_changes_and_names() -> Result<()> {
                 current: 2,
                 changed: 3,
                 unavailable: 4,
+                revision: None,
             }),
             ..Default::default()
         },

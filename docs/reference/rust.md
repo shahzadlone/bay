@@ -4106,7 +4106,7 @@ paths and contents stay out of the sample. A plain observation supersedes
 the sample without deleting history. Check `missing_profiles` in the
 private replay preview before submitting historical records.
 
-`--profiles` selects signed v5 even in combination with other flags;
+Without `--profile-revision`, `--profiles` selects signed v5 even in combination with other flags;
 earlier readers cannot replay this journal. Omission means **not sampled**,
 not zero changes.
 
@@ -4116,6 +4116,21 @@ sample. A fixed pin alone does not need channel review. The query does
 not read the current channel or list Bays that have never been observed.
 Use `--max-age-ms` to require recent observations. Check proposed settings
 on the selected Bay with `bay config refresh --id "$id" -n`.
+
+**Which revision did I actually approve?** For a private audit, select
+one SHA-256 from `active.pins` in `bay config explain --sources` (the
+part after `@`). Use `bay observe --profile-revision "$digest"`. This
+also records profile counts. The digest must uniquely identify an
+approved profile. A proposed digest does not select an earlier approval.
+
+The signed v6 sample adds `profiles.revision.approved` and `head.state`:
+`pinned`, `unavailable` or `published` with `sha256`. The latter is the
+published head at sampling time, not a claim that adoption succeeded.
+Compare historical samples with `catalog query --at`. Omit this flag for
+counts only. **Digests can identify known configurations** and appear in
+host command arguments and private projections, including group member
+reports. Review `missing_profile_revisions` before replay. Earlier readers
+cannot replay v6 journals. No names or file contents are included.
 
 **Did my checkpoint history change since export?** Run
 `bay observe --recovery` and then `bay catalog query --id "$id" --json`.
@@ -4128,7 +4143,7 @@ receipts without an index digest). A match does **not** verify the
 archive still exists, include unsaved edits or check checkpoint contents.
 No archive path, digest, conversation metadata or label is recorded.
 
-Without `--profiles`, `--recovery` writes signed v4 observations even when combined with
+Without profile sampling, `--recovery` writes signed v4 observations even when combined with
 `--git` or `--barrier`. Older readers cannot replay that journal.
 Group observations use only the latest sample per member. A subsequent
 observation without `--recovery` omits it, but earlier samples remain
@@ -4145,7 +4160,7 @@ and `--max-age-ms` for sample age, not backup age.
 **Which barrier was approved?** `bay observe --barrier` records the
 stopped Draft's approved provider (`process`, `container`, `gvisor`,
 `microvm` or `fullvm`), not a proposed change or proof of enforcement.
-Combine with `--git` for a single observation. Without `--recovery` or `--profiles`,
+Combine with `--git` for a single observation. Without recovery or profile sampling,
 `--barrier` writes a signed v3 event; older readers cannot replay the journal.
 This does not record image names, paths or policy. `catalog query` and
 `group observations` show `barrier` only when present in the latest

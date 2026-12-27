@@ -244,6 +244,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay sealed withdraw REVISION -n         block future local exports, not existing copies
   bay sealed audit [--unknown | --inventory | --budget REVISION]   inspect custody and attempts
   bay observe [--git] [--barrier] [--recovery] [--profiles]   opt into journal v2 / v3 / v4 / v5 respectively
+  bay observe --profile-revision SHA256   v6 counts plus one approved profile and its published head
   bay catalog query [--git-review | --recovery-review | --profile-review | --unapplied] [--defra] [--json]   last observations, not live status
   bay catalog query (--at SEQUENCE | --at-ms UNIX_MS) [--id UUID]   historical observations through this point
   bay catalog anchor [--at SEQUENCE | --check] [--defra]   save a signed head or compare one from stdin

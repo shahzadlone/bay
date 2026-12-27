@@ -142,25 +142,57 @@ fn preview(args: &[String], hash: &str) -> Result<bool> {
     }
 }
 
-fn profile_observation(root: &Path, cfg: &Config) -> Result<bay_catalog::Profiles> {
+fn profile_observation(
+    root: &Path,
+    cfg: &Config,
+    selected: Option<&str>,
+) -> Result<bay_catalog::Profiles> {
+    use bay_catalog::{ProfileHead, ProfileRevision};
     require!(
         cfg.profiles.len() == cfg.pins.len(),
         "incomplete approved profile pins"
     );
     let mut counts = bay_catalog::Profiles::default();
     for (reference, pin) in cfg.profiles.iter().zip(&cfg.pins) {
-        let (_, _, follows) = bay_profiles::revision(reference, pin)
+        let (_, digest, follows) = bay_profiles::revision(reference, pin)
             .ok_or_else(|| Error::Refused("invalid approved profile revision".into()))?;
-        if !follows {
-            counts.pinned += 1;
-            continue;
+        let head = follows
+            .then(|| bay_profiles::pin(root, reference).ok())
+            .flatten();
+        match &head {
+            None if !follows => counts.pinned += 1,
+            Some(value) if value == pin => counts.current += 1,
+            Some(_) => counts.changed += 1,
+            None => counts.unavailable += 1,
         }
-        match bay_profiles::pin(root, reference) {
-            Ok(head) if head == *pin => counts.current += 1,
-            Ok(_) => counts.changed += 1,
-            Err(_) => counts.unavailable += 1,
+        if selected == Some(digest) {
+            require!(
+                counts.revision.is_none(),
+                "profile digest matches multiple approved references"
+            );
+            let head = match head {
+                None if !follows => ProfileHead::Pinned {},
+                None => ProfileHead::Unavailable {},
+                Some(value) => {
+                    let (_, hash, _) =
+                        bay_profiles::revision(reference, &value).ok_or_else(|| {
+                            Error::Refused("invalid published profile revision".into())
+                        })?;
+                    ProfileHead::Published {
+                        sha256: hash.to_owned(),
+                    }
+                }
+            };
+            counts.revision = Some(ProfileRevision {
+                approved: digest.to_owned(),
+                head,
+            });
         }
     }
+    require!(
+        selected.is_none() || counts.revision.is_some(),
+        "expected a unique approved profile SHA-256; inspect bay config explain --sources"
+    );
     Ok(counts)
 }
 
@@ -1745,21 +1777,34 @@ pub(crate) fn stopped_at(
     let inventory = args == ["profile", "status", "--recovery"];
     let (mut observe_git, mut observe_barrier, mut observe_recovery) = (false, false, false);
     let mut observe_profiles = false;
+    let mut profile_revision = None;
     if args[0] == "observe" {
-        for flag in &args[1..] {
+        let mut flags = args[1..].iter();
+        while let Some(flag) = flags.next() {
             match flag.as_str() {
                 "--git" if !observe_git => observe_git = true,
                 "--barrier" if !observe_barrier => observe_barrier = true,
                 "--recovery" if !observe_recovery => observe_recovery = true,
                 "--profiles" if !observe_profiles => observe_profiles = true,
+                "--profile-revision" if profile_revision.is_none() => {
+                    profile_revision = Some(
+                        flags
+                            .next()
+                            .ok_or_else(|| {
+                                Error::Refused("expected approved profile SHA-256".into())
+                            })?
+                            .as_str(),
+                    );
+                }
                 _ => {
                     return Err(Error::Refused(
-                        "usage: bay observe [--git] [--barrier] [--recovery] [--profiles]".into(),
+                        "usage: bay observe [--git] [--barrier] [--recovery] [--profiles] [--profile-revision SHA256]".into(),
                     ));
                 }
             }
         }
     }
+    observe_profiles |= profile_revision.is_some();
     let sampling = observe_git || observe_barrier || observe_recovery || observe_profiles;
     let managed = inventory
         || args == ["profile", "status", "--files"]
@@ -2081,7 +2126,7 @@ pub(crate) fn stopped_at(
                     changed,
                     bay_catalog::Samples {
                         profiles: observe_profiles
-                            .then(|| profile_observation(root, &cfg))
+                            .then(|| profile_observation(root, &cfg, profile_revision))
                             .transpose()?,
                         git,
                         barrier,

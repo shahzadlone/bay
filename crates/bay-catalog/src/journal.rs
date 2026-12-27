@@ -78,7 +78,42 @@ pub struct Recovery {
     pub export: Export,
 }
 
-/// Counts of approved references, never profile names or revision identifiers.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ProfileHead {
+    Pinned {},
+    Unavailable {},
+    Published { sha256: String },
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileRevision {
+    pub approved: String,
+    pub head: ProfileHead,
+}
+
+impl ProfileRevision {
+    fn validate(&self, counts: &Profiles) -> Result<()> {
+        let digest = |s: &str| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        };
+        let consistent = match &self.head {
+            ProfileHead::Pinned {} => counts.pinned > 0,
+            ProfileHead::Unavailable {} => counts.unavailable > 0,
+            ProfileHead::Published { sha256 } if *sha256 == self.approved => counts.current > 0,
+            ProfileHead::Published { sha256 } => counts.changed > 0 && digest(sha256),
+        };
+        if !consistent || !digest(&self.approved) {
+            return Err(Error::Integrity);
+        }
+        Ok(())
+    }
+}
+
+/// Revision disclosure is separate from counts-only sampling.
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profiles {
@@ -86,6 +121,12 @@ pub struct Profiles {
     pub current: u32,
     pub changed: u32,
     pub unavailable: u32,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub revision: Option<ProfileRevision>,
 }
 
 #[derive(Default)]
@@ -162,8 +203,13 @@ impl Observation {
                 return Err(Error::Integrity);
             }
         }
-        if self.profiles.is_some() {
-            digest.update(b"bay:operator:workspace-observation:v5\0");
+        if let Some(profiles) = &self.profiles {
+            if let Some(revision) = &profiles.revision {
+                revision.validate(profiles)?;
+                digest.update(b"bay:operator:workspace-observation:v6\0");
+            } else {
+                digest.update(b"bay:operator:workspace-observation:v5\0");
+            }
         } else if self.recovery.is_some() {
             digest.update(b"bay:operator:workspace-observation:v4\0");
         } else if self.barrier.is_some() {
@@ -398,7 +444,11 @@ fn append_with_clock(
         observation,
     };
     let destination = path.join(format!("{:020}", record.observation.sequence));
-    publish(root, &destination, &serde_json::to_vec(&record)?, &dir)
+    let bytes = serde_json::to_vec(&record)?;
+    if bytes.len() as u64 > MAX_RECORD {
+        return Err(Error::Observation);
+    }
+    publish(root, &destination, &bytes, &dir)
 }
 
 fn empty(project: bool, at_ms: Option<u64>) -> Result<Snapshot> {

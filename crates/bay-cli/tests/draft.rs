@@ -4114,6 +4114,46 @@ fn enrollment_discloses_inherited_and_default_conversation_policy_once() {
 }
 
 #[test]
+fn observation_requires_a_unique_approved_profile_digest() {
+    let f = Fixture::new();
+    let path = f._dir.path().join("common.toml");
+    fs::write(&path, "schema=1\n[settings.checkpoints]\nretain=6\n").unwrap();
+    for channel in ["first", "second"] {
+        let diff = f.ok(&[
+            "profile",
+            "diff",
+            "--channel",
+            channel,
+            path.to_str().unwrap(),
+        ]);
+        f.ok(&[
+            "profile",
+            "publish",
+            "--channel",
+            channel,
+            "--approve-scope",
+            diff.split_whitespace().last().unwrap(),
+        ]);
+    }
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "profiles=['first','second']\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    f.enroll();
+    let settings = f.json(&["config", "explain", "--sources"]);
+    let pins = &settings["active"]["pins"];
+    let digest = |i: usize| pins[i].as_str().unwrap().split_once('@').unwrap().1;
+    assert_eq!(digest(0), digest(1));
+    let refusal = f.run(&["observe", "--profile-revision", digest(0)]);
+    assert!(!refusal.status.success());
+    assert!(String::from_utf8_lossy(&refusal.stderr).contains("multiple approved references"));
+    assert!(!f.root.join("catalog").exists());
+    f.ok(&["observe", "--profiles"]);
+    let sample = f.json(&["catalog", "query", "--json"]);
+    assert_eq!(sample["observations"][0]["profiles"]["current"], 2);
+    assert!(!sample.to_string().contains(digest(0)));
+}
+
+#[test]
 fn profile_head_changes_require_review_for_each_follower() {
     let f = Fixture::new();
     let vim = f._dir.path().join("vimrc");
@@ -4214,10 +4254,43 @@ fn profile_head_changes_require_review_for_each_follower() {
         approved["active"]["pins"][0].as_str().unwrap(),
         "--yes",
     ]);
+    let digest = |side: &str| {
+        approved[side]["pins"][0]
+            .as_str()
+            .unwrap()
+            .split_once('@')
+            .unwrap()
+            .1
+    };
+    let left_id = approved["id"].as_str().unwrap();
+    let revision = |id: &str| {
+        f.ok(&[
+            "observe",
+            "--profile-revision",
+            digest("active"),
+            "--id",
+            id,
+        ]);
+        f.json(&["catalog","query","--json","--id",id])["observations"][0]["profiles"]["revision"].clone()
+    };
+    f.bad(&[
+        "observe",
+        "--profile-revision",
+        digest("candidate"),
+        "--id",
+        "left",
+    ]);
+    f.bad(&["observe", "--profile-revision", "--id", "left"]);
+    let changed = revision(left_id);
+    assert_eq!(changed["approved"], digest("active"));
+    assert_eq!(changed["head"]["sha256"], digest("candidate"));
+    assert!(!changed.to_string().contains("daily"));
     let head = f.root.join("profiles/daily/channel.json");
     let saved = head.with_extension("saved");
     fs::rename(&head, &saved).unwrap();
     assert_eq!(sample()["unavailable"], 1);
+    assert_eq!(revision(left_id)["head"]["state"], "unavailable");
+    assert_eq!(revision(&fixed)["head"]["state"], "pinned");
     f.ok(&["observe", "--profiles", "--id", &fixed]);
     let report = f.json(&["catalog", "query", "--id", &fixed, "--json"]);
     assert_eq!(

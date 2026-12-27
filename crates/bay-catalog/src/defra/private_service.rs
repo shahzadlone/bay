@@ -198,6 +198,12 @@ fn private_defra_scoped_projection() -> Result<()> {
                     current: 3,
                     changed: 2,
                     unavailable: 1,
+                    revision: Some(crate::ProfileRevision {
+                        approved: "a".repeat(64),
+                        head: crate::ProfileHead::Published {
+                            sha256: "b".repeat(64),
+                        },
+                    }),
                 }),
                 recovery: Some(crate::Recovery {
                     latest: "origin".into(),
@@ -210,6 +216,7 @@ fn private_defra_scoped_projection() -> Result<()> {
         let pending = preview(root, &journal::read(root, true, None)?)?;
         assert_eq!(pending.missing_recovery, 1);
         assert_eq!(pending.missing_profiles, 1);
+        assert_eq!(pending.missing_profile_revisions, 1);
         assert_eq!(
             (
                 pending.missing,

@@ -397,6 +397,20 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
                     "  Profiles: {} pinned; followed heads: {} current, {} changed, {} unavailable",
                     p.pinned, p.current, p.changed, p.unavailable
                 );
+                if let Some(revision) = p.revision {
+                    println!("    Approved SHA-256: {}", revision.approved);
+                    match revision.head {
+                        journal::ProfileHead::Published { sha256 } => {
+                            println!("    Published SHA-256: {sha256}")
+                        }
+                        journal::ProfileHead::Pinned {} => {
+                            println!("    Fixed revision; no head followed")
+                        }
+                        journal::ProfileHead::Unavailable {} => {
+                            println!("    Published head unavailable")
+                        }
+                    }
+                }
             } else if options.profile_review {
                 println!("  Profiles not sampled");
             }

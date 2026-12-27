@@ -137,6 +137,7 @@ pub(crate) struct Preview {
     pub missing_barrier: usize,
     pub missing_recovery: usize,
     pub missing_profiles: usize,
+    pub missing_profile_revisions: usize,
 }
 
 fn plan_id(snapshot: &Snapshot, pending: &[&Document]) -> Result<String> {
@@ -166,7 +167,11 @@ pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
         git: Option<serde::de::IgnoredAny>,
         barrier: Option<serde::de::IgnoredAny>,
         recovery: Option<serde::de::IgnoredAny>,
-        profiles: Option<serde::de::IgnoredAny>,
+        profiles: Option<ProfileSample>,
+    }
+    #[derive(Deserialize)]
+    struct ProfileSample {
+        revision: Option<serde::de::IgnoredAny>,
     }
 
     let pending = gaps(root, snapshot, None)?;
@@ -174,6 +179,7 @@ pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
     let mut missing_barrier = 0;
     let mut missing_recovery = 0;
     let mut missing_profiles = 0;
+    let mut missing_profile_revisions = 0;
     for document in &pending {
         // Count the actual historical records, not just the latest per workspace.
         let record: Saved = serde_json::from_str(&document.record)?;
@@ -181,6 +187,12 @@ pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
         missing_barrier += usize::from(record.observation.barrier.is_some());
         missing_recovery += usize::from(record.observation.recovery.is_some());
         missing_profiles += usize::from(record.observation.profiles.is_some());
+        missing_profile_revisions += usize::from(
+            record
+                .observation
+                .profiles
+                .is_some_and(|p| p.revision.is_some()),
+        );
     }
     Ok(Preview {
         plan_id: plan_id(snapshot, &pending)?,
@@ -190,6 +202,7 @@ pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
         missing_barrier,
         missing_recovery,
         missing_profiles,
+        missing_profile_revisions,
     })
 }
 
