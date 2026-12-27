@@ -29,8 +29,8 @@ INIT = b'''#!/bin/sh
 set -eu
 trap 'echo pair-init-exit=$?; poweroff -f' EXIT
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
-if test -x /status && test "${1:-}" != switched; then
-    # The read-only Git observer needs a pivotable root, not initial ramfs.
+if test -x /usr/bin/bwrap && test "${1:-}" != switched; then
+    # Process sandboxes need a pivotable root, not initial ramfs.
     mount -t tmpfs -o size=640m tmpfs /mnt
     for path in /*; do
         test "$path" = /mnt || cp -a "$path" /mnt/
@@ -61,8 +61,20 @@ chown 1000:1000 /scratch
 echo 'proof:x:1000:1000::/scratch:/bin/sh' >> /etc/passwd
 cd /scratch
 su -s /bin/sh proof -c 'export LD_LIBRARY_PATH=/lab HOME=/scratch BAY_HOME=/scratch/state; exec /probe --ignored --exact transport::tests::guests::projection --nocapture'
-if test -x /accounts-test; then
+if test -x /usr/bin/bwrap; then
     /ldconfig -X -i -f /dev/null /lab
+    mkdir -m 755 -p /usr/include
+    # Keep Alpine's musl build outside the Process barrier's merged /usr.
+    mv /usr/lib/libncursesw.so.6* /lib/
+    mv /usr/lib64/libncursesw.so.6 /usr/lib/
+fi
+if test -x /accounts-test; then
+    mount -t cgroup2 none /sys/fs/cgroup
+    mkdir -p /dev/pts
+    mount -t devpts -o mode=0620,ptmxmode=0666 devpts /dev/pts
+    group=/sys/fs/cgroup/owner
+    mkdir "$group"
+    chown 1101:1101 "$group" "$group/cgroup.procs" "$group/cgroup.threads"
     mkdir /accounts
     mount -t tmpfs -o size=128m,mode=0711 tmpfs /accounts
     cd /accounts
@@ -71,12 +83,17 @@ if test -x /accounts-test; then
     mkdir operator builder operator-state builder-state
     chown 1101:1101 operator operator-state
     chown 1102:1102 builder builder-state
+    # Only the trusted operator enters the delegated subtree.
+    echo $$ > "$group/cgroup.procs"
     su -s /bin/sh bayowner -c 'exec /accounts-test prepare' </dev/null
+    echo $$ > /sys/fs/cgroup/cgroup.procs
     workspace=$(cat operator/identity)
     test "${#workspace}" = 36
     case "$workspace" in *[!0-9a-f-]*) exit 1;; esac
     su -s /bin/sh bayother -c "exec /accounts-test separate $workspace" </dev/null
+    echo $$ > "$group/cgroup.procs"
     su -s /bin/sh bayowner -c "exec /accounts-test verify $workspace" </dev/null
+    echo $$ > /sys/fs/cgroup/cgroup.procs
     cd /scratch
     umount /accounts
     echo ACCOUNTS-OK
@@ -91,13 +108,6 @@ if test -x /placement; then
     su -s /bin/sh proof -c 'export LD_LIBRARY_PATH=/lab HOME=/placement-home; exec /placement'
 fi
 if test -x /status; then
-    # The helpers run with a cleared environment. Prefer glibc's libraries
-    # without changing any Alpine library or symlink.
-    /ldconfig -X -i -f /dev/null /lab
-    # The Process observer sees merged /usr, never the guest's raw root.
-    mkdir -m 755 -p /usr/include
-    mv /usr/lib/libncursesw.so.6* /lib/
-    mv /usr/lib64/libncursesw.so.6 /usr/lib/
     cp -p /bin/busybox /usr/bin/busybox
     ln -s busybox /usr/bin/sh
     cp -p /lib/ld-musl-x86_64.so.1 /usr/lib/
@@ -121,8 +131,8 @@ def assemble(lab, args):
     binaries = {'node': args.node, 'probe': args.probe, 'bay': args.bay, 'vera': args.vera}
     if args.accounts:
         binaries['accounts-test'] = ROOT / 'tests/pair/accounts.sh'
-        binaries['usr/bin/cp'] = Path('/usr/bin/cp')
-        binaries['ldconfig'] = Path('/usr/bin/ldconfig')
+        for name in ('cp', 'true'):
+            binaries['usr/bin/' + name] = Path('/usr/bin') / name
         for name in ('libacl.so.1', 'libattr.so.1'):
             binaries['lab/' + name] = Path('/usr/lib') / name
     if args.replica:
@@ -130,8 +140,9 @@ def assemble(lab, args):
     if args.placement:
         binaries['placement'] = args.placement
     if args.pinc:
-        binaries.update(pinc=args.pinc, status=ROOT / 'tests/pair/status.sh',
-                        ldconfig=Path('/usr/bin/ldconfig'))
+        binaries.update(pinc=args.pinc, status=ROOT / 'tests/pair/status.sh')
+    if args.pinc or args.accounts:
+        binaries['ldconfig'] = Path('/usr/bin/ldconfig')
         for name in ('bwrap', 'bash'):
             binaries['usr/bin/' + name] = Path('/usr/bin') / name
         for name in ('libcap.so.2', 'libgcc_s.so.1', 'libreadline.so.8', 'libc.so.6'):
@@ -153,7 +164,7 @@ def assemble(lab, args):
         archive = builder['Newc'](out)
         for name in ['lab', 'lib64']:
             archive.add(name, stat.S_IFDIR | 0o755)
-        if args.pinc:
+        if args.pinc or args.accounts:
             archive.add('usr/lib64', stat.S_IFDIR | 0o755)
         for name, path in binaries.items():
             with path.open('rb') as src:
@@ -427,7 +438,8 @@ def run(lab, args):
         exchange(lab, processes, args)
         if args.accounts:
             lab.note('separate-accounts', guests=2, own_registry='verified',
-                     other_registry='refused', original='unchanged', draft='verified')
+                     other_registry='refused', original='unchanged', draft='verified',
+                     supervisor='same-scope', foreign_socket='inaccessible', stopped=True)
             print('Two guest accounts per kernel: private originals, Drafts and histories checked.')
         if args.replica:
             lab.note('native-merge', same_document=True, same_cid=True, stopped_delivery=True)

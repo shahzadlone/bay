@@ -35,12 +35,15 @@ UIDs, each with a private home and a separate registry under a common
 administrator-owned parent. Both use the same Bay binary and workspace
 name. Both must save and verify their own checkpoints. Even with the
 operator's exact UUID and registry path, the other account must lack file
-access and fail verification. The operator then checks the original,
-private edit, synthetic home canary and saved point again.
+access and fail verification. During that check the operator has an
+offline Process supervisor running. The other UID must lack access to
+its socket path and delegated cgroup controls. The operator checks
+the same scope, stops the workspace, verifies the original, private
+edit, home canary and saved point, then runs a second confined command.
 
 The test never creates accounts on the laptop. It exercises Linux
-filesystem permissions, not separate desktop sessions, human presence,
-protected service sockets or safety from programs running as the operator.
+filesystem and socket-path permissions, not separate desktop sessions,
+human presence, inherited handles or safety from programs running as the operator.
 
 ## Configure tools, not copies of your entire home
 

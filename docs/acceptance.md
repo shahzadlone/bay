@@ -6,6 +6,21 @@
 
 ## Development checks outside the frozen kit
 
+**D0/D4 · Active operator scope (Partial).** Linux debug
+`abc995907d5f3cb7a0786a39370eece967e8f6588ee866c2dbf5e43de6d39027`.
+`rust-pair.py --accounts` initially exposed a profile launch failure
+below an administrator-owned `0711` parent. After the traversal fix,
+both Q35 guests ran offline Process commands before Start and after Stop.
+During the running supervisor, the other UID had no access to the socket
+path or write permission on the delegated `cgroup.procs`. The owner
+rechecked the same scope, stopped, matched the returned ID to the latest
+operator Stop, verified that point, the earlier manual save and the full
+history, then read both edits inside the next confined command. The
+original and canary were unchanged. Repeated with `--pinc`: five direct
+polls and both refusal controls passed; guests shut down. No active
+agent terminal or same-UID separation claim. 20 profile and ten focused
+Draft tests passed, including search-only traversal and link refusal.
+
 **D0/D4 · Separate registry owners (Partial).** Linux debug
 `41532467824ece3d6809005b11cf5372fbb9b6fb77f7847a7b40ce36df02ba9c`.
 [Two Q35 guests](reference/rust.md#two-guest-network-drill) with

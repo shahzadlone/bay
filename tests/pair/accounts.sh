@@ -30,13 +30,26 @@ save() {
 case "$1" in
     prepare)
         /bay init >/dev/null
+        printf '[lifecycle]\non_empty="keep"\n' >"$BAY_HOME/defaults.toml"
         mkdir original
         echo initial >original/note
         echo synthetic >sandbox-canary.txt
         workspace=$(/bay enroll separate --from "$HOME/original" --network off --quiesced --yes 2>review) || { tail -1 review >&2; exit 1; }
         echo "$workspace" >identity
-        echo private >"$BAY_HOME/workspaces/$workspace/project/note"
+        ws=$BAY_HOME/workspaces/$workspace
         save "$workspace"
+        /bay exec "$workspace" -- /usr/bin/bash -ec '
+            test "$PWD" = /work/repo
+            test "$HOME" = /home/dev
+            test ! -e /accounts
+            test "$(<note)" = initial
+            echo private >note
+            echo home >"$HOME/private"
+        '
+        /bay start "$workspace"
+        test -S "$ws/control.sock"
+        cat "$ws/scope" >running
+        /bay terminals --id "$workspace" >/dev/null
         ;;
     separate)
         # Positive control: the same executable and operations work here.
@@ -47,7 +60,10 @@ case "$1" in
         for path in /accounts/operator /accounts/operator-state; do
             test ! -x "$path" && test ! -w "$path" || exit 1
         done
+        test ! -w /sys/fs/cgroup/owner/cgroup.procs
         for path in /accounts/operator/sandbox-canary.txt /accounts/operator/original/note \
+            /accounts/operator-state/workspaces/"$2"/control.sock \
+            /accounts/operator-state/workspaces/"$2"/home/private \
             /accounts/operator-state/workspaces/"$2"/project/note \
             /accounts/operator-state/workspaces/"$2"/history/index; do
             test ! -r "$path" && test ! -w "$path" || exit 1
@@ -64,7 +80,27 @@ case "$1" in
         test "$workspace" = "$2"
         test "$(cat sandbox-canary.txt)" = synthetic
         test "$(cat original/note)" = initial
-        test "$(cat "$BAY_HOME/workspaces/$workspace/project/note")" = private
+        ws=$BAY_HOME/workspaces/$workspace
+        test -S "$ws/control.sock"
+        test "$(cat running)" = "$(cat "$ws/scope")"
+        /bay terminals --id "$workspace" >/dev/null
+        reply=$(/bay stop "$workspace")
+        stopped=${reply##* }
+        test "${#stopped}" = 36
+        case "$stopped" in *[!0-9a-f-]*) exit 1;; esac
+        test ! -e "$ws/control.sock" && test ! -e "$ws/scope" || exit 1
+        test "$(cat "$ws/project/note")" = private
+        test "$(cat "$ws/home/private")" = home
+        test "$(cat original/note)" = initial
+        /bay checkpoint list --latest --id "$workspace" >latest
+        grep -q '^ *"id": *"'"$stopped"'"' latest
+        grep -q '"cause": *"stop"' latest
+        grep -q '"reason": *"operator"' latest
+        /bay checkpoint verify "$stopped" --id "$workspace" >/dev/null
         verify "$workspace"
+        /bay exec "$workspace" -- /usr/bin/bash -ec '
+            test "$(<note)" = private
+            test "$(<"$HOME"/private)" = home
+        '
         ;;
 esac
