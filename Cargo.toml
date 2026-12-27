@@ -13,6 +13,7 @@ version = "0.1.0"
 publish = false
 
 [workspace.dependencies]
+diffy = "0.5.2"
 flate2 = "1"
 wyhash-final4 = { version = "0.2.2", default-features = false, features = ["wyhash64"] }
 thiserror = "2"

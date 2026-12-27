@@ -162,6 +162,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay apply [--from current|POINT] [--path FILE] [-n [--diff] | --confirm PLAN]
   bay absorb [--path FILE] [-n [--diff] | --confirm PLAN]
   bay resolve | undo                     review before writing
+  bay resolve suggest                    prepare a private three-way text candidate
   bay exchange enable|disable [-n | --confirm PLAN]
   bay exchange receipts [PLAN_ID]         inspect local Apply, Absorb and Undo outcomes
   bay config explain [--sources | entry | barrier | SECTION.FIELD]  settings and inheritance

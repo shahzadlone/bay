@@ -342,6 +342,12 @@ pub(crate) fn run(
     args: &[String],
     policy: Option<&dyn crate::BeforeWrite>,
 ) -> Result<Option<String>> {
+    if let [cmd, sub, rest @ ..] = args {
+        if cmd == "resolve" && sub == "suggest" {
+            crate::merge::suggest(ws, host, rest, policy)?;
+            return Ok(None);
+        }
+    }
     let mut args = Args::try_parse_from(args)?;
     let (store, mut state) = Store::load(ws)?;
     if state.host != host {

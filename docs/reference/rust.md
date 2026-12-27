@@ -314,6 +314,23 @@ After a batch controller crashes, emergency shutdown waits up to three seconds f
 
 **Emergency stop from a trusted host terminal:** `bay emergency-stop NAME` stops a terminal, `bay exec` or adapter command in that workspace without a Stop checkpoint. `bay emergency-stop --all` also covers registered Trials. Check `BAY_HOME` first. Stop new launches: this is a sweep, not a persistent lockout. Bay asks each reachable controller to stop its own workload, then checks workspace release and scope removal. The report lists UUIDs; nonzero means shutdown was not fully verified. An absent or invalid entry does not prevent other valid entries from being checked. An interrupted adapter run reports `cancelled` without a Stop checkpoint; saved files are not rolled back. This does not stop external agents, other registries or legacy guests. For a VM in custody, use its individual stop command.
 
+**Generate a three-way candidate.** Use a stopped Draft with exchange enabled. Prepare a new private directory outside the registry and all projects. Put the exact last agreed file in `base` there. Do not create `result`. For example, with a trusted matching copy in `$HOME/private-backup/parser.rs`:
+
+```sh
+stage=$(mktemp -d "$HOME/bay-merge.XXXXXXXX")
+cp "$HOME/private-backup/parser.rs" "$stage/base"
+bay resolve suggest --direction apply --path src/parser.rs --merge-dir "$stage" -n
+# Review the inputs, output path and overlaps, then substitute the suggestion_id.
+bay resolve suggest --direction apply --path src/parser.rs --merge-dir "$stage" --confirm SUGGESTION_ID
+# Inspect and edit "$stage/result" in a trusted editor.
+bay resolve --direction apply --path src/parser.rs --choice merge --merge-dir "$stage" -n --diff
+bay apply --confirm PLAN_ID
+```
+
+The first approval creates only a new private **plaintext** `result`. It cannot be used for Apply or Absorb. Non-overlapping line edits are combined automatically. With `overlaps: true`, resolve the marked sections in staging: `ours` is the **destination**, `theirs` the **incoming** version. Never copy an unreviewed suggestion directly into either tree. Check the final diff even with no overlaps. Recheck both inputs if they changed while you edited. Bay never overwrites an existing `result`. Keep the directory private through transfer, then remove it when you no longer need it.
+
+Use `absorb` throughout to target the Draft, or `--from POINT` on both suggestion calls and the Resolve review to take input from a saved Draft. Suggestion inputs must each have at most 4096 lines, no conflict markers and satisfy the text limits below. For larger line counts, prepare the result manually.
+
 **Manual text merge.** For a stopped Draft, review `bay apply -n` or `bay absorb -n`. In a separate private directory (0700, outside the workspace and host project), put the last agreed file in `base` and your manually edited combination in `result`. Use a trusted copy or extract a matching checkpoint. Compare both sides yourself; Bay checks the base digest, not whether your edit is correct.
 
 ```sh

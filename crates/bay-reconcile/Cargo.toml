@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+diffy.workspace = true
 thiserror.workspace = true
 clap.workspace = true
 rustix.workspace = true
