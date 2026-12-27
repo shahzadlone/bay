@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""Kill only disposable GDB-launched peer imports at three publication boundaries."""
+"""Exercise peer file writes, deletions and Undo in isolated disposable registries."""
 import argparse
 import json
 import os
@@ -17,14 +17,18 @@ CUTS = {
 }
 
 
-def exercise(bay, base, live, cut, change=False):
-    assert not (live and change)
+def exercise(bay, base, live, cut, change=None):
+    assert change in (None, 'create', 'replace', 'delete') and not (live and change)
+    label = change or ('Live' if live else 'Draft')
     state = base / 'registry'
     env = {'BAY_HOME': str(state), 'HOME': str(base), 'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}
     source = base / 'source'
     (source / 'share').mkdir(parents=True)
-    payload = b'approved\x00' * 1024
-    (source / 'share/report').write_bytes(payload)
+    previous = b'original\x00' * 512 if change in ('replace', 'delete') else None
+    payload = None if change == 'delete' else b'approved\x00' * 1024
+    initial = previous if change else payload
+    if initial is not None:
+        (source / 'share/report').write_bytes(initial)
 
     def run(*args):
         result = subprocess.run([bay, *args], env=env, cwd=source, text=True, capture_output=True, timeout=10)
@@ -50,6 +54,17 @@ def exercise(bay, base, live, cut, change=False):
     (project / 'share').mkdir()
     (project / 'other').write_bytes(b'keep')
     incoming = project / 'share/report'
+    if previous is not None:
+        incoming.write_bytes(previous)
+        incoming.chmod(0o640)
+
+    def check_file(path, applied):
+        expected = payload if applied else previous
+        if expected is None:
+            assert not os.path.lexists(path)
+        else:
+            assert not path.is_symlink() and path.read_bytes() == expected
+            assert path.stat().st_mode & 0o777 == (0o600 if applied else 0o640)
     for owner, peer, direction in [(sender, receiver, 'out'), (receiver, sender, 'in')]:
         with (state / 'workspaces' / owner / 'bay.toml').open('a') as config:
             config.write(f'''
@@ -69,16 +84,26 @@ ttl_seconds = 300
         token = run(*refresh, '-n').split('Review ID: ')[1].split()[0]
         run(*refresh, '--confirm', token)
     if change:
-        (state / 'workspaces' / sender / 'project/share/report').unlink()
-        absent = run('checkpoint', '--id', sender)
-        offer = read('peer', '--id', sender, 'change', receiver, 'review', absent, 'origin')
+        result = state / 'workspaces' / sender / 'project/share/report'
+        if payload is None:
+            result.unlink()
+        else:
+            result.write_bytes(payload)
+        point = run('checkpoint', '--id', sender)
+        offer = read('peer', '--id', sender, 'change', receiver, 'review', 'origin', point)
+        assert offer['change']['operation'] == change and 'old_hex' not in offer
     else:
         offer = read('peer', '--id', sender, 'file', receiver, 'review', 'origin')
     ticket = offer['exchange_id']
     run('peer', '--id', sender, 'release', receiver, ticket, '--confirm', offer['plan_id'])
     accept = ('peer', '--id', receiver, 'accept-change' if change else 'accept-file', sender, ticket)
     review = read(*accept, '-n')
-    assert bytes.fromhex(review['new_hex' if change else 'hex']) == payload
+    if change:
+        assert review['review']['operation'] == change
+        assert review.get('old_hex') == (None if previous is None else previous.hex())
+        assert review.get('new_hex') == (None if payload is None else payload.hex())
+    else:
+        assert bytes.fromhex(review['hex']) == payload
     assert 'undo_preview' not in review
     if cut == 'lost-output':
         history = state / 'workspaces' / receiver / 'history'
@@ -88,29 +113,33 @@ ttl_seconds = 300
         manifest.rename(held)
         confirm = [bay, *accept, '--confirm', review['plan_id']]
         denied = subprocess.run(confirm, cwd=source, env=env, capture_output=True, timeout=10)
-        assert denied.returncode > 0 and not incoming.exists() and not (history / 'capture').exists()
+        assert denied.returncode > 0 and not (history / 'capture').exists()
+        check_file(incoming, False)
         held.rename(manifest)
         assert review['review']['before_save'] is None
         obj, = (history / 'objects').iterdir()
         obj.rename(held)
         for args in ([bay, *accept, '-n'], confirm):
             denied = subprocess.run(args, cwd=source, env=env, capture_output=True, timeout=10)
-            assert denied.returncode > 0 and not incoming.exists() and not (history / 'capture').exists()
+            assert denied.returncode > 0 and not (history / 'capture').exists()
+            check_file(incoming, False)
         held.rename(obj)
         with open('/dev/full', 'wb') as out:
             lost = subprocess.run(confirm, cwd=source, env=env, stdout=out, stderr=subprocess.PIPE,
                                   text=True, timeout=10)
         records = read('checkpoint', 'receipts', '--id', receiver)
-        assert len(records) == 1 and lost.returncode == 1 and incoming.read_bytes() == payload
+        assert len(records) == 1 and lost.returncode == 1
+        check_file(incoming, True)
         preview = f"bay restore --undo {records[0]['id']} -n --id {receiver}"
         assert preview in lost.stderr and 'Receipt acknowledged' in lost.stderr, lost.stderr
         assert ('Reopen the replaced host folder' in lost.stderr) == live
         assert 'approved' not in lost.stderr and 'share/report' not in lost.stderr
-        assert payload.hex()[:16] not in lost.stderr
+        assert all(data.hex()[:16] not in lost.stderr for data in (previous, payload) if data)
         plan = read(*preview.split()[1:])
         run('restore', '--id', receiver, '--undo', records[0]['id'], '--confirm', plan['plan_id'])
-        assert not incoming.exists() and (project / 'other').read_bytes() == b'keep'
-        print('Live' if live else 'Draft', cut, 'recovered Undo after confirmed receipt')
+        check_file(incoming, False)
+        assert (project / 'other').read_bytes() == b'keep'
+        print(label, cut, 'recovered Undo after confirmed receipt')
         return
     prior = set(state.iterdir())
     command = ['gdb', '-nx', '-batch', '-iex', 'set auto-load off', '-ex', 'set confirm off',
@@ -121,7 +150,7 @@ ttl_seconds = 300
         raise RuntimeError((result.stdout, result.stderr))
     assert set(state.iterdir()) == prior, 'a scratch copy survived outside capture recovery'
     applied = cut != 'before-swap'
-    assert incoming.exists() == applied
+    check_file(incoming, applied)
     history = state / 'workspaces' / receiver / 'history'
     stage = history / 'restore-stage'
     interrupted = cut in ('before-swap', 'after-swap')
@@ -129,9 +158,7 @@ ttl_seconds = 300
     assert stage.exists() == interrupted
     if stage.exists():
         assert (stage / 'other').read_bytes() == b'keep'
-        assert (stage / 'share/report').exists() != applied
-    assert (incoming if applied else stage / 'share/report').read_bytes() == payload
-    if stage.exists():
+        check_file(stage / 'share/report', not applied)
         hold = history.parent / 'transfer.hold'
         hold.write_text('test')
         checkpoint = [bay, 'checkpoint', '--id', receiver]
@@ -160,10 +187,12 @@ ttl_seconds = 300
             assert 'No file written this time' in lost.stderr
             assert ('Receipt acknowledged' in lost.stderr) == committed
             assert ('Review only' in lost.stderr) != committed
-            assert payload.hex()[:16] not in lost.stderr and 'share/report' not in lost.stderr
-            assert not incoming.exists() and read(*receipts) == saved
+            assert 'share/report' not in lost.stderr
+            assert all(data.hex()[:16] not in lost.stderr for data in (previous, payload) if data)
+            check_file(incoming, False)
+            assert read(*receipts) == saved
         assert read('peer', '--id', receiver, 'list', sender)[0]['state'] == 'received'
-        print('Live' if live else 'Draft', cut, 'acknowledged after Undo without re-import')
+        print(label, cut, 'acknowledged after Undo without re-import')
         return
     reply = read(*accept, '--confirm', fresh['plan_id'])
     assert reply['state'] == 'received'
@@ -178,12 +207,13 @@ ttl_seconds = 300
     assert [point['id'] for point in points if point['protected']] == ['origin']
     saved = read(*receipts)
     assert len(saved) == 1 and saved[0]['id'] == reply['undo_receipt']
-    assert incoming.read_bytes() == payload and incoming.stat().st_mode & 0o777 == 0o600
+    check_file(incoming, True)
     undo = ('restore', '--id', receiver, '--undo', reply['undo_receipt'])
     run(*undo, '--confirm', read(*undo, '-n')['plan_id'])
-    assert not incoming.exists() and (project / 'other').read_bytes() == b'keep'
+    check_file(incoming, False)
+    assert (project / 'other').read_bytes() == b'keep'
     run('checkpoint', 'verify', '--all', '--id', receiver)
-    print('Live' if live else 'Draft', cut, 'recovered, one import and reversible receipt')
+    print(label, cut, 'recovered, one import and reversible receipt')
 
 
 if __name__ == '__main__':
@@ -193,7 +223,7 @@ if __name__ == '__main__':
     if not __debug__ or os.getuid() == 0 or os.geteuid() == 0:
         parser.error('run unprivileged with Python assertions enabled')
     os.umask(0o077)
-    for mode, change in ((False, False), (True, False), (False, True)):
+    for mode, change in ((False, None), (True, None), (False, 'create'), (False, 'replace'), (False, 'delete')):
         for stage in CUTS:
             with tempfile.TemporaryDirectory(prefix='bay-peer-cut-', dir='/tmp') as temp:
                 exercise(args.bay.resolve(strict=True), Path(temp), mode, stage, change)

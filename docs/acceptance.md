@@ -23,9 +23,13 @@ the Process shell and `revised` in the sender.
   helper. Tested wrong bases, sibling edits, aliases, links, expiry and
   revocation, empty replacement versus deletion, exact byte limits and
   dropped decision after Undo for each operation.
-- Queue and channel PTYs, `rust-trials.py`, `rust-peer-crash.py` (15
-  cases), Clippy and Dylint passed. Process interruption covered existing
-  Live/Draft file adds and Draft change creation, not destructive changes.
+- Queue and channel PTYs, `rust-trials.py`, Clippy and Dylint passed.
+  `python3 -IBu scripts/rust-peer-crash.py --bay target/debug/bay`
+  passed all 25 cases, covering Live/Draft file additions and Draft
+  change creation, replacement and deletion. Interrupted before and
+  after swap, before acknowledgment, and lost output after commit or
+  Undo. Recovered original bytes and mode `0640` on both destructive
+  paths. Acknowledgment after Undo did not reapply the change.
   Requires stopped, fenced trees. No atomic multi-file change, automatic
   publication, Live mutation through change sets or remote transport.
 
