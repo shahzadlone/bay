@@ -14,6 +14,7 @@ struct Writer {
     id: Uuid,
     root: WriterRoot,
     live: bool,
+    observed: bool,
 }
 
 pub(crate) struct WriterRoot<P = PathBuf> {
@@ -80,10 +81,22 @@ fn registry(root: &Path, group: &Group) -> Result<Vec<Writer>> {
             .workspace
             .source
             .ok_or_else(|| Error::Refused("missing writer source".into()))?;
+        // Keep matching configured paths and possible aliases even when
+        // the current occupant is no longer the authorized original.
+        let enrolled = if live {
+            bay_history::original_directory(&ws, &path).ok()
+        } else {
+            bay_reconcile::observe_original(&ws, &path).ok()
+        };
+        let root = WriterRoot::new(path);
+        let observed = enrolled
+            .and_then(|dir| dir.metadata().ok())
+            .is_some_and(|m| root.object == Some((m.dev(), m.ino())));
         writers.push(Writer {
             id: cfg.id,
-            root: WriterRoot::new(path),
+            root,
             live,
+            observed,
         });
     }
     require!(found == group.members.len(), "group member unavailable");
@@ -118,7 +131,7 @@ pub(super) fn inspect<'a>(root: &Path, group: &'a Group) -> Result<Report<'a>> {
             } else {
                 "reviewed_exchange"
             },
-            root_observed: current.root.object.is_some(),
+            root_observed: current.observed,
             shared_with,
             outside_selection,
         });
@@ -134,7 +147,7 @@ pub(super) fn inspect<'a>(root: &Path, group: &'a Group) -> Result<Report<'a>> {
             "unknown"
         },
         writers,
-        roots_complete: declared.iter().all(|w| w.root.object.is_some()),
+        roots_complete: declared.iter().all(|w| w.observed),
         move_supported: false,
         unknown: [
             "external_writers",

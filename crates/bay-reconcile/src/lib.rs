@@ -252,6 +252,20 @@ pub fn ensure_ready(ws: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Observe the enrolled root without contending with an active exchange.
+/// This neither locks the pair nor authorizes reads or writes to its contents.
+pub fn observe_original(ws: &Path, host: &Path) -> Result<File> {
+    let (_, state) = Store::load(ws)?;
+    if state.host != host {
+        return Err(Error::Unsafe("host differs from original enrollment"));
+    }
+    let root = open_root(host)?;
+    if identity(&root)? != state.host_identity {
+        return Err(Error::Unsafe("replaced or moved exchange root"));
+    }
+    Ok(root)
+}
+
 /// Reconfirm a previously seeded host without reading its files or resetting
 /// the common base. A moved tree must not inherit an old exchange approval.
 pub fn check_pair(ws: &Path, host: &Path) -> Result<u64> {

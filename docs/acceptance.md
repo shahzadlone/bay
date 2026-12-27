@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Registered writers (Partial).** Debug host
+`105c418c63d051ab08d7d8255b36f0f07b6171faede1bea59796e0070e439e6b`:
+two group tests, one adapter test and reconcile/CLI Clippy and Dylint
+passed. Live and exchange observations under a held directory lock
+distinguished replacement, symlink and return of the enrolled folder.
+Nested warnings survived replacement. Not proof against inode reuse,
+external activity or a change after inspection.
+
 **D5 · Encrypted copy preview (Partial).** Debug host
 `d45d380142c01347e5c56f61f0e6c2e8ce49d4a194f3c4717ceb0d309139b7e7`:
 20 transfer, two adapter cases, transfer/CLI Clippy and Dylint passed.

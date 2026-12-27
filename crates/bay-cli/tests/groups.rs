@@ -1300,6 +1300,46 @@ fn shared_exchange_references_are_redacted_and_not_a_writer_census() {
 }
 
 #[test]
+fn writer_observation_follows_enrollment_not_a_reused_path() {
+    for mode in ["--live", "--allow-exchange"] {
+        let h = Host::new();
+        let original = h.dir.path().join("private-original");
+        let saved = h.dir.path().join("moved");
+        let create = || fs::DirBuilder::new().mode(0o700).create(&original).unwrap();
+        create();
+        let id = h.ok(&[
+            "enroll",
+            "alpha",
+            "--from",
+            "private-original",
+            mode,
+            "--quiesced",
+            "--yes",
+        ]);
+        h.create(&id);
+        let check = |expected| {
+            let report = h.group(&["writers", "space"]);
+            assert_eq!(report["roots_complete"], expected);
+            assert_eq!(report["writers"][0]["root_observed"], expected);
+            assert_eq!(report["writer_closure"], "unknown");
+            assert!(!report.to_string().contains("private-original"));
+        };
+        let lock = fs::File::open(&original).unwrap();
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+        check(true);
+        fs::rename(&original, &saved).unwrap();
+        create();
+        check(false);
+        fs::remove_dir(&original).unwrap();
+        std::os::unix::fs::symlink(&saved, &original).unwrap();
+        check(false);
+        fs::remove_file(&original).unwrap();
+        fs::rename(&saved, &original).unwrap();
+        check(true);
+    }
+}
+
+#[test]
 fn writer_review_distinguishes_nested_targets_from_private_copies() {
     let h = Host::new();
     let parent = h.dir.path().join("private-root");
@@ -1360,6 +1400,13 @@ fn writer_review_distinguishes_nested_targets_from_private_copies() {
     }
     fs::rename(&sub, parent.join("missing")).unwrap();
     assert_eq!(h.group(&["writers", "space"])["roots_complete"], false);
+    fs::create_dir(&sub).unwrap();
+    let changed = h.group(&["writers", "space"]);
+    assert_eq!(changed["roots_complete"], false);
+    for row in changed["writers"].as_array().unwrap() {
+        assert_eq!(row["root_observed"], row["member"] == first);
+        assert_eq!(row["shared_with"].as_array().unwrap().len(), 1);
+    }
     fs::write(
         h.root.join("workspaces").join(&second).join("bay.lock"),
         "not a lock",
