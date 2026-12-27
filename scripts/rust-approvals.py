@@ -95,6 +95,14 @@ def exercise(bay, base):
         proposal = json.loads(run('config', 'explain', 'checkpoints.retain'))
         assert proposal['migration_required'] and proposal['candidate'] == 1
         assert proposal['source'] == 'defaults.toml' and proposal['lower_retention_next_save']['candidate']
+        for provider, image, flag in [('microvm', 'a'*64, '--image'), ('fullvm', 'b'*64, '--image'),
+                                      ('gvisor', 'sha256:'+'d'*64, '--oci'), ('process', 'a'*64, None),
+                                      ('container', 'c'*64, None), ('microvm', 'F'*64, None),
+                                      ('unknown', '--confirm', None)]:
+            global_settings.write_text(f'[barrier]\nkind="{provider}"\nimage="{image}"\n')
+            hint = json.loads(run('config', 'explain', 'barrier'))['migration']
+            assert hint['target_args'] == (['--barrier', provider, flag, image] if flag else None)
+            assert (hint['needs_shell_override'] is None) == (flag is None)
         global_settings.write_text('broken = [')
         assert json.loads(run('plan'))['migration_required'] is None
     finally:

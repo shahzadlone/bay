@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R3 · Settings to migration (Partial).** Linux debug
+`ea81d2f5b1fc97033feed7ffb84a766ca497ed1f56d94006076830f23d5bcc3b`.
+`rust-restricted.py` passed the proposed target arguments to an actual
+Process → Container migration and verified its pre-change archive.
+An unapproved shell proposal did not clear the required startup override.
+Live, manual Full VM and a comment-only change reported their respective
+prerequisites. `rust-approvals.py` covered unsupported names, wrong
+digest types and uninstalled targets. Syntax checks do not qualify a VM.
+
 **W1/R3 · Next open under a proposed migration (Partial).** Linux debug
 `0d1f3ea7668a7c89a992f473bd47ac108e3d9149149eb9a5a8ec41cd4a027bd7`.
 A redirected prompt refused cold Process open both stopped and with an

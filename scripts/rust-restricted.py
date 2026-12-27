@@ -256,11 +256,52 @@ max_ttl_seconds=300
         prefs = state / 'workspaces' / member / 'bay.toml'
         assert tomllib.loads(prefs.read_text())['network'] == {'mode': 'off', 'required': []}
         run(bay, 'config', 'explain', 'network.required', '--id', member)
+    for member, proposal, expected in [
+        (live, f'kind="container"\nimage="{digest}"', ['--barrier', 'container', '--oci', digest]),
+        (container, 'kind="process"', ['--barrier', 'process']),
+        (manual, 'kind="fullvm"\nimage="' + 'f'*64 + '"', ['--barrier', 'fullvm', '--image', 'f'*64]),
+    ]:
+        prefs = state / 'workspaces' / member / 'bay.toml'
+        approved = prefs.read_bytes()
+        try:
+            head, _, section = approved.decode().partition('[barrier]')
+            _, boundary, tail = section.partition('\n[')
+            prefs.write_text(head + '\n[barrier]\n' + proposal + '\n' + boundary + tail)
+            hint = json.loads(run(bay, 'config', 'explain', 'barrier', '--id', member))['migration']
+            assert hint == dict(target_args=expected, needs_draft=member == live,
+                                local_edits=True, needs_shell_override=member == manual)
+        finally:
+            prefs.write_bytes(approved)
     archive = base / 'custom.bay'
     custom = state / 'workspaces' / source
     before = (custom / 'bay.lock').read_bytes()
-    change = [bay, 'migrate', '--id', source, '--barrier', 'container', '--oci', digest,
-              '--key', key, '--out', archive]
+    defaults = state / 'defaults.toml'
+    old = defaults.read_bytes()
+    try:
+        defaults.write_text(f'[barrier]\nkind="container"\nimage="{digest}"\n[entry]\nkind="shell"\n')
+        explanation = json.loads(run(bay, 'config', 'explain', 'barrier', '--id', source))
+        hint = explanation['migration']
+        assert hint == dict(target_args=['--barrier', 'container', '--oci', digest],
+                            needs_draft=False, local_edits=False, needs_shell_override=True)
+        assert 'private-arg' not in str(explanation)
+        assert 'migration' not in json.loads(run(bay, 'config', 'explain', 'entry', '--id', source))
+        prefs = custom / 'bay.toml'
+        previous = prefs.read_bytes()
+        try:
+            head, _, entry = previous.decode().partition('[entry]')
+            _, boundary, tail = entry.partition('\n[')
+            prefs.write_text(head + '\n' + boundary + tail)
+            startup = json.loads(run(bay, 'config', 'explain', 'entry', '--id', source))
+            assert startup['active']['kind'] == 'exec' and startup['candidate']['kind'] == 'shell'
+            local = json.loads(run(bay, 'config', 'explain', 'barrier', '--id', source))['migration']
+            assert local == dict(hint, local_edits=True)
+            prefs.write_bytes(previous + b'\n# cosmetic edit\n')
+            assert json.loads(run(bay, 'config', 'explain', 'barrier', '--id', source))['migration'] == local
+        finally:
+            prefs.write_bytes(previous)
+    finally:
+        defaults.write_bytes(old)
+    change = [bay, 'migrate', '--id', source, *hint['target_args'], '--key', key, '--out', archive]
     run(*change, '-n', denied=True)
     run(*change, '--entry', 'exec', '-n', denied=True)
     shell = [*change, '--entry', 'shell']

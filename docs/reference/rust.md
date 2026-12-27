@@ -900,6 +900,19 @@ For a compatible proposal, `bay config explain --sources` and field
 explanations still show other edits, such as retention and its expiry
 impact. `migration_required: true` means these values cannot be adopted
 by Refresh. Inspection does not verify the proposed image.
+
+For a changed barrier, `bay config explain barrier` also shows
+`migration.target_args`, for example `["--barrier","process"]`. Use
+these arguments with `bay migrate --id UUID --key KEY --out NEW_BACKUP -n`.
+A null target means the provider or digest format is unsupported. Check
+`needs_draft` before leaving Live and `local_edits` before replacing
+any preferences. `needs_shell_override: true` means the **approved**
+startup cannot carry over; consider adding `--entry shell` to both
+preview and confirmation. Other proposed settings aren't adopted by
+this operation. Only the separate migration preview checks the installed
+target and reviews the actual transition. Never execute candidate text
+as a shell command.
+
 On interactive cold open of a Process, Container or gVisor Bay with a
 terminal for stderr, type `open` to keep using the approved barrier;
 Enter cancels. If stderr is redirected, cold `bay` or `bay open`

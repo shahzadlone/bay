@@ -290,6 +290,26 @@ pub(crate) fn overview(ws: &Path, cfg: &Config) -> Result<String> {
     Ok(out)
 }
 
+fn keeps_entry(entry: &config::Entry, target: &str) -> bool {
+    entry.argv.is_empty()
+        && match entry.kind.as_str() {
+            "shell" => target != "fullvm" || entry.cwd == "project:/",
+            "none" => target != "fullvm",
+            _ => false,
+        }
+}
+
+pub(crate) fn guidance(active: &Config, candidate: &Config) -> serde_json::Value {
+    let target = &candidate.barrier;
+    let args = target.migration_args();
+    serde_json::json!({
+        "target_args": args,
+        "needs_draft": active.workspace.original().is_some(),
+        "local_edits": active.digest != candidate.digest,
+        "needs_shell_override": args.is_some().then(|| !keeps_entry(&active.entry, &target.kind)),
+    })
+}
+
 fn prepare_entry(updated: &mut Config, prefs: &mut toml::Table, opt: &Options) -> Result<()> {
     if opt.entry.is_some() {
         updated.entry = config::Entry {
@@ -304,14 +324,8 @@ fn prepare_entry(updated: &mut Config, prefs: &mut toml::Table, opt: &Options) -
             }
         }
     }
-    let entry = &updated.entry;
     require!(
-        entry.argv.is_empty()
-            && match entry.kind.as_str() {
-                "shell" => opt.barrier != "fullvm" || entry.cwd == "project:/",
-                "none" => opt.barrier != "fullvm",
-                _ => false,
-            },
+        keeps_entry(&updated.entry, &opt.barrier),
         "use --entry shell to switch to a project-root terminal; Full VM requires the default shell at project root"
     );
     Ok(())

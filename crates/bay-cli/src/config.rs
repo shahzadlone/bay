@@ -331,6 +331,26 @@ impl Barrier {
         }
     }
 
+    // Describe only supported target syntax. Inspecting proposed settings
+    // must not open a new image or confer approval to use it.
+    pub(crate) fn migration_args(&self) -> Option<Vec<&str>> {
+        let mut args = vec!["--barrier", self.kind.as_str()];
+        if self.private_kernel() {
+            let image = self
+                .image
+                .as_deref()
+                .filter(|id| bay_core::valid_digest(id))?;
+            args.extend(["--image", image]);
+        } else if self.host_toolchain(true) {
+            if let Some(image) = self.image.as_deref() {
+                args.extend(["--oci", image]);
+            }
+        } else {
+            return None;
+        }
+        Some(args)
+    }
+
     pub fn private_kernel(&self) -> bool {
         matches!(self.kind.as_str(), "fullvm" | "microvm")
     }
@@ -1013,12 +1033,16 @@ fn explain_section(
     } else {
         serde_json::Value::Null
     };
-    Ok(serde_json::json!({
+    let mut report = serde_json::json!({
         "id":active.id,"generation":active.generation,"pending":pending,"section":section,"migration_required":migration_required,
         "active":view(active)?,"active_sources":active.origins.as_ref().map(|s|section_sources(section,s)),
         "candidate":view(&candidate)?,"candidate_sources":section_sources(section,candidate.origins.as_ref().unwrap()),
         "without_override":inherited,
-    }))
+    });
+    if migration_required && section == "barrier" {
+        report["migration"] = crate::migration::guidance(active, &candidate);
+    }
+    Ok(report)
 }
 
 pub(crate) fn explain_sources(
