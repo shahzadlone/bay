@@ -157,6 +157,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay peer list PEER_UUID [--pending | --exchange EXCHANGE_ID]   inspect visible local decisions
   bay peer pending [--id ID]                  reviews across enabled local peers, plus gaps
   bay peer file PEER_UUID CHANNEL CHECKPOINT   review one approved saved file
+  bay peer reference PEER_UUID CHANNEL CHECKPOINT   review only its byte count and SHA-256
   bay peer accept-file PEER_UUID EXCHANGE_ID [-n | --confirm PLAN]
   bay peer transform PEER_UUID CHANNEL MODULE < TEXT    review a pinned Wasm projection
   bay peer identity | request|answer|accept|receipt PEER_UUID CHANNEL

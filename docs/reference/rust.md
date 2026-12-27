@@ -2838,6 +2838,43 @@ Unlike `peer channels`, this settles custody. Lock contention alone skips a peer
 
 In `bay -i`, **o** inspects policies only. For a stopped Bay, use **O** or **:peer queue** and read the consequences before pressing **Y**. Only then does Bay run the local pending check. The screen lists unavailable peers first, then directions, exchange IDs and UTC deadlines. An incomplete queue is not an all-clear. Review the named operation separately from the host; checking the queue never releases or accepts an offer. The plain console remains read-only: use the explicit CLI command for this check.
 
+### Compare a checkpoint file without sending it
+
+Use `checkpoint-ref.v1` between two stopped local Drafts. Both operators
+approve the same channel and exact `share/NAME` path. This is an
+alternative to `files.v1`, not permission to request its contents.
+Use the other UUID, `in` on the receiving side and `out` on the sender:
+
+```toml
+[peers]
+direction = "out"
+[[peers.channels]]
+peer = "7fe52cde-0919-45e6-9220-3c1c38a7d122"
+channel = "compare"
+direction = "out"
+type = "checkpoint-ref.v1"
+path = "share/result.txt"
+max_bytes = 256
+ttl_seconds = 600
+review = "each"
+```
+
+```sh
+bay peer --id "$sender" reference "$receiver" compare "$checkpoint"
+bay peer --id "$sender" release "$receiver" "$exchange" --confirm "$release_plan"
+bay peer --id "$receiver" receive "$sender" "$exchange" -n
+bay peer --id "$receiver" receive "$sender" "$exchange" --confirm "$receive_plan"
+```
+
+Review `file_bytes` and `file_sha256`. Compare them with your own copy
+before confirming. `bytes` counts the encoded projection, not file size.
+The controller reads one independent saved project file (up to 32 KiB),
+not the current tree. The offer contains only its length and SHA-256.
+The exchange ID does not grant access to the checkpoint. No file is
+installed, no checkpoint is created and `accept-file` is refused.
+A digest can identify known or guessable content. Never use this channel
+for secrets. The comparison does not establish who authored the file.
+
 ### Offer a saved file to another Draft
 
 A stopped Process **Live** Bay can also receive a file. In that case the recipient's `share` directory is on the host. Use `direction = "in"` on the receiver's `[peers]` and on **every** channel. Use only `files.v1` with `review = "each"` there. A Live Bay cannot send, receive notes or use device status. Ordinary Draft channels remain separate.

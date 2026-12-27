@@ -2,6 +2,7 @@
 """Opt-in action palette rehearsal; only fresh offline Drafts, never start a run."""
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -1513,6 +1514,15 @@ type = "note.v1"
 review = "each"
 max_bytes = 512
 ttl_seconds = 120
+[[peers.channels]]
+peer = "{peer.decode()}"
+direction = "{direction}"
+channel = "compare"
+type = "checkpoint-ref.v1"
+path = "share/report"
+review = "each"
+max_bytes = 256
+ttl_seconds = 120
 ''')
         args = ['config', 'refresh', '--id', actor]
         run(*args, '--confirm', run(*args, '-n').split(b'Review ID: ')[1].split()[0])
@@ -1603,6 +1613,32 @@ ttl_seconds = 120
         args = ['config', 'refresh', '--id', me]
         plan = device(local, *args, '-n').split(b'Review ID: ')[1].split()[0]
         device(local, *args, '--confirm', plan)
+    project = root / 'workspaces' / a.decode() / 'project'
+    (project / 'share').mkdir()
+    saved = project / 'share/report'
+    saved.write_bytes(secret)
+    point = run('checkpoint', '--id', a)
+    saved.write_bytes(b'changed after checkpoint')
+    out = json.loads(run('peer', '--id', a, 'reference', b, 'compare', point))
+    sha = hashlib.sha256(secret).hexdigest()
+    assert out['file_sha256'] == sha and out['file_bytes'] == len(secret)
+    assert 'hex' not in out and 'escaped_text' not in out
+    ref = out['exchange_id']
+    assert ref.encode() not in snapshot(b, b'Visible decisions: 0')
+    run('peer', '--id', a, 'release', b, ref, '--confirm', out['plan_id'])
+    queue = snapshot(b, ref.encode(), b'checkpoint-ref.v1', b'receive -n')
+    for data in (queue, run('peer', 'pending', '--id', b), run('peer', 'list', a, '--exchange', ref, '--id', b)):
+        assert sha.encode() not in data and secret not in data and b'share/report' not in data
+    before = run('checkpoint', 'list', '--id', b)
+    device(env, 'peer', 'accept-file', a, ref, '-n', '--id', b, refused=True)
+    receive = ['peer', '--id', b, 'receive', a, ref]
+    review = json.loads(run(*receive, '-n'))
+    assert review['file_sha256'] == sha and review['path'] == 'share/report'
+    assert not {'hex', 'escaped_text', 'checkpoint'} & review.keys()
+    assert json.loads(run(*receive, '--confirm', review['plan_id']))['state'] == 'received'
+    assert not (root / 'workspaces' / b.decode() / 'project/share').exists()
+    assert run('checkpoint', 'list', '--id', b) == before
+
     request = device(env, 'peer', 'request', c, 'work', '--id', b)
     answer = device(other, 'peer', 'answer', b, 'work', '--id', c, packet=request)
     accepted = device(env, 'peer', 'accept', c, 'work', '--id', b, packet=answer)

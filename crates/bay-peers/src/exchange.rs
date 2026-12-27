@@ -10,12 +10,33 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Note<'a> {
-    #[serde(rename = "type")]
-    kind: Kind,
-    #[serde(borrow)]
-    text: Cow<'a, str>,
+#[serde(tag = "type", deny_unknown_fields)]
+enum Payload<'a> {
+    #[serde(rename = "note.v1")]
+    Note {
+        #[serde(borrow)]
+        text: Cow<'a, str>,
+    },
+    #[serde(rename = "files.v1")]
+    File {
+        #[serde(borrow)]
+        text: Cow<'a, str>,
+    },
+    #[serde(rename = "checkpoint-ref.v1")]
+    Reference {
+        file_bytes: usize,
+        file_sha256: String,
+    },
+}
+
+impl Payload<'_> {
+    fn kind(&self) -> Kind {
+        match self {
+            Self::Note { .. } => Kind::Note,
+            Self::File { .. } => Kind::Files,
+            Self::Reference { .. } => Kind::Reference,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -97,12 +118,20 @@ impl Record {
         })
     }
 
-    fn preview(&self, actor: Uuid, text: &str, plan: String) -> Value {
+    fn preview(&self, actor: Uuid, payload: &Payload<'_>, plan: String) -> Value {
         let mut view = self.view(actor);
-        if self.envelope.kind == Kind::Files {
-            view["hex"] = text.into();
-        } else {
-            view["escaped_text"] = Value::String(text.escape_default().to_string());
+        match payload {
+            Payload::File { text } => view["hex"] = text.as_ref().into(),
+            Payload::Note { text } => {
+                view["escaped_text"] = Value::String(text.escape_default().to_string())
+            }
+            Payload::Reference {
+                file_bytes,
+                file_sha256,
+            } => {
+                view["file_bytes"] = (*file_bytes).into();
+                view["file_sha256"] = file_sha256.as_str().into();
+            }
         }
         view["plan_id"] = Value::String(plan);
         view["bytes"] = self.envelope.bytes.into();
@@ -309,14 +338,10 @@ impl Store {
         source: &Endpoint,
         target: &Endpoint,
         channel: &str,
-        kind: Kind,
-        text: &str,
+        payload: Payload<'_>,
     ) -> Result<Value> {
-        let note = Note {
-            kind,
-            text: Cow::Borrowed(text),
-        };
-        let mut data = Zeroizing::new(serde_json::to_vec(&note)?);
+        let kind = payload.kind();
+        let mut data = Zeroizing::new(serde_json::to_vec(&payload)?);
         let ttl = source.authorize(target, channel, data.len())?;
         self.journal.capacity(source.revision.id, data.len())?;
         self.journal.capacity(target.revision.id, data.len())?;
@@ -329,7 +354,7 @@ impl Store {
             source: source.revision.clone(),
             target: target.revision.clone(),
             channel: channel.into(),
-            kind: note.kind,
+            kind,
             created_at: self.journal.recorded_at,
             expires_at: self.journal.recorded_at + ttl,
             bytes: data.len(),
@@ -344,9 +369,9 @@ impl Store {
             staged_receipt: None,
             cancellation_requested: false,
         };
-        let mut view = record.preview(source.revision.id, text, plan);
-        if note.kind == Kind::Files {
-            view["path"] = source.file_path(target, channel)?.into();
+        let mut view = record.preview(source.revision.id, &payload, plan);
+        if matches!(kind, Kind::Files | Kind::Reference) {
+            view["path"] = source.file_path(target, channel, kind)?.into();
         }
         self.journal.items.insert(exchange_id, record);
         Ok(view)
@@ -391,21 +416,24 @@ impl Store {
             }
         }
         let data = self.open_note(e, record.key.as_ref().ok_or(Error::Custody)?)?;
-        let note: Note<'_> = serde_json::from_slice(&data).map_err(|_| Error::Custody)?;
-        if note.kind != e.kind {
+        let payload: Payload<'_> = serde_json::from_slice(&data).map_err(|_| Error::Custody)?;
+        if payload.kind() != e.kind {
             return Err(Error::Custody);
         }
         if !release && (e.kind == Kind::Files) != file.is_some() {
             return Err(Error::Denied);
         }
         if let Some(policy) = file {
+            let Payload::File { text } = &payload else {
+                return Err(Error::Denied);
+            };
             let offer = crate::files::Offer {
                 root: consent.root,
                 target,
-                path: source.file_path(target, &e.channel)?,
+                path: source.file_path(target, &e.channel, Kind::Files)?,
                 id,
                 receipt: &receipt,
-                text: &note.text,
+                text,
             };
             let mut view = record.view(actor);
             let check = || consent.recheck(&mut self.journal, expires);
@@ -421,9 +449,9 @@ impl Store {
         }
         let plan = self.authenticate(action, e)?;
         let Some(confirm) = confirm else {
-            let mut view = record.preview(actor, &note.text, plan);
-            if e.kind == Kind::Files {
-                view["path"] = source.file_path(target, &e.channel)?.into();
+            let mut view = record.preview(actor, &payload, plan);
+            if matches!(e.kind, Kind::Files | Kind::Reference) {
+                view["path"] = source.file_path(target, &e.channel, e.kind)?.into();
             }
             return Ok(view);
         };
@@ -460,24 +488,57 @@ impl Store {
                 if actor.transform(peer, channel)?.is_some() {
                     return Err(Error::Denied);
                 }
-                self.prepare(actor, peer, channel, Kind::Note, &text)
+                self.prepare(
+                    actor,
+                    peer,
+                    channel,
+                    Payload::Note {
+                        text: Cow::Borrowed(&text),
+                    },
+                )
             }
             Action::Projected { permit, text } => {
                 permit.check(actor, peer, text.len())?;
-                self.prepare(actor, peer, &permit.channel, Kind::Note, &text)
+                self.prepare(
+                    actor,
+                    peer,
+                    &permit.channel,
+                    Payload::Note {
+                        text: Cow::Borrowed(&text),
+                    },
+                )
             }
             Action::File {
                 channel,
                 checkpoint,
+                kind,
             } => {
-                let path = actor.file_path(peer, channel)?;
+                let path = actor.file_path(peer, channel, kind)?;
                 let ws = consent.root.join("workspaces").join(a.to_string());
                 let bytes = Zeroizing::new(
                     bay_history::saved_file(&ws, checkpoint, path, crate::policy::MAX_BYTES / 2)
                         .map_err(|_| Error::Selection)?,
                 );
+                if kind == Kind::Reference {
+                    return self.prepare(
+                        actor,
+                        peer,
+                        channel,
+                        Payload::Reference {
+                            file_bytes: bytes.len(),
+                            file_sha256: digest(&bytes),
+                        },
+                    );
+                }
                 let text = Zeroizing::new(hex::encode(bytes.as_slice()));
-                self.prepare(actor, peer, channel, Kind::Files, &text)
+                self.prepare(
+                    actor,
+                    peer,
+                    channel,
+                    Payload::File {
+                        text: Cow::Borrowed(&text),
+                    },
+                )
             }
             Action::Release(id, plan) => self.review(consent, id, true, plan, None),
             Action::Receive(id, plan) => self.review(consent, id, false, plan, None),

@@ -39,6 +39,8 @@ pub(crate) enum Kind {
     Status,
     #[serde(rename = "files.v1")]
     Files,
+    #[serde(rename = "checkpoint-ref.v1")]
+    Reference,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -131,14 +133,14 @@ impl Peers {
                 || !(1..=MAX_BYTES).contains(&row.max_bytes)
                 || !(1..=MAX_TTL).contains(&row.ttl_seconds)
                 || row.bridge.as_ref().is_some_and(|b| !b.valid())
-                || (row.kind != Kind::Files && row.path.is_some())
+                || (!matches!(row.kind, Kind::Files | Kind::Reference) && row.path.is_some())
                 || row
                     .transform
                     .as_ref()
                     .is_some_and(|t| !t.valid() || row.kind != Kind::Note)
                 || !match (&row.kind, &row.review, &row.peer_key) {
                     (Kind::Note, Review::Each, None) => row.direct.is_none(),
-                    (Kind::Files, Review::Each, None) => {
+                    (Kind::Files | Kind::Reference, Review::Each, None) => {
                         row.direct.is_none()
                             && row.bridge.is_none()
                             && row.path.as_deref().is_some_and(crate::files::valid_path)
@@ -332,13 +334,13 @@ impl Endpoint {
             .as_ref())
     }
 
-    pub fn file_path(&self, target: &Self, channel: &str) -> Result<&str> {
+    pub fn file_path(&self, target: &Self, channel: &str, kind: Kind) -> Result<&str> {
         self.authorize(target, channel, 0)?;
-        self.peers
-            .grant(target.revision.id, channel, true)?
-            .path
-            .as_deref()
-            .ok_or(Error::Denied)
+        let grant = self.peers.grant(target.revision.id, channel, true)?;
+        if grant.kind != kind {
+            return Err(Error::Denied);
+        }
+        grant.path.as_deref().ok_or(Error::Denied)
     }
 
     pub fn transform(&self, target: &Self, channel: &str) -> Result<Option<&Transform>> {

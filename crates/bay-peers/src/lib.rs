@@ -29,7 +29,7 @@ use zeroize::Zeroizing;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(
-        "peer note TARGET_UUID CHANNEL < TEXT | file TARGET_UUID CHANNEL CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID [--pending | --exchange EXCHANGE_ID] | cancel TARGET_UUID EXCHANGE_ID | reject SOURCE_UUID EXCHANGE_ID"
+        "peer note TARGET_UUID CHANNEL < TEXT | file|reference TARGET_UUID CHANNEL CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID [--pending | --exchange EXCHANGE_ID] | cancel TARGET_UUID EXCHANGE_ID | reject SOURCE_UUID EXCHANGE_ID"
     )]
     Usage,
     #[error(
@@ -44,7 +44,7 @@ pub enum Error {
     #[error("peer requires distinct, canonical local workspace UUIDs")]
     Identity,
     #[error(
-        "invalid peer policy; expected reviewed note.v1, exact files.v1 or pinned automatic status.v1"
+        "invalid peer policy; expected reviewed note.v1, files.v1, checkpoint-ref.v1 or pinned automatic status.v1"
     )]
     Policy,
     #[error("workspace approval is missing, stale or belongs to another owner")]
@@ -73,7 +73,9 @@ pub enum Error {
     Review,
     #[error("pinned PINC or Vera helper refused the exchange; no fallback")]
     Bridge,
-    #[error("select one independent saved file on an approved files.v1 channel")]
+    #[error(
+        "select one independent saved file on an approved files.v1 or checkpoint-ref.v1 channel"
+    )]
     Selection,
     #[error(
         "file acceptance requires a new path under an existing share directory; inspect history and pending operations"
@@ -124,6 +126,7 @@ enum Action<'a> {
     File {
         channel: &'a str,
         checkpoint: &'a str,
+        kind: policy::Kind,
     },
     AcceptFile(Uuid, Option<&'a str>, Acceptance),
     Projected {
@@ -151,9 +154,14 @@ where
     }
     let other = uuid(other)?;
     let action = match (verb.as_str(), rest) {
-        ("file", [channel, checkpoint]) => Action::File {
+        ("file" | "reference", [channel, checkpoint]) => Action::File {
             channel,
             checkpoint,
+            kind: if verb == "reference" {
+                policy::Kind::Reference
+            } else {
+                policy::Kind::Files
+            },
         },
         ("note", [channel]) => {
             let mut text = Zeroizing::new(String::new());
@@ -248,8 +256,8 @@ impl<'a> Host<'a> {
                 Action::Projected { permit, text } => {
                     permit.check(&actor, &peer, text.len())?;
                 }
-                Action::File { channel, .. } => {
-                    actor.file_path(&peer, channel)?;
+                Action::File { channel, kind, .. } => {
+                    actor.file_path(&peer, channel, *kind)?;
                 }
                 Action::List | Action::Exchange(_) | Action::Pending => {
                     return Ok(Value::Array(Vec::new()));

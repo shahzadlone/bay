@@ -180,6 +180,7 @@ impl fmt::Display for Channels {
             let kind = match row.kind {
                 Kind::Note => "note.v1",
                 Kind::Files => "files.v1",
+                Kind::Reference => "checkpoint-ref.v1",
                 Kind::Status => "status.v1",
             };
             writeln!(f, "\n{} / {kind} / {:?} review", row.channel, row.review)?;

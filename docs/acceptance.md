@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Saved file references (Partial).** Linux debug
+`569bca863e2b5a3d968d06813585c9096712c8dcc9405493a7479bad063c8129`.
+The local peer queue PTY reviewed a saved fingerprint after the working
+file changed. No digest appeared in the queue. Receive did not create a
+file or checkpoint. Checked 32 KiB and one byte over, links, type/path
+mismatch, quotas and revoked approvals. Existing note delivery passed
+with the real PINC and Vera helpers. A combined crash command timed out;
+all five `rust-peer-crash.py` cuts then passed in split Draft and Live
+runs. References are local only; this is not cross-device delivery proof.
+
 **R1 · Verify a base and delta together (Partial).** Linux debug
 `9b778a3ba1fab994a542529abca69aaaa57fb5332d9c6c98c627e4c838e999af`.
 `rust-cold-git.py` removed the source registry before preview. Draft

@@ -196,6 +196,12 @@ fn refuses_untyped_or_ambiguous_channel_permissions() {
         valid.replace("each", "automatic"),
         valid.replace("note.v1", "note.v2"),
         valid.replace("note.v1", "files.v1"),
+        valid.replace("note.v1", "checkpoint-ref.v1"),
+        valid.replace("note.v1", "checkpoint-ref.v1") + "path = \".git/config\"\n",
+        valid
+            .replace("note.v1", "checkpoint-ref.v1")
+            .replace("each", "automatic")
+            + "path = \"share/report\"\n",
         valid.replace("max_bytes = 128", "max_bytes = 0"),
         valid.replace(&p.b.to_string(), &p.b.simple().to_string()),
         valid.replace("ttl_seconds = 60", "ttl_seconds = -1"),
@@ -504,6 +510,87 @@ fn sender_cannot_distinguish_receiver_decisions_when_closing_an_offer() -> Resul
     Ok(())
 }
 
+#[test]
+fn reference_discloses_only_a_bounded_saved_fingerprint() -> Result<()> {
+    let pair = Pair::new();
+    let source = pair.ws(pair.a);
+    let path = source.join("project/share/report");
+    fs::create_dir(path.parent().unwrap())?;
+    let bytes = vec![42; 32 << 10];
+    fs::write(&path, &bytes)?;
+    bay_history::save(&source, "origin", None, Some(3))?;
+    fs::write(&path, vec![11; bytes.len() + 1])?;
+    let large = bay_history::save(&source, "manual", None, Some(3))?;
+    fs::remove_file(&path)?;
+    symlink("other", &path)?;
+    let linked = bay_history::save(&source, "manual", None, Some(3))?;
+    let channel = |peer, dir, size| {
+        policy(peer, dir, dir, size, 60).replace("note.v1", "checkpoint-ref.v1")
+            + "path = \"share/report\"\n"
+    };
+    let send = |kind, checkpoint| {
+        pair.act(
+            pair.a,
+            Action::File {
+                channel: "review",
+                checkpoint,
+                kind,
+            },
+            100,
+        )
+    };
+    let reference = || send(policy::Kind::Reference, "origin");
+    let raw = || send(policy::Kind::Files, "origin");
+    let outbound = channel(pair.b, "out", 256);
+    let inbound = channel(pair.a, "in", 256);
+    pair.configure(pair.a, 2, &outbound);
+    pair.configure(pair.b, 2, &inbound.replace("report", "other"));
+    assert!(matches!(reference(), Err(Error::Denied)));
+    pair.configure(pair.b, 3, &inbound);
+    assert!(matches!(raw(), Err(Error::Denied)));
+    assert!(matches!(pair.note("private"), Err(Error::Denied)));
+    assert!(!pair.root.path().join("peers").exists());
+    for point in [&large, &linked] {
+        assert!(matches!(
+            send(policy::Kind::Reference, point),
+            Err(Error::Selection)
+        ));
+    }
+    let offer = reference()?;
+    assert_eq!(offer["file_bytes"], bytes.len());
+    assert_eq!(offer["file_sha256"], digest(&bytes));
+    assert!(offer.get("hex").is_none() && offer.get("escaped_text").is_none());
+    assert!(matches!(raw(), Err(Error::Denied)));
+    let id = uuid(offer["exchange_id"].as_str().unwrap())?;
+    assert_eq!(pair.act(pair.a, Action::Release(id, None), 100)?, offer);
+    pair.configure(pair.b, 4, &channel(pair.a, "in", 64));
+    assert!(matches!(reference(), Err(Error::Quota)));
+    pair.configure(pair.b, 5, &inbound);
+    assert!(matches!(
+        pair.act(pair.a, Action::Release(id, offer["plan_id"].as_str()), 102),
+        Err(Error::Replay)
+    ));
+    Ok(())
+}
+
+#[test]
+fn files_channel_never_issues_a_reference() -> Result<()> {
+    let (p, _, now) = staged_file()?;
+    assert!(matches!(
+        p.act(
+            p.a,
+            Action::File {
+                channel: "review",
+                checkpoint: "origin",
+                kind: policy::Kind::Reference,
+            },
+            now
+        ),
+        Err(Error::Denied)
+    ));
+    Ok(())
+}
+
 fn staged_file() -> Result<(Pair, Uuid, u64)> {
     staged_into(None)
 }
@@ -552,6 +639,7 @@ fn staged_into(live: Option<&Path>) -> Result<(Pair, Uuid, u64)> {
         Action::File {
             channel: "review",
             checkpoint: "origin",
+            kind: policy::Kind::Files,
         },
         now,
     )?;
