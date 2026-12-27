@@ -28,9 +28,12 @@ pub use restore::{
     preview, preview_undo, receipts, reconcile, restore, restore_reviewed, saved_diff,
     selected_restore, undo_restore,
 };
-pub use store::{Page, PointFilter, RecentEvent, page, recent_events, try_reconcile};
 pub use store::{
-    Point, SessionCapture, latest_session, session_bytes, session_issue, verify_sessions,
+    Page, PointFilter, RecentEvent, check_restore_inputs, page, recent_events, try_reconcile,
+};
+pub use store::{
+    Point, SessionCapture, latest_session, retained_point, session_bytes, session_issue,
+    verify_sessions,
 };
 
 use rustix::fs::{CWD, RenameFlags, renameat_with};

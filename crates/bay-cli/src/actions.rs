@@ -170,8 +170,12 @@ impl RestoreReview {
         source: impl Serialize,
         changes: bay_history::Preview,
     ) -> Result<Self> {
-        let before_save = (cfg.checkpoints.before("restore")
-            && changes.before_sha256 != changes.after_sha256)
+        let changed = changes.before_sha256 != changes.after_sha256;
+        let save = cfg.checkpoints.before("restore");
+        if changed {
+            bay_history::check_restore_inputs(ws, save)?;
+        }
+        let before_save = (changed && save)
             .then(|| bay_history::next_save(ws, cfg.checkpoints.limit()))
             .transpose()?;
         let protected = bay_history::index_summary(ws)?.protected;
@@ -1121,7 +1125,7 @@ fn history_filter(args: &[String]) -> Result<bay_history::PointFilter<'_>> {
             require!(cause.split('-').all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase())), "expected a checkpoint cause");
             Filter::Cause(cause)
         }
-        _ => return Err(Error::Refused("checkpoint list [--latest | --limit N [--cursor TOKEN] [FILTER] | FILTER]; use one of --cause CAUSE, --protected, --pinned, --automatic, --sessions, --session-issues".into())),
+        _ => return Err(Error::Refused("checkpoint list [--point ID | --latest | --limit N [--cursor TOKEN] [FILTER] | FILTER]; use one of --cause CAUSE, --protected, --pinned, --automatic, --sessions, --session-issues".into())),
     })
 }
 
@@ -1149,6 +1153,7 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         [flag,label] if flag=="--label"=>return history_result(cfg,&automatic::save(ws,cfg,"manual",Some(label),None)?,"Checkpoint"),
         [cmd] if cmd=="list"=>return output(&bay_history::list(ws)?),
         [cmd,flag] if cmd=="list" && flag=="--latest"=>return output(&[bay_history::latest_point(ws)?]),
+        [cmd,flag,id] if cmd=="list" && flag=="--point"=>return output(&[bay_history::retained_point(ws,id)?]),
         [cmd,flag,rest @ ..] if cmd=="list" && flag=="--limit"=>return history_page(ws,rest),
         [cmd,flags @ ..] if cmd=="list"=>{
             let filter = history_filter(flags)?;
@@ -1562,7 +1567,7 @@ pub(crate) fn stopped_at(
     if matches!(args,[cmd,sub,_,_,..] if cmd=="checkpoint" && sub=="diff") {
         return compare_saved(root, ws, &args[2..], generation);
     }
-    let bounded_history = matches!(args,[cmd,op,flag,..] if cmd=="checkpoint" && op=="list" && matches!(flag.as_str(),"--latest"|"--limit"));
+    let bounded_history = matches!(args,[cmd,op,flag,..] if cmd=="checkpoint" && op=="list" && matches!(flag.as_str(),"--latest"|"--limit"|"--point"));
     let inspecting = args.first().is_some_and(|cmd| cmd == "entry")
         && !args
             .get(1)

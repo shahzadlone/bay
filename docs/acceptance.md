@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**D2 · Isolated checkpoint inspection (Partial).** Linux debug
+`113f6147d5f4c51e45cef39e6bfeea1962270268c6362cb660e8fe588d5c5845`.
+With `retain=1`, `list --point` distinguished protected, expired and
+latest IDs. Draft tests `latest_summary` and `encrypted_conversation`
+withheld the requested or another manifest. Losing Beginning refused
+combined preview and an already reviewed confirmation without adding
+a journal, capture marker or restore stage. The intact selected journal
+still imported separately. This does not repair damaged storage.
+
 **R3 · Change startup at cutover (Partial).** Linux debug
 `a2445aa59f0cbff6e1dce0e640a4a86f6beb1154da649e11517e3c386b23b187`.
 Delegated `scripts/rust-restricted.py --bay target/debug/bay` exercised

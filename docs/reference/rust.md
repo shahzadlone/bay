@@ -516,6 +516,17 @@ Stop can report `no new checkpoint` when configured not to capture.
 If the conversation coverage warning says unavailable, check that exact
 ID, not whichever point is newest now.
 
+`bay checkpoint list --point POINT_ID --id UUID` returns just that
+retained row. `origin` means the Beginning of the current history, not
+necessarily the protected point. After Reset compare `history_id` and
+`manifest_sha256` with your saved record. A missing or expired ID is an
+error. This lookup and a session-only import don't need to read every
+other manifest. Neither proves the remaining history is intact.
+A Restore that replaces files also needs the retained manifests and
+Undo trees for cleanup. If one is missing, Bay refuses that review
+before importing the conversation. Use `--session-only` to recover just
+the journal from an intact checkpoint.
+
 **Missing Restore output?** Restore and its Undo each create a separate
 receipt when files change. If stdout fails after commit, stderr gives
 the new receipt and exact Undo preview. If both streams were lost, check

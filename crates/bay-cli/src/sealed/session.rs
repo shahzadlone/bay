@@ -768,10 +768,8 @@ impl Custody<'_> {
             !cfg.barrier.private_kernel() || opts.new_bay.is_none(),
             "guest conversation forks require migration to a host-managed barrier"
         );
-        let point = bay_history::list(source)?
-            .into_iter()
-            .find(|p| p.id == opts.point && p.session)
-            .ok_or_else(|| Error::Refused("no retained conversation at this checkpoint".into()))?;
+        let point = bay_history::retained_point(source, &opts.point)?;
+        require!(point.session, "no retained conversation at this checkpoint");
         require!(
             expected.is_none_or(|selected| selected.manifest_sha256 == point.manifest_sha256
                 && selected.protected == point.protected),

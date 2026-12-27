@@ -6835,6 +6835,12 @@ fn latest_summary_reads_only_the_newest_retained_manifest_and_never_substitutes(
     let missing = f._dir.path().join("missing");
     fs::rename(manifest(1), &missing).unwrap();
     f.bad(&["checkpoint", "list"]);
+    let exact = ["checkpoint", "list", "--point", &id];
+    let origin = ["checkpoint", "list", "--point", "origin"];
+    assert_eq!(f.json(&exact), serde_json::json!([all[0]]));
+    f.bad(&origin);
+    f.bad(&["checkpoint", "list", "--point", "latest"]);
+    f.bad(&["checkpoint", "list", "--point", &id, "--sessions"]);
     let one = f.json(&latest);
     let page = ["checkpoint", "list", "--limit", "1"];
     let first = f.json(&page);
@@ -6854,10 +6860,13 @@ fn latest_summary_reads_only_the_newest_retained_manifest_and_never_substitutes(
     fs::rename(&missing, manifest(1)).unwrap();
     fs::rename(manifest(0), &missing).unwrap();
     f.bad(&latest);
+    f.bad(&exact);
+    assert_eq!(f.json(&origin), serde_json::json!([all[1]]));
     fs::rename(&missing, manifest(0)).unwrap();
     let marker = ws.join("history/capture");
     fs::write(&marker, "pending").unwrap();
     f.bad(&latest);
+    f.bad(&exact);
     f.bad(&page);
     assert_eq!(read(&marker), "pending");
 }
@@ -7977,6 +7986,30 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     let restore = ["restore", &point, "--session-only", "--key", key];
     f.bad(&["restore", &point, "--session-only", "--key", wrong]);
     f.bad(&["restore", "origin", "--session-only", "--key", key]);
+    let manifests = ws.join("history/manifests");
+    let aside = root.join("held-manifest");
+    let chosen = manifests.join(list[0]["manifest_sha256"].as_str().unwrap());
+    let unrelated = manifests.join(list[1]["manifest_sha256"].as_str().unwrap());
+    fs::rename(&chosen, &aside).unwrap();
+    f.bad(&restore);
+    fs::rename(&aside, &chosen).unwrap();
+    let both = ["restore", &point, "--include-session", "--key", key];
+    let reviewed = f.json(&both);
+    fs::rename(&unrelated, &aside).unwrap();
+    f.bad(&all);
+    f.bad(&both);
+    f.bad(
+        &[
+            &both[..],
+            &["--confirm", reviewed["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    f.bad(&["restore", &point, "-n"]);
+    assert_eq!(fs::read_dir(&history).unwrap().count(), 2);
+    assert_eq!(read(&hello), "newer draft");
+    assert!(!ws.join("history/capture").exists());
+    assert!(!ws.join("history/restore-stage").exists());
     let plan = f.json(&restore);
     let args = [
         &restore[..],
@@ -7984,6 +8017,7 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     ]
     .concat();
     let imported = f.json(&args);
+    fs::rename(&aside, &unrelated).unwrap();
     assert_eq!(imported["selected"], selected);
     assert_eq!(imported["imported"], plan["new_id"]);
     f.bad(&args);

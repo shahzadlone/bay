@@ -324,6 +324,31 @@ pub fn page(
     })
 }
 
+/// Read exactly one retained manifest. This does not verify file objects.
+pub fn retained_point(ws: &Path, id: &str) -> Result<Point> {
+    let store = Store::try_settled(ws)?;
+    let index = store.state.locate(id)?;
+    store.point(store.load(index)?, &store.state.events[index].digest)
+}
+
+/// Restore recovery collects objects using every retained manifest and Undo
+/// tree. A pre-Restore checkpoint also verifies the protected contents.
+/// Check those prerequisites before an accompanying journal import can commit.
+pub fn check_restore_inputs(ws: &Path, before_save: bool) -> Result<()> {
+    let store = Store::try_settled(ws)?;
+    for (index, _) in store.retained() {
+        if before_save && store.state.events[index].id == store.state.protected {
+            store.verified_at(index)?;
+        } else {
+            store.load(index)?;
+        }
+    }
+    for receipt in &store.state.receipts {
+        store.undo_tree(receipt)?;
+    }
+    Ok(())
+}
+
 /// Read coverage for the acknowledged point, not a later save by another client.
 pub fn session_issue(ws: &Path, id: &str) -> Result<Option<String>> {
     let store = Store::try_settled(ws)?;
