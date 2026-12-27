@@ -123,7 +123,7 @@ pub enum Error {
     Service,
     #[error("DefraDB projection conflicts with the local journal; use a clean private store")]
     Conflict,
-    #[error("DefraDB projection is stale; run catalog rebuild --defra")]
+    #[error("DefraDB projection is stale; preview with catalog rebuild --defra --dry-run")]
     Stale,
     #[error(
         "missing, future or expired observation; check the host clock and run bay observe for the selected Drafts"
@@ -134,7 +134,7 @@ pub enum Error {
     )]
     Continuation,
     #[error(
-        "usage: catalog query [--id UUID] [--unapplied | --git-review] [--after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog rebuild --defra [--json]"
+        "usage: catalog query [--id UUID] [--unapplied | --git-review] [--after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog rebuild --defra [--dry-run] [--json]"
     )]
     Usage,
 }
@@ -153,6 +153,9 @@ enum Action {
     Rebuild {
         #[arg(long, required = true)]
         defra: bool,
+        /// Count missing records with the query identity. Never submit a mutation.
+        #[arg(short = 'n', long)]
+        dry_run: bool,
         #[arg(long)]
         json: bool,
     },
@@ -193,8 +196,24 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     };
     match cli.action {
         Action::Query(options) => query::run(root, options),
-        Action::Rebuild { defra: true, json } => {
+        Action::Rebuild {
+            defra: true,
+            json,
+            dry_run,
+        } => {
             let snapshot = journal::read(root, true, None)?;
+            if dry_run {
+                let preview = defra::preview(root, &snapshot)?;
+                if json {
+                    println!("{}", serde_json::to_string(&preview)?);
+                } else {
+                    println!(
+                        "DefraDB preview: {} missing of {} observations ({} missing include Git); no writes",
+                        preview.missing, preview.cursor, preview.missing_git
+                    );
+                }
+                return Ok(());
+            }
             let added = defra::rebuild(root, &snapshot)?;
             if json {
                 println!(

@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Private replay preview (Partial).** Linux debug
+`c0c57d53ba38f391267998a462a33715ac2c406ffd69e796dba637081c7617c5`.
+Both isolated DefraDB stores stayed stale after query-only preview and
+reported no gaps after replay. A Unix HTTP fixture required only queries
+and counted one Git sample among two missing historical observations;
+a duplicate failed. No write permission or future membership guarantee.
+
 **X2 · Git review from observations (Partial).** Linux debug
 `e4ed481cac410ad336255d764fb90dedc74684c13b33976fbb34f2a5f9b1a6af`.
 Six catalog and two CLI checks passed, including clean, ahead, behind,

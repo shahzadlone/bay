@@ -4124,6 +4124,16 @@ an access grant or proof that the files are current.
 
 `bay catalog query --id UUID --max-age-ms 60000 --json` requires an observation no more than one minute old. Missing, expired or future observations fail the query, even behind `--after` or `--unapplied`. Without `--id` the limit covers each workspace in the journal, not unobserved registrations. `--defra` also requires the private projection to match that journal prefix. Neither a matching replica nor a recent observation proves the files are still unchanged. A recent unknown remains unknown. This command never refreshes workspaces or grants access.
 
+**Before replaying private observations**, run
+`bay catalog rebuild --defra --dry-run --json` (or `-n`). The query
+identity reads the operator's projection without a write probe or rebuild
+credential. `cursor` counts signed local records; `missing` counts gaps,
+including older samples superseded by later observations. `missing_git`
+is the subset of those gaps containing Git status. Conflicting or duplicate
+rows fail the preview. This is not approval or a test of write access.
+Omitting `-n` recomputes the gaps and sends all missing records, including
+any new ones. Verify independently with `bay catalog query --defra`.
+
 For a synthetic private catalog, follow the [pinned DefraDB.rs fixture](../../crates/bay-catalog/src/lib.rs). Scoped replay and independent verification use separate non-admin identities on isolated loopback. `bay catalog rebuild --defra` repairs gaps; `bay catalog query --defra` refuses a stale projection. The v0.20.0 release does not honor the required direct grants. Do not grant admin as a workaround.
 
 **Not a release replacement:** arbitrary OCI images, unpaired legacy guests, continuous remote synchronization and complete backup compatibility remain outside this preview. See [the release gates](../../PLAN.md).

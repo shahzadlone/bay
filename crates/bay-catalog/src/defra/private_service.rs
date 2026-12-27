@@ -158,6 +158,9 @@ fn private_defra_scoped_projection() -> Result<()> {
     }
     let snapshot = journal::read(root, true, None)?;
     assert!(matches!(verify(root, &snapshot, None), Err(Error::Stale)));
+    let plan = preview(root, &snapshot)?;
+    assert_eq!(plan.missing as u64, snapshot.cursor);
+    assert!(matches!(verify(root, &snapshot, None), Err(Error::Stale)));
     if first {
         // An interrupted replay left the last document but not its predecessors.
         let writer = Client::open(root, Access::Rebuild)?;
@@ -213,6 +216,8 @@ fn private_defra_scoped_projection() -> Result<()> {
 
     let projected = journal::read(root, true, None)?;
     assert_eq!(rebuild(root, &projected)?, 0);
+    let current = preview(root, &projected)?;
+    assert_eq!((current.missing, current.missing_git), (0, 0));
     let id = projected.documents[0].workspace;
     verify(root, &journal::read(root, true, Some(id))?, Some(id))?;
     crate::query::compare_unapplied(root, id, (PAGE + 2) as u64)?;

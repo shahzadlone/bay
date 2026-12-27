@@ -117,10 +117,49 @@ fn missing<'journal>(
     Ok(missing)
 }
 
-pub(crate) fn verify(root: &Path, snapshot: &Snapshot, id: Option<Uuid>) -> Result<()> {
+fn gaps<'journal>(
+    root: &Path,
+    snapshot: &'journal Snapshot,
+    id: Option<Uuid>,
+) -> Result<Vec<&'journal Document>> {
     let client = Client::open(root, Access::Query)?;
     require_denied(&client, READ_PROBE)?;
-    if !missing(&client, snapshot, id)?.is_empty() {
+    missing(&client, snapshot, id)
+}
+
+#[derive(Serialize)]
+pub(crate) struct Preview {
+    pub cursor: u64,
+    pub missing: usize,
+    pub missing_git: usize,
+}
+
+pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
+    #[derive(Deserialize)]
+    struct Saved {
+        observation: Sample,
+    }
+    #[derive(Deserialize)]
+    struct Sample {
+        git: Option<serde::de::IgnoredAny>,
+    }
+
+    let pending = gaps(root, snapshot, None)?;
+    let mut missing_git = 0;
+    for document in &pending {
+        // Count the actual historical records, not just the latest per workspace.
+        let record: Saved = serde_json::from_str(&document.record)?;
+        missing_git += usize::from(record.observation.git.is_some());
+    }
+    Ok(Preview {
+        cursor: snapshot.cursor,
+        missing: pending.len(),
+        missing_git,
+    })
+}
+
+pub(crate) fn verify(root: &Path, snapshot: &Snapshot, id: Option<Uuid>) -> Result<()> {
+    if !gaps(root, snapshot, id)?.is_empty() {
         return Err(Error::Stale);
     }
     Ok(())

@@ -123,6 +123,40 @@ fn replay_fills_gaps_verifies_membership_and_deduplicates_after_a_retry() -> Res
 }
 
 #[test]
+fn preview_counts_historical_git_gaps_without_rebuild_access() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let id = Uuid::new_v4().to_string();
+    crate::observe_git(root, &id, Some(1), journal::Git::Unknown {})?;
+    crate::observe_git(root, &id, Some(0), journal::Git::NotGit {})?;
+    observe(root, &id, "running", None)?;
+    let snapshot = journal::read(root, true, None)?;
+    let partial = json!({"data":{"BayObservation":[snapshot.documents[1]]}});
+    let duplicate =
+        json!({"data":{"BayObservation":[snapshot.documents[1], snapshot.documents[1]]}});
+    let server = serve(
+        root,
+        vec![
+            Step::DenyRead,
+            Step::Query(partial.clone()),
+            Step::DenyRead,
+            Step::Query(partial),
+            Step::DenyRead,
+            Step::Query(duplicate),
+        ],
+        false,
+    )?;
+    assert_eq!(
+        serde_json::to_value(preview(root, &snapshot)?)?,
+        json!({"cursor":3,"missing":2,"missing_git":1})
+    );
+    let args = ["catalog", "rebuild", "--defra", "-n", "--json"].map(String::from);
+    crate::run(root, &args)?;
+    assert!(matches!(preview(root, &snapshot), Err(Error::Conflict)));
+    server.join().unwrap()
+}
+
+#[test]
 fn partial_error_foreign_record_and_stale_membership_are_not_answers() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
