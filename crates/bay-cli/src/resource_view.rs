@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 pub(crate) mod recovery;
 mod storage;
+pub(crate) use storage::directory_size;
 pub(crate) mod traffic;
 mod trends;
 use trends::View;

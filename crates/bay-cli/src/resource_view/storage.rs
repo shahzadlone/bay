@@ -40,6 +40,7 @@ fn folder(parent: &File, name: &CStr) -> io::Result<File> {
     .into())
 }
 
+#[derive(Default)]
 struct Scan {
     announce: Option<Instant>,
     interactive: bool,
@@ -157,14 +158,18 @@ impl Walk {
     }
 }
 
-fn estimate(dir: File, scan: &mut Scan) -> Option<Size> {
+pub(crate) fn directory_size(dir: &File) -> Result<serde_json::Value> {
+    Ok(serde_json::to_value(estimate(dir, &mut Scan::default()))?)
+}
+
+fn estimate(dir: &File, scan: &mut Scan) -> Option<Size> {
     scan.check().ok()?;
-    let m = sys::statx(&dir, "", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID).ok()?;
+    let m = sys::statx(dir, "", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID).ok()?;
     if m.stx_mask & StatxFlags::MNT_ID.bits() == 0 {
         return None;
     }
     let mut walk = Walk::default();
-    walk.visit(&dir, m.stx_mnt_id, 0, scan).ok()?;
+    walk.visit(dir, m.stx_mnt_id, 0, scan).ok()?;
     Some(walk.size)
 }
 
@@ -201,7 +206,7 @@ fn trial_sizes(
         let name = std::ffi::CString::new(id.to_string()).ok()?;
         let size = folder(&base, &name)
             .ok()
-            .and_then(|dir| estimate(dir, scan));
+            .and_then(|dir| estimate(&dir, scan));
         sizes.push(TrialSize { id, size });
     }
     // Do not hold a registry lock through a metadata walk or report entries
@@ -228,7 +233,7 @@ fn project_usage(
     };
     let dir = open()?;
     let before = dir.metadata().ok()?;
-    let size = estimate(dir, scan);
+    let size = estimate(&dir, scan);
     let current = open()?;
     let after = current.metadata().ok()?;
     if (before.dev(), before.ino()) != (after.dev(), after.ino()) {
@@ -283,15 +288,7 @@ impl Storage {
     }
 
     pub(super) fn read(ws: &Path, cfg: &Config) -> Result<Self> {
-        Self::measure(
-            ws,
-            cfg,
-            &mut Scan {
-                interactive: false,
-                cancelled: false,
-                announce: None,
-            },
-        )
+        Self::measure(ws, cfg, &mut Scan::default())
     }
 
     fn measure(ws: &Path, cfg: &Config, scan: &mut Scan) -> Result<Self> {
@@ -314,13 +311,13 @@ impl Storage {
                 project_usage(ws, &workspace, cfg, scan).unwrap_or_default();
             private_home = folder(&workspace, c"home")
                 .ok()
-                .and_then(|dir| estimate(dir, scan));
+                .and_then(|dir| estimate(&dir, scan));
         }
         let history = folder(&workspace, c"history")
             .ok()
-            .and_then(|dir| estimate(dir, scan));
+            .and_then(|dir| estimate(&dir, scan));
         let shared_tool_store = match folder(&registry, c"tool-store") {
-            Ok(dir) => estimate(dir, scan),
+            Ok(dir) => estimate(&dir, scan),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Some(Size::default()),
             Err(_) => None,
         };

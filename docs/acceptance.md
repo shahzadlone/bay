@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R2 · Trial remainder sizes (Partial).** Linux debug
+`48e76b2458dadd7c07868a81ae79e0f9daa4f07f451321b4268b864c0499a2b2`.
+Seven targeted adapter and Draft cases, `rust-trials.py`, `rust-resources.py`,
+Clippy and Dylint passed. Measured expired and promoted registrations,
+staging with and without payload, and retired sparse data with a hard
+link and external symlink. A 600-level tree returned unknown. Busy,
+replaced or unverified attempts were refused. No reclaimable-space or
+memory controller claim.
+
 **X1 · Matched channel capacity (Partial).** Linux debug
 `b2c5b79d97b18abaa0989df96c7a88dd6451bc37f8586b9fc0c818da569981f2`.
 34 local peer tests, two host integrations, queue and channel PTYs

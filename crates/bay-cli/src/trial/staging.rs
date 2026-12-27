@@ -14,7 +14,7 @@ use uuid::Uuid;
 const BASE: &str = "trial-staging";
 const MARKER: &str = "lease.json";
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
     owner: String,
@@ -24,12 +24,12 @@ struct Receipt {
     payload: (u64, u64),
 }
 
-fn identity(file: &File) -> Result<(u64, u64)> {
+pub(super) fn identity(file: &File) -> Result<(u64, u64)> {
     let m = file.metadata()?;
     Ok((m.dev(), m.ino()))
 }
 
-fn child(parent: &File, name: &str) -> Result<File> {
+pub(super) fn child(parent: &File, name: &str) -> Result<File> {
     use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
     Ok(File::from(openat2(
         parent,
@@ -166,6 +166,21 @@ impl Drop for Scratch {
             );
         }
     }
+}
+
+pub(super) fn size(root: &Path, attempt: Uuid) -> Result<serde_json::Value> {
+    let lease = Lease::open(root, attempt)?;
+    let binding = lease.binding()?;
+    let size = crate::resource_view::directory_size(&lease.lock)?;
+    let current: Receipt = serde_json::from_str(&store::read(&lease.path.join(MARKER))?)?;
+    require!(
+        current == lease.receipt
+            && current.owner == store::owner(root)?
+            && lease.binding()? == binding
+            && identity(&child(&base(root)?, &attempt.to_string())?)? == lease.receipt.directory,
+        "Trial staging changed during inspection"
+    );
+    Ok(size)
 }
 
 pub(super) fn cleanup(root: &Path, id: Option<Uuid>, request: &Approval) -> Result<()> {

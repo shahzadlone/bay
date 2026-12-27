@@ -38,9 +38,14 @@ def staged_recovery(run, state, destination, lost_output):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             assert json.loads(run(*listing)) == []
             run(*args, '-n', ok=False)
+            run('trial', 'storage', attempt, '--staged', ok=False)
         finally:
             os.close(fd)
         assert json.loads(run(*listing)) == [attempt]
+        usage = json.loads(run('trial', 'storage', attempt, '--staged'))
+        assert usage['scope'] == 'staged' and usage['id'] == attempt
+        assert usage['size']['apparent_bytes'] == sum(p.lstat().st_size for p in [wrapper, *wrapper.rglob('*')])
+        run('trial', 'storage', attempt, '--staged', '--retired', ok=False)
         plan = json.loads(run(*args, '-n'))['plan_id']
         if not published:
             hidden = state / 'moved'
@@ -48,6 +53,7 @@ def staged_recovery(run, state, destination, lost_output):
             payload.mkdir()
             (payload / 'keep').write_text('replacement')
             run(*args, '--confirm', plan, ok=False)
+            run('trial', 'storage', attempt, '--staged', ok=False)
             assert (payload / 'keep').read_text() == 'replacement'
             (payload / 'keep').unlink()
             payload.rmdir()
@@ -78,6 +84,7 @@ def run_recovery(bay, env, source, state, run, left, right, previous):
 
     child = start('started', 'sleep 30 & wait', '--operation', op)
     assert json.loads(run('trial', 'receipt', left, op))['state'] == 'running'
+    run('trial', 'storage', left, ok=False)
     run('trial', 'cancel', right, op, ok=False)
     old = json.loads(run('trial', 'cancel', left, previous))
     assert not old['requested'] and old['state'] == 'exited'
@@ -341,6 +348,7 @@ def exercise(bay, base):
     assert alternative == commit() and alternative not in {parent, left, right}
     execute(right, 'true', ok=False)
     run('trial', 'compare', right, '--path', 'work', ok=False)
+    assert json.loads(run('trial', 'storage', right))['size']['allocated_bytes'] > 0
     run('exec', alternative, '--', 'bash', '-ec', 'test "$(cat work)" = right; test ! -e ~/note')
     outside = base / 'untouched'
     outside.write_bytes(b'keep')
@@ -350,6 +358,8 @@ def exercise(bay, base):
     unmarked.mkdir()
     (unmarked / 'keep').write_text('not a Bay lease')
     run('trial', 'cleanup', '--staged', left, '-n', ok=False)
+    run('trial', 'storage', left, '--staged', ok=False)
+    run('trial', 'storage', left, '--retired', ok=False)
     assert json.loads(run('trial', 'cleanup', '--staged')) == []
     assert (unmarked / 'keep').read_text() == 'not a Bay lease'
     for ident in (left, right):
@@ -366,6 +376,19 @@ def exercise(bay, base):
         # Reconstruct the durable receipt + remaining private tree left by
         # an interruption after registry retirement but before cleanup.
         retired.mkdir()
+        sparse = retired / 'private-sparse'
+        with sparse.open('wb') as out:
+            out.truncate(16 << 20)
+        os.link(sparse, retired / 'alias')
+        (retired / 'external').symlink_to(outside)
+        storage = ('trial', 'storage', ident, '--retired')
+        remaining = json.loads(run(*storage))
+        assert remaining['scope'] == 'retired' and remaining['reclaimable_bytes'] is None
+        assert remaining['size']['apparent_bytes'] == sum(
+            p.lstat().st_size for p in (retired, sparse, retired / 'external'))
+        assert remaining['size']['allocated_bytes'] == sum(
+            p.lstat().st_blocks * 512 for p in (retired, sparse, retired / 'external'))
+        run('trial', 'storage', ident, ok=False)
         tail = retired / ('d/' * 600)
         tail.mkdir(parents=True)
         (tail / 'link').symlink_to(outside)
@@ -373,6 +396,7 @@ def exercise(bay, base):
         run('trial', *discard, '--confirm', '0' * 64, ok=False)
         assert tail.is_dir()
         assert json.loads(run('trial', 'cleanup')) == [ident]
+        assert json.loads(run(*storage))['size'] is None
         pending = ('cleanup', ident)
         reviewed = run('trial', *pending, '-n')
         assert confirm not in reviewed
@@ -387,11 +411,13 @@ def exercise(bay, base):
         active = state / 'trials' / ident
         active.mkdir()
         run('trial', *pending, '-n', ok=False)
+        run(*storage, ok=False)
         run('trial', 'cleanup', ok=False)
         active.rmdir()
         receipt = retired.with_suffix('.receipt')
         receipt.write_text('invalid')
         run('trial', *pending, '-n', ok=False)
+        run(*storage, ok=False)
         receipt.write_text(confirm)
         assert tail.is_dir()
         soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
@@ -405,6 +431,7 @@ def exercise(bay, base):
             resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
         assert not retired.exists()
         assert json.loads(run('trial', 'cleanup')) == []
+        run(*storage, ok=False)
         run('trial', *pending, '-n', ok=False)
         assert run('trial', *discard, '--confirm', confirm) == ident
         assert outside.read_bytes() == b'keep' and outside.stat().st_mode & 0o777 == 0o400
@@ -486,6 +513,8 @@ def exercise(bay, base):
     expiring = approved(*create, '--ttl', '1')
     execute(expiring, 'sleep 10', ok=False)
     assert json.loads(run('trial', 'inspect', expiring))['expired']
+    usage = json.loads(run('trial', 'storage', expiring))
+    assert usage['scope'] == 'retained' and usage['size']['apparent_bytes'] > 0
     run('trial', 'compare', expiring, '--path', 'work', ok=False)
     run('trial', 'promote', expiring, '--name', 'too-late', '-n', ok=False)
     execute(expiring, 'true', ok=False)

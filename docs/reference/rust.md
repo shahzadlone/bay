@@ -2025,6 +2025,22 @@ Promotion preserves the whole current project in a new offline Draft, not the Tr
 
 **Interrupted while creating or promoting?** First check `bay trial list` and `bay list --json` for a published result. Then use `bay trial cleanup --staged` to list inactive staging attempts. The staging UUID is **not** the destination UUID. Review `bay trial cleanup --staged UUID -n` and confirm with `bay trial cleanup --staged UUID --confirm PLAN` to remove that attempt’s remaining private copy, not a published result. If interrupted again, preview again. Active copies are locked. Unmarked, replaced or otherwise unverified directories are preserved; this command never sweeps old `.attempt-*` paths. Staging is temporary storage, not a checkpoint or a resume mechanism.
 
+**How much storage is left behind?** Measure a single private directory
+on demand. Use the UUID from the corresponding list, not the parent ID.
+
+```sh
+bay trial storage "$attempt"             # stopped Trial, even after expiry
+bay trial storage "$retired" --retired   # from bay trial cleanup
+bay trial storage "$stage" --staged      # from bay trial cleanup --staged
+```
+
+The staging estimate includes the lease directory even if the payload
+was published. `size` counts apparent and allocated bytes, including
+directories. Hard links count once within that tree. Symlinks count as
+links, not their targets. `null` means the scan could not finish safely,
+not zero. `reclaimable_bytes` is unknown because blocks may be shared.
+No cleanup runs, no approval is issued and no file names are printed.
+
 **If output fails after a Trial operation**, the error gives the committed
 UUID. Inspect a newly created Trial with `bay trial inspect UUID`; repeating
 Create makes another attempt. For an import, the UUID identifies the parent:

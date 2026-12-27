@@ -1,6 +1,7 @@
 //! Process Trials. The registry, not the agent, owns the lease.
 mod compare;
 mod staging;
+mod storage;
 use crate::{
     Error, Result, actions, adapter,
     config::{self, Config},
@@ -63,6 +64,14 @@ enum Command {
     },
     Inspect {
         id: Uuid,
+    },
+    /// Estimate one retained Trial, retirement remainder or staging attempt.
+    Storage {
+        id: Uuid,
+        #[arg(long, conflicts_with = "retired")]
+        staged: bool,
+        #[arg(long)]
+        retired: bool,
     },
     Exec {
         id: Uuid,
@@ -908,6 +917,11 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             review,
         } => return cleanup(root, id, &review),
         Command::Inspect { id } => return actions::output(&status(root, id)?),
+        Command::Storage {
+            id,
+            staged,
+            retired,
+        } => return storage::run(root, id, staged, retired),
         Command::Receipt { id, operation } => {
             return adapter::trial_operation(root, id, operation, false);
         }
