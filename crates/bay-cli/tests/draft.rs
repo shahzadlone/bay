@@ -5356,6 +5356,10 @@ fn transition_receipts_refuse_substitution_and_ambiguous_generations() {
     assert_eq!(f.json(&list), serde_json::json!([]));
     assert!(!log.exists());
     f.bad(&["migrate", "receipts", "2"]);
+    std::os::unix::fs::symlink("missing", &log).unwrap();
+    f.bad(&list);
+    assert!(log.is_symlink());
+    fs::remove_file(&log).unwrap();
     let plan = f.json(&["exchange", "disable", "-n"]);
     let receipt = f.json(&[
         "exchange",
@@ -5366,6 +5370,12 @@ fn transition_receipts_refuse_substitution_and_ambiguous_generations() {
     let summary = f.json(&list);
     assert_eq!(summary[0]["operation"], "exchange");
     let file = log.join(summary[0]["lock_sha256"].as_str().unwrap());
+    let mut unrelated = receipt.clone();
+    unrelated["backup_sha256"] = "1".repeat(64).into();
+    unrelated["backup"] = "unrelated".into();
+    fs::write(&file, unrelated.to_string()).unwrap();
+    f.bad(&list);
+    fs::write(&file, receipt.to_string()).unwrap();
     let duplicate = log.join("0".repeat(64));
     fs::copy(&file, &duplicate).unwrap();
     f.bad(&list);

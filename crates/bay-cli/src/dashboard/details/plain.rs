@@ -145,6 +145,9 @@ pub(in crate::dashboard) fn browse(
                     }),
                 };
                 match report {
+                    // The transition view contains only fixed labels, UUIDs and
+                    // numbers. Preserve shell quotes and line continuations.
+                    Ok(value) if command == "transitions" => println!("{value}"),
                     Ok(value) => display(&value),
                     Err(_) => println!("Cannot inspect this snapshot. Refresh with r."),
                 }

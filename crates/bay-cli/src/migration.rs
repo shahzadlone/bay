@@ -318,7 +318,7 @@ fn transition_index(
     let mut entries = std::collections::BTreeMap::new();
     let mut detail = None;
     let workspace = cfg.id.to_string();
-    if log.try_exists()? {
+    if crate::workspace::present(&log)? {
         store::private(&log)?;
         for item in fs::read_dir(&log)? {
             let item = item?;
@@ -355,7 +355,9 @@ fn transition_index(
             };
             if let Some(pin) = value.get("backup_sha256") {
                 require!(
-                    pin.as_str().is_some_and(bay_core::valid_digest) && value["backup"].is_string(),
+                    matches!(action, "migrate" | "mode")
+                        && pin.as_str().is_some_and(bay_core::valid_digest)
+                        && value["backup"].is_string(),
                     "invalid rollback archive reference"
                 );
             }
@@ -396,6 +398,14 @@ pub(crate) fn overview(ws: &Path, cfg: &Config) -> Result<String> {
                 "no archive pin"
             };
             writeln!(out, "{} · {} · {pin}", entry.generation, entry.operation).unwrap();
+            if entry.backup_sha256.is_string() {
+                writeln!(
+                    out,
+                    "Check on host:\nbay migrate verify \\\n  {} --id \\\n{id}\\\n  --key \"$key\" \"$archive\"",
+                    entry.generation
+                )
+                .unwrap();
+            }
             if let Some(boundary) = entry.boundary {
                 writeln!(out, "  {} → {}", boundary.from.label(), boundary.to.label()).unwrap();
                 for lost in boundary.removed {

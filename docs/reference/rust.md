@@ -2706,6 +2706,12 @@ Keep the successful `bay migrate` or `bay mode` receipt separately. Its `backup_
 
 **Lost the terminal after confirmation?** With the Bay stopped, run `bay migrate receipts --id demo`. This lists committed barrier, mode, exchange and shortcut changes newest first. Run `bay migrate receipts 3 --id demo` for the original JSON receipt for generation 3. Generation numbers can have gaps because other settings also advance the generation. A null digest means the record has no archive pin; older receipts are not retroactively verified. The list does not access keys, verify backup availability or restore anything. Full receipts can include private host paths.
 
+For a pinned mode or barrier change, **T** and `transitions` show a
+`bay migrate verify` command with the exact generation and UUID. Set
+`key` and `archive` yourself in a private host shell. The console never
+substitutes locations from a receipt. A broken link instead of the
+receipt directory is an inspection failure, not an empty timeline.
+
 **Is this the rollback archive for that transition?** On the trusted
 host with the Bay stopped, run `bay migrate verify 3 --id demo --key "$key" "$archive"`.
 Use the generation **after** the switch. Bay checks the supplied file
