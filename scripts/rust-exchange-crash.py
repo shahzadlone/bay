@@ -3,11 +3,13 @@
 import argparse
 from collections import Counter
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
 import pty
 import select
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -71,7 +73,7 @@ def summarize(counts):
     return 'Verified totals: ' + ' '.join(f'{key}={counts[key]}' for key in expected)
 
 
-def exercise(bay, base, direction, completed, reversing, syscall, counts):
+def exercise(bay, base, direction, completed, reversing, syscall, counts, *, successor=None):
     host = base / 'original'
     host.mkdir()
     env = dict(HOME=str(base), BAY_HOME=str(base / 'registry'), PATH='/usr/bin:/bin',
@@ -133,16 +135,23 @@ def exercise(bay, base, direction, completed, reversing, syscall, counts):
     interrupt(operation, plan, completed)
     record = json.loads(run('exchange', 'receipts'))[0]
     assert record['pending'] and record['id'] == plan and record['direction'] == direction
-    run('trash', 'put', ident, '-n', refused=True)
+    if successor is None:
+        run('trash', 'put', ident, '-n', refused=True)
     if completed == 1 and not reversing:
-        # Recreate an older host's quarantine of a genuinely interrupted exchange.
-        trash = Path(env['BAY_HOME']) / 'trash'
-        trash.mkdir(mode=0o700, exist_ok=True)
         capture = ws / 'history/capture'
         if direction == 'absorb':
             capture.write_bytes(b'1')
             capture.chmod(0o400)
-        ws.rename(trash / ident)
+        if successor is None:
+            # Fast current-host fixture, not evidence of a binary upgrade.
+            trash = Path(env['BAY_HOME']) / 'trash'
+            trash.mkdir(mode=0o700, exist_ok=True)
+            ws.rename(trash / ident)
+        else:
+            put = json.loads(run('trash', 'put', ident, '-n'))
+            run('trash', 'put', ident, '--confirm', put['plan_id'])
+            assert not ws.exists()
+            bay = successor
         for verb in ('restore', 'purge'):
             run('trash', verb, ident, '-n', refused=True)
         review = json.loads(run('trash', 'recover', ident, '-n'))
@@ -200,18 +209,45 @@ def exercise(bay, base, direction, completed, reversing, syscall, counts):
     print(f'{direction} / {operation}: interrupted after {completed}/2 writes, recovered, stale approval refused')
 
 
+def snapshot(source, path):
+    # A concurrent build may replace the original executable between commands.
+    with source.open('rb') as src, path.open('xb') as dst:
+        shutil.copyfileobj(src, dst)
+    path.chmod(0o500)
+    with path.open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, default=Path('target/debug/bay'))
     parser.add_argument('--syscall', action='store_true', help='test stripped Linux x86-64 hosts at renameat2 boundaries')
+    parser.add_argument('--legacy', type=Path, help='run just the two half-written upgrade cases with a trusted older Linux x86-64 host')
+    parser.add_argument('--legacy-sha256', help='independently recorded SHA-256 for --legacy')
     options = parser.parse_args()
     if not __debug__ or os.getuid() == 0:
         raise SystemExit('use unprivileged Python without -O')
-    if options.syscall and os.uname().machine != 'x86_64':
+    if (options.legacy is None) != (options.legacy_sha256 is None):
+        parser.error('supply both --legacy and --legacy-sha256')
+    if (options.syscall or options.legacy) and os.uname().machine != 'x86_64':
         parser.error('syscall mode requires Linux x86-64')
     os.umask(0o077)
     binary = options.bay.resolve(strict=True)
     counts = Counter()
+    if options.legacy:
+        with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-binaries-') as private:
+            old, new = Path(private) / 'previous', Path(private) / 'successor'
+            if snapshot(options.legacy.resolve(strict=True), old) != options.legacy_sha256:
+                parser.error('legacy digest mismatch')
+            current = snapshot(binary, new)
+            if current == options.legacy_sha256:
+                parser.error('upgrade requires distinct hosts')
+            for verb in ('apply', 'absorb'):
+                with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-quarantine-') as tmp:
+                    exercise(old, Path(tmp), verb, 1, False, True, counts, successor=new)
+        assert counts['forward_cuts'] == 2
+        print(f'Quarantine upgrade: {options.legacy_sha256} -> {current}, Apply and Absorb passed')
+        raise SystemExit(0)
     for verb in ('apply', 'absorb'):
         for cut in range(3):
             for reversing in (False, True):

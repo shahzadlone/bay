@@ -6,6 +6,22 @@
 
 ## Development checks outside the frozen kit
 
+**R4 · Quarantine across an upgrade (Partial).** On Linux x86-64,
+the earlier extracted host `2673bf592d6262afc632b333789fa00c7b07a9dea69745cc7741f9e25054b900`
+was interrupted after the first of two Apply and Absorb writes. That
+binary quarantined each workspace itself. Debug successor
+`22f3ce5a876f21ed34bab92e9699e5fdadf10bc1f92b95a38a14cf3836d14bbf`
+preserved the pending receipt, restored registration without starting,
+reversed exactly one write and rejected stale approvals. Absorb included
+a synthetic capture marker. Missing path or pin, wrong pin and identical
+binaries were refused. The ordinary 16 interruption cases also passed.
+This is one forward upgrade, not a rollback or independent-machine proof.
+
+```sh
+python3 -I scripts/rust-exchange-crash.py --bay "$successor" \
+  --legacy "$previous_host" --legacy-sha256 "$trusted_previous_sha256"
+```
+
 **D5 · Unfinished quarantine (Partial).** Debug host
 `22f3ce5a876f21ed34bab92e9699e5fdadf10bc1f92b95a38a14cf3836d14bbf`:
 eight Draft cases, one group case, trash PTYs, interrupted purge, CLI
