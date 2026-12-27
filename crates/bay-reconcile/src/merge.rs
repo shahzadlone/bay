@@ -177,6 +177,7 @@ pub(crate) fn suggest(
         direction: args.direction,
         paths: vec![args.path],
         decisions: Default::default(),
+        checkpoints: None,
         from: args.from.filter(|id| id != "current"),
         choice: None,
         save_as: None,

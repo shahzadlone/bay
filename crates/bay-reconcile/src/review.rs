@@ -62,6 +62,8 @@ pub(crate) struct Request {
     pub paths: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub decisions: BTreeMap<String, Decision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoints: Option<crate::CheckpointImpact>,
     pub choice: Option<Choice>,
     pub save_as: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

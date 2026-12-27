@@ -182,6 +182,35 @@ fn oversized_preimage_session_does_not_exchange_or_expire_before_retry() -> Resu
 }
 
 #[test]
+fn exchange_forecast_distinguishes_before_save_and_conditional_release() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let a = save_with_session(&ws, "manual", None, None, Some("one"), Encrypted(b"one"))?;
+    let b = save_with_session(&ws, "manual", None, None, Some("two"), Encrypted(b"two"))?;
+    let both = bay_history::exchange_expiry(&ws, Some(2), true, true)?;
+    assert_eq!(both.before, std::slice::from_ref(&a));
+    assert_eq!(both.on_match, std::slice::from_ref(&b));
+    assert!(both.sessions.contains(&a) && both.sessions.contains(&b));
+    assert!(!both.releases_save);
+    let reduced = bay_history::exchange_expiry(&ws, Some(1), true, true)?;
+    assert_eq!(reduced.before, [a.clone(), b.clone()]);
+    assert!(reduced.on_match.is_empty() && reduced.releases_save);
+    let unlimited = bay_history::exchange_expiry(&ws, None, true, true)?;
+    assert!(
+        unlimited.before.is_empty()
+            && unlimited.on_match.is_empty()
+            && unlimited.sessions.is_empty()
+    );
+    bay_history::pin(&ws, "origin", true, false, None)?;
+    let pinned = bay_history::exchange_expiry(&ws, Some(2), false, true)?;
+    assert_ne!(pinned.revision, both.revision);
+    assert!(pinned.before.is_empty() && pinned.on_match.is_empty() && pinned.sessions.is_empty());
+    let save = bay_history::exchange_expiry(&ws, Some(1), true, false)?;
+    assert_eq!(save.before, [a, b]);
+    assert!(save.on_match.is_empty() && !save.releases_save);
+    Ok(())
+}
+
+#[test]
 fn save_review_identifies_only_rolling_conversations_lost_by_count() -> Result<()> {
     let (_tmp, ws) = workspace()?;
     let capture = |op| {

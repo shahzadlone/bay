@@ -92,6 +92,34 @@ pub(crate) struct BeforeWrite<'a> {
     pub(crate) cfg: &'a Config,
 }
 impl bay_reconcile::BeforeWrite for BeforeWrite<'_> {
+    fn checkpoints(
+        &self,
+        direction: &str,
+        undo: bool,
+    ) -> bay_reconcile::Result<Option<bay_reconcile::CheckpointImpact>> {
+        let save_first = self.cfg.checkpoints.before(direction);
+        let promote = !undo && direction == "apply";
+        if !save_first && !promote {
+            return Ok(None);
+        }
+        let impact = bay_history::exchange_expiry(
+            self.ws,
+            self.cfg.checkpoints.limit(),
+            save_first,
+            promote,
+        )
+        .map_err(std::io::Error::other)?;
+        Ok(Some(bay_reconcile::CheckpointImpact {
+            revision: impact.revision,
+            save_first,
+            before: impact.before,
+            on_match: impact.on_match,
+            sessions: impact.sessions,
+            releases_save: impact.releases_save,
+            budget: impact.budget,
+        }))
+    }
+
     fn draft_id(&self) -> Option<String> {
         Some(self.cfg.id.to_string())
     }

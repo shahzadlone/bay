@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Transfer expiry review (Partial).** Linux debug `58f93f37f60b09c30cd21a9e71b16cd9838007189595b87fec5b183d6e869220`. The history forecast test covered encrypted points, pins, reduced and unlimited limits. Seven Draft, seven shared exchange, 18 transfer and one reversal recovery case passed. `rust-palette.py` saw the conditional expiry ID and rejected approval after another save. `rust-workspaces.py --exchange-only`, `rust-merge.py`, Clippy and Dylint passed. Count estimates do not predict extra byte-budget losses.
+
 **D5 · Exchange admission and immediate Undo (Partial).** Linux debug `f5a1517b9cfbd505c325f494d4b5c6617ce5804df0409adf201c066fd198bd0b`. Nine Draft tests, seven shared-exchange tests, one matched-protection lifecycle case and six interrupted publication cases passed. Verified held previews and approvals, receipt inspection, partial Apply followed immediately by Undo, and separate settings recovery before Undo of an older pending transaction. `rust-palette.py` added a hold between selection and preview. `rust-merge.py`, `rust-workspaces.py --exchange-only`, Clippy and Dylint passed.
 
 **D5 · Guided standalone Resolve (Partial).** Linux debug `9ae8336450e754d303ca9593022098e3d218c48a0911427cb99138046f2e62da`. `rust-palette.py` showed direction-bound commands without running them. Both transfer keys cancelled; pure source changes produced no plan; interrupted capture and restore markers survived refusal. Verified terminal cleanup on focus, paste and Esc. `draft saved_resolve`, 18 transfer tests, `rust-workspaces.py --exchange-only`, Clippy and Dylint passed. The wizard handles one current file at a time; use explicit flags for saved input or a batch.

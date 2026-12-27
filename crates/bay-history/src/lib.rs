@@ -247,6 +247,58 @@ pub fn retention(ws: &Path) -> Result<Retention> {
     })
 }
 
+/// Separate the next ordinary save from the conditional release of the
+/// protected point. A pinned point never rejoins the rolling queue.
+pub struct ExchangeExpiry {
+    pub revision: String,
+    pub before: Vec<String>,
+    pub on_match: Vec<String>,
+    pub sessions: BTreeSet<String>,
+    pub releases_save: bool,
+    pub budget: Option<u64>,
+}
+
+pub fn exchange_expiry(
+    ws: &Path,
+    retain: Option<usize>,
+    save: bool,
+    promote: bool,
+) -> Result<ExchangeExpiry> {
+    validate_retain(retain)?;
+    let store = Store::read(ws)?;
+    let state = &store.state;
+    let limit = retain.unwrap_or(usize::MAX);
+    let queued = state.rolling.len();
+    let before_count = if save {
+        (queued + 1).saturating_sub(limit)
+    } else {
+        0
+    };
+    let releases = promote && !state.pins.contains(&state.protected);
+    let after_save = queued + usize::from(save) - before_count;
+    let extra = if promote {
+        (after_save + usize::from(releases)).saturating_sub(limit)
+    } else {
+        0
+    };
+    let total = before_count + extra;
+    let existing = total.min(queued);
+    Ok(ExchangeExpiry {
+        revision: disk::digest(&(
+            &state.history_id,
+            &state.protected,
+            &state.pins,
+            &state.rolling,
+            state.max_storage,
+        ))?,
+        before: state.rolling[..before_count].to_vec(),
+        on_match: state.rolling[before_count..existing].to_vec(),
+        sessions: store.expiring_sessions(existing, None)?,
+        releases_save: total > queued,
+        budget: state.max_storage,
+    })
+}
+
 /// Count-based impact of one ordinary save at the current index revision.
 /// A byte budget can expire more points once the new objects are known.
 #[derive(serde::Serialize)]

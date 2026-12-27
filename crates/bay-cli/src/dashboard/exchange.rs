@@ -118,7 +118,12 @@ fn undo(root: &Path, row: &Value, ws: &Path, cfg: &Config, record: &Receipt) -> 
     let plan = {
         let _lock = runtime::exchange(ws)?;
         current(root, row)?;
-        bay_reconcile::review_undo(ws, host, &record.id)?
+        bay_reconcile::review_undo(
+            ws,
+            host,
+            &record.id,
+            Some(&actions::BeforeWrite { ws, cfg }),
+        )?
     };
     require!(
         record.pending == plan.recovery && record.direction == plan.direction,
@@ -175,8 +180,11 @@ fn approve(
         host.as_os_str().as_encoded_bytes().escape_ascii(),
         record.id
     );
-    if cfg.checkpoints.before(plan.direction) {
-        body.push_str("Pre-write save enabled. Rolling checkpoints may expire.\n");
+    if let Some(impact) = &plan.checkpoints {
+        for line in impact.notices() {
+            body.push_str(&line);
+            body.push('\n');
+        }
     }
     if plan.recovery {
         body.push_str("Recover interrupted transfer. Already original files stay untouched.\n");

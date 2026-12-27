@@ -8,11 +8,17 @@ pub struct UndoReview {
     pub direction: &'static str,
     pub recovery: bool,
     pub changes: Vec<String>,
+    pub checkpoints: Option<crate::CheckpointImpact>,
 }
 
 /// Use the same reversal and interrupted-transfer rules as `bay undo -n`.
 /// Never infer the write destination from a user-supplied verb.
-pub fn review_undo(ws: &Path, host: &Path, receipt: &str) -> Result<UndoReview> {
+pub fn review_undo(
+    ws: &Path,
+    host: &Path,
+    receipt: &str,
+    policy: Option<&dyn crate::BeforeWrite>,
+) -> Result<UndoReview> {
     use crate::{
         Pair, cli,
         review::{Plan, Request},
@@ -29,6 +35,10 @@ pub fn review_undo(ws: &Path, host: &Path, receipt: &str) -> Result<UndoReview> 
         from: None,
         paths: Vec::new(),
         decisions: Default::default(),
+        checkpoints: match policy {
+            Some(policy) => policy.checkpoints(direction.command(), true)?,
+            None => None,
+        },
         choice: None,
         save_as: None,
         merge_dir: None,
@@ -58,6 +68,7 @@ pub fn review_undo(ws: &Path, host: &Path, receipt: &str) -> Result<UndoReview> 
         .collect();
     Ok(UndoReview {
         id: store.remember(&plan)?,
+        checkpoints: plan.request.checkpoints,
         direction: direction.command(),
         recovery: plan.recovery,
         changes,

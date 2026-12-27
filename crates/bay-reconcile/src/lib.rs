@@ -331,6 +331,7 @@ impl Source<'_> {
             from,
             paths: Vec::new(),
             decisions: BTreeMap::new(),
+            checkpoints: None,
             choice: None,
             save_as: None,
             merge_dir: None,
@@ -422,6 +423,10 @@ pub struct FileReview {
 }
 
 impl FileReview {
+    pub fn checkpoints(&self) -> Option<&CheckpointImpact> {
+        self.plan.request.checkpoints.as_ref()
+    }
+
     /// Bind the choice to the same physical conflict, including the original
     /// checkpoint and policy. Never issue a replacement for a changed review.
     pub fn resolve(self, ws: &Path, choice: Resolution, policy: &dyn BeforeWrite) -> Result<Self> {
@@ -460,7 +465,7 @@ impl FileReview {
         {
             return Err(Error::Stale);
         }
-        file_review(plan, &store)
+        file_review(plan, &store, policy)
     }
 
     /// Show only the bytes bound to this review. Never issue a new approval
@@ -484,7 +489,7 @@ pub fn review_file(
     policy: &dyn BeforeWrite,
 ) -> Result<FileReview> {
     let (store, plan) = file_plan(ws, host, source, path, policy)?;
-    file_review(plan, &store)
+    file_review(plan, &store, policy)
 }
 
 pub fn review_conflict(
@@ -499,7 +504,7 @@ pub fn review_conflict(
     {
         return Ok(None);
     }
-    file_review(plan, &store).map(Some)
+    file_review(plan, &store, policy).map(Some)
 }
 
 fn file_plan(
@@ -516,8 +521,15 @@ fn file_plan(
     Ok((store, plan))
 }
 
-fn file_review(plan: review::Plan, store: &Store) -> Result<FileReview> {
+fn file_review(
+    mut plan: review::Plan,
+    store: &Store,
+    policy: &dyn BeforeWrite,
+) -> Result<FileReview> {
     use review::Action;
+    if plan.executable() {
+        plan.request.checkpoints = policy.checkpoints(plan.request.direction.command(), false)?;
+    }
     let (entry, action) = match (plan.request.save_as.as_deref(), plan.entries.as_slice()) {
         (None, [entry]) => (entry, entry.action),
         (Some(name), [copy, original])
@@ -580,7 +592,52 @@ impl SelectedDraft<'_> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CheckpointImpact {
+    pub revision: String,
+    pub save_first: bool,
+    pub before: Vec<String>,
+    pub on_match: Vec<String>,
+    pub sessions: std::collections::BTreeSet<String>,
+    pub releases_save: bool,
+    pub budget: Option<u64>,
+}
+
+impl CheckpointImpact {
+    pub fn notices(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if self.save_first {
+            lines.push("Save first. Rolling checkpoints can expire.".into());
+        }
+        for (label, ids) in [
+            ("Expires before write", &self.before),
+            ("Expires on matched Apply", &self.on_match),
+        ] {
+            for id in ids {
+                let session = if self.sessions.contains(id) {
+                    " (encrypted session)"
+                } else {
+                    ""
+                };
+                lines.push(format!("{label}: {id}{session}"));
+            }
+        }
+        if self.releases_save {
+            lines.push("Matched Apply expires the new pre-write save.".into());
+        }
+        if let Some(bytes) = self.budget {
+            lines.push(format!(
+                "{bytes}-byte budget may expire additional checkpoints."
+            ));
+        }
+        lines
+    }
+}
+
 pub trait BeforeWrite {
+    fn checkpoints(&self, _direction: &str, _undo: bool) -> Result<Option<CheckpointImpact>> {
+        Ok(None)
+    }
     /// Stable selector for receipt instructions, without scanning siblings.
     fn draft_id(&self) -> Option<String> {
         None

@@ -423,10 +423,8 @@ fn transfer(
         lines.extend(shared);
         lines.push(explanation);
     }
-    if cfg.checkpoints.before(op) {
-        lines.push(format!(
-            "Pre-{op} save enabled. Rolling checkpoints may expire."
-        ));
+    if let Some(impact) = plan.checkpoints() {
+        lines.extend(impact.notices());
     }
     let id = plan
         .plan_id

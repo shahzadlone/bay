@@ -120,6 +120,7 @@ impl Args {
             from: self.from.filter(|id| id != "current"),
             paths: self.path,
             decisions,
+            checkpoints: None,
             choice: self.choice,
             save_as: self.save_as,
             merge_dir: self.merge_dir,
@@ -257,6 +258,11 @@ impl Preview<'_> {
             writeln!(out, "  Excluded {path:?}")?;
         }
         if let Some(id) = self.plan_id {
+            if let Some(impact) = &plan.request.checkpoints {
+                for line in impact.notices() {
+                    writeln!(out, "{line}")?;
+                }
+            }
             writeln!(
                 out,
                 "{} write{} · {} bytes staged · {} bytes for undo",
@@ -445,8 +451,14 @@ pub(crate) fn run(
         let show_diff = args.diff;
         let request = args.request(&store)?;
         pair.select(&request, policy)?;
-        let plan = Plan::build(&pair, &state, &store, request, now()?)?;
+        let mut plan = Plan::build(&pair, &state, &store, request, now()?)?;
         let id = if plan.executable() {
+            if let Some(policy) = policy {
+                plan.request.checkpoints = policy.checkpoints(
+                    plan.request.direction.command(),
+                    plan.request.undo.is_some(),
+                )?;
+            }
             Some(store.remember(&plan)?)
         } else {
             None
@@ -482,6 +494,18 @@ pub(crate) fn run(
         || plan != Plan::build(&pair, &state, &store, plan.request.clone(), plan.issued)?
     {
         return Err(Error::Stale);
+    }
+    let impact = match policy {
+        Some(policy) => policy.checkpoints(
+            plan.request.direction.command(),
+            plan.request.undo.is_some(),
+        )?,
+        None => None,
+    };
+    if plan.request.checkpoints != impact {
+        return Err(Error::Unsafe(
+            "checkpoint retention changed; review the transfer again",
+        ));
     }
     if let Some(policy) = policy {
         policy.capture(plan.request.direction.command(), &id)?;

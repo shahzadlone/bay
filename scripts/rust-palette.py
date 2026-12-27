@@ -545,6 +545,18 @@ def guided_resolve(bay, base, env, run):
     assert json.loads(run('exchange', 'receipts', '--id', ident)) == []
     (source / 'note').write_text('draft')
     finish(dialog(), b'a', b'No regular-file conflicts')
+    for _ in range(3):
+        run('checkpoint', '--id', ident)
+    oldest = json.loads(run('checkpoint', 'list', '--id', ident))[2]['id'].encode()
+    ui = Console(bay, base, env, '--id', ident, size=(132, 35))
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'aonly-draft\r', b'Expires on matched Apply: ' + oldest, b'A confirm')
+        run('checkpoint', '--id', ident)
+        ui.step(b'A', b'checkpoint retention changed', QUIT)
+        assert not (source / 'only-draft').exists()
+    finally:
+        ui.abort()
     print('Guided Resolve: both directions, exact scope, inspection holds and separate confirmation passed')
 
 

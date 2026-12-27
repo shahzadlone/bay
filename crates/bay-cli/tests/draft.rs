@@ -6554,6 +6554,72 @@ fn lost_receipt(changed: bool) {
 }
 
 #[test]
+fn exchange_consent_cannot_expire_a_different_checkpoint_queue() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let prefs = ws.join("bay.toml");
+    fs::write(
+        &prefs,
+        format!(
+            "{}\n[checkpoints]\nretain=2\nbefore_write=['apply','absorb']\n",
+            read(&prefs)
+        ),
+    )
+    .unwrap();
+    let review = f.ok(&["config", "refresh", "-n"]);
+    f.ok(&[
+        "config",
+        "refresh",
+        "--confirm",
+        review.split_once("Review ID: ").unwrap().1,
+    ]);
+    let a = f.ok(&["checkpoint"]);
+    let b = f.ok(&["checkpoint"]);
+    fs::write(ws.join("project/hello"), "draft").unwrap();
+    let preview = ["apply", "--path", "hello", "-n", "--json"];
+    let plan = f.json(&preview);
+    let unguarded = [
+        "apply".to_owned(),
+        "--confirm".to_owned(),
+        plan["plan_id"].as_str().unwrap().to_owned(),
+    ];
+    assert!(bay_reconcile::run(&ws, &f.src, &unguarded).is_err());
+    assert_eq!(read(&f.src.join("hello")), "original");
+    let report = &plan["request"]["checkpoints"];
+    assert_eq!(report["before"][0], a);
+    assert_eq!(report["on_match"][0], b);
+    let notice = f.ok(&preview[..4]);
+    assert!(notice.contains(&format!("Expires before write: {a}")));
+    assert!(notice.contains(&format!("Expires on matched Apply: {b}")));
+    let c = f.ok(&["checkpoint"]);
+    let list = || f.json(&["checkpoint", "list"]);
+    let prior = list();
+    f.bad(&["apply", "--confirm", plan["plan_id"].as_str().unwrap()]);
+    assert_eq!(read(&f.src.join("hello")), "original");
+    assert_eq!(list(), prior);
+    let fresh = f.json(&preview);
+    let transfer = fresh["plan_id"].as_str().unwrap();
+    f.ok(&["apply", "--confirm", transfer]);
+    for id in [b, c] {
+        f.bad(&["checkpoint", "verify", &id]);
+    }
+    let undo = f.json(&["undo", transfer, "-n", "--json"]);
+    assert_eq!(
+        undo["request"]["checkpoints"]["on_match"],
+        serde_json::json!([])
+    );
+    f.ok(&["checkpoint"]);
+    f.bad(&["undo", "--confirm", undo["plan_id"].as_str().unwrap()]);
+    assert_eq!(read(&f.src.join("hello")), "draft");
+    fs::write(f.src.join("hello"), "host").unwrap();
+    let absorb = f.json(&["absorb", "--path", "hello", "-n", "--json"]);
+    assert_eq!(absorb["request"]["checkpoints"]["before"][0], "origin");
+    f.ok(&["checkpoint"]);
+    f.bad(&["absorb", "--confirm", absorb["plan_id"].as_str().unwrap()]);
+    assert_eq!(read(&ws.join("project/hello")), "draft");
+}
+
+#[test]
 fn saved_apply_stages_before_rotation_and_never_rewinds_the_draft() {
     let f = Fixture::new();
     let ws = f.enroll();

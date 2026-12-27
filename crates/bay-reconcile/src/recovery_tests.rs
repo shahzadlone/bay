@@ -27,6 +27,7 @@ fn interruption_rolls_back_only_known_postimages_and_blocks_on_a_third_value() -
         from: None,
         paths: Vec::new(),
         decisions: Default::default(),
+        checkpoints: None,
         choice: None,
         save_as: None,
         merge_dir: None,
@@ -61,7 +62,7 @@ fn interruption_rolls_back_only_known_postimages_and_blocks_on_a_third_value() -
     fs::File::open(host.join("first"))?
         .set_modified(project.join("first").metadata()?.modified()?)?;
     drop(pair);
-    let review = crate::review_undo(&ws, &host, recovery.undo.as_deref().unwrap())?;
+    let review = crate::review_undo(&ws, &host, recovery.undo.as_deref().unwrap(), None)?;
     assert!(review.recovery);
     assert_eq!(review.changes.len(), 1);
     assert!(review.changes[0].contains("first"));
