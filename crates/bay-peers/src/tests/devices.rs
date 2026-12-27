@@ -179,6 +179,73 @@ fn lost_answer_is_identical_and_can_be_consumed_only_once() {
 }
 
 #[test]
+fn cancelled_requests_still_charge_the_full_minute() -> Result<()> {
+    let link = Link::new();
+    for _ in 0..8 {
+        let question = link.ask();
+        transact(
+            link.receiver.root.path(),
+            &link.receiver.ws(link.receiver.a),
+            &[
+                "cancel-request".into(),
+                link.sender.a.to_string(),
+                "review".into(),
+                question["body"]["nonce"].as_str().unwrap().into(),
+            ],
+            &[],
+            || Ok(10),
+            || unreachable!(),
+        )?;
+    }
+    let ask = |at| link.call("request", &Value::Null, at, || unreachable!());
+    assert!(matches!(ask(69), Err(Error::Quota)));
+    assert_eq!(ask(70)?["body"]["source"], link.sender.a.to_string());
+    Ok(())
+}
+
+#[test]
+fn cancelled_request_rejects_delayed_answer_without_retiring_other_requests() -> Result<()> {
+    let link = Link::new();
+    let question = link.ask();
+    let other = link.ask();
+    let first = link.call("answer", &question, 11, || Status::Clean)?;
+    let second = link.call("answer", &other, 12, || Status::Dirty)?;
+    let cancel = |q: &Value, channel: &str, at| {
+        let args = [
+            "cancel-request".into(),
+            link.sender.a.to_string(),
+            channel.into(),
+            q["body"]["nonce"].as_str().unwrap().to_owned(),
+        ];
+        transact(
+            link.receiver.root.path(),
+            &link.receiver.ws(link.receiver.a),
+            &args,
+            &[],
+            || Ok(at),
+            || unreachable!(),
+        )
+    };
+    assert!(matches!(cancel(&other, "wrong", 12), Err(Error::Denied)));
+    let cancelled = cancel(&question, "review", 13)?;
+    assert_eq!(cancelled["request"], question["body"]["nonce"]);
+    assert_eq!(cancelled["state"], "cancelled");
+    assert!(matches!(link.accept(&first, 14), Err(Error::Replay)));
+    assert_eq!(cancel(&question, "review", 15)?, cancelled);
+    let accepted = link.accept(&second, 16)?;
+    assert!(matches!(cancel(&other, "review", 17), Err(Error::Replay)));
+    assert_eq!(
+        link.call("receipt", &second, 18, || unreachable!())?,
+        accepted
+    );
+    assert!(matches!(
+        cancel(&question, "review", 70),
+        Err(Error::Replay)
+    ));
+    Ok(())
+}
+
+#[test]
 fn receipt_expires_at_the_shorter_answer_deadline() -> Result<()> {
     let link = Link::new();
     let request = link.ask();

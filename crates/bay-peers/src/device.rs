@@ -46,6 +46,8 @@ struct Slot {
     answer: Option<Response>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     accepted_packet: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    cancelled: bool,
     retired: bool,
     recorded: u64,
 }
@@ -80,6 +82,7 @@ impl Devices {
         for slot in self.requests.values_mut().filter(|s| s.revision.id == id) {
             if Some(&slot.revision) != revision {
                 slot.retire();
+                slot.cancelled = false;
             }
         }
     }
@@ -107,11 +110,36 @@ impl Devices {
                 question,
                 answer,
                 accepted_packet: None,
+                cancelled: false,
                 retired: false,
                 recorded: grant.now,
             },
         );
         Ok(())
+    }
+
+    fn cancel_request(
+        &mut self,
+        endpoint: &Endpoint,
+        peer: Uuid,
+        channel: &str,
+        nonce: Uuid,
+        now: u64,
+    ) -> Result<Value> {
+        endpoint.status_grant(peer, channel, false)?;
+        let slot = self.requests.get_mut(&nonce).ok_or(Error::Replay)?;
+        if slot.revision != endpoint.revision
+            || slot.question.source != peer
+            || slot.question.channel != channel
+            || slot.question.until <= now
+            || slot.answer.is_some()
+            || (slot.retired && !slot.cancelled)
+        {
+            return Err(Error::Replay);
+        }
+        slot.retire();
+        slot.cancelled = true;
+        Ok(json!({"request":nonce, "state":"cancelled", "expires_at":slot.question.until}))
     }
 
     fn identity(&mut self, id: Uuid, create: bool) -> Result<SigningKey> {
@@ -317,6 +345,17 @@ fn process(
     let result = state.journal.observe(id, &endpoint).and_then(|()| {
         let endpoint = endpoint?;
         if let [verb, other, channel, request] = args {
+            if verb == "cancel-request" {
+                let receipt = state.journal.devices.cancel_request(
+                    &endpoint,
+                    uuid(other)?,
+                    channel,
+                    uuid(request)?,
+                    start,
+                )?;
+                state.journal.recheck(ws, &endpoint, &owner)?;
+                return Ok((receipt, endpoint));
+            }
             if verb != "poll-receipt" {
                 return Err(Error::DeviceUsage);
             }

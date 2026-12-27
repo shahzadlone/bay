@@ -3925,6 +3925,17 @@ bay peer receipt "$source" work --id "$target" < answer.json
 
 A retry of `answer` returns identical signed bytes, even after the worktree changes. Ask a new question for a fresh observation. Different signed answers to the same question conflict: the second never replaces the first. The shorter TTL runs from question creation. Receipt lookup requires the original signed answer, current approval and unexpired request. Maximum eight new exchanges per workspace per minute, 512 retained requests per registry. A stale candidate, changed approval, expired request or backward journal clock blocks reuse.
 
+To abandon a pending manual or PINC question, run
+`bay peer cancel-request "$source" work "$request" --id "$target"`
+on the recipient. Use the manual question's `body.nonce` or the
+`request` printed by `prepare-poll`. Cancellation is local: it blocks
+acceptance of a delayed answer and does not contact the other host,
+recall a sent question, stop an in-flight helper or refund quota.
+Repeat the same command under the same uninterrupted approval before
+expiry to recover the cancellation receipt. Accepted answers cannot be
+cancelled. A new request is separate.
+Cancellation adds a marker that older journal readers cannot interpret.
+
 Remove the channel and approve the change on **both** ends to disconnect. Neither side can recall bytes already delivered to the other host. An offline recipient cannot learn of sender revocation immediately: an already issued answer can remain valid until its signed deadline unless locally revoked. Do not use a status receipt as a grant, an ownership transfer or proof of backup. Signed status is separate from the experimental PINC and database drills below.
 
 ### Optional private PINC and Vera exercise
