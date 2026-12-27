@@ -53,6 +53,7 @@ struct Inspector {
     missing: bool,
     query: String,
     visible: Vec<usize>,
+    duplicate_names: Vec<bool>,
     position: usize,
     selected: Option<usize>,
 }
@@ -83,6 +84,20 @@ fn shortcut(event: Event) -> Option<Message> {
     }
 }
 
+// Classify the complete frame, not just the current search results. Two
+// workspaces may share both a display name and the first UUID segment.
+fn duplicate_names(snapshot: &Snapshot) -> Vec<bool> {
+    let mut duplicates = vec![false; snapshot.rows.len()];
+    let mut seen = std::collections::BTreeMap::new();
+    for (index, row) in snapshot.rows.iter().enumerate() {
+        if let Some(other) = seen.insert(row.name.as_str(), index) {
+            duplicates[other] = true;
+            duplicates[index] = true;
+        }
+    }
+    duplicates
+}
+
 impl Inspector {
     fn new(feed: Feed) -> Self {
         let (status, snapshot) = feed.latest();
@@ -91,6 +106,7 @@ impl Inspector {
             feed,
             missing: false,
             visible: (0..snapshot.rows.len()).collect(),
+            duplicate_names: duplicate_names(&snapshot),
             selected: (!snapshot.rows.is_empty()).then_some(0),
             snapshot,
             query: String::new(),
@@ -111,6 +127,7 @@ impl Inspector {
                 self.selected = next.rows.iter().position(|row| &row.id == id);
                 self.missing = self.selected.is_none();
             }
+            self.duplicate_names = duplicate_names(&next);
             self.snapshot = next;
             message = Message::Filter(std::mem::take(&mut self.query));
         }

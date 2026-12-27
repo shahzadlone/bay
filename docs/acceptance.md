@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W4e · Duplicate display names (Partial).** Linux Iced debug
+`f2df068fd3b080aeed178eee0074d225ec2918eeb23a7ced49836837a2762a5b`.
+Under private Xvfb, send two rows with the same name and first UUID
+group but different modes to `bay-inspector-iced --watch`. Select
+Live, filter by suffix, reverse the rows, rename the other, restore
+the duplicate and remove the selected UUID. Observed the intended
+selection, full grouped ID and mode after refresh, then the missing
+selection notice. Visual check at 1080×740, not a screen reader test.
+
 **W4e · Git attention (Partial).** Linux debug
 `7359b8d13340b63d472ffc8fbbbf9024df53131dd5a689e31f5df5d3b7b0a8a6`.
 Pipe `desktop snapshot --git` from a disposable stopped Draft containing

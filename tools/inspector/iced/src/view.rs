@@ -110,10 +110,13 @@ impl Inspector {
         ]
         .align_y(Center);
         let header = column![brand, search, summary].padding(18).spacing(20);
-        let entries =
-            self.visible.iter().enumerate().map(|(position, &index)| {
-                entry(&self.snapshot.rows[index], position == self.position)
-            });
+        let entries = self.visible.iter().enumerate().map(|(position, &index)| {
+            entry(
+                &self.snapshot.rows[index],
+                position == self.position,
+                self.duplicate_names[index],
+            )
+        });
         let list = scrollable(column(entries).padding([0, 12]).spacing(5).width(Fill))
             .id(LIST)
             .width(Fill)
@@ -135,21 +138,35 @@ impl Inspector {
     }
 }
 
-fn entry(workspace: &Row, selected: bool) -> View<'_> {
+fn entry(workspace: &Row, selected: bool, duplicate: bool) -> View<'_> {
     let mut name = row![copy(&workspace.name, 16).font(BOLD).width(Fill)].spacing(8);
     if workspace.attention {
         name = name.push(text("!").font(BOLD).color(AMBER));
     }
-    let short_id = workspace.id.split('-').next().unwrap_or_default();
-    let summary = row![
+    let mut summary = row![
+        copy(&workspace.mode, 13).color(if workspace.mode == "Live" {
+            AMBER
+        } else {
+            MUTED
+        }),
         copy(&workspace.phase, 13)
             .width(Fill)
             .color(if selected { MINT } else { MUTED }),
-        text(short_id).font(Font::MONOSPACE).size(12).color(MUTED),
     ]
     .align_y(Center)
     .spacing(8);
-    let item = button(column![name, summary].spacing(6))
+    if !duplicate {
+        let short_id = workspace.id.split('-').next().unwrap_or_default();
+        summary = summary.push(text(short_id).font(Font::MONOSPACE).size(12).color(MUTED));
+    }
+    let mut body = column![name, summary].spacing(6);
+    if duplicate {
+        // Keep the UUID groups whole in the fixed-width sidebar.
+        let (first, last) = workspace.id.split_at(19);
+        let part = |s| copy(s, 12).font(Font::MONOSPACE).color(CYAN);
+        body = body.push(column![part(first), part(last)]);
+    }
+    let item = button(body)
         .padding([12, 14])
         .width(Fill)
         .on_press_with(|| Message::Pick(workspace.id.clone()))
