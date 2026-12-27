@@ -17,6 +17,9 @@ pub(crate) struct Options {
     /// Include changes, tracking gaps and unknown or missing Git samples.
     #[arg(long, conflicts_with = "unapplied")]
     git_review: bool,
+    /// Include unsampled recovery, missing comparisons and settings or index drift.
+    #[arg(long, conflicts_with_all = ["unapplied", "git_review"])]
+    recovery_review: bool,
     /// Return updates after this local journal cursor.
     #[arg(long, default_value_t = 0)]
     after: u64,
@@ -89,6 +92,18 @@ fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report
                 return None;
             }
             if options.git_review && !needs_git_review(observation.git) {
+                return None;
+            }
+            if options.recovery_review
+                && matches!(
+                    observation.recovery.as_ref().map(|r| r.export),
+                    Some(journal::Export::Recorded {
+                        generation_matches_export: true,
+                        index_matches_export: Some(true),
+                        ..
+                    })
+                )
+            {
                 return None;
             }
             Some(Row {
@@ -279,6 +294,7 @@ fn query(root: &Path, options: &Options) -> Result<Report> {
         Some(journal::Selection {
             unapplied: options.unapplied,
             git_review: options.git_review,
+            recovery_review: options.recovery_review,
             since,
         }),
     )?;
@@ -345,6 +361,23 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
                     recovery.retained, recovery.latest, recovery.protected
                 );
                 println!("  Full export: {export}; archive and working files not checked");
+                if let Export::Recorded {
+                    verified_unix_seconds,
+                    generation_matches_export,
+                    ..
+                } = recovery.export
+                {
+                    let settings = if generation_matches_export {
+                        "matches"
+                    } else {
+                        "changed"
+                    };
+                    println!(
+                        "  Verified at {verified_unix_seconds} Unix seconds · generation {settings}"
+                    );
+                }
+            } else if options.recovery_review {
+                println!("  Recovery not sampled");
             }
             if let Some(barrier) = row.barrier {
                 println!("  Approved Draft barrier: {barrier:?}");
@@ -397,6 +430,11 @@ pub(crate) fn compare_unapplied(root: &Path, changed: Uuid, cursor: u64) -> Resu
         projected.observations[0].observed_at_ms
     );
     options.unapplied = false;
+    options.recovery_review = true;
+    let review = query(root, &options)?;
+    assert_eq!(review.observations.len(), 2);
+    assert!(review.observations.iter().any(|row| row.recovery.is_none()));
+    options.recovery_review = false;
     options.git_review = true;
     let projected = query(root, &options)?;
     options.defra = false;
@@ -601,6 +639,9 @@ mod tests {
         opts.git_review = true;
         assert!(matches!(query(root, &opts), Err(Error::Continuation)));
         opts.git_review = false;
+        opts.recovery_review = true;
+        assert!(matches!(query(root, &opts), Err(Error::Continuation)));
+        opts.recovery_review = false;
         opts.id = None;
         assert!(matches!(query(root, &opts), Err(Error::Continuation)));
         opts.id = Some(selected.clone());

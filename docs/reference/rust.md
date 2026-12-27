@@ -4069,6 +4069,14 @@ Group observations use only the latest sample per member. A subsequent
 observation without `--recovery` omits it, but earlier samples remain
 eligible for private replay; preview `missing_recovery` before submitting.
 
+`bay catalog query --recovery-review` lists observations with missing
+samples, unavailable receipts, no comparable index, changed settings
+generation or changed history. Only a recorded match on **both**
+generation and checkpoint index is omitted. A rename alone can change
+generation. This is not an archive availability check; a deleted archive
+may still have a matching receipt. Use group coverage for unobserved Bays
+and `--max-age-ms` for sample age, not backup age.
+
 **Which barrier was approved?** `bay observe --barrier` records the
 stopped Draft's approved provider (`process`, `container`, `gvisor`,
 `microvm` or `fullvm`), not a proposed change or proof of enforcement.
@@ -4139,8 +4147,8 @@ it does not fall back to local results. No peer receives this report.
 
 **Reconnect without skipping a replaced journal.** Save `continuation`
 from a successful JSON response, including one with no matching rows.
-Pass it back with the same `--id`, `--unapplied` or `--git-review` filter,
-and `--defra` selection:
+Keep the same `--id`, `--defra` selection and optional filter
+(`--unapplied`, `--git-review` or `--recovery-review`):
 
 ```sh
 bay catalog query --id "$id" --json

@@ -376,6 +376,7 @@ pub(crate) fn read(root: &Path, project: bool, id: Option<Uuid>) -> Result<Snaps
 pub(crate) struct Selection<'a> {
     pub unapplied: bool,
     pub git_review: bool,
+    pub recovery_review: bool,
     pub since: Option<(u64, &'a str)>,
 }
 
@@ -428,8 +429,10 @@ pub(crate) fn replay(
                 let mut hash = Sha256::new();
                 hash.update(b"bay:operator:catalog-continuation:v1\0");
                 hash.update(key.as_bytes());
-                // Preserve existing all (0) and unapplied (1) tokens.
-                let filter = if scope.git_review {
+                // Preserve all (0), unapplied (1) and Git review (2) tokens.
+                let filter = if scope.recovery_review {
+                    3
+                } else if scope.git_review {
                     2
                 } else {
                     u8::from(scope.unapplied)

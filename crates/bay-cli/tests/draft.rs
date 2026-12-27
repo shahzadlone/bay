@@ -7875,6 +7875,14 @@ fn verified_export_records_history_not_a_promise_of_availability() {
     };
     f.bad(&["observe", "--recovery", "--recovery"]);
     assert_eq!(sample()["export"]["state"], "not_recorded");
+    let review = || f.json(&["catalog", "query", "--recovery-review", "--json"]);
+    assert_eq!(
+        review()["observations"][0]["recovery"]["export"]["state"],
+        "not_recorded"
+    );
+    for other in ["--unapplied", "--git-review"] {
+        f.bad(&["catalog", "query", "--recovery-review", other]);
+    }
     assert!(recovery()["index_matches_export"].is_null());
     f.ok(&["keygen", "../key"]);
     let args = [
@@ -7892,6 +7900,10 @@ fn verified_export_records_history_not_a_promise_of_availability() {
     let recorded = sample();
     assert_eq!(recorded["export"]["index_matches_export"], true);
     assert_eq!(recorded["export"]["generation_matches_export"], true);
+    let matched = review();
+    assert_eq!(matched["observations"], serde_json::json!([]));
+    let token = matched["continuation"].as_str().unwrap();
+    f.bad(&["catalog", "query", "--git-review", "--since", token]);
     for field in ["backup_sha256", "index_sha256"] {
         assert!(
             !recorded
@@ -7915,6 +7927,19 @@ fn verified_export_records_history_not_a_promise_of_availability() {
     let renamed = sample();
     assert_eq!(renamed["export"]["generation_matches_export"], false);
     assert_eq!(renamed["export"]["index_matches_export"], true);
+    let delta = f.json(&[
+        "catalog",
+        "query",
+        "--recovery-review",
+        "--since",
+        token,
+        "--json",
+    ]);
+    assert_eq!(delta["observations"][0]["recovery"], renamed);
+    assert!(
+        f.ok(&["catalog", "query", "--recovery-review"])
+            .contains("generation changed")
+    );
     f.bad(&args);
     f.bad(&[
         "export",
@@ -7940,8 +7965,13 @@ fn verified_export_records_history_not_a_promise_of_availability() {
     let updated = sample();
     assert_eq!(updated["latest"], saved);
     assert_eq!(updated["export"]["index_matches_export"], false);
+    assert_eq!(review()["observations"][0]["recovery"], updated);
     assert!(f.ok(&["catalog", "query"]).contains("index changed"));
     f.ok(&["observe"]);
+    assert!(
+        f.ok(&["catalog", "query", "--recovery-review"])
+            .contains("Recovery not sampled")
+    );
     assert!(
         f.json(&["catalog", "query", "--json"])["observations"][0]
             .get("recovery")
@@ -7971,6 +8001,7 @@ fn verified_export_records_history_not_a_promise_of_availability() {
     let legacy_export = sample();
     assert_eq!(legacy_export["export"]["state"], "recorded");
     assert!(legacy_export["export"]["index_matches_export"].is_null());
+    assert_eq!(review()["observations"][0]["recovery"], legacy_export);
     assert!(old["index_matches_export"].is_null());
     let mut bad = receipt;
     bad["workspace_id"] = serde_json::json!("00000000-0000-4000-8000-000000000001");
