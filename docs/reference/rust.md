@@ -2812,6 +2812,16 @@ Use the other UUID on each side. Set both directions below to `out` on the sende
 
 **Check the agreement without opening messages.** Run `bay peer channels --id "$sender"` for JSON. In `bay -i` press **o** or search **Peer channels**. In plain mode enter `channels`. The direction is relative to the selected Bay. `declared` is the channel rule; `local` also applies the local ceiling. For matching stopped local endpoints, `direction` includes the other side's restrictions and the smaller byte and lifetime limits apply. Limits count the encoded payload, not the decoded file size. `no_match` means incompatible rules; `unavailable` means Bay cannot check the other registration. Check both approvals and stopped states. `remote_unchecked` shows only the local rule for signed device status. This snapshot never opens the inbox, contacts a device, runs helpers or grants access. Release and receipt still check current consent separately.
 
+**Will it fit?** A matched policy can still be too small for any message.
+`capacity.minimum_encoded_bytes` includes the wrapper.
+`capacity.max_content_bytes` is `null` when even that minimum is too
+large. Zero means an empty file fits. For `files.v1` the limit accounts
+for hex encoding. For `checkpoint-ref.v1` it describes the saved file,
+not the fingerprint. For notes it counts UTF-8 bytes of text or transform
+**output** without JSON escaping. Quotes, backslashes and control characters
+consume extra space. Bay doesn't inspect saved files, open messages or
+run transforms for this estimate. Queue limits and review still apply.
+
 ```toml
 [peers]
 direction = "out"

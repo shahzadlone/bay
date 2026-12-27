@@ -9,6 +9,8 @@ use std::{borrow::Cow, collections::BTreeMap, path::Path};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+const MAX_SELECTION: usize = crate::policy::MAX_BYTES / 2;
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]
 enum Payload<'a> {
@@ -27,6 +29,47 @@ enum Payload<'a> {
         file_bytes: usize,
         file_sha256: String,
     },
+}
+
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct Capacity {
+    pub(crate) minimum_encoded_bytes: usize,
+    pub(crate) max_content_bytes: Option<usize>,
+}
+
+// Measure the actual wire format once. Never inspect a message or saved file
+// to estimate a channel's ceiling. None is distinct from an empty file.
+pub(crate) fn capacity(kind: Kind, limit: usize) -> Capacity {
+    use std::sync::LazyLock;
+    static MINIMUM: LazyLock<[usize; 3]> = LazyLock::new(|| {
+        [
+            Payload::Note { text: "a".into() },
+            Payload::File { text: "".into() },
+            Payload::Reference {
+                file_bytes: 0,
+                file_sha256: digest(&[]),
+            },
+        ]
+        .map(|value| serde_json::to_vec(&value).expect("fixed payload").len())
+    });
+    let minimum = match kind {
+        Kind::Note => MINIMUM[0],
+        Kind::Files => MINIMUM[1],
+        Kind::Reference => MINIMUM[2],
+        Kind::Status => unreachable!("device channels are never compared locally"),
+    };
+    let maximum = limit.checked_sub(minimum).map(|extra| match kind {
+        Kind::Note => extra + 1,
+        Kind::Files => (extra / 2).min(MAX_SELECTION),
+        // The digest is fixed width; the decimal length grows at powers of ten.
+        Kind::Reference if extra >= MAX_SELECTION.ilog10() as usize => MAX_SELECTION,
+        Kind::Reference => 10usize.pow(extra as u32 + 1) - 1,
+        Kind::Status => unreachable!(),
+    });
+    Capacity {
+        minimum_encoded_bytes: minimum,
+        max_content_bytes: maximum,
+    }
 }
 
 impl Payload<'_> {
@@ -256,7 +299,7 @@ enum Review<'a> {
 
 fn selection(root: &Path, id: Uuid, checkpoint: &str, path: &str) -> Result<Zeroizing<Vec<u8>>> {
     let ws = root.join("workspaces").join(id.to_string());
-    bay_history::saved_file(&ws, checkpoint, path, crate::policy::MAX_BYTES / 2)
+    bay_history::saved_file(&ws, checkpoint, path, MAX_SELECTION)
         .map(Zeroizing::new)
         .map_err(|_| Error::Selection)
 }

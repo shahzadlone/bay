@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Matched channel capacity (Partial).** Linux debug
+`b2c5b79d97b18abaa0989df96c7a88dd6451bc37f8586b9fc0c818da569981f2`.
+34 local peer tests, two host integrations, queue and channel PTYs
+(including narrow and plain views), Clippy and Dylint passed. A 384-byte
+limit showed 356 unescaped transform output bytes. Additional disposable
+CLI checks covered odd spare hex bytes, four versus five length digits
+and no capacity for disabled, unavailable or incompatible rules. No
+exchange store was created by inspection. Excludes device and bridge
+execution; this estimate does not test queue admission.
+
 **W1 · Approved preferences recovery (Partial).** Linux debug
 `eefbe4ac07cbbf0f7e83b9106e28a33502e8c29c689bb570f9d4edfe15fe478d`.
 Eleven focused Draft integration cases and seven configuration units

@@ -1445,7 +1445,7 @@ engine_sha256 = "{'b' * 64}"
         ui.resize(90, 18)
         ui.palette(b':peer channels', b'Compare local policies')
         frame = ui.step(ENTER, b'BAY / Peer channels', b'Matched: Out | 384 bytes / 120s', ids[1],
-                        b'Pinned transform required; no raw notes', BACK)
+                        b'Pinned transform required; no raw notes', b'Transform output: up to 356 UTF-8 bytes', BACK)
         assert b'a' * 16 not in frame and b'b' * 16 not in frame
         ui.step(ESC, QUIT)
         ui.resize(46, 10)
@@ -1458,7 +1458,7 @@ engine_sha256 = "{'b' * 64}"
     try:
         plain_ui.step(None, b'| q > ')
         frame = plain_ui.step(b'channels' + ENTER, b'Matched: In | 384 bytes / 120s', ids[0],
-                              b'Pinned transform required; no raw notes', b'| q > ')
+                              b'Pinned transform required; no raw notes', b'Transform output: up to 356 UTF-8 bytes', b'| q > ')
         assert ESC not in frame and b'a' * 16 not in frame and b'b' * 16 not in frame
         plain_ui.send(b'q' + ENTER)
         assert plain_ui.process.wait(3) == 0

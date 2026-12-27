@@ -42,6 +42,7 @@ enum Comparison {
         direction: Direction,
         matched_bytes: usize,
         matched_ttl_seconds: u64,
+        capacity: crate::exchange::Capacity,
     },
 }
 
@@ -67,10 +68,12 @@ impl Endpoint {
         let Ok(remote) = other.peers.grant(self.revision.id, &row.channel, input) else {
             return Comparison::NoMatch;
         };
+        let matched_bytes = row.max_bytes.min(remote.max_bytes);
         Comparison::Matched {
             direction,
-            matched_bytes: row.max_bytes.min(remote.max_bytes),
+            matched_bytes,
             matched_ttl_seconds: row.ttl_seconds.min(remote.ttl_seconds),
+            capacity: crate::exchange::capacity(row.kind, matched_bytes),
         }
     }
 }
@@ -210,10 +213,35 @@ impl fmt::Display for Channels {
                     direction,
                     matched_bytes,
                     matched_ttl_seconds,
-                } => writeln!(
-                    f,
-                    "Matched: {direction:?} | {matched_bytes} bytes / {matched_ttl_seconds}s"
-                ),
+                    capacity,
+                } => {
+                    writeln!(
+                        f,
+                        "Matched: {direction:?} | {matched_bytes} bytes / {matched_ttl_seconds}s"
+                    )?;
+                    match capacity.max_content_bytes {
+                        None => writeln!(
+                            f,
+                            "No payload fits. Need at least {} encoded bytes.",
+                            capacity.minimum_encoded_bytes
+                        ),
+                        Some(size) => match row.kind {
+                            Kind::Note => {
+                                let text = if row.transformed {
+                                    "Transform output"
+                                } else {
+                                    "Note"
+                                };
+                                writeln!(f, "{text}: up to {size} UTF-8 bytes before JSON escaping")
+                            }
+                            Kind::Files => writeln!(f, "Saved file: up to {size} bytes"),
+                            Kind::Reference => {
+                                writeln!(f, "Referenced file: up to {size} bytes; fingerprint only")
+                            }
+                            Kind::Status => unreachable!(),
+                        },
+                    }
+                }
             }?;
         }
         Ok(())

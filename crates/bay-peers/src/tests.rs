@@ -187,6 +187,78 @@ fn channels_do_not_open_custody_or_reveal_an_unavailable_peer() -> Result<()> {
 }
 
 #[test]
+fn matched_does_not_imply_a_note_fits() -> Result<()> {
+    let p = Pair::new();
+    let minimum = p.note("a")?["bytes"].as_u64().unwrap() as usize;
+    for (generation, limit) in [(2, minimum - 1), (3, minimum)] {
+        p.configure(p.b, generation, &policy(p.a, "in", "in", limit, 60));
+        let report = p.channels(p.a)?;
+        let row = &report["channels"][0];
+        assert_eq!(row["comparison"], "matched");
+        assert_eq!(row["capacity"]["minimum_encoded_bytes"], minimum);
+        if limit < minimum {
+            assert!(row["capacity"]["max_content_bytes"].is_null());
+            assert!(matches!(p.note("a"), Err(Error::Quota)));
+        } else {
+            assert_eq!(row["capacity"]["max_content_bytes"], 1);
+            assert_eq!(p.note("a")?["bytes"], minimum);
+            for text in ["ab", "\"", "\n", "é"] {
+                assert!(matches!(p.note(text), Err(Error::Quota)));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn file_budgets_count_hex_and_reference_length_digits() -> Result<()> {
+    for (wire, kind, max) in [
+        ("files.v1", policy::Kind::Files, 0),
+        ("checkpoint-ref.v1", policy::Kind::Reference, 9),
+    ] {
+        let p = Pair::new();
+        let ws = p.ws(p.a);
+        fs::create_dir(ws.join("project/share"))?;
+        let save = |length, cause| {
+            fs::write(ws.join("project/share/report"), vec![0; length])?;
+            bay_history::save(&ws, cause, None, Some(4)).map_err(Error::from)
+        };
+        let empty = save(0, "origin")?;
+        let exact = save(max, "manual")?;
+        let over = save(max + 1, "manual")?;
+        let channel = |peer, direction, limit| {
+            policy(peer, direction, direction, limit, 60).replace("note.v1", wire)
+                + "path = \"share/report\"\n"
+        };
+        p.configure(p.a, 2, &channel(p.b, "out", 1024));
+        p.configure(p.b, 2, &channel(p.a, "in", 1024));
+        let offer = |checkpoint| {
+            p.act(
+                p.a,
+                Action::File {
+                    channel: "review",
+                    checkpoint,
+                    kind,
+                },
+                100,
+            )
+        };
+        let minimum = offer(&empty)?["bytes"].as_u64().unwrap() as usize;
+        p.configure(p.b, 3, &channel(p.a, "in", minimum));
+        assert_eq!(
+            p.channels(p.b)?["channels"][0]["capacity"]["max_content_bytes"],
+            max
+        );
+        assert_eq!(offer(&exact)?["bytes"], minimum);
+        assert!(matches!(offer(&over), Err(Error::Quota)));
+        p.configure(p.b, 4, &channel(p.a, "in", minimum - 1));
+        assert!(p.channels(p.a)?["channels"][0]["capacity"]["max_content_bytes"].is_null());
+        assert!(matches!(offer(&empty), Err(Error::Quota)));
+    }
+    Ok(())
+}
+
+#[test]
 fn refuses_untyped_or_ambiguous_channel_permissions() {
     let p = Pair::new();
     let valid = policy(p.b, "out", "out", 128, 60);
@@ -562,6 +634,10 @@ fn reference_discloses_only_a_bounded_saved_fingerprint() -> Result<()> {
             Err(Error::Selection)
         ));
     }
+    assert_eq!(
+        pair.channels(pair.a)?["channels"][0]["capacity"]["max_content_bytes"],
+        bytes.len()
+    );
     let offer = reference()?;
     assert_eq!(offer["file_bytes"], bytes.len());
     assert_eq!(offer["file_sha256"], digest(&bytes));
