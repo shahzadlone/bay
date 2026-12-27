@@ -261,7 +261,7 @@ pub(super) fn review(
         None
     };
     let (cfg, id, review) = {
-        let _guard = runtime::offline(ws)?;
+        let _guard = runtime::transition(ws)?;
         let cfg = current(root, row)?;
         if undo {
             let receipt = bay_history::receipts(ws)?

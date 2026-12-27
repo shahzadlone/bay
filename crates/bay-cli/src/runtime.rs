@@ -129,7 +129,10 @@ pub(crate) struct Locks {
 /// Acquire a stopped workspace without settling a restore, cleaning up
 /// a previous supervisor or acquiring authority over a Live project.
 pub(crate) fn inspect_stopped(ws: &Path) -> Result<Locks> {
-    let workspace = store::lock(ws)?;
+    settled(ws, store::lock(ws)?)
+}
+
+fn settled(ws: &Path, workspace: File) -> Result<Locks> {
     require_stopped(ws)?;
     require!(
         !bay_history::index_summary(ws)?.interrupted,
@@ -181,7 +184,8 @@ pub(crate) fn exchange(ws: &Path) -> Result<Locks> {
     Ok(guard)
 }
 
-pub(crate) fn offline(ws: &Path) -> Result<Locks> {
+/// Read current files with the original directory locked for Live.
+pub(crate) fn inspect_current(ws: &Path) -> Result<Locks> {
     offline_guard(ws, false, bay_history::reconcile)
 }
 
@@ -239,7 +243,21 @@ pub(crate) fn verification(ws: &Path, external_key: bool) -> Result<Locks> {
 type Reconcile = fn(&Path) -> bay_history::Result<()>;
 
 fn offline_guard(ws: &Path, saved_only: bool, reconcile: Reconcile) -> Result<Locks> {
-    settle_offline(ws, store::lock(ws)?, saved_only, reconcile)
+    let workspace = store::lock(ws)?;
+    if crate::workspace::present(&ws.join("transfer.hold"))?
+        || crate::workspace::present(&ws.join("updating"))?
+    {
+        // A read may not clean up a capture, retire a socket, or finish an
+        // exchange on behalf of a fenced owner. Only inspect settled data.
+        let mut locks = settled(ws, workspace)?;
+        let cfg = offline_config(ws)?;
+        if let Some(path) = cfg.workspace.original().filter(|_| !saved_only) {
+            locks._original = Some(store::lock_directory(path)?);
+            bay_history::original_directory(ws, path)?;
+        }
+        return Ok(locks);
+    }
+    settle_offline(ws, workspace, saved_only, reconcile)
 }
 
 /// Only settings recovery may enter with an unfinished adoption. Check

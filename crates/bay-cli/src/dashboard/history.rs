@@ -65,7 +65,7 @@ fn change_pin(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<Stri
         expiring_details,
         ..
     } = {
-        let _guard = crate::runtime::offline(ws)?;
+        let _guard = crate::runtime::transition(ws)?;
         let cfg = current(root, row)?;
         crate::actions::pin_review(ws, &cfg, &point.id, !point.pinned, Some(point))?
     };

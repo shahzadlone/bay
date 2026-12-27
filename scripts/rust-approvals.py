@@ -20,7 +20,7 @@ def exercise(bay, base):
     def run(*args):
         return subprocess.check_output([bay, *args], env=env, cwd=host, stderr=subprocess.PIPE, timeout=5).strip()
 
-    def answer(args, phrase, marker, approve=False, refusal=None):
+    def answer(args, phrase, marker, approve=False, refusal=None, hold=None):
         reader, terminal = pty.openpty()
         try:
             os.write(reader, phrase + b'\r')
@@ -33,6 +33,8 @@ def exercise(bay, base):
                     left = deadline - time.monotonic()
                     assert left > 0 and select.select([reader], [], [], left)[0], (args, frame)
                     frame.extend(os.read(reader, 65536))
+                if hold is not None:
+                    hold.symlink_to('missing')
                 os.write(reader, (phrase if approve else b'') + b'\r')
                 assert child.wait(timeout=5) == (1 if refusal else 0), (args, frame)
                 if refusal:
@@ -76,6 +78,11 @@ def exercise(bay, base):
     prior = run('checkpoint', 'list')
     answer(['checkpoint', 'reset'], b'reset', b'Type reset', refusal=b'history reset cancelled')
     assert run('checkpoint', 'list') == prior
+    hold = ws / 'transfer.hold'
+    answer(['checkpoint', 'reset'], b'reset', b'Type reset', approve=True, hold=hold,
+           refusal=b'pending settings updates and transfers')
+    assert hold.is_symlink() and run('checkpoint', 'list') == prior
+    hold.unlink()
     answer(['checkpoint', 'reset'], b'reset', b'Type reset', approve=True)
     points = json.loads(run('checkpoint', 'list'))
     assert len(points) == 1 and points[0]['protected'] and points[0]['id'] == 'origin'

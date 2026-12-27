@@ -145,7 +145,7 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path, named: bool) -> Result
         confirm: None,
     };
     let capture = |options: &CaptureOptions| {
-        let _guard = runtime::offline(ws)?;
+        let _guard = runtime::transition(ws)?;
         let active = current(root, row)?;
         if active.workspace.exchange {
             bay_reconcile::ensure_ready(ws)?;

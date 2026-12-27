@@ -237,7 +237,7 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     }
     let opts = Export::try_parse_from(args)?;
     let registry = store::lock(root)?;
-    let _guard = runtime::offline(ws)?;
+    let _guard = runtime::transition(ws)?;
     let cfg = config::load(root, ws)?;
     let old = opts.ancestry.then(|| fork::ancestor(ws)).transpose()?;
     let source_ws = old.as_deref().unwrap_or(ws);
@@ -361,7 +361,7 @@ fn locate(root: &Path, registry: &File, id: Uuid, create: bool) -> Result<(File,
 fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let opts = Recover::try_parse_from(args)?;
     let registry = store::lock(root)?;
-    let _guard = runtime::offline(ws)?;
+    let _guard = runtime::transition(ws)?;
     let cfg = config::load(root, ws)?;
     let (parent, depth) = target(root, &registry, cfg.id, false)?;
     let destination = source::Stamp::from(&parent.metadata()?);

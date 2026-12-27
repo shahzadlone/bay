@@ -181,7 +181,7 @@ impl Operation {
         })?;
         let guard = match (self, verify) {
             (Self::Verify, Some(opts)) => runtime::verification(ws, opts.key.is_some()),
-            _ => runtime::offline(ws),
+            _ => runtime::transition(ws),
         }
         .map_err(|e| match e {
             Error::Busy(path) if path == ws => self.busy("[workspace_busy] Workspace"),

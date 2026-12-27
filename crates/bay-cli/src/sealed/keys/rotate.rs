@@ -152,7 +152,7 @@ fn install(
 pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let opts = Rotate::try_parse_from(args)?;
     let registry = store::lock(root)?;
-    let _guard = runtime::offline(ws)?;
+    let _guard = runtime::transition(ws)?;
     let cfg = config::load(root, ws)?;
     let id = cfg.id;
     let marker = witness(root, id)?;

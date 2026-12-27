@@ -382,7 +382,7 @@ struct Seed {
 fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -> Result<()> {
     let (parent, _) = workspace::select(root, seed.id.as_deref(), false)?
         .ok_or_else(|| Error::Refused("select a parent workspace".into()))?;
-    let _guard = runtime::offline(&parent)?;
+    let _guard = runtime::transition(&parent)?;
     let cfg = config::load(root, &parent)?;
     require!(
         cfg.barrier.kind == "process",
@@ -611,7 +611,7 @@ fn import(root: &Path, ws: &Path, trial: &Trial, path: String, request: Approval
     let base = result_base(trial, &path)?;
     let parent = root.join("workspaces").join(trial.parent.to_string());
     store::private(&parent)?;
-    let _guard = runtime::offline(&parent)?;
+    let _guard = runtime::transition(&parent)?;
     let cfg = config::load(root, &parent)?;
     require!(
         config::digest(&cfg)? == trial.source_policy && cfg.workspace.original().is_none(),
@@ -799,7 +799,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         }
     }
     store::private(&ws)?;
-    let _guard = runtime::offline(&ws)?;
+    let _guard = runtime::transition(&ws)?;
     let cfg = config::load(root, &ws)?;
     let trial = load(&ws, &cfg)?;
     match cmd {
@@ -998,7 +998,7 @@ pub(crate) fn dispose(root: &Path, op: Uuid, approval: String) -> Result<()> {
         );
     }
     store::private(&ws)?;
-    let _guard = runtime::offline(&ws)?;
+    let _guard = runtime::transition(&ws)?;
     let cfg = config::load(root, &ws)?;
     let trial = load(&ws, &cfg)?;
     require!(

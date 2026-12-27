@@ -90,7 +90,7 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path) -> Result<Option<Strin
         return Ok(None);
     };
     let (plan, hash, id) = {
-        let _guard = runtime::offline(ws)?;
+        let _guard = runtime::transition(ws)?;
         let cfg = current(root, row)?;
         if cfg.workspace.exchange {
             bay_reconcile::ensure_ready(ws)?;
@@ -121,7 +121,7 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path) -> Result<Option<Strin
     )? {
         return Ok(None);
     }
-    let _guard = runtime::offline(ws)?;
+    let _guard = runtime::transition(ws)?;
     let cfg = current(root, row)?;
     if cfg.workspace.exchange {
         bay_reconcile::ensure_ready(ws)?;

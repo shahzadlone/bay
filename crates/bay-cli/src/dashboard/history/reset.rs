@@ -40,7 +40,7 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path) -> Result<Outcome> {
         }
     }
     let locked = || {
-        let guard = runtime::offline(ws)?;
+        let guard = runtime::transition(ws)?;
         require!(current(root, row)? == cfg, "Settings changed; refresh");
         if cfg.workspace.exchange {
             bay_reconcile::ensure_ready(ws)?;

@@ -881,6 +881,18 @@ Press **i** in the library or type `settings` in the plain console to compare ap
 
 An unresolved transfer hold also cancels the countdown. Clearing the hold alone does not restart it. After the transfer is resolved, start fresh work or request an explicit Stop. A hold or unfinished settings update blocks new mode and barrier changes, renaming, changing the folder shortcut and changing exchange permissions. Bay treats a broken link at a hold location as unresolved, not as permission to proceed.
 
+While a stopped Bay is held for transfer, you can still list and verify
+settled checkpoints. Finish the transfer or interrupted settings adoption
+before saving, changing pins or storage limits, resetting history, restoring
+files or conversations, changing the selected entry or managing conversation
+keys. This applies to both the CLI and History in `bay -i`. A hold arriving
+during review blocks confirmation, even if you already have a review ID.
+A read that needs to finish interrupted work must wait too. Trials cannot
+start from or import into a held parent. Peer file delivery requires both
+endpoints to be available. As with unresolved guest ownership, observing
+a held endpoint during a peer exchange revokes outstanding offers. After
+the transfer finishes, send a new offer and review it again.
+
 Finish a pending ownership transfer before refreshing settings or running `bay config recover`. A held follower is excluded from group approval. If that changes the recipient list after preview, Bay rejects the old group approval. Preview again and check the eligible UUIDs. A batch is not atomic: a hold that appears during activation can leave earlier recipients updated. Review the remaining recipients separately.
 
 `bay -i` refreshes the local inventory on focus and every five seconds. It keeps your search and selection by ID, freezes confirmation details during review and blocks actions on stale or missing selections. Use **R** to refresh manually.

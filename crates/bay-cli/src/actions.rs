@@ -773,10 +773,7 @@ fn reset_source<'a>(
     ws: &Path,
     cfg: &'a Config,
 ) -> Result<(Option<&'a Path>, Option<std::fs::File>)> {
-    require!(
-        !workspace::present(&ws.join("updating"))?,
-        "settings update interrupted; review bay config recover -n before reset"
-    );
+    runtime::require_custody(ws)?;
     let source = cfg
         .workspace
         .source
@@ -1522,12 +1519,12 @@ pub(crate) fn stopped_at(
         runtime::inspect_stopped(ws)
     } else if saved_only {
         runtime::offline_history(ws)
-    } else if matches!(args, [cmd, ..] if matches!(cmd.as_str(), "mode" | "rename" | "remap" | "exchange" | "export"))
-        || (args[0] == "migrate" && args.get(1).is_none_or(|target| target != "receipts"))
+    } else if matches!(args, [cmd, op, ..] if cmd == "checkpoint" && matches!(op.as_str(), "usage" | "diff"))
+        || matches!(args, [cmd, op, ..] if cmd == "migrate" && op == "receipts")
     {
-        runtime::transition(ws)
+        runtime::inspect_current(ws)
     } else {
-        runtime::offline(ws)
+        runtime::transition(ws)
     };
     let _guard = lock.map_err(|error| match error {
         Error::Busy(path) if path == ws && inspecting => Error::Refused(format!(

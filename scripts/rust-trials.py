@@ -146,6 +146,16 @@ def exercise(bay, base):
     stale = preview(*result)
     execute(left, 'printf changed > work')
     run('trial', *result, '--confirm', stale, ok=False)
+    plan = preview(*result)
+    for marker in ('transfer.hold', 'updating'):
+        hold = ws / marker
+        hold.symlink_to('missing')
+        run('trial', *result, '-n', ok=False)
+        run('trial', *result, '--confirm', plan, ok=False)
+        run('trial', *create, '-n', ok=False)
+        assert (ws / 'project/work').read_text() == 'start'
+        hold.unlink()
+        assert not json.loads(run('checkpoint', 'receipts'))
     started = time.time_ns()
     approved(*result)
     assert started <= (ws / 'project/work').stat().st_mtime_ns <= time.time_ns()

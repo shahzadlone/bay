@@ -1538,6 +1538,36 @@ ttl_seconds = 300
     assert_eq!(queue(&b)["pending"], serde_json::json!([]));
     assert!(!f.root.join("peers").exists());
     fs::write(sender.join("project/share/report"), "later").unwrap();
+    fs::create_dir(project.join("share")).unwrap();
+    for ws in [&sender, &receiver] {
+        let offer = f.json(&["peer", "--id", a, "file", &b, "review", "origin"]);
+        let ticket = offer["exchange_id"].as_str().unwrap();
+        f.ok(&[
+            "peer",
+            "--id",
+            a,
+            "release",
+            &b,
+            ticket,
+            "--confirm",
+            offer["plan_id"].as_str().unwrap(),
+        ]);
+        let accept = ["peer", "--id", &b, "accept-file", a, ticket];
+        let plan = f.json(&accept);
+        let hold = ws.join("transfer.hold");
+        std::os::unix::fs::symlink("absent", &hold).unwrap();
+        f.bad(
+            &[
+                &accept[..],
+                &["--confirm", plan["plan_id"].as_str().unwrap()],
+            ]
+            .concat(),
+        );
+        fs::remove_file(hold).unwrap();
+        f.bad(&accept);
+        assert!(!incoming.exists() && pending(&b, a) == serde_json::json!([]));
+    }
+    fs::remove_dir(project.join("share")).unwrap();
     let offered = f.json(&["peer", "--id", a, "file", &b, "review", "origin"]);
     assert_eq!(offered["hex"], "7361766564006279746573");
     assert_eq!(offered["path"], "share/report");
@@ -3226,6 +3256,73 @@ fn profile_repair_does_not_export_excluded_private_edits() {
     assert!(!unpacked.join("home").join(path).exists());
     assert!(!unpacked.join("home").join(relative).exists());
     assert_eq!(read(&ws.join(relative)), "private-canary");
+}
+
+#[test]
+fn held_history_refuses_reviewed_mutations_before_cleanup() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let (id, _, _, _) = managed_pi(&f);
+    let ws = f.root.join("workspaces").join(&id);
+    let saved = f.ok(&["checkpoint"]);
+    let path = ws.join("project/hello");
+    fs::write(&path, "new work").unwrap();
+    let key = f._dir.path().join("recovery");
+    let commands: &[&[&str]] = &[
+        &["checkpoint", "pin", &saved],
+        &["checkpoint", "budget", "1MiB"],
+        &["checkpoint", "create", "--scope", "paired", "--quiesced"],
+        &["checkpoint", "key", "--out", key.to_str().unwrap()],
+        &["restore", &saved, "--session-only"],
+        &["restore", &saved],
+    ];
+    let approvals: Vec<_> = commands
+        .iter()
+        .map(|cmd| {
+            let preview = f.json(&[&cmd[..], &["-n"]].concat());
+            preview["plan_id"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    let index = ws.join("history/index");
+    let before = fs::read(&index).unwrap();
+    let capture = ws.join("history/capture");
+    for marker in ["transfer.hold", "updating"] {
+        let hold = ws.join(marker);
+        std::os::unix::fs::symlink("missing", &hold).unwrap();
+        if marker == "transfer.hold" {
+            assert_eq!(f.json(&["checkpoint", "list"])[0]["id"], saved);
+            f.ok(&["checkpoint", "verify", &saved]);
+        }
+        fs::write(&capture, "").unwrap();
+        for operation in [
+            &["list"][..],
+            &["receipts"],
+            &["usage"],
+            &["diff", &saved],
+            &["verify", &saved],
+        ] {
+            f.bad(&[&["checkpoint"][..], operation].concat());
+            assert!(capture.exists());
+            assert_eq!(fs::read(&index).unwrap(), before);
+        }
+        for (cmd, approval) in commands.iter().zip(&approvals) {
+            for flags in [&["-n"][..], &["--confirm", approval]] {
+                let result = f.run(&[&cmd[..], flags].concat());
+                assert!(
+                    !result.status.success()
+                        && String::from_utf8_lossy(&result.stderr)
+                            .contains("pending settings updates and transfers"),
+                    "{cmd:?} {result:?}"
+                );
+                assert!(capture.exists() && !key.exists());
+                assert_eq!(read(&path), "new work");
+                assert_eq!(fs::read(&index).unwrap(), before);
+            }
+        }
+        fs::remove_file(hold).unwrap();
+        fs::remove_file(&capture).unwrap();
+    }
+    f.ok(&["checkpoint", "pin", &saved, "--confirm", &approvals[0]]);
+    assert_eq!(f.json(&["checkpoint", "list"])[0]["pinned"], true);
 }
 
 #[test]

@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Stopped history during transfer (Partial).** Debug host
+`1180cba58b638f575ac58ef6c450eff5ce48d2214a480abd308c0136bddb1a9b`:
+25 focused Draft tests, History Reset/Budget PTYs, `rust-approvals.py`,
+`rust-trials.py`, all six `rust-peer-crash.py` cuts and history/peer/CLI
+Clippy and Dylint passed. A hold appearing at the CLI Reset prompt or
+console confirmation preserved the old timeline. Settled reads remained
+available during transfer, interrupted reads left recovery pending, and
+neither endpoint could accept a held file offer. The test required a new
+offer after revocation. This does not qualify cross-machine transfer.
+
 **D5 · Manual checkpoint consent (Partial).** Debug host
 `d54787417b962b2ab7dc3d7c719a8414ff4913626f25490efe159a0c23283c22`:
 three history reviews, six focused Draft cases, legacy settings approval,

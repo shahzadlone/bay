@@ -240,6 +240,7 @@ where
 impl Endpoint {
     pub fn load(dir: &Path, id: Uuid, owner: &str) -> Result<Self> {
         if store::exists(&dir.join("updating"))?
+            || store::exists(&dir.join("transfer.hold"))?
             || store::exists(&dir.join("scope"))?
             || store::exists(&dir.join("migrating"))?
             || store::exists(&dir.join("machine.json"))?

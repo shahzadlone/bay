@@ -1032,15 +1032,16 @@ def history_reset(bay, base, env, run):
         review()
         ui.step(ESC + b'[200~reset' + ESC + b'[201~', b'Cancelled')
         review()
-        updating = project.parent / 'updating'
-        updating.write_text('interrupted')
-        try:
-            ui.step(b'reset' + ENTER, b'Reset unconfirmed')
-            ui.step(b'Z', b'Reset unconfirmed')
-        finally:
-            updating.unlink()
-        assert cp('list') == before
-        review()
+        for marker in ('updating', 'transfer.hold'):
+            hold = project.parent / marker
+            hold.write_text('interrupted')
+            try:
+                ui.step(b'reset' + ENTER, b'Reset unconfirmed')
+                ui.step(b'Z', b'Reset unconfirmed')
+            finally:
+                hold.unlink()
+            assert cp('list') == before
+            review()
         (project / 'new').write_text('unsaved')
         ui.step(b'reset' + ENTER, b'Reset unconfirmed')
         assert cp('list') == before
@@ -1105,6 +1106,14 @@ def history_budget(bay, base, env, run):
             ui.step(b'y', b'Saved: ' + verb.encode(), saved)
             assert json.loads(cp('list'))[0]['pinned'] == (verb == 'pin')
         ui.step(b's', b'Any key returns except: L budget  Z reset')
+        review()
+        hold = Path(env['BAY_HOME']) / 'workspaces' / ident.decode() / 'transfer.hold'
+        hold.symlink_to('missing')
+        try:
+            ui.step(b'Y', b'Budget not confirmed')
+        finally:
+            hold.unlink()
+        assert usage()['max_storage'] is None and saved in cp('list')
         review()
         later = cp('--label', 'later')
         ui.step(b'Y', b'Budget not confirmed')
