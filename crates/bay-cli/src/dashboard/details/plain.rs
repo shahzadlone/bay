@@ -60,7 +60,7 @@ pub(in crate::dashboard) fn browse(
     let mut stdin = io::stdin().lock();
     loop {
         print!(
-            "list | /text | plan | history | git | wip | resources | storage | traffic | recovery | settings | tools | transitions | trials | trials storage | groups | coverage | channels | routes | audit | sealed | trash | r | q > "
+            "list | /text | plan | history | git | wip | resources | shared | storage | traffic | recovery | settings | tools | transitions | trials | trials storage | groups | coverage | channels | routes | audit | sealed | trash | r | q > "
         );
         io::stdout().flush()?;
         input.clear();
@@ -91,8 +91,8 @@ pub(in crate::dashboard) fn browse(
                 selection.filter(&inventory.items);
             }
             "plan" | "settings" | "routes" | "audit" | "sealed" | "git" | "wip" | "resources"
-            | "storage" | "traffic" | "recovery" | "channels" | "transitions" | "trials"
-            | "trials storage" | "groups" | "coverage" | "tools" | "history"
+            | "shared" | "storage" | "traffic" | "recovery" | "channels" | "transitions"
+            | "trials" | "trials storage" | "groups" | "coverage" | "tools" | "history"
             | "history sessions" | "history issues" | "history protected" | "history pinned"
             | "history beginning" | "history manual" | "history automatic" | "history sealed" => {
                 let Some(row) = selection.index.map(|i| &inventory.items[i]) else {
@@ -112,7 +112,7 @@ pub(in crate::dashboard) fn browse(
                         }
                         continue;
                     }
-                    "resources" | "storage" | "traffic" | "recovery" => {
+                    "resources" | "shared" | "storage" | "traffic" | "recovery" => {
                         let args = (command != "resources").then(|| format!("--{command}"));
                         let result = current(root, row).and_then(|cfg| {
                             let ws = root.join("workspaces").join(id);

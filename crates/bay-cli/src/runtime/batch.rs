@@ -35,15 +35,11 @@ fn listen(socket: PathBuf) -> io::Result<UnixListener> {
 
 // One bounded receive per poll. A partial peer cannot extend the deadline
 // by trickling bytes or tie up the adapter's pipe pump.
-fn matches_request(stream: &UnixStream, expected: &str) -> bool {
-    let mut buf = [0u8; 256];
+fn receive(stream: &UnixStream, frame: &mut [u8]) -> bool {
     let timeout = Some(Duration::from_millis(10));
     if stream.set_read_timeout(timeout).is_err() || stream.set_write_timeout(timeout).is_err() {
         return false;
     }
-    let Some(frame) = buf.get_mut(..expected.len()) else {
-        return false;
-    };
     // SAFETY: frame is writable for its entire length; stream owns the fd.
     let n = unsafe {
         libc::recv(
@@ -53,7 +49,7 @@ fn matches_request(stream: &UnixStream, expected: &str) -> bool {
             libc::MSG_WAITALL,
         )
     };
-    n == frame.len() as isize && frame == expected.as_bytes()
+    n == frame.len() as isize
 }
 
 pub(crate) fn connect(ws: &Path) -> io::Result<UnixStream> {
@@ -102,9 +98,22 @@ impl Stop {
         }
         // Separate queue: observers never stand ahead of a Stop request.
         if let Ok((mut stream, _)) = self.metrics.accept() {
-            if matches_request(&stream, &self.resources) {
-                let sample = self.samples.borrow_mut().latest(self.id, scope);
-                if let Ok(line) = serde_json::to_string(&sample) {
+            // Both verbs have the same length; never wait for a second frame.
+            let mut buf = [0u8; 256];
+            let Some(frame) = buf.get_mut(..self.resources.len()) else {
+                return self.emergency();
+            };
+            if receive(&stream, frame) {
+                let line = if frame == self.resources.as_bytes() {
+                    serde_json::to_string(&self.samples.borrow_mut().latest(self.id, scope))
+                } else if frame.strip_prefix(b"pool-info ").is_some_and(|identity| {
+                    self.resources.as_bytes().strip_prefix(b"resources ") == Some(identity)
+                }) {
+                    serde_json::to_string(&crate::resource_view::Pool::sample(scope))
+                } else {
+                    return self.emergency();
+                };
+                if let Ok(line) = line {
                     let _ = writeln!(stream, "{line}");
                 }
             }
@@ -118,7 +127,11 @@ impl Stop {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
             Err(e) => return Err(e.into()),
         };
-        if !matches_request(&stream, &self.expected) {
+        let mut buf = [0u8; 256];
+        if !buf
+            .get_mut(..self.expected.len())
+            .is_some_and(|frame| receive(&stream, frame) && frame == self.expected.as_bytes())
+        {
             let _ = writeln!(stream, "err wrong batch identity");
             return Ok(false);
         }

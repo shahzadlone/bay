@@ -65,6 +65,8 @@ def exercise(bay, root, delegated):
         value = read()
         assert json.loads(run('resources', 'meter', '--traffic', '--json'))['state'] == 'stopped'
         assert value['state'] == 'stopped' and value['scope'] is None and not (ws / 'scope').exists()
+        pool = json.loads(run('resources', 'meter', '--shared', '--json'))
+        assert pool['state'] == 'stopped' and pool['pool_id'] is None and pool['memory_bytes'] is None
 
     api = runpy.run_path(str(Path(__file__).with_name('rust-adapter.py')))
     binding = dict(op='resources', workspace=ident, owner=run('owner'),
@@ -308,10 +310,27 @@ def exercise(bay, root, delegated):
                 return int(fields[11]) + int(fields[12])
             actual_cpu = int((scope / 'cpu.stat').read_text().splitlines()[0].split()[1])
             assert first['scope']['cpu_us'] <= actual_cpu
+            raw = run('resources', 'meter', '--shared', '--json')
+            assert '/sys/' not in raw and str(root) not in raw and 'private-marker' not in raw
+            pool = json.loads(raw)
+            assert pool['run_epoch'] == first['run_epoch'] and pool['workspace_id'] == ident
             if delegated:
                 parent = Path('/sys/fs/cgroup') / Path('/proc/self/cgroup').read_text().strip().split('::')[1].lstrip('/')
+                cap = (parent.parent / 'memory.max').read_text().strip()
+                assert pool['state'] == 'observed' and pool['memory_bytes'] >= 16 << 20
+                assert parent.parent.name == f"bay-meter-{pool['pool_id']}.scope"
+                assert pool['memory_limit_bytes'] == ('unlimited' if cap == 'max' else {'value': int(cap)})
+                assert first['scope']['memory_limit_bytes'] == 'unlimited'
                 assert parent.name == 'bay-control' and scope.parent == parent.with_name('bay-work')
                 assert (scope / 'memory.current').exists() and first['scope']['memory_bytes'] is not None
+            else:
+                assert pool['state'] == 'unavailable' and pool['pool_id'] is None
+                assert pool['memory_limit_bytes'] is None and pool['memory_bytes'] is None
+            with pane('-i', '--plain', '--id', ident) as (keys, view, _, _):
+                view(b'Read-only library', b'shared')
+                keys(b'shared\r')
+                view(pool['pool_id'].encode() if delegated else b'Shared RAM unknown')
+                keys(b'q\r')
             if (scope / 'memory.current').exists():
                 charged = int((scope / 'memory.current').read_text())
                 assert abs(first['scope']['memory_bytes'] - charged) < (4 << 20) and charged >= (16 << 20)
@@ -331,6 +350,10 @@ def exercise(bay, root, delegated):
                 view(b'Work and recovery', b'Primary: controlled', b'Latest retained:', b'No verified export')
                 keys(b'q')
                 view(b'Frozen 1/2', b'w recovery')
+                keys(b'm')
+                view(b'Shared RAM / Now', pool['pool_id'].encode() if delegated else b'Shared RAM unknown')
+                keys(b'q')
+                view(b'Frozen 1/2', b'm RAM')
                 keys(b'b')
                 view(b'Broker traffic', b'Network off', b'Esc back')
                 keys(b'q')
@@ -414,6 +437,20 @@ def exercise(bay, root, delegated):
         fresh = read()
         assert fresh['run_epoch'] != first['run_epoch'] and fresh['scope']['cpu_percent'] is None
         occupancy('absent', epoch=fresh['run_epoch'])
+        record = ws / 'scope'
+        saved = record.read_text()
+        try:
+            for replaced in (str(scope), str(scope.parent / Path(saved).name / Path(saved).name), None):
+                if replaced is None:
+                    record.unlink()
+                else:
+                    record.write_text(replaced)
+                invalid = json.loads(run('resources', ident, '--shared', '--json'))
+                assert invalid['state'] == 'unavailable' and invalid['pool_id'] is None
+        finally:
+            record.write_text(saved)
+            record.chmod(0o600)
+        assert json.loads(run('resources', ident, '--shared', '--json'))['run_epoch'] == fresh['run_epoch']
         run('stop', 'meter')
         stopped()
         # Queue a partial observer and Stop before the child exits. Only the
@@ -436,6 +473,9 @@ def exercise(bay, root, delegated):
                     wait_until(ready.exists)
                     batch = read()
                     assert batch['state'] == 'observed' and batch['run_epoch'] != fresh['run_epoch']
+                    batch_pool = json.loads(run('resources', ident, '--shared', '--json'))
+                    assert batch_pool['run_epoch'] == batch['run_epoch']
+                    assert batch_pool['state'] == pool['state'] and batch_pool['pool_id'] == pool['pool_id']
                     with socket.socket(socket.AF_UNIX) as observer, socket.socket(socket.AF_UNIX) as stop:
                         if abort:
                             os.kill(process.pid, signal.SIGSTOP)

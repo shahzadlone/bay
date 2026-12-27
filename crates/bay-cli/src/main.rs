@@ -89,7 +89,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay status | plan [ID] [--json] [--git]  inspect; --git probes a Rust workspace locally
   bay status [ID] --compact [--git] [--json]  one-line indicator or limited status for host clients
   bay status [ID] --tab-label        name and mode for a new tab; never rename existing tabs
-  bay resources [ID] [--storage | --traffic | --recovery] [--json]
+  bay resources [ID] [--storage | --traffic | --recovery | --shared] [--json]
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
   bay --entry NAME [--id ID]             open an approved preset, shell, none or default
   bay open [ID] --entry NAME             use the same binding as bare bay

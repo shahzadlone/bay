@@ -104,6 +104,19 @@ impl Scope {
     pub(crate) fn recorded_epoch(ws: &Path) -> Result<Uuid> {
         Self::recorded(&ws.join("scope")).map(|(_, epoch)| epoch)
     }
+    pub(crate) fn recorded_identity(ws: &Path) -> Result<(Uuid, String)> {
+        let (path, epoch) = Self::recorded(&ws.join("scope"))?;
+        Ok((epoch, crate::config::digest(&path)?))
+    }
+    pub(crate) fn shared_parent(&self) -> Result<&Path> {
+        let work = self.dir.parent().unwrap();
+        let unit = work.parent().unwrap();
+        require!(
+            work.ends_with("bay-work") && work_parent(&unit.join("bay-control"))? == work,
+            "unverified shared scope"
+        );
+        Ok(unit)
+    }
     fn recorded(record: &Path) -> Result<(PathBuf, Uuid)> {
         let old = PathBuf::from(store::read(record)?);
         let id = old

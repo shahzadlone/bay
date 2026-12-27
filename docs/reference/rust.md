@@ -1657,6 +1657,16 @@ a hard limit can kill a process, including a controller, **without** a
 Stop checkpoint. Save work before memory-intensive jobs. This is not a
 replacement for the fleet admission guard.
 
+Check `bay resources NAME --shared --json`, type `shared` in the plain
+console, or press **m** in Resources (**z**). This reads **now**, even
+when the trend cursor is frozen. Matching `pool_id` values mean the same
+scope: count its `memory_bytes` only once. `memory_limit_bytes` is
+`{"value":4294967296}` for 4 GiB or `"unlimited"` for no local ceiling
+on that pool. The charge includes the shell, controllers and other work
+in the scope. A stopped run has no current pool. Ordinary launches or
+unverified counters report unavailable, not unlimited. The readout
+doesn't expose cgroup paths, other project names or process IDs.
+
 ## Live Mode — Original Workspace
 
 Choose this only when edits **and deletions** should immediately reach the host folder. Use a separate project, not a source already enrolled as a Draft.

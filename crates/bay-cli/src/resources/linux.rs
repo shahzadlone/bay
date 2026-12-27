@@ -115,9 +115,9 @@ fn cgroup(relative: &str) -> Option<Reader> {
     Some(Reader::new(dir.into()))
 }
 
-pub(super) fn scope(scope: &crate::scope::Scope) -> Result<(Uuid, Metrics), Reason> {
+fn verified(scope: &crate::scope::Scope) -> Result<Reader, Reason> {
     let (relative, epoch) = parse::identity(scope.path()).ok_or(Reason::InvalidScope)?;
-    let mut reader = cgroup(relative).ok_or(Reason::InvalidScope)?;
+    let reader = cgroup(relative).ok_or(Reason::InvalidScope)?;
     let original = scope
         .directory
         .metadata()
@@ -126,6 +126,11 @@ pub(super) fn scope(scope: &crate::scope::Scope) -> Result<(Uuid, Metrics), Reas
     if epoch != scope.epoch || (original.dev(), original.ino()) != (current.dev(), current.ino()) {
         return Err(Reason::InvalidScope);
     }
+    Ok(reader)
+}
+
+pub(super) fn scope(scope: &crate::scope::Scope) -> Result<(Uuid, Metrics), Reason> {
+    let mut reader = verified(scope)?;
     let mut metrics = reader.metrics();
     // A live supervisor can have a legitimately empty cgroup between jobs.
     let populated = reader
@@ -142,7 +147,19 @@ pub(super) fn scope(scope: &crate::scope::Scope) -> Result<(Uuid, Metrics), Reas
     if !metrics.valid() {
         return Err(Reason::MissingCounters);
     }
-    Ok((epoch, metrics))
+    Ok((scope.epoch, metrics))
+}
+
+pub(crate) fn shared(scope: &crate::scope::Scope) -> Option<(Uuid, u64, super::Limit)> {
+    let unit = scope.shared_parent().ok()?;
+    let relative = unit.to_str()?.strip_prefix("/sys/fs/cgroup/")?;
+    let name = unit.file_name()?.to_str()?;
+    let id = Uuid::parse_str(name.strip_prefix("bay-meter-")?.strip_suffix(".scope")?).ok()?;
+    let mut reader = cgroup(relative)?;
+    let charged = parse::number(reader.text("memory.current")?)?;
+    let limit = parse::limit(reader.text("memory.max")?)?;
+    verified(scope).ok()?;
+    Some((id, charged, limit))
 }
 
 fn procfs() -> Option<Reader> {

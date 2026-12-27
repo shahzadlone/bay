@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Shared charge and cap (Partial).** Linux debug
+`9593430d98dbdd6e25c2e172b6c8cc87b9adde6ade2fce552fa02ac15d72dd63`.
+`rust-resources.py` in ordinary delegation and with `--require-memory`
+under `bay-delegate --memory-max 2G --` passed CLI, plain and frozen
+Resources PTYs, batch observation, disconnect, Stop priority and restart.
+Missing, wrong-epoch and same-epoch wrong-path records showed unavailable.
+Pairs of simultaneous supervisors in a 1 GiB and an uncapped scope
+reported distinct run epochs, a common pool ID per pair and different
+pool IDs across scopes. All four stopped. Observations are sequential,
+not an atomic accounting total. No quota enforcement or load claim.
+
 **W4 · Shared memory ceiling (Partial).** Linux debug
 `4453adf6e45d18c5024c5964e076edb18e849c3637df76ef7919e8846b60ce7c`.
 Two simultaneous offline Process supervisors in each `scripts/bay-delegate`

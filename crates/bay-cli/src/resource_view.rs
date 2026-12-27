@@ -80,16 +80,126 @@ fn current(ws: &Path, cfg: &Config) -> Result<()> {
     Ok(())
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Pool {
+    epoch: Uuid,
+    path_digest: Option<String>,
+    monotonic_ms: u64,
+    counters: Option<(Uuid, u64, Limit)>,
+}
+
+impl Pool {
+    pub(crate) fn sample(scope: &Scope) -> Self {
+        Self {
+            epoch: scope.epoch,
+            path_digest: crate::config::digest(&scope.path()).ok(),
+            monotonic_ms: now_ms(),
+            counters: resources::shared(scope),
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+struct Shared {
+    schema: u8,
+    workspace_id: Uuid,
+    generation: u64,
+    run_epoch: Option<Uuid>,
+    state: State,
+    pool_id: Option<Uuid>,
+    memory_bytes: Option<u64>,
+    memory_limit_bytes: Option<Limit>,
+}
+
+impl Shared {
+    fn read(ws: &Path, cfg: &Config) -> Self {
+        let mut reading = Self {
+            schema: 1,
+            workspace_id: cfg.id,
+            generation: cfg.generation,
+            run_epoch: None,
+            state: State::Unavailable,
+            pool_id: None,
+            memory_bytes: None,
+            memory_limit_bytes: None,
+        };
+        if cfg.barrier.private_kernel() {
+            return reading;
+        }
+        // The batch responder has a single bounded receive. Do registry
+        // reads before connecting, never in the Stop/pump loop.
+        let Ok(identity) = Scope::recorded_identity(ws) else {
+            if runtime::state(ws) == "stopped" && current(ws, cfg).is_ok() {
+                reading.state = State::Stopped;
+            }
+            return reading;
+        };
+        let observe = || -> Option<Pool> {
+            let query = format!("pool-info {} {} {}", cfg.owner, cfg.id, cfg.generation);
+            let mut stream = runtime::connect(ws)
+                .or_else(|_| runtime::batch::observe(ws))
+                .ok()?;
+            stream
+                .set_read_timeout(Some(Duration::from_millis(500)))
+                .ok()?;
+            let reply = runtime::request(&mut stream, &query).ok()?;
+            let pool: Pool = serde_json::from_str(&reply).ok()?;
+            current(ws, cfg).ok()?;
+            (identity.0 == pool.epoch
+                && pool.path_digest.as_ref()? == &identity.1
+                && Scope::recorded_identity(ws).ok()? == identity
+                && now_ms().checked_sub(pool.monotonic_ms)? < 2000)
+                .then_some(pool)
+        };
+        if let Some(pool) = observe() {
+            reading.run_epoch = Some(pool.epoch);
+            if let Some((id, charge, limit)) = pool.counters {
+                reading.state = State::Observed;
+                reading.pool_id = Some(id);
+                reading.memory_bytes = Some(charge);
+                reading.memory_limit_bytes = Some(limit);
+            }
+        }
+        reading
+    }
+
+    fn lines(&self) -> Vec<String> {
+        if self.state == State::Stopped {
+            return vec!["Stopped. No active memory pool.".into()];
+        }
+        let Some(id) = self.pool_id else {
+            return vec![
+                "Shared RAM unknown. Requires a verified running bay-delegate scope.".into(),
+            ];
+        };
+        vec![
+            format!("Pool: {id}"),
+            format!("Shared charge: {}", bytes(self.memory_bytes)),
+            format!("Shared RAM cap: {}", memory_limit(self.memory_limit_bytes)),
+            "Includes this run, sibling runs and controllers in the same scope.".into(),
+            "Do not add charges for matching pool IDs. Ancestor limits may be tighter.".into(),
+        ]
+    }
+}
+
 pub(crate) fn report(ws: &Path, cfg: &Config, rest: &[String]) -> Result<()> {
     let json = rest.iter().any(|s| s == "--json");
     let disk = rest.iter().any(|s| s == "--storage");
     let traffic = rest.iter().any(|s| s == "--traffic");
     let recovery = rest.iter().any(|s| s == "--recovery");
+    let shared = rest.iter().any(|s| s == "--shared");
     require!(
-        rest.len() == usize::from(json) + usize::from(disk || traffic || recovery),
-        "usage: bay resources [ID] [--storage | --traffic | --recovery] [--json]"
+        rest.len() == usize::from(json) + usize::from(disk || traffic || recovery || shared),
+        "usage: bay resources [ID] [--storage | --traffic | --recovery | --shared] [--json]"
     );
-    let rows = if recovery {
+    let rows = if shared {
+        let reading = Shared::read(ws, cfg);
+        if json {
+            return crate::actions::output(&reading);
+        }
+        reading.lines()
+    } else if recovery {
         let reading = recovery::Recovery::read(ws, cfg)?;
         if json {
             return crate::actions::output(&reading);
@@ -143,6 +253,14 @@ fn percent(n: Option<f64>) -> String {
         Some(v) => format!("{v:.1}%"),
     }
 }
+fn memory_limit(limit: Option<Limit>) -> String {
+    match limit {
+        Some(Limit::Value(value)) => bytes(Some(value)),
+        Some(Limit::Unlimited) => "unlimited".into(),
+        _ => "?".into(),
+    }
+}
+
 fn lines(s: &Sample) -> Vec<String> {
     let host = &s.host;
     let age = now_ms().saturating_sub(s.monotonic_ms);
@@ -165,11 +283,7 @@ fn lines(s: &Sample) -> Vec<String> {
         ),
     ];
     if let Some(m) = &s.scope {
-        let mem = match m.memory_limit_bytes {
-            Some(Limit::Value(value)) => bytes(Some(value)),
-            Some(Limit::Unlimited) => "unlimited".into(),
-            _ => "?".into(),
-        };
+        let mem = memory_limit(m.memory_limit_bytes);
         let cpu = match (m.cpu_quota_us, m.cpu_period_us) {
             (Some(Limit::Value(value)), Some(period)) if period > 0 => {
                 format!("{:.2} cores", value as f64 / period as f64)
@@ -326,7 +440,7 @@ pub(crate) fn show(ws: &Path, cfg: &Config) -> Result<()> {
                 write!(out, " {row:.limit$}")?;
             }
             execute!(out, cursor::MoveTo(0, height - 2))?;
-            write!(out, " Space freeze  ←/→ sample  j/k rows  w recovery")?;
+            write!(out, " Space freeze ←/→ time j/k rows w recovery m RAM")?;
             execute!(out, cursor::MoveTo(0, height - 1))?;
             let toggle = if view == View::Usage {
                 "values"
@@ -359,6 +473,11 @@ pub(crate) fn show(ws: &Path, cfg: &Config) -> Result<()> {
             Event::Key(k) if k.kind == KeyEventKind::Press => match k.code {
                 KeyCode::Esc | KeyCode::Char('q') => return Ok(()),
                 KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => return Ok(()),
+                KeyCode::Char('m') if k.modifiers.is_empty() => {
+                    let reading = Shared::read(ws, cfg);
+                    crate::dashboard::pager("Shared RAM / Now", &reading.lines().join("\n"))?;
+                    due = Instant::now();
+                }
                 KeyCode::Char('w') if k.modifiers.is_empty() => {
                     let details = match recovery::Recovery::read(ws, cfg) {
                         Ok(reading) => reading.lines().join("\n"),

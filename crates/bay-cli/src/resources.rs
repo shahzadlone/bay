@@ -2,6 +2,8 @@
 mod linux;
 mod parse;
 
+pub(crate) use linux::shared;
+
 use crate::scope::Scope;
 pub(crate) use bay_execution::resources::{
     Host, Limit, Metrics, Pressure, Reason, SCHEMA, Sample, Source, State, now_ms,
