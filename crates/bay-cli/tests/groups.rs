@@ -693,6 +693,68 @@ fn group_check_requires_resolvable_tools_without_starting_or_repairing_them() {
 }
 
 #[test]
+fn lost_group_fork_reply_recovers_the_original_mapping_without_reenrolling() {
+    let mut host = Host::new();
+    let id = host.enroll("one");
+    host.create(&id);
+    let base = host.dir.path();
+    let key = base.join("key");
+    let key = key.to_str().unwrap();
+    host.ok(&["keygen", key]);
+    host.backup("key", "kit");
+    let verified: Value =
+        serde_json::from_str(&host.ok(&["verify", "--receipt", "--key", key, "kit"])).unwrap();
+    let pin = verified["backup_sha256"].as_str().unwrap();
+    let dest = base.join("new");
+    let fork = [
+        "fork",
+        "--key",
+        key,
+        "--sha256",
+        pin,
+        "--out",
+        dest.to_str().unwrap(),
+        "kit",
+    ];
+    let review = host.group(&[&fork[..], &["-n"]].concat());
+    let plan = review["plan_id"].as_str().unwrap();
+    let confirm = [&fork[..], &["--confirm", plan]].concat();
+    let lost = |root: &std::path::Path, args: &[&str], expected: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", root)
+            .current_dir(base)
+            .arg("group")
+            .args(args)
+            .stdout(
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open("/dev/full")
+                    .unwrap(),
+            )
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && error.contains(expected), "{error}");
+        assert!(!error.contains("panicked") && !error.contains(pin));
+    };
+    lost(
+        &host.root,
+        &confirm,
+        "Group registry published but output failed",
+    );
+    host.reject(&[&["group"][..], &confirm].concat());
+    host.root = dest;
+    let proof = ["receipt", "--plan-id", plan, "--sha256", pin];
+    let compare = [&proof[..], &["--compare", "kit", "--key", key]].concat();
+    lost(&host.root, &proof, "Receipt output failed");
+    lost(&host.root, &compare, "Group comparison output failed");
+    let receipt = host.group(&proof);
+    assert_eq!(receipt["members"][0]["source"], id);
+    assert_eq!(host.group(&compare)["receipt"], receipt);
+}
+
+#[test]
 fn lost_group_reply_recovers_exact_kit_and_rejects_revised_membership() {
     let host = Host::new();
     let id = host.enroll("first");

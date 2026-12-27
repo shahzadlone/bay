@@ -140,7 +140,8 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
         &serde_json::to_vec(&receipt)?,
     )?;
     File::open(registry.join("workspaces"))?.sync_all()?;
-    File::open(&registry)?.sync_all()?;
+    let prepared = File::open(&registry)?;
+    prepared.sync_all()?;
     let held = target.metadata()?;
     let current = parent.metadata()?;
     require!(
@@ -150,13 +151,75 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
         "group recovery destination or key changed"
     );
     scratch.check()?;
+    publish(&scratch.tree, &prepared, &target, &opts.out)?;
+    actions::committed(
+        &receipt,
+        "Group registry published but output failed. Use bay group receipt in the destination with the approved plan ID and archive SHA-256 before retrying.",
+    )
+}
+
+fn same_registry(prepared: &File, path: &Path) -> bool {
+    let (Ok(held), Ok(named)) = (prepared.metadata(), path.symlink_metadata()) else {
+        return false;
+    };
+    named.is_dir() && (held.dev(), held.ino()) == (named.dev(), named.ino())
+}
+
+fn publish(source: &File, prepared: &File, target: &File, dest: &Path) -> Result<()> {
+    use std::os::fd::AsRawFd;
+    require!(
+        same_registry(
+            prepared,
+            Path::new(&format!("/proc/self/fd/{}/registry", source.as_raw_fd()))
+        ),
+        "prepared group registry changed before publication"
+    );
     renameat_with(
-        &scratch.tree,
+        source,
         "registry",
-        &target,
-        opts.out.file_name().unwrap(),
+        target,
+        dest.file_name()
+            .ok_or_else(|| Error::Refused("missing registry name".into()))?,
         RenameFlags::NOREPLACE,
     )?;
-    target.sync_all()?;
-    actions::output(&receipt)
+    let saved = target.sync_all();
+    let removed = source.sync_all();
+    require!(
+        saved.is_ok() && removed.is_ok() && same_registry(prepared, dest),
+        "Group registry published but path or durability uncertain. Keep the archive and key; check bay group receipt at the destination before retrying."
+    );
+    Ok(())
+}
+
+#[test]
+fn published_group_survives_either_directory_sync_failure() -> Result<()> {
+    use rustix::fs::{Mode, OFlags, open};
+    for source_failure in [false, true] {
+        let lab = tempfile::tempdir()?;
+        let parent = lab.path();
+        let stage = parent.join("stage");
+        let registry = stage.join("registry");
+        let dest = parent.join("output");
+        std::fs::create_dir_all(&registry)?;
+        std::fs::write(registry.join("proof"), b"available")?;
+        let open_dir = |path: &Path, fail: bool| {
+            open(
+                path,
+                if fail { OFlags::PATH } else { OFlags::RDONLY },
+                Mode::empty(),
+            )
+            .map(File::from)
+        };
+        let source = open_dir(&stage, source_failure).unwrap();
+        let target = open_dir(parent, !source_failure).unwrap();
+        let prepared = File::open(&registry)?;
+        let err = publish(&source, &prepared, &target, &dest).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("registry published but path or durability uncertain")
+        );
+        assert_eq!(std::fs::read(dest.join("proof"))?, b"available");
+        assert!(!registry.exists());
+    }
+    Ok(())
 }

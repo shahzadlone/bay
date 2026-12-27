@@ -3358,7 +3358,12 @@ The preview authenticates and privately extracts the whole kit. Confirmation pre
 
 This is a fork, **not a move**. It does not revoke the old registry, authorize shared writers or transfer live terminals. Keep the old archive independently.
 
-If confirmation was interrupted, check the destination **before retrying**. Supply the plan ID you approved and the separately saved digest, not values copied from the destination:
+If confirmation was interrupted, check the destination **before retrying**.
+A published registry can outlive a lost terminal reply. If Bay reports
+uncertain durability, keep the archive and key even if the receipt is
+readable: the check cannot prove survival across power loss. Supply the
+plan ID you approved and the separately saved digest, not values copied
+from the destination:
 
 ```sh
 BAY_HOME="$disk/new-registry" bay group receipt --plan-id PLAN --sha256 "$backup_sha256"

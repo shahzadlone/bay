@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Lost registry publication reply (Partial).** Linux debug
+`ca9fb078cf863746334419f50608bc72ee18a5739f1512f64c275c034ea85e64`.
+`published_group_survives`, `lost_group_fork_reply` and `whole_group_fork`
+passed. Both source and destination directory sync failures left the
+published fixture intact and reported uncertainty. Failed output to
+`/dev/full` at confirmation, receipt and comparison preserved one mapping;
+replayed confirmation refused. No real power cut or physical device move.
+
 **R1 · Recovery directory identity (Partial).** Linux debug builds
 `585bb82b9f74c75b0a7974ab1303b86c698ddf0d6e68430226fe33a991cdb679`
 and `2269aee00086da015a333e258952cb24416a6ab0b061c20acd9272d95d8fc292`.

@@ -112,11 +112,14 @@ pub(super) fn inspect(
         };
         let destinations: Vec<_> = receipt.members.iter().map(|m| m.id).collect();
         bay_transfer::compare_group_fork(root, key, archive, digest, &source, &destinations)?;
-        return actions::output(&serde_json::json!({
-            "receipt": receipt, "comparison": "matched",
-            "coverage": ["project", "home", "ancestral_settings", "ancestral_history"],
-            "writer_transfer": false,
-        }));
+        return actions::committed(
+            &serde_json::json!({
+                "receipt": receipt, "comparison": "matched",
+                "coverage": ["project", "home", "ancestral_settings", "ancestral_history"],
+                "writer_transfer": false,
+            }),
+            "Group comparison output failed; repeat bay group receipt --compare.",
+        );
     }
-    actions::output(&receipt)
+    actions::committed(&receipt, "Receipt output failed; repeat bay group receipt.")
 }
