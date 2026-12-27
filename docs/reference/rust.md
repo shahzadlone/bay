@@ -332,6 +332,12 @@ Hover previews the full consequence without selecting it. Click to focus, then E
 
 A connection menu ignores input while the terminal reports it is unfocused. To approve a handoff or the last writer's `on_detach = "stop"` prompt, the current writer must press plain **y** with the complete question visible. If the window is too small or changes size during review, the writer keeps control. Resize and retry with Ctrl-]. A declined handoff needs a new request.
 
+If the requester leaves, the request expires, or Stop cancels the
+request during review, the host replaces the question with **Request
+no longer pending**. Press **Esc** to leave that screen. A late **y**
+cannot approve the next client. If someone else is waiting, use
+**Ctrl-]** again to inspect the new request ID.
+
 ## Save and bring back work
 
 **What settings produced this checkpoint?** In `bay -i`, press **h**, select a point and press **Enter**. **At capture** shows Live or Draft, the barrier and the approved generation. `bay checkpoint list` returns the same `provenance` record, including the image SHA-256 when applicable, a digest of ordered profile pins (`profile_set` in `bay manifest`), and the SHA-256 of the exact approved `bay.lock` bytes. Pending edits to `bay.toml` are not approved settings. Earlier points without this evidence stay **not recorded**. These are historical fingerprints, not a copy of your configuration. Restoring files does not restore permissions, switch barriers or reactivate old profiles. See [upgrade and rollback](#rehearse-an-upgrade-and-rollback) before upgrading an existing history.

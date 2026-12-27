@@ -6,6 +6,19 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Watch and handoff (Partial).** `rust-entry-exit.py` and nine
+terminal tests passed on Linux debug `f85f85b7`: the viewer got a
+read-only title and visible output without the controller's OSC
+clipboard operation. Fragmented and interrupted strings preserved
+visible text and cursor control. `rust-console.py --stop-review` on
+`77e1579d` withdrew a visible handoff question after requester loss
+and failed Stop. A late approval neither ran the synthetic `y` function
+nor granted the replacement. A fresh approval transferred the lease.
+A separate PTY held the request through the real 30-second timeout;
+the review withdrew without a keypress and the same writer continued
+after Esc. Clippy and Dylint passed on both builds. These are local
+PTY checks, not a guarantee that every terminal displays the title.
+
 **X1/X2 · Direct status withdrawal (Partial).** Linux debug
 `e28f3e886a67e94e8d6cd73f25cbf5ed0984f4f6d9ac1344c976f8813937280c`.
 16 device cases, the peer queue PTY, Clippy and Dylint passed. Two

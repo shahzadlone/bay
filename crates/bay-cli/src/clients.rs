@@ -17,6 +17,9 @@ use uuid::Uuid;
 pub(crate) struct Pending {
     pub id: Uuid,
     pub socket: UnixStream,
+    // The writer's review socket closes with this exact request, independent
+    // of whatever the application is printing on the primary stream.
+    pub review: Option<UnixStream>,
     pub until: Instant,
     pub pid: u32,
 }
@@ -144,6 +147,25 @@ pub(crate) fn occupied(ws: &Path, cfg: &Config, lease: &str) -> Result<()> {
     notify(&mut stream, action == "watch", ws, cfg, &reply)
 }
 
+fn review_key(socket: Option<&UnixStream>) -> Result<Option<crossterm::event::Event>> {
+    use crossterm::event;
+    use std::os::fd::AsRawFd;
+    let Some(socket) = socket else {
+        return Ok(Some(event::read()?));
+    };
+    // Wake for withdrawal even if the writer never types. Don't release a
+    // pending approval keystroke into the attached application.
+    loop {
+        let input = event::poll(Duration::from_millis(100))?;
+        if terminal::ready(socket.as_raw_fd(), -1, 0)?.0 {
+            return Ok(None);
+        }
+        if input {
+            return Ok(Some(event::read()?));
+        }
+    }
+}
+
 /// Only the attached client issues a decision on its own trusted host socket.
 /// Untrusted terminal output is never interpreted as a handoff or stop request.
 pub(crate) fn leave(ws: &Path, lease: Uuid, on_detach: bool) -> Result<bool> {
@@ -181,9 +203,27 @@ pub(crate) fn leave(ws: &Path, lease: Uuid, on_detach: bool) -> Result<bool> {
         write!(output, "Resize and retry. Any key cancels.")?;
     }
     output.flush()?;
-    let key = event::read();
+    let key = review_key((reply != "last").then_some(&socket));
+    if matches!(key, Ok(None)) {
+        execute!(output, Clear(ClearType::All), cursor::MoveTo(0, 0))?;
+        write!(
+            output,
+            "Bay · Request no longer pending. Press Esc to leave review."
+        )?;
+        output.flush()?;
+        let dismissed = loop {
+            match event::read() {
+                Ok(Event::Key(k)) if k.code == KeyCode::Esc => break Ok(()),
+                Ok(_) => (),
+                Err(error) => break Err(error),
+            }
+        };
+        execute!(output, LeaveAlternateScreen)?;
+        dismissed?;
+        return Ok(false);
+    }
     execute!(output, LeaveAlternateScreen)?;
-    let approve = matches!(key?, Event::Key(k) if k.kind == KeyEventKind::Press
+    let approve = matches!(key?, Some(Event::Key(k)) if k.kind == KeyEventKind::Press
         && k.code == KeyCode::Char('y') && k.modifiers.is_empty())
         && fits
         && crossterm::terminal::size()? == size;

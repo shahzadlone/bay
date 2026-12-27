@@ -128,6 +128,7 @@ impl Run<'_> {
                 self.pending = Some(Pending {
                     id: Uuid::new_v4(),
                     socket: s.try_clone()?,
+                    review: None,
                     pid: peer.pid.as_raw_nonzero().get() as u32,
                     until: Instant::now() + Duration::from_secs(30),
                 });
@@ -157,8 +158,10 @@ impl Run<'_> {
                 if let Some((master, _)) = &mut self.job {
                     terminal::drain_input(self.writer.as_mut().unwrap(), master, &mut self.screen)?;
                 }
-                if let Some(p) = &self.pending {
+                if let Some(p) = &mut self.pending {
+                    let review = s.try_clone()?;
                     writeln!(s, "host client {} request {}", p.pid, p.id)?;
+                    p.review = Some(review);
                 } else if self.cfg.lifecycle.on_detach == "stop"
                     && super::require_custody(self.ws).is_ok()
                     && self.watchers.is_empty()

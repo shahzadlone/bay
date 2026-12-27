@@ -547,8 +547,20 @@ def live_stop(bay, base, env, ident, run):
             writer_step(b'', b'Ctrl-]')
             occupied = response(connect(b'open'))
             assert occupied.startswith(b'occupied ')
+            writer_step(b'function y { touch leaked-approval; }; echo SET=$((1+2))\r', b'SET=3')
+            abandoned = connect(b'request ' + occupied.split()[1])
+            assert census()['request_pending']
+            writer_step(b'\x1d', b'Hand control')
+            abandoned.close()
+            writer_step(b'', b'Request no longer pending')
             waiting = connect(b'request ' + occupied.split()[1])
             assert census()['request_pending']
+            # A late approval belongs to neither the next request nor Bash.
+            os.write(primary, b'y\r\x1b')
+            writer_step(b'', b'\x1b[?1049l')
+            assert census()['writer'] and census()['request_pending']
+            writer_step(b'echo KEPT=$((3*11))\r', b'KEPT=33')
+            assert not (ws / 'project/leaked-approval').exists()
             writer_step(b'\x1d', b'Hand control')
             hold = ws / 'transfer.hold'
             hold.write_text('pending')
@@ -559,9 +571,29 @@ def live_stop(bay, base, env, ident, run):
             os.write(primary, b'\x1b')
             assert b'request declined' in response(waiting)
             assert census()['writer'] and not census()['request_pending']
-            os.write(primary, b'\x1d')
+            # A failed Stop cancels the specific request, not the writer.
+            hold.unlink()
+            cancelled = connect(b'request ' + occupied.split()[1])
+            assert census()['request_pending']
+            writer_step(b'\x1d', b'Hand control')
+            os.mkfifo(ws / 'project/refuse-stop')
+            assert b'special file' in response(connect(b'stop'))
+            assert b'request cancelled' in response(cancelled)
+            writer_step(b'', b'Request no longer pending')
+            writer_step(b'\x1b', b'\x1b[?1049l')
+            (ws / 'project/refuse-stop').unlink()
+            assert census()['writer'] and not census()['request_pending']
+            writer_step(b'echo SAFE=$((3*12))\r', b'SAFE=36')
+            grant = connect(b'request ' + occupied.split()[1])
+            assert census()['request_pending']
+            writer_step(b'\x1d', b'Hand control')
+            os.write(primary, b'y')
+            attached = response(grant)
+            assert attached.startswith(b'attached ') and attached.split()[1] != occupied.split()[1]
             assert client.wait(5) == 0
+            assert response(connect(b'leaving ' + attached.split()[1])) == b'detach\n'
             assert not census()['writer']
+            hold.write_text('pending')
             blocked(b'open')
             hold.unlink()
             writer, lease = attach(b'open')
