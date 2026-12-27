@@ -71,6 +71,8 @@ enum Operation {
         bundle: Option<PathBuf>,
         #[arg(long)]
         records: Option<Uuid>,
+        #[arg(long)]
+        check_image: bool,
     },
     Restore {
         name: String,
@@ -317,8 +319,10 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             show_profiles,
             bundle,
             records,
+            check_image,
             ..
         } => {
+            // Compare the original restore review before adding optional reports.
             if let Some(id) = records {
                 let base = root.join("workspaces");
                 store::private(&base)?;
@@ -337,6 +341,16 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 opened.review["verified_records"] = json!({
                     "workspace": id, "ciphertexts": manifest.sealed.len(),
                     "scope":"Stored inventory, policy and encrypted copies only. No decryption, active settings or project comparison."
+                });
+            }
+            if check_image {
+                let manifest = &opened.kit.inventory;
+                let (_, cfg) = manifest.resolve_destination(root, manifest.source, "kit")?;
+                opened.review["image_check"] = json!({
+                    "barrier": cfg.barrier.kind,
+                    "status": if cfg.barrier.image.is_some() { "verified" } else { "not_required" },
+                    "image": cfg.barrier.image,
+                    "scope": "Restore image pins, including the Q35 launcher for Full VM. No launch, runtime readiness or account checks."
                 });
             }
             if let Some(dir) = bundle {

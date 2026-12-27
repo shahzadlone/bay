@@ -31,6 +31,21 @@ impl Manifest {
         Ok(prefs)
     }
 
+    pub(super) fn resolve_destination(
+        &self,
+        root: &Path,
+        id: Uuid,
+        name: &str,
+    ) -> Result<(toml::Table, config::Config)> {
+        let prefs = self.request(id, name)?;
+        let expected = config::resolve(root, &toml::to_string(&prefs)?, 1)?;
+        require!(
+            expected.barrier == self.recipe.barrier,
+            "restore the exact approved image before recreating this Bay"
+        );
+        Ok((prefs, expected))
+    }
+
     fn artifacts(&self, dir: Option<&Path>) -> Result<Vec<File>> {
         let tools = &self.recipe.tools;
         let Some(dir) = dir else {
@@ -66,12 +81,7 @@ pub(super) fn install(
     capacity.check_write(1)?;
     // Resolve every section explicitly, without requiring a catalog write at
     // preview. After installation require exactly the same resolved behavior.
-    let mut prefs = manifest.request(id, name)?;
-    let expected = config::resolve(root, &toml::to_string(&prefs)?, 1)?;
-    require!(
-        expected.barrier == manifest.recipe.barrier,
-        "restore the exact approved image before recreating this Bay"
-    );
+    let (mut prefs, expected) = manifest.resolve_destination(root, id, name)?;
     workspace::unique(root, name, None)?;
     crate::trial::available_identity(root, id)?;
     let marker = root.join("registrations").join(id.to_string());

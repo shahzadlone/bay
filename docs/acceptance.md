@@ -6,6 +6,25 @@
 
 ## Development checks outside the frozen kit
 
+**R1/R3 · Settings-kit recovery checks (Partial).** Linux debug
+`af6aceb3bcb341880f2df9f94e3971f9e71c9ffc908a2d77c0d6ca02d3dc6f6d`.
+`kit verify --check-image` reported no image required for Process.
+Fresh registries refused missing and accepted matching Container, gVisor,
+MicroVM and Full VM inventories. A changed OCI inventory and a missing
+or different Q35 launcher failed. The MicroVM case used a signed test
+manifest and a real retained archive, not a guest launch. Q35 migration
+failed without the lab's private libraries, then succeeded with
+`BAY_QEMU_LIB` and produced a kit that passed the destination check.
+An image check is not a runtime readiness test.
+
+`--bundle` rejected a substituted tool slot and modified executable.
+`--records` detected an identical file mounted over a recovered inventory,
+a changed policy, an extra record and a changed encrypted copy. The native
+age test included a restored inventory over 1 MiB. A recovery fixture with
+the registry and export on separate filesystems passed; a registry under
+`/dev/shm` was refused by the sealed-input exclusion for `/dev`. No
+independent computer or production credentials were used.
+
 **X1 · Explicit Live peer changes (Partial).** Linux debug
 `cf249f936325bd845058eaef401fba0337a8912540f1441d476a14a2132cd588`.
 `scripts/rust-peer-crash.py --bay target/debug/bay` passed all 40

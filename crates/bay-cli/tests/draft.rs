@@ -5676,8 +5676,11 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
     assert_eq!(inventory["inventory"]["source"], id);
     assert!(!inventory.to_string().contains("approved-vimrc"));
     assert!(inventory.get("verified_bundle").is_none());
-    let paired = [&verify[..], &["--bundle", tools]].concat();
+    assert!(inventory.get("image_check").is_none());
+    let paired = [&verify[..], &["--bundle", tools, "--check-image"]].concat();
     let matched = fresh.json(&paired);
+    assert_eq!(matched["image_check"]["status"], "not_required");
+    assert_eq!(matched["image_check"]["barrier"], "process");
     assert_eq!(
         matched["verified_bundle"]["manifest_sha256"],
         bundle["review"]["manifest_sha256"]

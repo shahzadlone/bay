@@ -2461,6 +2461,8 @@ Read `review.inventory` before confirming. `source` and `generation` identify th
 
 ```sh
 bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public"
+# On the destination, check any pinned image without starting it:
+bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" --check-image
 # If the kit lists standalone tools, check its companion recipe bundle:
 bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" --bundle "$disk/toolkit"
 bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" --show-profiles
@@ -2479,7 +2481,16 @@ and bytes. Extra files, unsafe permissions, edited manifests and
 mismatched executables fail the check. Omit this flag for a kit with no
 standalone tools. No installation, launch or approval occurs.
 
-Install the exact approved image first when one is named. For staged tools, add `--artifacts "$disk/toolkit"` to both restore commands. Verification alone does not test local provider availability. Restore refuses missing or changed dependencies. Review the new name, proposed UUID, storage warning and changes. Do not reuse the export approval.
+By default verification needs no installed image. `--check-image`
+uses the same local settings and image checks as a fresh offline shell
+restore. `image_check.status` is `not_required` for Process or `verified`
+for a matching image. Missing or changed images fail; install the exact
+approved image before retrying. For Full VM the image pin includes the
+QEMU launcher: a missing or changed `BAY_QEMU` binary fails the check
+even if the boot files match. This does not boot a guest, check staged
+workload tools or prove the provider can run here.
+
+For staged tools, add `--artifacts "$disk/toolkit"` to both restore commands. Restore refuses missing or changed dependencies. Review the new name, proposed UUID, storage warning and changes. Do not reuse the export approval.
 
 **What changes:** a new UUID, Draft, empty Beginning, shell in the project root, network off, per-Bay settings approval, no binding, no exchange, no automatic agent, no inherited grants or peers. The old entry kind and network mode are inventory, not launch instructions. Imported immutable profile revisions never advance local channels. Review profile updates and change entry settings separately. Startup files may execute on first open.
 
