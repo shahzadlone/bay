@@ -3,7 +3,9 @@
 #![forbid(unsafe_code)]
 
 mod group;
-pub use group::{GroupKit, StagedGroup, compare_fork, compare_group_fork, stage_group};
+pub use group::{
+    GroupKit, StagedGroup, compare_export, compare_fork, compare_group_fork, stage_group,
+};
 mod incremental;
 mod legacy;
 mod resume;

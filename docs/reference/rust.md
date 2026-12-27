@@ -1695,6 +1695,24 @@ For the last command set `backup_sha256` to the digest saved independently from 
 
 **A receipt is historical.** It does not prove a copy still exists, includes subsequent edits, is stored independently or has passed a restore drill. If recording fails after publication, keep the archive and run `bay verify --receipt` before relying on it.
 
+**Would another full export contain the same data?** Stop the Bay and
+pause outside editors, including host writers for Live. Use your independently
+saved ciphertext digest, not a new hash computed from the file under review.
+
+```sh
+bay export --id demo --compare "$lab/verified.bay" --key "$lab/key" --sha256 "$backup_sha256"
+```
+
+`comparison: matched` means the full export stream matched during this
+walk: Draft copy or Live original (including Git state), private home,
+exported settings and history. Even permissions and modification times
+can matter. A changed file can fail this check while the checkpoint index
+still matches. There is no extraction, new archive or new local receipt.
+Only the normal full workspace export scope counts, not external tools,
+host credentials or the original folder behind a Draft. Use `bay verify`
+to check the archive independently if comparison fails. This is not an
+atomic snapshot, a restore test or permission to discard the source.
+
 **Has checkpoint history changed?** In `bay -i` press **z**, then **w**. `bay resources demo --recovery --json` reports `index_matches_export`. `false` means the committed index differs from the one verified at export. Even changing a pin, budget or Undo receipt can change the index. `true` compares the index only: unsaved work, private home edits, configuration changes and a missing backup file can all go unnoticed. `null` means no comparison, including older receipts, an interrupted capture, a busy history or a receipt replaced during inspection. New local receipts use schema 2 with `index_sha256`; the archive format has not changed.
 
 Press **s** inside Resources, type `storage` in the line console or run `bay resources NAME --storage [--json]` for a separate, on-demand metadata walk. Compare the project (original in Live, private copy in Draft), private home, history directory and **whole registry's** shared tool store. `retained_trials` lists this parent's retained Trial directories by UUID, including expired attempts, with their own apparent and allocated sizes. These include generated work, home, history and metadata, not the promoted Draft or retired cleanup. An empty list means none retained; `null` means the inventory could not be confirmed. No names or contents in the report. Apparent bytes count lengths including directories and links; allocated bytes use filesystem blocks. Hard links count once within a row. Reflinks and other shared blocks can appear in several places, so don't add rows or treat them as reclaimable. `bay checkpoint usage` answers the different question of how much counts against retention.

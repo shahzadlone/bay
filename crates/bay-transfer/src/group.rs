@@ -203,6 +203,32 @@ fn read_header(reader: &mut Reader<'_>) -> Result<(GroupKit, Vec<u8>)> {
     Ok((group, header))
 }
 
+/// Replay the full export directly against a pinned ciphertext. The caller
+/// excludes writers and supplies the locked, enrolled Live root when applicable.
+pub fn compare_export(
+    ws: &Path,
+    key: &Path,
+    archive: &Path,
+    digest: &str,
+    original: Option<(&Path, File)>,
+) -> Result<()> {
+    let root = crate::export_root(ws, key)?;
+    if archive.canonicalize()?.starts_with(root) {
+        return Err(Error::Output);
+    }
+    if let Some((path, _)) = &original {
+        crate::check_original_output(path, key, archive)?;
+    }
+    let mut wire = crate::pinned_wire(archive, digest)?;
+    let mut reader = Reader::new(&mut wire, &*storage::key(key)?)?;
+    if reader.version != Version::Workspace {
+        return Err(Error::Unsupported);
+    }
+    workspace::send(ws, &mut Compare::new(&mut reader), original)?;
+    reader.finish()?;
+    wire.check_digest(digest)
+}
+
 /// Compare one stopped Draft and its ancestry. For a selected member,
 /// authenticate every sibling too, without staging or disclosing its files.
 pub fn compare_fork(

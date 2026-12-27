@@ -278,6 +278,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay ancestry browse ID --conversation [--key KEY] [--adapter omp|pi --cwd project:/PATH]
   bay ancestry diff ID (--parent | --paired | TO [--host])   compare inherited saves
   bay export --key KEY --out ARCHIVE [--verify]  verify and record full export on request
+  bay export --compare ARCHIVE --key KEY --sha256 DIGEST  match stopped files to a full export
   bay import [--vm] --key KEY [--sha256 DIGEST] --out NEW_DIR ARCHIVE
   bay export VM_ID [--preserve-guest] --key KEY --out ARCHIVE
   bay import --vm --as NEW_ID --key KEY ARCHIVE

@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Current files versus full export (Partial).** Linux debug
+`eabf1793d8f8cc4a846cb6b0d3add13bbba3a04b66fe9fc7088d1fc9fd2fd492`.
+Six targeted Draft/Live and group tests plus all four local
+`scripts/rust-cold-git.py` paths passed. Compared stopped files without
+changing the last receipt. Refused a busy Live root, interrupted custody,
+wrong key or digest, damaged or group archive, stale base, changed
+history, unsaved home file, ignored edit and same-size project edit with
+restored mtime. Lost stdout reported failure. No guarantee against
+concurrent outside writes or evidence of independent hardware.
+
 **R1 · Published rotation receipts (Partial).** Linux debug
 `292b0c0708a2ccca28625a7f922fb9793b21230bf51620a3a17a6e62f21ce848`.
 Thirteen transfer cases and the group rekey case passed, including

@@ -107,6 +107,22 @@ def drill(bay, base, live, incremental):
         assert delta_pin == hashlib.sha256(delta.read_bytes()).hexdigest()
         recovery = json.loads(cli('resources', old, '--recovery', '--json'))
         assert recovery['last_verified_export']['backup_sha256'] == full['backup_sha256']
+    compare = ('export', '--id', old, '--compare')
+    if incremental:
+        cli(*compare, baseline, '--key', key, '--sha256', full['backup_sha256'],
+            refuse='Could not match the full export')
+    else:
+        check = (*compare, archive, '--key', key, '--sha256', digest)
+        matched = json.loads(cli(*check))
+        assert matched['comparison'] == 'matched' and matched['workspace'] == old
+        with open('/dev/full', 'wb') as blocked:
+            cli(*check, stdout=blocked, refuse='Backup comparison output failed')
+        other = target / 'other.key'
+        cli('keygen', other)
+        cli(*compare, archive, '--key', other, '--sha256', digest, refuse='Could not match the full export')
+        (project / 'cache').write_bytes(b'new ignored work')
+        cli(*check, refuse='Could not match the full export')
+        assert (project / 'cache').read_bytes() == b'new ignored work'
     host = target
     shutil.rmtree(source)
     if incremental:

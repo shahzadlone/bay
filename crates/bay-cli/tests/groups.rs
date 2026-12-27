@@ -1330,6 +1330,17 @@ fn group_rekey_retains_membership_and_private_state() {
     let pin = initial["backup_sha256"].as_str().unwrap();
     assert_eq!(initial["verified"], receipt("old", "other")["verified"]);
     h.reject(&[
+        "export",
+        "--id",
+        &id,
+        "--compare",
+        "kit",
+        "--key",
+        "old",
+        "--sha256",
+        pin,
+    ]);
+    h.reject(&[
         "verify",
         "--key",
         "old",

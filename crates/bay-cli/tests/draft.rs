@@ -8658,6 +8658,71 @@ fn full_checks_cover_data_reachable_only_from_restore_receipts() {
 }
 
 #[test]
+fn compare_export_checks_unsaved_files_home_and_history_without_updating_receipts() {
+    let f = Fixture::new();
+    let base = f._dir.path();
+    fs::set_permissions(base, fs::Permissions::from_mode(0o700)).unwrap();
+    let ws = f.enroll();
+    f.ok(&["keygen", "../key"]);
+    let export = ["export", "--key", "../key", "--out", "../saved", "--verify"];
+    let receipt = f.json(&export);
+    let pin = receipt["backup_sha256"].as_str().unwrap();
+    let saved = ws.join("last-export.json");
+    let before = fs::read(&saved).unwrap();
+    let check = [
+        "export",
+        "--compare=../saved",
+        "--key",
+        "../key",
+        "--sha256",
+        pin,
+    ];
+    let matched = f.json(&check);
+    assert_eq!(matched["workspace"], receipt["workspace_id"]);
+    assert_eq!(matched["comparison"], "matched");
+    assert_eq!(matched["verified_points"], 1);
+    f.bad(&check[..4]);
+    f.bad(&[&check[..5], &["0".repeat(64).as_str()]].concat());
+    f.bad(&[&check[..], &["--out", "../unexpected"]].concat());
+    let archive = base.join("saved");
+    let mut damaged = fs::read(&archive).unwrap();
+    *damaged.last_mut().unwrap() ^= 1;
+    fs::write(base.join("damaged"), damaged).unwrap();
+    let mut corrupt = check;
+    corrupt[1] = "--compare=../damaged";
+    f.bad(&corrupt);
+    assert!(!base.join("unexpected").exists());
+    for name in ["transfer.hold", "scope"] {
+        let path = ws.join(name);
+        fs::write(&path, "interrupted").unwrap();
+        f.bad(&check);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "interrupted");
+        fs::remove_file(path).unwrap();
+    }
+    let file = ws.join("project/hello");
+    let bytes = fs::read(&file).unwrap();
+    let handle = fs::File::open(&file).unwrap();
+    let stamp = handle.metadata().unwrap().modified().unwrap();
+    fs::write(&file, vec![0; bytes.len()]).unwrap();
+    handle.set_modified(stamp).unwrap();
+    f.bad(&check);
+    fs::write(&file, bytes).unwrap();
+    handle.set_modified(stamp).unwrap();
+    f.ok(&check);
+    let home = ws.join("home");
+    let dir = fs::File::open(&home).unwrap();
+    let stamp = dir.metadata().unwrap().modified().unwrap();
+    fs::write(home.join("private-note"), "uncheckpointed").unwrap();
+    f.bad(&check);
+    fs::remove_file(home.join("private-note")).unwrap();
+    dir.set_modified(stamp).unwrap();
+    f.ok(&check);
+    f.ok(&["checkpoint"]);
+    f.bad(&check);
+    assert_eq!(fs::read(saved).unwrap(), before);
+}
+
+#[test]
 fn verified_export_records_history_not_a_promise_of_availability() {
     let f = Fixture::new();
     let base = f._dir.path();
@@ -9599,6 +9664,31 @@ fn live_backup_forks_privately_with_independent_history() {
     f.bad(&["export", "--key", key, "--out", "unsafe.bay"]);
     let receipt = f.json(&["export", "--key", key, "--out", archive, "--verify"]);
     assert_eq!(receipt["workspace_id"], source);
+    let compare = [
+        "export",
+        "--compare",
+        archive,
+        "--key",
+        key,
+        "--sha256",
+        receipt["backup_sha256"].as_str().unwrap(),
+    ];
+    let locked = fs::File::open(&f.src).unwrap();
+    rustix::fs::flock(
+        &locked,
+        rustix::fs::FlockOperation::NonBlockingLockExclusive,
+    )
+    .unwrap();
+    f.bad(&compare);
+    drop(locked);
+    assert_eq!(f.json(&compare)["comparison"], "matched");
+    let file = f.src.join("hello");
+    let handle = fs::File::open(&file).unwrap();
+    let original = handle.metadata().unwrap().modified().unwrap();
+    fs::write(&file, "not saved").unwrap();
+    f.bad(&compare);
+    fs::write(&file, "after beginning").unwrap();
+    handle.set_modified(original).unwrap();
     let preview = f.json(&["fork", "trial", "--key", key, archive, "-n"]);
     assert_eq!(f.json(&["list", "--json"]).as_array().unwrap().len(), 1);
     let fork = f.ok(&[

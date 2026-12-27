@@ -2007,6 +2007,10 @@ pub(crate) fn stopped_at(
             .is_some_and(|op| matches!(op.as_str(), "select" | "reset"));
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
     let rollback = matches!(args, [cmd, op, ..] if cmd == "migrate" && matches!(op.as_str(), "verify" | "identify"));
+    let comparing = args[0] == "export"
+        && args
+            .iter()
+            .any(|arg| arg == "--compare" || arg.starts_with("--compare="));
     let ancestry = args[0] == "ancestry";
     let inventory =
         matches!(args,[cmd,op,flag,..] if cmd=="profile" && op=="status" && flag=="--recovery");
@@ -2083,6 +2087,7 @@ pub(crate) fn stopped_at(
         || rollback
         || sampling
         || ancestry
+        || comparing
     {
         runtime::inspect_stopped(ws)
     } else if saved_only {
@@ -2111,7 +2116,7 @@ pub(crate) fn stopped_at(
         generation.is_none_or(|g| g == cfg.generation),
         "Workspace changed; review again"
     );
-    if explaining || inventory || rollback || sampling || ancestry {
+    if explaining || inventory || rollback || sampling || ancestry || comparing {
         runtime::require_custody(ws)?;
     }
     if rollback {
@@ -2295,6 +2300,7 @@ pub(crate) fn stopped_at(
                 ));
             }
         },
+        "export" if comparing => return crate::portable::compare_export(ws, &cfg, args),
         "export" => {
             #[derive(clap::Parser)]
             #[command(name = "bay export")]

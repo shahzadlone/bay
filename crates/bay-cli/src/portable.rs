@@ -28,6 +28,43 @@ fn deliver(json: &str, failure: &str) -> Result<()> {
         .map_err(|_| crate::Error::Refused(failure.into()))
 }
 
+pub(crate) fn compare_export(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    use clap::Parser;
+    use std::path::PathBuf;
+    #[derive(Parser)]
+    #[command(name = "bay export")]
+    struct Comparison {
+        #[arg(long)]
+        key: PathBuf,
+        #[arg(long)]
+        compare: PathBuf,
+        #[arg(long)]
+        sha256: String,
+    }
+    let opts = Comparison::try_parse_from(args)?;
+    crate::runtime::check_binding(ws, cfg)?;
+    let live = cfg.workspace.original();
+    let _lock = live.map(crate::store::lock_directory).transpose()?;
+    let original = live
+        .map(|path| bay_history::original_directory(ws, path).map(|dir| (path, dir)))
+        .transpose()?;
+    let points = bay_history::verify_settled(ws)?;
+    bay_profiles::verify_pins(ws, &cfg.pins)?;
+    bay_transfer::compare_export(ws,&opts.key,&opts.compare,&opts.sha256,original)
+        .map_err(|_|crate::Error::Refused("Could not match the full export. Check the archive, key and SHA-256 with bay verify; current files, metadata or saved history may differ.".into()))?;
+    if let Some(path) = live {
+        bay_history::original_directory(ws, path)?;
+    }
+    deliver(
+        &serde_json::to_string(&json!({
+            "comparison":"matched","workspace":cfg.id,"generation":cfg.generation,
+            "backup_sha256":opts.sha256,"verified_points":points,
+            "coverage":["project","home","settings","history"]
+        }))?,
+        "Backup comparison output failed; repeat the check.",
+    )
+}
+
 pub(crate) fn combine(root: &Path, args: &[String]) -> Result<()> {
     use clap::Parser;
     use std::path::PathBuf;
