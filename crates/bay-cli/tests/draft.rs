@@ -3271,6 +3271,7 @@ fn route_review_binds_session_scope_and_survives_no_intervening_policy_change() 
             .unwrap()
             .contains("Every process")
     );
+    f.bad(&["policy", "revoke", "--expired"]);
     assert!(!ws.join("broker.lock").exists() && !ws.join("broker.json").exists());
     let token = plan["plan_id"].as_str().unwrap();
     let confirm = ["--confirm", token];

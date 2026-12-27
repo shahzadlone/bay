@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Expired grant withdrawal (Partial).** Linux debug
+`709106628b3bdd04186f012477476aca35e0fbb510cf72731a3d864947f7b40e`.
+Four broker and four Draft controls plus `scripts/rust-operator.py`
+covered elapsed and future deadlines, no-match first review, malformed
+records, a copied foreign policy and emergency withdrawal. A managed
+one-second grant expired; its withdrawal recorded revocation while
+retaining the eligible route. No provider requests or personal accounts.
+
 **X1/R1 · Registry operator inventory (Partial).** Linux debug
 `07d4e2eaa525aec46f803cfd2e64369dd57b6cc69816ff259082ce39d439c5e5`.
 Five registration/operator regressions and `scripts/rust-operator.py`

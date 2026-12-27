@@ -167,7 +167,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay entry verify                        check selected OMP/Pi package without saving
   bay entry inspect UUID                  check one journal without selecting it
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
-  bay policy list | revoke NAME|--account SLOT|--all
+  bay policy list | revoke NAME|--account SLOT|--expired|--all
   bay policy required [--id ID]         stopped: check required routes without endpoint details
   bay policy runtime                       this run's route counts, not saved approvals
   bay policy inventory --account SLOT        saved grants and separate WIP schedules

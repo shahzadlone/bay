@@ -2790,6 +2790,17 @@ with a missing body or empty standalone policy, review `bay trash revoke UUID -n
 `bay trash revoke UUID --confirm PLAN` to clear just the orphaned approval.
 This does not restore or purge the Bay. Preview restoration separately.
 
+**Clear expired routes only.** Check `bay policy list --id UUID`, then
+use `bay policy revoke --expired --id UUID`. This withdraws all routes
+whose saved deadlines have passed at execution, not just those expired
+when listed. A withheld credential with a future deadline stays saved.
+If none match, the command fails without replacing the policy. As with
+other partial withdrawals, the policy revision changes; start a fresh
+run to use retained grants. This does not cancel WIP schedules.
+A policy belonging to another workspace cannot be withdrawn selectively.
+Emergency `--all` can still remove it, without writing another UUID's
+decisions into this workspace's audit journal.
+
 **Which Bays still reference this account?** Run `bay policy inventory --account work` from anywhere. It checks registered workspaces, not backups, trash or independent registries. `matches` lists UUIDs with one operation and Unix expiry per saved grant, even if expired or withheld. It matches the exact alias, not a route name. It doesn’t open the account binding or credential, print destinations, test access or revoke anything. Look for `unavailable` UUIDs and check the exit status: a partial report exits nonzero. This is a series of observations, not an atomic snapshot. Prevent new grants during a rotation and repeat afterward.
 
 A saved policy naming another Bay's UUID makes the workspace `unavailable`, even if the requested alias does not appear in that policy. Do not treat a partial report as proof that an account is unused. A previous generation of the **same** Bay can still have saved grants to withdraw.

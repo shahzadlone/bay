@@ -801,6 +801,30 @@ def exercise(bay, base, races):
             assert json.loads(run(*listing)) == []
             interactive(signed, 'ok')
             assert len(json.loads(run(*listing))) == 1
+            if action == 'grant-model':
+                short = ['policy', action, 'brief', '--id', ident, '--ttl', '1s', *options]
+                interactive(transition(short), 'ok')
+                rows = json.loads(run(*listing))
+                deadline = next(row['expires'] for row in rows if row['name'] == 'brief')
+                time.sleep(max(0, deadline - time.time() + 0.05))
+                foreign = run('enroll', 'other-policy', '--empty', '--yes')
+                destination = root / 'workspaces' / foreign
+                pair = {name: (ws / name).read_bytes() for name in ('broker.json', 'broker.lock')}
+                for name, body in pair.items():
+                    (destination / name).write_bytes(body)
+                for selection in ('--expired', 'brief'):
+                    assert 'unexpected policy identity' in run('policy', 'revoke', selection, '--id', foreign, ok=False)
+                    assert all((destination / name).read_bytes() == body for name, body in pair.items())
+                run('policy', 'revoke', '--all', '--id', foreign)
+                assert not (destination / 'broker.json').exists()
+                assert not (destination / 'broker-audit.jsonl').exists()
+                gate.write_bytes(b'broken')
+                run('policy', 'revoke', '--expired', '--id', ident)
+                gate.write_bytes(public)
+                remaining, = json.loads(run(*listing))
+                assert remaining['name'] == 'route' and remaining['status'] == 'eligible'
+                audit = json.loads(run('policy', 'audit', '--id', ident))
+                assert audit[-1]['outcome'] == 'revoked'
             run('policy', 'revoke', '--all', '--id', ident)
             assert json.loads(run(*listing)) == []
         with tempfile.TemporaryDirectory(dir='/dev/shm') as directory:

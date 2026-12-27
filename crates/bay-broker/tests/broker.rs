@@ -1192,6 +1192,50 @@ fn lost_managed_policy_requires_explicit_withdrawal_before_reuse() {
 }
 
 #[test]
+fn expired_withdrawal_preserves_unexpired_routes_and_refuses_ambiguous_requests() {
+    let root = tempdir().unwrap();
+    let ws = locked(root.path(), "balanced");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut later = local(&listener, now() + 3600);
+    later["name"] = json!("retained");
+    let mut old = local(&listener, now() - 60);
+    old["name"] = json!("old");
+    approve(&ws, json!([local(&listener, now()), old, later]));
+    let policy = ws.join("broker.json");
+    let prior = fs::read(&policy).unwrap();
+    for conflict in [&["--all"][..], &["--account", "work"], &["retained"]] {
+        assert!(command(&ws, &[&["revoke", "--expired"][..], conflict].concat()).is_err());
+        assert_eq!(fs::read(&policy).unwrap(), prior);
+    }
+    let expired = ["revoke", "--expired"];
+    command(&ws, &expired).unwrap();
+    let remaining = fs::read(&policy).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&remaining).unwrap()["grants"],
+        json!([later])
+    );
+    assert!(command(&ws, &expired).is_err());
+    assert_eq!(fs::read(&policy).unwrap(), remaining);
+    command(&ws, &["revoke", "--all"]).unwrap();
+    approve(&ws, json!([local(&listener, now() - 1)]));
+    command(&ws, &expired).unwrap();
+    assert!(!policy.exists());
+    let mut invalid = local(&listener, now() + 3600);
+    invalid["url"] = json!("not a URL");
+    invalid["name"] = json!("invalid");
+    for other in [local(&listener, now() + 3600), invalid] {
+        approve(&ws, json!([local(&listener, now() - 1), other]));
+        let prior = fs::read(&policy).unwrap();
+        assert!(command(&ws, &expired).is_err());
+        assert_eq!(fs::read(&policy).unwrap(), prior);
+        command(&ws, &["revoke", "--all"]).unwrap();
+    }
+    put(&policy, "unreadable policy");
+    assert!(command(&ws, &expired).is_err());
+    assert_eq!(fs::read(&policy).unwrap(), b"unreadable policy");
+}
+
+#[test]
 fn migration_fences_grants_and_refuses_unrecognized_or_expired_routes() {
     let root = tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

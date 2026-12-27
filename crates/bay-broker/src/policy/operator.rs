@@ -47,12 +47,14 @@ enum Command {
         operation: Operation,
     },
     Revoke {
-        #[arg(required_unless_present_any = ["all", "account"], conflicts_with_all = ["all", "account"])]
+        #[arg(required_unless_present_any = ["all", "account", "expired"], conflicts_with_all = ["all", "account", "expired"])]
         name: Option<String>,
         #[arg(long, conflicts_with = "all")]
         account: Option<String>,
         #[arg(long)]
         all: bool,
+        #[arg(long, conflicts_with_all = ["all","account"])]
+        expired: bool,
     },
 }
 
@@ -312,6 +314,15 @@ fn list(ws: &Path) -> Result<Value> {
     ))
 }
 
+// A superseded generation may still need withdrawal. Never attribute a
+// different workspace's saved grants to this workspace's audit journal.
+fn belongs_to(ws: &Path, config: &Config) -> bool {
+    config.binding.as_ref().is_none_or(|binding| {
+        ws.file_name()
+            .is_some_and(|name| name == binding.id.to_string().as_str())
+    })
+}
+
 /// Exact saved alias, independent of whether the host binding still exists.
 pub struct AccountFilter<'a>(&'a str);
 
@@ -336,15 +347,7 @@ impl<'a> AccountFilter<'a> {
     }
 
     fn saved(&self, ws: &Path, config: &Config) -> Result<Vec<Value>> {
-        // A superseded generation can still need withdrawal. A different
-        // workspace's policy must never count as a match (or an all-clear).
-        if let Some(binding) = &config.binding {
-            verify(
-                ws.file_name()
-                    .is_some_and(|name| name == binding.id.to_string().as_str()),
-                "unexpected policy identity",
-            )?;
-        }
+        verify(belongs_to(ws, config), "unexpected policy identity")?;
         config.validate()?;
         Ok(config
             .grants
@@ -519,6 +522,7 @@ pub fn revoke_all(ws: &Path) -> Result<()> {
 
 enum Withdrawal<'a> {
     All,
+    Expired(u64),
     Name(&'a str),
     Account(&'a str),
 }
@@ -554,7 +558,15 @@ fn revoke_record(ws: &Path, target: Withdrawal<'_>, guard: &File, record: Record
         source,
         head,
     } = record;
-    let audit = config.audit(ws, false);
+    let audit = if belongs_to(ws, &config) {
+        config.audit(ws, false)
+    } else {
+        verify(
+            matches!(target, Withdrawal::All),
+            "unexpected policy identity",
+        )?;
+        None
+    };
     let removed = if matches!(target, Withdrawal::All) {
         config.grants.clear();
         Vec::new()
@@ -564,6 +576,7 @@ fn revoke_record(ws: &Path, target: Withdrawal<'_>, guard: &File, record: Record
         let (removed, retained): (Vec<_>, Vec<_>) =
             config.grants.into_iter().partition(|grant| match target {
                 Withdrawal::Name(route) => grant.fields().0 == route,
+                Withdrawal::Expired(cutoff) => grant.fields().2 <= cutoff,
                 Withdrawal::Account(alias) => grant.uses_account(alias),
                 Withdrawal::All => unreachable!(),
             });
@@ -844,7 +857,7 @@ impl PolicyCommand {
             "expected policy command",
         )?;
         let command = Command::try_parse_from(args).map_err(|_| Error::Invalid(
-        "policy list | audit [--unknown | --capacity | --correlation UUID] | revoke NAME|--account SLOT|--all | grant-package NAME --url URL --sha256 HEX --ttl DURATION {-n | --confirm PLAN} | grant-model NAME --model ID | grant-git NAME --operation fetch|push; model and Git require --ttl DURATION with --account NAME {-n | --confirm PLAN} or --url URL [--header Authorization|X-Api-Key --credential-ref PATH] [-n | --confirm PLAN]",
+        "policy list | audit [--unknown | --capacity | --correlation UUID] | revoke NAME|--account SLOT|--expired|--all | grant-package NAME --url URL --sha256 HEX --ttl DURATION {-n | --confirm PLAN} | grant-model NAME --model ID | grant-git NAME --operation fetch|push; model and Git require --ttl DURATION with --account NAME {-n | --confirm PLAN} or --url URL [--header Authorization|X-Api-Key --credential-ref PATH] [-n | --confirm PLAN]",
     ))?;
         Ok(Self(command))
     }
@@ -883,7 +896,27 @@ impl PolicyCommand {
             return Ok(());
         }
         match command {
-            Command::Revoke { name, account, all } => {
+            Command::Revoke { expired: true, .. } => {
+                // Do not create an approval head for a failed cleanup. A first
+                // grant review binds the absence of that file. revoke_record
+                // checks the exact source and managed head again under lock.
+                workspace(ws)?;
+                let record = Config::read(ws)?.ok_or(Error::Denied)?;
+                record.config.validate()?;
+                let cutoff = unix_time();
+                verify(
+                    record.config.grants.iter().any(|g| g.fields().2 <= cutoff),
+                    "no expired grants",
+                )?;
+                let guard = acquire_policy(ws, record.head.is_none(), false)?;
+                revoke_record(ws, Withdrawal::Expired(cutoff), &guard, record)
+            }
+            Command::Revoke {
+                name,
+                account,
+                all,
+                expired: false,
+            } => {
                 let target = match (name.as_deref(), account.as_deref(), all) {
                     (Some(route), None, false) => Withdrawal::Name(route),
                     (None, Some(alias), false) => Withdrawal::Account(alias),
