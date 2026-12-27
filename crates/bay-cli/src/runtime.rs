@@ -845,6 +845,11 @@ impl std::fmt::Display for StopCensus {
     }
 }
 
+struct FollowOffer {
+    until: Instant,
+    writer: UnixStream,
+}
+
 struct Run<'a> {
     ws: &'a Path,
     cfg: Config,
@@ -854,8 +859,9 @@ struct Run<'a> {
     broker: Option<bay_broker::Broker>,
     job: Option<(File, Child)>,
     one_shot: bool,
-    follow_shell: bool,
-    follow_offer: Option<(Instant, UnixStream)>,
+    after_exit: config::OnExit,
+    follow_offer: Option<FollowOffer>,
+    held_result: Option<terminal::Outcome>,
     writer: Option<UnixStream>,
     watchers: Vec<UnixStream>,
     admissions: u64,
@@ -920,7 +926,11 @@ impl Run<'_> {
         self.job = Some(self.spawn_terminal(kind, &argv, true)?);
         self.one_shot = kind == "exec";
         self.follow_offer = None;
-        self.follow_shell = !shell && self.cfg.entry.on_exit == Some(config::OnExit::Shell);
+        self.after_exit = if shell {
+            config::OnExit::Close
+        } else {
+            self.cfg.entry.on_exit.unwrap_or_default()
+        };
         self.empty.busy();
         Ok(())
     }
@@ -1219,14 +1229,18 @@ impl Run<'_> {
             return Ok(());
         }
         if let Some(exit) = exit {
-            let mut follow = self.follow_shell && exit.success();
+            let mut saved = true;
             if self.one_shot {
                 let entry = &self.cfg.entry;
                 if let Err(e) = bay_entry::record_exit(self.ws, &entry.argv, &entry.path()?, exit) {
                     self.problem = Some(format!("Could not record one-shot exit: {e}"));
-                    follow = false;
+                    saved = false;
                 }
             }
+            if let Some(result) = self.held_result.take() {
+                result.finish(exit, saved);
+            }
+            let follow = self.after_exit == config::OnExit::Shell && exit.success() && saved;
             // Never feed queued application input to a shell. Only the exiting
             // writer can redeem this offer, on a fresh control connection.
             // Leave the read half open for a last resize from a slow client.
@@ -1235,7 +1249,10 @@ impl Run<'_> {
                 .writer
                 .take()
                 .filter(|s| follow && s.shutdown(std::net::Shutdown::Write).is_ok())
-                .map(|s| (Instant::now() + Duration::from_secs(3), s));
+                .map(|writer| FollowOffer {
+                    until: Instant::now() + Duration::from_secs(3),
+                    writer,
+                });
             self.screen = terminal::Screen::default();
             self.job = None;
             self.watchers.clear();
@@ -1274,11 +1291,12 @@ impl Run<'_> {
                 add(stream.as_raw_fd());
             }
         }
-        let timeout = if count > 1 || self.empty.armed(&self.cfg.lifecycle) {
-            1000
-        } else {
-            -1
-        };
+        let timeout =
+            if count > 1 || self.follow_offer.is_some() || self.empty.armed(&self.cfg.lifecycle) {
+                1000
+            } else {
+                -1
+            };
         terminal::wait(&mut fds[..count], timeout)?;
         Ok(fds[0].revents != 0)
     }
@@ -1315,7 +1333,7 @@ impl Run<'_> {
                     let selected = selected.and_then(|action| {
                         require!(
                             self.follow_offer.is_none() || !matches!(action, "open" | "shell"),
-                            "entry finished; waiting for its writer to enter the shell"
+                            "entry finished; waiting for its writer to receive the outcome"
                         );
                         if matches!(action, "open" | "shell" | "start") {
                             require_custody(self.ws)?;
@@ -1382,8 +1400,9 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         admissions: 0,
         job: None,
         one_shot: false,
-        follow_shell: false,
+        after_exit: config::OnExit::Close,
         follow_offer: None,
+        held_result: None,
         screen: Default::default(),
         lease: Uuid::new_v4(),
         pending: None,

@@ -36,8 +36,15 @@ impl Run<'_> {
     pub(super) fn writer(&mut self, s: &mut UnixStream) -> Result<()> {
         let token = Uuid::new_v4();
         let socket = s.try_clone()?;
-        writeln!(s, "attached {token}")?;
+        let outcome = if self.after_exit == crate::config::OnExit::HoldOutput {
+            writeln!(s, "attached {token} hold")?;
+            Some(terminal::Outcome::offer(s)?)
+        } else {
+            writeln!(s, "attached {token}")?;
+            None
+        };
         self.screen.repaint(s)?;
+        self.held_result = outcome;
         self.writer = Some(socket);
         self.lease = token;
         Ok(())
@@ -53,12 +60,12 @@ impl Run<'_> {
             let offer = self
                 .follow_offer
                 .as_ref()
-                .filter(|(end, _)| self.lease == id && Instant::now() < *end);
-            let Some((_, writer)) = offer else {
+                .filter(|offer| self.lease == id && Instant::now() < offer.until);
+            let Some(offer) = offer else {
                 writeln!(s, "done")?;
                 return Ok(false);
             };
-            require_writer(Some(writer), s)?;
+            require_writer(Some(&offer.writer), s)?;
             self.follow_offer = None;
             super::require_custody(self.ws)?;
             super::require_routes(&self.cfg, self.broker.as_ref())?;
@@ -246,7 +253,7 @@ impl Run<'_> {
         if self
             .follow_offer
             .as_ref()
-            .is_some_and(|(end, _)| Instant::now() >= *end)
+            .is_some_and(|offer| Instant::now() >= offer.until)
         {
             self.follow_offer = None;
         }

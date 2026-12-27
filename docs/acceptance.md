@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Read the result after Stop (Partial).** Linux debug
+`53429e0ecfc850e1aa45463a6f6f5955f25ba23f667fcbb1dff97d5f3969d792`.
+The entry-exit drill paused a Process writer while the command printed
+12,000 columns and a closing marker. After Stop, the resumed writer
+with queued input saw both the marker and status 19 before dismissal.
+A withheld claim triggered the unsaved-receipt warning without opening
+a shell. Separate PTYs checked the dashboard preview, instant success
+and a terminated Bash command; the displayed supervisor status (143)
+matched the stopped receipt. This is not a terminal recording.
+
 **W4 · Shell after a successful attached entry (Partial).** Linux debug
 `0aa056ba241dfa97b7be4f811f6c7a4c0bec35320f879c3ceb4f3efa0f99f713`.
 `scripts/rust-entry-exit.py --bay target/debug/bay --runsc .build/provider/runsc`

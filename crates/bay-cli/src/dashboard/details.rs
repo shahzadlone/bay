@@ -236,10 +236,12 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
         0 => "off".into(),
         n => format!("{n} min"),
     };
-    let follow = if cfg.entry.on_exit == Some(crate::config::OnExit::Shell) {
-        "\nAfter successful exit with a writer: sandboxed Bash"
-    } else {
-        ""
+    let follow = match cfg.entry.on_exit.unwrap_or_default() {
+        crate::config::OnExit::Shell => "\nAfter successful exit with a writer: sandboxed Bash",
+        crate::config::OnExit::HoldOutput => {
+            "\nAfter exit: show status and wait for Enter in the attached client"
+        }
+        crate::config::OnExit::Close => "",
     };
     let impact = if cfg.workspace.original().is_some() {
         "Edits immediately change the original folder."

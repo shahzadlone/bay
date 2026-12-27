@@ -50,6 +50,15 @@ pub(crate) fn notify(
     let lease = reply
         .strip_prefix("attached ")
         .ok_or_else(|| Error::Refused(reply.into()))?;
+    let (lease, result) = if let Some(lease) = lease.strip_suffix(" hold") {
+        require!(
+            !viewer && cfg.entry.on_exit == Some(crate::config::OnExit::HoldOutput),
+            "unexpected command exit channel"
+        );
+        (lease, Some(terminal::Outcome::accept(s)?))
+    } else {
+        (lease, None)
+    };
     let token =
         Uuid::parse_str(lease).map_err(|_| Error::Refused("invalid terminal attachment".into()))?;
     eprintln!(
@@ -63,7 +72,13 @@ pub(crate) fn notify(
     }
     let stop = cfg.lifecycle.on_detach == "stop";
     let ended = terminal::attach(s.try_clone()?, viewer, ws, token, stop, tab_label(cfg))?;
-    if !ended || viewer || cfg.entry.on_exit != Some(crate::config::OnExit::Shell) {
+    if !ended || viewer {
+        return Ok(());
+    }
+    if let Some(result) = result {
+        return result.display();
+    }
+    if cfg.entry.on_exit != Some(crate::config::OnExit::Shell) {
         return Ok(());
     }
     // A stopped supervisor has no offer. Never cold-start a shell on EOF.

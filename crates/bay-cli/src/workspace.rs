@@ -607,6 +607,12 @@ fn create(
         &mut *out
     };
     writeln!(info, "{}", toml::to_string_pretty(&locked)?)?;
+    if locked.entry.on_exit == Some(config::OnExit::HoldOutput) {
+        writeln!(
+            out,
+            "After exit: show status and wait for Enter in the attached client"
+        )?;
+    }
     if locked.entry.on_exit == Some(config::OnExit::Shell) {
         writeln!(
             out,

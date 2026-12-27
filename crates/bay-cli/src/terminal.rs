@@ -1,3 +1,5 @@
+mod outcome;
+pub(crate) use outcome::Outcome;
 mod screen;
 mod title;
 use crate::Result;
@@ -278,18 +280,22 @@ pub(crate) fn attach(
     output.write_all(b"\x1b[22;2t")?;
     title.set(&mut output)?;
     output.flush()?;
+    // A completed primary can still have output in the socket. Stop sending
+    // input once the writer closes, but drain the display before the outcome.
+    let mut draining = false;
     loop {
-        if !watch {
+        if !watch && !draining {
             let now = tty::size()?;
             if now != last && now.0 != 0 && now.1 != 0 {
                 let (x, y) = (now.0.to_be_bytes(), now.1.to_be_bytes());
-                stream.write_all(&[0, x[0], x[1], y[0], y[1]])?;
+                draining = !send_frame(&mut stream, &[0, x[0], x[1], y[0], y[1]], &[])?;
                 last = now;
             }
         }
-        let (tty_ready, socket_ready) = ready(input.as_raw_fd(), stream.as_raw_fd(), 250)?;
+        let keyboard = if draining { -1 } else { input.as_raw_fd() };
+        let (tty_ready, socket_ready) = ready(keyboard, stream.as_raw_fd(), 250)?;
         if socket_ready {
-            let n = stream.read(&mut buf)?;
+            let n = read_output(&mut stream, &mut buf)?;
             if n == 0 {
                 return Ok(true);
             }
@@ -303,9 +309,11 @@ pub(crate) fn attach(
             }
             let len = buf[..n].iter().position(|b| *b == 0x1d).unwrap_or(n);
             if !watch && len != 0 {
-                stream.write_all(&[1])?;
-                stream.write_all(&(len as u32).to_be_bytes())?;
-                stream.write_all(&buf[..len])?;
+                let [a, b, c, d] = (len as u32).to_be_bytes();
+                if !send_frame(&mut stream, &[1, a, b, c, d], &buf[..len])? {
+                    draining = true;
+                    continue;
+                }
             }
             if len != n && (watch || crate::clients::leave(ws, lease, on_detach)?) {
                 break;
@@ -313,6 +321,46 @@ pub(crate) fn attach(
         }
     }
     Ok(false)
+}
+
+// Linux can report reset in place of EOF when the supervisor closes
+// with unread input. This ends the display, never proves application success.
+fn read_output(stream: &mut UnixStream, buf: &mut [u8]) -> io::Result<usize> {
+    match stream.read(buf) {
+        Err(e) if e.kind() == io::ErrorKind::ConnectionReset => Ok(0),
+        result => result,
+    }
+}
+
+#[test]
+fn primary_close_with_unread_input_still_drains_final_output() -> Result<()> {
+    let (mut client, mut supervisor) = UnixStream::pair()?;
+    client.write_all(b"late input")?;
+    supervisor.write_all(b"last")?;
+    drop(supervisor);
+    let mut buf = [0; 4];
+    assert_eq!(read_output(&mut client, &mut buf)?, 4);
+    assert_eq!(buf, *b"last");
+    assert_eq!(read_output(&mut client, &mut buf)?, 0);
+    Ok(())
+}
+
+fn send_frame(stream: &mut UnixStream, header: &[u8; 5], body: &[u8]) -> io::Result<bool> {
+    match stream
+        .write_all(header)
+        .and_then(|()| stream.write_all(body))
+    {
+        Ok(()) => Ok(true),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 // Detach is authorized over a different socket. Consume all earlier frames

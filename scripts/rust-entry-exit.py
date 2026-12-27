@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import signal
 import socket
 import subprocess
 import tempfile
@@ -78,6 +79,9 @@ def exercise(bay, base, runsc):
             '/bin/bash', '-c', f'echo once >>count; echo running; read -r x; exit {exit_code}']
         if name == 'fast':
             command = ['/bin/true']
+        if name == 'paused':
+            command = ['/bin/bash', '-c', 'echo once >>count; echo running; while [[ ! -e go ]]; do sleep .05; done; '
+                       'printf "%12000sfinal-marker\\n" ""; exit 19']
         (state / 'defaults.toml').write_text(
             f'[entry]\nkind="exec"\ncwd="project:/src"\nargv={json.dumps(command)}\n'
             f'on_exit="{policy}"\n[lifecycle]\non_empty="keep"\n[checkpoints]\non_open=true\n')
@@ -120,7 +124,36 @@ def exercise(bay, base, runsc):
                     client.abort()
                     client = attach('open')
                     expect(client, b'running')
-                client.send(b'finish\recho unexpected >leaked\r')
+                if name == 'missing-claim':
+                    claim, = ws.glob('entry-exec-*')
+                    claim.rename(ws / 'withheld')
+                if name == 'paused':
+                    client.process.send_signal(signal.SIGSTOP)
+                    _, stopped = os.waitpid(client.process.pid, os.WUNTRACED)
+                    assert os.WIFSTOPPED(stopped)
+                    (work / 'go').touch()
+                    deadline = time.monotonic() + 5
+                    while json.loads(run('terminals', '--id', ident))['primary']:
+                        assert time.monotonic() < deadline
+                    run('stop', ident)
+                    client.send(b'x')
+                    client.process.send_signal(signal.SIGCONT)
+                else:
+                    client.send(b'finish\recho unexpected >leaked\r')
+                if policy == 'hold-output':
+                    expect(client, b'Press Enter to close')
+                    assert f'exit status: {exit_code}'.encode() in client.captured, client.captured
+                    if name == 'paused':
+                        assert b'final-marker' in client.captured
+                    assert client.process.poll() is None
+                    if name == 'missing-claim':
+                        assert b'receipt not saved' in client.captured
+                        (ws / 'withheld').rename(claim)
+                    if name != 'paused':
+                        control = json.loads(run('terminals', '--id', ident))
+                        assert not control['primary'] and not control['writer']
+                    assert termios.tcgetattr(client.slave) == client.initial
+                    client.send(b'\r')
                 if exit_code == 0 and policy == 'shell':
                     expect(client, FOLLOW)
                     client.step(b'echo "$PWD:$COLUMNS:$LINES"; echo changed >result\r', b'/work/repo/src:103:27')
@@ -132,7 +165,9 @@ def exercise(bay, base, runsc):
             if (ws / 'control.sock').exists():
                 run('stop', ident)
             receipt = json.loads(run('entry', 'status', '--id', ident))['one_shot']
-            if missing:
+            if name == 'missing-claim':
+                assert receipt == {'state': 'claimed'}, receipt
+            elif missing:
                 assert receipt['state'] == 'claimed' or receipt.get('code', 0) != 0, receipt
             else:
                 assert receipt == {'state': 'exited', 'code': exit_code}, receipt
@@ -158,6 +193,10 @@ def exercise(bay, base, runsc):
     check('success', detach=True)
     check('failure', exit_code=23)
     check('close', policy='close')
+    check('held', policy='hold-output')
+    check('held-error', policy='hold-output', exit_code=17)
+    check('paused', policy='hold-output', exit_code=19)
+    check('missing-claim', policy='hold-output')
     check('missing', missing=True)
     check('container', 'container')
     if runsc:

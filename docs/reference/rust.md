@@ -360,6 +360,20 @@ and one-shot `exec` entries, including `[settings.entry]` in a profile.
 Omit it to close the terminal as usual, or specify `"close"` explicitly.
 A local entry replaces the profile's exit policy along with its command.
 
+**Read the result before returning.** For a short command in a terminal
+that would otherwise disappear, choose `on_exit = "hold-output"`.
+The attached writer sees the supervised exit status, even on a nonzero
+exit, and presses Enter to close. The wait is local to that client:
+there is no new shell, no saved output log and no workspace held open
+for the reader. It preserves ordinary scrollback, not an application's
+alternate screen. A detached terminal has no reader to wait for.
+A paused reader can still see the result after Stop if the program
+finished first. `receipt not saved` means Bay observed an exit but
+could not save the outcome. Inspect the work before resetting the
+command. Stop itself is not a program result.
+
+**When you select `shell`:**
+
 - On exit **code 0**, the attached writer gets a fresh `/bin/bash -i`
   inside the same barrier at the configured directory. Wait for
   `entry finished successfully` before typing. The old terminal's input,

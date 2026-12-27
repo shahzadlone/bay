@@ -41,11 +41,12 @@ pub(crate) struct Entry {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum OnExit {
     #[default]
     Close,
     Shell,
+    HoldOutput,
 }
 fn root_cwd() -> String {
     "project:/".into()
