@@ -4685,6 +4685,15 @@ A `status.v1` channel shares exactly **clean**, **dirty** or **unknown** about t
 2. On the sender, use the recipient's UUID and `peer_key` in the local `bay.toml` below. On the recipient, use the sender's values and change **both** directions to `in`. Merge into existing `[peers]` settings. `automatic` allows only this closed status type, never notes or files. The local operator still invokes each step.
 3. On each host, inspect `bay config refresh --id NAME -n` and approve the correct review ID with `bay config refresh --id NAME --confirm REVIEW_ID`. Keep both clocks synchronized.
 
+With [settings signatures](#require-a-separate-settings-signature), each
+host's approver signs its own `adopt` challenge. Verify the full peer
+UUID and public key in the **Proposed** section before signing. The
+operator key approves local policy; the workspace key authenticates the
+status packet. Changing the proposed peer key while waiting for a signature
+invalidates approval. If you lose the signer, `bay peer pause --id NAME`
+still blocks new exchanges and cached replies. Unpausing cannot reactivate
+the old channels.
+
 ```toml
 [peers]
 direction = "out"

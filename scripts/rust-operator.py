@@ -101,6 +101,70 @@ def uploads(base, env, run, interactive, transition, gate, public, other, ident,
     print('Signed WIP: exact Git ref, authorized tick, rotated or removed signer pauses, unsigned cancellation passed')
 
 
+def pairing(bay, base, env, interactive, public):
+    """Two disposable registries. Only signed status packets cross the boundary."""
+    sender, receiver = (dict(env, BAY_HOME=str(base / name)) for name in ('sender', 'receiver'))
+
+    def device(host, *args, packet=b'', denied=False):
+        proc = subprocess.run([bay, *args], cwd=base, env=host, input=packet,
+                              capture_output=True, timeout=10)
+        assert proc.returncode == int(denied), (args, proc.stderr)
+        if denied:
+            assert not proc.stdout
+        return proc.stdout.strip()
+
+    def enroll(host):
+        device(host, 'init')
+        gate = Path(host['BAY_HOME']) / 'operator-settings.pem'
+        gate.write_bytes(public)
+        ident = device(host, 'enroll', 'pair', '--empty', '--network', 'off', '--yes').decode()
+        return json.loads(device(host, 'peer', 'identity', '--id', ident))
+
+    left, right = enroll(sender), enroll(receiver)
+    for host, me, peer, direction in [(sender, left, right, 'out'), (receiver, right, left, 'in')]:
+        ws = Path(host['BAY_HOME']) / 'workspaces' / me['workspace']
+        candidate = ws / 'bay.toml'
+        original = (ws / 'bay.lock').read_bytes()
+        proposed = candidate.read_text() + f'''
+[peers]
+direction = "{direction}"
+[[peers.channels]]
+peer = "{peer['workspace']}"
+peer_key = "{peer['peer_key']}"
+channel = "work"
+direction = "{direction}"
+type = "status.v1"
+review = "automatic"
+max_bytes = 1024
+ttl_seconds = 120
+'''
+        candidate.write_text(proposed)
+        args = ['config', 'refresh', '--id', me['workspace']]
+        preview = device(host, *args, '-n')
+        assert peer['peer_key'].encode() in preview
+        command = [*args, '--confirm', preview.split(b'Review ID: ')[-1].split()[0].decode()]
+        device(host, *command, denied=True)
+        interactive(command, 'substitute', host, lambda: candidate.write_text(
+            proposed.replace(peer['peer_key'], me['peer_key'])))
+        assert (ws / 'bay.lock').read_bytes() == original
+        candidate.write_text(proposed)
+        interactive(command, 'ok', host)
+
+    question = ['peer', 'request', left['workspace'], 'work', '--id', right['workspace']]
+    packet = device(receiver, *question)
+    nonce = json.loads(packet)['body']['nonce']
+    answer = ['peer', 'answer', right['workspace'], 'work', '--request', nonce, '--id', left['workspace']]
+    response = device(sender, *answer, packet=packet)
+    accept = ['peer', 'accept', left['workspace'], 'work', '--request', nonce, '--id', right['workspace']]
+    assert json.loads(device(receiver, *accept, packet=response))['status'] == 'unknown'
+    device(receiver, *accept, packet=response, denied=True)
+    (Path(sender['BAY_HOME']) / 'operator-settings.pem').write_bytes(b'invalid')
+    device(sender, 'peer', 'pause', '--id', left['workspace'])
+    device(sender, *answer, packet=packet, denied=True)
+    device(sender, 'peer', 'unpause', '--id', left['workspace'], denied=True)
+    print('Signed pairing: both pin substitutions denied, status accepted once, pause blocks cached answer')
+
+
 def exercise(bay, base):
     root = base / 'state'
     env = dict(BAY_HOME=str(root), HOME=str(base), PATH='/usr/bin:/bin', TERM='xterm')
@@ -164,10 +228,10 @@ def exercise(bay, base):
     assert not (ws / 'scope').exists()
     old = None
 
-    def interactive(args, case):
+    def interactive(args, case, host=env, before_sign=None):
         nonlocal old
         master, slave = pty.openpty()
-        proc = subprocess.Popen([bay, *args], cwd=base, env=env, stdin=slave, stdout=slave, stderr=slave)
+        proc = subprocess.Popen([bay, *args], cwd=base, env=host, stdin=slave, stdout=slave, stderr=slave)
         data = bytearray()
 
         def wait(text):
@@ -182,7 +246,8 @@ def exercise(bay, base):
                 settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy', 'wip')
                 prefix = b'bay-settings-v1:' if settings else b'bay-start-v1:'
                 text = next(line for line in data.splitlines() if line.startswith(prefix))
-                assert ident.encode() in text
+                workspace = args[args.index('--id') + 1] if '--id' in args else ident
+                assert text.split(b':')[2] == workspace.encode()
                 if settings:
                     verb = {'config': 'recover' if args[1] == 'recover' else 'adopt',
                             'exchange': 'exchange-enable', 'policy': 'grant',
@@ -191,6 +256,8 @@ def exercise(bay, base):
                     assert f':{verb}:{plan}:'.encode() in text
                 else:
                     assert (b':exec:' if args == batch else b':supervisor:') in text
+                if before_sign:
+                    before_sign()
                 (base / 'message').write_bytes(text)
                 secret = 'second' if case == 'wrong' else 'operator'
                 signature = openssl('pkeyutl', '-sign', '-rawin', '-inkey', secret, '-in', 'message').hex().encode()
@@ -231,7 +298,8 @@ def exercise(bay, base):
                 proc.wait()
             os.close(master)
             os.close(slave)
-            gate.write_bytes(public)
+            if host is env:
+                gate.write_bytes(public)
     try:
         interactive(batch, 'partial')
         interactive(['start', ident], 'partial')
@@ -395,6 +463,7 @@ def exercise(bay, base):
             assert json.loads(run(*listing)) == []
             uploads(base, env, run, interactive, transition, gate, public, other, ident, ws, slot, secret)
         print('Signed broker grants: model, Git and package. Direct refusal and unsigned withdrawal passed')
+        pairing(bay, base, env, interactive, public)
     finally:
         if (ws / 'control.sock').exists():
             run('emergency-stop', ident)

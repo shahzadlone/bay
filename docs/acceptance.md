@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Signed pairing (Partial).** Linux debug
+`3039ee0450281ab9b65247f44ab26bb766cccfa72db31190dd66db9d2ee7ef81`.
+`scripts/rust-operator.py` substituted each peer pin during approval and
+verified unchanged locks. Fresh signatures activated reciprocal status
+channels. Acceptance succeeded once; replay failed. With a broken settings
+key, Pause blocked a cached answer and unpause could not restore access.
+Two disposable registries on one host, one synthetic operator signer,
+distinct workspace keys, manual packets only.
+
 **W4/X1 · Signing preflight (Partial).** Linux debug
 `3039ee0450281ab9b65247f44ab26bb766cccfa72db31190dd66db9d2ee7ef81`.
 `scripts/rust-operator.py` compared OpenSSL-derived fingerprints with
