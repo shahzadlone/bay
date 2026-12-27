@@ -2515,6 +2515,12 @@ journal cannot receive that completion even if the bytes match.
 
 `bay policy audit --capacity --id UUID` checks the same records without printing routes. JSON reports decision and unresolved counts and bytes used and remaining under the journal's 16 MiB limit. `absent` means no journal, `normal` means more than 2 MiB remain, `low` means 1 KiB to 2 MiB remain, and `exhausted` means less than one maximum-size entry (1 KiB) remains. Smaller entries may still fit. This is not free disk space or a guarantee another request will fit: one operation may need multiple entries. If the broker cannot record intent it refuses the operation. If it cannot record completion, check the provider before retrying. Inspection never rotates, deletes or repairs records.
 
+Press **A** in `bay -i` for a private breakdown of `unknown` without
+showing routes. For `unknown_approvals`, inspect current grants before
+granting again. For `unknown_requests`, check the provider before
+retrying: an operation may still be in flight or already delivered.
+Both counts include the entire local journal, not just the current run.
+
 **Stop and withdraw access.** Plain `bay emergency-stop NAME` ends the run without a checkpoint but leaves saved approvals available until revoked or expired. Use `bay emergency-stop NAME --revoke` to also withdraw every saved model and Git route for that Process workspace, even when stopped. `bay emergency-stop --all --revoke` sweeps the selected registry, including inactive Process workspaces. Trials are stopped, not separate grant owners. Neither command stops unrelated host agents, sweeps other registries or revokes credentials at their provider.
 
 In the `bay -i` library, press **A** or search **Broker audit** (`audit` in plain mode). This checks the selected Bay's journal on demand without showing route names. Unknown outcomes include interrupted approvals and in-flight requests. Check current grants before repeating an approval and the provider before repeating a request; inspect `bay policy audit --unknown --id UUID` in a private terminal for individual decisions. Missing or unreadable history is not proof that nothing ran.

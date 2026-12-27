@@ -108,6 +108,7 @@ fn audit_hides_route_details_and_distinguishes_unknown_from_unreadable() -> Resu
     let view = super::audit(&root, &row)?;
     assert!(view.contains("Unknown outcomes: 1") && view.contains("Check before retrying"));
     assert!(!view.contains("private-route") && !view.contains("model.chat"));
+    assert!(view.contains("Unresolved requests: 1") && !view.contains("inspect current grants"));
     assert_eq!(std::fs::read_to_string(&journal)?, record);
     let mut approval = event;
     approval["epoch"] = serde_json::Value::Null;
@@ -116,6 +117,18 @@ fn audit_hides_route_details_and_distinguishes_unknown_from_unreadable() -> Resu
     let pending = super::audit(&root, &row)?;
     assert!(pending.contains("Unknown outcomes: 1") && pending.contains("inspect current grants"));
     assert!(!pending.contains("private-route"));
+    assert!(
+        pending.contains("Unconfirmed approvals: 1") && !pending.contains("check the provider")
+    );
+    approval["correlation"] = "00000000-0000-4000-8000-000000000092".into();
+    store::put(&journal, format!("{approval}\n{record}").as_bytes())?;
+    let mixed = super::audit(&root, &row)?;
+    assert!(
+        mixed.contains("Unknown outcomes: 2")
+            && mixed.contains("Unconfirmed approvals: 1")
+            && mixed.contains("Unresolved requests: 1")
+    );
+    assert!(!mixed.contains("private-route") && !mixed.contains("model.chat"));
     use std::os::unix::fs::PermissionsExt;
     let lock = ws.join("bay.lock");
     std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o400))?;

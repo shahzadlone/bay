@@ -110,7 +110,28 @@ pub(super) fn audit(root: &Path, row: &Value) -> Result<String> {
         _ => (),
     }
     if snapshot.unknown != 0 {
-        write!(out,"Check before retrying. For an interrupted approval inspect current grants. For a request in flight check the provider.\nPrivate host review: bay policy audit --unknown --id {id}").unwrap();
+        out.push_str("Check before retrying.\n");
+        if snapshot.unknown_approvals != 0 {
+            writeln!(
+                out,
+                "Unconfirmed approvals: {} · inspect current grants.",
+                snapshot.unknown_approvals
+            )
+            .unwrap();
+        }
+        if snapshot.unknown_requests != 0 {
+            writeln!(
+                out,
+                "Unresolved requests: {} · check the provider. Requests may still be in flight.",
+                snapshot.unknown_requests
+            )
+            .unwrap();
+        }
+        write!(
+            out,
+            "Private host review: bay policy audit --unknown --id {id}"
+        )
+        .unwrap();
     }
     Ok(out)
 }

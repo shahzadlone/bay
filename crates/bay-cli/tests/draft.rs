@@ -2874,11 +2874,33 @@ fn policy_audit_capacity_measures_the_validated_snapshot_only() {
         capacity,
         serde_json::json!({
             "schema":1, "workspace_id":id, "state":"normal", "used_bytes":original.len(),
-            "limit_bytes":limit, "remaining_bytes":limit-original.len(), "decisions":1, "unknown":0
+            "limit_bytes":limit, "remaining_bytes":limit-original.len(), "decisions":1, "unknown":0,
+            "unknown_approvals":0, "unknown_requests":0
         })
     );
     assert_eq!(read(&path), original);
-    let mut intent = original.lines().next().unwrap().as_bytes().to_vec();
+    let approval = original.lines().next().unwrap();
+    let mut used: Value = serde_json::from_str(approval).unwrap();
+    used["epoch"] = id.into();
+    used["decision"] = "use-intent".into();
+    used["correlation"] = "00000000-0000-4000-8000-000000000001".into();
+    let mut pending = used.clone();
+    pending["correlation"] = "00000000-0000-4000-8000-000000000002".into();
+    let mut log = format!("{used}\n{approval}\n{pending}\n");
+    used["decision"] = "accepted".into();
+    log.push_str(&format!("{used}\n"));
+    fs::write(&path, &log).unwrap();
+    let mixed = f.json(&args);
+    assert_eq!(mixed["unknown"], 2);
+    assert_eq!(mixed["unknown_approvals"], 1);
+    assert_eq!(mixed["unknown_requests"], 1);
+    pending["decision"] = "rejected".into();
+    fs::write(&path, format!("{log}{pending}\n")).unwrap();
+    let late = f.json(&args);
+    assert_eq!(late["unknown"], 1);
+    assert_eq!(late["unknown_approvals"], 1);
+    assert_eq!(late["unknown_requests"], 0);
+    let mut intent = approval.as_bytes().to_vec();
     for (remaining, state) in [
         (limit / 8 + 1, "normal"),
         (limit / 8, "low"),
@@ -2893,6 +2915,8 @@ fn policy_audit_capacity_measures_the_validated_snapshot_only() {
         let capacity = f.json(&args);
         assert_eq!(capacity["state"], state);
         assert_eq!(capacity["unknown"], 1);
+        assert_eq!(capacity["unknown_approvals"], 1);
+        assert_eq!(capacity["unknown_requests"], 0);
         assert_eq!(capacity["remaining_bytes"], remaining);
         intent.pop();
     }

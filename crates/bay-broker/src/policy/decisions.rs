@@ -220,6 +220,8 @@ pub struct AuditCapacity {
     pub remaining_bytes: u64,
     pub decisions: usize,
     pub unknown: usize,
+    pub unknown_approvals: usize,
+    pub unknown_requests: usize,
 }
 
 pub fn audit_capacity(ws: &Path, id: Uuid) -> Result<AuditCapacity> {
@@ -249,6 +251,17 @@ fn capacity_snapshot(ws: &Path, active: &Active) -> Result<AuditCapacity> {
     } else {
         "normal"
     };
+    let mut unknown_approvals = 0;
+    let mut unknown_requests = 0;
+    for row in &rows {
+        if row.completed_at.is_none() {
+            match row.start.decision {
+                "approval-intent" => unknown_approvals += 1,
+                "use-intent" => unknown_requests += 1,
+                _ => return Err(Error::Audit),
+            }
+        }
+    }
     Ok(AuditCapacity {
         schema: 1,
         workspace_id: id,
@@ -257,7 +270,9 @@ fn capacity_snapshot(ws: &Path, active: &Active) -> Result<AuditCapacity> {
         limit_bytes: limit,
         remaining_bytes: remaining,
         decisions: rows.len(),
-        unknown: rows.iter().filter(|row| row.completed_at.is_none()).count(),
+        unknown: unknown_approvals + unknown_requests,
+        unknown_approvals,
+        unknown_requests,
     })
 }
 
