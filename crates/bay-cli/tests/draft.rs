@@ -8034,6 +8034,25 @@ fn emergency_withdrawal_is_explicit_scoped_and_independent_of_shutdown() {
     assert_eq!((routes(a), routes(&b)), (0, 1));
     f.ok(&["emergency-stop", "--revoke", "--id", a]);
     grant(a);
+    let guest = ws.join("machine.json");
+    for dangling in [true, false] {
+        if dangling {
+            std::os::unix::fs::symlink("unresolved", &guest).unwrap();
+        } else {
+            fs::write(&guest, b"unverified").unwrap();
+        }
+        let result = f.run(&["emergency-stop", a, "--revoke"]);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("shutdown unverified"));
+        if dangling {
+            assert_eq!(fs::read_link(&guest).unwrap(), Path::new("unresolved"));
+        } else {
+            assert_eq!(read(&guest), "unverified");
+        }
+        fs::remove_file(&guest).unwrap();
+        assert_eq!((routes(a), routes(&b)), (0, 1));
+        grant(a);
+    }
     let scope = ws.join("scope");
     fs::write(&scope, "invalid scope").unwrap();
     f.bad(&["emergency-stop", "--all", "--revoke"]);

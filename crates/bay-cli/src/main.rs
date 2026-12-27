@@ -512,6 +512,11 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
     }
     let cmd = args[0].as_str();
     let rest = &args[1..];
+    // Route withdrawal is independent of a successful shutdown, even if
+    // guest custody is unresolved and the Process cannot be declared idle.
+    if cmd == "emergency-stop" && rest == ["--revoke"] {
+        return runtime::stop_and_revoke(&ws, &cfg);
+    }
     let vm = cfg.barrier.private_kernel();
     if (vm
         && matches!(
@@ -645,7 +650,6 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             )
         }
         "stop" if rest == ["--checkpoint"] => runtime::client(&ws, &cfg, "checkpoint-stop"),
-        "emergency-stop" if rest == ["--revoke"] => runtime::stop_and_revoke(&ws, &cfg),
         "open" | "watch" | "shell" | "start" | "stop" | "emergency-stop" => {
             require!(rest.is_empty(), "unexpected arguments");
             terminal_action(root, &ws, &cfg, cmd)
