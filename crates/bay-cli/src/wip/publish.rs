@@ -14,7 +14,7 @@ use std::{fs, io::Read, os::unix::fs::OpenOptionsExt, path::Path};
 
 #[derive(Parser)]
 #[command(name = "bay wip publish")]
-struct Options {
+pub(super) struct Options {
     #[arg(long)]
     account: String,
     #[arg(long)]
@@ -22,7 +22,7 @@ struct Options {
     #[arg(long, short = 'n', conflicts_with = "confirm")]
     dry_run: bool,
     #[arg(long)]
-    confirm: Option<String>,
+    pub(super) confirm: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
@@ -248,8 +248,14 @@ fn frozen(dir: &Path, save: &Save) -> Result<Vec<u8>> {
     Ok(bundle)
 }
 
-pub(super) fn run(ws: &Path, dir: &Path, cfg: &Config, save: &Save, args: &[String]) -> Result<()> {
-    let opts = Options::try_parse_from(args)?;
+pub(super) fn run(
+    ws: &Path,
+    dir: &Path,
+    cfg: &Config,
+    save: &Save,
+    opts: Options,
+    signer: super::Signer,
+) -> Result<()> {
     require!(
         opts.dry_run || opts.confirm.is_some(),
         "preview with -n, then confirm the exact plan"
@@ -270,7 +276,7 @@ pub(super) fn run(ws: &Path, dir: &Path, cfg: &Config, save: &Save, args: &[Stri
         "url":route.url(),"reference":reference,"save":save,
         "account_expires_unix_seconds":route.account_expiry(),
         "disclosure":"Create a new remote ref with the saved working tree and all reachable history. Verify the repository is private. This does not authorize pushes by the workspace."});
-    let plan_id = config::digest(&("publish-v2", route.revision()?, &record, &review))?;
+    let plan_id = config::digest(&("publish-v2", signer.revision(&route)?, &record, &review))?;
     if opts.dry_run {
         return actions::output(&json!({"plan_id":plan_id,"review":review}));
     }
@@ -278,7 +284,7 @@ pub(super) fn run(ws: &Path, dir: &Path, cfg: &Config, save: &Save, args: &[Stri
         opts.confirm.as_ref() == Some(&plan_id),
         "publication changed; review again with -n"
     );
-    send(dir, save, route, &opts.label, plan_id, None)?;
+    send(dir, save, route, &opts.label, plan_id, None, signer)?;
     super::report(dir, Some(save), "published")
 }
 
@@ -298,6 +304,7 @@ pub(super) fn send(
     label: &str,
     plan_id: String,
     pin: Option<&bay_broker::ContentPin>,
+    signer: super::Signer,
 ) -> Result<()> {
     let reference = format!("refs/heads/bay-wip/{}/{label}", save.workspace);
     let reserved = available(dir, &reference)?;
@@ -313,12 +320,15 @@ pub(super) fn send(
     let bytes = frozen(dir, save)?;
     let intent = serde_json::to_vec(&json!({"attempt":attempt,"status":"attempted-unconfirmed"}))?;
     bay_history::capacity(dir)?.check_write(intent.len() as u64)?;
+    signer.check(dir)?;
     store::put(&reserved, &intent)?;
     log.reservations = inventory(dir)?;
     log.latest = Some(attempt.clone());
     log.put(dir)?;
     route
-        .publish(label, &save.git_commit, bytes, pin)
+        .publish(label, &save.git_commit, bytes, pin, &|| {
+            signer.check(dir).is_ok()
+        })
         .map_err(|_| {
             Error::Refused(
                 "WIP publication unconfirmed; inspect the remote ref, no automatic retry".into(),

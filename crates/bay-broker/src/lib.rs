@@ -48,7 +48,7 @@ pub use policy::operator::{
     AccountFilter, AccountWithdrawal, GrantApproval, OrphanedApproval, PolicyCommand, RouteSummary,
     check_ungranted, require_ungranted, revoke_all, routes,
 };
-pub use policy::publication::Publication;
+pub use policy::publication::{Publication, PublicationAuthority};
 pub use policy::{GitFetch, TrialModel};
 
 use policy::Policy;

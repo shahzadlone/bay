@@ -79,10 +79,23 @@ including direct URLs on Balanced. Compare the ID against the exact endpoint,
 operation, scope and TTL in your own preview. The signature does not grant a
 running process access or reveal an account credential.
 
-`policy revoke`, `exchange disable`, Stop and peer pause remain available
-without signing. Initial enrollment, rename, separate WIP schedules and
-editing the host key files are **not** covered. The same trusted-account
-boundary applies.
+For Git WIP, sign `wip-publish` for a single reviewed bundle or
+`wip-schedule` to authorize **future changed trees**. The latter allows
+unattended ticks. At upload time Bay checks the current settings key
+against the schedule, including whether a key was present at all. A
+mismatch pauses the upload and leaves the local save intact. Review a
+replacement schedule after changing the key. Explicitly unschedule first
+to permanently withdraw authority: putting the previous key back before
+a tick does not revoke anything.
+Both one-shot and scheduled uploads recheck the admitted key before
+each Git HTTP request. A key change during discovery blocks the pack
+upload. Once a request is sent, cancellation cannot retract it: inspect
+the remote ref before considering a replacement.
+
+`wip unschedule`, `policy revoke`, `exchange disable`, Stop and peer pause
+remain available without signing. Initial enrollment, rename and editing
+the host key files are **not** covered. The same trusted-account boundary
+applies.
 
 ### Which executable do I need?
 

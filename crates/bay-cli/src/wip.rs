@@ -7,6 +7,7 @@ use crate::{
     runtime, store, workspace,
 };
 use bay_execution::terminals::Occupancy;
+use clap::Parser;
 pub(crate) use recurring::{
     account_schedule, cancel_account, cancel_quarantined, coverage, pending_schedule,
     transition_guard,
@@ -555,6 +556,62 @@ pub(crate) fn overview(root: &Path, cfg: &Config) -> Result<String> {
     Ok(report)
 }
 
+#[derive(Clone, Copy)]
+struct Signer(Option<[u8; 32]>);
+
+impl Signer {
+    fn current(dir: &Path) -> Result<Self> {
+        Ok(Self(crate::operator::settings_signer(
+            dir.parent().unwrap().parent().unwrap(),
+        )?))
+    }
+
+    fn check(self, dir: &Path) -> Result<()> {
+        require!(
+            Self::current(dir)?.0 == self.0,
+            "Operator policy changed; review the upload again"
+        );
+        Ok(())
+    }
+
+    fn revision(self, route: &bay_broker::Publication) -> Result<String> {
+        let revision = route.revision()?;
+        match self.0 {
+            None => Ok(revision),
+            Some(signer) => config::digest(&("signed-wip-v1", signer, revision)),
+        }
+    }
+}
+
+enum Upload {
+    Publish(publish::Options),
+    Schedule(recurring::Options),
+}
+
+impl Upload {
+    fn authorize(
+        root: &Path,
+        ws: &Path,
+        cfg: &Config,
+        args: &[String],
+    ) -> Result<Option<(Self, Signer)>> {
+        let upload = match args[0].as_str() {
+            "publish" => Self::Publish(publish::Options::try_parse_from(args)?),
+            "schedule" => Self::Schedule(recurring::Options::try_parse_from(args)?),
+            _ => return Ok(None),
+        };
+        let (action, plan) = match &upload {
+            Self::Publish(opts) => ("wip-publish", &opts.confirm),
+            Self::Schedule(opts) => ("wip-schedule", &opts.confirm),
+        };
+        let signer = match plan {
+            Some(plan) => Signer(crate::operator::settings(root, ws, cfg, action, plan)?),
+            None => Signer::current(ws)?,
+        };
+        Ok(Some((upload, signer)))
+    }
+}
+
 pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let (status, changed) = match args {
         [s] if s == "list" => (true, false),
@@ -576,6 +633,9 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
             ));
         }
     };
+    // Never block cancellation on a human at the signing prompt. All shelf,
+    // account and bundle reviews run after approval, under the normal locks.
+    let upload = Upload::authorize(root, ws, cfg, args)?;
     let _registry = store::DirectoryLock::Shared.acquire(root)?;
     require!(
         config::load(root, ws)? == *cfg,
@@ -644,14 +704,15 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     if args[0] == "tick" {
         recurring::check(&dir, cfg, &args[2])?;
     }
-    if matches!(args[0].as_str(), "publish" | "schedule") {
+    if let Some((upload, signer)) = upload {
+        signer.check(&dir)?;
         let save = prior
             .as_ref()
             .ok_or_else(|| Error::Refused("save a Git bundle before publication".into()))?;
-        if args[0] == "schedule" {
-            return recurring::schedule(ws, &dir, cfg, save, args);
-        }
-        return publish::run(ws, &dir, cfg, save, args);
+        return match upload {
+            Upload::Schedule(opts) => recurring::schedule(ws, &dir, cfg, save, opts, signer),
+            Upload::Publish(opts) => publish::run(ws, &dir, cfg, save, opts, signer),
+        };
     }
     if status && !comparing {
         return report(

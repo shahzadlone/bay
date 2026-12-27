@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 #[derive(Parser)]
 #[command(name = "bay wip schedule")]
-struct Options {
+pub(super) struct Options {
     #[arg(long)]
     account: String,
     #[arg(long)]
@@ -27,7 +27,7 @@ struct Options {
     #[arg(long, short = 'n', conflicts_with = "confirm")]
     dry_run: bool,
     #[arg(long)]
-    confirm: Option<String>,
+    pub(super) confirm: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
@@ -354,9 +354,9 @@ pub(super) fn schedule(
     dir: &Path,
     cfg: &Config,
     save: &Save,
-    args: &[String],
+    opts: Options,
+    signer: super::Signer,
 ) -> Result<()> {
-    let opts = Options::try_parse_from(args)?;
     require!(
         opts.dry_run || opts.confirm.is_some(),
         "review the recurring policy with -n first"
@@ -377,7 +377,7 @@ pub(super) fn schedule(
     );
     let old = read(dir)?;
     let destination = Publication::review(ws, cfg.generation, &opts.account)?;
-    let revision = destination.revision()?;
+    let revision = signer.revision(&destination)?;
     let review = json!({"workspace":cfg.id,"name":cfg.name,"generation":cfg.generation,"account":opts.account,
         "url":destination.url(),"ref_prefix":format!("refs/heads/bay-wip/{}/{}",cfg.id,opts.prefix),
         "account_expires_unix_seconds":destination.account_expiry(),
@@ -406,6 +406,7 @@ pub(super) fn schedule(
         last_label: None,
         last_confirmed: None,
     };
+    signer.check(dir)?;
     policy.put(dir)?;
     actions::output(
         &json!({"outcome":"authorized","policy":policy.id,"interval_seconds":policy.interval_seconds}),
@@ -461,12 +462,21 @@ pub(super) fn tick(
         return super::report(dir, Some(save), "saved-offline");
     }
     let route = Publication::review(ws, cfg.generation, &policy.account)?;
+    let signer = super::Signer::current(dir)?;
     require!(
-        route.revision()? == policy.revision && route.url() == policy.url,
-        "saved locally; destination changed, schedule paused"
+        signer.revision(&route)? == policy.revision && route.url() == policy.url,
+        "saved locally; destination or operator changed, schedule paused"
     );
     let review = config::digest(&("scheduled-v1", &policy, save))?;
-    publish::send(dir, save, route, &label, review, Some(&policy.credential))?;
+    publish::send(
+        dir,
+        save,
+        route,
+        &label,
+        review,
+        Some(&policy.credential),
+        signer,
+    )?;
     policy.last_confirmed = Some(label);
     policy.next_allowed = now()? + policy.interval_seconds;
     policy.state = State::Ready;

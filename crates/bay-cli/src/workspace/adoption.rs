@@ -203,7 +203,7 @@ pub(crate) fn recover(root: &Path, ws: &Path, cfg: &Config, options: &[String]) 
             ));
         }
     }
-    if crate::operator::settings(root, ws, cfg, "recover", &plan)? {
+    if crate::operator::settings(root, ws, cfg, "recover", &plan)?.is_some() {
         require!(
             recovery(root, ws, cfg)?.plan == plan,
             "Settings recovery changed during signature review. Preview again."

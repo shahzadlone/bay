@@ -3,6 +3,9 @@
 import argparse
 import json
 import hashlib
+from http.server import ThreadingHTTPServer
+import threading
+from types import SimpleNamespace
 import os
 from pathlib import Path
 import pty
@@ -11,6 +14,91 @@ import select
 import subprocess
 import tempfile
 import time
+
+
+def uploads(base, env, run, interactive, transition, gate, public, other, ident, ws, slot, secret):
+    endpoint = runpy.run_path(str(Path(__file__).with_name('rust_git_probe.py')))['GitEndpoint']
+    project = ws / 'project'
+    remote = base / 'server/team/project.git'
+    remote.mkdir(parents=True)
+
+    def git(*args, cwd=project):
+        return subprocess.check_output(['/usr/bin/git', '-c', 'user.name=Bay', '-c',
+                                        'user.email=test@example.invalid', *args],
+                                       cwd=cwd, env=env, timeout=10).strip()
+
+    git('init', '--template=', '-q', '-b', 'main')
+    git('init', '--template=', '--bare', '-q', '-b', 'main', cwd=remote)
+    (project / 'data').write_text('first')
+    git('add', 'data')
+    git('commit', '-qm', 'seed')
+    gate.write_bytes(public)
+
+    def wip(*args, ok=True):
+        result = run('wip', *args, '--id', ident, ok=ok)
+        if ok:
+            return json.loads(result)
+
+    class Endpoint(endpoint):
+        def do_GET(self):
+            if self.server.rotate:
+                gate.write_bytes(other)
+            super().do_GET()
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as server:
+        server.rotate = False
+        server.lab, server.root, server.requests = SimpleNamespace(env=env), base / 'server', []
+        server.markers = {'receive': 'synthetic'}
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        slot.write_text(f"version=1\nheader='Authorization'\ncredential_ref='{secret}'\n"
+                        "max_ttl_seconds=600\noperation='git.push'\n"
+                        f"url='http://127.0.0.1:{server.server_port}/team/project.git'\n")
+        wip('save')
+        common = ['--id', ident, '--account', 'work']
+        publish = ['wip', 'publish', *common, '--label', 'signed']
+        schedule = ['wip', 'schedule', *common, '--prefix', 'daily-', '--interval-seconds', '300']
+        for args in (publish, schedule):
+            command = transition(args)
+            run(*command, ok=False)
+            interactive(command, 'wrong')
+            gate.unlink()
+            run(*command, ok=False)
+            gate.write_bytes(public)
+        assert not server.requests
+        interactive(transition(publish), 'ok')
+        assert git('show', f'refs/heads/bay-wip/{ident}/signed:data', cwd=remote) == b'first'
+        interactive(transition(schedule), 'ok')
+        timer = wip('status')['schedule']['id']
+        (project / 'data').write_text('next')
+        assert wip('tick', '--policy', timer)['publication'] == 'confirmed'
+        assert len(server.requests) == 4
+        for replacement in (other, None):
+            interactive(transition(schedule), 'ok')
+            timer = wip('status')['schedule']['id']
+            if replacement:
+                gate.write_bytes(replacement)
+            else:
+                gate.unlink()
+            (project / 'data').write_text(timer)
+            wip('tick', '--policy', timer, ok=False)
+            assert wip('status')['schedule']['state'] == 'paused' and len(server.requests) == 4
+            gate.write_bytes(b'invalid')
+            wip('unschedule')
+            gate.write_bytes(public)
+        server.rotate = True
+        interactive(transition([*publish[:-1], 'rotated']), 'rotated')
+        assert len(server.requests) == 5 and server.requests[-1][0] == 'GET'
+        gate.write_bytes(public)
+        interactive(transition(schedule), 'ok')
+        timer = wip('status')['schedule']['id']
+        (project / 'data').write_text('interrupted')
+        wip('tick', '--policy', timer, ok=False)
+        status = wip('status')
+        assert status['schedule']['state'] == 'paused' and len(server.requests) == 6
+        assert server.requests[-1][0] == 'GET'
+        assert wip('inspect', str(status['latest']['sequence']))['save'] == status['latest']
+        server.shutdown()
+    print('Signed WIP: exact Git ref, authorized tick, rotated or removed signer pauses, unsigned cancellation passed')
 
 
 def exercise(bay, base):
@@ -68,13 +156,14 @@ def exercise(bay, base):
         try:
             if case != 'warm':
                 wait(b'Signature (hex)')
-                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy')
+                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy', 'wip')
                 prefix = b'bay-settings-v1:' if settings else b'bay-start-v1:'
                 text = next(line for line in data.splitlines() if line.startswith(prefix))
                 assert ident.encode() in text
                 if settings:
                     verb = {'config': 'recover' if args[1] == 'recover' else 'adopt',
-                            'exchange': 'exchange-enable', 'policy': 'grant'}.get(args[0], args[0])
+                            'exchange': 'exchange-enable', 'policy': 'grant',
+                            'wip': f'wip-{args[1]}'}.get(args[0], args[0])
                     plan = args[args.index('--confirm') + 1] if '--confirm' in args else args[-1].split('=', 1)[1]
                     assert f':{verb}:{plan}:'.encode() in text
                 else:
@@ -274,6 +363,7 @@ def exercise(bay, base):
             gate.write_bytes(b'broken')
             run('policy', 'revoke', '--all', '--id', ident)
             assert json.loads(run(*listing)) == []
+            uploads(base, env, run, interactive, transition, gate, public, other, ident, ws, slot, secret)
         print('Signed broker grants: model, Git and package. Direct refusal and unsigned withdrawal passed')
     finally:
         if (ws / 'control.sock').exists():

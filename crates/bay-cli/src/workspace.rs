@@ -1116,7 +1116,7 @@ pub(crate) fn review(root: &Path, ws: &Path, cfg: &Config, confirm: Option<&str>
         None => preview(root, ws, cfg, &next, &hash)?,
         Some(id) => {
             require!(hash == id, "review expired; preview again");
-            if crate::operator::settings(root, ws, cfg, "adopt", id)? {
+            if crate::operator::settings(root, ws, cfg, "adopt", id)?.is_some() {
                 crate::runtime::require_custody(ws)?;
                 require!(
                     proposal(root, ws, cfg)? == next

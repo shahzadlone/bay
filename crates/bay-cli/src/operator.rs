@@ -192,15 +192,23 @@ pub(crate) fn settings(
     cfg: &Config,
     action: &str,
     review: &str,
-) -> Result<bool> {
+) -> Result<Option<[u8; 32]>> {
     let Some(public) = key(root, SETTINGS)? else {
-        return Ok(false);
+        return Ok(None);
     };
     require!(
         bay_core::valid_digest(review)
             && matches!(
                 action,
-                "adopt" | "recover" | "mode" | "migrate" | "remap" | "exchange-enable" | "grant"
+                "adopt"
+                    | "recover"
+                    | "mode"
+                    | "migrate"
+                    | "remap"
+                    | "exchange-enable"
+                    | "grant"
+                    | "wip-publish"
+                    | "wip-schedule"
             ),
         "Invalid settings approval target"
     );
@@ -214,7 +222,7 @@ pub(crate) fn settings(
             && !workspace::present(&ws.join("transfer.hold"))?,
         "Approval policy or workspace changed. Review again."
     );
-    Ok(true)
+    Ok(Some(public.to_bytes()))
 }
 
 // Ask before taking registry-wide or provider locks. The normal confirmation
@@ -222,7 +230,7 @@ pub(crate) fn settings(
 pub(crate) fn transition(ws: &Path, cfg: &Config, action: &str, plan: Option<&str>) -> Result<()> {
     if let Some(plan) = plan {
         let root = ws.parent().unwrap().parent().unwrap();
-        if settings(root, ws, cfg, action, plan)? {
+        if settings(root, ws, cfg, action, plan)?.is_some() {
             crate::runtime::require_custody(ws)?;
             if cfg.workspace.exchange {
                 bay_reconcile::ensure_ready(ws)?;
@@ -230,6 +238,10 @@ pub(crate) fn transition(ws: &Path, cfg: &Config, action: &str, plan: Option<&st
         }
     }
     Ok(())
+}
+
+pub(crate) fn settings_signer(root: &Path) -> Result<Option<[u8; 32]>> {
+    Ok(key(root, SETTINGS)?.map(|public| public.to_bytes()))
 }
 
 pub(crate) fn grant(

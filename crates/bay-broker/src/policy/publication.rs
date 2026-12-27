@@ -41,18 +41,24 @@ pub struct Publication {
     url: String,
 }
 
-pub(crate) struct Approved {
+/// Rechecked while waiting for the server and before each request.
+pub type PublicationAuthority<'request> = &'request dyn Fn() -> bool;
+
+pub(crate) struct Approved<'request> {
+    authorized: PublicationAuthority<'request>,
     active: Active,
     pub(crate) credential: Credential,
 }
 
-impl Approved {
+impl Approved<'_> {
     pub(crate) fn current(&self) -> bool {
-        self.active
-            .source
-            .path
-            .parent()
-            .is_some_and(|ws| available(ws).is_ok())
+        (self.authorized)()
+            && self
+                .active
+                .source
+                .path
+                .parent()
+                .is_some_and(|ws| available(ws).is_ok())
             && self.active.source.unchanged()
             && self.credential.current()
     }
@@ -121,6 +127,7 @@ impl Publication {
         commit: &str,
         bundle: Vec<u8>,
         pin: Option<&crate::ContentPin>,
+        authorized: PublicationAuthority<'_>,
     ) -> Result<()> {
         verify(
             (1..=96).contains(&slug.len())
@@ -135,6 +142,7 @@ impl Publication {
         require_window(until, SystemTime::now())?;
         let credential = self.reference.authorize(Some(self.slot), pin)?;
         let lease = Approved {
+            authorized,
             active: self.active,
             credential,
         };

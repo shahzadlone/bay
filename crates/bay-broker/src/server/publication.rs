@@ -102,7 +102,10 @@ fn acknowledged(mut bytes: &[u8], target: &str) -> Result<()> {
     }
 }
 
-async fn request(endpoint: &Endpoint, lease: &Approved, body: Option<Bytes>) -> Result<Bytes> {
+async fn request(endpoint: &Endpoint, lease: &Approved<'_>, body: Option<Bytes>) -> Result<Bytes> {
+    if !lease.current() {
+        return Err(Error::Denied);
+    }
     let mut request = Request::builder().header(header::HOST, endpoint.authority.as_str());
     let (method, tail, body) = if let Some(bytes) = body {
         request = request.header(
@@ -187,7 +190,7 @@ fn prepare(bundle: Vec<u8>, commit: &str, target: &str, negotiated: bool) -> Res
 
 pub(crate) async fn send(
     endpoint: &Endpoint,
-    lease: &Approved,
+    lease: &Approved<'_>,
     target: &str,
     commit: &str,
     bundle: Vec<u8>,

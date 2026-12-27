@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Signed Git uploads (Partial).** Linux debug
+`5f6c29014ec14ba911dcbba46c74229e0bd9abcc50b7f4215148d936e6748353`.
+`scripts/rust-operator.py` published a reviewed ref and a changed tree
+through a signed timer on a local smart HTTP fixture. Removing or rotating
+the settings key paused subsequent uploads. Rotation during discovery
+produced GET without POST for both upload paths. The paused save remained
+inspectable and cancellation worked with an invalid key.
+`scripts/rust-wip-publish.py` passed with SHA-1 and SHA-256. No external
+repository, independent operator account or in-flight rollback claim.
+
 **X1/W3 · Signed service grants (Partial).** Linux debug
 `240674ee14b55525f85e43da90c23b2413533c4cc9a736827ff8a4d2bcc83736`.
 `scripts/rust-operator.py` exercised model, Git fetch and package
