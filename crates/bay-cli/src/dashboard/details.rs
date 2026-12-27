@@ -39,7 +39,7 @@ K   Check sealed inputs for missing captures. Counts only.
 T   Inspect transition receipts on a stopped workspace. No private paths.
 V   Check staged tools and their SHA-256 digests while stopped. No launch.
 W   Verify the latest Git WIP save and check local upload records. No network.
-t   List retained Trials for this parent, including expired and promoted attempts.
+t   List retained Trials for this parent. Press s there for storage estimates.
 o   Inspect peer channels and matching local limits without opening messages.
 O   Review checking the peer queue. Can retire expired or revoked offers.
 G   Show groups containing this UUID. Membership is not a verified backup.
@@ -647,6 +647,19 @@ fn trials(root: &Path, row: &Value) -> Result<String> {
     Ok(report)
 }
 
+fn trial_storage(root: &Path, row: &Value, interactive: bool) -> Result<Option<String>> {
+    let unavailable =
+        |_| crate::Error::Refused("Trial storage unavailable. Refresh and reselect.".into());
+    let cfg = current(root, row).map_err(unavailable)?;
+    let report =
+        crate::resource_view::trial_storage(root, cfg.id, interactive).map_err(unavailable)?;
+    require!(
+        current(root, row).map_err(unavailable)? == cfg,
+        "Workspace changed. Refresh first."
+    );
+    Ok(report)
+}
+
 fn wip(root: &Path, row: &Value) -> Result<String> {
     let unavailable = |_| {
         crate::Error::Refused("Git WIP unavailable. Refresh and reselect the workspace.".into())
@@ -837,10 +850,15 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
             summary = channels(root, row)?;
             ("Peer channels", summary.as_str())
         }
-        ("trials", Some(row)) => {
-            summary = trials(root, row)?;
-            ("Trials", summary.as_str())
-        }
+        ("trials", Some(row)) => loop {
+            let body = trials(root, row)?;
+            if !page("Trials", &body, Some(('s', "s storage")))? {
+                return Ok(());
+            }
+            if let Some(report) = trial_storage(root, row, true)? {
+                pager("Trial storage", &report)?;
+            }
+        },
         ("wip", Some(row)) => {
             summary = wip(root, row)?;
             ("Git WIP", summary.as_str())
@@ -891,6 +909,10 @@ pub(crate) fn pager(title: &str, content: &str) -> Result<()> {
 }
 
 pub(super) fn read_page(title: &str, content: &str, journal: bool) -> Result<bool> {
+    page(title, content, journal.then_some(('J', "J journal")))
+}
+
+fn page(title: &str, content: &str, action: Option<(char, &str)>) -> Result<bool> {
     let mut offset = 0usize;
     let mut lines = Vec::new();
     let mut wrapped_at = 0;
@@ -928,7 +950,7 @@ pub(super) fn read_page(title: &str, content: &str, journal: bool) -> Result<boo
             for line in lines.iter().skip(offset).take(page) {
                 writeln!(out, " {line}\r")?;
             }
-            let hint = if journal { "J journal" } else { "j/k scroll" };
+            let hint = action.map_or("j/k scroll", |(_, hint)| hint);
             write!(out, " {hint} · Esc back · {}/{}", offset + 1, end + 1)?;
         }
         out.flush()?;
@@ -966,7 +988,10 @@ pub(super) fn read_page(title: &str, content: &str, journal: bool) -> Result<boo
                 return Ok(false);
             }
             _ if !visible => continue,
-            KeyCode::Char('J') if journal && (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
+            KeyCode::Char(ch)
+                if action.is_some_and(|(code, _)| code == ch)
+                    && (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
+            {
                 let (width, height) = terminal::size()?;
                 if width >= 40 && height >= 7 {
                     return Ok(true);

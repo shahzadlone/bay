@@ -2021,14 +2021,39 @@ def trial_review(bay, base, env, run):
             ui.step(None, end, parent)
             if flags:
                 frame = ui.step(b'trials' + ENTER, end, child, promoted, b'Base: origin')
+                usage = ui.step(b'trials storage' + ENTER, end, child, b'Apparent', b'Allocated')
             else:
                 ui.resize(100, 22)
                 ui.palette(b':trials', b'Inspect retained attempts')
                 frame = ui.step(ENTER, b'BAY / Trials', parent, child, promoted, BACK)
                 ui.step(ESC, QUIT)
                 ui.step(b't', b'BAY / Trials', child, b'Base: origin', BACK)
-                ui.step(ESC, QUIT)
+                usage = ui.step(b's', b'BAY / Trial storage', child, b'Apparent', b'Allocated', BACK)
+                ui.step(ESC, b'BAY / Trials', child, b's storage')
+                ui.send(b's\x1b[O')
+                assert not ui.read(time.monotonic() + 0.15)
+                held = os.open(Path(env['BAY_HOME']) / 'trials' / child.decode(), os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    ui.step(b'\x1b[I', b'BAY / Trials', child, b's storage')
+                    busy = ui.step(b's', b'BAY / Trial storage', child, b'Unknown:', BACK)
+                    assert b'Allocated' not in busy and other not in busy
+                finally:
+                    os.close(held)
+                ui.step(ESC, b'BAY / Trials', child, b's storage')
+                lock = Path(env['BAY_HOME']) / 'workspaces' / parent.decode() / 'bay.lock'
+                original = lock.stat().st_mode & 0o777
+                try:
+                    lock.chmod(0o644)
+                    stale = ui.step(b's', b'Trial storage unavailable')
+                    assert str(base).encode() not in stale and b'/bay.lock' not in stale
+                finally:
+                    lock.chmod(original)
             assert other not in frame and private.encode() not in frame and b'trial-secret-data' not in frame
+            size = json.loads(run('trial', 'storage', child))['size']
+            for count in size.values():
+                assert str(count).encode() + b' B' in usage
+            assert other not in usage and private.encode() not in usage and b'trial-secret-data' not in usage
         finally:
             ui.abort()
     assert run('trial', 'inspect', child) == before

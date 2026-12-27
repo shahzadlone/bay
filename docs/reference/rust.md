@@ -2464,8 +2464,14 @@ and recover the original Draft; never erase a marker to restart a child.
 If publication succeeded but the final receipt was lost, repeat the
 original promotion confirmation against the intact destination.
 
-**How much storage is left behind?** Measure a single private directory
-on demand. Use the UUID from the corresponding list, not the parent ID.
+**How much storage is left behind?** In `bay -i`, select the parent,
+press **t** then **s**. In the line console type `trials storage`.
+The scan includes retained attempts, even after promotion or expiry.
+Busy or incomplete measurements show **Unknown**, not zero. Esc cancels
+a running interactive scan. Staging and retired remnants are separate.
+
+For a single private directory use the UUID from the corresponding list,
+not the parent ID.
 
 ```sh
 bay trial storage "$attempt"             # stopped Trial, even after expiry

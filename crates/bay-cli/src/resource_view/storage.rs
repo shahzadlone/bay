@@ -48,6 +48,14 @@ struct Scan {
 }
 
 impl Scan {
+    fn interactive() -> Self {
+        Self {
+            interactive: true,
+            cancelled: false,
+            announce: Some(Instant::now() + Duration::from_millis(200)),
+        }
+    }
+
     fn check(&mut self) -> io::Result<()> {
         if !self.interactive {
             return Ok(());
@@ -204,14 +212,62 @@ fn trial_sizes(
     for &id in &ids {
         scan.check().ok()?;
         let name = std::ffi::CString::new(id.to_string()).ok()?;
-        let size = folder(&base, &name)
-            .ok()
-            .and_then(|dir| estimate(&dir, scan));
+        let size = folder(&base, &name).ok().and_then(|dir| {
+            // A read-only snapshot, not a lease. Never wait for terminal
+            // focus, output or a filesystem walk while holding a Trial lock.
+            let idle = || {
+                let current = folder(&base, &name).ok()?;
+                sys::flock(&current, sys::FlockOperation::NonBlockingLockShared).ok()?;
+                let before = dir.metadata().ok()?;
+                let after = current.metadata().ok()?;
+                ((before.dev(), before.ino()) == (after.dev(), after.ino())).then_some(())
+            };
+            idle()?;
+            let size = estimate(&dir, scan)?;
+            idle()?;
+            Some(size)
+        });
         sizes.push(TrialSize { id, size });
     }
     // Do not hold a registry lock through a metadata walk or report entries
     // that were discarded while we measured a different child.
     (children()? == ids).then_some(sizes)
+}
+
+pub(crate) fn trial_storage(
+    root: &Path,
+    parent: Uuid,
+    interactive: bool,
+) -> Result<Option<String>> {
+    use std::fmt::Write;
+    let mut scan = if interactive {
+        Scan::interactive()
+    } else {
+        Scan::default()
+    };
+    let sizes = trial_sizes(root, &File::open(root)?, parent, &mut scan);
+    if scan.check().is_err() {
+        return Ok(None);
+    }
+    let sizes = sizes.ok_or_else(|| crate::Error::Refused("Trial inventory unavailable".into()))?;
+    let mut out =
+        format!("Parent {parent}\nRetained Trials only. Bytes are not reclaimable estimates.\n");
+    if sizes.is_empty() {
+        out.push_str("No retained Trials for this parent.");
+    }
+    for row in sizes {
+        writeln!(out, "\n{}", row.id).unwrap();
+        match row.size {
+            Some(size) => writeln!(
+                out,
+                "Apparent {} B · Allocated {} B",
+                size.apparent_bytes, size.allocated_bytes
+            )
+            .unwrap(),
+            None => out.push_str("Unknown: busy or incomplete scan.\n"),
+        }
+    }
+    Ok(Some(out))
 }
 
 #[derive(Serialize)]
@@ -271,11 +327,7 @@ pub(super) struct Storage {
 
 impl Storage {
     pub(super) fn show(ws: &Path, cfg: &Config) -> Result<()> {
-        let mut scan = Scan {
-            interactive: true,
-            cancelled: false,
-            announce: Some(Instant::now() + Duration::from_millis(200)),
-        };
+        let mut scan = Scan::interactive();
         let report = Self::measure(ws, cfg, &mut scan);
         if scan.check().is_err() {
             return Ok(());
