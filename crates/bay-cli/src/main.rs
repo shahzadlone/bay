@@ -84,7 +84,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay list --git-review [--json]        Check locally; list changes, tracking gaps and uncertain observations
   bay desktop snapshot [--git]           frozen read-only display for registered Rust Bays
   bay desktop watch                      read-only display feed, no automatic Git probes
-  bay terminals | attach UUID            inspect terminals or rejoin an extra shell
+  bay terminals [NAME_OR_UUID]           inspect a running workspace's terminals
+  bay attach SHELL_UUID [--id ID]        rejoin an extra shell in that workspace
   bay capacity ID                        inspect VM capacity
   bay status | plan [ID] [--json] [--git]  inspect; --git probes a Rust workspace locally
   bay status [ID] --compact [--git] [--json]  one-line indicator or limited status for host clients
@@ -561,6 +562,7 @@ fn take_id(args: &mut Vec<String>) -> Result<Option<String>> {
             | "plan"
             | "open"
             | "watch"
+            | "terminals"
             | "exec"
             | "emergency-stop"
             | "capacity"
@@ -605,6 +607,10 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
     }
     let choice = open_override(&mut args)?;
     let id = take_id(&mut args)?;
+    require!(
+        args[0] != "terminals" || args.len() == 1,
+        "use bay terminals [NAME_OR_UUID] or bay terminals --id NAME_OR_UUID"
+    );
     let selected = workspace::select(root, id.as_deref(), args[0] == "open")?;
     let Some((ws, cfg)) = selected else {
         let selected = match bay_core::resolve(root, id.as_deref()) {

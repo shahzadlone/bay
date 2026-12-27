@@ -503,6 +503,13 @@ def live_stop(bay, base, env, ident, run):
 
             previous = census()['shutdown']
             assert previous['reason'] == 'idle'
+            for selector in ('active', ident):
+                observation = json.loads(run('terminals', selector))
+                assert not observation['primary'] and observation['shutdown']['epoch'] == previous['epoch']
+            for selectors in (['active', ident], ['active', '--id', ident], ['--id', ident, '--id', 'active']):
+                refused = subprocess.run([bay, 'terminals', *selectors], cwd=base, env=env,
+                                         capture_output=True, timeout=5)
+                assert refused.returncode and not refused.stdout and b'use bay terminals' in refused.stderr
             for op in (b'open', b'shell', b'start', b'watch'):
                 assert b'settings changed' in response(connect(b'selected stale ' + op))
             assert not census()['primary']

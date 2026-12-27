@@ -326,6 +326,13 @@ Press **h** on a Rust workspace to browse its saved checkpoints. **j/k** or the 
 | Open separate shell | A different prompt with the same writable files and routes. Use `bay terminals` then `bay attach SHELL_UUID` to return. |
 | Cancel | No change. |
 
+In a folder bound to one Bay, `bay terminals` inspects that running Bay.
+An opening default does not resolve multiple bindings here. From
+anywhere, `bay terminals demo` or `bay terminals --id UUID` targets one
+workspace without opening it. To resume a detached extra shell, use
+`bay attach SHELL_UUID --id demo`. The shell UUID comes from `shells`
+in the terminal report; it is **not** the workspace UUID.
+
 **If a terminal stops reading:** a busy Process, Container or gVisor session can disconnect that terminal without ending the job. Live output shares one 250 ms wait allowance across blocked recipients per supervisor pass. A disconnected viewer loses its scrollback; reconnect to see the current screen. Check `bay terminals` before opening a second shell. Rejoin the primary with `bay` or an existing extra shell with `bay attach SHELL_UUID`. Check what ran before typing a command again.
 
 Hover previews the full consequence without selecting it. Click to focus, then Enter to act. If the pointer previews another row, the first Enter only restores keyboard help. Control and separate-shell help identify the actual writable workspace. Unavailable options explain why. Use Page Down to read each page of long help. Enter can activate a choice only on its last page. Page Up goes back. Resizing, pasting or losing focus resets the choice to Cancel. Escape cancels.
