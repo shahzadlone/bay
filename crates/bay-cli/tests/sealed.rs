@@ -375,6 +375,18 @@ fn native_age_inventory_detects_missing_publication_without_replaying_unknowns()
     let missing = lab.inventory();
     assert_eq!(status()["references"][0]["ciphertext"], "missing");
     lab.ok(&["checkpoint", "verify", &point, "--id", &lab.id]);
+    for (left, right, field) in [
+        (&point[..], "--parent", "sealed_refs_added"),
+        ("origin", &point, "sealed_refs_added"),
+        (&point, "origin", "sealed_refs_removed"),
+    ] {
+        let raw = lab.ok(&["checkpoint", "diff", left, right, "--id", &lab.id]);
+        assert!(!raw.contains(digest.as_str().unwrap()));
+        let delta: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(delta[field], serde_json::json!([rev]));
+        assert_eq!(delta["added"], serde_json::json!([]));
+        assert_eq!(delta["removed"], serde_json::json!([]));
+    }
     assert!(!lab.run(&[&create[..], &["-n"]].concat()).status.success());
     assert_eq!(missing["completed_missing"], serde_json::json!([revision]));
     assert_eq!(missing["retained"], 0);

@@ -75,7 +75,16 @@ fn display(
             .flat_map(|(kind, paths)| paths.iter().map(move |p| (kind, p))),
         )
         .map(|(kind, path)| format!(" {kind}  {}", path.escape_default()));
-    let mut paths = fields.chain(changes).peekable();
+    let references = [
+        ("+", &plan.sealed_refs_added),
+        ("-", &plan.sealed_refs_removed),
+    ]
+    .into_iter()
+    .flat_map(|(sign, ids)| {
+        ids.iter()
+            .map(move |id| format!(" SEALED REF {sign}  {id}"))
+    });
+    let mut paths = fields.chain(references).chain(changes).peekable();
     let mut offset = 0;
     loop {
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;

@@ -19,6 +19,10 @@ pub struct Preview {
     pub removed: Vec<String>,
     pub modified: Vec<String>,
     pub logical_bytes: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sealed_refs_added: Vec<Uuid>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sealed_refs_removed: Vec<Uuid>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -132,7 +136,11 @@ pub fn saved_diff(ws: &Path, from: &str, to: Option<&str>, host: bool) -> Result
         Some(point) => point.workspace_tree()?,
         None => left.workspace_tree()?,
     };
-    saved_changes(store, to.unwrap_or(from), before, after)
+    let mut changes = saved_changes(store, to.unwrap_or(from), before, after)?;
+    if let Some(right) = right.filter(|_| !host) {
+        compare_inputs(&mut changes, left.sealed_refs(), right.sealed_refs())?;
+    }
+    Ok(changes)
 }
 
 #[derive(Serialize)]
@@ -157,12 +165,40 @@ pub fn parent_diff(ws: &Path, id: &str) -> Result<ParentDiff> {
         .tree
         .as_ref()
         .ok_or(Error::Invalid("parent has no saved workspace"))?;
-    let changes = saved_changes(store, id, before, after)?;
+    let mut changes = saved_changes(store, id, before, after)?;
+    compare_inputs(&mut changes, parent.sealed_refs(), selected.sealed_refs())?;
     Ok(ParentDiff {
         parent: parent.id,
         checkpoint: selected.id,
         changes,
     })
+}
+
+// Only historical workspace selections are comparable. Neither host trees nor
+// current custody describe which inputs were referenced at capture time.
+fn compare_inputs(
+    changes: &mut Preview,
+    before: &[crate::SealedRef],
+    after: &[crate::SealedRef],
+) -> Result<()> {
+    for old in before {
+        match after.binary_search_by_key(&old.revision, |r| r.revision) {
+            Ok(i) => check(
+                old == &after[i],
+                "conflicting sealed revision digests in retained history",
+            )?,
+            Err(_) => changes.sealed_refs_removed.push(old.revision),
+        }
+    }
+    for new in after {
+        if before
+            .binary_search_by_key(&new.revision, |r| r.revision)
+            .is_err()
+        {
+            changes.sealed_refs_added.push(new.revision);
+        }
+    }
+    Ok(())
 }
 
 fn saved_changes(store: Store, id: &str, before: &Tree, after: &Tree) -> Result<Preview> {

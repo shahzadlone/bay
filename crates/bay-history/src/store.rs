@@ -494,6 +494,12 @@ pub(crate) struct Manifest {
 }
 
 impl Manifest {
+    pub(crate) fn sealed_refs(&self) -> &[crate::SealedRef] {
+        self.provenance
+            .as_ref()
+            .map_or(&[], |record| &record.sealed)
+    }
+
     fn coverage(&self) -> &'static str {
         if self.tree.is_none() {
             "host"

@@ -59,6 +59,8 @@ fn portable_review_rejects_divergent_evidence_for_one_revision() -> Result<()> {
         assert!(bay_history::portable_history(&ws, verify).is_err());
     }
     assert_eq!(bay_history::verify_all(&ws)?, 3);
+    let latest = bay_history::latest_point(&ws)?;
+    assert!(bay_history::parent_diff(&ws, &latest.id).is_err());
     Ok(())
 }
 

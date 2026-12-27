@@ -874,6 +874,14 @@ bay checkpoint diff A B --host      # saved host A -> saved host B
 
 Only the first form compares current content. The saved-only comparisons require a stopped Bay but not its current original folder; pass `--id UUID` from elsewhere. An interrupted capture blocks inspection without running cleanup. A missing host component is an error, never a request to read the current host instead.
 
+**Which sealed inputs did I record?** Workspace-to-workspace comparisons
+(`A B` or `POINT --parent`) show `sealed_refs_added` and
+`sealed_refs_removed` only when the selections differ. History → **D**
+labels them `SEALED REF +` and `SEALED REF -`. A minus means the next
+checkpoint did not name that revision, not that a file was deleted or
+access revoked. The comparison needs no key or local ciphertext. Host,
+paired-side and current-file comparisons show file changes only.
+
 **What changed between saves?** In History press **D** (uppercase) for the same comparison as `--parent`. Bay verifies both saved points, even when a filter hides the parent. Additions and removals run from the immediate parent to the selected checkpoint, including ignored files and Git metadata. This does not identify the writer or prove what a particular agent turn did. Beginning has no parent. If the parent expired or either point is host-only, choose two retained workspace IDs explicitly. Bay never silently skips a missing save.
 
 ### Encrypted conversation checkpoints
