@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Peer pause verification (Partial).** Linux debug
+`1879a73abc0e2a04706a83aeeec5b29eaf3c0fef2bf12a7e8e3b590a198dd164`.
+67 peer cases including the PINC/Vera pair, two host file acceptance
+cases and CLI pause drills passed. Verification distinguished an absent
+journal from retirement, rejected damaged markers and remaining custody,
+and left unrelated offers and abandoned staging files alone. Checked
+lost Pause and Unpause replies with `/dev/full`. This is a local journal
+check, not confirmation of another device's state.
+
 **R1 · Settings recovery key rotation (Partial).** Linux debug
 `913042823fa4ce3487f0d49fe5e1a420a3030360bfc67c9a499da47ade988e4b`.
 Eight transfer, two Draft and two native age kit cases passed.

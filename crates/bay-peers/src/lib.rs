@@ -70,6 +70,12 @@ pub enum Error {
         "peer pause recorded; custody cleanup unconfirmed. Repair peer storage and repeat bay peer pause"
     )]
     PauseCleanup,
+    #[error("no local peer pause to verify")]
+    NotPaused,
+    #[error(
+        "peer pause state changed or confirmed but output failed. Check bay peer pause-status --id {0}"
+    )]
+    PauseOutput(Uuid),
     #[error(
         "to clear the pause, approve direction none with no peer channels first; previous grants cannot resume"
     )]
@@ -414,12 +420,25 @@ impl<'a> Host<'a> {
 
 /// `args` starts with `peer`; the CLI resolves and removes the acting --id.
 pub fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
-    if let [_, verb] = args {
-        if matches!(verb.as_str(), "pause" | "pause-status" | "unpause") {
-            let result = pause::control(root, ws, verb)?;
-            writeln!(io::stdout().lock(), "{result}")?;
-            return Ok(());
+    let control = match args {
+        [_, verb] if matches!(verb.as_str(), "pause" | "pause-status" | "unpause") => {
+            Some(verb.as_str())
         }
+        [_, verb, flag] if verb == "pause-status" && flag == "--verify" => Some("verify-pause"),
+        _ => None,
+    };
+    if let Some(verb) = control {
+        let result = pause::control(root, ws, verb)?;
+        let mut out = io::stdout().lock();
+        if let Err(err) = writeln!(out, "{result}").and_then(|()| out.flush()) {
+            if matches!(verb, "pause" | "unpause") {
+                return Err(Error::PauseOutput(uuid(
+                    result["workspace"].as_str().ok_or(Error::Identity)?,
+                )?));
+            }
+            return Err(err.into());
+        }
+        return Ok(());
     }
     // Read bounded standard input before taking either workspace lock. The
     // note never appears in command arguments, subprocesses or diagnostics.

@@ -250,6 +250,14 @@ pub(crate) trait IncludesPeer: Fn(Uuid) -> bool {}
 impl<F> IncludesPeer for F where F: Fn(Uuid) -> bool {}
 
 impl Journal {
+    pub(crate) fn retired(&self, id: Uuid) -> bool {
+        self.devices.retired(id)
+            && !self
+                .items
+                .values()
+                .any(|record| record.key.is_some() && record.envelope.involves(id))
+    }
+
     pub fn advance(&mut self, now: u64) -> Result<()> {
         if now < self.recorded_at {
             return Err(Error::Rollback);

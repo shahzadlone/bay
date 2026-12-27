@@ -65,6 +65,13 @@ impl Devices {
         self.keys.is_empty() && self.requests.is_empty()
     }
 
+    pub(crate) fn retired(&self, id: Uuid) -> bool {
+        self.requests
+            .values()
+            .filter(|s| s.revision.id == id)
+            .all(|s| s.retired && s.answer.is_none() && s.accepted_packet.is_none() && !s.cancelled)
+    }
+
     pub fn expire(&mut self, now: u64) {
         self.requests.retain(|_, slot| {
             if now >= slot.question.until && now - slot.recorded >= 60 {

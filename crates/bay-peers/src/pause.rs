@@ -63,6 +63,21 @@ pub(crate) fn control(root: &Path, ws: &Path, verb: &str) -> Result<Value> {
         return Err(Error::Custody);
     }
     match verb {
+        "verify-pause" => {
+            if !paused {
+                return Err(Error::NotPaused);
+            }
+            let journal = if store::exists(&root.join("peers"))? {
+                let saved = store::Store::inspect(root, &owner)?;
+                if !saved.retired(id) {
+                    return Err(Error::PauseCleanup);
+                }
+                "retired"
+            } else {
+                "absent"
+            };
+            return Ok(json!({"workspace":id,"paused":true,"marker":"verified","journal":journal}));
+        }
         "pause" => {
             if !paused {
                 store::publish(ws, MARKER, &binding, false)?;

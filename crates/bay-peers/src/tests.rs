@@ -126,9 +126,11 @@ fn pause_blocks_both_sides_and_clearing_does_not_revive_old_offers() -> Result<(
         assert!(matches!(control("pause"), Err(Error::Busy)));
         drop(lock);
         assert_eq!(control("pause-status")?["paused"], false);
+        assert!(matches!(control("verify-pause"), Err(Error::NotPaused)));
         for _ in 0..2 {
             assert_eq!(control("pause")?["paused"], true);
         }
+        assert_eq!(control("verify-pause")?["journal"], "retired");
         assert!(matches!(pair.channels(actor), Err(Error::Paused)));
         assert!(matches!(
             pair.act(pair.b, Action::Receive(id, None), 102),
@@ -171,6 +173,30 @@ fn pause_blocks_both_sides_and_clearing_does_not_revive_old_offers() -> Result<(
 }
 
 #[test]
+fn verified_pause_does_not_consume_an_unrelated_offer() -> Result<()> {
+    let pair = Pair::new();
+    let (id, token) = pair.prepare();
+    let third = Uuid::new_v4();
+    let ws = pair.ws(third);
+    fs::DirBuilder::new().mode(0o700).create(&ws)?;
+    pair.configure(third, 1, "");
+    pause::control(pair.root.path(), &ws, "pause")?;
+    assert_eq!(
+        pause::control(pair.root.path(), &ws, "verify-pause")?["journal"],
+        "retired"
+    );
+    pair.act(pair.a, Action::Release(id, Some(&token)), 101)?;
+    let preview = pair.act(pair.b, Action::Receive(id, None), 102)?;
+    let received = pair.act(
+        pair.b,
+        Action::Receive(id, preview["plan_id"].as_str()),
+        103,
+    )?;
+    assert_eq!(received["state"], "received");
+    Ok(())
+}
+
+#[test]
 fn pause_before_first_exchange_fences_an_old_policy_after_unpause() -> Result<()> {
     let pair = Pair::new();
     let root = pair.root.path();
@@ -187,6 +213,10 @@ fn pause_before_first_exchange_fences_an_old_policy_after_unpause() -> Result<()
         ),
         Err(Error::Paused)
     ));
+    assert_eq!(
+        pause::control(root, &ws, "verify-pause")?["journal"],
+        "absent"
+    );
     assert!(!root.join("peers").exists());
     pair.configure(pair.a, 2, "");
     for _ in 0..2 {
@@ -210,11 +240,30 @@ fn pause_survives_failed_cleanup_and_a_damaged_marker_still_denies() -> Result<(
         Err(Error::PauseCleanup)
     ));
     assert_eq!(pause::control(root, &ws, "pause-status")?["paused"], true);
+    assert!(pause::control(root, &ws, "verify-pause").is_err());
     fs::rename(root.join("saved"), &authority)?;
+    assert!(matches!(
+        pause::control(root, &ws, "verify-pause"),
+        Err(Error::PauseCleanup)
+    ));
     pause::control(root, &ws, "pause")?;
+    let unused = root.join("peers/.staged-untouched");
+    fs::write(&unused, b"keep")?;
+    let before = fs::read(&authority)?;
+    assert_eq!(
+        pause::control(root, &ws, "verify-pause")?["journal"],
+        "retired"
+    );
+    assert_eq!(fs::read(&authority)?, before);
+    assert_eq!(fs::read(&unused)?, b"keep");
     assert!(matches!(pair.note(NOTE), Err(Error::Paused)));
     pair.configure(pair.a, 2, "");
     put(&ws.join("peer.pause"), b"damaged");
+    assert_eq!(pause::control(root, &ws, "pause-status")?["paused"], true);
+    assert!(matches!(
+        pause::control(root, &ws, "verify-pause"),
+        Err(Error::Custody)
+    ));
     assert!(matches!(
         pause::control(root, &ws, "unpause"),
         Err(Error::Custody)

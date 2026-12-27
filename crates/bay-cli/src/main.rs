@@ -175,7 +175,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay policy grant-git NAME --operation fetch|push (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]
   bay peer channels [--id ID]                 compare channel policies without sending
   bay peer pause [--id ID]                    block new peer exchanges and retire local offers
-  bay peer pause-status [--id ID]             inspect the local pause, not delivery state
+  bay peer pause-status [--verify] [--id ID]  inspect the block; verify local retirement
   bay peer unpause [--id ID]                  only with approved direction none and no channels
   bay peer note|release|receive|cancel|reject
   bay peer list PEER_UUID [--pending | --exchange EXCHANGE_ID]   inspect visible local decisions

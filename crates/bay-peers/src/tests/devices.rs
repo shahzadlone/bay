@@ -203,7 +203,12 @@ fn local_pause_retires_outstanding_device_questions_and_receipts() -> Result<()>
     link.accept(&accepted, 12)?;
     let p = &link.receiver;
     let ws = p.ws(p.a);
+    assert!(!store::Store::inspect(p.root.path(), OWNER)?.retired(p.a));
     pause::control(p.root.path(), &ws, "pause")?;
+    assert_eq!(
+        pause::control(p.root.path(), &ws, "verify-pause")?["journal"],
+        "retired"
+    );
     assert!(matches!(link.accept(&delayed, 13), Err(Error::Paused)));
     assert!(matches!(
         link.call("receipt", &accepted, 13, || unreachable!()),
@@ -343,6 +348,48 @@ fn receipt_expires_at_the_shorter_answer_deadline() -> Result<()> {
         assert!(slot["answer"].is_null());
     }
     assert!(matches!(recover(39), Err(Error::Rollback)));
+    Ok(())
+}
+
+#[test]
+fn verified_pause_retires_direct_packets_and_cancelled_requests() -> Result<()> {
+    let link = Link::new();
+    let request = link.ask();
+    let cancel = link.ask();
+    let p = &link.receiver;
+    let ws = p.ws(p.a);
+    let root = p.root.path();
+    transact(
+        root,
+        &ws,
+        &[
+            "cancel-request".into(),
+            link.sender.a.to_string(),
+            "review".into(),
+            cancel["body"]["nonce"].as_str().unwrap().into(),
+        ],
+        &[],
+        || Ok(11),
+        || unreachable!(),
+    )?;
+    let answer = link.call("answer", &request, 12, || Status::Clean)?;
+    let nonce = uuid(request["body"]["nonce"].as_str().unwrap())?;
+    let endpoint = Endpoint::load(&ws, p.a, OWNER)?;
+    let mut store = store::Store::open(root, OWNER)?;
+    store
+        .journal
+        .devices
+        .accept_direct_for_test(&endpoint, link.sender.a, nonce, &answer)?;
+    store.commit()?;
+    drop(store);
+    pause::control(root, &ws, "pause")?;
+    assert_eq!(
+        pause::control(root, &ws, "verify-pause")?["journal"],
+        "retired"
+    );
+    let journal = store::Store::inspect(root, OWNER)?;
+    let saved = journal.devices.saved_status(nonce)?;
+    assert!(saved["answer"].is_null() && saved.get("accepted_packet").is_none());
     Ok(())
 }
 

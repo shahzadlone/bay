@@ -172,6 +172,18 @@ impl Store {
     }
 
     pub fn open(root: &Path, owner: &str) -> Result<Self> {
+        let (store, snapshot) = Self::load(root, owner)?;
+        store.reap(&snapshot)?;
+        Ok(store)
+    }
+
+    /// Under the registry lock. Unlike open, never removes abandoned files.
+    pub(crate) fn inspect(root: &Path, owner: &str) -> Result<Journal> {
+        let (store, _) = Self::load(root, owner)?;
+        Ok(store.journal)
+    }
+
+    fn load(root: &Path, owner: &str) -> Result<(Self, String)> {
         let path = root.join("peers");
         directory(&path)?;
         let authority = Zeroizing::new(read(&path.join("authority"), 64)?);
@@ -191,8 +203,7 @@ impl Store {
             signing,
             journal,
         };
-        store.reap(&snapshot)?;
-        Ok(store)
+        Ok((store, snapshot))
     }
 
     pub fn seal_note(&self, envelope: &Envelope, data: &mut Vec<u8>) -> Result<Key> {

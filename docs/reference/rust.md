@@ -4144,6 +4144,16 @@ installed. If output was lost or journal cleanup failed, check the
 marker with `pause-status`, repair storage if needed and repeat `pause`.
 Do not remove files manually.
 
+**Did local retirement finish?** Run `bay peer pause-status --verify --id UUID`
+while stopped. This requires a pause bound to this owner and UUID.
+`journal: "retired"` means the current authenticated journal contains no
+retained offer keys, outstanding device requests or cached answers for
+that Bay. `absent` means there is no local journal to inspect; it is
+not evidence of previous cleanup. A missing or damaged pause, contention,
+unreadable journal or remaining custody fails the check. Unlike repeating
+Pause, this reads without retiring offers, removing files or contacting
+a peer. It cannot verify remote deletion or find old backups.
+
 To start over, remove the channel entries and set `[peers]` to
 `direction = "none"` in private preferences. Review and confirm
 `bay config refresh --id UUID -n` with the usual separate `--confirm`
