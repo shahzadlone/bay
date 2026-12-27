@@ -10,6 +10,7 @@ pub struct Channels {
     workspace: Uuid,
     generation: u64,
     ceiling: Direction,
+    local_only: bool,
     channels: Vec<ChannelView>,
 }
 
@@ -111,6 +112,7 @@ impl Peers {
             workspace: id,
             generation,
             ceiling: self.direction,
+            local_only: self.local_only,
             channels: Vec::with_capacity(self.channels.len()),
         };
         if self.channels.is_empty() {
@@ -137,7 +139,7 @@ impl Peers {
         }
         let mut peers = HashMap::new();
         for row in &self.channels {
-            let allowed = |out| self.direction.allows(out) && row.direction.allows(out);
+            let allowed = |out| self.permits(row, out);
             let local = Direction::from_permissions(allowed(false), allowed(true));
             let comparison = if local == Direction::None {
                 Comparison::Disabled
@@ -175,6 +177,9 @@ impl Peers {
 impl fmt::Display for Channels {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "{} / generation {}", self.workspace, self.generation)?;
+        if self.local_only {
+            writeln!(f, "Local only: no device status or PINC bridges.")?;
+        }
         writeln!(
             f,
             "Ceiling: {:?} | Matching settings only. Not permission to send or write.",

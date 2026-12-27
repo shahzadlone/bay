@@ -94,6 +94,49 @@ fn channel_comparison_never_contacts_a_device_or_displays_its_key() -> Result<()
 }
 
 #[test]
+fn local_only_prevents_status_in_either_direction_before_observation() -> Result<()> {
+    for sender in [false, true] {
+        let link = Link::new();
+        let (actor, remote, direction) = if sender {
+            (&link.sender, &link.receiver, "out")
+        } else {
+            (&link.receiver, &link.sender, "in")
+        };
+        let peer = identity(remote);
+        let question = link.ask();
+        let rule = config(&peer, direction, 60).replace("[peers]", "[peers]\nlocal_only=true");
+        actor.configure(actor.a, 3, &rule);
+        let verb = if sender { "answer" } else { "request" };
+        assert!(matches!(
+            link.call(verb, &question, 11, || unreachable!()),
+            Err(Error::Denied)
+        ));
+        let direct = format!(
+            "{rule}[peers.channels.direct]\nlocal='192.0.2.1:45190'\nremote='192.0.2.2:45190'\npeer_node={}\npinc_sha256='{}'\nvera_sha256='{}'\n",
+            peer["pinc_key"],
+            "a".repeat(64),
+            "b".repeat(64)
+        );
+        actor.configure(actor.a, 4, &direct);
+        let verb = if sender { "serve-status" } else { "poll" };
+        let args = [verb.into(), remote.a.to_string(), "review".into()];
+        assert!(matches!(
+            crate::device::device(
+                actor.root.path(),
+                &actor.ws(actor.a),
+                &args,
+                |_| unreachable!()
+            ),
+            Err(Error::Denied)
+        ));
+        let row = &actor.channels(actor.a)?["channels"][0];
+        assert_eq!(row["comparison"], "disabled");
+        assert_eq!(row["local"], "none");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_direct_route_cannot_be_downgraded_to_manual_or_unpinned_transport() {
     let link = Link::new();
     let peer = identity(&link.sender);

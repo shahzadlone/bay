@@ -213,10 +213,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         !live || !opt.allow_exchange,
         "Live writes the original directly; --allow-exchange is for Draft only"
     );
-    require!(
-        cfg.peers == bay_peers::Peers::default(),
-        "withdraw peer channels first"
-    );
+    require!(cfg.peers.disabled(), "withdraw peer channels first");
     let host = cfg
         .workspace
         .source

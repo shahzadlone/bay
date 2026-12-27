@@ -470,7 +470,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     );
     bay_broker::check_ungranted(ws)?;
     require!(
-        cfg.peers == bay_peers::Peers::default(),
+        cfg.peers.disabled(),
         "remove peer channels before quarantine"
     );
     if matches!(action.as_str(), "restore" | "recover") {

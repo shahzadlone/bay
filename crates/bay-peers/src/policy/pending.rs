@@ -33,9 +33,7 @@ impl Peers {
         let mut ids = BTreeSet::from([id]);
         for row in &self.channels {
             if row.kind != Kind::Status
-                && [false, true]
-                    .into_iter()
-                    .any(|out| self.direction.allows(out) && row.direction.allows(out))
+                && [false, true].into_iter().any(|out| self.permits(row, out))
             {
                 ids.insert(row.peer);
             }

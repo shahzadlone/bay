@@ -3920,6 +3920,34 @@ host edits, `reviewed_exchange` for a Draft with Apply and Absorb, and
 Original even with peer channels off. This review does not check for
 other writers. A seed or folder binding alone is not ongoing access.
 
+**Keep peer exchanges on this host.** Add `local_only = true` inside
+`[peers]` before the first `[[peers.channels]]` and approve the change.
+To keep the agent offline as well, set `[network]` separately:
+
+```toml
+[network]
+mode = "off"
+required = []
+
+[peers]
+direction = "both"
+local_only = true
+```
+
+Neither direction grants access by itself. Add reviewed local channels
+as below. This ceiling disables signed device status (including manual
+JSON exchange), direct PINC routes and PINC/Vera note bridges. Bay never
+downgrades a bridged note to plain delivery. Ordinary reciprocal local
+exchanges still require both approvals. `bay peer channels` marks
+blocked rows `disabled`; **o** in `bay -i` shows the restriction.
+
+The ceiling defaults to false; pairing still requires explicit channels.
+Removing the ceiling can enable previously configured rows on approval,
+so review the entire list. To migrate, switch modes, quarantine or
+clear a pause, remove all rows and set `direction = "none"`. You may
+keep `local_only = true`. This setting does not block other host tools,
+copying files by hand or forwarding by a recipient.
+
 **Check the agreement without opening messages.** Run `bay peer channels --id "$sender"` for JSON. In `bay -i` press **o** or search **Peer channels**. In plain mode enter `channels`. The direction is relative to the selected Bay. `declared` is the channel rule; `local` also applies the local ceiling. For matching stopped local endpoints, `direction` includes the other side's restrictions and the smaller byte and lifetime limits apply. Limits count the encoded payload, not the decoded file size. `no_match` means incompatible rules; `unavailable` means Bay cannot check the other registration. Check both approvals and stopped states. `remote_unchecked` shows only the local rule for signed device status. This snapshot never opens the inbox, contacts a device, runs helpers or grants access. Release and receipt still check current consent separately.
 
 **Will it fit?** A matched policy can still be too small for any message.

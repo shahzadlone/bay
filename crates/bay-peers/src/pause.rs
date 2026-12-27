@@ -1,6 +1,6 @@
 //! A local deny takes effect before journal cleanup. Clearing it cannot
 //! reactivate any channel: the approved policy must already be empty.
-use crate::{Endpoint, Error, Peers, Result, store, uuid};
+use crate::{Endpoint, Error, Result, store, uuid};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 use uuid::Uuid;
@@ -73,7 +73,7 @@ pub(crate) fn control(root: &Path, ws: &Path, verb: &str) -> Result<Value> {
         }
         "unpause" => {
             let endpoint = Endpoint::snapshot(ws, id, &owner)?;
-            if endpoint.peers != Peers::default() {
+            if !endpoint.peers.disabled() {
                 return Err(Error::StillConfigured);
             }
             if paused {

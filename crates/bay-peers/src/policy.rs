@@ -104,6 +104,8 @@ struct Channel {
 #[serde(default, deny_unknown_fields)]
 pub struct Peers {
     direction: Direction,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    local_only: bool,
     channels: Vec<Channel>,
 }
 
@@ -119,6 +121,18 @@ pub(crate) fn valid_uuid(id: Uuid) -> bool {
 }
 
 impl Peers {
+    /// A local-only ceiling is a restriction, not a grant. It can remain
+    /// in force when clearing a pause or moving an unpaired workspace.
+    pub fn disabled(&self) -> bool {
+        self.direction == Direction::None && self.channels.is_empty()
+    }
+
+    fn permits(&self, row: &Channel, outbound: bool) -> bool {
+        self.direction.allows(outbound)
+            && row.direction.allows(outbound)
+            && !(self.local_only && (row.kind == Kind::Status || row.bridge.is_some()))
+    }
+
     pub fn validate_workspace(&self, id: Uuid, live: bool) -> Result<()> {
         self.validate(id)?;
         if !live && self.channels.iter().any(|row| row.allow_live_changes) {
@@ -180,8 +194,7 @@ impl Peers {
         self.channels
             .iter()
             .find(|row| {
-                self.direction.allows(outbound)
-                    && row.direction.allows(outbound)
+                self.permits(row, outbound)
                     && row.peer == peer
                     && row.channel == channel
                     && row.kind != Kind::Status
@@ -345,8 +358,7 @@ impl Endpoint {
                 row.kind == Kind::Status
                     && row.peer == peer
                     && row.channel == channel
-                    && self.peers.direction.allows(outbound)
-                    && row.direction.allows(outbound)
+                    && self.peers.permits(row, outbound)
             })
             .ok_or(Error::Denied)?;
         Ok(StatusGrant {

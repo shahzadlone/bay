@@ -2246,6 +2246,7 @@ fn exercise_peer_file(live: bool) {
             r#"
 [peers]
 direction = "{direction}"
+local_only = true
 [[peers.channels]]
 peer = "{peer}"
 channel = "review"
@@ -2281,6 +2282,7 @@ ttl_seconds = 300
         assert_eq!(recovered[key], locked[key]);
     }
     let report = f.json(&channels);
+    assert_eq!(report["local_only"], true);
     assert_eq!(report["channels"][0]["direction"], "in");
     assert_eq!(report["channels"][0]["type"], "files.v1");
     assert!(!report.to_string().contains("share/report"));
@@ -7740,6 +7742,58 @@ fn mode_switch_preserves_identity_without_applying_divergent_work() {
     f.ok(&["keygen", key]);
     let ws = f.enroll();
     let id = ws.file_name().unwrap().to_str().unwrap();
+    let prefs = ws.join("bay.toml");
+    let prior = read(&prefs);
+    let set = |rows: &str| {
+        fs::write(
+            &prefs,
+            format!("{prior}\n[peers]\ndirection='none'\nlocal_only=true\n{rows}"),
+        )
+        .unwrap();
+        let review = f.ok(&["config", "refresh", "--id", id, "-n"]);
+        let plan = review
+            .split_once("Review ID: ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap();
+        f.ok(&["config", "refresh", "--id", id, "--confirm", plan]);
+    };
+    set(
+        "[[peers.channels]]\npeer='7fe52cde-0919-45e6-9220-3c1c38a7d122'\nchannel='notes'\ndirection='out'\ntype='note.v1'\nreview='each'\nttl_seconds=30\nmax_bytes=512\n",
+    );
+    f.bad(&["trash", "put", id, "-n"]);
+    f.bad(&[
+        "mode",
+        "live",
+        "--id",
+        id,
+        "--quiesced",
+        "--key",
+        key,
+        "--out",
+        base.join("blocked").to_str().unwrap(),
+        "-n",
+    ]);
+    set("");
+    let restricted = || {
+        assert_eq!(
+            f.json(&["peer", "channels", "--id", id])["local_only"],
+            true
+        )
+    };
+    for op in ["put", "restore"] {
+        let plan = f.json(&["trash", op, id, "-n"]);
+        f.ok(&[
+            "trash",
+            op,
+            id,
+            "--confirm",
+            plan["plan_id"].as_str().unwrap(),
+        ]);
+    }
+    restricted();
     fs::write(ws.join("home/private"), "notes").unwrap();
     f.ok(&["checkpoint", "--id", id]);
     let history = f.json(&["checkpoint", "list", "--id", id]);
@@ -7839,6 +7893,7 @@ fn mode_switch_preserves_identity_without_applying_divergent_work() {
         format!("{:x}", Sha256::digest(fs::read(&backup).unwrap()))
     );
     assert!(!ws.join("project").exists() && ws.join("original.json").is_file());
+    restricted();
     let network = f.json(&["config", "explain", "network.mode", "--id", id]);
     assert_eq!(network["active_source"], "bay.toml");
     assert_eq!(network["pending"], false);
@@ -7885,6 +7940,7 @@ fn mode_switch_preserves_identity_without_applying_divergent_work() {
         "notes"
     );
     assert!(!ws.join("original.json").exists());
+    restricted();
     assert_eq!(f.json(&["checkpoint", "list", "--id", id]), history);
     let generation = receipt["generation"].to_string();
     let archived = base.join("relocated.bay");

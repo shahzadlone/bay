@@ -146,7 +146,7 @@ fn pause_blocks_both_sides_and_clearing_does_not_revive_old_offers() -> Result<(
         };
         pair.configure(actor, 2, &policy);
         assert!(matches!(control("unpause"), Err(Error::StillConfigured)));
-        pair.configure(actor, 3, "");
+        pair.configure(actor, 3, "[peers]\ndirection='none'\nlocal_only=true\n");
         assert_eq!(control("unpause")?["paused"], false);
         pair.configure(actor, 4, &policy);
         assert!(matches!(
@@ -463,6 +463,71 @@ fn projection_requires_reciprocal_pins_and_current_approvals() {
         ),
         Err(Error::Denied)
     ));
+}
+
+#[test]
+fn local_only_requires_plain_local_agreement_and_never_downgrades_bridges() -> Result<()> {
+    for sender in [true, false] {
+        let p = Pair::new();
+        let (id, plan) = p.prepare();
+        let local = |s: String| s.replace("[peers]", "[peers]\nlocal_only=true");
+        let bridge = format!(
+            "[peers.channels.bridge]\npinc_sha256=\"{}\"\nvera_sha256=\"{}\"\n",
+            "a".repeat(64),
+            "b".repeat(64)
+        );
+        let a = policy(p.b, "out", "out", 2048, 120);
+        let b = policy(p.a, "in", "in", 1024, 60);
+        let (actor, other) = if sender { (p.a, p.b) } else { (p.b, p.a) };
+        for (current, policy) in [(p.a, &a), (p.b, &b)] {
+            let mut pinned = policy.clone() + &bridge;
+            if current == actor {
+                pinned = local(pinned);
+            }
+            p.configure(current, 2, &pinned);
+        }
+        let report = p.channels(actor)?;
+        assert_eq!(report["local_only"], true);
+        assert_eq!(report["channels"][0]["comparison"], "disabled");
+        assert_eq!(p.channels(other)?["channels"][0]["comparison"], "no_match");
+        let active = Endpoint::load(&p.ws(actor), actor, OWNER)?;
+        let lock = store::lock(&p.ws(other))?;
+        let queue = active
+            .peers
+            .pending_at(p.root.path(), actor, 2, OWNER, || Ok(101))?;
+        assert_eq!(queue["unavailable"], serde_json::json!([]));
+        assert_eq!(queue["pending"], serde_json::json!([]));
+        drop(lock);
+        assert!(matches!(
+            p.act(p.a, Action::Release(id, Some(&plan)), 101),
+            Err(Error::Replay)
+        ));
+        assert!(matches!(
+            p.act(
+                p.a,
+                Action::Note {
+                    channel: "review",
+                    text: Zeroizing::new(NOTE.into())
+                },
+                102
+            ),
+            Err(Error::Denied)
+        ));
+        p.configure(p.a, 3, &local(a));
+        p.configure(p.b, 3, &local(b));
+        let offer = p.act(
+            p.a,
+            Action::Note {
+                channel: "review",
+                text: Zeroizing::new(NOTE.into()),
+            },
+            103,
+        )?;
+        let fresh = uuid(offer["exchange_id"].as_str().unwrap())?;
+        p.act(p.a, Action::Release(fresh, offer["plan_id"].as_str()), 104)?;
+        assert_eq!(p.act(p.b, Action::List, 105)?[0]["state"], "staged");
+    }
+    Ok(())
 }
 
 #[test]

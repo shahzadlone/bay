@@ -526,7 +526,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     );
     let mut prefs: toml::Table = toml::from_str(&prior)?;
     require!(
-        !prefs.contains_key("peers"),
+        cfg.peers.disabled(),
         "remove peer channels and approve the change before migration"
     );
     let mut updated = cfg.clone();
