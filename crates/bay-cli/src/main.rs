@@ -236,7 +236,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay profile status --files              inspect all approved managed destinations while stopped
   bay profile status --recovery [NUMBER]  count host-only repair copies or check one target
   bay profile repair PATH [-n | --confirm PLAN]  restore one approved managed file
-  bay rename NEW_NAME                    keep workspace UUID and history
+  bay rename NEW_NAME [-n | --confirm PLAN]    keep workspace UUID and history
   bay remap DIR|--clear [-n | --confirm PLAN]  change or remove only the Draft shortcut
   bay default --show                      which Bay would open from here? No launch
   bay default --id DRAFT|--clear {-n | --confirm PLAN}   choose only for opening here

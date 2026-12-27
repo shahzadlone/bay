@@ -123,7 +123,7 @@ upload. Once a request is sent, cancellation cannot retract it: inspect
 the remote ref before considering a replacement.
 
 `wip unschedule`, `policy revoke`, `exchange disable`, Stop and peer pause
-remain available without signing. Initial enrollment, rename and editing
+remain available without signing. Initial enrollment and editing
 the host key files are **not** covered. The same trusted-account boundary
 applies.
 
@@ -297,6 +297,12 @@ This is not a readiness check.
 **Multiple Drafts in one folder.** Run `bay default --id demo -n` in the exact bound directory. Review the UUID and other bindings, then `bay default --id demo --confirm "$plan_id"`. Bare `bay` and `bay open` now select that Draft by UUID, even after a rename. An explicit selection wins, and a deeper binding wins in a subdirectory. Replacing the bound directory requires a fresh review. Use `bay default --clear -n` and confirm separately to remove the preference. This host-only choice never resolves an ambiguous Stop, checkpoint, Apply, Trial or other operation. Supply `--id` for those.
 
 **Rename a stopped workspace:** `bay rename new-name --id UUID` keeps its identity and history. An unchanged name does not rotate the generation. After an interruption, use `bay migrate receipts --id UUID` to settle the local journal and inspect the result. Before the new lock became durable, Bay keeps the old name; after it, Bay completes the new preferences and records the rename. Do not edit preferences during recovery. After a name change, withdraw the old routes and approve only the ones you still need.
+
+For a separate preview, run `bay rename new-name --id UUID -n`, then
+repeat with `--confirm PLAN_ID` instead of `-n`. A settings gate requires
+a `rename` signature for a changed name, including from the console.
+Verify both names, UUID and review ID. A competing rename or edit while
+signing invalidates the review; rerun the preview.
 
 **Upgrading manual broker settings:** Stop old runs first. New managed runs and Trials withhold unbound version-1 `broker.json` routes even on Balanced. Review `bay policy list --id UUID` on the host. Record the destinations you still want, then `bay policy revoke --all --id UUID` removes all saved routes for that workspace. Recreate selected grants using `bay policy` below. Copying an old file back does not authorize it.
 

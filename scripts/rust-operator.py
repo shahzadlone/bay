@@ -243,7 +243,7 @@ def exercise(bay, base):
         try:
             if case != 'warm':
                 wait(b'Signature (hex)')
-                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy', 'wip')
+                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy', 'wip', 'rename')
                 prefix = b'bay-settings-v1:' if settings else b'bay-start-v1:'
                 text = next(line for line in data.splitlines() if line.startswith(prefix))
                 workspace = args[args.index('--id') + 1] if '--id' in args else ident
@@ -460,6 +460,32 @@ def exercise(bay, base):
         gate = scoped
         assert json.loads(run('plan', sibling))['operator']['settings']['state'] == 'off'
         assert json.loads(run('plan', ident))['operator']['settings']['sha256'] == fingerprint
+        rename = ['rename', 'renamed-grants', '--id', ident]
+        command = transition(rename)
+        run(*rename, ok=False)
+        run(*command, ok=False)
+        original = (ws / 'bay.toml').read_bytes()
+        interactive(command, 'edit')
+        assert json.loads(run('plan', ident))['name'] == 'grants'
+        (ws / 'bay.toml').write_bytes(original)
+        interactive(command, 'ok')
+        run(*command, ok=False)
+        run(*rename)
+        assert json.loads(run('plan', 'renamed-grants'))['operator']['settings']['sha256'] == fingerprint
+        ui = console(bay, base, env, '--id', ident, size=(110, 30))
+        try:
+            ui.step(None, b'q quit')
+            ui.step(b'N', b'New name')
+            ui.step(b'active-grants\r', b'Confirm rename')
+            frame = ui.step(b'y', b'Signature (hex)', b'Rename renamed-grants to active-grants')
+            message = next(line for line in frame.splitlines() if line.startswith(b'bay-settings-v1:'))
+            assert message.split(b':')[2] == ident.encode() and b':rename:' in message
+            (base / 'message').write_bytes(message)
+            signature = openssl('pkeyutl', '-sign', '-rawin', '-inkey', 'operator', '-in', 'message')
+            ui.step(signature.hex().encode() + b'\r', b'q quit', b'active-grants', b'Renamed')
+            assert json.loads(run('plan', 'active-grants'))['id'] == ident
+        finally:
+            ui.abort()
         for action, options in [
                 ('grant-model', ['--url', 'http://127.0.0.1:9090/v1/chat/completions', '--model', 'demo']),
                 ('grant-git', ['--url', 'https://example.org/test.git', '--operation', 'fetch']),

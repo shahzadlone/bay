@@ -2258,7 +2258,9 @@ pub(crate) fn stopped_at(
                 ));
             }
         },
-        "rename" if rest.len() == 1 => return crate::migration::rename(root, ws, cfg, &rest[0]),
+        "rename" if !rest.is_empty() => {
+            return crate::migration::rename(root, ws, &cfg, &rest[0], &rest[1..]);
+        }
         "config" | "profile" => match rest {
             [verb, flag] if cmd == "profile" && verb == "status" && flag == "--files" => {
                 require!(

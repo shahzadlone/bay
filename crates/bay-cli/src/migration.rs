@@ -664,34 +664,76 @@ fn publish(ws: &Path, lock: &str, intent: &[u8]) -> Result<()> {
     recover(ws)
 }
 
-pub(crate) fn rename(root: &Path, ws: &Path, mut cfg: Config, name: &str) -> Result<()> {
-    let _guard = store::lock(root)?;
-    let previous = std::mem::replace(&mut cfg.name, name.into());
-    cfg.validate()?;
-    crate::workspace::unique(root, name, Some(cfg.id))?;
+pub(crate) fn rename(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    name: &str,
+    options: &[String],
+) -> Result<()> {
+    let mut updated = cfg.clone();
+    updated.name = name.into();
+    updated.validate()?;
     let prior = store::read(&ws.join("bay.toml"))?;
     require!(
         config::digest_source(&prior) == cfg.digest,
         "review pending workspace edits before renaming"
     );
-    if previous == name {
+    let changed = cfg.name != name;
+    let next = if changed {
+        let mut prefs: toml::Table = toml::from_str(&prior)?;
+        prefs.insert("name".into(), name.into());
+        updated.generation += 1;
+        toml::to_string_pretty(&prefs)?
+    } else {
+        prior.clone()
+    };
+    updated.digest = config::digest_source(&next);
+    let lock = toml::to_string_pretty(&updated)?;
+    let before = config::digest_source(&store::read(&ws.join("bay.lock"))?);
+    let receipt = serde_json::json!({
+        "workspace":cfg.id, "generation":updated.generation, "previous_name":cfg.name, "name":name,
+    });
+    let plan = actions::review_id(cfg, "rename", (&receipt, &before, &lock))?;
+    crate::workspace::unique(root, name, Some(cfg.id))?;
+    match options {
+        [flag] if flag == "-n" || flag == "--dry-run" => {
+            return actions::output(&serde_json::json!({
+                "plan_id":plan,"transition":receipt,"changed":changed,"requires_fresh_routes":changed
+            }));
+        }
+        [] => (),
+        [flag, id] if flag == "--confirm" && id == &plan => (),
+        _ => {
+            return Err(Error::Refused(
+                "Invalid or stale rename review. Preview with bay rename NEW_NAME -n".into(),
+            ));
+        }
+    }
+    if !changed {
         return Ok(());
     }
-    let mut prefs: toml::Table = toml::from_str(&prior)?;
-    prefs.insert("name".into(), name.into());
-    let next = toml::to_string_pretty(&prefs)?;
-    cfg.digest = config::digest_source(&next);
-    cfg.generation += 1;
-    let lock = toml::to_string_pretty(&cfg)?;
+    if crate::operator::settings_signer(root, cfg.id)?.is_some() {
+        eprintln!(
+            "Rename {} to {name} · UUID {} · fresh route approvals required\nReview ID: {plan}",
+            cfg.name, cfg.id
+        );
+    }
+    crate::operator::transition(ws, cfg, "rename", Some(&plan))?;
+    let _guard = store::lock(root)?;
+    crate::workspace::unique(root, name, Some(cfg.id))?;
+    require!(
+        store::read(&ws.join("bay.toml"))? == prior
+            && config::digest_source(&store::read(&ws.join("bay.lock"))?) == before,
+        "Workspace changed during rename; review again"
+    );
     let intent = Intent {
         switch: None,
-        before: config::digest_source(&store::read(&ws.join("bay.lock"))?),
+        before,
         after: config::digest_source(&lock),
         prior,
         next,
-        receipt: serde_json::json!({
-            "workspace":cfg.id, "generation":cfg.generation, "previous_name":previous, "name":name,
-        }),
+        receipt,
     };
     let bytes = serde_json::to_vec(&intent)?;
     require!(

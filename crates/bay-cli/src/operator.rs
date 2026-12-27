@@ -289,6 +289,7 @@ pub(crate) fn settings(
                     | "grant"
                     | "wip-publish"
                     | "wip-schedule"
+                    | "rename"
             ),
         "Invalid settings approval target"
     );

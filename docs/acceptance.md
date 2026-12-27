@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W4/X1 · Rename review (Partial).** Linux debug
+`fa1c5759697e990d44ec751a1da1e6a5f2731d2298cf4dccbddfe9d465d64654`.
+`scripts/rust-operator.py` rejected unattended changes, an edit during
+signing and stale replay. CLI and console **N** renames preserved the
+UUID and scoped key. Unchanged name required no new signature. Group
+membership and one-use fork review regressions passed.
+
 **X1 · Workspace-scoped authorization (Partial).** Linux debug
 `abd4640d4081705a76d4fc7ad9ed003ea0c7b8cae984082758a222cbfce28ad7`.
 `scripts/rust-operator.py` checked conflicting and matching keys, an
