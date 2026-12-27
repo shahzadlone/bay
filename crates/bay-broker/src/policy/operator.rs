@@ -576,10 +576,12 @@ fn revoke_record(ws: &Path, target: Withdrawal<'_>, guard: &File, record: Record
     publish(ws, &config, Some(&source), guard)?;
     if let Some(log) = audit {
         if removed.is_empty() {
-            log.record(Uuid::new_v4(), "revoked", None)?;
+            log.record(Uuid::new_v4(), "revoked", None)
+                .map_err(|_| Error::WithdrawalAudit)?;
         }
         for grant in removed {
-            log.record(Uuid::new_v4(), "revoked", Some(grant.scope()))?;
+            log.record(Uuid::new_v4(), "revoked", Some(grant.scope()))
+                .map_err(|_| Error::WithdrawalAudit)?;
         }
     }
     Ok(())
@@ -809,8 +811,13 @@ fn grant(ws: &Path, command: Command) -> Result<()> {
         active.source.unchanged(),
         "workspace revision changed during approval",
     )?;
-    publish(ws, &config, previous.as_ref(), &guard)?;
-    audit.record(correlation, "approved", scope)
+    publish(ws, &config, previous.as_ref(), &guard).map_err(|error| match error {
+        Error::Draining => Error::GrantDraining(correlation),
+        other => other,
+    })?;
+    audit
+        .record(correlation, "approved", scope)
+        .map_err(|_| Error::GrantAudit(correlation))
 }
 
 /// Dispatch operator arguments including `policy` but excluding the caller's

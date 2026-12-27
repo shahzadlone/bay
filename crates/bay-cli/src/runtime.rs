@@ -552,17 +552,28 @@ pub(crate) fn withdraw_account(root: &Path, owner: &str, args: &[String]) -> Res
     );
     let mut withdrawn = Vec::new();
     let mut uncertain = Vec::new();
+    let mut audit_unconfirmed = Vec::new();
+    let mut draining = Vec::new();
     for (id, guard) in guards {
-        if guard.withdraw().is_ok() {
-            withdrawn.push(id);
-        } else {
-            uncertain.push(id);
+        match guard.withdraw() {
+            Ok(()) => withdrawn.push(id),
+            Err(bay_broker::Error::Draining) => {
+                withdrawn.push(id);
+                audit_unconfirmed.push(id);
+                draining.push(id);
+            }
+            Err(bay_broker::Error::WithdrawalAudit) => {
+                withdrawn.push(id);
+                audit_unconfirmed.push(id);
+            }
+            Err(_) => uncertain.push(id),
         }
     }
-    crate::actions::output(&json!({"withdrawn":withdrawn, "uncertain":uncertain}))?;
+    crate::actions::output(&json!({"withdrawn":withdrawn, "uncertain":uncertain,
+        "audit_unconfirmed":audit_unconfirmed,"draining":draining}))?;
     require!(
-        uncertain.is_empty(),
-        "withdrawal incomplete; check bay policy inventory before retrying"
+        uncertain.is_empty() && audit_unconfirmed.is_empty(),
+        "withdrawal, request drain or audit incomplete; check bay policy inventory before retrying"
     );
     Ok(())
 }
@@ -656,7 +667,7 @@ fn sweep(root: &Path, owner: &str, kind: &str, revoke: bool) -> Result<()> {
             if let Err(error) = config::load(root, ws).and_then(|cfg| withdraw(ws, &cfg)) {
                 incomplete = true;
                 eprintln!(
-                    "{:?}: route withdrawal unverified: {error}",
+                    "{:?}: route withdrawal needs attention: {error}",
                     ws.file_name().unwrap()
                 );
             }

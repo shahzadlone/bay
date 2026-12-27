@@ -2357,6 +2357,87 @@ fn trash_keeps_private_history_and_never_changes_the_host() {
 }
 
 #[test]
+fn grant_reports_a_saved_revision_while_prior_requests_drain() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let mut grant = [
+        "policy",
+        "grant-model",
+        "first",
+        "--model",
+        "demo",
+        "--url",
+        "https://example.org/v1/chat/completions",
+        "--ttl",
+        "5m",
+    ];
+    f.ok(&grant);
+    let reader = fs::File::open(ws.join("broker.json")).unwrap();
+    rustix::fs::flock(&reader, rustix::fs::FlockOperation::NonBlockingLockShared).unwrap();
+    grant[2] = "second";
+    let result = f.run(&grant);
+    drop(reader);
+    let error = String::from_utf8(result.stderr).unwrap();
+    assert!(
+        !result.status.success()
+            && error.contains("grant saved; previous request drain unconfirmed")
+    );
+    assert_eq!(f.json(&["policy", "list"])[1]["name"], "second");
+    let pending = f.json(&["policy", "audit", "--unknown"]);
+    assert_eq!(pending[0]["slot"], "second");
+    assert!(error.contains(pending[0]["correlation"].as_str().unwrap()));
+}
+
+#[test]
+fn grant_reports_commit_when_only_its_intent_fits_the_journal() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let path = ws.join("broker-audit.jsonl");
+    let grant = [
+        "policy",
+        "grant-model",
+        "chat",
+        "--model",
+        "demo",
+        "--url",
+        "https://example.org/v1/chat/completions",
+        "--ttl",
+        "5m",
+    ];
+    f.ok(&grant);
+    f.ok(&["policy", "revoke", "chat"]);
+    let mut bytes = fs::read(&path).unwrap();
+    let intent_len = bytes.iter().position(|b| *b == b'\n').unwrap() + 1;
+    bytes.pop();
+    bytes.resize((16 << 20) - intent_len - 1, b' ');
+    bytes.push(b'\n');
+    fs::write(&path, bytes).unwrap();
+    let save = f.run(&grant);
+    let error = String::from_utf8(save.stderr).unwrap();
+    assert!(!save.status.success() && error.contains("grant saved; audit completion unconfirmed"));
+    assert_eq!(f.json(&["policy", "list"])[0]["name"], "chat");
+    let pending = f.json(&["policy", "audit", "--unknown"]);
+    assert_eq!(pending.as_array().unwrap().len(), 1);
+    assert!(error.contains(pending[0]["correlation"].as_str().unwrap()));
+    let revoke = f.run(&["policy", "revoke", "--all"]);
+    assert!(!revoke.status.success());
+    assert!(
+        String::from_utf8(revoke.stderr)
+            .unwrap()
+            .contains("withdrawal committed")
+    );
+    assert_eq!(f.json(&["policy", "list"]), serde_json::json!([]));
+    let retry = f.run(&grant);
+    assert!(!retry.status.success());
+    assert!(
+        !String::from_utf8(retry.stderr)
+            .unwrap()
+            .contains("grant saved")
+    );
+    assert_eq!(f.json(&["policy", "list"]), serde_json::json!([]));
+}
+
+#[test]
 fn policy_audit_capacity_measures_the_validated_snapshot_only() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -2958,12 +3039,19 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
     .concat();
     let log = fs::File::open(ws.join("broker-audit.jsonl")).unwrap();
     rustix::fs::flock(&log, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    let reader = fs::File::open(&other_policy).unwrap();
+    rustix::fs::flock(&reader, rustix::fs::FlockOperation::NonBlockingLockShared).unwrap();
     let result = f.run(&apply);
+    drop(reader);
     drop(log);
     assert!(!result.status.success());
     let receipt: Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(receipt["withdrawn"], serde_json::json!([other]));
-    assert_eq!(receipt["uncertain"], serde_json::json!([id]));
+    let mut completed = [id, other.as_str()];
+    completed.sort_unstable();
+    assert_eq!(receipt["withdrawn"], serde_json::json!(completed));
+    assert_eq!(receipt["uncertain"], serde_json::json!([]));
+    assert_eq!(receipt["audit_unconfirmed"], serde_json::json!(completed));
+    assert_eq!(receipt["draining"], serde_json::json!([other]));
     f.bad(&apply);
     let kept = f.json(&["policy", "list"]);
     assert_eq!(kept.as_array().unwrap().len(), 2);

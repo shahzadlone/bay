@@ -2223,6 +2223,17 @@ to use the remaining grants. Publication is **not atomic across Bays**:
 after interruption, an `uncertain` result or a lost reply, inspect inventory
 again. Never regrant automatically. Review any remaining matches separately.
 
+`withdrawn` lists committed withdrawals. `audit_unconfirmed` is the
+subset whose journal writes could not be confirmed. `uncertain` means
+the withdrawal itself could not be confirmed. Either problem gives a
+nonzero exit. Do not repeat a committed withdrawal to repair a log.
+`draining` identifies committed changes where Bay couldn't confirm that
+all previous local requests had finished. A lock error can also cause this
+warning. Those IDs also appear in `audit_unconfirmed`.
+Stop the affected run and check the provider for earlier requests.
+This applies to a saved grant with a drain warning too: the new policy
+is already on disk, but earlier requests may have been delivered.
+
 **Inspect broker decisions.** `bay policy audit --id UUID` groups local records by correlation ID in start order. `slot` is the route name, not an account or credential. `approved` records a policy change. `accepted` means the broker accepted an upstream response for processing, not that the client finished reading it or a remote operation succeeded. `denied`, `rejected` and `revoked` are separate decisions. A Trial using delegated access records use on its parent.
 
 `bay policy audit --unknown --id UUID` shows intents with no matching completion, including requests still in flight. Check current grants and the provider before retrying: an interruption may have happened after delivery. An absent log gives an empty list, not proof there was no activity. A damaged, foreign or changing log fails inspection rather than returning a partial report. This local journal is not an independently authenticated record.
@@ -2233,6 +2244,13 @@ the whole journal but prints only that decision as a JSON object. A later
 completion can replace `unknown` without repeating the operation. A missing
 ID or conflicting record fails without a report. This never contacts the
 provider or renews approval.
+
+**A policy change can commit even when its audit write fails.** `grant
+saved` means Bay published the grant; use the printed correlation ID to
+check its audit and `bay policy list` to inspect current authority.
+`withdrawal committed` means the route was withdrawn despite an incomplete
+or unconfirmed journal entry. Neither diagnostic implies provider-side
+revocation. A failed intent write blocks a new grant before publication.
 
 `bay policy audit --capacity --id UUID` checks the same records without printing routes. JSON reports decision and unresolved counts and bytes used and remaining under the journal's 16 MiB limit. `absent` means no journal, `normal` means more than 2 MiB remain, `low` means 1 KiB to 2 MiB remain, and `exhausted` means less than one maximum-size entry (1 KiB) remains. Smaller entries may still fit. This is not free disk space or a guarantee another request will fit: one operation may need multiple entries. If the broker cannot record intent it refuses the operation. If it cannot record completion, check the provider before retrying. Inspection never rotates, deletes or repairs records.
 

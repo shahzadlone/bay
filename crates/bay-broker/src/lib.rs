@@ -75,10 +75,22 @@ pub enum Error {
     Busy,
     #[error("withdraw all service grants before migrating")]
     Granted,
-    #[error("policy withdrawn but local requests have not drained")]
+    #[error("policy withdrawn; previous request drain unconfirmed; audit completion not recorded")]
     Draining,
+    #[error(
+        "grant saved; previous request drain unconfirmed; audit completion not recorded for {0}; inspect bay policy list"
+    )]
+    GrantDraining(uuid::Uuid),
     #[error("broker decision journal unavailable")]
     Audit,
+    #[error(
+        "grant saved; audit completion unconfirmed for {0}; inspect bay policy list before retrying"
+    )]
+    GrantAudit(uuid::Uuid),
+    #[error(
+        "withdrawal committed; audit recording incomplete or unconfirmed; inspect bay policy list"
+    )]
+    WithdrawalAudit,
     #[error("invalid or unavailable temporary credential reference")]
     Credential,
     #[error("invalid service URI")]
