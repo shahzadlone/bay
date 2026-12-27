@@ -266,17 +266,19 @@ pub(crate) fn attach(
         "attachment requires a terminal"
     );
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-    eprintln!(
-        "Bay · {} · Ctrl-] to detach",
-        if watch { "watching" } else { "attached" }
-    );
+    let mut title = if watch {
+        eprintln!("Bay · watching · input disabled · Ctrl-] to leave");
+        title::Title::viewer(&label)
+    } else {
+        eprintln!("Bay · attached · Ctrl-] to detach");
+        title::Title::new(label)
+    };
     tty::enable_raw_mode()?;
     let _raw = Raw;
     let mut last = (0, 0);
     let mut buf = [0; 8192];
     let mut input = io::stdin().lock();
     let mut output = io::BufWriter::new(io::stdout().lock());
-    let mut title = title::Title::new(label);
     output.write_all(b"\x1b[22;2t")?;
     title.set(&mut output)?;
     output.flush()?;

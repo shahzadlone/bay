@@ -537,14 +537,21 @@ def exercise(bay, base, runsc):
             label = b'Current: work (Bash)'
             viewing = review(b'w', label)
             viewing.send(b'y')
-            expect(viewing, b'watching')
+            watch_title = '\x1b]2;Watching · input disabled / targets / Draft | Bay\x07'.encode()
+            expect(viewing, watch_title)
+            assert b'input disabled' in viewing.captured and b'Ctrl-] to leave' in viewing.captured
             viewing.send(b'echo leaked > mistake\r')
+            current.send(br"printf '\033]52;c;YWJj\007\033]2;private\007visible=%s\n' ok" + b'\r')
+            expect(current, b'visible=ok')
+            expect(viewing, b'visible=ok')
+            assert b'\x1b]52;' not in viewing.captured and b'\x1b]2;private' not in viewing.captured
+            assert b'\x1b]52;c;YWJj\x07' in current.captured and watch_title not in current.captured
             current.step(b'echo result=$((84*2))\r', b'result=168')
             expect(viewing, b'result=168')
             blocked = review(b'\r', label)
             viewing.step(b'\x1d', b'Workspaces')
             another = client('watch')
-            expect(another, b'watching')
+            expect(another, watch_title)
             blocked.step(b'y', b'Terminal changed')
             finish(another, b'\x1d')
             menu = client('open')

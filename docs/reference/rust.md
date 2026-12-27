@@ -234,6 +234,14 @@ In the new terminal, write `echo edited > hello`. Press **Ctrl-]**. The shell st
 
 Reattaching to a Process terminal redraws the supervisor's current visible cells, not an arbitrary suffix of terminal output. The process owns unsent input. This isn't a transcript, scrollback archive or terminal-memory checkpoint: Stop ends the process. Workspace labels in supported terminal titles distinguish a **Draft** from **LIVE**. The title is a convenience, not a trusted identity check; review the host UUID and target before a write.
 
+`bay watch NAME` marks supported tab titles **Watching · input disabled**
+before the workspace name. It does not send typing or resize the writer.
+Watch skips application terminal strings such as OSC clipboard updates,
+links and title changes. Link text remains visible. This is still live
+terminal output with screen controls, not plain text or a safe log viewer.
+A multiplexer may hide the title. **Ctrl-]** leaves Watch, even when the
+writer's detach policy would stop the Bay.
+
 For Rust workspaces, `bay list --json` is registry-only: `phase_observed: false` with `phase: "unknown"` means **not checked**. `bay list --runtime --json` requests runtime checks without Git. `--git` requests both. If a probe returns `unknown` with `phase_observed: true`, don't assume the workspace is stopped. Recheck with `bay status --id NAME --json`. A second Stop doesn't create a second checkpoint.
 
 
@@ -313,7 +321,7 @@ Press **h** on a Rust workspace to browse its saved checkpoints. **j/k** or the 
 
 | Second terminal | Result |
 | --- | --- |
-| Watch | Output only. Ctrl-] leaves the viewer. |
+| Watch | Output only. **Ctrl-]** leaves this viewer without detaching the writer. |
 | Request control | The writer presses Ctrl-] and reviews on the host. The request expires after 30 seconds. |
 | Open separate shell | A different prompt with the same writable files and routes. Use `bay terminals` then `bay attach SHELL_UUID` to return. |
 | Cancel | No change. |

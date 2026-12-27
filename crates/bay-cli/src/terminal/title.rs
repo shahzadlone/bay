@@ -1,11 +1,12 @@
 //! Keep a workspace label even when an agent rewrites its title each frame.
 //! Preserve the OMP state glyph only; titles can otherwise contain prompts,
-//! provider names or private paths. Other OSC operations pass through.
+//! provider names or private paths. Viewers omit terminal string operations.
 use std::io::{self, Write};
 
 pub(super) struct Title {
     label: String,
     state: State,
+    watching: bool,
     glyph: [u8; 16],
     used: usize,
 }
@@ -22,6 +23,8 @@ enum State {
     StackArg,
     Title,
     End,
+    OmitString { osc: bool },
+    OmitEscape,
 }
 
 pub(super) fn activity(prefix: &[u8]) -> Option<char> {
@@ -74,9 +77,16 @@ impl Title {
         Self {
             label,
             state: State::Text,
+            watching: false,
             glyph: [0; 16],
             used: 0,
         }
+    }
+
+    pub(super) fn viewer(label: &str) -> Self {
+        let mut title = Self::new(format!("Watching · input disabled / {label}"));
+        title.watching = true;
+        title
     }
 
     pub fn set(&self, out: &mut impl Write) -> io::Result<()> {
@@ -108,7 +118,25 @@ impl Title {
                 }
                 continue;
             }
+            // ESC interrupts a string even when it isn't followed by ST.
+            // Reprocess the new control, including any display operands.
+            if matches!(self.state, OmitEscape) && byte != b'\\' {
+                self.state = Escape;
+            }
             self.state = match (self.state, byte) {
+                // A second terminal should not inherit clipboard, hyperlink,
+                // image or title operations from the writer. Keep no payload,
+                // even when one operation spans many reads.
+                (Escape, b']' | b'P' | b'_' | b'^' | b'X') if self.watching => {
+                    // The removed ESC would cancel an unfinished display
+                    // sequence, possibly already sent in a previous read.
+                    out.write_all(b"\x18")?;
+                    OmitString { osc: byte == b']' }
+                }
+                (OmitString { osc: true }, 7) | (OmitString { .. }, 0x18 | 0x1a) => Text,
+                (OmitString { .. }, 0x1b) => OmitEscape,
+                (OmitString { .. }, _) => self.state,
+                (OmitEscape, b'\\') => Text,
                 (Escape, b']') => Osc,
                 (Escape, b'[') => Csi,
                 (Csi, b'2') => Two,
@@ -180,6 +208,40 @@ impl Title {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watch_omits_terminal_strings_without_losing_adjacent_display_bytes() {
+        let stream = b"before\x1b]52;c;YWJj\x07\x1bPfoo\x07bar\x1b\\\x1b]2;private\x1b\\\x1b_Gimage\x1b\\\x1b]8;;url\x1b\\label\x1b]8;;\x07\x1b]52;c;cancel\x18\x1b]0;unfinished\x1b[31mafter";
+        for width in 1..=stream.len() {
+            let mut title = Title::viewer("work / LIVE");
+            let mut out = Vec::new();
+            title.set(&mut out).unwrap();
+            for part in stream.chunks(width) {
+                title.forward(part, &mut out).unwrap();
+            }
+            out.retain(|&b| b != 0x18);
+            assert_eq!(
+                out,
+                "\x1b]2;Watching · input disabled / work / LIVE | Bay\x07beforelabel\x1b[31mafter"
+                    .as_bytes()
+            );
+        }
+    }
+
+    #[test]
+    fn watch_preserves_display_controls_when_strings_interrupt_or_are_interrupted() {
+        let stream = b"a\x1b[31;\x1b]0;title\x07visible\x1b]52;c;x\x1b7xx\x1b]0;title\x1b8!\x1b]0;x\x1b(0\x1b(B";
+        for split in 0..=stream.len() {
+            let mut title = Title::viewer("work");
+            let mut out = Vec::new();
+            title.forward(&stream[..split], &mut out).unwrap();
+            title.forward(&stream[split..], &mut out).unwrap();
+            assert!(out.ends_with(b"\x1b(0\x1b(B"));
+            let mut display = vt100::Parser::default();
+            display.process(&out);
+            assert_eq!(display.screen().contents(), "avisible!x");
+        }
+    }
 
     #[test]
     fn titles_keep_distinct_labels_across_arbitrary_fragmentation() {
