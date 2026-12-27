@@ -4842,8 +4842,15 @@ journal and its staging receipt, without opening the offered content.
 ```sh
 bay observe --id "$sender" --staged "$exchange"
 bay catalog query --id "$sender" --timeline --sample staged
+bay catalog staged "$exchange" --id "$sender"
 bay catalog rebuild --defra --id "$sender" -n
 ```
+
+`catalog staged` finds the last matching signed observation even if later
+samples omit the exchange. `sequence` and `observed_at_ms` describe that
+sample; `cursor` is the journal position checked. Add `--defra` to require
+the sender's private projection to match, not to update it. Missing
+evidence is not a rejection. No query contacts the recipient.
 
 Use this sample alone. A pending offer, wrong sender or missing proof
 cannot add an observation. A staged offer can later expire, be cancelled

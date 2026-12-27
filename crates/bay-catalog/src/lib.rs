@@ -160,6 +160,10 @@ pub enum Error {
         "no verified Restore observation for that workspace and receipt; check bay checkpoint receipts on the original host"
     )]
     ReceiptMissing,
+    #[error(
+        "no signed staging observation for this sender and exchange; check bay peer list on the original host"
+    )]
+    StagingMissing,
     #[error("conflicting observations for this Restore receipt; inspect the original history")]
     ReceiptConflict,
     #[error(
@@ -175,7 +179,7 @@ pub enum Error {
     )]
     RebuildOutput,
     #[error(
-        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged] [--limit 1..100] [--since TOKEN] [--defra] [--json] | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra] | catalog receipt UUID --id WORKSPACE_UUID [--defra] | catalog anchor [--at SEQUENCE | --check] [--defra] | catalog rebuild --defra [--id UUID] [--dry-run | --confirm PLAN] [--json]"
+        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged] [--limit 1..100] [--since TOKEN] [--defra] [--json] | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra] | catalog receipt UUID --id WORKSPACE_UUID [--defra] | catalog staged EXCHANGE_UUID --id SENDER_UUID [--defra] | catalog anchor [--at SEQUENCE | --check] [--defra] | catalog rebuild --defra [--id UUID] [--dry-run | --confirm PLAN] [--json]"
     )]
     Usage,
 }
@@ -204,6 +208,14 @@ enum Action {
         #[arg(long)]
         id: String,
         receipt: String,
+        #[arg(long)]
+        defra: bool,
+    },
+    /// Last signed staging observation, not a recipient decision.
+    Staged {
+        #[arg(long)]
+        id: String,
+        exchange: String,
         #[arg(long)]
         defra: bool,
     },
@@ -301,6 +313,11 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     };
     match cli.action {
         Action::Query(options) => query::run(root, options),
+        Action::Staged {
+            id,
+            exchange,
+            defra,
+        } => print_record(&query::staged(root, &id, &exchange, defra)?),
         Action::Receipt { id, receipt, defra } => {
             print_record(&query::receipt(root, &id, &receipt, defra)?)
         }

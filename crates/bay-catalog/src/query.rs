@@ -366,6 +366,59 @@ pub(crate) struct PointReport {
     verified_point: journal::VerifiedPoint,
 }
 
+fn lookup(
+    root: &Path,
+    workspace: &str,
+    target: journal::Lookup<'_>,
+    project: bool,
+) -> Result<(u64, journal::Observation)> {
+    let id = journal::parse_id(workspace)?;
+    let mut snapshot = journal::replay(
+        root,
+        project,
+        Some(id),
+        Some(journal::Selection {
+            lookup: Some(target),
+            ..Default::default()
+        }),
+    )?;
+    if project {
+        defra::verify(root, &snapshot, Some(id))?;
+    }
+    let row = snapshot.latest.remove(&id).ok_or(match target {
+        journal::Lookup::Receipt(_) => Error::ReceiptMissing,
+        journal::Lookup::Point(..) => Error::PointMissing,
+        journal::Lookup::Staged(_) => Error::StagingMissing,
+    })?;
+    Ok((snapshot.cursor, row))
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub(crate) struct StagedReport {
+    workspace: Uuid,
+    cursor: u64,
+    sequence: u64,
+    observed_at_ms: u64,
+    staged: String,
+}
+
+pub(crate) fn staged(
+    root: &Path,
+    workspace: &str,
+    exchange: &str,
+    project: bool,
+) -> Result<StagedReport> {
+    journal::parse_id(exchange)?;
+    let (cursor, row) = lookup(root, workspace, journal::Lookup::Staged(exchange), project)?;
+    Ok(StagedReport {
+        workspace: row.id,
+        cursor,
+        sequence: row.sequence,
+        observed_at_ms: row.observed_at_ms,
+        staged: row.staged.ok_or(Error::Integrity)?,
+    })
+}
+
 pub(crate) fn checkpoint(
     root: &Path,
     workspace: &str,
@@ -373,27 +426,19 @@ pub(crate) fn checkpoint(
     point: &str,
     project: bool,
 ) -> Result<PointReport> {
-    let id = journal::parse_id(workspace)?;
     journal::parse_id(history)?;
     if point != "origin" {
         journal::parse_id(point)?;
     }
-    let mut snapshot = journal::replay(
+    let (cursor, row) = lookup(
         root,
+        workspace,
+        journal::Lookup::Point(history, point),
         project,
-        Some(id),
-        Some(journal::Selection {
-            checkpoint: Some((history, point)),
-            ..Default::default()
-        }),
     )?;
-    if project {
-        defra::verify(root, &snapshot, Some(id))?;
-    }
-    let row = snapshot.latest.remove(&id).ok_or(Error::PointMissing)?;
     Ok(PointReport {
-        workspace: id,
-        cursor: snapshot.cursor,
+        workspace: row.id,
+        cursor,
         sequence: row.sequence,
         observed_at_ms: row.observed_at_ms,
         verified_point: row.verified_point.ok_or(Error::Integrity)?,
@@ -406,24 +451,11 @@ pub(crate) fn receipt(
     receipt: &str,
     project: bool,
 ) -> Result<ReceiptReport> {
-    let id = journal::parse_id(workspace)?;
     journal::parse_id(receipt)?;
-    let mut snapshot = journal::replay(
-        root,
-        project,
-        Some(id),
-        Some(journal::Selection {
-            receipt: Some(receipt),
-            ..Default::default()
-        }),
-    )?;
-    if project {
-        defra::verify(root, &snapshot, Some(id))?;
-    }
-    let row = snapshot.latest.remove(&id).ok_or(Error::ReceiptMissing)?;
+    let (cursor, row) = lookup(root, workspace, journal::Lookup::Receipt(receipt), project)?;
     Ok(ReceiptReport {
-        workspace: id,
-        cursor: snapshot.cursor,
+        workspace: row.id,
+        cursor,
         sequence: row.sequence,
         observed_at_ms: row.observed_at_ms,
         verified_receipt: row.verified_receipt.ok_or(Error::Integrity)?,
@@ -459,8 +491,7 @@ fn query(root: &Path, options: &Options) -> Result<Report> {
             at_ms: options.at_ms,
             since,
             anchor: false,
-            receipt: None,
-            checkpoint: None,
+            lookup: None,
             sample: options.sample,
             timeline_limit: options
                 .timeline

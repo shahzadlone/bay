@@ -669,6 +669,13 @@ impl Sample {
 
 // Pin the observation chain even for a filtered result with no matching rows.
 // This is a continuity check, not a new authority or a freshness guarantee.
+#[derive(Clone, Copy)]
+pub(crate) enum Lookup<'a> {
+    Receipt(&'a str),
+    Point(&'a str, &'a str),
+    Staged(&'a str),
+}
+
 #[derive(Default)]
 pub(crate) struct Selection<'a> {
     pub unapplied: bool,
@@ -679,8 +686,7 @@ pub(crate) struct Selection<'a> {
     pub at: Option<u64>,
     pub at_ms: Option<u64>,
     pub anchor: bool,
-    pub receipt: Option<&'a str>,
-    pub checkpoint: Option<(&'a str, &'a str)>,
+    pub lookup: Option<Lookup<'a>>,
     pub timeline_limit: Option<usize>,
     pub sample: Option<Sample>,
 }
@@ -696,8 +702,7 @@ pub(crate) fn replay(
     let at_ms = selection.as_ref().and_then(|s| s.at_ms);
     let historical = at.is_some() || at_ms.is_some();
     let anchoring = selection.as_ref().is_some_and(|s| s.anchor);
-    let receipt = selection.as_ref().and_then(|s| s.receipt);
-    let checkpoint = selection.as_ref().and_then(|s| s.checkpoint);
+    let lookup = selection.as_ref().and_then(|s| s.lookup);
     let timeline = selection.as_ref().and_then(|s| s.timeline_limit);
     let path = root.join(JOURNAL);
     let lock = match directory(&path, false) {
@@ -770,7 +775,7 @@ pub(crate) fn replay(
                 .is_none_or(|kind| kind.present(&record.observation));
         if let Some(scope) = selection
             .as_ref()
-            .filter(|_| !historical && !anchoring && receipt.is_none() && checkpoint.is_none())
+            .filter(|_| !historical && !anchoring && lookup.is_none())
         {
             let previous = since.filter(|(position, _)| *position == sequence);
             // Pin the last returned event if another matching event exists.
@@ -828,7 +833,12 @@ pub(crate) fn replay(
             }
             continue;
         }
-        if let Some((history, point)) = checkpoint {
+        if let Some(Lookup::Staged(exchange)) = lookup {
+            if record.observation.staged.as_deref() != Some(exchange) {
+                continue;
+            }
+        }
+        if let Some(Lookup::Point(history, point)) = lookup {
             let Some(found) = record
                 .observation
                 .verified_point
@@ -851,7 +861,7 @@ pub(crate) fn replay(
                 return Err(Error::PointConflict);
             }
         }
-        if let Some(wanted) = receipt {
+        if let Some(Lookup::Receipt(wanted)) = lookup {
             let Some(found) = record
                 .observation
                 .verified_receipt

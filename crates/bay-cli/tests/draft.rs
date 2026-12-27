@@ -2361,6 +2361,8 @@ ttl_seconds = 300
     let unrelated = f.ok(&["enroll", "other", "--empty", "--yes"]);
     assert_eq!(pending(a, &unrelated), serde_json::json!([]));
     let stage = ["observe", "--id", a, "--staged", exchange];
+    let find_stage = ["catalog", "staged", exchange, "--id", a];
+    f.bad(&find_stage);
     f.bad(&stage);
     f.bad(&["observe", "--id", &b, "--staged", exchange]);
     assert_eq!(pending(&b, a), serde_json::json!([]));
@@ -2394,6 +2396,15 @@ ttl_seconds = 300
     ];
     let history = f.json(&timeline);
     assert_eq!(history["observations"][0]["staged"], exchange);
+    let first = f.json(&find_stage);
+    assert_eq!(
+        first,
+        serde_json::json!({"staged":exchange,"workspace":a,"sequence":1,"cursor":1,"observed_at_ms":history["observations"][0]["observed_at_ms"]})
+    );
+    f.bad(&["catalog", "staged", exchange, "--id", &b]);
+    f.bad(&["catalog", "staged", &b, "--id", a]);
+    f.bad(&["catalog", "staged", "private", "--id", a]);
+    f.bad(&["catalog", "staged", exchange]);
     assert_eq!(history["cursor"], 1);
     for forbidden in [
         &b[..],
@@ -2495,6 +2506,12 @@ ttl_seconds = 300
     f.ok(&["observe", "--id", a]);
     let after = f.json(&timeline);
     assert_eq!(after["observations"][1]["staged"], exchange);
+    let last = f.json(&find_stage);
+    assert_eq!(
+        (last["sequence"].as_u64(), last["cursor"].as_u64()),
+        (Some(2), Some(3))
+    );
+    assert!(!last.to_string().contains(receipt));
     assert!(!after.to_string().contains("received"));
     assert!(!after.to_string().contains(receipt));
     if live {

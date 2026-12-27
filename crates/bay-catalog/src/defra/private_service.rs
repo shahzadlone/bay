@@ -463,7 +463,10 @@ fn private_defra_scoped_projection() -> Result<()> {
         let one = journal::read(root, true, Some(sender))?;
         let preview = preview(root, &one)?;
         assert_eq!((preview.missing, preview.missing_staged), (1, 1));
+        let find = |project| crate::query::staged(root, &sender.to_string(), &staged, project);
+        assert!(matches!(find(true), Err(Error::Stale)));
         assert_eq!(rebuild(root, &one, Some(&preview.plan_id))?, 1);
+        assert_eq!(find(false)?, find(true)?);
         let report = serde_json::to_value(crate::coverage(root, &[sender], u64::MAX, true)?)?;
         assert_eq!(report["members"][0]["staged"], staged);
         crate::query::check_unprojected_tail(root, id)?;

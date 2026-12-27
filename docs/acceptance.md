@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Staged exchange lookup (Partial).** Linux debug
+`20ee6d808173a5c6fc7e1337a1f0fed789f78a6b17ff195d6d22383377643bb7`.
+Four catalog tests, nine CLI integration cases and both private DefraDB
+projection passes succeeded. Sender lookup returned sequence 2 at cursor
+3 without exposing the recipient's Restore receipt. Wrong sender, wrong
+exchange and missing projection were refused. The private result matched
+local evidence after scoped rebuild. This is not a remote inbox check.
+
 **W4 · Console countdown review (Partial).** Linux debug
 `75809b3e4e4891fbe29091f4da8b30b7391dba2c19fdd769385a8a5da91afaaa`.
 `rust-grace.py` exercised the action picker, cancellation, an intervening

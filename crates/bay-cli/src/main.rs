@@ -270,6 +270,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay catalog anchor [--at SEQUENCE | --check] [--defra]   save a signed head or compare one from stdin
   bay catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra]   last checkpoint verification
   bay catalog receipt UUID --id WORKSPACE_UUID [--defra]   last verified Restore observation
+  bay catalog staged EXCHANGE_UUID --id SENDER_UUID [--defra]   last observed staging, not delivery
   bay catalog rebuild --defra [--id UUID] [-n | --confirm PLAN]   preview or submit missing observations
   bay keygen FILE
   bay verify --key KEY [--sha256 DIGEST] [--receipt] ARCHIVE
