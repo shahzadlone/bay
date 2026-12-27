@@ -8025,8 +8025,19 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     assert_eq!(f.json(&["entry", "status"])["pi"], recovered);
     assert_eq!(fs::read_dir(&history).unwrap().count(), 4);
     let receipts = f.json(&["checkpoint", "receipts"]);
+    assert_eq!(restored["receipt"], receipts[0]["id"]);
+    let undo_args = restored["undo_preview"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("bay ")
+        .unwrap();
+    assert_eq!(
+        f.json(&undo_args.split_whitespace().collect::<Vec<_>>())["undo"],
+        restored["receipt"]
+    );
     let plan = f.json(&both);
     let same = f.json(&[&both[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
+    assert!(same.get("receipt").is_none() && same.get("undo_preview").is_none());
     assert_eq!(same["files_restored"], false);
     assert_eq!(same["selected"], recovered);
     assert_eq!(same["imported"], plan["new_id"]);

@@ -6,6 +6,18 @@
 
 ## Development checks outside the frozen kit
 
+**D2/D5 · Everything and Undo (Partial).** Linux debug
+`83dfa62b95e7f834ab208dbbc4975c5353a1323afa1b1e78167aa6dac69f0278`.
+`rust-palette.py` case `mixed_history` confirmed no receipt for matching
+files at 60×12, then reviewed a changed Draft and used the displayed
+file Undo at 210×42. Both the original selection and imported journal
+survived. Live and Draft CLI runs with `/dev/full` recovered the new
+ID and Undo receipt. In a disposable 160×42 Live History PTY, break at
+`bay::actions::restored_receipt`, withhold `history/` and continue.
+The import result page showed the journal ID, reopen and no-replay
+instructions before any refresh. Returning history revealed one receipt.
+Synthetic Pi-format journals only.
+
 **D2 · Checkpoint output loss (Partial).** Linux debug
 `672068a4d6f26d4376c96589d28083e08f2763e7fbeac5f0c2ea7cc02f8a64bf`.
 In a disposable Process Draft, redirect stdout to `/dev/full` for plain,

@@ -1395,6 +1395,21 @@ def mixed_history(bay, base, env, run):
         ui.step(ENTER, b'Private Draft only', b'other key')
         ui.step(ESC, b'Cancelled')
         assert before == run('checkpoint', 'list', '--id', ident)
+        marker.write_text('later work')
+        ui.resize(210, 42)
+        ui.step(b'R', b'BAY / History   2/3', saved, b'Enter details')
+        ui.step(b'rj', b'> Everything')
+        ui.step(ENTER, b'DRAFT: replace private project', b'Y confirm restore')
+        ui.step(b'Y', b'Restored files.', b'New (not selected)')
+        assert marker.read_text() == 'before' and selection == run('entry', 'status', '--id', ident)
+        changed = json.loads(run('checkpoint', 'receipts', '--id', ident))[0]
+        preview = f"bay restore --undo {changed['id']} -n --id {ident.decode()}"
+        frame = ui.step(ENTER, b'Undo files only:', preview.encode(), BACK)
+        assert b'private-canary' not in frame
+        undo = preview.split()[1:]
+        review = json.loads(run(*undo))
+        run('restore', '--undo', changed['id'], '--id', ident, '--confirm', review['plan_id'])
+        assert marker.read_text() == 'later work' and len(list(sessions.rglob('*.jsonl'))) == 3
     finally:
         ui.abort()
 

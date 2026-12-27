@@ -20,6 +20,8 @@ pub(crate) enum Error {
     PinsDisabled,
     #[error("busy: {0:?}")]
     Busy(std::path::PathBuf),
+    #[error("Imported conversation {id}. {outcome}")]
+    ImportCommitted { id: String, outcome: String },
     #[error(
         "Conversation ID occupied or reserved: {id}\nPreserve the journal, sidecars and recovered note.\n{guidance}\nAn occupied ID does not prove a complete import or file restore."
     )]

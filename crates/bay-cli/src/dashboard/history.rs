@@ -970,6 +970,13 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                             }
                             " Import refused: check the existing conversation".into()
                         }
+                        Err(e @ crate::Error::ImportCommitted { .. }) => {
+                            pager(
+                                "Restore / Import committed",
+                                &e.to_string().escape_debug().to_string(),
+                            )?;
+                            return Ok(());
+                        }
                         Err(e) => format!(" Restore failed: {e}"),
                     };
                 }
@@ -983,7 +990,18 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                         Err(_) => " Pin review failed. Check settings and refresh.".into(),
                     };
                 }
-                let mut next = load()?;
+                let mut next = match load() {
+                    Ok(next) => next,
+                    Err(error) => {
+                        if !message.is_empty() {
+                            pager(
+                                "History / Result before refresh failed",
+                                &message.escape_debug().to_string(),
+                            )?;
+                        }
+                        return Err(error);
+                    }
+                };
                 let requested = match key.code {
                     KeyCode::Char('f') => Some(Filter::Cause),
                     KeyCode::Char('P') => Some(Filter::Protected),

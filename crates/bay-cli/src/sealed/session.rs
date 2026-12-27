@@ -197,7 +197,17 @@ impl Operation {
     pub(crate) fn run(self, root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         if matches!(self, Self::Restore) {
             let opts = Restore::try_parse_from(args)?;
-            return actions::output(&opts.reviewed(root, ws, None)?);
+            let result = opts.reviewed(root, ws, None)?;
+            if opts.review.confirm.is_none() {
+                return actions::output(&result);
+            }
+            use std::io::Write;
+            let mut out = std::io::stdout().lock();
+            return writeln!(out, "{}", serde_json::to_string_pretty(&result)?)
+                .and_then(|()| out.flush())
+                .map_err(|_| Error::Refused(format!(
+                    "Conversation import committed but output failed. Do not repeat. Result: {result}"
+                )));
         }
         let verify = matches!(self, Self::Verify)
             .then(|| Verify::try_parse_from(&args[1..]))
@@ -866,6 +876,7 @@ impl Custody<'_> {
             .as_ref()
             .map(|review| actions::restore_capture(ws, cfg, review));
         bay_entry::import_snapshot(ws, &data, kind, &cwd, &new_id).map_err(import_error)?;
+        let mut result = json!({"imported":new_id,"selected":current,"files_restored":replace});
         if let Some(files) = files {
             bay_history::restore_reviewed(
                 ws,
@@ -873,12 +884,25 @@ impl Custody<'_> {
                 &files.changes,
                 actions::restore_policy(cfg, capture.as_ref().unwrap()),
             )
-            .map_err(|error| {
-                Error::Refused(format!(
-                    "Imported conversation {new_id}; project restore failed: {error}"
-                ))
+            .map_err(|error| Error::ImportCommitted {
+                id: new_id.clone(),
+                outcome: format!("Project restore unconfirmed: {error}. Do not repeat. Check bay checkpoint receipts --id {}.{}", cfg.id,
+                    if cfg.workspace.original().is_some() { " Reopen the Live folder before continuing." } else { "" }),
             })?;
+            if replace {
+                let receipt = actions::restored_receipt(ws, cfg, &files.changes, "Restore")
+                    .map_err(|error| Error::ImportCommitted {
+                        id: new_id.clone(),
+                        outcome: error.to_string(),
+                    })?;
+                result["undo_preview"] =
+                    json!(format!("bay restore --undo {receipt} -n --id {}", cfg.id));
+                result["receipt"] = json!(receipt);
+                if cfg.workspace.original().is_some() {
+                    result["notice"] = json!("Reopen the replaced Live folder before continuing.");
+                }
+            }
         }
-        Ok(json!({"imported":new_id,"selected":current,"files_restored":replace}))
+        Ok(result)
     }
 }

@@ -408,12 +408,13 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path, point: &Point) -> Resu
         return Ok(format!(" Fork (chat selected): {new_bay}"));
     }
     let imported = super::text(&result, "imported");
-    let prefix = if !files {
-        ""
-    } else if result["files_restored"] == true {
-        "Restored files. "
-    } else {
-        "Files unchanged. "
-    };
+    if result["files_restored"] == true {
+        let notice = result["notice"].as_str().unwrap_or("Restored files.");
+        let preview = super::text(&result, "undo_preview");
+        return Ok(format!(
+            " {notice} New (not selected): {imported}. Undo files only: {preview}"
+        ));
+    }
+    let prefix = if files { "Files unchanged. " } else { "" };
     Ok(format!(" {prefix}New (not selected): {imported}"))
 }

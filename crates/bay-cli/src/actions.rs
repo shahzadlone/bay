@@ -233,6 +233,43 @@ pub(crate) fn restore_policy<'a>(
     }
 }
 
+// Caller holds the stopped workspace lock. Only a changed tree appends
+// a receipt, and receipts() returns the newest first, including for Undo.
+pub(crate) fn restored_receipt(
+    ws: &Path,
+    cfg: &Config,
+    plan: &bay_history::Preview,
+    operation: &str,
+) -> Result<String> {
+    let target = restore_destination(cfg);
+    let missing = |reason: &str| {
+        Error::Refused(format!(
+            "{operation} committed to {target} {reason}. Do not repeat the confirmation. Check bay checkpoint receipts --id {}",
+            cfg.id
+        ))
+    };
+    let receipts =
+        bay_history::receipts(ws).map_err(|e| missing(&format!("Receipt unavailable: {e}")))?;
+    receipts
+        .into_iter()
+        .next()
+        .filter(|r| {
+            r.history_id == plan.history_id
+                && r.before_sha256 == plan.before_sha256
+                && r.after_sha256 == plan.after_sha256
+        })
+        .map(|r| r.id)
+        .ok_or_else(|| missing("The latest receipt does not match"))
+}
+
+fn restore_destination(cfg: &Config) -> &'static str {
+    if cfg.workspace.original().is_some() {
+        "Live original. Reopen the replaced folder before continuing."
+    } else {
+        "private Draft."
+    }
+}
+
 fn restore_result(
     ws: &Path,
     cfg: &Config,
@@ -278,39 +315,17 @@ fn restore_result(
     }
 
     let operation = if undo { "Undo" } else { "Restore" };
-    let target = if cfg.workspace.original().is_some() {
-        "Live original. Reopen the replaced folder before continuing."
-    } else {
-        "private Draft."
-    };
-    let missing = |reason: &str| {
-        Error::Refused(format!(
-            "{operation} committed to {target} {reason}. Do not repeat the confirmation. Check bay checkpoint receipts --id {}",
-            cfg.id
-        ))
-    };
-
-    // The stopped workspace lock is still held. Only a changed tree appends
-    // a receipt, and receipts() returns the newest first, including for Undo.
-    let receipts =
-        bay_history::receipts(ws).map_err(|e| missing(&format!("Receipt unavailable: {e}")))?;
-    let receipt = receipts
-        .first()
-        .filter(|r| {
-            r.history_id == plan.history_id
-                && r.before_sha256 == plan.before_sha256
-                && r.after_sha256 == plan.after_sha256
-        })
-        .ok_or_else(|| missing("The latest receipt does not match"))?;
+    let target = restore_destination(cfg);
+    let receipt = restored_receipt(ws, cfg, plan, operation)?;
     let mut out = std::io::stdout().lock();
     describe(&mut out)
-        .and_then(|()| writeln!(out, "Receipt: {}", receipt.id))
-        .and_then(|()| writeln!(out, "Preview Undo: bay restore --undo {} -n --id {}", receipt.id, cfg.id))
+        .and_then(|()| writeln!(out, "Receipt: {receipt}"))
+        .and_then(|()| writeln!(out, "Preview Undo: bay restore --undo {receipt} -n --id {}", cfg.id))
         .and_then(|()| out.flush())
         .map_err(|_| {
             Error::Refused(format!(
                 "{operation} committed to {target} Output failed. Do not repeat the confirmation. Receipt: {}. Preview Undo: bay restore --undo {} -n --id {}",
-                receipt.id, receipt.id, cfg.id
+                receipt, receipt, cfg.id
             ))
         })
 }

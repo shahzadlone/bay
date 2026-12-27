@@ -211,6 +211,16 @@ History also supports scoped Save, Restore, conversation recovery and Undo at 60
 
 With **Everything** (`restore --include-session`), if the project already matches, Bay imports a new conversation but does not replace files or create a new Undo receipt. `files_restored` reports actual replacement, not whether you requested it. The current conversation selection stays unchanged.
 
+When `files_restored` is true, use `undo_preview` to review reversing
+the file change identified by `receipt`. **Undo changes only files**:
+it leaves the imported journal in place. Reopen the replaced folder in
+Live Mode first. In History press **Enter** for the full notice. If
+stdout fails after import, stderr reports the committed result; do not
+import again to recover the ID.
+If the file step or receipt check fails after import, History shows the
+imported ID before returning to the library. Check the project and
+`bay checkpoint receipts --id UUID` before deciding how to recover.
+
 New registrations keep a UUID marker in `$BAY_HOME/registrations` separate from the workspace. If a marked directory disappears, Bay refuses automatic selection, listing and reinitialization rather than silently selecting an ancestor or starting fresh. Check the storage mount and restore the missing directory. If another workspace has a damaged configuration, use the intact workspace’s full lowercase UUID, for example `bay emergency-stop --id UUID` or `bay checkpoint list --id UUID`. Name lookup still needs readable sibling configurations. A missing registered UUID never selects a legacy VM. Keep the whole registry together: markers are not backups and cannot detect loss of both copies or directories that predate registration tracking.
 
 For a registry created before tracking, stop any unmarked workspaces and run `bay registry backfill -n`. Compare the listed UUIDs, names and generations with your independent inventory. `bay registry backfill --confirm PLAN_ID` adds missing markers for intact workspaces only. Discovery never backfills them. A marker cannot identify a workspace that was already missing at the time of review.
