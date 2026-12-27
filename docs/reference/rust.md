@@ -316,6 +316,12 @@ A connection menu ignores input while the terminal reports it is unfocused. To a
 
 **What settings produced this checkpoint?** In `bay -i`, press **h**, select a point and press **Enter**. **At capture** shows Live or Draft, the barrier and the approved generation. `bay checkpoint list` returns the same `provenance` record, including the image SHA-256 when applicable, a digest of ordered profile pins (`profile_set` in `bay manifest`), and the SHA-256 of the exact approved `bay.lock` bytes. Pending edits to `bay.toml` are not approved settings. Earlier points without this evidence stay **not recorded**. These are historical fingerprints, not a copy of your configuration. Restoring files does not restore permissions, switch barriers or reactivate old profiles. See [upgrade and rollback](#rehearse-an-upgrade-and-rollback) before upgrading an existing history.
 
+**Does that still match?** **Now approved** compares the lock and ordered
+profile pins separately when you open Details. A rename can change the lock
+even when the pins still match. This does not check installed file contents.
+If another terminal changed the selected generation, the comparison is
+unavailable; return to the workspace list and refresh with **R**.
+
 **Stop and save are different.** On a Linux Process Draft, `bay stop` freezes the workload and flushes regular files and directories in the private home and project before reporting success. With Manual checkpoints this still happens, but no point is added. With the default policy the Stop checkpoint covers the project, **not** the private home. A large home or slow disk can make Stop take longer. In Live Mode without a checkpoint, the original folder remains your responsibility.
 
 If a flush or required save fails, the supervisor resumes the workload. Check status, fix unreadable files or storage problems and retry. A finished batch cannot be resumed; check its result before rerunning it. If confirmation is lost, inspect status and history first. **Emergency Stop** bypasses the normal save and file flush. No Stop can recover an editor buffer never written to disk, guarantee application consistency or protect against loss of the storage device.

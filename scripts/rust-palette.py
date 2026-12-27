@@ -2151,6 +2151,24 @@ def profile_settings(bay, base, env, run):
                         published, new, plain=plain)
         assert frame.index(published) < frame.index(new)
         assert new not in inspect(fixed, b'pinned', published, plain=plain)
+    run('checkpoint', '--id', fixed)
+    for stage in ('unchanged', 'stale', 'renamed'):
+        ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', fixed)
+        try:
+            ui.resize(125, 44)
+            ui.step(None, QUIT)
+            ui.step(b'h', b'1/2')
+            if stage == 'stale':
+                run('rename', 'fixed-renamed', '--id', fixed)
+                frame = ui.step(ENTER, b'Current settings unavailable')
+                assert b'Now approved:' not in frame
+            else:
+                expected = b'Lock: match' if stage == 'unchanged' else b'Lock: different'
+                frame = ui.step(ENTER, expected, b'Profile pins: match')
+                assert frame.index(b'Approved lock SHA-256:') < frame.index(b'Now approved:')
+            assert src.name.encode() not in frame
+        finally:
+            ui.abort()
     lock = Path(env['BAY_HOME']) / 'workspaces' / follower.decode() / 'bay.lock'
     original = lock.read_bytes()
     try:

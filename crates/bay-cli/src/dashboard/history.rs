@@ -591,7 +591,30 @@ fn inputs(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<String> 
     Ok(content)
 }
 
-fn inspect(p: &Point, mut summary: String) -> Result<()> {
+fn approved_comparison(
+    root: &Path,
+    row: &Value,
+    record: &bay_history::Provenance,
+) -> Result<String> {
+    let (cfg, lock) = super::current_source(root, row)?;
+    let mode = if cfg.workspace.original().is_some() {
+        "Live"
+    } else {
+        "Draft"
+    };
+    let lock_matches = crate::config::digest_source(&lock) == record.lock_sha256;
+    let pins_match = crate::config::digest(&cfg.pins)? == record.profile_set_sha256;
+    let comparison = |same| if same { "match" } else { "different" };
+    Ok(format!(
+        "Now approved: {mode} / {} · generation {}\nLock: {} · Profile pins: {}\n",
+        cfg.barrier.kind,
+        cfg.generation,
+        comparison(lock_matches),
+        comparison(pins_match)
+    ))
+}
+
+fn inspect(root: &Path, row: &Value, p: &Point, mut summary: String) -> Result<()> {
     writeln!(
         summary,
         "\nUnix time {} (seconds)\nEvent: {}\nCoverage: {}\nConsistency: {}\nLogical bytes: {}",
@@ -628,7 +651,12 @@ fn inspect(p: &Point, mut summary: String) -> Result<()> {
         if let Some(image) = &record.image_sha256 {
             writeln!(summary, "Image SHA-256: {image}").unwrap();
         }
-        writeln!(summary,"Profile set SHA-256: {}\nApproved lock SHA-256: {}\nFor comparison only. Restore does not adopt these settings.",record.profile_set_sha256,record.lock_sha256).unwrap();
+        writeln!(summary,"Profile set SHA-256: {}\nApproved lock SHA-256: {}",record.profile_set_sha256,record.lock_sha256).unwrap();
+        match approved_comparison(root, row, record) {
+            Ok(comparison) => summary.push_str(&comparison),
+            Err(_) => summary.push_str("Current settings unavailable. Refresh the workspace list.\n"),
+        }
+        summary.push_str("For comparison only. Restore does not adopt these settings.\n");
     } else {
         summary.push_str("Deployment at capture: not recorded\n");
     }
@@ -927,6 +955,8 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             }
             KeyCode::Enter => {
                 inspect(
+                    root,
+                    row,
                     &points[at],
                     summary(&points[at], row["mode"] == "original", &message),
                 )?;

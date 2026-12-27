@@ -458,18 +458,22 @@ impl Drop for Screen {
 }
 
 fn current(root: &Path, row: &Value) -> Result<Config> {
+    current_source(root, row).map(|(config, _)| config)
+}
+
+fn current_source(root: &Path, row: &Value) -> Result<(Config, String)> {
     let base = root.join("workspaces");
     store::private(&base)?;
     let ws = base.join(text(row, "id"));
     store::private(&ws)?;
-    let cfg = config::load(root, &ws)?;
+    let (cfg, source) = config::load_source(root, &ws)?;
     require!(
         row["generation"] == cfg.generation
             && row["name"] == cfg.name
             && row.get("owner").is_none_or(|owner| owner == &cfg.owner),
         "Workspace changed; review the refreshed row"
     );
-    Ok(cfg)
+    Ok((cfg, source))
 }
 
 type Observation = (String, Option<String>);
