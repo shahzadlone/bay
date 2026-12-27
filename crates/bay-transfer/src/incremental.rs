@@ -259,28 +259,12 @@ fn publish_checked(
     initial: std::fs::Metadata,
     expected: Option<&str>,
 ) -> Result<()> {
-    use std::os::unix::fs::MetadataExt;
-    let mut file = output.publish_open(staged)?;
-    let revision = file.metadata()?;
-    // Publishing changes ctime. Compare the content stamp across the
-    // rename, then use the complete published revision for the path check.
-    if initial.len() != revision.len()
-        || initial.modified()? != revision.modified()?
-        || initial.mode() != revision.mode()
-    {
-        return Err(Error::BackupChanged);
-    }
-    // A same-length overwrite can preserve mtime. Bind the receipt to
-    // the published bytes, not just the metadata observed after rename.
-    if let Some(pin) = expected {
-        file.rewind()?;
-        let mut hash = Sha256::new();
-        let count = io::copy(&mut (&file).take(initial.len()), &mut hash)?;
-        if count != initial.len() || format!("{:x}", hash.finalize()) != pin {
-            return Err(Error::BackupChanged);
-        }
-    }
-    crate::PublishedBackup { file, revision }.check_path(dest)
+    crate::PublishedBackup::check_publication(
+        output.publish_open(staged)?,
+        dest,
+        &initial,
+        expected,
+    )
 }
 
 // Drain literal runs directly from authenticated frames. An untrusted length

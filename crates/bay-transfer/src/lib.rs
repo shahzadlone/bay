@@ -77,6 +77,18 @@ pub enum Error {
     KeyDirectory,
     #[error("supply a different recovery key for the new backup")]
     UnchangedKey,
+    #[error(
+        "Rotated archive published but output failed. Recover its digest with `bay verify --receipt --key NEW_KEY ARCHIVE`."
+    )]
+    RotationOutput,
+    #[error(
+        "Rotated archive published; destination or durability uncertain. Check the output with the new key before retrying."
+    )]
+    RotationPublished,
+    #[error(
+        "backup rotation inputs or destination changed before publication; verify both keys and paths"
+    )]
+    RotationChanged,
     #[error("not a supported encrypted Bay archive")]
     Unsupported,
     #[error("materialize this incremental archive with its exact full base first")]
@@ -235,10 +247,43 @@ pub struct PublishedBackup {
 }
 
 impl PublishedBackup {
+    fn check_publication(
+        mut file: File,
+        dest: &Path,
+        initial: &std::fs::Metadata,
+        expected: Option<&str>,
+    ) -> Result<()> {
+        use std::io::Seek;
+        use std::os::unix::fs::MetadataExt;
+        let revision = file.metadata()?;
+        // Publishing changes ctime. Compare the content stamp across the
+        // rename, then use the complete published revision for the path check.
+        if initial.len() != revision.len()
+            || initial.modified()? != revision.modified()?
+            || initial.mode() != revision.mode()
+        {
+            return Err(Error::BackupChanged);
+        }
+        // A same-length overwrite can preserve mtime. Bind the receipt to
+        // the published bytes, not just the metadata observed after rename.
+        if let Some(pin) = expected {
+            file.rewind()?;
+            let mut hash = Sha256::new();
+            let count = io::copy(&mut (&file).take(initial.len()), &mut hash)?;
+            if count != initial.len() || format!("{:x}", hash.finalize()) != pin {
+                return Err(Error::BackupChanged);
+            }
+        }
+        Self { file, revision }.check_path(dest)
+    }
+
     pub fn check_path(&self, path: &Path) -> Result<()> {
+        Self::check_revision(&self.revision, path)
+    }
+
+    fn check_revision(initial: &std::fs::Metadata, path: &Path) -> Result<()> {
         use std::os::unix::fs::MetadataExt;
         let current = path.symlink_metadata()?;
-        let initial = &self.revision;
         if current.is_file()
             && current.nlink() == 1
             && current.dev() == initial.dev()
@@ -425,15 +470,23 @@ fn rekey(
     archive: &Path,
     dest: &Path,
     expected: Option<&str>,
-) -> Result<Inventory> {
+    receipt: bool,
+) -> Result<()> {
     use std::io::Seek;
-    use std::os::unix::fs::MetadataExt;
+    use std::os::{
+        fd::AsRawFd,
+        unix::fs::{MetadataExt, PermissionsExt},
+    };
     let old = storage::key(key)?;
     let new = storage::key(next)?;
     if *old == *new {
         return Err(Error::UnchangedKey);
     }
     let output = storage::Output::new(root, dest, false)?;
+    let parent = output.path().parent().ok_or(Error::Output)?;
+    let directory = File::open(parent)?;
+    let initial = directory.metadata()?;
+    let fixed = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
     let mut pinned = expected.map(|pin| pinned_wire(archive, pin)).transpose()?;
     let mut plain;
     let (before, input): (_, &mut dyn Read) = if let Some(wire) = &mut pinned {
@@ -448,18 +501,31 @@ fn rekey(
         Version::Incremental => return Err(Error::Incremental),
         _ => return Err(Error::Unsupported),
     }
-    output.check_space(before.len())?;
-    let mut tmp = output.temporary()?;
+    storage::check_space(&fixed, before.len())?;
+    let mut tmp = tempfile::NamedTempFile::new_in(&fixed)?;
+    tmp.as_file()
+        .set_permissions(std::fs::Permissions::from_mode(0o600))?;
     let writer = Sealer::new(&mut tmp, &new, source.version)?;
     source.reseal(writer)?;
     if let Some((wire, pin)) = pinned.zip(expected) {
         wire.check_digest(pin)?;
     }
     tmp.as_file().sync_all()?;
+    let staged = tmp.as_file().metadata()?;
     tmp.rewind()?;
     // Reopen the operator's key and verify the *new* file including its entire
     // workspace inventory. No plaintext recovery directory is necessary.
-    let verified = verify_stream(&mut tmp, &*storage::key(next)?)?;
+    let checking = storage::key(next)?;
+    let (verified, pin) = if receipt {
+        let mut wire = Wire {
+            file: &mut tmp,
+            hash: Sha256::new(),
+        };
+        let inventory = verify_stream(&mut wire, &checking)?;
+        (inventory, Some(format!("{:x}", wire.hash.finalize())))
+    } else {
+        (verify_stream(&mut tmp, &checking)?, None)
+    };
     let after = archive.symlink_metadata()?;
     if before.dev() != after.dev()
         || before.ino() != after.ino()
@@ -468,8 +534,49 @@ fn rekey(
     {
         return Err(Error::Changed);
     }
-    output.publish(tmp)?;
-    Ok(verified)
+    let current = parent.symlink_metadata()?;
+    if !current.is_dir()
+        || initial.dev() != current.dev()
+        || initial.ino() != current.ino()
+        || storage::Output::new(root, dest, false)?.path() != output.path()
+        || *storage::key(next)? != *new
+    {
+        return Err(Error::RotationChanged);
+    }
+    PublishedBackup::check_revision(&staged, tmp.path()).map_err(|_| Error::RotationChanged)?;
+    let file = tmp
+        .persist_noclobber(fixed.join(dest.file_name().ok_or(Error::Output)?))
+        .map_err(|e| e.error)?;
+    directory.sync_all().map_err(|_| Error::RotationPublished)?;
+    PublishedBackup::check_publication(file, dest, &staged, pin.as_deref())
+        .map_err(|_| Error::RotationPublished)?;
+    match pin {
+        Some(backup_sha256) => report(&BackupReceipt {
+            verified,
+            backup_sha256,
+        }),
+        None => report(&verified),
+    }
+    .map_err(|_| Error::RotationOutput)
+}
+
+#[test]
+fn rotation_receipt_rejects_overwritten_bytes_with_the_original_mtime() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut stage = tempfile::NamedTempFile::new_in(root.path())?;
+    stage.write_all(b"first")?;
+    let initial = stage.as_file().metadata()?;
+    let pin = format!("{:x}", Sha256::digest(b"first"));
+    let dest = root.path().join("archive");
+    let file = stage.persist_noclobber(&dest).map_err(|err| err.error)?;
+    std::fs::write(&dest, b"other")?;
+    file.set_modified(initial.modified()?)?;
+    assert_eq!(file.metadata()?.modified()?, initial.modified()?);
+    assert!(matches!(
+        PublishedBackup::check_publication(file, &dest, &initial, Some(&pin)),
+        Err(Error::BackupChanged)
+    ));
+    Ok(())
 }
 
 /// The caller owns private staging and no-clobber publication.
@@ -499,6 +606,8 @@ enum Command {
     /// Copy an encrypted backup, resuming a private local stage by ID.
     Transfer(resume::Args),
     Rekey {
+        #[arg(long)]
+        receipt: bool,
         #[arg(long)]
         key: PathBuf,
         #[arg(long)]
@@ -539,6 +648,7 @@ fn report(value: &impl Serialize) -> Result<()> {
     let mut out = io::stdout().lock();
     serde_json::to_writer(&mut out, value)?;
     writeln!(out)?;
+    out.flush()?;
     Ok(())
 }
 
@@ -588,14 +698,16 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             out,
             archive,
             sha256,
-        } => report(&rekey(
+            receipt,
+        } => rekey(
             root,
             &key,
             &new_key,
             &archive,
             &out,
             sha256.as_deref(),
-        )?),
+            receipt,
+        ),
         Command::Import {
             vm,
             key,

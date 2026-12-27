@@ -1370,6 +1370,23 @@ fn group_rekey_retains_membership_and_private_state() {
     let rotated = receipt("new", "rotated");
     assert_eq!(rotated["verified"], initial["verified"]);
     assert_ne!(rotated["backup_sha256"], pin);
+    let issued: Value = serde_json::from_str(&h.ok(&[
+        "rekey",
+        "--receipt",
+        "--key",
+        "old",
+        "--new-key",
+        "new",
+        "--sha256",
+        pin,
+        "--out",
+        "another",
+        "kit",
+    ]))
+    .unwrap();
+    assert_eq!(issued, receipt("new", "another"));
+    assert_eq!(issued["verified"], initial["verified"]);
+    assert_ne!(issued["backup_sha256"], rotated["backup_sha256"]);
     h.ok(&[
         "import",
         "--key",

@@ -135,6 +135,21 @@ def drill(bay, base, live, incremental):
         assert recovered['verified'] == receipt['verified']
         assert recovered['backup_sha256'] == hashlib.sha256(lost.read_bytes()).hexdigest() != digest
     assert digest == hashlib.sha256(archive.read_bytes()).hexdigest()
+    new_key = target / 'rotated.key'
+    cli('keygen', new_key)
+    rotate = ('rekey', '--key', key, '--new-key', new_key, '--receipt', archive, '--sha256', digest, '--out')
+    rotated = disk / 'rotated.bay'
+    line = cli(*rotate, rotated)
+    pin = json.loads(line)['backup_sha256']
+    assert pin == hashlib.sha256(rotated.read_bytes()).hexdigest() != digest
+    assert line == cli('verify', '--receipt', '--key', new_key, '--sha256', pin, rotated)
+    lost = disk / 'lost-rotation.bay'
+    with open('/dev/full', 'wb') as blocked:
+        cli(*rotate, lost, stdout=blocked, refuse='Rotated archive published but output failed')
+    assert json.loads(cli('verify', '--receipt', '--key', new_key, lost))['verified'] == json.loads(line)['verified']
+    archive.unlink()
+    key.unlink()
+    archive, key, digest = rotated, new_key, pin
     check = ('tool', 'verify', '--bundle', bundle, '--sha256', manifest)
     assert json.loads(cli(*check))['verified_artifacts'] == 2
     assert not (host / 'registry').exists()

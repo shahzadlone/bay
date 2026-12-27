@@ -1820,13 +1820,21 @@ The filesystem protects files, names, history, undo data and indexes under the r
 
 ```sh
 bay keygen "$keys/next"
-bay rekey --key "$keys/old" --new-key "$keys/next" --sha256 "$backup_sha256" --out "$disk/rotated.bay" "$disk/original.bay"
-bay verify --receipt --key "$keys/next" "$disk/rotated.bay"
+bay rekey --receipt --key "$keys/old" --new-key "$keys/next" --sha256 "$backup_sha256" --out "$disk/rotated.bay" "$disk/original.bay"
+bay verify --receipt --key "$keys/next" --sha256 "$rotated_sha256" "$disk/rotated.bay"
 # Use the new receipt's backup_sha256, not the old ciphertext digest.
 bay import --key "$keys/next" --sha256 "$rotated_sha256" --out "$disk/recovery-test" "$disk/rotated.bay"
 ```
 
 Bay authenticates the input and checks the new encrypted inventory before publishing. Rekey does not extract a plaintext directory, touch a registry, replace the old archive or delete either key. Old copies still open with the old key. Check a separate recovery before retiring them. Combine any deltas with the original base and key first. Transfer receipts, VM handoffs and loose sealed inputs are not converted. This does not encrypt the working directory or local checkpoint store.
+
+`--sha256` pins the input. `--receipt` returns `verified` and the
+**new** `backup_sha256` for individual and group archives. Bay rehashes
+the published ciphertext against the verified readback before printing
+the receipt. Store that pin separately as `rotated_sha256`.
+Without `--receipt` you get only the inventory. If output fails after
+publication, keep both keys and run `bay verify --receipt --key NEW_KEY
+ARCHIVE` on the new file. Do not rotate again just to recover a receipt.
 
 **Resume a local copy of a full encrypted backup.** Use an absolute, new output path in a private directory. Each invocation verifies the source; only missing ciphertext is copied. Use the returned `transfer_id` to resume with the same source, key and destination.
 

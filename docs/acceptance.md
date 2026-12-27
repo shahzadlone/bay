@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Published rotation receipts (Partial).** Linux debug
+`292b0c0708a2ccca28625a7f922fb9793b21230bf51620a3a17a6e62f21ce848`.
+Thirteen transfer cases and the group rekey case passed, including
+same-size replacement with restored mtime. In a delegated scope,
+`python3 -IBu scripts/rust-cold-git.py` rotated both full and recombined
+Live and Draft archives after removal of the source registry. Each
+receipt matched independent verification. Recovered a lost `/dev/full`
+reply, removed the old archive and key, then recovered the Git index,
+working files, private settings, history and tools in an offline Draft.
+Same host, not independent storage or hardware.
+
 **W4e · Duplicate display names (Partial).** Linux Iced debug
 `f2df068fd3b080aeed178eee0074d225ec2918eeb23a7ced49836837a2762a5b`.
 Under private Xvfb, send two rows with the same name and first UUID
