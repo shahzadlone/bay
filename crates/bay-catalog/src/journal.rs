@@ -29,6 +29,31 @@ pub(crate) enum Phase {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tracking {
+    pub ahead: u64,
+    pub behind: u64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Git {
+    Unknown {},
+    NotGit {},
+    Repo {
+        dirty_paths: u64,
+        tracking: Option<Tracking>,
+    },
+}
+
+fn present_git<'de, D>(de: D) -> std::result::Result<Option<Git>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Git::deserialize(de).map(Some)
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Observation {
@@ -38,12 +63,25 @@ pub(crate) struct Observation {
     pub dirty: Option<u64>,
     pub observed_at_ms: u64,
     predecessor: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present_git",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub git: Option<Git>,
 }
 
 impl Observation {
     fn digest(&self) -> Result<[u8; 32]> {
         let mut digest = Sha256::new();
-        digest.update(b"bay:operator:workspace-observation:v1\0");
+        if self.git.is_some() {
+            if !matches!(self.phase, Phase::Stopped) {
+                return Err(Error::Integrity);
+            }
+            digest.update(b"bay:operator:workspace-observation:v2\0");
+        } else {
+            digest.update(b"bay:operator:workspace-observation:v1\0");
+        }
         digest.update(serde_json::to_vec(self)?);
         Ok(digest.finalize().into())
     }
@@ -185,7 +223,13 @@ fn verified(dir: &Path, sequence: u64, key: &VerifyingKey) -> Result<(Record, St
     Ok((record, hex::encode(digest)))
 }
 
-pub(crate) fn append(root: &Path, id: &str, phase: &str, dirty: Option<u64>) -> Result<()> {
+pub(crate) fn append(
+    root: &Path,
+    id: &str,
+    phase: &str,
+    dirty: Option<u64>,
+    git: Option<Git>,
+) -> Result<()> {
     let id = parse_id(id)?;
     let phase = match phase {
         "running" => Phase::Running,
@@ -194,6 +238,9 @@ pub(crate) fn append(root: &Path, id: &str, phase: &str, dirty: Option<u64>) -> 
         "unknown" => Phase::Unknown,
         _ => return Err(Error::Observation),
     };
+    if git.is_some() && !matches!(phase, Phase::Stopped) {
+        return Err(Error::Observation);
+    }
     let path = root.join(JOURNAL);
     match DirBuilder::new().mode(0o700).create(&path) {
         Ok(()) => File::open(root)?.sync_all()?,
@@ -215,6 +262,7 @@ pub(crate) fn append(root: &Path, id: &str, phase: &str, dirty: Option<u64>) -> 
         dirty,
         observed_at_ms: now_ms()?,
         predecessor,
+        git,
     };
     let record = Record {
         signature: hex::encode(key.sign(&observation.digest()?).to_bytes()),

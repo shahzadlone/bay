@@ -162,13 +162,20 @@ fn now_ms() -> Result<u64> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64)
 }
 
+pub use journal::{Git, Tracking};
 pub use query::{Counts, Coverage, coverage};
 
 /// Explicitly record a host observation. `dirty` counts paths changed from the
 /// reconciliation base (not Git status); pass `None` for unavailable evidence.
 /// This operation is local even if a DefraDB service has been provisioned.
 pub fn observe(root: &Path, id: &str, phase: &str, dirty: Option<u64>) -> Result<()> {
-    journal::append(root, id, phase, dirty)
+    journal::append(root, id, phase, dirty, None)
+}
+
+/// Record a stopped Draft's explicitly requested Git counters independently
+/// of paths changed relative to the reconciliation base.
+pub fn observe_git(root: &Path, id: &str, unapplied: Option<u64>, git: Git) -> Result<()> {
+    journal::append(root, id, "stopped", unapplied, Some(git))
 }
 
 /// `args` starts with `catalog`. The caller verifies the host operator root.

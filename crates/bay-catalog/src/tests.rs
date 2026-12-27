@@ -40,6 +40,48 @@ fn append_persists_only_valid_observations_and_preserves_existing_events() -> Re
 }
 
 #[test]
+fn mixed_git_history_rejects_unsigned_changes_and_downgrades() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let id = Uuid::new_v4().to_string();
+    observe(root, &id, "stopped", Some(0))?;
+    let old = root.join("catalog/00000000000000000001");
+    let legacy = fs::read(&old)?;
+    let mut record: Value = serde_json::from_slice(&legacy)?;
+    assert!(record["observation"].get("git").is_none());
+    record["observation"]["git"] = Value::Null;
+    fs::write(&old, serde_json::to_vec(&record)?)?;
+    assert!(matches!(
+        journal::read(root, false, None),
+        Err(Error::Integrity)
+    ));
+    fs::write(old, legacy)?;
+    observe_git(root, &id, None, Git::Unknown {})?;
+    let path = root.join("catalog/00000000000000000002");
+    let bytes = fs::read(&path)?;
+    observe(root, &id, "stopped", Some(1))?;
+    assert_eq!(journal::read(root, true, None)?.cursor, 3);
+    for replacement in [
+        None,
+        Some(serde_json::json!({"state":"not_git"})),
+        Some(serde_json::json!({"state":"unknown","ref":"private"})),
+    ] {
+        let mut event: Value = serde_json::from_slice(&bytes)?;
+        if let Some(git) = replacement {
+            event["observation"]["git"] = git;
+        } else {
+            event["observation"].as_object_mut().unwrap().remove("git");
+        }
+        fs::write(&path, serde_json::to_vec(&event)?)?;
+        assert!(matches!(
+            journal::read(root, true, None),
+            Err(Error::Integrity)
+        ));
+    }
+    Ok(())
+}
+
+#[test]
 fn replay_refuses_gaps_and_signed_content_changes_even_outside_query_filter() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();

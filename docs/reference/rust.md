@@ -3694,6 +3694,29 @@ The native trial does not put Vera in front of every database protocol message. 
 
 `bay observe` and `bay catalog query --json` use the local observation journal. Do not grant administrative privileges to get a remote projection working.
 
+**Did I leave uncommitted work or commits ahead?** Opt in on a stopped Draft:
+
+```sh
+bay observe --id "$id" --git
+bay catalog query --id "$id" --json
+```
+
+The read-only Git probe runs locally, without fetching. `git.state` is
+`repo`, `not_git` or `unknown` (probe failed). For a repository,
+`git.dirty_paths` counts working tree changes; `git.tracking` gives
+`ahead` and `behind` against the local upstream ref, or `null` when no
+reliable comparison exists. These aren't the top-level `dirty` and
+`--unapplied`, which compare the Draft to its reconciliation base.
+Group observations show the same sample, not a new probe. A later plain
+`bay observe` omits Git instead of repeating old counts.
+
+**Before opting in:** The first Git observation adds a signed v2 event.
+Older readers cannot replay that journal. Existing v1 records stay intact.
+Git fields contain no paths, branches, commit IDs, provider or remote URLs.
+Counts persist in history even after another observation replaces the
+latest view. `catalog rebuild --defra` includes that history in the private
+projection. Do not use `--git` if those counts must stay out of it.
+
 Press **g** in `bay -i`, search `:coverage` or type `coverage` in
 plain mode for a read-only summary of the selected Bay's groups. Each
 group uses the same local journal snapshot and a 60-second window.

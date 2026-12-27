@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Private Git observations (Partial).** Linux debug `057877d7f738f382f3f9ce664a0c80b2448be6dc535234d8b27f7eb8b375e1a7`. Read a v1 event written by the frozen pilot, added a v2 Git sample and confirmed the older reader refused that journal. `private_defra_scoped_projection` verified counts across gap repair, re-provisioning and group coverage on isolated loopback. Draft tests checked withheld observations during recovery, local-only upstream counts, path/ref/URL omission and superseding a Git sample with a plain event. No hosted data, remote fetch, peer publication or multi-device qualification.
+
 **R3 · Migrate to manual startup (Partial).** Linux debug `e972ed4e3b2277007327ddf02b9a9739f248406b758653a39ebcffa6d5e396fa`. `rust-restricted.py` migrated a custom Process entry to Container with `--entry none`, checked the command-free receipt and recovered the original argv from the encrypted archive. Crossed shell/manual plans and startup approvals failed. Guarded local microVM and Full VM drills switched from custom startup to manual, reattached after F6, then recovered terminal edits on Stop. No live memory transfer or second-machine qualification.
 
 **W5 · Mixed conversation histories (Partial).** Linux debug `959a39f061329bddb21b9bf6e5b15982cce32d638dd2d2b04a759ed01828138a`. `draft` and `parallel_readers` cases verified synthetic Pi and OMP v3 journals together, distinct directories containing `=` and `:`, a shell migration, fork ancestry, multiple keys and contention. Wrong, duplicate, unused and missing assignments failed without a partial success report. No model execution, independent machine or external backup qualification.

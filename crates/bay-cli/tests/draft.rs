@@ -356,6 +356,11 @@ fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
     };
     let review = || f.json(&["list", "--git-review", "--json"]);
     assert_eq!(review(), serde_json::json!([]));
+    let observe = || {
+        f.ok(&["observe", "--git"]);
+        f.json(&["catalog", "query", "--json"])["observations"][0]["git"].clone()
+    };
+    assert_eq!(observe(), serde_json::json!({"state":"not_git"}));
     git(&["init", "-q", "--template=", "-b", "private-ref"]);
     git(&[
         "remote",
@@ -366,6 +371,10 @@ fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
     git(&["add", "."]);
     git(&["commit", "--allow-empty", "-qm", "base"]);
     assert_eq!(review()[0]["git_report"]["tracking"], "no-upstream");
+    assert_eq!(
+        observe(),
+        serde_json::json!({"state":"repo","dirty_paths":0,"tracking":null})
+    );
     git(&["update-ref", "refs/remotes/origin/private-ref", "HEAD"]);
     git(&["branch", "-u", "origin/private-ref"]);
     assert_eq!(review(), serde_json::json!([]));
@@ -382,6 +391,7 @@ fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
     let plan = f.json(&["plan", "--git"]);
     assert_eq!(plan["git_report"]["ahead"], 1);
     assert_eq!(plan["git_report"]["dirty"], 0);
+    assert_eq!(observe()["tracking"]["ahead"], 1);
     fs::write(project.join("private-path"), "changed").unwrap();
     let list = f.json(&["list", "--git", "--json"]);
     for row in [&list[0], &f.json(&["status", "--git", "--json"])] {
@@ -397,6 +407,32 @@ fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
     }
     assert!(f.json(&["plan"]).get("git_report").is_none());
     assert!(f.json(&["list", "--json"])[0].get("git_report").is_none());
+    assert_eq!(
+        observe(),
+        serde_json::json!({"state":"repo","dirty_paths":1,"tracking":{"ahead":1,"behind":0}})
+    );
+    assert!(
+        f.ok(&["catalog", "query"])
+            .contains("1 ahead, 0 behind (local ref)")
+    );
+    for file in fs::read_dir(f.root.join("catalog")).unwrap() {
+        let event = read(&file.unwrap().path());
+        for secret in [
+            "private-path",
+            "private-ref",
+            "private-url",
+            "github",
+            "HEAD",
+        ] {
+            assert!(!event.contains(secret));
+        }
+    }
+    f.ok(&["observe"]);
+    assert!(
+        f.json(&["catalog", "query", "--json"])["observations"][0]
+            .get("git")
+            .is_none()
+    );
 }
 
 #[test]
@@ -415,6 +451,8 @@ fn git_observation_never_labels_a_held_or_recovering_tree_as_current() {
     ] {
         let path = ws.join(marker);
         std::os::unix::fs::symlink(ws.join("missing"), &path).unwrap();
+        f.bad(&["observe", "--git"]);
+        assert!(!f.root.join("catalog").exists());
         let row = f.json(&status);
         assert_eq!(row["git"], "unknown", "{marker}");
         assert_eq!(row.get("git_report"), Some(&Value::Null));

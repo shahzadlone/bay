@@ -31,11 +31,26 @@ pub struct Report {
     head: Option<String>,
 }
 
+/// Local worktree and tracking counters only; no remote identity or ref names.
+pub struct CheckoutCounts {
+    pub dirty_paths: u64,
+    pub ahead_behind: Option<(u64, u64)>,
+}
+
 impl Report {
     /// Compare a fresh local observation only. A cached report, an unborn
     /// branch or an incomplete observation cannot establish a match.
     pub fn matches_head(&self, expected: &str) -> Option<bool> {
         self.head.as_deref().map(|oid| oid == expected)
+    }
+
+    /// For a successful probe, None identifies a non-repository. Do not
+    /// translate a failed probe into a non-repository.
+    pub fn checkout_counts(&self) -> Option<CheckoutCounts> {
+        self.worktree_dirty().map(|_| CheckoutCounts {
+            dirty_paths: self.dirty,
+            ahead_behind: (self.tracking == "tracked").then_some((self.ahead, self.behind)),
+        })
     }
 
     /// Local worktree changes only. No repository or no observation is not clean.

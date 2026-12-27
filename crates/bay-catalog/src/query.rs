@@ -39,6 +39,8 @@ struct Row {
     age_ms: Option<u64>,
     dirty: Option<u64>,
     unapplied: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    git: Option<journal::Git>,
 }
 
 #[derive(Serialize)]
@@ -71,6 +73,7 @@ fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report
                 age_ms: now.checked_sub(observation.observed_at_ms),
                 dirty: observation.dirty,
                 unapplied,
+                git: observation.git,
             })
         })
         .collect();
@@ -110,6 +113,8 @@ struct Member {
     observed_at_ms: Option<u64>,
     phase: Option<Phase>,
     unapplied_paths: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    git: Option<journal::Git>,
 }
 
 /// Last-observed evidence only; it does not check registration or live state.
@@ -186,6 +191,7 @@ pub fn coverage(root: &Path, ids: &[Uuid], max_age_ms: u64, defra: bool) -> Resu
                 sequence: entry.as_ref().map(|row| row.sequence),
                 observed_at_ms,
                 unapplied_paths: entry.as_ref().and_then(|row| row.dirty),
+                git: entry.as_ref().and_then(|row| row.git),
                 phase: entry.map(|row| row.phase),
             }
         })
@@ -277,6 +283,25 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
                 "{} {:?} unapplied paths: {dirty} | observed {} (Unix ms), age {age}",
                 row.id, row.phase, row.observed_at_ms
             );
+            if let Some(git) = row.git {
+                use journal::Git;
+                match git {
+                    Git::Unknown {} => println!("  Git unknown"),
+                    Git::NotGit {} => println!("  Not Git"),
+                    Git::Repo {
+                        dirty_paths,
+                        tracking,
+                    } => {
+                        print!("  Git: {dirty_paths} dirty");
+                        match tracking {
+                            Some(t) => {
+                                println!(", {} ahead, {} behind (local ref)", t.ahead, t.behind)
+                            }
+                            None => println!(", no local comparison"),
+                        }
+                    }
+                }
+            }
         }
     }
     Ok(())

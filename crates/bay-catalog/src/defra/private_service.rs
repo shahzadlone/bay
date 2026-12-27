@@ -168,7 +168,18 @@ fn private_defra_scoped_projection() -> Result<()> {
         let id = snapshot.documents[0].workspace;
         let (token, position) = crate::query::projected_since(root, id, None)?;
         assert_eq!(position, Some(PAGE as u64));
-        observe(root, &id.to_string(), "stopped", Some(2))?;
+        crate::observe_git(
+            root,
+            &id.to_string(),
+            Some(2),
+            crate::Git::Repo {
+                dirty_paths: 3,
+                tracking: Some(crate::Tracking {
+                    ahead: 1,
+                    behind: 4,
+                }),
+            },
+        )?;
         assert!(matches!(
             crate::query::projected_since(root, id, Some(token.clone())),
             Err(Error::Stale)
@@ -212,6 +223,10 @@ fn private_defra_scoped_projection() -> Result<()> {
     assert_eq!(report["all_recent"], false);
     for member in report["members"].as_array().unwrap() {
         let expected = if member["id"] == id.to_string() {
+            assert_eq!(
+                member["git"],
+                serde_json::json!({"state":"repo","dirty_paths":3,"tracking":{"ahead":1,"behind":4}})
+            );
             "recent"
         } else {
             "missing"
