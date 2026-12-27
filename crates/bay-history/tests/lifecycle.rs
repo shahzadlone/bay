@@ -145,7 +145,11 @@ fn protection_moves_only_on_full_match_and_releases_beginning_as_newest() -> Res
     fs::write(host.join("ignored"), "hidden")?;
     let a = save(&ws, "manual", None, Some(2))?;
     let b = save(&ws, "manual", None, Some(2))?;
+    let objects = || fs::read_dir(ws.join("history/objects")).map(|entries| entries.count());
+    let before = objects()?;
     assert!(promote_matched(&ws, &host, "attempt", Some(2)).is_err());
+    assert!(!bay_history::index_summary(&ws)?.interrupted);
+    assert_eq!(objects()?, before);
     verify(&ws, &a)?;
     fs::remove_file(host.join("ignored"))?;
     let pair = promote_matched(&ws, &host, "apply-1", Some(2))?;

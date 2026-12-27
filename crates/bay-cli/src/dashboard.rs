@@ -680,10 +680,6 @@ pub(crate) fn guided_resolve(
         "Live edits already change the original; Resolve is for Drafts"
     );
     require!(
-        !crate::workspace::present(&ws.join("original.json"))?,
-        "Draft binding disagrees with Live authority"
-    );
-    require!(
         cfg.workspace.exchange && cfg.workspace.source.is_some(),
         "No approved host exchange for this Draft"
     );

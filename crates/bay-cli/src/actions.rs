@@ -1336,7 +1336,9 @@ pub(crate) fn stopped_at(
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
     let managed = args == ["profile", "status", "--files"]
         || matches!(args, [cmd, op, ..] if cmd == "profile" && op == "repair");
-    let lock = if inspecting || bounded_history || managed {
+    let lock = if matches!(args[0].as_str(), "apply" | "absorb" | "resolve" | "undo") {
+        runtime::exchange(ws)
+    } else if inspecting || bounded_history || managed {
         runtime::inspect_stopped(ws)
     } else if saved_only {
         runtime::offline_history(ws)
@@ -1364,7 +1366,10 @@ pub(crate) fn stopped_at(
     }
     let cmd = args[0].as_str();
     let rest = &args[1..];
-    if cfg.workspace.exchange && !matches!(cmd, "undo" | "resolve" | "apply" | "absorb") {
+    if cfg.workspace.exchange
+        && !matches!(cmd, "undo" | "resolve" | "apply" | "absorb")
+        && !(cmd == "config" && rest.first().is_some_and(|sub| sub == "recover"))
+    {
         bay_reconcile::ensure_ready(ws)?;
     }
     match cmd {

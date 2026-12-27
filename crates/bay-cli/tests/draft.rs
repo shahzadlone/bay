@@ -6363,6 +6363,114 @@ fn manual_restore_binds_approval_to_reviewed_tree() {
     assert_eq!(read(&f.src.join("hello")), "original");
 }
 #[test]
+fn partial_apply_allows_immediate_exchange_undo_without_history_repair() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    fs::write(ws.join("project/hello"), "partial").unwrap();
+    fs::write(ws.join("project/unselected"), "private").unwrap();
+    let review = f.json(&["apply", "--path", "hello", "-n", "--json"]);
+    let id = review["plan_id"].as_str().unwrap();
+    f.ok(&["apply", "--confirm", id]);
+    let undo = f.json(&["undo", id, "-n", "--json"]);
+    f.ok(&["undo", "--confirm", undo["plan_id"].as_str().unwrap()]);
+    assert_eq!(read(&f.src.join("hello")), "original");
+    assert!(!f.src.join("unselected").exists());
+    assert_eq!(read(&ws.join("project/unselected")), "private");
+}
+
+#[test]
+fn config_recovery_can_settle_before_a_legacy_pending_exchange() {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new();
+    let ws = f.enroll();
+    fs::write(ws.join("project/hello"), "draft").unwrap();
+    let review = f.json(&["apply", "--path", "hello", "-n", "--json"]);
+    let id = review["plan_id"].as_str().unwrap();
+    let marker = ws.join("updating");
+    fs::write(&marker, "a".repeat(64)).unwrap();
+    fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
+    let stale = f.json(&["config", "recover", "-n"]);
+    // Simulate an older writer stopped just after journaling intent and
+    // before the first rename. Keep the original serialized field order.
+    let journal = ws.join("reconcile/state.json");
+    let raw = read(&journal);
+    let (_, body) = raw.split_once(',').unwrap();
+    let body = body
+        .strip_suffix(']')
+        .unwrap()
+        .replace("\"pending\":null", &format!("\"pending\":\"{id}\""));
+    let checksum = Sha256::digest(body.as_bytes());
+    fs::write(&journal, format!("[\"{checksum:x}\",{body}]")).unwrap();
+    f.bad(&["undo", id, "-n"]);
+    f.bad(&[
+        "config",
+        "recover",
+        "--confirm",
+        stale["plan_id"].as_str().unwrap(),
+    ]);
+    let settings = f.json(&["config", "recover", "-n"]);
+    assert_eq!(settings["recovery"]["pending_exchange"], id);
+    f.ok(&[
+        "config",
+        "recover",
+        "--confirm",
+        settings["plan_id"].as_str().unwrap(),
+    ]);
+    assert!(!marker.exists());
+    assert_eq!(f.json(&["exchange", "receipts", id])["pending"], true);
+    let undo = f.json(&["undo", id, "-n", "--json"]);
+    f.ok(&["undo", "--confirm", undo["plan_id"].as_str().unwrap()]);
+    assert_eq!(f.json(&["exchange", "receipts", id])["recovery"], true);
+    assert_eq!(read(&f.src.join("hello")), "original");
+    assert_eq!(read(&ws.join("project/hello")), "draft");
+}
+
+#[test]
+fn held_exchanges_preserve_recovery_markers_and_inspection() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let private = ws.join("project/hello");
+    fs::write(&private, "draft").unwrap();
+    let plan = f.json(&["apply", "--path", "hello", "-n", "--json"]);
+    let id = plan["plan_id"].as_str().unwrap();
+    let confirm = ["apply", "--confirm", id];
+    for marker in [
+        "transfer.hold",
+        "updating",
+        "history/capture",
+        "history/restore-stage",
+        "migrating",
+        "scope",
+    ] {
+        let path = ws.join(marker);
+        std::os::unix::fs::symlink("unresolved", &path).unwrap();
+        for op in ["apply", "absorb", "resolve"] {
+            let mut args = vec![op, "--path", "hello", "-n"];
+            if op == "resolve" {
+                args.extend(["--direction", "apply"]);
+            }
+            f.bad(&args);
+        }
+        f.bad(&confirm);
+        assert_eq!(read(&f.src.join("hello")), "original");
+        assert!(path.is_symlink());
+        fs::remove_file(path).unwrap();
+    }
+    f.ok(&confirm);
+    let undo = f.json(&["undo", id, "--json", "-n"]);
+    let hold = ws.join("transfer.hold");
+    fs::write(&hold, "pending").unwrap();
+    f.bad(&["undo", id, "-n"]);
+    f.bad(&["undo", "--confirm", undo["plan_id"].as_str().unwrap()]);
+    assert_eq!(f.json(&["exchange", "receipts", id])["writes"], 1);
+    assert_eq!(read(&f.src.join("hello")), "draft");
+    assert_eq!(read(&hold), "pending");
+    fs::remove_file(hold).unwrap();
+    f.ok(&["undo", "--confirm", undo["plan_id"].as_str().unwrap()]);
+    assert_eq!(read(&f.src.join("hello")), "original");
+}
+
+#[test]
 fn lost_apply_receipt_never_replays_or_promotes_unreviewed_edits() {
     for changed in [false, true] {
         lost_receipt(changed);

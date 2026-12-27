@@ -509,6 +509,18 @@ def guided_resolve(bay, base, env, run):
 
     for cancel in [ESC, b'\x1b[200~a\x1b[201~', b'\x1b[Oa\x1b[I']:
         finish(dialog(), cancel, b'Cancelled')
+    ui = Console(bay, base, env, '--id', ident, size=(132, 35))
+    hold = ws / 'transfer.hold'
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'a', b'Changed paths')
+        hold.symlink_to('unresolved')
+        ui.step(ENTER, b'pending transfer', QUIT)
+        ui.step(b'b', b'pending transfer', QUIT)
+        assert hold.is_symlink()
+    finally:
+        hold.unlink(missing_ok=True)
+        ui.abort()
     finish(dialog('--path=only-draft'), b'a', b'No conflict')
     assert not list((ws / 'reconcile').glob('plan-*.json'))
     for direction, key in [(b'apply', b'a'), (b'absorb', b'b')]:

@@ -116,7 +116,7 @@ fn undo(root: &Path, row: &Value, ws: &Path, cfg: &Config, record: &Receipt) -> 
         .as_deref()
         .ok_or_else(|| Error::Refused("No host destination".into()))?;
     let plan = {
-        let _lock = runtime::offline(ws)?;
+        let _lock = runtime::exchange(ws)?;
         current(root, row)?;
         bay_reconcile::review_undo(ws, host, &record.id)?
     };

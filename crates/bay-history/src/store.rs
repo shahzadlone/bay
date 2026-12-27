@@ -1411,10 +1411,16 @@ impl Store {
         if let (Some(tree), Some(other)) = (&tree, &paired) {
             check(tree.root != other.root, "paired roots alias one another")?;
             if cause == "apply-matched" {
-                check(
-                    tree.matches_project(other),
-                    "host and current Draft differ; protection unchanged",
-                )?;
+                if !tree.matches_project(other) {
+                    // A partial Apply is a normal outcome. No manifest or
+                    // retention edit has been made: collect the unreferenced
+                    // comparison objects before releasing the writer.
+                    self.collect()?;
+                    self.finish_capture()?;
+                    return Err(Error::Invalid(
+                        "host and current Draft differ; protection unchanged",
+                    ));
+                }
             } else if !reset && cause != "manual" {
                 check(
                     host_sha256 == tree_sha256,

@@ -303,6 +303,10 @@ In `bay -i`, select a stopped Draft with approved host exchange. Press **a** to 
 
 When the original is busy, Bay can identify a single selected file from your request or the saved review. The escaped name is for display, not shell input. It is omitted for multiple selections, directory scopes and invalid or long paths. Inspect receipts first. Use your original options and actual filename for a new preview, not a previous confirmation.
 
+Apply, Absorb, Resolve and Undo need a stopped Draft with no pending ownership transfer, settings change, migration or checkpoint recovery. Even opening a preview will not clear those holds. Finish the outstanding operation first; do not remove its files. You can still inspect a stopped Draft’s local exchange receipts during a transfer hold.
+
+If an earlier version left both a settings update and an exchange interrupted, start with `bay config recover -n`. Check `pending_exchange` and the settings effect. Confirm the reviewed settings recovery first. It leaves the exchange pending. Then inspect the exchange receipt and review Undo separately.
+
 **If Apply or Absorb loses its reply**, stop the Draft. Press **e** in `bay -i` or run `bay exchange receipts` for local records, newest generation first. `bay exchange receipts PLAN_ID` looks up an exact record without opening the host tree or authorizing another write. Previews alone are not receipts. A missing record is not permission to retry. Inspection still works with exchange disabled; it never re-enables writes.
 
 - `pending: true` means the transfer may have written some, all or none of its planned files. A stopped Draft shows the block in `bay status`, `bay plan` (`exchange_block`) and the **p** preview. Review `bay undo PLAN_ID -n` before proceeding. Recovery produces a separate receipt with `recovery: true` and `undo_of` pointing to the interrupted plan. If Undo itself was interrupted, recover that interrupted Undo first: this returns to the state before the reversal, not before the original transfer.

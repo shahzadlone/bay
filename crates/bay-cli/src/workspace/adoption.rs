@@ -121,6 +121,21 @@ fn target(
 pub(crate) fn recover(root: &Path, ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
     let marker = ws.join("updating");
     require!(marker.try_exists()?, "no interrupted configuration update");
+    // Older controllers could start an exchange during interrupted adoption.
+    // Settle the reviewed settings first; never roll the exchange forward.
+    let pending = if cfg.workspace.exchange {
+        match bay_reconcile::ensure_ready(ws) {
+            Ok(()) => None,
+            Err(bay_reconcile::Error::Pending(id)) => {
+                let receipts = bay_reconcile::receipts(ws, Some(&id))?;
+                require!(receipts[0].pending, "pending exchange changed");
+                Some(id)
+            }
+            Err(error) => return Err(error.into()),
+        }
+    } else {
+        None
+    };
     let raw = store::read(&marker)?;
     let home = bay_profiles::recover_home(ws, None)?;
     let next = target(root, ws, cfg, &raw, &home)?;
@@ -133,8 +148,9 @@ pub(crate) fn recover(root: &Path, ws: &Path, cfg: &Config, options: &[String]) 
     };
     let plan = actions::review_id(
         cfg,
-        "config-recovery-v1",
+        "config-recovery-v2",
         (
+            &pending,
             config::digest_source(&raw),
             &home,
             config::digest(selected)?,
@@ -146,6 +162,7 @@ pub(crate) fn recover(root: &Path, ws: &Path, cfg: &Config, options: &[String]) 
         "effect":if next.is_some() {"finish approved settings for the committed profile files"} else {"keep current settings and settle any unfinished home writes"},
         "profile_count":home.pins.len(),"launch":false,
         "lower_retention_next_save":impact,
+        "pending_exchange":pending,
     });
     match options {
         [] => return actions::output(&serde_json::json!({"plan_id":plan,"recovery":review})),

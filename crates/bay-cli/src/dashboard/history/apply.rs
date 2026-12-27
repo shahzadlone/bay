@@ -234,7 +234,7 @@ pub(in crate::dashboard) fn guided(
     let size = terminal::size()?;
     require!(size.0 >= 60 && size.1 >= 12, "Enlarge to 60x12 for Resolve");
     {
-        let _guard = runtime::inspect_stopped(ws)?;
+        let _guard = runtime::exchange(ws)?;
         current(root, row)?;
     }
     let mut out = io::stdout().lock();
@@ -317,16 +317,7 @@ fn transfer(
     };
     let policy = actions::BeforeWrite { ws, cfg: &cfg };
     let guard = || {
-        let guard = if preview_only {
-            let guard = runtime::inspect_stopped(ws)?;
-            require!(
-                !crate::workspace::present(&ws.join("original.json"))?,
-                "Draft binding disagrees with Live authority"
-            );
-            guard
-        } else {
-            runtime::offline(ws)?
-        };
+        let guard = runtime::exchange(ws)?;
         current(root, row)?;
         if let Some(point) = selected {
             actions::check_protection(ws, point)?;

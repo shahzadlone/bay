@@ -163,6 +163,21 @@ fn require_stopped(ws: &Path) -> Result<()> {
     Ok(())
 }
 
+/// A transfer review can publish an approval record, and confirmations can
+/// change either tree. Never settle unrelated work to make them admissible.
+pub(crate) fn exchange(ws: &Path) -> Result<Locks> {
+    let guard = inspect_stopped(ws)?;
+    require!(
+        !crate::workspace::present(&ws.join("transfer.hold"))?,
+        "finish the pending transfer before exchanging files"
+    );
+    require!(
+        !crate::workspace::present(&ws.join("original.json"))?,
+        "Live edits already change the original. Apply and Absorb are for Drafts."
+    );
+    Ok(guard)
+}
+
 pub(crate) fn offline(ws: &Path) -> Result<Locks> {
     offline_guard(ws, false, bay_history::reconcile)
 }
