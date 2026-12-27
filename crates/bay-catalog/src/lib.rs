@@ -139,8 +139,10 @@ pub enum Error {
         "catalog continuation does not match this journal prefix and selection; inspect the source before starting a fresh query"
     )]
     Continuation,
+    #[error("historical sequence must be between 1 and the current journal cursor")]
+    Position,
     #[error(
-        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog rebuild --defra [--dry-run | --confirm PLAN] [--json]"
+        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog rebuild --defra [--dry-run | --confirm PLAN] [--json]"
     )]
     Usage,
 }

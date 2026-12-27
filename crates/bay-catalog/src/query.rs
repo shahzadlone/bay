@@ -23,6 +23,9 @@ pub(crate) struct Options {
     /// Include changed or unavailable followed heads and missing samples.
     #[arg(long, conflicts_with_all = ["unapplied", "git_review", "recovery_review"])]
     profile_review: bool,
+    /// Last observation per workspace through this inclusive journal sequence.
+    #[arg(long, conflicts_with_all = ["after", "since", "max_age_ms"])]
+    at: Option<u64>,
     /// Return updates after this local journal cursor.
     #[arg(long, default_value_t = 0)]
     after: u64,
@@ -63,6 +66,8 @@ struct Report {
     source: &'static str,
     scope: &'static str,
     cursor: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    as_of_sequence: Option<u64>,
     continuation: Option<String>,
     unknown: usize,
     observations: Vec<Row>,
@@ -139,6 +144,7 @@ fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report
         source: if options.defra { "defra" } else { "journal" },
         scope: "operator",
         cursor: snapshot.cursor,
+        as_of_sequence: options.at,
         continuation: snapshot.continuation,
         unknown,
         observations,
@@ -324,6 +330,7 @@ fn query(root: &Path, options: &Options) -> Result<Report> {
             git_review: options.git_review,
             recovery_review: options.recovery_review,
             profile_review: options.profile_review,
+            at: options.at,
             since,
         }),
     )?;
@@ -352,10 +359,17 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
     if options.json {
         println!("{}", serde_json::to_string(&result)?);
     } else {
-        println!(
-            "{} | cursor {} | unknown {} | last observed, not live",
-            result.source, result.cursor, result.unknown
-        );
+        if let Some(at) = result.as_of_sequence {
+            println!(
+                "{} | historical through sequence {at} | verified cursor {} | unknown {} | not live",
+                result.source, result.cursor, result.unknown
+            );
+        } else {
+            println!(
+                "{} | cursor {} | unknown {} | last observed, not live",
+                result.source, result.cursor, result.unknown
+            );
+        }
         for row in result.observations {
             let dirty = row
                 .dirty
@@ -447,6 +461,19 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
 
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn compare_unapplied(root: &Path, changed: Uuid, cursor: u64) -> Result<()> {
+    let historic = query(
+        root,
+        &Options {
+            at: Some(1),
+            defra: true,
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(historic.cursor, cursor);
+    assert!(historic.continuation.is_none());
+    assert!(
+        matches!(&historic.observations[..], [row] if row.id == changed && row.sequence == 1 && row.dirty == Some(1) && row.profiles.is_none())
+    );
     let mut options = Options {
         unapplied: true,
         ..Default::default()
@@ -530,6 +557,35 @@ pub(crate) fn projected_since(
 mod tests {
     use super::*;
     use crate::observe;
+
+    #[test]
+    fn historical_observations_verify_later_records_and_filter_after_selection() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let id = Uuid::new_v4().to_string();
+        let later = Uuid::new_v4().to_string();
+        let mut opts = Options {
+            at: Some(1),
+            unapplied: true,
+            ..Default::default()
+        };
+        assert!(matches!(query(root, &opts), Err(Error::Position)));
+        observe(root, &id, "stopped", Some(3))?;
+        observe(root, &id, "stopped", Some(0))?;
+        observe(root, &later, "running", Some(1))?;
+        let old = query(root, &opts)?;
+        assert!(
+            matches!(&old.observations[..], [row] if row.sequence == 1 && row.dirty == Some(3))
+        );
+        opts.at = Some(2);
+        assert!(query(root, &opts)?.observations.is_empty());
+        opts.unapplied = false;
+        opts.id = Some(later);
+        assert!(query(root, &opts)?.observations.is_empty());
+        std::fs::write(root.join("catalog/00000000000000000003"), b"damaged")?;
+        assert!(matches!(query(root, &opts), Err(Error::Integrity)));
+        Ok(())
+    }
 
     #[test]
     fn an_unreadable_git_observation_still_needs_review() -> Result<()> {

@@ -405,6 +405,7 @@ pub(crate) struct Selection<'a> {
     pub recovery_review: bool,
     pub profile_review: bool,
     pub since: Option<(u64, &'a str)>,
+    pub at: Option<u64>,
 }
 
 pub(crate) fn replay(
@@ -414,12 +415,16 @@ pub(crate) fn replay(
     selection: Option<Selection<'_>>,
 ) -> Result<Snapshot> {
     let since = selection.as_ref().and_then(|s| s.since);
+    let at = selection.as_ref().and_then(|s| s.at);
     let path = root.join(JOURNAL);
     let lock = match directory(&path, false) {
         Ok(dir) => dir,
         Err(Error::Io(e)) if e.kind() == ErrorKind::NotFound => {
             if root.join(KEY).try_exists()? {
                 return Err(Error::Integrity);
+            }
+            if at.is_some() {
+                return Err(Error::Position);
             }
             return if since.is_some() {
                 Err(Error::Continuation)
@@ -430,6 +435,9 @@ pub(crate) fn replay(
         Err(e) => return Err(e),
     };
     let cursor = count(&path)?;
+    if at.is_some_and(|position| position == 0 || position > cursor) {
+        return Err(Error::Position);
+    }
     if since.is_some_and(|(position, _)| position == 0 || position > cursor) {
         return Err(Error::Continuation);
     }
@@ -450,7 +458,7 @@ pub(crate) fn replay(
         if record.observation.predecessor != predecessor {
             return Err(Error::Integrity);
         }
-        if let Some(scope) = &selection {
+        if let Some(scope) = selection.as_ref().filter(|_| at.is_none()) {
             let previous = since.filter(|(position, _)| *position == sequence);
             if sequence == cursor || previous.is_some() {
                 let mut hash = Sha256::new();
@@ -492,7 +500,10 @@ pub(crate) fn replay(
                 record: serde_json::to_string(&record)?,
             });
         }
-        snapshot.latest.insert(workspace, record.observation);
+        // History bounds the result only, never signature or projection verification.
+        if at.is_none_or(|position| sequence <= position) {
+            snapshot.latest.insert(workspace, record.observation);
+        }
     }
     Ok(snapshot)
 }

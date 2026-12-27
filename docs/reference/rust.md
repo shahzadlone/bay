@@ -4221,6 +4221,23 @@ to record a fresh sample separately. `--defra` requires a match for the
 entire private operator projection, including rows outside the group;
 it does not fall back to local results. No peer receives this report.
 
+**What was recorded before the change?** Use an earlier `sequence` from
+an observation or a saved journal cursor:
+
+```sh
+bay catalog query --at 12 --id "$id" --json
+```
+
+This returns the last observation per selected workspace **through**
+sequence 12, not just event 12. Bays first observed later are absent.
+Review filters run on those historical rows. `as_of_sequence` is the
+requested cutoff; `cursor` is the full verified journal position. Even a
+historical lookup checks the later signature chain and, with `--defra`,
+the entire selected projection. Age is measured from now. The sequence
+is local to this journal, not a wall-clock time or proof of continuity.
+No continuation is issued. Do not combine `--at` with `--after`, `--since`
+or `--max-age-ms`. This is an inspection, not a Restore.
+
 **Reconnect without skipping a replaced journal.** Save `continuation`
 from a successful JSON response, including one with no matching rows.
 Keep the same `--id`, `--defra` selection and optional filter
