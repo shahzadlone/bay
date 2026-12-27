@@ -71,6 +71,7 @@ impl GroupWriters {
             }
         }
         let mut edges = BTreeSet::new();
+        let mut originals_by_root = BTreeMap::new();
         for member in &expected.members {
             let GroupMember::Registered {
                 id, dependencies, ..
@@ -97,6 +98,27 @@ impl GroupWriters {
                 if other == id || !edges.insert((*id, *other)) {
                     return false;
                 }
+            }
+            // Same configured folder means the same potential writers,
+            // including each other. Compare closed neighborhoods, not
+            // root_observed: individual enrollment identities can differ.
+            let peers = || {
+                writer
+                    .shared_with
+                    .iter()
+                    .chain(std::iter::once(id))
+                    .copied()
+            };
+            let first = originals_by_root
+                .entry(&original.resource_id)
+                .or_insert(writer);
+            if first.member != *id
+                && (first.outside_selection != writer.outside_selection
+                    || first.shared_with.len() != writer.shared_with.len()
+                    || peers()
+                        .any(|peer| peer != first.member && !edges.contains(&(first.member, peer))))
+            {
+                return false;
             }
         }
         writers.is_empty() && edges.iter().all(|(a, b)| edges.contains(&(*b, *a)))
@@ -411,6 +433,50 @@ mod tests {
             ]
         });
         assert!(serde_json::from_value::<GroupWriters>(reply.clone())?.matches(&inventory));
+        let mut second = member(b);
+        second["dependencies"][0]["resource_id"] = json!(a);
+        let same = serde_json::from_value::<GroupInventory>(json!({
+            "schema":"bay.group.inventory.v1","id":group,"name":"pair","revision":1,
+            "writer_closure":"unknown","move_supported":false,"unknown":[],
+            "members":[member(a), second]
+        }))?;
+        assert!(!serde_json::from_value::<GroupWriters>(reply.clone())?.matches(&same));
+        let mut shared = reply.clone();
+        shared["writers"][1]["outside_selection"] = json!(1);
+        shared["writers"][1]["root_observed"] = json!(false);
+        shared["roots_complete"] = json!(false);
+        assert!(serde_json::from_value::<GroupWriters>(shared.clone())?.matches(&same));
+        shared["writers"][0]["shared_with"] = json!([]);
+        shared["writers"][1]["shared_with"] = json!([]);
+        assert!(!serde_json::from_value::<GroupWriters>(shared)?.matches(&same));
+        // Reciprocal edges and equal degrees cannot substitute for agreeing
+        // on which other Bays could write to the same original.
+        let c = Uuid::from_u128(3);
+        let d = Uuid::from_u128(4);
+        let mut four = same;
+        for id in [c, d] {
+            four.members.push(serde_json::from_value(member(id))?);
+        }
+        let mut split = serde_json::from_value::<GroupWriters>(reply.clone())?;
+        split.members.extend([c, d]);
+        split.writers[1].outside_selection = 1;
+        split.writers[0].shared_with.push(c);
+        split.writers[1].shared_with.push(d);
+        for (member, neighbor) in [(c, a), (d, b)] {
+            split.writers.push(WriterReview {
+                member,
+                access: "reviewed_exchange".into(),
+                root_observed: true,
+                shared_with: vec![neighbor],
+                outside_selection: 0,
+            });
+        }
+        assert!(!split.matches(&four));
+        split.writers[0].shared_with.push(d);
+        split.writers[1].shared_with.push(c);
+        split.writers[2].shared_with.push(b);
+        split.writers[3].shared_with.push(a);
+        assert!(split.matches(&four));
         for (path, value) in [
             ("/writer_closure", json!("unknown")),
             ("/move_supported", json!(true)),

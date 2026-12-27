@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Shared original review (Partial).** Debug host
+`04a66614d72c2200954a55c83db22ed6c335f3c02548a0e7dd9e8d10a7bcd242`:
+two client tests, one adapter test and execution/CLI Clippy and Dylint
+passed. A four-member report with reciprocal but different neighbors
+for the same original was rejected. Correcting the graph allowed it.
+This validates a report, not exclusive access.
+
 **D5 · Live original identity (Partial).** Debug host
 `556e87a7efa038fec03a88eb94952faa50eb047634d1ec3304b652050c64b572`:
 five Restore tests, ten CLI Live/mode cases, one writer case and
