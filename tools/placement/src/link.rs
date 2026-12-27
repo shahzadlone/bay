@@ -25,11 +25,54 @@ impl Admission for Pin {
     }
 }
 
-pub(super) fn console(event: &str) -> Result<String> {
+// The lab owns a canonical serial tty. Nonblocking mode is shared with
+// its parent shell: restore it even if the supervisor cancels this read.
+struct Console<'fd>(std::os::fd::BorrowedFd<'fd>, rustix::fs::OFlags);
+
+impl Drop for Console<'_> {
+    fn drop(&mut self) {
+        let _ = rustix::fs::fcntl_setfl(self.0, self.1);
+    }
+}
+
+async fn line<F>(fd: F) -> Result<String>
+where
+    F: std::os::fd::AsFd,
+{
+    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+    use rustix::io::read;
+    use std::io::ErrorKind;
+    let flags = fcntl_getfl(&fd).map_err(io::Error::from)?;
+    let input = Console(fd.as_fd(), flags);
+    fcntl_setfl(input.0, flags | OFlags::NONBLOCK).map_err(io::Error::from)?;
+    let mut data = [0u8; 65];
+    let mut used = 0;
+    while used < data.len() {
+        let n = match read(input.0, &mut data[used..]).map_err(io::Error::from) {
+            Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        if n == 0 {
+            return Err(Error::Protocol);
+        }
+        used += n;
+        if let Some(text) = data[..used].strip_suffix(b"\n") {
+            if text.is_empty() || !text.iter().all(u8::is_ascii_graphic) {
+                return Err(Error::Protocol);
+            }
+            return String::from_utf8(text.to_vec()).map_err(|_| Error::Protocol);
+        }
+    }
+    Err(Error::Protocol)
+}
+
+pub(super) async fn console(event: &str) -> Result<String> {
     println!("\nPLACEMENT {event}");
-    let mut line = String::new();
-    io::stdin().read_line(&mut line)?;
-    Ok(line.trim().into())
+    line(io::stdin()).await
 }
 
 pub(super) struct Wire<H>
@@ -86,7 +129,7 @@ pub(super) async fn run(sender: bool) -> Result<()> {
     socket.connect(remote).await?;
     let identity = Identity::generate()?;
     let own = node_to_string(&identity.node_id());
-    let other = console(&format!("pin {own}"))?;
+    let other = console(&format!("pin {own}")).await?;
     let peer = node_from_str(&other)?;
     if peer == identity.node_id() || node_to_string(&peer) != other {
         return Err(Error::Protocol);
@@ -179,4 +222,38 @@ pub(super) async fn run(sender: bool) -> Result<()> {
     }
     writeln!(io::stdout(), "\nPLACEMENT complete")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn console_restores_flags_on_timeout_and_refuses_incomplete_pins() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (input, mut peer) = UnixStream::pair().unwrap();
+                let initial = rustix::fs::fcntl_getfl(&input).unwrap();
+                peer.write_all(b"par").unwrap();
+                assert!(
+                    tokio::time::timeout(std::time::Duration::from_millis(30), line(&input))
+                        .await
+                        .is_err()
+                );
+                assert_eq!(rustix::fs::fcntl_getfl(&input).unwrap(), initial);
+                peer.write_all(&[b'f'; 64]).unwrap();
+                peer.write_all(b"\n").unwrap();
+                assert_eq!(line(&input).await.unwrap(), "f".repeat(64));
+                peer.write_all(&[b'a'; 65]).unwrap();
+                assert!(matches!(line(&input).await, Err(Error::Protocol)));
+                peer.write_all(b"up").unwrap();
+                drop(peer);
+                assert!(matches!(line(&input).await, Err(Error::Protocol)));
+                assert_eq!(rustix::fs::fcntl_getfl(&input).unwrap(), initial);
+            });
+    }
 }

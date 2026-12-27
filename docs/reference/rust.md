@@ -3960,7 +3960,9 @@ decision-writer acknowledgment, including partial replies. Missing that
 deadline stops the run and reaps the child. It does not release a
 reservation, retry the work or certify that a write never reached disk.
 An individual exchange cannot extend an existing lease. The outer lab
-timeout still applies during orderly child shutdown.
+timeout still applies during orderly child shutdown and while waiting
+for the operator's public pin or link-state reply. Each reply needs a
+newline and at most 64 printable ASCII characters without spaces.
 
 The worker records the reservation before acknowledging it. A restart
 loses the local deadline, not the claim on the slot. Repeating Reserve or

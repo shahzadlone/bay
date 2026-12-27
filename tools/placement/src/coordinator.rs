@@ -72,7 +72,7 @@ async fn carrier(state: &str) -> Result<()> {
 }
 
 async fn interrupt(until: Instant) -> Result<()> {
-    if console("isolate")? != "down" {
+    if console("isolate").await? != "down" {
         return Err(Error::Protocol);
     }
     carrier("0").await?;
@@ -80,7 +80,7 @@ async fn interrupt(until: Instant) -> Result<()> {
         return Err(Error::Protocol);
     }
     tokio::time::sleep_until(until.into()).await;
-    if console("expired")? != "up" {
+    if console("expired").await? != "up" {
         return Err(Error::Protocol);
     }
     carrier("1").await
