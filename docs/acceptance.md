@@ -16,6 +16,22 @@ capture, prior export behavior and a UUID-named legacy VM archive
 with matching digest. Clippy and Dylint passed. Requires trusted
 receipts; authenticating the bytes does not exercise a restore.
 
+**Same-host recovery rehearsal on that binary.** Seed an offline
+Process Draft with `work=original`, change its private copy to `private`,
+add a synthetic home note and save one manual point. Switch to Container
+with the `rust-workspaces.py` image. Verify the transition and transfer
+a copy of the encrypted pre-switch archive. Run destination commands
+under `bwrap --unshare-all` with system tools, private `/proc`, `/dev`,
+empty `/tmp`, the host executable, separate read-only key and new writable
+destination only. Neither source registry, original nor OCI store was
+mounted. Initialize and fork with the verified digest. Observed new owner
+and UUID, Process Draft, network off, no exchange, empty grant list,
+private file and note intact. Replaying confirmation failed. Verified
+the new history, checked both ancestry points against the old UUID,
+extracted `original` and `private` separately and checked the untouched
+host file. Both temporary registries removed. Same host and operator,
+not an independently administered recovery or D6 qualification.
+
 **R2/W7 · Trial promotion custody (Partial).** Linux debug
 `5944e971628ccb6758d1e76fd8a77d3a9b4e36831b503f094719a82b57c3ae10`.
 In `rust-trials.py`, removed the Trial marker and withheld the published
