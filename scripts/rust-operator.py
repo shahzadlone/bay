@@ -201,6 +201,54 @@ def administer(bay, base, env, run, console, openssl, ident, races):
     print('Operator keys: concurrent changes excluded during Trial launch and grant publication')
 
 
+def sealed_changes(base, run, interactive, transition, ident, gate, public, age_dir):
+    age = age_dir / 'age'
+    keygen = age_dir / 'age-keygen'
+    identity = base / 'age-identity'
+    subprocess.run([keygen, '-o', identity], check=True, capture_output=True, timeout=5)
+    recipient = subprocess.check_output([keygen, '-y', identity], timeout=5).strip().decode()
+    data = base / 'private-record'
+    data.write_bytes(b'synthetic confidential input')
+    capture = ['sealed', 'capture', 'rules', '--id', ident, '--portable', '--from', data,
+               '--recipient', recipient, '--age', age, '--age-sha256', hashlib.sha256(age.read_bytes()).hexdigest()]
+    audit = ['sealed', 'audit', '--id', ident]
+    before = run(*audit)
+    command = transition(capture)
+    run(*command, ok=False)
+    interactive(command, 'wrong')
+    assert run(*audit) == before
+    assert not json.loads(run('sealed', 'list', '--id', ident))
+    interactive(command, 'ok')
+    row, = json.loads(run('sealed', 'list', '--id', ident))
+    revision = row['revision']
+    output = base / 'saved.age'
+    export = ['sealed', 'export', revision, '--id', ident, '--out', output]
+    before = run(*audit)
+    command = transition(export)
+    interactive(command, 'swap')
+    run(*command, ok=False)
+    assert not output.exists() and run(*audit) == before
+    interactive(command, 'ok')
+    assert hashlib.sha256(output.read_bytes()).hexdigest() == row['ciphertext_sha256']
+    key, signing, kit = base / 'settings-key', base / 'settings-signer', base / 'settings-kit'
+    run('keygen', key)
+    run('profile', 'keygen', '--out', signing)
+    create = ['kit', 'export', '--id', ident, '--key', key, '--sign-key', signing, '--out', kit]
+    before = run(*audit)
+    for selection in ([], ['--sealed', revision]):
+        command = transition([*create, *selection])
+        run(*command, ok=False)
+        interactive(command, 'wrong')
+        assert not kit.exists() and run(*audit) == before
+    interactive(command, 'ok')
+    assert kit.is_file()
+    gate.write_bytes(b'broken')
+    run(*transition(['sealed', 'withdraw', revision, '--id', ident]))
+    gate.write_bytes(public)
+    run(*export[:-1], base / 'withdrawn.age', '-n', ok=False)
+    print('Signed sealed inputs: native capture, direct export, kit export, unsigned withdrawal passed')
+
+
 def recipes(base, run, interactive, transition, ident, gate, public):
     import tomllib
 
@@ -462,7 +510,7 @@ def exercise(bay, base, races):
         try:
             if case != 'warm':
                 wait(b'Signature (hex)')
-                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy', 'wip', 'rename', 'operator', 'recipe')
+                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy', 'wip', 'rename', 'operator', 'recipe', 'sealed', 'kit')
                 prefix = b'bay-settings-v1:' if settings else b'bay-start-v1:'
                 text = next(line for line in data.splitlines() if line.startswith(prefix))
                 workspace = args[args.index('--id') + 1] if '--id' in args else ident
@@ -473,6 +521,8 @@ def exercise(bay, base, races):
                             'operator': 'operator-start-current' if '--disable' in args else 'operator-start-replacement',
                             'wip': f'wip-{args[1]}'}.get(args[0], args[0])
                     plan = args[args.index('--confirm') + 1] if '--confirm' in args else args[-1].split('=', 1)[1]
+                    if verb in ('kit', 'sealed'):
+                        verb += '-' + args[1]
                     if verb == 'recipe' and '--install' not in args:
                         verb += '-' + next(op for op in ('add', 'replace', 'remove') if '--' + op in args)
                     assert f':{verb}:{plan}:'.encode() in text
@@ -738,6 +788,8 @@ def exercise(bay, base, races):
         administer(bay, base, env, run, console, openssl, sibling, races)
         defaults(bay, base, env, run, console, openssl)
         recipes(base, run, interactive, transition, ident, gate, public)
+        if age_dir := os.getenv('BAY_TEST_AGE_DIR'):
+            sealed_changes(base, run, interactive, transition, ident, gate, public, Path(age_dir).resolve(strict=True))
         for option, expected in [(['--public-key', base / 'operator.pub'], 'configured'), (['--disable'], 'off')]:
             args = ['operator', 'start', '--id', sibling, *option]
             command = [*args, '--confirm', json.loads(run(*args, '-n'))['plan_id']]

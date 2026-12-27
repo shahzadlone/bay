@@ -352,10 +352,12 @@ fn publish(base: &Path, owner: &str, row: &Receipt, mut encrypted: File) -> Resu
         .map_err(|_| Error::Refused("Sealed capture published; durability uncertain. Check bay sealed audit --inventory before retrying.".into()))
 }
 
-fn capture(root: &Path, registry: &File, cfg: &config::Config, opts: Capture) -> Result<()> {
+fn capture(root: &Path, ws: &Path, cfg: &config::Config, opts: Capture) -> Result<()> {
     require!(bay_core::valid_id(&opts.slot), "invalid sealed slot name");
     age::recipient(&opts.recipient)?;
-    let input = source::Input::inspect(root, registry, &opts.from)?;
+    let signer = crate::operator::disclosure(ws, cfg, "sealed-capture", opts.confirm.as_deref())?;
+    let registry = store::lock(root)?;
+    let input = source::Input::inspect(root, &registry, &opts.from)?;
     let helper = age::helper(&opts.age, &opts.age_sha256, &input)?;
     let base = root.join("sealed");
     let previous = inventory(root, cfg.id)?;
@@ -363,6 +365,7 @@ fn capture(root: &Path, registry: &File, cfg: &config::Config, opts: Capture) ->
     let review = json!({
         "action":"sealed_capture", "workspace":cfg.id, "generation":cfg.generation,
         "slot":opts.slot, "recipient_sha256":recipient, "age_sha256":opts.age_sha256,
+        "settings_sha256":signer,
         "portable":opts.portable,
         "effect":if opts.portable {
             "Permit a separate reviewed ciphertext export. No automatic backup, reader or guest access."
@@ -425,23 +428,27 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         let _registry = store::DirectoryLock::Shared.acquire(root)?;
         return point_status(root, ws, config::load(root, ws)?.id, &args[3]);
     }
-    let registry = store::lock(root)?;
     let _workspace = store::lock(ws)?;
     let cfg = config::load(root, ws)?;
     match args.get(1).map(String::as_str) {
-        Some("list") if args.len() == 2 => actions::output(&policy_records(root, cfg.id)?),
-        Some("audit") => audit::inspect(root, cfg.id, &args[2..]),
-        Some("export") => export::run(root, &registry, &cfg, &args[1..]),
-        Some("withdraw") => export::withdraw(root, &cfg, &args[1..]),
+        Some("export") => export::run(root, ws, &cfg, &args[1..]),
         Some("capture") => {
             // Never reflect unrecognized arguments, private paths or key material.
             let opts = Capture::try_parse_from(&args[1..]).map_err(|_| {
                 Error::Refused("sealed capture SLOT --from ABS --recipient AGE_PUBLIC_RECIPIENT --age ABS --age-sha256 HEX [--portable] {-n | --confirm PLAN}".into())
             })?;
-            capture(root, &registry, &cfg, opts)
+            capture(root, ws, &cfg, opts)
         }
-        _ => Err(Error::Refused(
-            "expected sealed capture, list, status --point ID, audit, verify, validate, export or withdraw".into(),
-        )),
+        other => {
+            let _registry = store::lock(root)?;
+            match other{
+                Some("list") if args.len() == 2 => actions::output(&policy_records(root, cfg.id)?),
+                Some("audit") => audit::inspect(root, cfg.id, &args[2..]),
+                Some("withdraw") => export::withdraw(root, &cfg, &args[1..]),
+                _ => Err(Error::Refused(
+                    "expected sealed capture, list, status --point ID, audit, verify, validate, export or withdraw".into(),
+                )),
+            }
+        }
     }
 }

@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W3/X1 · Signed sealed disclosures (Partial).** Linux debug
+`d49ea1371e3b8492e8af13b4db85e49925f95a1daeaa1cf73e743366a930c015`.
+Twelve sealed tests including native age controls, two Draft kit tests
+and `scripts/rust-operator.py` with `BAY_TEST_AGE_DIR` passed. Wrong
+signer, replacement and missing terminal left disclosure history unchanged.
+Signed capture, ciphertext export and kit publication succeeded; withdrawal
+remained available with a malformed key. Host-only, not a guest reader.
+
 **W3 · Saved grant deadlines (Partial).** Linux debug
 `5ed7be5b3822536c0c2b7fd125f6c5526ef8042ce6a9d374ef60e60f0140b317`.
 Four broker and four Draft controls plus `scripts/rust-operator.py`

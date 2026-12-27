@@ -176,6 +176,16 @@ when removing the signature requirement. Inspecting or bundling the
 existing tools does not activate new code and needs no signature.
 After a lost reply compare `bay recipe --id UUID` with the proposed pins.
 
+The Settings key also covers `sealed capture`, `sealed export` and
+`kit export` (including kits with no sealed inputs). Check
+`review.settings_sha256` and sign `sealed-capture`, `sealed-export` or
+`kit-export` with the exact plan ID. The kit's own signing key still
+authenticates the artifact, not your authority to export it. A changed
+source, destination or approver requires a fresh review. Failed operator
+authentication happens before the disclosure audit begins. Withdrawal
+remains available without a signature. Local key verification and
+record validation retain their separate host approval and attempt limits.
+
 Under this settings gate, all `bay policy grant-model`, `grant-git` and
 `grant-package` commands require a preview and signed `grant` confirmation,
 including direct URLs on Balanced. Compare the ID against the exact endpoint,

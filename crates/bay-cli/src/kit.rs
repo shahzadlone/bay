@@ -306,6 +306,8 @@ impl InputCoverage {
 
 pub(crate) fn export(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let opts = Export::try_parse_from(args)?;
+    let approver =
+        crate::operator::disclosure(ws, cfg, "kit-export", opts.approval.confirm.as_deref())?;
     let registry = store::lock(root)?;
     let _key = custody::key_guard(root, &registry, &opts.key)?;
     let _sign = custody::key_guard(root, &registry, &opts.sign_key)?;
@@ -376,6 +378,7 @@ pub(crate) fn export(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> R
         };
         review["sealed_history"] = history.report;
     }
+    review["settings_sha256"] = json!(approver);
     review["out"] = json!(opts.out);
     review["bytes"] = total.into();
     let cursor = ws.join("kit-export");

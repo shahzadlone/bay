@@ -146,24 +146,22 @@ pub(super) fn destination(root: &Path, registry: &File, out: &Path) -> Result<Fi
     Ok(dir)
 }
 
-pub(super) fn run(
-    root: &Path,
-    registry: &File,
-    cfg: &config::Config,
-    args: &[String],
-) -> Result<()> {
+pub(super) fn run(root: &Path, ws: &Path, cfg: &config::Config, args: &[String]) -> Result<()> {
     let opts = Export::try_parse_from(args).map_err(|_| {
         Error::Refused("sealed export REVISION --out NEW_FILE {-n | --confirm PLAN}".into())
     })?;
+    let signer = crate::operator::disclosure(ws, cfg, "sealed-export", opts.confirm.as_deref())?;
+    let registry = crate::store::lock(root)?;
     let revision = portable(root, cfg, opts.revision)?;
     require!(
         revision.export_withdrawn_unix.is_none(),
         "sealed export withdrawn"
     );
     let row = revision.receipt;
-    let dir = destination(root, registry, &opts.out)?;
+    let dir = destination(root, &registry, &opts.out)?;
     let info = dir.metadata()?;
     let review = json!({"action":"sealed_export","workspace":cfg.id,"revision":row.revision,"recipient_sha256":row.recipient_sha256,
+        "settings_sha256":signer,
         "ciphertext_sha256":row.ciphertext_sha256,"out":opts.out,"effect":"One age ciphertext. Anyone with the recipient identity can decrypt it independently of Bay."});
     let cursor = audit::cursor(root, cfg.id, opts.revision)?;
     let plan = config::digest(&(cfg, &review, info.dev(), info.ino(), cursor))?;
@@ -192,7 +190,7 @@ pub(super) fn run(
         "sealed revision changed"
     );
     temp.as_file().sync_all()?;
-    let now = destination(root, registry, &opts.out)?.metadata()?;
+    let now = destination(root, &registry, &opts.out)?.metadata()?;
     require!(
         (now.dev(), now.ino()) == (info.dev(), info.ino()),
         "sealed export destination changed"

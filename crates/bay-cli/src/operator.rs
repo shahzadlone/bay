@@ -312,6 +312,9 @@ pub(crate) fn settings(
                     | "recipe-add"
                     | "recipe-replace"
                     | "recipe-remove"
+                    | "sealed-capture"
+                    | "sealed-export"
+                    | "kit-export"
             ),
         "Invalid settings approval target"
     );
@@ -341,6 +344,28 @@ pub(crate) fn transition(ws: &Path, cfg: &Config, action: &str, plan: Option<&st
         }
     }
     Ok(())
+}
+
+// Caller holds stopped workspace custody. Ask before taking the registry
+// lock, then rebuild the complete review under that lock, including this pin.
+pub(crate) fn disclosure(
+    ws: &Path,
+    cfg: &Config,
+    action: &str,
+    confirm: Option<&str>,
+) -> Result<Option<String>> {
+    let root = ws.parent().unwrap().parent().unwrap();
+    let signer = match confirm {
+        Some(plan) => settings(root, ws, cfg, action, plan)?,
+        None => settings_signer(root, cfg.id)?,
+    };
+    if signer.is_some() {
+        crate::runtime::require_custody(ws)?;
+    }
+    Ok(signer.map(|bytes| {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(bytes))
+    }))
 }
 
 pub(crate) fn settings_signer(root: &Path, id: Uuid) -> Result<Option<[u8; 32]>> {
