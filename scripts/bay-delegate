@@ -2,14 +2,27 @@
 # Only configure a new transient scope owned by this invocation. This is a
 # sibling user scope, NOT a way to run a guarded qualification workload.
 set -euo pipefail
-if (( EUID == 0 || EUID != UID || $# == 0 )); then
-    echo 'usage (unprivileged): scripts/bay-delegate COMMAND [ARG...]' >&2
+usage() {
+    echo 'usage (unprivileged): scripts/bay-delegate [--memory-max 4G --] COMMAND [ARG...]' >&2
     exit 2
+}
+(( EUID != 0 && EUID == UID && $# > 0 )) || usage
+budget=()
+expected=max
+if [[ $1 == --memory-max ]]; then
+    [[ $# -ge 4 && $3 == -- && $2 =~ ^([1-9][0-9]{0,6})([MG])$ ]] || usage
+    expected=$(( BASH_REMATCH[1] * 1024 * 1024 ))
+    if [[ ${BASH_REMATCH[2]} == G ]]; then
+        expected=$(( expected * 1024 ))
+    fi
+    budget=(-p "MemoryMax=$expected")
+    shift 3
 fi
+[[ -n $1 && $1 != -* ]] || usage
 read -r nonce < /proc/sys/kernel/random/uuid
 unit=bay-meter-$nonce.scope
 exec /usr/bin/systemd-run --quiet --user --scope --unit="$unit" -p Delegate=yes \
-    --expand-environment=no -- /bin/bash -p -euc '
+    "${budget[@]}" --expand-environment=no -- /bin/bash -p -euc '
         IFS= read -r line < /proc/self/cgroup
         [[ $line == 0::/*/"$0" && $line != */../* ]]
         dir=/sys/fs/cgroup${line#0::}
@@ -30,5 +43,10 @@ exec /usr/bin/systemd-run --quiet --user --scope --unit="$unit" -p Delegate=yes 
         for group in "$dir" "$dir/bay-work"; do
             [[ " $(<"$group/cgroup.subtree_control") " == *" memory "* ]]
         done
+        if [[ $1 != max && $(<"$dir/memory.max") != "$1" ]]; then
+            echo "Requested shared memory limit was not installed; command not started" >&2
+            exit 1
+        fi
+        shift
         exec -- "$@"
-    ' "$unit" "$@"
+    ' "$unit" "$expected" "$@"

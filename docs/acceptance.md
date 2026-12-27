@@ -6,6 +6,18 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Shared memory ceiling (Partial).** Linux debug
+`4453adf6e45d18c5024c5964e076edb18e849c3637df76ef7919e8846b60ce7c`.
+Two simultaneous offline Process supervisors in each `scripts/bay-delegate`
+scope: default, `--memory-max 1G --` and `--memory-max 768M --` gave
+`max`, `1073741824` and `805306368` respectively on the common parent.
+Both workspace leaves, `bay-work` and `bay-control` read `max` in each
+case. All six Stops returned points. Malformed options refused. A
+disposable launcher requesting a different systemd limit than it checked
+refused before starting the command. `rust-resources.py --require-memory`
+under a shared 2 GiB limit observed charge and release during a real PTY
+run. Not an OOM, swap, capacity or independent-client pooling test.
+
 **D4 · Detached writer across account activity (Partial).** Same Linux
 debug `abc995907d5f3cb7a0786a39370eece967e8f6588ee866c2dbf5e43de6d39027`.
 Extended `rust-pair.py --accounts` with real `bay open` serial clients.

@@ -1640,6 +1640,23 @@ These are estimates, not snapshots. Active writes can race the walk. Missing met
 
 The launcher creates a **new sibling user scope**, not a child of your old shell's scope. Limits on the old scope do not follow it. Do not use it from a restricted service, inside a benchmark or around a guarded qualification script. Apply any shared budget at the common parent of `bay-control` and `bay-work`, never just the controller leaf. The launcher moves only its own process into the control leaf. Workspaces started there use separate child cgroups under `bay-work` without setting fixed per-workspace limits. Detached supervisors can outlive the shell. Reattaching doesn't move an existing run. Stop it explicitly before changing its accounting environment.
 
+**One optional RAM limit for several Bays.** Start one trusted shell
+with `scripts/bay-delegate --memory-max 4G -- "$SHELL"`. Start each
+Process Bay from **that shell**. You can detach with Ctrl-] between
+opens. All those new runs, their descendants, the shell and controllers
+share the same 4 GiB `memory.max`. Bay doesn't divide it into per-project
+allowances or reserve it up front. The launcher checks the installed
+limit before running the command. Use a positive integer with `M` (MiB)
+or `G` (GiB), up to seven digits, and keep `--` before the command.
+
+Without the option the launcher sets no RAM limit. Existing runs, other
+launcher invocations and unrelated tabs are **not** pooled. The per-run
+Resources view can show no local cap even under this shared limit. Swap
+is separate and ancestor limits still apply. Leave headroom: exhausting
+a hard limit can kill a process, including a controller, **without** a
+Stop checkpoint. Save work before memory-intensive jobs. This is not a
+replacement for the fleet admission guard.
+
 ## Live Mode — Original Workspace
 
 Choose this only when edits **and deletions** should immediately reach the host folder. Use a separate project, not a source already enrolled as a Draft.
