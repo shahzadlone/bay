@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Lost route policy (Partial).** Debug host
+`ef6358e1cb4d41c497f47bc5c329f520d4da4c1b957e31bb29e0d2bd7a2b7cb6`:
+five broker, six Draft and four console cases, `rust-routes.py` and
+broker/CLI Clippy and Dylint passed. With an outstanding managed approval, both
+a missing policy and a standalone replacement blocked listing, broker
+startup, new grants and migration admission. Explicit local withdrawal
+allowed a fresh grant. Quarantine fixtures checked changed approvals,
+absent or empty legacy bodies, nonempty refusal and separate restoration.
+Private-kernel registration fixtures permitted all-route withdrawal but
+not grants. No guest boot or provider-side revocation claim.
+
 **R4 · Quarantine across an upgrade (Partial).** On Linux x86-64,
 the earlier extracted host `2673bf592d6262afc632b333789fa00c7b07a9dea69745cc7741f9e25054b900`
 was interrupted after the first of two Apply and Absorb writes. That

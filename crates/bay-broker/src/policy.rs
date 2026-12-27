@@ -412,7 +412,16 @@ impl Config {
     }
 
     fn read(ws: &Path) -> Result<Option<Record>> {
+        // An absent body or standalone policy cannot discharge a managed
+        // approval. Only explicit withdrawal clears its durable revision.
+        let unbound = || -> Result<()> {
+            verify(
+                Approval::read(ws.join(LOCK), 64)?.is_none_or(|(_, bytes)| bytes.is_empty()),
+                "missing managed policy body; review and revoke --all before continuing",
+            )
+        };
         let Some((source, bytes)) = Approval::read(ws.join(FILE), MAX_CONFIG)? else {
+            unbound()?;
             return Ok(None);
         };
         let config: Self =
@@ -436,6 +445,7 @@ impl Config {
             verify(bytes == revision.as_bytes(), "superseded broker policy")?;
             Some(pin)
         } else {
+            unbound()?;
             None
         };
         Ok(Some(Record {

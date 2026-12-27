@@ -305,11 +305,14 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     }
     let [action, id, flags @ ..] = args else {
         return Err(Error::Refused(
-            "usage: bay trash put|restore|recover|purge UUID -n|--confirm ID".into(),
+            "usage: bay trash put|restore|recover|revoke|purge UUID -n|--confirm ID".into(),
         ));
     };
     require!(
-        matches!(action.as_str(), "put" | "restore" | "recover" | "purge"),
+        matches!(
+            action.as_str(),
+            "put" | "restore" | "recover" | "revoke" | "purge"
+        ),
         "unknown trash operation"
     );
     let key = if action == "put" {
@@ -366,6 +369,24 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         );
     }
     let cfg = config::load(root, ws)?;
+    if action == "revoke" {
+        let orphan = bay_broker::OrphanedApproval::inspect(ws)?;
+        let review = json!({
+            "action":"withdraw_orphaned_approval", "id":cfg.id, "owner":cfg.owner,
+            "generation":cfg.generation, "name":cfg.name,
+            "effect":"Clear the local approval only. Keep quarantined. No provider revocation."
+        });
+        let plan = config::digest(&(&review, orphan.revision()))?;
+        let Some(approval) = confirmed else {
+            return actions::output(&json!({"plan_id":plan,"review":review}));
+        };
+        require!(
+            *approval == plan,
+            "stale approval withdrawal; preview again"
+        );
+        orphan.withdraw()?;
+        return actions::output(&review);
+    }
     let original = ws.join("original.json");
     require!(
         if cfg.workspace.original().is_some() {

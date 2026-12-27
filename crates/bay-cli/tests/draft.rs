@@ -1985,7 +1985,12 @@ fn policy_audit_distinguishes_interrupted_intents_and_rejects_untrusted_rows() {
                 && String::from_utf8_lossy(&rejected.stderr).contains("full Process export")
         );
         assert!(!f._dir.path().join("vm.bay").exists() && !ws.join("last-export.json").exists());
-        f.bad(&["policy", "revoke", "--all"]);
+        let head = ws.join("broker.lock");
+        fs::write(&head, "b".repeat(64)).unwrap();
+        fs::set_permissions(&head, fs::Permissions::from_mode(0o600)).unwrap();
+        f.bad(&["policy", "revoke", "chat"]);
+        f.ok(&["policy", "revoke", "--all"]);
+        assert!(fs::read(&head).unwrap().is_empty());
         f.bad(&[
             "policy",
             "grant-model",
@@ -2409,6 +2414,93 @@ fn trash_requires_explicit_withdrawal_and_keeps_removed_group_members_visible() 
     let group = f.ok(&["group", "show", "work"]);
     assert!(group.contains(id));
     f.bad(&["group", "update", "work", id, "-n"]);
+}
+
+#[test]
+fn quarantined_policy_loss_needs_a_separate_revision_bound_withdrawal() {
+    for legacy in [false, true] {
+        let f = Fixture::new();
+        let ws = f.enroll();
+        let id = ws.file_name().unwrap().to_str().unwrap();
+        f.ok(&[
+            "policy",
+            "grant-model",
+            "local",
+            "--model",
+            "demo",
+            "--ttl",
+            "1h",
+            "--url",
+            "https://example.org/v1/chat/completions",
+        ]);
+        let head = ws.join("broker.lock");
+        let pin = fs::read(&head).unwrap();
+        fs::remove_file(ws.join("broker.json")).unwrap();
+        f.bad(&["trash", "put", id, "-n"]);
+        let trash = f.root.join("trash");
+        fs::create_dir_all(&trash).unwrap();
+        fs::set_permissions(&trash, fs::Permissions::from_mode(0o700)).unwrap();
+        let cold = trash.join(id);
+        fs::rename(&ws, &cold).unwrap();
+        let head = cold.join("broker.lock");
+        let body = cold.join("broker.json");
+        let empty = r#"{"version":1,"grants":[]}"#;
+        if legacy {
+            fs::write(&body, empty).unwrap();
+            fs::set_permissions(&body, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        for verb in ["restore", "purge", "recover"] {
+            f.bad(&["trash", verb, id, "-n"]);
+        }
+        let review = f.json(&["trash", "revoke", id, "-n"]);
+        assert_eq!(fs::read(&head).unwrap(), pin);
+        assert!(
+            !review
+                .to_string()
+                .contains(std::str::from_utf8(&pin).unwrap())
+        );
+        let confirm = [
+            "trash",
+            "revoke",
+            id,
+            "--confirm",
+            review["plan_id"].as_str().unwrap(),
+        ];
+        if legacy {
+            fs::rename(&body, cold.join("previous")).unwrap();
+            fs::write(&body, empty).unwrap();
+            fs::set_permissions(&body, fs::Permissions::from_mode(0o600)).unwrap();
+            f.bad(&confirm);
+            fs::write(&body, r#"{"version":1,"grants":[{"kind":"model","name":"chat","model":"sample","expires":1,"url":"https://example.org/v1/chat/completions"}]}"#).unwrap();
+            f.bad(&["trash", "revoke", id, "-n"]);
+            fs::write(&body, empty).unwrap();
+        }
+        fs::write(&head, "e".repeat(64)).unwrap();
+        f.bad(&confirm);
+        assert_eq!(read(&head), "e".repeat(64));
+        let next = f.json(&["trash", "revoke", id, "-n"]);
+        f.ok(&[
+            "trash",
+            "revoke",
+            id,
+            "--confirm",
+            next["plan_id"].as_str().unwrap(),
+        ]);
+        assert!(cold.exists() && !ws.exists() && fs::read(&head).unwrap().is_empty());
+        f.bad(&["trash", "revoke", id, "-n"]);
+        let restore = f.json(&["trash", "restore", id, "-n"]);
+        f.ok(&[
+            "trash",
+            "restore",
+            id,
+            "--confirm",
+            restore["plan_id"].as_str().unwrap(),
+        ]);
+        assert_eq!(f.json(&["policy", "list"]), serde_json::json!([]));
+        if legacy {
+            assert_eq!(read(&ws.join("broker.json")), empty);
+        }
+    }
 }
 
 #[test]

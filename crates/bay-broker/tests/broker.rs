@@ -965,6 +965,53 @@ fn host_journal_is_required_before_disclosure_and_split_echoes_are_blocked() {
 }
 
 #[test]
+fn lost_managed_policy_requires_explicit_withdrawal_before_reuse() {
+    let root = tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://{}/v1/chat/completions",
+        listener.local_addr().unwrap()
+    );
+    let grant = [
+        "grant-model",
+        "local",
+        "--ttl",
+        "1h",
+        "--url",
+        &url,
+        "--model",
+        "demo",
+    ];
+    for legacy in [false, true] {
+        let ws = locked(root.path(), "balanced");
+        command(&ws, &grant).unwrap();
+        let body = ws.join("broker.json");
+        let approval = ws.join("broker.lock");
+        let saved = fs::read(&body).unwrap();
+        let pin = fs::read(&approval).unwrap();
+        fs::remove_file(&body).unwrap();
+        if legacy {
+            approve(&ws, json!([local(&listener, now() + 60)]));
+        }
+        assert!(routes(&ws).is_err());
+        assert!(command(&ws, &["list"]).is_err());
+        assert!(start(&ws).is_err());
+        assert!(require_ungranted(&ws).is_err());
+        assert!(command(&ws, &grant).is_err());
+        assert!(command(&ws, &["revoke", "local"]).is_err());
+        assert_eq!(fs::read(&approval).unwrap(), pin);
+        command(&ws, &["revoke", "--all"]).unwrap();
+        assert!(routes(&ws).unwrap().is_empty());
+        drop(require_ungranted(&ws).unwrap());
+        put(&body, std::str::from_utf8(&saved).unwrap());
+        assert!(routes(&ws).is_err());
+        command(&ws, &["revoke", "--all"]).unwrap();
+        command(&ws, &grant).unwrap();
+        assert_eq!(routes(&ws).unwrap()[0].status, "eligible");
+    }
+}
+
+#[test]
 fn migration_fences_grants_and_refuses_unrecognized_or_expired_routes() {
     let root = tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

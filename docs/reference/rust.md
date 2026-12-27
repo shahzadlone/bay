@@ -1452,6 +1452,19 @@ Repeat the review in each Balanced Process Bay. A slot fixes the URL, header, op
 
 Changing or removing the binding or header file withholds existing routes; revoke them and review new grants. Bay checks the account file contents as well as its metadata. Older account approvals without a content pin are withheld until revoked and reviewed again. No automatic subscription discovery, login, token renewal or permission transfer. Revoke account-backed routes before reverting to an older controller.
 
+**Missing managed policy body.** A saved approval without its matching
+policy is not proof that access was withdrawn. Bay refuses route listing,
+broker startup, new grants and operations requiring no saved grants.
+After checking the selected UUID, use `bay policy revoke --all --id UUID`
+to withdraw all its routes. Review again before granting anything back.
+Do not delete the approval record or replace it with a standalone policy.
+
+A migrated microVM or full VM also accepts this local all-route withdrawal;
+it does not enable network grants. For an older quarantined registration
+with a missing body or empty standalone policy, review `bay trash revoke UUID -n`, then use
+`bay trash revoke UUID --confirm PLAN` to clear just the orphaned approval.
+This does not restore or purge the Bay. Preview restoration separately.
+
 **Which Bays still reference this account?** Run `bay policy inventory --account work` from anywhere. It checks registered workspaces, not backups, trash or independent registries. `matches` lists UUIDs with one operation and Unix expiry per saved grant, even if expired or withheld. It matches the exact alias, not a route name. It doesn’t open the account binding or credential, print destinations, test access or revoke anything. Look for `unavailable` UUIDs and check the exit status: a partial report exits nonzero. This is a series of observations, not an atomic snapshot. Prevent new grants during a rotation and repeat afterward.
 
 `bay policy revoke --account work --id UUID` immediately removes all routes saved under that exact account name in **one Bay**, even after the binding disappears. It does not revoke at the provider, affect another Bay, or remove a direct route merely named `work`. A missing match is an error. Check `bay policy list --id UUID` after an interrupted response. As with any policy edit, running routes are interrupted; reopen to use surviving approvals.

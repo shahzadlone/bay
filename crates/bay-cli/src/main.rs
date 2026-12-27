@@ -66,6 +66,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay trash put NAME | list              quarantine a stopped Bay or inspect retained data
   bay trash restore | purge UUID         preview recovery or permanent removal; --confirm PLAN
   bay trash recover UUID -n              review legacy quarantine with unfinished work
+  bay trash revoke UUID -n               review withdrawal of an orphaned route approval
   bay enroll NAME --from DIR --quiesced [--live | --allow-exchange] [-n [--inventory] | --confirm REVIEW | --yes]
   bay enroll NAME --empty --barrier container|gvisor --oci sha256:HEX
   bay enroll NAME --empty [--bind DIR] [--barrier process] [--network off|restricted|balanced]
@@ -520,6 +521,9 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         return runtime::stop_and_revoke(&ws, &cfg);
     }
     let vm = cfg.barrier.private_kernel();
+    if vm && cmd == "policy" && rest == ["revoke", "--all"] {
+        return Ok(bay_broker::revoke_all(&ws)?);
+    }
     if (vm
         && matches!(
             cmd,

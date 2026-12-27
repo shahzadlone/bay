@@ -313,14 +313,7 @@ impl<'a> AccountFilter<'a> {
     /// Report saved scope only. No account file or credential is consulted.
     pub fn inventory(&self, ws: &Path) -> Result<Vec<Value>> {
         workspace(ws)?;
-        let record = Config::read(ws)?;
-        if record.as_ref().is_none_or(|r| r.head.is_none()) {
-            verify(
-                Approval::read(ws.join(LOCK), 64)?.is_none_or(|(_, bytes)| bytes.is_empty()),
-                "missing managed policy body",
-            )?;
-        }
-        let Some(record) = record else {
+        let Some(record) = Config::read(ws)? else {
             return Ok(Vec::new());
         };
         record.config.validate()?;
@@ -374,6 +367,72 @@ pub fn routes(ws: &Path) -> Result<Vec<RouteSummary>> {
     )
 }
 
+/// A private approval head left without its managed policy. Inspection
+/// never creates a lock or publishes a policy, even on older registrations.
+pub struct OrphanedApproval {
+    head: Approval,
+    empty: Option<Approval>,
+    revision: String,
+}
+
+impl OrphanedApproval {
+    pub fn inspect(ws: &Path) -> Result<Self> {
+        workspace(ws)?;
+        let (head, bytes) = Approval::read(ws.join(LOCK), 64)?.ok_or(Error::Denied)?;
+        verify(!bytes.is_empty(), "no outstanding approval")?;
+        let empty = match Approval::read(ws.join(FILE), MAX_CONFIG)? {
+            None => None,
+            Some((source, data)) => {
+                let body: Config = serde_json::from_slice(&data).map_err(|_| Error::Denied)?;
+                verify(
+                    body.version == 1
+                        && body.grants.is_empty()
+                        && body.binding.is_none()
+                        && body.revision.is_none(),
+                    "expected an absent policy or empty standalone policy",
+                )?;
+                Some(source)
+            }
+        };
+        let revision = serde_json::to_vec(&(
+            Stamp::from(&head.metadata),
+            bytes,
+            empty.as_ref().map(|p| Stamp::from(&p.metadata)),
+        ))
+        .map_err(|_| Error::Invalid("cannot identify approval"))?;
+        Ok(Self {
+            head,
+            empty,
+            revision: format!("{:x}", Sha256::digest(revision)),
+        })
+    }
+
+    pub fn revision(&self) -> &str {
+        &self.revision
+    }
+
+    pub fn withdraw(self) -> Result<()> {
+        let guard = File::options()
+            .read(true)
+            .write(true)
+            .custom_flags((OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::NOCTTY).bits() as i32)
+            .open(&self.head.path)?;
+        flock(&guard, FlockOperation::NonBlockingLockExclusive).map_err(|_| Error::Busy)?;
+        verify(
+            self.head.unchanged()
+                && Stamp::from(&guard.metadata()?) == Stamp::from(&self.head.metadata)
+                && match self.empty {
+                    Some(policy) => policy.unchanged(),
+                    None => {
+                        Approval::read(self.head.path.with_file_name(FILE), MAX_CONFIG)?.is_none()
+                    }
+                },
+            "approval changed during withdrawal",
+        )?;
+        fence(&guard, None)
+    }
+}
+
 /// Withdraw all saved routes, including approvals for an inactive workspace.
 pub fn revoke_all(ws: &Path) -> Result<()> {
     revoke(ws, Withdrawal::All, &lock(ws)?)
@@ -396,7 +455,11 @@ fn revoke(ws: &Path, target: Withdrawal<'_>, guard: &File) -> Result<()> {
             // A malformed record must not prevent emergency withdrawal. Never
             // follow a link or republish a single byte of an unknown format.
             let path = ws.join(FILE);
-            let old = open(&path)?;
+            let old = match open(&path) {
+                Ok(file) => file,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return fence(guard, None),
+                Err(e) => return Err(e.into()),
+            };
             verify(old.metadata()?.is_file(), "invalid policy file")?;
             fence(guard, None)?;
             fs::remove_file(path)?;
