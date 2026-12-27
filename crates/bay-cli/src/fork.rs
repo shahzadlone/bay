@@ -71,10 +71,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         Outcome::Review { plan, receipt } => {
             actions::output(&json!({"plan_id":plan,"fork":receipt}))
         }
-        Outcome::Created(id) => {
-            println!("{id}");
-            Ok(())
-        }
+        Outcome::Created(id) => store::report_workspace(id),
     }
 }
 
@@ -214,15 +211,7 @@ fn execute(root: &Path, opts: Args) -> Result<Outcome> {
     );
     // A failed or interrupted publication must require another review too.
     store::put(&marker, new.to_string().as_bytes())?;
-    rustix::fs::renameat_with(
-        rustix::fs::CWD,
-        &stage,
-        &storage,
-        new.to_string(),
-        rustix::fs::RenameFlags::NOREPLACE,
-    )?;
-    storage.sync_all()?;
-    store::remember(root, new)?;
+    store::publish_workspace(root, &stage, &storage, new)?;
     Ok(Outcome::Created(new))
 }
 

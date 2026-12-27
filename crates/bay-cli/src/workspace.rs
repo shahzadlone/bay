@@ -858,17 +858,8 @@ fn create(
     if !locked.pins.is_empty() {
         bay_profiles::install(root, &ws, &locked.pins, false)?;
     }
-    File::open(&ws)?.sync_all()?;
-    rustix::fs::renameat_with(
-        rustix::fs::CWD,
-        &ws,
-        &storage,
-        id.to_string(),
-        rustix::fs::RenameFlags::NOREPLACE,
-    )?;
-    storage.sync_all()?;
-    store::remember(root, id)?;
-    println!("{id}");
+    store::publish_workspace(root, &ws, &storage, id)?;
+    store::report_workspace(id)?;
     Ok(Some(id))
 }
 

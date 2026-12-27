@@ -925,6 +925,7 @@ fn snapshot(
     if action == "history" {
         *notice = match history::show(root, &inventory.items[selection.index.unwrap()]) {
             Ok(()) => String::new(),
+            Err(e @ crate::Error::WorkspacePublished { .. }) => return Err(e),
             Err(e) => format!("History unavailable: {}", e.to_string().escape_debug()),
         };
     }
@@ -1134,6 +1135,9 @@ pub(crate) fn browse(root: &Path, args: &[String]) -> Result<()> {
                 }
                 Ok(None) if action == "fork" => "Recovery cancelled".into(),
                 Ok(None) => "Creation cancelled".into(),
+                // stdout may itself be the failed operation. Leave the screen
+                // and report the UUID on stderr instead of redrawing.
+                Err(e @ crate::Error::WorkspacePublished { .. }) => return Err(e),
                 Err(e) if action == "fork" => e.to_string().escape_debug().to_string(),
                 Err(e) => format!("Cannot create: {}", e.to_string().escape_debug()),
             };

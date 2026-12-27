@@ -6,7 +6,6 @@ use crate::{
     sealed::automatic,
     store,
 };
-use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::{fs::File, path::Path};
 use uuid::Uuid;
 
@@ -64,9 +63,6 @@ pub(super) fn publish(
         capture.view(),
     )?;
     bay_history::verify_protected(&new)?;
-    File::open(&new)?.sync_all()?;
-    renameat_with(CWD, &new, &storage, id.to_string(), RenameFlags::NOREPLACE)?;
-    storage.sync_all()?;
-    store::remember(root, id)?;
+    store::publish_workspace(root, &new, &storage, id)?;
     Ok(id)
 }

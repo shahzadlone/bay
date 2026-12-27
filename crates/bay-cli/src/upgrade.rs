@@ -3,7 +3,6 @@
 use crate::{Error, Result, actions, config, store, workspace};
 use bay_msb::Upgrade;
 use clap::Parser;
-use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
@@ -70,7 +69,6 @@ pub(crate) fn reserved(registry: &File, id: Uuid) -> Result<bool> {
 fn publish(root: &Path, stage: &Path, intent: &Intent) -> Result<()> {
     let base = root.join("workspaces");
     let ws = stage.join(intent.id.to_string());
-    let target = base.join(intent.id.to_string());
     crate::trial::available_identity(root, intent.id)?;
     require!(
         !root
@@ -99,12 +97,8 @@ fn publish(root: &Path, stage: &Path, intent: &Intent) -> Result<()> {
         "staged upgrade changed; recover from the cold backup"
     );
     bay_history::verify_protected(&ws)?;
-    renameat_with(CWD, &ws, CWD, &target, RenameFlags::NOREPLACE)?;
-    File::open(base)?.sync_all()?;
-    File::open(stage)?.sync_all()?;
-    store::remember(root, intent.id)?;
-    println!("{}", intent.id);
-    Ok(())
+    store::publish_workspace(root, &ws, &File::open(base)?, intent.id)?;
+    store::report_workspace(intent.id)
 }
 
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {

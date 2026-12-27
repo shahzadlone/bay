@@ -2010,6 +2010,14 @@ or a different budget, use `bay fork` on the host.
 
 **One publication per review.** From `7464a8d7b4`, a single-workspace fork (including a selected group member) retires the review for that destination name immediately before publication. A competing publication invalidates a preview in progress, even if the other workspace is already renamed. Renaming the recovered Bay does not make the old confirmation usable. Other names have separate reviews. Preserve the complete registry, including its private review markers; deleting those records or restoring an earlier registry loses this protection.
 
+**Published UUID but command failed?** Do not create a replacement.
+Enrollment, Fork, kit restore, conversation fork, upgrade and Trial
+promotion can publish a new workspace before a sync, registration or
+output error. Save the reported UUID. Check `bay status --id UUID` and
+`bay registry backfill -n` in the same registry. A visible directory
+after a failed sync is not proof it will survive a power loss. Verify
+storage and keep the source backup before approving any repair.
+
 **Lost reply?** Check `bay list --json` and `bay registry backfill -n` before doing anything else. A listed new UUID may already be committed even if registration was interrupted. Verify its ancestry and local history as below. Review **every** missing registration against your inventory before `bay registry backfill --confirm PLAN_ID`; this operation records all listed missing markers together. If the registry is intact and no workspace was published, obtain a new fork preview. Never infer success from a private staging directory or review marker, and do not retry a confirmation blindly.
 
 ```sh

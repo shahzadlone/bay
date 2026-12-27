@@ -293,6 +293,68 @@ pub(crate) fn init(path: &Path) -> Result<String> {
     Ok(id)
 }
 
+/// After the no-replace rename, even a failed sync must identify the new
+/// workspace. Never roll it back or report an ordinary creation failure.
+pub(crate) fn publish_workspace(root: &Path, stage: &Path, storage: &File, id: Uuid) -> Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    let source = File::open(stage.parent().unwrap())?;
+    File::open(stage)?.sync_all()?;
+    renameat_with(CWD, stage, storage, id.to_string(), RenameFlags::NOREPLACE)?;
+    storage
+        .sync_all()
+        .and_then(|()| source.sync_all())
+        .map_err(|_| Error::WorkspacePublished {
+            id,
+            issue: "durability uncertain",
+        })?;
+    remember(root, id).map_err(|_| Error::WorkspacePublished {
+        id,
+        issue: "registration unconfirmed",
+    })
+}
+
+pub(crate) fn report_workspace(id: Uuid) -> Result<()> {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{id}")
+        .and_then(|()| out.flush())
+        .map_err(|_| Error::WorkspacePublished {
+            id,
+            issue: "output failed",
+        })
+}
+
+#[test]
+fn published_workspace_survives_sync_and_registration_errors() -> Result<()> {
+    use rustix::fs::{Mode, OFlags, open};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let base = root.join("workspaces");
+    dir(&base)?;
+    let stage = root.join("stage");
+    fs::write(root.join("registrations"), "keep")?;
+    for (flags, expected) in [
+        (OFlags::PATH, "durability uncertain"),
+        (OFlags::RDONLY, "registration unconfirmed"),
+    ] {
+        let storage = File::from(open(&base, flags | OFlags::DIRECTORY, Mode::empty())?);
+        let id = Uuid::new_v4();
+        dir(&stage)?;
+        fs::write(stage.join("note"), "saved")?;
+        assert!(
+            matches!(publish_workspace(root,&stage,&storage,id),Err(Error::WorkspacePublished{id:actual,issue}) if actual == id && issue == expected)
+        );
+        dir(&stage)?;
+        assert!(matches!(
+            publish_workspace(root, &stage, &storage, id),
+            Err(Error::Os(rustix::io::Errno::EXIST))
+        ));
+        fs::remove_dir(&stage)?;
+        assert_eq!(fs::read(base.join(id.to_string()).join("note"))?, b"saved");
+    }
+    assert_eq!(fs::read(root.join("registrations"))?, b"keep");
+    Ok(())
+}
+
 // A second, immutable record outside the workspace survives loss of its
 // directory. No paths, aliases or permissions can be recovered from it.
 pub(crate) fn remember(root: &Path, id: Uuid) -> Result<()> {

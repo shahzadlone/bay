@@ -158,22 +158,12 @@ pub(super) fn install(
         let budget = bay_history::review_budget(&ws, Some(bytes))?;
         bay_history::set_budget(&ws, &budget)?;
     }
-    File::open(&ws)?.sync_all()?;
     store::private(&base)?;
     let current = base.metadata()?;
     require!(
         (current.dev(), current.ino()) == (destination.dev(), destination.ino()),
         "workspace storage changed during recovery"
     );
-    rustix::fs::renameat_with(
-        rustix::fs::CWD,
-        &ws,
-        &storage,
-        id.to_string(),
-        rustix::fs::RenameFlags::NOREPLACE,
-    )?;
-    storage.sync_all()?;
-    store::remember(root, id)?;
-    println!("{id}");
-    Ok(())
+    store::publish_workspace(root, &ws, &storage, id)?;
+    store::report_workspace(id)
 }

@@ -11363,6 +11363,71 @@ fn older_workspace_markers_need_explicit_inventory_bound_approval() {
     f.bad(&["registry", "backfill", "-n"]);
 }
 
+#[test]
+fn trial_marker_failure_recovers_only_the_original_promotion() {
+    let f = Fixture::new();
+    f.enroll();
+    let create = ["trial", "create", "--from", "latest", "--path", "hello"];
+    let plan = f.json(&[&create[..], &["-n"]].concat());
+    let trial = f.ok(&[
+        &create[..],
+        &["--confirm", plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let promote = ["trial", "promote", &trial, "--name", "alternative"];
+    let plan = f.json(&[&promote[..], &["-n"]].concat());
+    let id = plan["review"]["workspace"].as_str().unwrap();
+    let args = [
+        &promote[..],
+        &["--confirm", plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    let marker = f.root.join("trials").join(&trial).join("promoted");
+    // Exercise the same receipt repair path as a publication interrupted
+    // immediately after registration.
+    assert_eq!(f.ok(&args), id);
+    fs::remove_file(&marker).unwrap();
+    fs::create_dir(&marker).unwrap();
+    let result = f.run(&args);
+    let diagnostic = String::from_utf8(result.stderr).unwrap();
+    assert!(
+        !result.status.success()
+            && diagnostic.contains(id)
+            && diagnostic.contains("original promotion confirmation"),
+        "{diagnostic}"
+    );
+    fs::remove_dir(&marker).unwrap();
+    f.bad(&[&promote[..], &["--confirm", "stale"]].concat());
+    assert_eq!(f.ok(&args), id);
+    assert_eq!(read(&marker), id);
+    assert_eq!(f.json(&["plan", "alternative"])["id"], id);
+}
+
+#[test]
+fn published_workspace_id_survives_failed_enrollment_output() {
+    let f = Fixture::new();
+    let result = Command::new(env!("CARGO_BIN_EXE_bay"))
+        .env_clear()
+        .env("BAY_HOME", &f.root)
+        .current_dir(&f.src)
+        .args(["enroll", "reported", "--empty", "--yes"])
+        .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let id = f.json(&["plan", "reported"])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let message = String::from_utf8(result.stderr).unwrap();
+    assert!(
+        message.contains(&format!("Published {id}; output failed"))
+            && !message.contains("panicked"),
+        "{message}"
+    );
+    assert!(f.root.join("registrations").join(id).is_dir());
+}
+
 fn enrollment_review(f: &Fixture, args: &[&str]) -> (String, String) {
     let preview = f.run(&[args, &["-n"]].concat());
     let report = String::from_utf8(preview.stderr).unwrap();

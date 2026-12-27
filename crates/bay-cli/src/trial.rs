@@ -820,9 +820,11 @@ fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approva
             proof == config::digest(&(trial, &name, &request.confirm))?,
             "promotion already recorded; use original confirmation"
         );
-        store::remember(root, id)?;
-        store::put(&ws.join("promoted"), id.to_string().as_bytes())?;
-        return promoted(id);
+        store::remember(root, id).map_err(|_| Error::WorkspacePublished {
+            id,
+            issue: "registration unconfirmed",
+        })?;
+        return finish_promotion(ws, id);
     }
     require!(now()? < trial.expires, "expired Trial");
     require!(
@@ -856,9 +858,16 @@ fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approva
         &serde_json::to_vec(trial)?,
     )?;
     require!(now()? < trial.expires, "expired Trial");
-    publish(&stage, &dest, id)?;
-    store::remember(root, id)?;
-    store::put(&ws.join("promoted"), id.to_string().as_bytes())?;
+    store::publish_workspace(root, &stage, &File::open(dest)?, id)?;
+    finish_promotion(ws, id)
+}
+
+fn finish_promotion(ws: &Path, id: Uuid) -> Result<()> {
+    store::put(&ws.join("promoted"), id.to_string().as_bytes()).map_err(|_| {
+        Error::Refused(format!(
+            "Published {id}; Trial promotion marker unconfirmed. Verify the Draft with bay status --id {id}. Only if intact, repeat the original promotion confirmation to repair the marker."
+        ))
+    })?;
     promoted(id)
 }
 fn discard(root: &Path, ws: &Path, trial: &Trial, request: Approval) -> Result<()> {

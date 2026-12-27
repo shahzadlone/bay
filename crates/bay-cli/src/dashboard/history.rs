@@ -1492,6 +1492,7 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                             }
                             " Import refused: check the existing conversation".into()
                         }
+                        Err(e @ crate::Error::WorkspacePublished { .. }) => return Err(e),
                         Err(e @ crate::Error::ImportCommitted { .. }) => {
                             pager(
                                 "Restore / Import committed",

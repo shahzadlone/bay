@@ -107,8 +107,11 @@ pub(super) fn review(root: &Path) -> Result<Option<Uuid>> {
     )? {
         return Ok(None);
     }
-    let Outcome::Created(id) = recover(Some(plan)).map_err(|_| Error::Refused(
-        "Import not confirmed. Check bay list --json and bay registry backfill -n before retrying.".into(),
-    ))? else {unreachable!()};
+    let Outcome::Created(id) = recover(Some(plan)).map_err(|error| match error {
+        Error::WorkspacePublished{..} => error,
+        _ => Error::Refused(
+            "Import not confirmed. Check bay list --json and bay registry backfill -n before retrying.".into(),
+        ),
+    })? else {unreachable!()};
     Ok(Some(id))
 }

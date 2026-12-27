@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Publication after errors (Partial).** Linux debug
+`47188789b81191f35503912b14a8a33687d07666fcab1e140f60b0558b926c72`.
+18 focused cases plus interactive Import and Trial promotion drills.
+A read-only registration directory at the last Import confirmation
+left the recovered Draft present and unregistered. The console restored
+terminal settings, exited nonzero and printed the correct UUID and
+backfill guidance. Also exercised directory sync failure, collision,
+enrollment output to `/dev/full` and Trial marker repair with the
+original approval. Not a power-loss test or a legacy guest retest.
+
 **W5 · Paired extraction (Partial).** Linux debug
 `f5f54a72217ded789cf812d3732c7d6fb713501cfd21c18b0023ed6644f8dfd3`.
 `history_extract` and `narrow_recovery` passed with 15 focused CLI,
