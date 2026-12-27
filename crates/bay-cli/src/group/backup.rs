@@ -33,11 +33,24 @@ pub(super) fn stopped(ws: &Path) -> Result<()> {
         "transfer.hold",
         "updating",
         "migrating",
+        "history/capture",
+        "history/restore-stage",
     ] {
         require!(
             matches!(ws.join(file).symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound),
             "stop and recover all group members first"
         );
+    }
+    Ok(())
+}
+
+pub(super) fn draft_ready(ws: &Path, cfg: &config::Config) -> Result<()> {
+    require!(
+        !crate::workspace::present(&ws.join("original.json"))?,
+        "resolve conflicting Live ownership before group backup"
+    );
+    if cfg.workspace.exchange {
+        bay_reconcile::ensure_ready(ws)?;
     }
     Ok(())
 }
@@ -49,6 +62,7 @@ fn inspect(root: &Path, ws: &Path, options: &Backup) -> Result<Value> {
         cfg.workspace.original().is_none(),
         "group backup requires private Drafts; use a separate Live export"
     );
+    draft_ready(ws, &cfg)?;
     for path in cfg.workspace.source.iter().chain(&cfg.workspace.binding) {
         require!(
             !options.key.starts_with(path) && !options.out.starts_with(path),
@@ -60,8 +74,7 @@ fn inspect(root: &Path, ws: &Path, options: &Backup) -> Result<Value> {
         "review pending defaults, profiles or workspace settings before group backup"
     );
     bay_profiles::verify_pins(ws, &cfg.pins)?;
-    bay_history::verify_all(ws)?;
-    let manifest = portable::manifest(ws, &cfg)?;
+    let manifest = portable::backup_manifest(ws, &cfg)?;
     Ok(
         json!({"id":cfg.id,"generation":cfg.generation,"checkpoints":manifest["history"]["points"],
         "sealed":manifest["sealed"],"state":config::digest(&(&cfg,manifest))?,"barrier":cfg.barrier.kind}),

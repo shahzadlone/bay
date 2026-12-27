@@ -484,6 +484,75 @@ fn group_check_requires_resolvable_tools_without_starting_or_repairing_them() {
 }
 
 #[test]
+fn unresolved_member_blocks_group_backup_without_recovery() {
+    let host = Host::new();
+    let source = host.dir.path().join("source");
+    fs::create_dir(&source).unwrap();
+    let id = host.ok(&[
+        "enroll",
+        "alpha",
+        "--from",
+        "source",
+        "--allow-exchange",
+        "--quiesced",
+        "--yes",
+    ]);
+    let ws = host.root.join("workspaces").join(&id);
+    host.create(&id);
+    let key = host.dir.path().join("recovery");
+    let output = host.dir.path().join("archive");
+    host.ok(&["keygen", key.to_str().unwrap()]);
+    let cmd = [
+        "group",
+        "backup",
+        "space",
+        "--key",
+        key.to_str().unwrap(),
+        "--out",
+        output.to_str().unwrap(),
+    ];
+    let preview = [&cmd[..], &["-n"]].concat();
+    let review: Value = serde_json::from_str(&host.ok(&preview)).unwrap();
+    let confirm = [
+        &cmd[..],
+        &["--confirm", review["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    let refuse = || {
+        let report = host.group(&["check", "space"]);
+        assert_eq!(report["ok"], false);
+        assert_eq!(report["members"][0]["blocked"], "stop_or_recover");
+        host.reject(&preview);
+        host.reject(&confirm);
+        assert!(!output.exists());
+    };
+    for marker in ["history/capture", "history/restore-stage", "original.json"] {
+        let path = ws.join(marker);
+        std::os::unix::fs::symlink("missing", &path).unwrap();
+        refuse();
+        assert!(path.is_symlink());
+        fs::remove_file(path).unwrap();
+    }
+    let lock = fs::File::open(ws.join("history")).unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    let busy = host.group(&["check", "space"]);
+    assert_eq!(busy["ok"], false);
+    assert!(busy["members"][0]["verified_points"].is_null());
+    host.reject(&confirm);
+    assert!(!output.exists());
+    drop(lock);
+    let journal = ws.join("reconcile/state.json");
+    let saved = fs::read(&journal).unwrap();
+    fs::write(&journal, "broken").unwrap();
+    refuse();
+    assert_eq!(fs::read(&journal).unwrap(), b"broken");
+    fs::write(&journal, saved).unwrap();
+    assert_eq!(host.group(&["check", "space"])["ok"], true);
+    host.ok(&confirm);
+    assert!(output.is_file());
+}
+
+#[test]
 fn group_check_reports_every_member_and_never_repairs_bad_history() {
     let host = Host::new();
     let a = host.enroll("alpha");
@@ -828,6 +897,20 @@ fn whole_group_fork_publishes_one_independent_offline_registry() {
             serde_json::from_str(&restored.ok(&["ancestry", "--id", id])).unwrap();
         assert_eq!(ancestry["points"].as_array().unwrap().len(), 2);
         restored.ok(&["checkpoint", "verify", "origin", "--id", id]);
+        let stage = ws.join("ancestry").join(old).join("history/restore-stage");
+        std::os::unix::fs::symlink("missing", &stage).unwrap();
+        let report = restored.group(&["check", "space"]);
+        assert_eq!(report["ok"], false);
+        for member in report["members"].as_array().unwrap() {
+            if member["id"] == id {
+                assert!(member["verified_ancestry"].is_null());
+            } else {
+                assert_eq!(member["ok"], true);
+            }
+        }
+        assert!(stage.is_symlink());
+        fs::remove_file(stage).unwrap();
+        assert_eq!(restored.group(&["check", "space"])["ok"], true);
     }
     let first = receipt["members"][0]["id"].as_str().unwrap();
     let second = receipt["members"][1]["id"].as_str().unwrap();

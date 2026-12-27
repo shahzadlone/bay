@@ -838,15 +838,23 @@ fn group_graph_requires_owner_and_revision_but_never_starts_the_member() {
             ..
         }
     ));
-    let hold = h.workspace().join("transfer.hold");
-    fs::write(&hold, "sensitive reason").unwrap();
-    let blocked = pipe.client.group_check(&owner, &inventory).unwrap();
-    assert!(!blocked.ok);
-    assert!(
-        matches!(&blocked.members[0], bay_execution::MemberCheck::Blocked {
-        blocked, .. } if blocked == "stop_or_recover")
-    );
-    fs::remove_file(hold).unwrap();
+    for marker in [
+        "transfer.hold",
+        "history/capture",
+        "history/restore-stage",
+        "original.json",
+    ] {
+        let hold = h.workspace().join(marker);
+        fs::write(&hold, "sensitive reason").unwrap();
+        let blocked = pipe.client.group_check(&owner, &inventory).unwrap();
+        assert!(!blocked.ok);
+        assert!(
+            matches!(&blocked.members[0], bay_execution::MemberCheck::Blocked {
+            blocked, .. } if blocked == "stop_or_recover")
+        );
+        assert_eq!(fs::read_to_string(&hold).unwrap(), "sensitive reason");
+        fs::remove_file(hold).unwrap();
+    }
     let mut stale = pipe.client.group_inventory(&owner, id, 1).unwrap();
     if let bay_execution::GroupMember::Registered {
         config_generation, ..

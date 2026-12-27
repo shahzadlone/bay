@@ -250,10 +250,13 @@ pub struct Retention {
 }
 
 pub fn retention(ws: &Path) -> Result<Retention> {
-    let state = Store::read(ws)?.state;
+    retention_in(&Store::read(ws)?)
+}
+
+fn retention_in(store: &Store) -> Result<Retention> {
     Ok(Retention {
-        max_storage: state.max_storage,
-        rolling_sha256: disk::digest(&state.rolling)?,
+        max_storage: store.state.max_storage,
+        rolling_sha256: disk::digest(&store.state.rolling)?,
     })
 }
 
@@ -412,6 +415,44 @@ pub fn verified_index(ws: &Path) -> Result<String> {
 /// Verify without materializing a second copy of the timeline for count-only callers.
 pub fn verify_all(ws: &Path) -> Result<usize> {
     Store::read(ws)?.verify_retained()
+}
+
+fn cold_history(ws: &Path) -> Result<Store> {
+    let store = Store::try_settled(ws)?;
+    match store.dir.join("restore-stage").symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(store),
+        Err(e) => Err(e.into()),
+        Ok(_) => Err(Error::Invalid("restore stage requires recovery")),
+    }
+}
+
+/// Verify only settled history, without waiting for a history writer.
+pub fn verify_settled(ws: &Path) -> Result<usize> {
+    cold_history(ws)?.verify_retained()
+}
+
+pub struct PortableHistory {
+    pub points: usize,
+    pub digest: String,
+    pub retention: Retention,
+}
+
+/// Read the timeline, newest-first receipts and retention under one lease.
+/// Backups also verify the payload of each manifest and Undo preimage.
+pub fn portable_history(ws: &Path, verify: bool) -> Result<PortableHistory> {
+    let mut store = cold_history(ws)?;
+    let points = if verify {
+        store.verify_receipts()?;
+        store.verified_points()?
+    } else {
+        store.points(&mut |_, _| Ok(()))?
+    };
+    store.state.receipts.reverse();
+    Ok(PortableHistory {
+        points: points.len(),
+        digest: disk::digest(&(points, &store.state.receipts))?,
+        retention: retention_in(&store)?,
+    })
 }
 
 pub fn verify(ws: &Path, id: &str) -> Result<()> {

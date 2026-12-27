@@ -285,6 +285,15 @@ fn exact_restore_and_undo_reject_stale_inputs_and_keep_later_undo_after_expiry()
     assert!(!p.join("file").exists());
     assert_eq!(fs::read(p.join("added"))?, b"after review");
     let undo = bay_history::receipts(&ws)?.remove(0);
+    // A group backup must produce the same digest as the original portable
+    // manifest even when Undo order differs from append order.
+    use sha2::{Digest, Sha256};
+    let legacy = serde_json::to_vec(&(list(&ws)?, bay_history::receipts(&ws)?))?;
+    for verify in [false, true] {
+        let history = bay_history::portable_history(&ws, verify)?;
+        assert_eq!(history.digest, format!("{:x}", Sha256::digest(&legacy)));
+        assert_eq!(history.points, 2);
+    }
     fs::write(p.join("added"), "third version")?;
     assert!(bay_history::undo_restore(&ws, &undo.id, BeforeRestore::Skip).is_err());
     assert_eq!(fs::read(p.join("added"))?, b"third version");

@@ -32,19 +32,24 @@ pub(crate) fn combine(root: &Path, args: &[String]) -> Result<()> {
 }
 
 pub(crate) fn manifest(ws: &Path, cfg: &Config) -> Result<Value> {
-    inventory(ws, cfg, None)
+    inventory(ws, cfg, false, None)
+}
+
+pub(crate) fn backup_manifest(ws: &Path, cfg: &Config) -> Result<Value> {
+    inventory(ws, cfg, true, None)
 }
 
 fn inventory(
     ws: &Path,
     cfg: &Config,
+    verify: bool,
     inspect: Option<&mut bay_history::SeedVisitor<'_>>,
 ) -> Result<Value> {
     require!(
         cfg.workspace.original().is_none(),
         "a Live original must be exported as an inert backup"
     );
-    let points = bay_history::list(ws)?;
+    let history = bay_history::portable_history(ws, verify)?;
     let registry = ws
         .parent()
         .and_then(Path::parent)
@@ -61,8 +66,8 @@ fn inventory(
         "source":cfg.barrier, "mode":"copy", "platform":"linux/amd64",
         "recipe":crate::recipe::current(ws,cfg)?,
         "roots":{"/work/repo":project,"/home/dev":home},
-        "history":{"points":points.len(),"digest":config::digest(&(points,bay_history::receipts(ws)?))?,
-            "policy":cfg.checkpoints.effective(),"retention":bay_history::retention(ws)?},
+        "history":{"points":history.points,"digest":history.digest,
+            "policy":cfg.checkpoints.effective(),"retention":history.retention},
         "profile_set":config::digest(&cfg.pins)?,"entry":cfg.entry.kind,
         "requirements":["private-home","private-project","cold-stop","exclusive-writer","network-off"],
         "sealed":sealed,
@@ -131,6 +136,7 @@ pub(crate) fn migration_manifest(
     let manifest = inventory(
         ws,
         cfg,
+        false,
         Some(&mut |path| {
             if project_input(path) == Some(true) {
                 if nested.len() < NESTED_LIMIT {

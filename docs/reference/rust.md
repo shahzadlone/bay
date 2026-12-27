@@ -1812,6 +1812,13 @@ Review `previous`, `proposed` and `plan_id` before confirming. `show` reports a 
 
 Use `bay group check backend` after recovery or before a backup. It reads each stopped Draft separately, without starting a provider or repairing files. **Read the JSON `ok` field**; command success means the report was produced, not that every member passed. A blocked member reports a reason without hiding the other results. `verified_points` and `verified_ancestry` count checked saves; null means verification failed. `image_verified` is null for Process and false for a missing or mismatched image. Check again after installing images. Current tree readability is not equality with a checkpoint. This is not a consistent group snapshot, an application health check or permission to start a writer.
 
+`stop_or_recover` includes an unfinished capture or Restore, conflicting
+Live ownership and incomplete or unreadable Apply/Absorb state. Inspect
+the member with `bay status --id UUID` and review any pending exchange
+receipt before retrying. Neither group check nor group backup repairs
+these conditions. A busy history can also leave `verified_points` null;
+retry when its writer finishes.
+
 `tool_unavailable` means Bay could not resolve a staged tool or the configured managed entry. Check the host installation against an independently saved [tool recipe](#rebuild-a-toolchain). The check uses the launcher's file and pin validation without running executables. It does not test shared libraries, arbitrary commands or shell startup. VM entries use their guest image, not dormant host tools.
 
 `cwd_unavailable` means the Process, Container or gVisor launcher cannot resolve the approved working directory under the private project. Check for a moved directory, symlink or mount change. Restore the directory or review a different `entry.cwd` before reopening.

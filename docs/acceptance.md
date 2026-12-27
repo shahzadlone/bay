@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Cold group consistency (Partial).** Debug host
+`97be4ed047c158d0f04ee50c56cd529955d9a2c67dbf5a6e40c5f8780453ab7b`:
+22 focused checks passed across history lifecycle, Draft, groups, adapter
+and three explicitly enabled native age cases. History and CLI Clippy and
+Dylint passed. Pending exchange, capture, Restore, contradictory Live
+ownership and history contention blocked readiness without repair. An
+orphaned inherited Restore stage affected only its member. The manifest
+kept the previous digest with multiple Undo receipts. No live migration
+or independent recovery claim.
+
 **D5 · Running custody holds (Partial).** Debug host
 `a26d8562d7f8e05677f312f75c9ea0fbb1be10e26d535f9df3c15954dcdaa9b2`:
 six adapter and four runtime tests, `rust-console.py --stop-review`,

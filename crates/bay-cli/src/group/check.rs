@@ -63,7 +63,7 @@ fn ancestor_points(ws: &Path) -> Result<usize> {
     {
         return Ok(0);
     }
-    Ok(bay_history::verify_all(&fork::ancestor(ws)?)?)
+    Ok(bay_history::verify_settled(&fork::ancestor(ws)?)?)
 }
 
 fn member(root: &Path, base: &Path, id: Uuid) -> Value {
@@ -83,6 +83,9 @@ fn member(root: &Path, base: &Path, id: Uuid) -> Value {
     };
     if cfg.workspace.original().is_some() {
         return blocked("live_original");
+    }
+    if backup::draft_ready(&ws, &cfg).is_err() {
+        return blocked("stop_or_recover");
     }
     if config::RouteCheck::inspect(&ws, &cfg, "stopped").blocked() {
         return blocked("required_route_unavailable");
@@ -105,7 +108,7 @@ fn member(root: &Path, base: &Path, id: Uuid) -> Value {
     let profiles = bay_profiles::verify_pins(&ws, &cfg.pins).is_ok();
     let project = bay_history::fingerprint(&ws.join("project")).is_ok();
     let home = bay_history::fingerprint(&ws.join("home")).is_ok();
-    let points = bay_history::verify_all(&ws).ok();
+    let points = bay_history::verify_settled(&ws).ok();
     let ancestry = ancestor_points(&ws).ok();
     let image = image_available(root, &ws, &cfg);
     let ok =

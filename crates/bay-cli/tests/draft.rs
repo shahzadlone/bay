@@ -6660,6 +6660,15 @@ fn config_recovery_can_settle_before_a_legacy_pending_exchange() {
     fs::write(ws.join("project/hello"), "draft").unwrap();
     let review = f.json(&["apply", "--path", "hello", "-n", "--json"]);
     let id = review["plan_id"].as_str().unwrap();
+    let group = f.json(&["group", "create", "team", "demo", "-n"]);
+    f.ok(&[
+        "group",
+        "create",
+        "team",
+        "demo",
+        "--confirm",
+        group["plan_id"].as_str().unwrap(),
+    ]);
     let marker = ws.join("updating");
     fs::write(&marker, "a".repeat(64)).unwrap();
     fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
@@ -6691,6 +6700,10 @@ fn config_recovery_can_settle_before_a_legacy_pending_exchange() {
         settings["plan_id"].as_str().unwrap(),
     ]);
     assert!(!marker.exists());
+    assert_eq!(
+        f.json(&["group", "check", "team"])["members"][0]["blocked"],
+        "stop_or_recover"
+    );
     assert_eq!(f.json(&["exchange", "receipts", id])["pending"], true);
     let undo = f.json(&["undo", id, "-n", "--json"]);
     f.ok(&["undo", "--confirm", undo["plan_id"].as_str().unwrap()]);
