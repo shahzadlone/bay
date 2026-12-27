@@ -206,6 +206,13 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         "unsupported tool"
     );
     removals(cfg, &old, &next, opt.remove.as_deref())?;
+    let withdrawal = |_| {
+        crate::Error::Refused(format!(
+            "Cannot confirm withdrawal of all service grants. Check bay policy list --id {}; revoke saved routes with bay policy revoke --all --id {} before changing tools.",
+            cfg.id, cfg.id
+        ))
+    };
+    bay_broker::check_ungranted(ws).map_err(withdrawal)?;
     if let Some(dir) = &opt.artifacts {
         store::private(dir)?;
     }
@@ -234,10 +241,11 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let plan = actions::review_id(cfg, operation, (&old, &next, &prior, &opt.manifest_sha256))?;
     let Some(approval) = opt.confirm else {
         return actions::output(
-            &serde_json::json!({"plan_id":plan,"installed":old,"proposed":next,"remove":opt.remove,"replace":opt.replace,"manifest_sha256":opt.manifest_sha256,"effect":"Replace staged binaries. Check custom commands for dependencies. No change to startup, network or credentials."}),
+            &serde_json::json!({"plan_id":plan,"installed":old,"proposed":next,"remove":opt.remove,"replace":opt.replace,"manifest_sha256":opt.manifest_sha256,"effect":"Replace staged binaries. Check custom commands for dependencies. Startup and network settings stay unchanged. Review service grants again before use; every process can use an approved route."}),
         );
     };
     require!(approval == plan, "recipe review expired");
+    let policy = bay_broker::require_ungranted(ws).map_err(withdrawal)?;
     let stage = tempfile::Builder::new()
         .prefix(".tools-")
         .permissions(fs::Permissions::from_mode(0o700))
@@ -289,6 +297,7 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         renameat_with(CWD, stage.path(), CWD, target, flags)?;
     }
     File::open(ws)?.sync_all()?;
+    drop(policy);
     actions::output(&next)
 }
 

@@ -5377,6 +5377,112 @@ fn tool_rebuild_refuses_changed_artifacts_without_replacing_installed_tools() {
 }
 
 #[test]
+fn tool_exchange_and_service_approval_cannot_inherit_each_others_reviews() {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new();
+    let id = f.ok(&[
+        "enroll",
+        "demo",
+        "--empty",
+        "--omp-binary",
+        "/usr/bin/true",
+        "--yes",
+    ]);
+    let ws = f.root.join("workspaces").join(&id);
+    let grant = [
+        "policy",
+        "grant-model",
+        "chat",
+        "--id",
+        &id,
+        "--url",
+        "https://example.org/v1/chat/completions",
+        "--model",
+        "test",
+        "--ttl",
+        "1h",
+    ];
+    let preview = || f.json(&[&grant[..], &["-n"]].concat());
+    let pin = format!("{:x}", Sha256::digest(fs::read("/usr/bin/false").unwrap()));
+    let change = [
+        "recipe",
+        "--id",
+        &id,
+        "--replace",
+        "omp",
+        "--from",
+        "/usr/bin/false",
+        "--sha256",
+        &pin,
+    ];
+    let recipe = || f.ok(&["recipe", "--id", &id]);
+    let original = recipe();
+    let plan = f.json(&change);
+    let apply = [
+        &change[..],
+        &["--confirm", plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    f.ok(&grant);
+    f.bad(&change);
+    f.bad(&apply);
+    assert_eq!(recipe(), original);
+    fs::remove_file(ws.join("broker.json")).unwrap();
+    f.bad(&apply);
+    assert!(!ws.join("tool-revision").exists());
+    f.ok(&["policy", "revoke", "--all", "--id", &id]);
+    let first = preview();
+    let head = fs::File::open(ws.join("broker.lock")).unwrap();
+    rustix::fs::flock(&head, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    f.bad(&[&grant[..], &["-n"]].concat());
+    f.bad(&apply);
+    drop(head);
+    f.ok(&apply);
+    assert_ne!(recipe(), original);
+    f.bad(
+        &[
+            &grant[..],
+            &["--confirm", first["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    let updated = preview();
+    assert_ne!(first["plan_id"], updated["plan_id"]);
+    f.ok(&[
+        &grant[..],
+        &["--confirm", updated["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let file = f._dir.path().join("original.toml");
+    fs::write(&file, &original).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    let store = f.root.join("tool-store");
+    let install = [
+        "recipe",
+        "--id",
+        &id,
+        "--install",
+        file.to_str().unwrap(),
+        "--artifacts",
+        store.to_str().unwrap(),
+    ];
+    f.bad(&install);
+    f.ok(&["policy", "revoke", "--all", "--id", &id]);
+    let prior = preview();
+    let rollback = f.json(&install);
+    f.ok(&[
+        &install[..],
+        &["--confirm", rollback["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    assert_eq!(recipe(), original);
+    for old in [prior, first] {
+        f.bad(&[&grant[..], &["--confirm", old["plan_id"].as_str().unwrap()]].concat());
+    }
+    assert!(!ws.join("broker.json").exists());
+}
+
+#[test]
 fn single_tool_replacement_preserves_other_pins_and_requires_new_rollback_consent() {
     use sha2::{Digest, Sha256};
     let f = Fixture::new();

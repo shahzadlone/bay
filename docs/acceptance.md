@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W2/W3 · Route withdrawal on executable change (Partial).** Debug
+`a35cb04db97f505d0738b4b4048f296c2af6f4dd3a8cf2d1506ad286a3d510d2`.
+`tool_exchange_and_service_approval_cannot_inherit_each_others_reviews`
+covered a new grant after upgrade preview, lost policy body, contended
+lock, reapproval, full rollback and stale route plans. With a real
+`recipe --replace` paused at `bay_sandbox::tools::stage` under GDB,
+concurrent `grant-model -n` refused with no plan; after publication it
+reported the new tool revision. Synthetic endpoint only. No claim of
+per-process authority inside a Bay.
+
 **W2/W4 · Partial tool inventory (Partial).** Debug
 `6002964d0753927bf5811c3243f9c57b21241c0800ebd8ea82f2849f935e4b45`.
 In `scripts/rust-palette.py` `tool_review`, a missing shared executable,

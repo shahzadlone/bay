@@ -2190,6 +2190,16 @@ block the inventory. For a missing shared object, compare the digest with
 your backup before reviewing `bay tool restore`. Never interpret a partial
 report as an installable recipe.
 
+**Before changing staged tools**, review `bay policy list --id demo`.
+A service grant covers every process in the workspace. Withdraw saved
+routes, including expired ones, with `bay policy revoke --all --id demo`
+before installing, removing, replacing or rolling back executables. This
+does not remove account definitions. After checking the new versions,
+review needed routes again with `-n`; old grant previews no longer work.
+A required route blocks normal startup until explicitly granted again.
+Inspecting a recipe, exporting a bundle or restoring missing bytes under
+the same exact pin does not change the approved tool set.
+
 **Upgrade one tool.** Stop the Bay. Keep a verified offline bundle of the
 old tools for rollback. Obtain the new executable's SHA-256 from a trusted
 source. For a tool already staged in this Bay, you need only the replacement

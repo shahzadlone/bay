@@ -502,6 +502,16 @@ fn revoke(ws: &Path, target: Withdrawal<'_>, guard: &File) -> Result<()> {
     Ok(())
 }
 
+fn tool_revision(ws: &Path) -> Result<Option<Uuid>> {
+    let Some((_, bytes)) = Approval::read(ws.join("tool-revision"), 36)? else {
+        return Ok(None);
+    };
+    let revision =
+        Uuid::try_parse_ascii(&bytes).map_err(|_| Error::Invalid("invalid tool revision"))?;
+    verify(revision.get_version_num() == 4, "invalid tool revision")?;
+    Ok(Some(revision))
+}
+
 fn review_grant(
     ws: &Path,
     config: &Config,
@@ -512,7 +522,20 @@ fn review_grant(
 ) -> Result<Option<File>> {
     let binding = config.binding.as_ref().ok_or(Error::Denied)?;
     let proposed = config.grants.last().ok_or(Error::Denied)?;
-    let head = Approval::read(ws.join(LOCK), 64)?.map(|(pin, _)| Stamp::from(&pin.metadata));
+    // A tool exchange publishes its revision before switching the binaries.
+    // Never mint a review inside that window. If no head exists, the first
+    // writer has to create it exclusively, invalidating this preview.
+    let (head, revision) = {
+        let record = Approval::read(ws.join(LOCK), 64)?;
+        let head = if let Some((pin, _)) = &record {
+            flock(&pin.file, FlockOperation::NonBlockingLockShared).map_err(|_| Error::Busy)?;
+            verify(pin.unchanged(), "policy changed during review")?;
+            Some(Stamp::from(&pin.metadata))
+        } else {
+            None
+        };
+        (head, tool_revision(ws)?)
+    };
     let mut route = proposed.summary(false);
     let fields = route.as_object_mut().ok_or(Error::Denied)?;
     fields.remove("status");
@@ -523,6 +546,7 @@ fn review_grant(
     }
     let review = json!({
         "workspace": binding.id, "generation": binding.generation,
+        "tool_revision": revision,
         "route": route, "operation":proposed.scope().1, "ttl_seconds": seconds, "scope": proposed.disclosure(),
         "activation": "Changing policy interrupts existing routes. Start a new run for the new policy.",
         "existing_routes": config.grants.len() - 1,
@@ -553,6 +577,10 @@ fn review_grant(
     // No lock file is created during preview. A first approval must win an
     // exclusive create; an intervening grant/revoke cycle invalidates review.
     let guard = acquire(ws, head.is_none())?;
+    verify(
+        tool_revision(ws)? == revision,
+        "tools changed during approval",
+    )?;
     if let Some(expected) = head {
         verify(
             Stamp::from(&guard.metadata()?) == expected,
