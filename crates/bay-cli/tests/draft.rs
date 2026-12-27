@@ -7632,6 +7632,12 @@ fn verified_export_records_history_not_a_promise_of_availability() {
         status["last_verified_export"]
     );
     let marker = ws.join("last-export.json");
+    let mut future = receipt.clone();
+    future["verified_unix_seconds"] = u64::MAX.into();
+    fs::write(&marker, future.to_string()).unwrap();
+    let impossible = recovery();
+    assert_eq!(impossible["last_verified_export"]["state"], "unavailable");
+    assert!(impossible["index_matches_export"].is_null());
     let mut legacy = receipt.clone();
     legacy.as_object_mut().unwrap().remove("index_sha256");
     fs::write(&marker, legacy.to_string()).unwrap();

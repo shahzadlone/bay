@@ -623,6 +623,123 @@ fn unresolved_member_blocks_group_backup_without_recovery() {
 }
 
 #[test]
+fn group_exports_separate_age_generation_index_and_availability() {
+    let h = Host::new();
+    let a = h.enroll("alpha");
+    let b = h.enroll("beta");
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(h.dir.path().join("direct"))
+        .unwrap();
+    let live = h.ok(&[
+        "enroll",
+        "direct",
+        "--from",
+        "direct",
+        "--live",
+        "--quiesced",
+        "--yes",
+    ]);
+    let plan = h.group(&["create", "team", &a, &b, &live, "-n"]);
+    h.group(&[
+        "create",
+        "team",
+        &a,
+        &b,
+        &live,
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    let report = || h.group(&["exports", "team", "--max-age-seconds", "3600"]);
+    let row = |id: &str| {
+        report()["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(row(&live)["blocked"], "live_original");
+    assert_eq!(row(&b)["state"], "not_recorded");
+    h.ok(&["keygen", "key"]);
+    let receipt: Value = serde_json::from_str(&h.ok(&[
+        "export",
+        "--verify",
+        "--id",
+        &a,
+        "--key",
+        "key",
+        "--out",
+        "private.bay",
+    ]))
+    .unwrap();
+    let ws = h.root.join("workspaces").join(&a);
+    fs::remove_file(h.dir.path().join("private.bay")).unwrap();
+    fs::write(ws.join("project/private-file"), "local").unwrap();
+    let summary = report();
+    assert_eq!(summary["recent_matching"], 1);
+    assert_eq!(summary["archives_checked"], false);
+    assert_eq!(summary["working_files_compared"], false);
+    for secret in [
+        "private",
+        receipt["backup_sha256"].as_str().unwrap(),
+        receipt["index_sha256"].as_str().unwrap(),
+    ] {
+        assert!(!summary.to_string().contains(secret));
+    }
+    let marker = ws.join("last-export.json");
+    let mut old = receipt.clone();
+    old["verified_unix_seconds"] = 1.into();
+    fs::write(&marker, old.to_string()).unwrap();
+    assert_eq!(row(&a)["recent"], false);
+    assert_eq!(report()["recent_matching"], 0);
+    old["verified_unix_seconds"] = u64::MAX.into();
+    fs::write(&marker, old.to_string()).unwrap();
+    assert_eq!(row(&a)["state"], "unavailable");
+    let mut legacy = receipt.clone();
+    legacy["schema"] = 1.into();
+    legacy.as_object_mut().unwrap().remove("index_sha256");
+    fs::write(&marker, legacy.to_string()).unwrap();
+    assert!(row(&a)["index_matches_export"].is_null());
+    assert_eq!(report()["recent_matching"], 0);
+    fs::write(&marker, receipt.to_string()).unwrap();
+    h.ok(&["checkpoint", "--id", &a]);
+    let saved = row(&a);
+    assert_eq!(saved["generation_matches_export"], true);
+    assert_eq!(saved["index_matches_export"], false);
+    h.ok(&[
+        "export",
+        "--verify",
+        "--id",
+        &a,
+        "--key",
+        "key",
+        "--out",
+        "second.bay",
+    ]);
+    h.ok(&["rename", "renamed", "--id", &a]);
+    let renamed = row(&a);
+    assert_eq!(renamed["generation_matches_export"], false);
+    assert_eq!(renamed["index_matches_export"], true);
+    assert_eq!(report()["recent_matching"], 0);
+    let held = fs::File::open(&ws).unwrap();
+    rustix::fs::flock(&held, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    assert_eq!(row(&a)["blocked"], "busy_or_unavailable");
+    drop(held);
+    fs::write(ws.join("history/capture"), "pending").unwrap();
+    assert_eq!(row(&a)["blocked"], "stop_or_recover");
+    assert!(ws.join("history/capture").exists());
+    fs::rename(
+        h.root.join("workspaces").join(&b),
+        h.dir.path().join("missing"),
+    )
+    .unwrap();
+    assert_eq!(row(&b)["blocked"], "unavailable");
+    assert_eq!(row(&live)["blocked"], "live_original");
+}
+
+#[test]
 fn group_check_reports_every_member_and_never_repairs_bad_history() {
     let host = Host::new();
     let a = host.enroll("alpha");

@@ -66,8 +66,17 @@ fn ancestor_points(ws: &Path) -> Result<usize> {
     Ok(bay_history::verify_settled(&fork::ancestor(ws)?)?)
 }
 
-fn member(root: &Path, base: &Path, id: Uuid) -> Value {
-    let blocked = |reason: &str| json!({"id":id,"ok":false,"blocked":reason});
+#[derive(Clone, Copy)]
+enum Inspect {
+    Files,
+    Exports { now: u64, limit: u64 },
+}
+
+fn member(root: &Path, base: &Path, id: Uuid, inspect: Inspect) -> Value {
+    let blocked = |reason: &str| match inspect {
+        Inspect::Files => json!({"id":id,"ok":false,"blocked":reason}),
+        Inspect::Exports { .. } => json!({"id":id,"blocked":reason}),
+    };
     let ws = base.join(id.to_string());
     if store::private(&ws).is_err() {
         return blocked("unavailable");
@@ -86,6 +95,9 @@ fn member(root: &Path, base: &Path, id: Uuid) -> Value {
     }
     if backup::draft_ready(&ws, &cfg).is_err() {
         return blocked("stop_or_recover");
+    }
+    if let Inspect::Exports { now, limit } = inspect {
+        return crate::resource_view::recovery::export_summary(&ws, &cfg, now, limit);
     }
     if config::RouteCheck::inspect(&ws, &cfg, "stopped").blocked() {
         return blocked("required_route_unavailable");
@@ -119,14 +131,36 @@ fn member(root: &Path, base: &Path, id: Uuid) -> Value {
         "image_verified":cfg.barrier.image.as_ref().map(|_|image)})
 }
 
-pub(super) fn inspect(root: &Path, group: &Group) -> Result<Value> {
+fn sample(root: &Path, group: &Group, inspect: Inspect) -> Result<Vec<Value>> {
     let base = root.join("workspaces");
     store::private(&base)?;
-    let members: Vec<_> = group
+    Ok(group
         .members
         .iter()
-        .map(|&id| member(root, &base, id))
-        .collect();
+        .map(|&id| member(root, &base, id, inspect))
+        .collect())
+}
+
+pub(super) fn exports(root: &Path, group: &Group, limit: u64) -> Result<Value> {
+    let now = crate::resource_view::recovery::unix_seconds()?;
+    let members = sample(root, group, Inspect::Exports { now, limit })?;
+    let matching = members
+        .iter()
+        .filter(|row| {
+            row["recent"] == true
+                && row["generation_matches_export"] == true
+                && row["index_matches_export"] == true
+        })
+        .count();
+    Ok(
+        json!({"schema":"bay.group.exports.v1","id":group.id,"revision":group.revision,
+        "as_of_unix_seconds":now,"max_age_seconds":limit,"recent_matching":matching,
+        "members":members,"archives_checked":false,"working_files_compared":false}),
+    )
+}
+
+pub(super) fn inspect(root: &Path, group: &Group) -> Result<Value> {
+    let members = sample(root, group, Inspect::Files)?;
     let ok = members.iter().all(|m| m["ok"] == true);
     Ok(
         json!({"schema":"bay.group.check.v1","id":group.id,"revision":group.revision,

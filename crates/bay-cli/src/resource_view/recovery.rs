@@ -7,6 +7,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const LAST: &str = "last-export.json";
 
+pub(crate) fn unix_seconds() -> Result<u64> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::Refused("invalid host clock".into()))
+        .map(|t| t.as_secs())
+}
+
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
@@ -35,10 +42,7 @@ pub(crate) fn record(
         index_sha256: Some(index),
         workspace_id: cfg.id,
         generation: cfg.generation,
-        verified_unix_seconds: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| Error::Refused("invalid host clock".into()))?
-            .as_secs(),
+        verified_unix_seconds: unix_seconds()?,
         backup_sha256: digest,
     };
     store::put(&ws.join(LAST), &serde_json::to_vec(&receipt)?)?;
@@ -54,7 +58,7 @@ enum Export {
 }
 
 impl Export {
-    fn read(ws: &Path, cfg: &Config) -> Self {
+    fn read(ws: &Path, cfg: &Config, now: u64) -> Self {
         let text = match store::read(&ws.join(LAST)) {
             Ok(value) => value,
             Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -65,6 +69,7 @@ impl Export {
         match serde_json::from_str::<Receipt>(&text) {
             Ok(r)
                 if r.workspace_id == cfg.id
+                    && r.verified_unix_seconds <= now
                     && (1..=cfg.generation).contains(&r.generation)
                     && bay_core::valid_digest(&r.backup_sha256)
                     && match (r.schema, r.index_sha256.as_deref()) {
@@ -76,6 +81,29 @@ impl Export {
                 Self::Recorded(r)
             }
             _ => Self::Unavailable,
+        }
+    }
+}
+
+/// Caller holds the stopped Draft lock. Only compare the committed index;
+/// these receipts say nothing about archive availability or unsaved edits.
+pub(crate) fn export_summary(ws: &Path, cfg: &Config, now: u64, limit: u64) -> serde_json::Value {
+    use serde_json::json;
+    let id = cfg.id;
+    let Ok(index) = bay_history::index_summary(ws) else {
+        return json!({"id":id,"blocked":"history_unavailable"});
+    };
+    if index.interrupted {
+        return json!({"id":id,"blocked":"stop_or_recover"});
+    }
+    match Export::read(ws, cfg, now) {
+        Export::NotRecorded => json!({"id":id,"state":"not_recorded"}),
+        Export::Unavailable => json!({"id":id,"state":"unavailable"}),
+        Export::Recorded(r) => {
+            let age = now - r.verified_unix_seconds;
+            json!({"id":id,"state":"recorded","age_seconds":age,"recent":age<=limit,
+                "generation_matches_export":r.generation==cfg.generation,
+                "index_matches_export":r.index_sha256.map(|d|d==index.index_sha256)})
         }
     }
 }
@@ -102,9 +130,10 @@ impl Recovery {
         super::current(ws, cfg)?;
         // Exports and retention edits do not advance the config generation.
         // Never match an old receipt against an index observed after a new export.
-        let before = Export::read(ws, cfg);
+        let now = unix_seconds()?;
+        let before = Export::read(ws, cfg, now);
         let summary = bay_history::index_summary(ws).ok();
-        let last_verified_export = Export::read(ws, cfg);
+        let last_verified_export = Export::read(ws, cfg, now);
         let index_matches_export = match (&last_verified_export, &summary) {
             (Export::Recorded(receipt), Some(index))
                 if !index.interrupted && before == last_verified_export =>

@@ -24,6 +24,12 @@ enum Command {
     Check {
         group: String,
     },
+    /// Compare local verified-export receipts with each stopped Draft's generation and index.
+    Exports {
+        group: String,
+        #[arg(long)]
+        max_age_seconds: u64,
+    },
     /// Show last-observed coverage, not current runtime or Git state.
     Observations {
         group: String,
@@ -101,7 +107,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     store::private(root)?;
     let _registry = if matches!(
         command,
-        Command::Memberships { .. } | Command::Observations { .. }
+        Command::Memberships { .. } | Command::Observations { .. } | Command::Exports { .. }
     ) {
         store::DirectoryLock::Shared.acquire(root)?
     } else {
@@ -113,6 +119,14 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         Command::Receipt { plan_id, sha256 } => {
             receipt::inspect(root, &registry, &plan_id, &sha256)
         }
+        Command::Exports {
+            group,
+            max_age_seconds,
+        } => actions::output(&check::exports(
+            root,
+            &registry.groups[registry.find(&group)?],
+            max_age_seconds,
+        )?),
         Command::Check { group } => actions::output(&check::inspect(
             root,
             &registry.groups[registry.find(&group)?],

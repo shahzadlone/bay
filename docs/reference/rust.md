@@ -2573,6 +2573,7 @@ bay group memberships "$workspace_uuid"
 bay group check backend
 bay group writers backend
 bay group observations backend --max-age-ms 60000
+bay group exports backend --max-age-seconds 86400
 bay group update backend database worker -n
 bay group update backend database worker --confirm NEW_PLAN
 ```
@@ -2584,6 +2585,22 @@ Review `previous`, `proposed` and `plan_id` before confirming. `show` reports a 
 **Which groups depend on this Bay?** Press **G** in the library, search `:groups` or type `groups` in plain mode. `bay group memberships UUID` lists only matching group names, IDs and revisions, even if the workspace has since been quarantined or purged. An empty array means no selection references that ID. It says nothing about workspace existence or backup health.
 
 Use `bay group check backend` after recovery or before a backup. It reads each stopped Draft separately, without starting a provider or repairing files. **Read the JSON `ok` field**; command success means the report was produced, not that every member passed. A blocked member reports a reason without hiding the other results. `verified_points` and `verified_ancestry` count checked saves; null means verification failed. `image_verified` is null for Process and false for a missing or mismatched image. Check again after installing images. Current tree readability is not equality with a checkpoint. This is not a consistent group snapshot, an application health check or permission to start a writer.
+
+**Which Drafts need another export?** `group exports` compares each stopped
+Draft's latest local `export --verify` receipt with its current generation
+and checkpoint index. `recent_matching` counts only rows where all three
+checks pass: age at most the requested seconds, same generation and same
+index. A rename can change generation without changing history; a new save
+can change history without changing generation. A legacy receipt with no
+index reports `null`. Missing receipts are `not_recorded`; unreadable,
+invalid or future-dated ones are `unavailable`, here and in `resources`.
+Busy, Live, missing or unsettled workspaces have a `blocked` reason instead.
+
+A match **does not mean the archive exists**. Bay does not compare working
+files, inspect group backups or test recovery keys here. A receipt can
+predate a change of barrier or mode. Keep independent backups and verify
+the actual archive before relying on it. This report never starts or
+repairs a member.
 
 `stop_or_recover` includes an unfinished capture or Restore, conflicting
 Live ownership and incomplete or unreadable Apply/Absorb state. Inspect
