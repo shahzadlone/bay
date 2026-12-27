@@ -4544,6 +4544,15 @@ bay catalog query --timeline --id "$id" --limit 20 --json
 bay catalog query --timeline --id "$id" --since "$continuation" --json
 ```
 
+**Which policy was active before a failure?** Use
+`bay catalog query --timeline --id "$id" --sample policy --json`.
+Compare the recorded generation and digest with the sequence of the
+incident. Other choices: `git`, `barrier`, `recovery`, `profiles`,
+`checkpoint` and `restore-receipt`. Only events containing the selected
+sample count toward the page limit. An explicit unknown is still a sample.
+You get the entire matching observation, not a redacted subset. Keep the
+same `--sample` when resuming. This filter never limits verification.
+
 When `more` is true, resume with `continuation`, **not** `cursor`.
 The cursor is the verified end of the journal, including other Bays.
 A page returns 1–100 events (default 20), or none when caught up.

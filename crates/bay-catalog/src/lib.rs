@@ -157,7 +157,7 @@ pub enum Error {
     #[error("conflicting observations for this Restore receipt; inspect the original history")]
     ReceiptConflict,
     #[error(
-        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog query --timeline --id UUID [--limit 1..100] [--since TOKEN] [--defra] [--json] | catalog receipt UUID --id WORKSPACE_UUID [--defra] | catalog anchor [--at SEQUENCE | --check] [--defra] | catalog rebuild --defra [--dry-run | --confirm PLAN] [--json]"
+        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy] [--limit 1..100] [--since TOKEN] [--defra] [--json] | catalog receipt UUID --id WORKSPACE_UUID [--defra] | catalog anchor [--at SEQUENCE | --check] [--defra] | catalog rebuild --defra [--dry-run | --confirm PLAN] [--json]"
     )]
     Usage,
 }

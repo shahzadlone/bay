@@ -621,6 +621,33 @@ pub(crate) fn read(root: &Path, project: bool, id: Option<Uuid>) -> Result<Snaps
     replay(root, project, id, None)
 }
 
+// Stable continuation tags; 0..5 belong to existing queries.
+#[derive(Clone, Copy, clap::ValueEnum)]
+#[repr(u8)]
+pub(crate) enum Sample {
+    Git = 6,
+    Barrier = 7,
+    Recovery = 8,
+    Profiles = 9,
+    Checkpoint = 10,
+    RestoreReceipt = 11,
+    Policy = 12,
+}
+
+impl Sample {
+    fn present(self, event: &Observation) -> bool {
+        match self {
+            Self::Git => event.git.is_some(),
+            Self::Barrier => event.barrier.is_some(),
+            Self::Recovery => event.recovery.is_some(),
+            Self::Profiles => event.profiles.is_some(),
+            Self::Checkpoint => event.verified_point.is_some(),
+            Self::RestoreReceipt => event.verified_receipt.is_some(),
+            Self::Policy => event.policy.is_some(),
+        }
+    }
+}
+
 // Pin the observation chain even for a filtered result with no matching rows.
 // This is a continuity check, not a new authority or a freshness guarantee.
 #[derive(Default)]
@@ -635,6 +662,7 @@ pub(crate) struct Selection<'a> {
     pub anchor: bool,
     pub receipt: Option<&'a str>,
     pub timeline_limit: Option<usize>,
+    pub sample: Option<Sample>,
 }
 
 pub(crate) fn replay(
@@ -711,14 +739,18 @@ pub(crate) fn replay(
                 signature: record.signature.clone(),
             });
         }
+        let selected = timeline.is_some()
+            && id == Some(record.observation.id)
+            && since.is_none_or(|(position, _)| position < sequence)
+            && selection
+                .as_ref()
+                .and_then(|s| s.sample)
+                .is_none_or(|kind| kind.present(&record.observation));
         if let Some(scope) = selection
             .as_ref()
             .filter(|_| !historical && !anchoring && receipt.is_none())
         {
             let previous = since.filter(|(position, _)| *position == sequence);
-            let selected = timeline.is_some()
-                && id == Some(record.observation.id)
-                && since.is_none_or(|(position, _)| position < sequence);
             // Pin the last returned event if another matching event exists.
             // Still authenticate every later record and projection document.
             let page_end = selected && timeline == Some(snapshot.timeline.len() + 1);
@@ -731,7 +763,7 @@ pub(crate) fn replay(
                 hash.update(key.as_bytes());
                 // Existing filter tags are part of the continuation format.
                 let filter = if timeline.is_some() {
-                    5
+                    scope.sample.map_or(5, |kind| kind as u8)
                 } else if scope.profile_review {
                     4
                 } else if scope.recovery_review {
@@ -769,7 +801,7 @@ pub(crate) fn replay(
         }
         // History bounds the result only, never signature or projection verification.
         if timeline.is_some() {
-            if !snapshot.more && since.is_none_or(|(position, _)| position < sequence) {
+            if selected && !snapshot.more {
                 snapshot.timeline.push(record.observation);
             }
             continue;

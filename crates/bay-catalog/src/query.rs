@@ -14,6 +14,9 @@ pub(crate) struct Options {
     /// Page every signed observation for one workspace in journal order.
     #[arg(long, requires = "id", conflicts_with_all = ["after", "at", "at_ms", "max_age_ms", "unapplied", "git_review", "recovery_review", "profile_review"])]
     timeline: bool,
+    /// Return only events containing this sample, including explicit unknowns.
+    #[arg(long, requires = "timeline", value_enum)]
+    sample: Option<journal::Sample>,
     /// Number of events per timeline page (1..100, default 20).
     #[arg(long, requires = "timeline", value_parser = clap::value_parser!(u8).range(1..=100))]
     limit: Option<u8>,
@@ -408,6 +411,7 @@ fn query(root: &Path, options: &Options) -> Result<Report> {
             since,
             anchor: false,
             receipt: None,
+            sample: options.sample,
             timeline_limit: options
                 .timeline
                 .then(|| usize::from(options.limit.unwrap_or(20))),
@@ -604,6 +608,29 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
 
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn compare_unapplied(root: &Path, changed: Uuid, cursor: u64) -> Result<()> {
+    for sample in [
+        journal::Sample::Git,
+        journal::Sample::Barrier,
+        journal::Sample::Recovery,
+        journal::Sample::Profiles,
+        journal::Sample::Checkpoint,
+        journal::Sample::RestoreReceipt,
+        journal::Sample::Policy,
+    ] {
+        let filtered = query(
+            root,
+            &Options {
+                timeline: true,
+                sample: Some(sample),
+                id: Some(changed.to_string()),
+                limit: Some(100),
+                defra: true,
+                ..Default::default()
+            },
+        )?;
+        assert_eq!(filtered.observations.len() as u64, cursor - 1);
+        assert_eq!(filtered.observations.last().unwrap().sequence, cursor);
+    }
     let historic = query(
         root,
         &Options {
@@ -692,6 +719,29 @@ pub(crate) fn compare_unapplied(root: &Path, changed: Uuid, cursor: u64) -> Resu
             serde_json::to_value(right.git)?
         );
     }
+    Ok(())
+}
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+pub(crate) fn check_unprojected_tail(root: &Path, id: Uuid) -> Result<()> {
+    let mut options = Options {
+        id: Some(id.to_string()),
+        timeline: true,
+        sample: Some(journal::Sample::Policy),
+        limit: Some(100),
+        defra: true,
+        ..Default::default()
+    };
+    let previous = query(root, &options)?;
+    assert_eq!(previous.more, Some(false));
+    options.since = previous.continuation;
+    crate::observe(root, &id.to_string(), "running", None)?;
+    assert!(matches!(query(root, &options), Err(Error::Stale)));
+    options.defra = false;
+    options.since = None;
+    let local = query(root, &options)?;
+    assert_eq!(local.cursor, previous.cursor + 1);
+    assert_eq!(local.observations.len(), previous.observations.len());
     Ok(())
 }
 

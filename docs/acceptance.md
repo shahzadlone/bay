@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Filtered observation history (Partial).** Linux debug
+`3b2c9b27d1d112d23e3611eb61088588d2f7faf09f65b651e894c22cb6203a37`.
+27 catalog tests, nine Draft/group cases and the opt-in private DefraDB
+scoped projection passed. All seven sample selectors worked on both
+the first node and clean rebuild. A policy-only query refused a missing
+projection document even though the omitted event had no policy.
+Changing or dropping a sample selector invalidated continuation. The
+native fixture waits for the Unix bridge listener before querying.
+This is an operator projection, not cross-device replication.
+
 **W3/W7 · Count-only dependency reader (Partial).** Linux debug
 `fbbb8a121d339ee8420359db44fabe7ba302b00ee345505db04bfe38cf4c295c`.
 Two client and six adapter checks plus `rust-restricted.py` passed.

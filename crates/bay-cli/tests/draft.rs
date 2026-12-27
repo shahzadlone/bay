@@ -737,6 +737,26 @@ fn barrier_observation_is_explicit_and_does_not_repeat_an_old_sample() {
             .unwrap()
             .starts_with("Continue: --since ")
     );
+    let filtered = |sample, extra: &[&str]| {
+        f.json(&[&timeline[..], &["--sample", sample, "--json"], extra].concat())
+    };
+    let git = filtered("git", &[]);
+    assert_eq!(git["observations"][0]["sequence"], 2);
+    assert_eq!(git["observations"][1]["sequence"], 3);
+    assert_eq!(git["more"], true);
+    let resume = ["--since", git["continuation"].as_str().unwrap()];
+    let tail = filtered("git", &resume);
+    assert_eq!(tail["observations"][0]["sequence"], 4);
+    assert_eq!(tail["more"], false);
+    f.bad(&[&timeline[..], &resume].concat());
+    f.bad(&[&timeline[..], &["--sample", "barrier"], &resume].concat());
+    f.bad(&[&timeline[..], &["--sample", "git", "--since", token]].concat());
+    f.bad(&["catalog", "query", "--sample", "git", "--id", id]);
+    f.bad(&[&timeline[..], &["--sample", "unknown"]].concat());
+    let skipped = filtered("policy", &[]);
+    assert_eq!(skipped["observations"], serde_json::json!([]));
+    assert_eq!(skipped["more"], false);
+    assert_eq!(skipped["cursor"], 4);
     f.bad(&["catalog", "query", "--timeline"]);
     f.bad(&["catalog", "query", "--limit", "1"]);
     for limit in ["0", "101"] {

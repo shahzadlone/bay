@@ -18,14 +18,21 @@ mkdir bay
 "#;
 
 const NATIVE: &str = r#"
-mkfifo ready
+mkfifo ready bridge-events
 for stage in first clean; do
     /node >ready &
     pid=$!
     read -r signal port <ready
     test "$signal" = ready
-    socat UNIX-LISTEN:bay/defra.sock,mode=0600,fork TCP:127.0.0.1:"$port" &
+    # Wait for the Unix listener itself, not just the node's TCP socket.
+    socat -d -d UNIX-LISTEN:bay/defra.sock,mode=0600,fork TCP:127.0.0.1:"$port" 2>bridge-events &
     bridge=$!
+    exec 3<bridge-events
+    read -r event <&3
+    case "$event" in *"listening on "*) ;; *) exit 1 ;; esac
+    cat <&3 >/dev/null &
+    drain=$!
+    exec 3<&-
     test "$(ss -Hlnut | awk '{print $1, $5}')" = "tcp 127.0.0.1:$port"
     mv outsider.jwt bay/defra-query.jwt
     mv rebuild.jwt bay/defra-rebuild.jwt
@@ -35,6 +42,7 @@ for stage in first clean; do
     kill -TERM "$pid" "$bridge"
     wait "$pid" || test $? = 143
     wait "$bridge" || test $? = 143
+    wait "$drain"
 done
 "#;
 
@@ -409,6 +417,9 @@ fn private_defra_scoped_projection() -> Result<()> {
             "missing"
         };
         assert_eq!(member["freshness"], expected);
+    }
+    if !first {
+        crate::query::check_unprojected_tail(root, id)?;
     }
     let denied_read = outsider.post(READ_PROBE, true)?;
     assert!(denial(&denied_read, READ_PROBE, NO_READ));
