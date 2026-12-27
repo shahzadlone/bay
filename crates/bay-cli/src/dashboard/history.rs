@@ -287,78 +287,278 @@ impl Filter {
     }
 }
 
+fn actions(
+    root: &Path,
+    row: &Value,
+    ws: &Path,
+    point: &Point,
+) -> Result<Vec<super::palette::Action>> {
+    use super::palette::action;
+    let mut items = Vec::with_capacity(36);
+    items.extend([
+        action(
+            "Inspect",
+            "Enter",
+            "Details",
+            "Details, Unix seconds and full notice.",
+        ),
+        action(
+            "Find",
+            "/",
+            "Label or ID",
+            "Find a checkpoint in this list. Selects only.",
+        ),
+        action("Find", "n", "Next match", "Move to the next match. Wraps."),
+        action(
+            "Find",
+            "N",
+            "Previous match",
+            "Move to the previous match. Wraps.",
+        ),
+        action(
+            "Inspect",
+            "R",
+            "Reload",
+            "Refresh the list, keeping the point if retained.",
+        ),
+        action("Inspect", "s", "Storage", "Inspect storage and retention."),
+        action(
+            "Filter",
+            "f",
+            "Same event",
+            "Same event as the selected checkpoint.",
+        ),
+        action(
+            "Filter",
+            "P",
+            "Protected",
+            "Show the currently protected point.",
+        ),
+        action("Filter", "B", "Beginning", "Show Beginning if retained."),
+        action(
+            "Filter",
+            "I",
+            "Pinned",
+            "Show pinned points, including a pinned protected point.",
+        ),
+        action("Filter", "m", "Manual", "Show manual saves."),
+        action(
+            "Filter",
+            "g",
+            "Automatic",
+            "Show event saves, including Stop and matched Apply.",
+        ),
+        action(
+            "Filter",
+            "S",
+            "Conversations",
+            "Show points with encrypted conversations.",
+        ),
+        action(
+            "Filter",
+            "!",
+            "Capture issues",
+            "Show conversation capture failures.",
+        ),
+        action(
+            "Filter",
+            "E",
+            "Sealed inputs",
+            "Show sealed references, not proof of local custody.",
+        ),
+        action(
+            "Inspect",
+            "K",
+            "Check sealed inputs",
+            "Check local ciphertext for this point. No decryption.",
+        ),
+    ]);
+    if row["phase"] == "stopped" {
+        let cfg = current(root, row)?;
+        let live = cfg.workspace.original().is_some();
+        items.extend([
+            action(
+                "Save",
+                "c",
+                "Checkpoint",
+                "Review a save and choose what to include.",
+            ),
+            action(
+                "Save",
+                "C",
+                "Named checkpoint",
+                "Review saving with a label.",
+            ),
+            action(
+                "Storage",
+                "L",
+                "Budget",
+                "Change the byte budget. Review any losses first.",
+            ),
+            action("Inspect", "v", "Verify", "Verify saved contents."),
+        ]);
+        if reset::allowed(&cfg) {
+            items.push(action(
+                "Storage",
+                "Z",
+                "Reset history",
+                "Review replacing all history, including protection, with current files.",
+            ));
+        }
+        if point.session {
+            items.push(action(
+                "Inspect",
+                "J",
+                "Journal",
+                "Inspect managed journal metadata. No import or selection change.",
+            ));
+        }
+        if point.pinned {
+            items.push(action(
+                "Storage",
+                "p",
+                "Unpin",
+                "Review unpinning and possible expiration.",
+            ));
+        } else if cfg.checkpoints.allow_pinning {
+            items.push(action(
+                "Storage",
+                "p",
+                "Pin",
+                "Review pinning outside rolling retention.",
+            ));
+        }
+        if ws.join("fork.json").try_exists()? {
+            items.push(action(
+                "Inspect",
+                "A",
+                "Ancestry",
+                "Browse inherited checkpoints.",
+            ));
+            items.push(action(
+                "Inspect",
+                "V",
+                "Verify ancestry",
+                "Verify inherited history.",
+            ));
+        }
+        if point.tree_sha256.is_some() {
+            if point.parent.is_some() {
+                items.push(action(
+                    "Inspect",
+                    "D",
+                    "Compare parent",
+                    "Compare parent to selected saved workspace. No turn attribution.",
+                ));
+            }
+            items.push(action(
+                "Inspect",
+                "w",
+                "Workspace paths",
+                "Browse saved workspace paths without contents.",
+            ));
+            items.push(action(
+                "Inspect",
+                "x",
+                "Workspace file",
+                "Read one saved workspace text file by path.",
+            ));
+            if !live && cfg.workspace.exchange && cfg.workspace.source.is_some() {
+                items.push(action(
+                    "Exchange",
+                    "a",
+                    "Apply",
+                    "Review Apply of one saved file to the HOST.",
+                ));
+            }
+            items.push(action(
+                "Recover",
+                "r",
+                "Restore",
+                if live {
+                    "Review Restore. File replacement writes to the HOST."
+                } else {
+                    "Review Restore for this checkpoint."
+                },
+            ));
+            items.push(action(
+                "Recover",
+                "t",
+                "Restore path",
+                if live {
+                    "Review replacing one path on the HOST."
+                } else {
+                    "Review restoring one path."
+                },
+            ));
+        }
+        if point.host_sha256.is_some() {
+            items.push(action(
+                "Inspect",
+                "W",
+                "Host paths",
+                "Browse saved host paths without contents.",
+            ));
+            items.push(action(
+                "Inspect",
+                "X",
+                "Host file",
+                "Read one saved host text file by path.",
+            ));
+        }
+        if point.coverage == "paired" {
+            items.push(action(
+                "Inspect",
+                "d",
+                "Compare pair",
+                "Compare the saved host and Draft.",
+            ));
+        }
+        items.push(action(
+            "Recover",
+            "u",
+            "Undo",
+            if live {
+                "Review Undo of the latest restore. Replaces HOST files."
+            } else {
+                "Review Undo of the latest restore, if any."
+            },
+        ));
+        items.push(action(
+            "Inspect",
+            "U",
+            "Receipts",
+            "Inspect recent restore and import receipts. No Undo execution.",
+        ));
+    } else if matches!(row["phase"].as_str(), Some("running" | "detached")) {
+        items.push(action(
+            "Storage",
+            "L",
+            "Raise budget",
+            "Raise an existing finite retention budget. No expiry or retry.",
+        ));
+    }
+    Ok(items)
+}
+
 fn help(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
     let mut keys = String::from(
         "j/k, arrows or wheel   Move between checkpoints.\n\
          Home/End        First or last visible match.\n\
-         Click a row     Select only. Moving the pointer never changes the target.\n\
+         Click           Select only. Hover never selects.\n\
          PgUp/PgDn       Move one page.\n\
-         Enter           Details, Unix seconds and full notice.\n\
-         /               Find a label or ID. Selects only.\n\
-         n / N           Next / previous match. Wraps.\n\
-         R               Reload, keeping the selected point.\n\
-         s               Inspect storage and retention.\n\
-         Esc or q        Back to the library.\n\n\
-         Press the same filter again to show all.\n\
-         f   Same event as the selected checkpoint.\n\
-         P   Protected now. B shows Beginning if retained.\n\
-         I   Pinned points, including a pinned protected point.\n\
-         m   Manual saves. g shows event saves, including Stop and matched Apply.\n\
-         S   Checkpoints with encrypted conversations.\n\
-         E   Sealed input references only; not proof of local custody.\n\
-         K   Check local ciphertext for this point. No decryption.\n\
-         !   Conversation capture issues.\n",
+         :               Find an action by name or shortcut.\n\
+         Esc or q        Back to the library.\n\
+         Repeat a filter to show all.\n",
     );
-    if row["phase"] == "stopped" {
-        let cfg = current(root, row)?;
-        keys.push_str(
-            "\nSome reviews need a larger terminal.\n\
-             c   Review a save and choose what to include.\n\
-             C   Save with a label.\n\
-             L   Change the byte budget. Review any losses first.\n\
-             Z   Reset all history to current files. Retires protection too.\n\
-             v   Verify saved contents.\n",
-        );
-        if point.session {
-            keys.push_str("J   Inspect managed journal metadata. No import or selection change.\n");
-        }
-        if point.pinned {
-            keys.push_str("p   Review unpinning and possible expiration.\n");
-        } else if cfg.checkpoints.allow_pinning {
-            keys.push_str("p   Review pinning outside rolling retention.\n");
-        }
-        if ws.join("fork.json").try_exists()? {
-            keys.push_str("A   Browse inherited checkpoints.\nV   Verify ancestry.\n");
-        }
-        if point.tree_sha256.is_some() {
-            keys.push_str("D   Compare parent -> selected saved workspace. No turn attribution.\n");
-            keys.push_str("w   Browse saved workspace paths (no contents).\n");
-            keys.push_str("x   Read one saved workspace text file by path.\n");
-        }
-        if point.host_sha256.is_some() {
-            keys.push_str("W   Browse saved host paths (no contents).\n");
-            keys.push_str("X   Read one saved host text file by path.\n");
-        }
-        if point.coverage == "paired" {
-            keys.push_str("d   Compare the saved host and Draft.\n");
-        }
-        if cfg.workspace.original().is_some() {
-            keys.push_str("\nLIVE: Restore and Undo replace host files.\n");
-        } else if cfg.workspace.exchange
-            && cfg.workspace.source.is_some()
-            && point.tree_sha256.is_some()
-        {
-            keys.push_str("a   Review Apply of one saved file to the HOST.\n");
-        }
-        if point.tree_sha256.is_some() {
-            keys.push_str("r   Review Restore.\nt   Review restoring one path.\n");
-        }
-        keys.push_str("u   Review Undo of the latest restore, if any.\nU   Inspect recent restore and import receipts. No Undo execution.");
-    } else {
-        if matches!(row["phase"].as_str(), Some("running" | "detached")) {
-            keys.push_str("\nL   Raise an existing finite retention budget. No expiry or retry.\n");
-        }
+    for item in actions(root, row, ws, point)? {
+        let (key, effect) = item.explanation();
+        writeln!(keys, "{key:5} {effect}").unwrap();
+    }
+    if row["phase"] != "stopped" {
         keys.push_str("\nStop before choosing save coverage or recovering.");
+    } else {
+        keys.push_str("\nSome reviews need a larger terminal.");
     }
     pager("History / Keys", &keys)
 }
@@ -671,7 +871,7 @@ fn inspect(root: &Path, row: &Value, p: &Point, mut summary: String) -> Result<(
 
 fn shortcuts(width: usize, stopped: bool, point: &Point) -> String {
     const BACK: &str = "  ? keys  Esc back";
-    let mut keys = String::from(" j/k move  Enter details  / find");
+    let mut keys = String::from(" j/k  Enter details  / find  : actions");
     let review = stopped && width >= 78;
     for (available, hint) in [
         (
@@ -987,6 +1187,18 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             Navigation::Key(key) => key,
         };
         let page = page.count;
+        let key = if page != 0
+            && key.code == KeyCode::Char(':')
+            && (key.modifiers - KeyModifiers::SHIFT).is_empty()
+        {
+            let items = actions(root, row, &ws, &points[at])?;
+            let Some(chosen) = super::palette::history(row, &items)? else {
+                continue;
+            };
+            chosen
+        } else {
+            key
+        };
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => return Ok(()),
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => return Ok(()),

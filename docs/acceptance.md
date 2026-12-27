@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W4b · History action picker (Partial).** Linux debug
+`aa4f6936818f0fcbdc5cbfecbc56c4aa08c78875360824d14dbe6624617807af`.
+`rust-console.py` and `rust-palette.py` History pages, independent
+paths and narrow recovery passed. At 60×12 hover preview, click focus,
+paste cancellation and a pinned filter left history intact. Live hid
+Apply and disclosed host replacement; a seeded Draft without exchange
+hid Reset. Paired Beginning offered pair comparison but no parent.
+This covers History and the main picker, not all settings screens.
+
 **W4b · Busy checkpoint lists (Partial).** Linux debug
 `c1a911580e2f3bb2551594e184b749e0e6817a7de89e9c8416c78e67a3108632`.
 `rust-palette.py` focused PTYs: plain and dumb terminals declined

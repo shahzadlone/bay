@@ -11,14 +11,14 @@ use crossterm::{
 };
 use serde_json::Value;
 
-struct Action {
+pub(super) struct Action {
     group: &'static str,
     key: &'static str,
     verb: &'static str,
     effect: &'static str,
 }
 
-const fn action(
+pub(super) const fn action(
     group: &'static str,
     key: &'static str,
     verb: &'static str,
@@ -330,6 +330,10 @@ const ACTIONS: &[Action] = &[
 ];
 
 impl Action {
+    pub(super) fn explanation(&self) -> (&'static str, &'static str) {
+        (self.key, self.effect)
+    }
+
     fn matches(&self, query: &str) -> bool {
         query.split_whitespace().all(|word| {
             self.key == word
@@ -409,20 +413,53 @@ impl Context<'_> {
     }
 }
 
+enum Menu<'a> {
+    Library(Context<'a>),
+    History(&'a Value, &'a [Action]),
+}
+
+impl<'a> Menu<'a> {
+    fn disabled(&self, key: &str, view: &View) -> Option<&'static str> {
+        match self {
+            Self::Library(context) => context.disabled(key, view),
+            Self::History(..) => None,
+        }
+    }
+
+    fn selected(&self) -> Option<&Value> {
+        match self {
+            Self::Library(context) => context.selected,
+            Self::History(row, _) => Some(row),
+        }
+    }
+
+    fn actions(&self) -> &'a [Action] {
+        match self {
+            Self::Library(_) => ACTIONS,
+            Self::History(_, actions) => actions,
+        }
+    }
+}
+
 #[derive(Default)]
-struct Picker {
+struct Picker<'a> {
     query: String,
-    results: Vec<&'static Action>,
+    results: Vec<&'a Action>,
     focus: usize,
     hover: Option<usize>,
     help: Vec<&'static str>,
 }
 
-impl Picker {
-    fn filter(&mut self, provider: &str) {
+impl<'a> Picker<'a> {
+    fn filter(&mut self, context: &Menu<'a>) {
         self.results.clear();
-        self.results.extend(ACTIONS.iter().filter(|a| {
-            (!matches!(a.key, "H" | "F") || a.group == provider) && a.matches(&self.query)
+        self.results.extend(context.actions().iter().filter(|a| {
+            if let Menu::Library(library) = context {
+                if matches!(a.key, "H" | "F") && a.group != library.target.name {
+                    return false;
+                }
+            }
+            a.matches(&self.query)
         }));
         // A shortcut takes priority over incidental letters in other verbs.
         // Preserve case: s starts and S stops. Text alone never dispatches.
@@ -434,7 +471,7 @@ impl Picker {
         self.hover = None;
     }
 
-    fn draw(&mut self, view: &mut View, context: &Context<'_>, page: usize) -> Result<()> {
+    fn draw(&mut self, view: &mut View, context: &Menu<'_>, page: usize) -> Result<()> {
         let (width, height) = view.size;
         let bottom = usize::from(height) - 1;
         let room = usize::from(width) - if width >= 60 { 4 } else { 1 };
@@ -455,7 +492,7 @@ impl Picker {
             ),
         );
         let mut target = view.at(1);
-        if let Some(row) = context.selected {
+        if let Some(row) = context.selected() {
             let mode = if row["unavailable"] == true {
                 "Unavailable"
             } else if row["version"] != 2 {
@@ -518,7 +555,10 @@ impl Picker {
                 view.at(bottom - 1)
                     .span(AMBER, format_args!("Disabled: {reason}"));
                 hint = "Up/Down  Type to find  Esc back";
-            } else if matches!(a.key, "H" | "F") {
+            } else if let Some(context) = match context {
+                Menu::Library(library) if matches!(a.key, "H" | "F") => Some(library),
+                _ => None,
+            } {
                 let marker = if self.hover.is_some() {
                     "* Preview: click to focus | "
                 } else {
@@ -563,26 +603,39 @@ pub(super) fn show(
     monitor: &mut Monitor<'_, '_>,
     target: super::launch::Hint<'_>,
 ) -> Result<Option<KeyEvent>> {
-    let mut view = View::new();
-    view.size = terminal::size()?;
-    let (width, height) = view.size;
-    if width < 34 || height < 7 {
-        return Ok(None);
-    }
-    let page = usize::from(height) - 6;
     let context = Context {
         inventory,
         selected,
         notice: !notice.is_empty(),
         target,
     };
+    pick(Menu::Library(context), &mut || {
+        monitor.read(inventory, true)
+    })
+}
+
+pub(super) fn history(row: &Value, actions: &[Action]) -> Result<Option<KeyEvent>> {
+    pick(Menu::History(row, actions), &mut || {
+        super::modal_event().map(Some)
+    })
+}
+
+type ReadEvent<'monitor> = dyn FnMut() -> Result<Option<Event>> + 'monitor;
+
+fn pick(context: Menu<'_>, read: &mut ReadEvent<'_>) -> Result<Option<KeyEvent>> {
+    let mut view = View::new();
+    view.size = terminal::size()?;
+    let (width, height) = view.size;
+    if width < 34 || height < 7 || (matches!(context, Menu::History(..)) && view.compact()) {
+        return Ok(None);
+    }
+    let page = usize::from(height) - 6;
     let _pointer = super::Pointer::capture()?;
     let mut picker = Picker::default();
-    picker.filter(context.target.name);
+    picker.filter(&context);
     loop {
         picker.draw(&mut view, &context, page)?;
-        // Read without a refresh timer, but keep focus transitions in Monitor.
-        let Some(event) = monitor.read(inventory, true)? else {
+        let Some(event) = read()? else {
             return Ok(None);
         };
         if terminal::size()? != view.size {
@@ -640,11 +693,11 @@ pub(super) fn show(
             KeyCode::End => picker.focus = last,
             KeyCode::Backspace => {
                 picker.query.pop();
-                picker.filter(context.target.name);
+                picker.filter(&context);
             }
             KeyCode::Char(c) if !c.is_control() => {
                 picker.query.push(c);
-                picker.filter(context.target.name);
+                picker.filter(&context);
             }
             KeyCode::Enter if !preview => {
                 if let Some(action) = picker

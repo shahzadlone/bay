@@ -13,6 +13,10 @@ pub(super) enum Outcome {
     Unchanged(&'static str),
 }
 
+pub(super) fn allowed(cfg: &crate::config::Config) -> bool {
+    cfg.workspace.original().is_some() || cfg.workspace.source.is_none() || cfg.workspace.exchange
+}
+
 pub(super) fn review(root: &Path, row: &Value, ws: &Path) -> Result<Outcome> {
     if row["phase"] != "stopped" {
         return Ok(Outcome::Unchanged(" Stop first to reset history."));
@@ -20,7 +24,7 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path) -> Result<Outcome> {
     let size = terminal::size()?;
     let cfg = current(root, row)?;
     if let Some(host) = cfg.workspace.original().or(cfg.workspace.source.as_deref()) {
-        if cfg.workspace.original().is_none() && !cfg.workspace.exchange {
+        if !allowed(&cfg) {
             return Ok(Outcome::Unchanged(
                 " Paired host capture not approved. Reset blocked.",
             ));

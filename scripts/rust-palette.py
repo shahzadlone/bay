@@ -244,7 +244,17 @@ def history_pages(bay, base, env, run):
         ui.step(b'j', b'Esc back', b' 2/')
         ui.step(ESC, QUIT)
         assert b'\x1b[?1003l' in ui.captured
-        ui.step(b'h', b'History   1/8')
+        ui.step(b'h', b'History   1/8', b': actions')
+        ui.palette(b':restore', b'1/2', b'Review Restore for this checkpoint')
+        ui.palette(b'\x1b[<35;6;4M', b'Preview: click to focus', b'restoring one path')
+        ui.palette(ENTER, b'1/2', b'Review Restore for this checkpoint')
+        ui.palette(b'\x1b[<0;6;4M', b'2/2', b'restoring one path')
+        ui.step(ESC, b'History   1/8', b'saved-6')
+        ui.palette(b':unpin', b'possible expiration')
+        ui.step(b'\x1b[200~\ry\x1b[201~', b'History   1/8', b'saved-6')
+        ui.palette(b':filter pinned', b'1/1')
+        ui.step(ENTER, b'Pinned checkpoints', b'1/7')
+        ui.step(b'I', b'History   1/8')
         ui.step(b'/', b'Find checkpoint')
         ui.step(b'SAVED-0\r', b'History   7/8', b'Match.', b'saved-0')
         ui.step(b'/saved-\r', b'History   1/8', b'Match.', b'saved-6')
@@ -963,8 +973,16 @@ def narrow_recovery(bay, base, env, run):
             ui.step(None, QUIT)
             ui.resize(width, 12)
             ui.step(b'h', b'BAY / History')
+            if live:
+                ui.palette(b':apply', b'No actions match', b'Live: HOST edits now')
+                ui.step(ESC, b'BAY / History')
+                ui.palette(b':restore', b'File replacement writes to the HOST')
+                ui.step(ESC, b'BAY / History')
             if not live:
-                frame = ui.step(b'D', b'Parent origin -> selected', b'CHANGE  long-', b'No Apply or Restore')
+                ui.palette(b':apply', b'Review Apply of one saved file to the HOST')
+                ui.step(ESC, b'BAY / History')
+                ui.palette(b':compare parent', b'No turn attribution')
+                frame = ui.step(ENTER, b'Parent origin -> selected', b'CHANGE  long-', b'No Apply or Restore')
                 assert b'unsaved' not in frame and b'confirm restore' not in frame
                 ui.step(b'Y', b'BAY / History')
                 ui.step(b'X', b'Read saved host text', b'Esc cancels')
@@ -978,7 +996,8 @@ def narrow_recovery(bay, base, env, run):
                 assert item.read_text() == 'unsaved'
                 item.write_text('edited')
                 ui.step(b'j', b'ID: origin')
-                frame = ui.step(b'd', b'Saved host -> saved Draft', b'Any key returns', b'No Apply or Restore')
+                ui.palette(b':compare', b'1/1', b'Compare pair')
+                frame = ui.step(ENTER, b'Saved host -> saved Draft', b'Any key returns', b'No Apply or Restore')
                 assert all(len(line) < width for line in frame.splitlines())
                 ui.step(b'Y', b'BAY / History')
                 assert item.read_text() == 'edited'
@@ -1498,6 +1517,10 @@ ttl_seconds = 120
         ui = Console(bay, base, env, '--id',ident,size=(100,24))
         try:
             ui.step(None,QUIT)
+            ui.step(b'h', b'BAY / History')
+            ui.step(b':reset', b':reset_', b'No actions match' if access == 'none' else b'Reset history')
+            ui.step(ESC, b'BAY / History')
+            ui.step(ESC, QUIT)
             frame = ui.step(b'o', warning,b'network policy off',b'Disabled by local policy',BACK)
             assert bytes(folder) not in frame and b'private-note' not in frame
         finally:

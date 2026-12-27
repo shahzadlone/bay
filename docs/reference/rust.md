@@ -755,6 +755,15 @@ A failed refresh closes the list. If you just saved, read the action result befo
 **h**: a failed refresh does not undo the save. Check for recovery
 instructions if the interruption persists.
 
+**Find a History action.** Press **:** inside History. Type a verb
+(`restore`, `compare`, `pin`) or a case-sensitive shortcut. Use arrows
+or the wheel to move. Hover previews the effect; a click focuses the
+row. Enter while previewing restores keyboard focus. Enter on the
+focused action invokes the normal shortcut, never an approval. Esc
+returns to the same checkpoint. Options depend on the selected save
+and run state. For example, `Apply` appears only for saved workspace
+files in a Draft with exchange configured. **?** lists the same keys.
+
 **Find a checkpoint.** Press **/**, type part of a label or checkpoint
 ID and press **Enter**. Bay moves to the next match across all pages of
 the current list, wrapping at the end. **n** repeats forward; **N** goes
