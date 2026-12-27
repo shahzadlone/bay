@@ -27,6 +27,16 @@ systemd-run --user --scope --quiet -p Delegate=yes -p MemoryMax=10G \
 Use independently verified hashes for other builds. This is supplemental,
 not a substitution for any of the six daily controls.
 
+**BAY-20 · Visible text before withdrawal.** Both the ordinary run and
+`--interrupt-reply` passed on those pins. The latter reopened the same
+OMP conversation cold, waited for visible text in a new scripted reply,
+then revoked the route before the final chunk. The provider disconnected.
+Explicit inspection distinguished the prior normal `stop` from the
+interrupted `error` or `aborted` in the current journal, encrypted Stop,
+Restore preview and fresh import. The recovered bytes differed only by
+the new header ID. The selected conversation stayed unchanged. The first
+turn's file edit remained independently testable and reversible.
+
 **Candidate-bound supplemental costs**
 
 Use a quiet Linux machine with an isolated systemd scope. This checks

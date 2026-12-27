@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import runpy
 import secrets
+import select
 import signal
 import tempfile
 import threading
@@ -14,7 +15,8 @@ import threading
 DAILY = runpy.run_path(str(Path(__file__).resolve().with_name('rust-daily.py')))
 from lab import eventually, pin, require
 from rust_daily_card import Outcome
-from rust_reattach import auxiliary, pane
+from rust_journal import verify_import
+from rust_reattach import auxiliary, pane, stream
 from rust_routes import inventory
 
 
@@ -60,6 +62,85 @@ def completed(path, answer):
             return message.get('stopReason') == 'stop' and any(
                 part.get('type') == 'text' and answer in part['text'] for part in message['content'])
     return False
+
+
+def interrupt_reply(lab, endpoint, ident, journal, selected, answer):
+    """After the edit, interrupt a separate cold follow-up. Never infer success from visible text."""
+    prompt, partial, withheld = [secrets.token_hex(8) for _ in range(3)]
+    disconnected = threading.Event()
+    requests = []
+
+    def respond(handler, body):
+        messages = body['messages']
+        if text := auxiliary(messages):
+            return handler.stream('daily', {'content': text}, 'stop')
+        requests.append(messages[-1]['role'])
+        if (requests != ['user'] or prompt not in str(messages[-1]['content'])
+                or answer not in json.dumps(messages[:-1])):
+            endpoint.failure = True
+            return handler.send_error(403)
+
+        class Hold:
+            def wait(self, timeout):
+                sock = handler.connection
+                if select.select([sock], [], [], timeout)[0] and not sock.recv(1):
+                    disconnected.set()
+                return False
+
+        try:
+            stream(handler, partial, withheld, Hold())
+        except (BrokenPipeError, ConnectionResetError):
+            disconnected.set()
+
+    def reason():
+        for line in reversed(journal.read_bytes().splitlines(keepends=True)):
+            if line.endswith(b'\n'):
+                message = json.loads(line).get('message', {})
+                if message.get('role') == 'assistant':
+                    if partial in json.dumps(message):
+                        return message.get('stopReason')
+                    break
+        return None
+
+    endpoint.model_gate = respond
+    with pane(lab, 100) as (send, expect, _, detach):
+        expect('BayDaily', answer)
+        send(prompt + '\r')
+        expect(partial)
+        require(not disconnected.is_set(), 'provider disconnected before withdrawal')
+        lab.bay('policy', 'revoke', 'local', '--id', ident)
+        require(disconnected.wait(6), 'provider remained connected after withdrawal')
+        eventually(lambda: reason() in ('error', 'aborted'), 12, 'interruption not recorded')
+        detach()
+    lab.bay('stop', ident)
+    saved = journal.read_bytes()
+    expected = reason()
+    require(expected in ('error', 'aborted') and withheld.encode() not in saved,
+            'stopped journal lost the interruption')
+
+    def inspect(*args):
+        report = lab.bay(*args, '--id', ident).stdout
+        require(all(token not in report for token in (prompt, answer, partial, endpoint.marker)),
+                'sensitive content appeared in a metadata report')
+        return json.loads(report)
+
+    point, prior = inspect('checkpoint', 'list')[:2]
+    for row, outcome in ((prior, 'stop'), (point, expected)):
+        require(row['cause'] == 'stop' and row['session'], 'missing encrypted Stop')
+        report = inspect('checkpoint', 'browse', row['id'], '--conversation')
+        require(report['recorded_stop_reason'] == outcome, 'wrong saved branch outcome')
+    require(inspect('entry', 'verify')['recorded_stop_reason'] == expected, 'wrong current outcome')
+    restore = ('restore', point['id'], '--session-only')
+    plan = inspect(*restore, '-n')
+    require(plan['conversation'] == selected and plan['recorded_stop_reason'] == expected, 'wrong import preview')
+    fresh = inspect(*restore, '--confirm', plan['plan_id'])['imported']
+    require(fresh == plan['new_id'], 'unexpected import identity')
+    imported, = journal.parent.glob(f'*{fresh}.jsonl')
+    verify_import(saved, imported, selected, fresh)
+    require(inspect('entry', 'inspect', fresh)['recorded_stop_reason'] == expected
+            and inspect('entry', 'status')['conversation']['will_resume'] == selected
+            and journal.read_bytes() == saved, 'import lost interruption or changed active selection')
+    require(requests == ['user'] and not endpoint.failure and not endpoint.unapproved, 'unexpected primary turn')
 
 
 def exercise(lab, endpoint, omp, key):
@@ -118,7 +199,6 @@ def exercise(lab, endpoint, omp, key):
                    8, 'native completion was not persisted')
         detach()
     lab.bay('stop', ident)
-    lab.bay('policy', 'revoke', 'local', '--id', ident)
     require(not endpoint.failure and not endpoint.unapproved and turns == ['user', 'tool'], 'unexpected provider turn')
     selected = json.loads(lab.bay('entry', 'status', '--id', ident).stdout)['omp']
     journal, = (home / 'sessions').rglob(f'*{selected}.jsonl')
@@ -130,6 +210,10 @@ def exercise(lab, endpoint, omp, key):
     require(tree(original) == before and changed.keys() == before.keys()
             and [k for k in changed if changed[k] != before[k]] == ['answer.py']
             and (project / 'answer.py').read_bytes() == source.encode(), 'unexpected edit inventory')
+    if lab.interrupt_reply:
+        interrupt_reply(lab, endpoint, ident, journal, selected, answer)
+    else:
+        lab.bay('policy', 'revoke', 'local', '--id', ident)
     # Execute only inside the Draft after withdrawing its route, never on the host.
     lab.bay('exec', ident, '--', 'python3', '-IB', '-c',
             "import runpy; triple = runpy.run_path('answer.py')['triple']; "
@@ -144,6 +228,8 @@ def main():
     for name in ('bay', 'omp'):
         parser.add_argument('--' + name, required=True, type=Path)
         parser.add_argument('--' + name + '-sha256', required=True)
+    parser.add_argument('--interrupt-reply', action='store_true',
+                        help='revoke a second stream after visible text and recover its encrypted Stop')
     args = parser.parse_args()
     require(__debug__ and os.getuid() != 0, 'use an ordinary account without -O')
     args.scenario, args.image, args.work_pilot = 'daily', args.omp, False
@@ -154,6 +240,7 @@ def main():
         os.environ['BAY_E2E_RUN_ROOT'] = root
         lab = DAILY['DailyLab'](args)
         lab.fleet = True
+        lab.interrupt_reply = args.interrupt_reply
 
         def interrupt(*_):
             raise RuntimeError(lab.guard_error or 'interrupted')
@@ -170,6 +257,8 @@ def main():
         finally:
             DAILY['finish_daily'](lab, endpoint, outcome)
     require(outcome.cleanup == 'complete', 'unconfirmed cleanup')
+    if args.interrupt_reply:
+        print('Interrupted cold follow-up: verified current, saved and imported endings; selection preserved')
     print('Scripted PTY: one native OMP write, three held-out inputs, stale refusal, Apply and Undo; cleanup complete')
 
 
