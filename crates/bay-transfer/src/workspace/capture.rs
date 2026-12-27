@@ -37,6 +37,25 @@ pub(crate) fn send(
     output: &mut dyn Sink,
     original: Option<(&Path, File)>,
 ) -> Result<()> {
+    capture(ws, output, original, None)
+}
+
+// Fork installation moves project and home out of the recovered member.
+// The old settings and history stay underneath ancestry/<source UUID>.
+pub(crate) fn compare_fork(ws: &Path, source: Uuid, output: &mut dyn Sink) -> Result<()> {
+    let old = ws.join("ancestry").join(source.to_string());
+    if old.canonicalize()? != old {
+        return Err(Error::Workspace);
+    }
+    capture(&old, output, None, Some((ws, File::open(ws)?)))
+}
+
+fn capture(
+    ws: &Path,
+    output: &mut dyn Sink,
+    original: Option<(&Path, File)>,
+    fork: Option<(&Path, File)>,
+) -> Result<()> {
     let name = ws
         .file_name()
         .and_then(|s| s.to_str())
@@ -58,6 +77,7 @@ pub(crate) fn send(
     let mut tree = Capture {
         ws,
         original,
+        fork,
         root,
         dev,
         listed: 0,
@@ -85,6 +105,7 @@ pub(crate) fn send(
 struct Capture<'workspace> {
     ws: &'workspace Path,
     original: Option<(&'workspace Path, File)>,
+    fork: Option<(&'workspace Path, File)>,
     root: File,
     dev: u64,
     listed: u64,
@@ -117,6 +138,11 @@ impl Capture<'_> {
                     relative
                 },
             );
+        }
+        if let Some((fork, fd)) = &self.fork {
+            if path.starts_with("project") || path.starts_with("home") {
+                return (fork, fd, path);
+            }
         }
         (self.ws, &self.root, path)
     }
@@ -187,7 +213,8 @@ impl Capture<'_> {
         let meta = self.open(path, OFlags::PATH)?.metadata()?;
         // OMP can leave these endpoints behind after its daemon exits. Never
         // drop regular files by name or generalize this to arbitrary sockets.
-        if meta.file_type().is_socket()
+        if self.fork.is_none()
+            && meta.file_type().is_socket()
             && matches!(
                 path.as_os_str().as_bytes(),
                 b"home/.omp/run/daemon/daemon.sock" | b"home/.omp/run/daemon/touch.sock"
@@ -208,9 +235,12 @@ impl Capture<'_> {
                 }
                 let mut bytes = vec![0; node.size as usize];
                 file.read_exact(&mut bytes)?;
-                let bytes = portable(&bytes, &self.catalog, self.original.is_some())?;
-                node.size = bytes.len() as u64;
-                data = Some(bytes);
+                let settings = portable(&bytes, &self.catalog, self.original.is_some())?;
+                if self.fork.is_some() && bytes != settings {
+                    return Err(Error::Inventory);
+                }
+                node.size = settings.len() as u64;
+                data = Some(settings);
             } else {
                 source = Some(file);
             }
@@ -241,6 +271,10 @@ impl Capture<'_> {
                 let child = path.join(child);
                 if !excluded(&child) {
                     self.entry(output, &child, depth + 1)?;
+                } else if self.fork.is_some() {
+                    // Omitted inputs cannot exist in a pristine recovery.
+                    // Never open them to establish that difference.
+                    return Err(Error::Inventory);
                 }
             }
             output.write(b"E")?;

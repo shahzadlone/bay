@@ -967,10 +967,14 @@ fn whole_group_fork_publishes_one_independent_offline_registry() {
         fs::write(ws.join("home/note"), id).unwrap();
         host.ok(&["checkpoint", "--id", id]);
         fs::write(ws.join("project/work"), id).unwrap();
+        fs::write(ws.join("project/large"), vec![47; 1_100_000]).unwrap();
+        fs::hard_link(ws.join("project/large"), ws.join("project/link")).unwrap();
+        std::os::unix::fs::symlink("note", ws.join("home/ref")).unwrap();
     }
     let base = host.dir.path();
     host.ok(&["keygen", "key"]);
     host.backup("key", "kit");
+    host.backup("key", "independent");
     let digest = format!("{:x}", Sha256::digest(fs::read(base.join("kit")).unwrap()));
     let old_owner = fs::read(host.root.join("owner")).unwrap();
     fs::rename(&host.root, base.join("lost")).unwrap();
@@ -1078,6 +1082,28 @@ fn whole_group_fork_publishes_one_independent_offline_registry() {
         "--sha256",
         &digest,
     ]);
+    let compare = [&proof[..], &["--compare", "kit", "--key", "key"]].concat();
+    let checked = restored.group(&compare);
+    assert_eq!(checked["comparison"], "matched");
+    assert_eq!(checked["receipt"], receipt);
+    restored.ok(&["keygen", "other-key"]);
+    let truncated = restored.dir.path().join("truncated");
+    let len = fs::copy(restored.dir.path().join("kit"), &truncated).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(truncated)
+        .unwrap()
+        .set_len(len - 1)
+        .unwrap();
+    for flags in [
+        &["--compare", "kit"][..],
+        &["--key", "key"],
+        &["--compare", "kit", "--key", "other-key"],
+        &["--compare", "truncated", "--key", "key"],
+        &["--compare", "independent", "--key", "key"],
+    ] {
+        restored.reject(&[&["group"][..], &proof, flags].concat());
+    }
     let inventory = restored.group(&["show", "space"]);
     assert_eq!(inventory["id"], receipt["group"]);
     assert_eq!(inventory["members"].as_array().unwrap().len(), 2);
@@ -1097,7 +1123,35 @@ fn whole_group_fork_publishes_one_independent_offline_registry() {
         restored.ok(&["checkpoint", "verify", "origin", "--id", id]);
         let ancestor = ws.join("ancestry").join(old);
         let reject_receipt = || restored.reject(&[&["group"][..], &proof].concat());
+        let reject_compare = || restored.reject(&[&["group"][..], &compare].concat());
+        for file in ["project/work", "home/note", "project/large"] {
+            use std::os::unix::fs::FileExt;
+            let path = ws.join(file);
+            let handle = fs::File::options()
+                .read(true)
+                .write(true)
+                .open(path)
+                .unwrap();
+            let metadata = handle.metadata().unwrap();
+            let last = metadata.len() - 1;
+            let mut byte = [0];
+            handle.read_exact_at(&mut byte, last).unwrap();
+            let write = |value| {
+                handle.write_all_at(&[value], last).unwrap();
+                handle.set_modified(metadata.modified().unwrap()).unwrap();
+            };
+            write(byte[0] ^ 1);
+            reject_compare();
+            assert_eq!(restored.group(&proof), receipt);
+            write(byte[0]);
+        }
+        assert_eq!(restored.group(&compare), checked);
         let history = ancestor.join("history");
+        let directories = [history.clone(), history.join("manifests")].map(|path| {
+            let dir = fs::File::open(path).unwrap();
+            let modified = dir.metadata().unwrap().modified().unwrap();
+            (dir, modified)
+        });
         // Both Beginning and the later manual point must be independently readable.
         let manifests = fs::read_dir(history.join("manifests"))
             .unwrap()
@@ -1134,6 +1188,9 @@ fn whole_group_fork_publishes_one_independent_offline_registry() {
         assert!(stage.is_symlink());
         fs::remove_file(stage).unwrap();
         assert_eq!(restored.group(&["check", "space"])["ok"], true);
+        for (dir, modified) in directories {
+            dir.set_modified(modified).unwrap();
+        }
     }
     let first = receipt["members"][0]["id"].as_str().unwrap();
     let second = receipt["members"][1]["id"].as_str().unwrap();
@@ -1145,6 +1202,11 @@ fn whole_group_fork_publishes_one_independent_offline_registry() {
     fs::write(&saved, serde_json::to_vec(&receipt).unwrap()).unwrap();
     restored.ok(&["rename", "after-recovery", "--id", first]);
     assert_eq!(restored.group(&proof), receipt);
+    assert_eq!(restored.group(&compare), checked);
+    let ws = restored.root.join("workspaces").join(second);
+    fs::write(ws.join("home/.netrc"), b"synthetic").unwrap();
+    restored.reject(&[&["group"][..], &compare].concat());
+    assert_eq!(fs::read(ws.join("home/.netrc")).unwrap(), b"synthetic");
     let member_file = |id: &str| restored.root.join("workspaces").join(id).join("fork.json");
     let original = fs::read(member_file(first)).unwrap();
     fs::copy(member_file(second), member_file(first)).unwrap();

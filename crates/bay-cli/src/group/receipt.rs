@@ -36,7 +36,13 @@ struct Receipt {
     writer_transfer: bool,
 }
 
-pub(super) fn inspect(root: &Path, registry: &Registry, plan: &str, digest: &str) -> Result<()> {
+pub(super) fn inspect(
+    root: &Path,
+    registry: &Registry,
+    plan: &str,
+    digest: &str,
+    comparison: Option<(&Path, &Path)>,
+) -> Result<()> {
     let receipt: Receipt = serde_json::from_str(&store::read(&root.join("group-fork.json"))?)?;
     require!(
         bay_core::valid_digest(plan)
@@ -65,7 +71,15 @@ pub(super) fn inspect(root: &Path, registry: &Registry, plan: &str, digest: &str
     let mut revision = None;
     for member in &receipt.members {
         let ws = root.join("workspaces").join(member.id.to_string());
-        config::load(root, &ws)?;
+        let cfg = config::load(root, &ws)?;
+        if comparison.is_some() {
+            super::backup::stopped(&ws)?;
+            require!(
+                cfg.workspace.original().is_none(),
+                "compare only stopped private Drafts"
+            );
+            super::backup::draft_ready(&ws, &cfg)?;
+        }
         let record: serde_json::Value = serde_json::from_str(&store::read(&ws.join("fork.json"))?)?;
         let source_revision = record["group"]["revision"].as_u64();
         require!(
@@ -87,6 +101,22 @@ pub(super) fn inspect(root: &Path, registry: &Registry, plan: &str, digest: &str
             "recovered mapping differs from the archived workspace"
         );
         bay_history::verify_settled(&ancestor)?;
+    }
+    if let Some((archive, key)) = comparison {
+        let source = bay_transfer::GroupKit {
+            id: receipt.source_group,
+            name: group.name.clone(),
+            revision: revision
+                .ok_or_else(|| crate::Error::Refused("missing source revision".into()))?,
+            members: receipt.members.iter().map(|m| m.source).collect(),
+        };
+        let destinations: Vec<_> = receipt.members.iter().map(|m| m.id).collect();
+        bay_transfer::compare_group_fork(root, key, archive, digest, &source, &destinations)?;
+        return actions::output(&serde_json::json!({
+            "receipt": receipt, "comparison": "matched",
+            "coverage": ["project", "home", "ancestral_settings", "ancestral_history"],
+            "writer_transfer": false,
+        }));
     }
     actions::output(&receipt)
 }

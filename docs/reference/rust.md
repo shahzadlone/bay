@@ -3194,6 +3194,28 @@ returns the original name. It does not verify today's working files.
 Inspect the registry and independent archive instead of overwriting it.
 This is local consistency evidence, not a signature or a transfer of authority.
 
+**Before opening the recovered group**, check every recovered project
+and private home against the original encrypted kit. Keep all members
+stopped and outside writers idle. Use the independently saved digest:
+
+```sh
+BAY_HOME="$disk/new-registry" bay group receipt --plan-id PLAN \
+  --sha256 "$backup_sha256" --compare "$disk/backend.bay" --key "$keys/recovery"
+```
+
+`comparison: matched` means the source membership, current project and
+home trees, archived settings and inherited history matched the kit
+during the scan, including permissions, modification times and links.
+Bay streams the comparison without extracting a second plaintext copy.
+An added file, even one excluded from ordinary backups, can prevent a
+match. A refusal does not erase changes or prove damage. Inspect the
+differences or recover separately; **do not overwrite the working copy**.
+
+Renaming a restored Bay does not change the archived settings. The
+check does not compare the new registry's active policy or new timeline,
+test a boot, authorize a move or prove storage independence. Use
+`bay group check NAME` to check local readiness separately.
+
 ### Recover just one group member
 
 Use `bay verify` to find its UUID, even for a one-member kit. Pick a new name on the recovery host.

@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Recovered group vs encrypted kit (Partial).** Linux debug
+`7eb5893b1831d3a48112a45a68ddfbbbcacfc0e9dc213053791723a73f803732`.
+Four group integration cases, two transfer inventory cases, Clippy and
+Dylint passed. With the original registry moved aside, compared two
+restored members, including links, inherited history and files crossing
+a frame boundary. Kept a match across workspace rename. Refused a
+different valid encryption, truncation, wrong key, an extra excluded
+home file and equal-length edits with restored modification times in
+either project or home. One filesystem, not independent recovery proof.
+
 **W4 · Watch and handoff (Partial).** `rust-entry-exit.py` and nine
 terminal tests passed on Linux debug `f85f85b7`: the viewer got a
 read-only title and visible output without the controller's OSC

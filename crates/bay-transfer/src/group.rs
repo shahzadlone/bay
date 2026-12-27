@@ -108,6 +108,80 @@ pub fn stage_group(root: &Path, group: &GroupKit, key: &Path, dest: &Path) -> Re
     })
 }
 
+// Replay the normal canonical capture against authenticated frames, not a
+// second extraction. A mismatch never exposes either path or plaintext.
+struct Compare<'reader, 'archive> {
+    reader: &'reader mut Reader<'archive>,
+    buffer: zeroize::Zeroizing<Vec<u8>>,
+}
+
+impl workspace::Sink for Compare<'_, '_> {
+    fn write(&mut self, mut bytes: &[u8]) -> Result<()> {
+        while !bytes.is_empty() {
+            let part = self.reader.take(bytes.len() as u64)?;
+            if part != &bytes[..part.len()] {
+                return Err(Error::Inventory);
+            }
+            bytes = &bytes[part.len()..];
+        }
+        Ok(())
+    }
+
+    fn file(&mut self, input: &mut dyn std::io::Read, mut len: u64) -> Result<[u8; 32]> {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        while len != 0 {
+            let part = self.reader.take(len.min(self.buffer.len() as u64))?;
+            let local = &mut self.buffer[..part.len()];
+            input.read_exact(local)?;
+            if local != part {
+                return Err(Error::Inventory);
+            }
+            hash.update(part);
+            len -= part.len() as u64;
+        }
+        if input.read(&mut [0])? != 0 {
+            return Err(Error::Changed);
+        }
+        Ok(hash.finalize().into())
+    }
+}
+
+/// The operator supplies an independent digest. Caller holds the registry
+/// and all member locks, with destination IDs in source membership order.
+pub fn compare_group_fork(
+    root: &Path,
+    key: &Path,
+    archive: &Path,
+    digest: &str,
+    source: &GroupKit,
+    destinations: &[Uuid],
+) -> Result<()> {
+    use workspace::Sink;
+    source.validate()?;
+    if source.members.len() != destinations.len() {
+        return Err(Error::Inventory);
+    }
+    let mut wire = crate::pinned_wire(archive, digest)?;
+    let mut reader = Reader::new(&mut wire, &*storage::key(key)?)?;
+    if reader.version != Version::Group {
+        return Err(Error::Unsupported);
+    }
+    let mut compare = Compare {
+        reader: &mut reader,
+        buffer: zeroize::Zeroizing::new(vec![0; 64 * 1024]),
+    };
+    let header = serde_json::to_vec(source)?;
+    compare.write(&(header.len() as u32).to_be_bytes())?;
+    compare.write(&header)?;
+    let base = root.join("workspaces");
+    for (&old, id) in source.members.iter().zip(destinations) {
+        workspace::compare_fork(&base.join(id.to_string()), old, &mut compare)?;
+    }
+    reader.finish()?;
+    wire.check_digest(digest)
+}
+
 pub(super) fn receive(
     mut reader: Reader<'_>,
     mut stage: Option<&mut Stage>,

@@ -47,6 +47,10 @@ enum Command {
         plan_id: String,
         #[arg(long)]
         sha256: String,
+        #[arg(long, requires = "key")]
+        compare: Option<std::path::PathBuf>,
+        #[arg(long, requires = "compare")]
+        key: Option<std::path::PathBuf>,
     },
     Update(Change),
     /// Forget only the selection, even if a member is unavailable.
@@ -116,9 +120,18 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let mut registry = Registry::load(root)?;
     match command {
         Command::Fork(_) => unreachable!(),
-        Command::Receipt { plan_id, sha256 } => {
-            receipt::inspect(root, &registry, &plan_id, &sha256)
-        }
+        Command::Receipt {
+            plan_id,
+            sha256,
+            compare,
+            key,
+        } => receipt::inspect(
+            root,
+            &registry,
+            &plan_id,
+            &sha256,
+            compare.as_deref().zip(key.as_deref()),
+        ),
         Command::Exports {
             group,
             max_age_seconds,
