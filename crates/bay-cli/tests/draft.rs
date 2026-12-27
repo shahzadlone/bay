@@ -3007,6 +3007,50 @@ fn policy_audit_capacity_measures_the_validated_snapshot_only() {
 }
 
 #[test]
+fn vm_operator_preflight_blocks_reentry_even_when_custody_is_retained() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let lock = ws.join("bay.lock");
+    let mut cfg: toml::Table = toml::from_str(&read(&lock)).unwrap();
+    cfg["network"]["mode"] = "off".into();
+    cfg["workspace"]["exchange"] = false.into();
+    cfg["barrier"]
+        .as_table_mut()
+        .unwrap()
+        .insert("image".into(), "a".repeat(64).into());
+    let gate = f.root.join("operator-start.pem");
+    let custody = ws.join("machine.json");
+    for kind in ["microvm", "fullvm"] {
+        cfg["barrier"]["kind"] = kind.into();
+        fs::write(&lock, toml::to_string(&cfg).unwrap()).unwrap();
+        for key in [
+            "incomplete",
+            "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\n-----END PUBLIC KEY-----\n",
+        ] {
+            fs::write(&gate, key).unwrap();
+            fs::set_permissions(&gate, fs::Permissions::from_mode(0o600)).unwrap();
+            let plan = f.json(&["plan"]);
+            assert_eq!(plan["decision"], "inspect_operator_before_open");
+            assert_eq!(
+                plan["operator"]["start"]["state"],
+                if key == "incomplete" {
+                    "unavailable"
+                } else {
+                    "configured"
+                }
+            );
+            fs::write(&custody, "unresolved").unwrap();
+            assert_eq!(
+                f.json(&["plan"])["decision"],
+                "inspect_operator_before_open"
+            );
+            assert!(f.ok(&["status"]).contains("VM open and reentry blocked"));
+            fs::remove_file(&custody).unwrap();
+        }
+    }
+}
+
+#[test]
 fn policy_audit_distinguishes_interrupted_intents_and_rejects_untrusted_rows() {
     let f = Fixture::new();
     let ws = f.enroll();

@@ -6,6 +6,13 @@ Start with a **disposable, synthetic project**. This is a separate binary from t
 
 ### Require a separate start signature (optional, Rust registry)
 
+Before opening a restored project, check `bay plan --id UUID` or press
+**p** in `bay -i`. Compare both fingerprints against a trusted copy.
+`operator.start` and `operator.settings` each report `off` (no key),
+`configured` (SHA-256 of the 32 raw Ed25519 public-key bytes), or
+`unavailable` (cannot validate the file). A configured key does not
+prove the signer is online. Missing keys do **not** enforce approval.
+
 With **all Bays stopped**, install an Ed25519 **public** key as a private,
 single-link regular file `$BAY_HOME/operator-start.pem` (mode `0600`).
 Only do this in a dedicated Rust registry. Keep the private key on the

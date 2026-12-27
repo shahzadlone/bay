@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W4/X1 · Signing preflight (Partial).** Linux debug
+`3039ee0450281ab9b65247f44ab26bb766cccfa72db31190dd66db9d2ee7ef81`.
+`scripts/rust-operator.py` compared OpenSSL-derived fingerprints with
+`plan` and Next open in a PTY. An invalid start key blocked a cold start
+but not warm attachment. Invalid settings keys were distinguished from
+disabled policy. Four CLI cases including synthetic MicroVM and FullVM
+custody and the `rust-routes.py` console checks passed. No guest boot.
+
 **X1 · Signed Git uploads (Partial).** Linux debug
 `5f6c29014ec14ba911dcbba46c74229e0bd9abcc50b7f4215148d936e6748353`.
 `scripts/rust-operator.py` published a reviewed ref and a changed tree

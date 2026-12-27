@@ -33,6 +33,76 @@ fn key(root: &Path, file: &str) -> Result<Option<VerifyingKey>> {
     Ok(Some(public))
 }
 
+#[derive(serde::Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum Gate {
+    Off,
+    Unavailable,
+    Configured { sha256: String },
+}
+
+impl Gate {
+    fn inspect(root: &Path, file: &str) -> Self {
+        use sha2::{Digest, Sha256};
+        match key(root, file) {
+            Ok(None) => Self::Off,
+            Err(_) => Self::Unavailable,
+            Ok(Some(public)) => Self::Configured {
+                sha256: format!("{:x}", Sha256::digest(public.as_bytes())),
+            },
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct Readiness {
+    start: Gate,
+    settings: Gate,
+    vm: bool,
+}
+
+impl Readiness {
+    pub(crate) fn inspect(root: &Path, cfg: &Config) -> Self {
+        Self {
+            start: Gate::inspect(root, FILE),
+            settings: Gate::inspect(root, SETTINGS),
+            vm: cfg.barrier.private_kernel(),
+        }
+    }
+
+    pub(crate) fn blocks_cold_open(&self) -> bool {
+        matches!(self.start, Gate::Unavailable) || self.vm && !matches!(self.start, Gate::Off)
+    }
+}
+
+impl std::fmt::Display for Readiness {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.start {
+            Gate::Off => write!(f, "Start signature: off")?,
+            Gate::Unavailable if self.vm => {
+                write!(f, "Start key unavailable. VM open and reentry blocked.")?
+            }
+            Gate::Unavailable => write!(f, "Start key unavailable. Cold open blocked.")?,
+            Gate::Configured { sha256 } => {
+                if self.vm {
+                    write!(f, "Start signature: VM open and reentry blocked.")?;
+                } else {
+                    write!(
+                        f,
+                        "Cold start: signature required. Warm joins do not prompt."
+                    )?;
+                }
+                write!(f, "\nStart key SHA-256: {sha256}")?;
+            }
+        }
+        match &self.settings {
+            Gate::Off => write!(f, "\nSettings signature: off"),
+            Gate::Unavailable => write!(f, "\nSettings key unavailable. Signed changes blocked."),
+            Gate::Configured { sha256 } => write!(f, "\nSettings key SHA-256: {sha256}"),
+        }
+    }
+}
+
 fn now() -> u64 {
     clock_gettime(ClockId::Boottime).tv_sec as u64
 }

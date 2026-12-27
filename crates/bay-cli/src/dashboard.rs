@@ -209,7 +209,9 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     let block = exchange_block(ws, cfg, phase);
     let managed = Managed::inspect(root, ws, cfg, phase);
     let routes = config::RouteCheck::inspect(ws, cfg, phase);
-    value["decision"] = decision(phase, block.is_some(), &managed, &routes).into();
+    let operator = crate::operator::Readiness::inspect(root, cfg);
+    value["decision"] = decision(phase, block.is_some(), &managed, &routes, &operator).into();
+    value["operator"] = json!(&operator);
     value["required_routes"] = json!(routes);
     value["managed_files"] = managed.label().into();
     if let Managed::Conflict(path) = &managed {
@@ -236,6 +238,7 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     if migration == Some(true) {
         println!("{}", crate::Error::MigrationRequired(cfg.id));
     }
+    println!("{operator}");
     println!("{}", cfg.checkpoints);
     if let Some(message) = routes.message() {
         println!("{message}");
@@ -291,12 +294,14 @@ fn decision(
     exchange_blocked: bool,
     managed: &Managed,
     routes: &config::RouteCheck,
+    operator: &crate::operator::Readiness,
 ) -> &'static str {
     match phase {
         _ if exchange_blocked => "reconcile_before_open",
         _ if managed.blocked() => "inspect_profiles_before_open",
         _ if routes.blocked() => "inspect_routes_before_open",
         "running" | "detached" => "attach_or_start_entry",
+        "stopped" | "VM custody" if operator.blocks_cold_open() => "inspect_operator_before_open",
         "VM custody" => "verify_guest_before_reentry",
         "stopped" => "verify_before_cold_open",
         _ => "reconcile_before_open",

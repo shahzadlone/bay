@@ -126,10 +126,33 @@ def exercise(bay, base):
         openssl('genpkey', '-algorithm', 'Ed25519', '-out', name)
     public = openssl('pkey', '-in', 'operator', '-pubout')
     other = openssl('pkey', '-in', 'second', '-pubout')
+    console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+    fingerprint = hashlib.sha256(openssl('pkey', '-in', 'operator', '-pubout', '-outform', 'DER')[-32:]).hexdigest()
+
+    def preflight(start, settings, *messages):
+        plan = json.loads(run('plan', ident))
+        for label, state in [('start', start), ('settings', settings)]:
+            expected = dict(state=state)
+            if state == 'configured':
+                expected['sha256'] = fingerprint
+            assert plan['operator'][label] == expected
+        if start == 'unavailable':
+            expected = 'inspect_operator_before_open' if plan['phase'] == 'stopped' else 'attach_or_start_entry'
+            assert plan['decision'] == expected
+        ui = console(bay, base, env, '--id', ident, size=(122, 35))
+        try:
+            ui.step(None, b'q quit')
+            frame = ui.step(b'p', b'BAY / Next open', *messages, b'Esc back')
+            assert str(root).encode() not in frame and b'BEGIN PUBLIC KEY' not in frame
+        finally:
+            ui.abort()
+
+    preflight('off', 'off', b'Start signature: off', b'Settings signature: off')
     gate.symlink_to(base / 'absent')
     run('start', ident, ok=False)
     gate.unlink()
     gate.write_bytes(b'incomplete')
+    preflight('unavailable', 'off', b'Cold open blocked')
     run('start', ident, ok=False)
     gate.write_bytes(public)
     gate.chmod(0o644)
@@ -217,6 +240,9 @@ def exercise(bay, base):
             interactive(['start', ident], case)
             assert not (ws / 'scope').exists()
         interactive(['open', ident], 'attach')
+        preflight('configured', 'off', b'Warm joins do not prompt', fingerprint.encode())
+        gate.write_bytes(b'incomplete')
+        preflight('unavailable', 'off', b'Cold open blocked', b'Rejoin the terminal')
         interactive(['open', ident], 'warm')
         run('stop', ident)
         interactive(['start', ident], 'replay')
@@ -228,6 +254,10 @@ def exercise(bay, base):
         assert (ws / 'project/marker').read_bytes() == b'ok'
         print('Operator gate: key safety, unattended refusal, cancellation, key change, cold Open, warm rejoin, Stop, replay and exec passed')
         gate = root / 'operator-settings.pem'
+        gate.write_bytes(public)
+        preflight('configured', 'configured', b'Settings key SHA-256', b'Cold start: signature required')
+        gate.write_bytes(b'incomplete')
+        preflight('configured', 'unavailable', b'Signed changes blocked')
         gate.write_bytes(public)
         prefs = ws / 'bay.toml'
         approved = ws / 'bay.lock'

@@ -201,7 +201,9 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
     let managed = super::Managed::inspect(root, &ws, &cfg, &phase);
     let guidance;
     let routes = crate::config::RouteCheck::inspect(&ws, &cfg, &phase);
-    let next = match decision(&phase, block.is_some(), &managed, &routes) {
+    let operator = crate::operator::Readiness::inspect(root, &cfg);
+    let next = match decision(&phase, block.is_some(), &managed, &routes, &operator) {
+        "inspect_operator_before_open" => "Check the host start policy before opening.",
         _ if block.is_some() => "Inspect exchange receipts with bay exchange receipts --id ID.",
         "inspect_profiles_before_open" => {
             guidance = format!(
@@ -224,6 +226,7 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
         next.push('\n');
         next.push_str(message);
     }
+    write!(next, "\n{operator}").unwrap();
     let (review, migration) = preferences(root, &ws, &cfg);
     if migration == Some(true) {
         next.push_str(
