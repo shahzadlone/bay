@@ -505,6 +505,64 @@ impl Config {
     }
 }
 
+/// A one-route listener for a host-selected clone. Keep the read lease
+/// from proposal construction through launch; never reload by route name.
+#[derive(Serialize)]
+pub struct GitFetch {
+    name: String,
+    url: String,
+    expires: u64,
+    revision: String,
+    #[serde(skip)]
+    policy: Policy,
+}
+
+impl GitFetch {
+    pub fn review(ws: &Path, generation: u64, name: &str) -> Result<Self> {
+        let mut policy = Policy::load(ws, Some(generation))?;
+        policy.routes.retain(|key, _| key == name);
+        let route = policy.route(name)?;
+        verify(
+            matches!(route.service, Service::Git(Operation::Fetch)),
+            "clone requires an approved Git fetch route",
+        )?;
+        let source = policy.source.as_ref().ok_or(Error::Denied)?;
+        let head = policy.head.as_ref().ok_or(Error::Denied)?;
+        let settings = policy.settings.as_ref().ok_or(Error::Denied)?;
+        let stamps = serde_json::to_vec(&(
+            policy.audit.as_ref().ok_or(Error::Denied)?.revision(),
+            [source, head, settings].map(|p| Stamp::from(&p.metadata)),
+        ))
+        .map_err(|_| Error::Denied)?;
+        Ok(Self {
+            name: name.to_owned(),
+            url: route.endpoint.url(),
+            expires: route.lease.expires,
+            revision: format!("{:x}", Sha256::digest(stamps)),
+            policy,
+        })
+    }
+
+    pub fn local_url(&self) -> Result<String> {
+        let route = self.policy.route(&self.name)?;
+        Ok(format!(
+            "http://127.0.0.1:48891/{}{}",
+            self.name, route.endpoint.path
+        ))
+    }
+
+    /// Call only after host confirmation of the serialized proposal.
+    pub fn start(self) -> Result<crate::Broker> {
+        self.policy.route(&self.name)?;
+        let broker = crate::launch(self.policy)?;
+        verify(
+            broker.admits(&self.name, "git.fetch"),
+            "Git fetch route unavailable",
+        )?;
+        Ok(broker)
+    }
+}
+
 /// A reviewed subset of the parent's policy, not a portable grant.
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]

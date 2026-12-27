@@ -595,6 +595,97 @@ fn grant_model(ws: &Path, listener: &TcpListener, reference: &Path) -> bay_broke
 }
 
 #[test]
+fn clone_review_cannot_survive_header_rotation_or_replaced_workspace_settings() {
+    let root = tempdir().unwrap();
+    let ws = locked(root.path(), "balanced");
+    let (_headers, reference) = ephemeral("Bearer fixture");
+    let grant = || {
+        command(
+            &ws,
+            &[
+                "grant-git",
+                "origin",
+                "--operation",
+                "fetch",
+                "--ttl",
+                "5m",
+                "--url",
+                "https://example.org/team/project.git",
+                "--header",
+                "Authorization",
+                "--credential-ref",
+                reference.to_str().unwrap(),
+            ],
+        )
+        .unwrap()
+    };
+    grant();
+    let pending = bay_broker::GitFetch::review(&ws, 1, "origin").unwrap();
+    let text = serde_json::to_string(&pending).unwrap();
+    assert!(!text.contains("fixture") && !text.contains(reference.to_str().unwrap()));
+    fs::write(&reference, "Bearer rotated").unwrap();
+    assert!(pending.start().is_err());
+    assert!(bay_broker::GitFetch::review(&ws, 1, "origin").is_err());
+    command(&ws, &["revoke", "--all"]).unwrap();
+    grant();
+    let next = bay_broker::GitFetch::review(&ws, 1, "origin").unwrap();
+    let lock = ws.join("bay.lock");
+    let original = fs::read_to_string(&lock).unwrap();
+    fs::rename(&lock, ws.join("old")).unwrap();
+    put(&lock, &original);
+    assert!(next.start().is_err());
+    assert!(bay_broker::GitFetch::review(&ws, 1, "origin").is_err());
+}
+
+#[test]
+fn clone_listener_is_exactly_one_fetch_and_never_follows_a_replaced_approval() {
+    use bay_broker::GitFetch;
+    let root = tempdir().unwrap();
+    let ws = locked(root.path(), "balanced");
+    let url = "https://example.org/team/repo.git";
+    for (name, operation) in [("origin", "fetch"), ("other", "fetch"), ("send", "push")] {
+        command(
+            &ws,
+            &[
+                "grant-git",
+                name,
+                "--operation",
+                operation,
+                "--url",
+                url,
+                "--ttl",
+                "5m",
+            ],
+        )
+        .unwrap();
+    }
+    assert!(GitFetch::review(&ws, 1, "send").is_err());
+    assert!(GitFetch::review(&ws, 2, "origin").is_err());
+    let fetch = || GitFetch::review(&ws, 1, "origin").unwrap();
+    let first = fetch();
+    let saved = serde_json::to_value(&first).unwrap();
+    assert_eq!(saved["url"], url);
+    assert_eq!(
+        first.local_url().unwrap(),
+        "http://127.0.0.1:48891/origin/team/repo.git"
+    );
+    let broker = first.start().unwrap();
+    assert!(broker.admits("origin", "git.fetch"));
+    assert!(!broker.admits("send", "git.push"));
+    assert!(!broker.admits("other", "git.fetch"));
+    let pending = fetch();
+    command(&ws, &["revoke", "other"]).unwrap();
+    assert!(pending.start().is_err());
+    assert!(!broker.admits("origin", "git.fetch"));
+    let replacement = fetch();
+    assert_ne!(
+        serde_json::to_value(&replacement).unwrap()["revision"],
+        saved["revision"]
+    );
+    assert!(replacement.start().unwrap().admits("origin", "git.fetch"));
+}
+
+#[test]
 fn trial_models_cannot_delegate_other_services_or_reactivate_replaced_policy() {
     use bay_broker::{TrialModel, start_trial};
     let root = tempdir().unwrap();

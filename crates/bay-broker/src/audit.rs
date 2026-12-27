@@ -22,6 +22,10 @@ pub(crate) struct Audit {
 }
 
 impl Audit {
+    pub(crate) fn revision(&self) -> &str {
+        &self.revision
+    }
+
     pub fn new(ws: &Path, id: Uuid, generation: u64, revision: &str, runtime: bool) -> Self {
         Self {
             directory: ws.to_owned(),

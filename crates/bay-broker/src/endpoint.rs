@@ -79,6 +79,11 @@ impl Endpoint {
         })
     }
 
+    pub(crate) fn url(&self) -> String {
+        let scheme = if self.tls { "https" } else { "http" };
+        format!("{scheme}://{}{}", self.authority, self.path)
+    }
+
     pub async fn connect(&self) -> Result<Box<dyn Transport>> {
         timeout(Duration::from_secs(12), self.dial()).await?
     }
