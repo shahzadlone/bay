@@ -3170,6 +3170,10 @@ An empty array means no matching import receipt in **this** history,
 not permission to retry. Omit `--exchange` to see all restore receipts.
 A match survives Undo; it does not prove the file is still in place.
 Use its `id` for `bay restore --undo RECEIPT -n` to check current applicability.
+If the import committed but the inbox update or cleanup failed, Bay
+prints the lookup command on stderr. Check `peer list` before retrying:
+cleanup can fail **after** acknowledgment. “Prior import receipt found”
+means this attempt did not write the file, even if acknowledgment is due.
 
 If the offer is still valid, preview `accept-file` or `accept-change`
 again. When `already_committed` is true, compare `undo_receipt` with

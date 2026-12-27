@@ -91,9 +91,15 @@ pub enum Error {
     )]
     Destination,
     #[error(
-        "file import committed; inspect bay checkpoint receipts --id {0} and peer list before retrying: {1}"
+        "{outcome}; inbox update or cleanup failed. Check bay checkpoint receipts --id {actor} --exchange {exchange} and verify acknowledgment in peer list before retrying: {source}"
     )]
-    Imported(Uuid, #[source] Box<Error>),
+    Imported {
+        outcome: &'static str,
+        actor: Uuid,
+        exchange: Uuid,
+        #[source]
+        source: Box<Error>,
+    },
     #[error(transparent)]
     History(#[from] bay_history::Error),
     #[error("peer storage failed authentication or validation")]
@@ -332,19 +338,34 @@ impl<'a> Host<'a> {
                 | Action::AcceptFile(_, Some(_), _)
                 | Action::AcceptChange(_, Some(_), _)
         );
+        let import = match &action {
+            Action::AcceptFile(id, ..) | Action::AcceptChange(id, ..) => Some(*id),
+            _ => None,
+        };
         let result = store.apply(&consent, action);
         if let Err(err) = store.commit() {
-            if result
-                .as_ref()
-                .is_ok_and(|view| view.get("undo_receipt").is_some())
-            {
-                return Err(Error::Imported(self.actor.0, Box::new(err)));
+            if let (Some(exchange), Ok(view)) = (import, &result) {
+                if view.get("undo_receipt").is_some() {
+                    let outcome = if view["already_committed"] == true {
+                        "prior import receipt found; no file written this time"
+                    } else if actor.original.is_some() {
+                        "Live import committed; reopen the replaced host folder"
+                    } else {
+                        "private Draft import committed"
+                    };
+                    return Err(Error::Imported {
+                        outcome,
+                        actor: self.actor.0,
+                        exchange,
+                        source: Box::new(err),
+                    });
+                }
             }
             // Do not hide an already completed directory exchange behind
             // an unrelated failure to publish the peer journal.
             if matches!(
                 result,
-                Err(Error::Imported(..) | Error::History(bay_history::Error::Exchanged(..)))
+                Err(Error::History(bay_history::Error::Exchanged(..)))
             ) {
                 return result;
             }

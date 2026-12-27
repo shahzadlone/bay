@@ -392,6 +392,45 @@ fn case_alias_in_a_sibling_folder_refuses_before_retention() -> Result<()> {
 }
 
 #[test]
+fn failed_cleanup_after_import_does_not_imply_missing_acknowledgment() -> Result<()> {
+    let (p, id, now) = staged_into(None)?;
+    let ws = p.ws(p.b);
+    let accept = |plan| {
+        Action::AcceptFile(
+            id,
+            plan,
+            Acceptance {
+                generation: 2,
+                save_before_restore: false,
+                before_save: None,
+                retain: Some(3),
+            },
+        )
+    };
+    let review = p.act(p.b, accept(None), now)?;
+    let blocked = p.root.path().join("peers/.staged-cleanup");
+    let plan = review["plan_id"].as_str();
+    let result = Host::lock(p.root.path(), &ws, p.a)?.execute(accept(plan), || {
+        if !blocked.exists() && ws.join("history/restore-stage/share/report").exists() {
+            fs::create_dir(&blocked)?;
+        }
+        Ok(now)
+    });
+    let message = result.unwrap_err().to_string();
+    assert!(
+        message.contains("private Draft import committed")
+            && message.contains("verify acknowledgment"),
+        "{message}"
+    );
+    fs::remove_dir(blocked)?;
+    assert_eq!(p.act(p.b, Action::List, now)?[0]["state"], "received");
+    assert!(p.act(p.b, accept(plan), now).is_err());
+    assert_eq!(bay_history::receipts(&ws)?.len(), 1);
+    assert_eq!(fs::read(ws.join("project/share/report"))?, b"result");
+    Ok(())
+}
+
+#[test]
 fn failed_inbox_publication_reports_the_committed_live_receipt() -> Result<()> {
     let parent = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
@@ -423,11 +462,27 @@ fn failed_inbox_publication_reports_the_committed_live_receipt() -> Result<()> {
         Ok(now)
     });
     let error = result.unwrap_err().to_string();
+    let lookup = format!("bay checkpoint receipts --id {} --exchange {id}", p.b);
     assert!(
-        error.contains(&format!("bay checkpoint receipts --id {}", p.b)),
+        error.contains(&lookup) && error.contains("reopen the replaced host folder"),
         "{error}"
     );
     assert_eq!(fs::read(host.join("share/report"))?, b"result");
+    fs::remove_dir(&authority)?;
+    fs::rename(&saved, &authority)?;
+    let prior = Host::lock(p.root.path(), &ws, p.a)?.execute(accept(plan), || {
+        if !saved.exists() {
+            fs::rename(&authority, &saved)?;
+            fs::create_dir(&authority)?;
+        }
+        Ok(now)
+    });
+    let error = prior.unwrap_err().to_string();
+    assert!(
+        error.contains(&lookup) && error.contains("no file written this time"),
+        "{error}"
+    );
+    assert!(!error.contains("share/report"));
     fs::remove_dir(&authority)?;
     fs::rename(saved, authority)?;
     assert_eq!(p.act(p.b, accept(plan), now)?["already_committed"], true);
