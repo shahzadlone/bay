@@ -151,6 +151,20 @@ run
     try:
         run(bay, 'start', ident)
         run(*recover, '-n', denied=True)
+        for marker in ('updating','transfer.hold','migrating'):
+            hold = ws / marker
+            hold.touch()
+            try:
+                run(bay, 'wip', 'save', '--id', ident, denied=True)
+                assert wip('status')['latest'] == receipt
+            finally:
+                hold.unlink()
+            if cuts:
+                reason = 'migration in progress' if marker == 'migrating' else 'pending settings updates and transfers'
+                try:
+                    cut('bay::wip::capture', f'python open({str(hold)!r}, "xb").close()', reason)
+                finally:
+                    hold.unlink(missing_ok=True)
         if cuts:
             restart = '''disable 1
 python

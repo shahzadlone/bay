@@ -1015,7 +1015,14 @@ fn operator_injects_only_approved_header_and_withholds_other_scopes() {
 
 #[test]
 fn operator_revoke_rotation_and_policy_change_cancel_active_streams() {
-    for change in ["revoke", "rotation", "revision", "migration"] {
+    for change in [
+        "revoke",
+        "rotation",
+        "revision",
+        "migrating",
+        "updating",
+        "transfer.hold",
+    ] {
         let root = tempdir().unwrap();
         let ws = locked(root.path(), "balanced");
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1039,7 +1046,7 @@ fn operator_revoke_rotation_and_policy_change_cancel_active_streams() {
         }
         match change {
             "revoke" => command(&ws, &["revoke", "local"]).unwrap(),
-            "migration" => put(&ws.join("migrating"), "moving"),
+            "migrating" | "updating" | "transfer.hold" => put(&ws.join(change), "pending"),
             "rotation" => {
                 fs::rename(&token, token.with_extension("old")).unwrap();
                 put(&token, "Bearer Replaced-Value");
@@ -1052,12 +1059,13 @@ fn operator_revoke_rotation_and_policy_change_cancel_active_streams() {
         }
         client.read_to_end(&mut Vec::new()).unwrap();
         let listener = witness.join().unwrap();
-        if change == "migration" {
+        if matches!(change, "migrating" | "updating" | "transfer.hold") {
             assert!(start(&ws).is_err());
-            fs::remove_file(ws.join("migrating")).unwrap();
-        } else {
-            response(model(&start(&ws).unwrap(), CHAT, PROMPT), 403);
+            response(model(&broker, CHAT, PROMPT), 403);
+            command(&ws, &["revoke", "local"]).unwrap();
+            fs::remove_file(ws.join(change)).unwrap();
         }
+        response(model(&start(&ws).unwrap(), CHAT, PROMPT), 403);
         response(model(&broker, CHAT, PROMPT), 403);
         listener.set_nonblocking(true).unwrap();
         assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
@@ -1203,11 +1211,14 @@ fn migration_fences_grants_and_refuses_unrecognized_or_expired_routes() {
     let ws = locked(root.path(), "balanced");
     let guard = require_ungranted(&ws).unwrap();
     assert!(matches!(command(&ws, &grant), Err(Error::Busy)));
-    put(&ws.join("migrating"), "moving");
     drop(guard);
-    assert!(command(&ws, &grant).is_err());
-    assert!(start(&ws).is_err());
-    fs::remove_file(ws.join("migrating")).unwrap();
+    for marker in ["migrating", "updating", "transfer.hold"] {
+        let path = ws.join(marker);
+        std::os::unix::fs::symlink("unresolved", &path).unwrap();
+        assert!(command(&ws, &grant).is_err());
+        assert!(start(&ws).is_err());
+        fs::remove_file(path).unwrap();
+    }
     command(&ws, &grant).unwrap();
     assert!(matches!(require_ungranted(&ws), Err(Error::Granted)));
     let body = fs::read_to_string(ws.join("broker.json")).unwrap();

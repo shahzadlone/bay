@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**W3/W6 · Pending changes and Git disclosure (Partial).** Linux debug
+`5d15774109998da90367ca3884dc0d0924e368312ba7f1a0cabd710db615128f`.
+Seven broker cases and `scripts/rust-{routes,wip,wip-publish}.py` passed.
+A live Draft under `rust-wip.py --cuts` refused settings, migration and
+transfer holds introduced mid-capture without replacing its receipt or
+adding a bundle. Loopback tests interrupted active model streams and
+stopped Git publication after discovery, before sending the pack.
+Revocation and cancellation stayed available. Quarantine required
+cancellation; legacy recovery refused a replaced policy. No remote
+provider, power loss or already-delivered byte recall was tested.
+
 **BAY-12 · Binary transfer review (Partial).** Linux debug `0b05f891ff8b724acdcd198e93cc744edd491bb4df8ac3c01c6629397f70d89f`.
 In a 140×40 terminal, `marked_exchange` reviewed a nine-byte binary deletion
 in both directions, refused stale confirmation, committed the reviewed

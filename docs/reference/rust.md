@@ -2006,6 +2006,12 @@ Each new attempt records a checksum of the set of reserved filenames, including 
 
 ### Authorize recurring uploads separately
 
+A pending transfer, settings update or migration blocks new broker
+grants and Git publication. A running broker that detects the hold
+cuts off the route; it cannot recall bytes already delivered. Check
+the remote before retrying an unconfirmed upload. Completed Git saves
+remain inspectable, and you can still withdraw access or disable a timer.
+
 Use `save --if-changed` alone for local recovery. For recurring disclosure, save a baseline first, then review a **different** policy. No timer is installed. Neither a one-shot confirmation nor an existing push grant can authorize recurring uploads.
 
 ```sh

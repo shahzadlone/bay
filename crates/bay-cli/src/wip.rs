@@ -627,9 +627,19 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         cfg.barrier.kind == "process",
         "Git recovery currently requires a Process workspace"
     );
+    let custody = || -> Result<()> {
+        runtime::require_custody(ws)?;
+        require!(
+            !workspace::present(&ws.join("migrating"))?,
+            "workspace migration in progress"
+        );
+        Ok(())
+    };
+    custody()?;
     let run = epoch(ws, cfg)?;
     let active = run.is_some();
     let revalidate = || -> Result<()> {
+        custody()?;
         require!(
             config::load(root, ws)? == *cfg && (!active || epoch(ws, cfg)? == run),
             "workspace changed during Git recovery"

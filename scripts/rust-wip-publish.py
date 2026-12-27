@@ -182,10 +182,13 @@ max_ttl_seconds = 600
         ref = f'refs/heads/bay-wip/{wid}/first'
         assert preview['review']['reference'] == ref and preview['review']['url'] == url
         assert not server.requests
-        fence = root / 'workspaces' / wid / 'migrating'
-        fence.touch()
-        wip(*publish, 'first', '--confirm', preview['plan_id'], denied=True)
-        fence.unlink()
+        fences = [project.parent / name for name in ('migrating', 'transfer.hold', 'updating')]
+        for fence in fences:
+            fence.symlink_to('unresolved')
+            wip(*publish, 'first', '--confirm', preview['plan_id'], denied=True)
+            wip('save', denied=True)
+            assert wip('inspect', '2')['save'] == saved
+            fence.unlink()
         assert not server.requests
         (project / 'data').write_text('later, not approved')
         confirm = [*publish, 'first', '--confirm', preview['plan_id']]
@@ -312,10 +315,11 @@ max_ttl_seconds = 600
             assert len(server.requests) == before + count
             assert wip('status')['publication'] == 'attempted-unconfirmed'
 
-        server.fence = fence
-        denied('fenced', 1)
-        server.fence = None
-        fence.unlink()
+        for i, fence in enumerate(fences):
+            server.fence = fence
+            denied(f'fenced-{i}', 1)
+            server.fence = None
+            fence.unlink()
         if fmt == 'sha1':
             def pkt(data):
                 return f'{4 + len(data):04x}'.encode() + data
@@ -365,6 +369,12 @@ max_ttl_seconds = 600
             os.close(held)
         schedule_path = shelf / 'schedule.json'
         original_schedule = schedule_path.read_bytes()
+        for fence in fences:
+            fence.touch()
+            wip(*tick, denied=True)
+            wip(*schedule, '300', '-n', denied=True)
+            assert schedule_path.read_bytes() == original_schedule
+            fence.unlink()
         run(bay, 'trash', 'put', wid, '-n', denied=True)
         schedule_path.write_bytes(b'corrupt')
         inventory(None, unavailable=True)
@@ -501,10 +511,13 @@ max_ttl_seconds = 600
         wip('unschedule', '--policy', 'invalid', denied=True)
         inventory('ready')
         cancel = ['unschedule', '--policy', tick[-1]]
-        assert wip(*cancel)['outcome'] == 'disabled'
-        stamp = policy_file.stat()
-        assert wip(*cancel)['outcome'] == 'disabled'
-        assert os.path.samestat(stamp, policy_file.stat())
+        for fence in fences:
+            fence.touch()
+            assert wip(*cancel)['outcome'] == 'disabled'
+            stamp = policy_file.stat()
+            assert wip(*cancel)['outcome'] == 'disabled'
+            assert os.path.samestat(stamp, policy_file.stat())
+            fence.unlink()
         wip(*tick, denied=True)
         assert wip('status')['schedule']['state'] == 'disabled'
         inventory(None)

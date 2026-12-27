@@ -262,10 +262,17 @@ fn workspace(ws: &Path) -> Result<Metadata> {
 }
 
 fn available(ws: &Path) -> Result<()> {
-    match ws.join("migrating").symlink_metadata() {
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-        _ => Err(Error::Invalid("workspace migration in progress")),
+    for (marker, reason) in [
+        ("migrating", "workspace migration in progress"),
+        ("updating", "workspace settings update in progress"),
+        ("transfer.hold", "workspace transfer pending"),
+    ] {
+        match ws.join(marker).symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => (),
+            _ => return Err(Error::Invalid(reason)),
+        }
     }
+    Ok(())
 }
 
 fn open(path: &Path) -> std::io::Result<File> {
