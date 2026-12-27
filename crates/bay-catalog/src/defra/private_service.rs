@@ -120,7 +120,10 @@ fn private_defra_release_refusal() -> Result<()> {
     observe(root, &id, "running", Some(2))?;
     let snapshot = journal::read(root, true, None)?;
     assert!(matches!(verify(root, &snapshot, None), Err(Error::Service)));
-    assert!(matches!(rebuild(root, &snapshot), Err(Error::Service)));
+    assert!(matches!(
+        rebuild(root, &snapshot, None),
+        Err(Error::Service)
+    ));
     observe(root, &id, "stopped", Some(0))?;
     let local = journal::read(root, false, None)?;
     assert_eq!(local.cursor, 2);
@@ -166,7 +169,13 @@ fn private_defra_scoped_projection() -> Result<()> {
         let writer = Client::open(root, Access::Rebuild)?;
         require_denied(&writer, WRITE_PROBE)?;
         add(&writer, &snapshot.documents[PAGE])?;
-        assert_eq!(rebuild(root, &snapshot)?, PAGE);
+        assert!(matches!(
+            rebuild(root, &snapshot, Some(&plan.plan_id)),
+            Err(Error::Changed)
+        ));
+        let updated = preview(root, &snapshot)?;
+        assert_eq!(updated.missing, PAGE);
+        assert_eq!(rebuild(root, &snapshot, Some(&updated.plan_id))?, PAGE);
         verify(root, &snapshot, None)?;
         let id = snapshot.documents[0].workspace;
         let (token, position) = crate::query::projected_since(root, id, None)?;
@@ -200,13 +209,13 @@ fn private_defra_scoped_projection() -> Result<()> {
             verify(root, &changed, Some(id)),
             Err(Error::Stale)
         ));
-        assert_eq!(rebuild(root, &journal::read(root, true, None)?)?, 1);
+        assert_eq!(rebuild(root, &journal::read(root, true, None)?, None)?, 1);
         let (next, position) = crate::query::projected_since(root, id, Some(token))?;
         assert_eq!(position, Some((PAGE + 2) as u64));
         fs::write("continuation", next)?;
     } else {
         // A new in-memory store and fresh principals, same signed local journal.
-        assert_eq!(rebuild(root, &snapshot)?, PAGE + 2);
+        assert_eq!(rebuild(root, &snapshot, Some(&plan.plan_id))?, PAGE + 2);
         let token = fs::read_to_string("continuation")?;
         let id = snapshot.documents[0].workspace;
         let (same, position) = crate::query::projected_since(root, id, Some(token.clone()))?;
@@ -215,7 +224,7 @@ fn private_defra_scoped_projection() -> Result<()> {
     }
 
     let projected = journal::read(root, true, None)?;
-    assert_eq!(rebuild(root, &projected)?, 0);
+    assert_eq!(rebuild(root, &projected, None)?, 0);
     let current = preview(root, &projected)?;
     assert_eq!((current.missing, current.missing_git), (0, 0));
     let id = projected.documents[0].workspace;

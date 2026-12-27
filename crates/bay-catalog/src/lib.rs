@@ -123,6 +123,10 @@ pub enum Error {
     Service,
     #[error("DefraDB projection conflicts with the local journal; use a clean private store")]
     Conflict,
+    #[error(
+        "catalog replay review no longer matches; preview again with catalog rebuild --defra -n"
+    )]
+    Changed,
     #[error("DefraDB projection is stale; preview with catalog rebuild --defra --dry-run")]
     Stale,
     #[error(
@@ -134,7 +138,7 @@ pub enum Error {
     )]
     Continuation,
     #[error(
-        "usage: catalog query [--id UUID] [--unapplied | --git-review] [--after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog rebuild --defra [--dry-run] [--json]"
+        "usage: catalog query [--id UUID] [--unapplied | --git-review] [--after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog rebuild --defra [--dry-run | --confirm PLAN] [--json]"
     )]
     Usage,
 }
@@ -156,6 +160,9 @@ enum Action {
         /// Count missing records with the query identity. Never submit a mutation.
         #[arg(short = 'n', long)]
         dry_run: bool,
+        /// Submit only if the journal and missing records match a prior preview.
+        #[arg(long, conflicts_with = "dry_run")]
+        confirm: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -200,6 +207,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             defra: true,
             json,
             dry_run,
+            confirm,
         } => {
             let snapshot = journal::read(root, true, None)?;
             if dry_run {
@@ -211,10 +219,11 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                         "DefraDB preview: {} missing of {} observations ({} missing include Git); no writes",
                         preview.missing, preview.cursor, preview.missing_git
                     );
+                    println!("bay catalog rebuild --defra --confirm {}", preview.plan_id);
                 }
                 return Ok(());
             }
-            let added = defra::rebuild(root, &snapshot)?;
+            let added = defra::rebuild(root, &snapshot, confirm.as_deref())?;
             if json {
                 println!(
                     "{}",

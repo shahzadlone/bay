@@ -4131,8 +4131,14 @@ credential. `cursor` counts signed local records; `missing` counts gaps,
 including older samples superseded by later observations. `missing_git`
 is the subset of those gaps containing Git status. Conflicting or duplicate
 rows fail the preview. This is not approval or a test of write access.
-Omitting `-n` recomputes the gaps and sends all missing records, including
-any new ones. Verify independently with `bay catalog query --defra`.
+Use `bay catalog rebuild --defra --confirm PLAN` with the returned
+`plan_id` to require the reviewed journal and exact missing set before
+submission. A changed selection, even at the same count, requires a new
+preview. Execution still probes anonymous denial before disclosing the
+audience. The plan does not attest the service identity or lock the remote
+store. A partial send or lost reply calls for another preview, not a blind
+retry. Without `-n` or `--confirm`, Bay submits all missing records in the
+new snapshot. Verify independently with `bay catalog query --defra`.
 
 For a synthetic private catalog, follow the [pinned DefraDB.rs fixture](../../crates/bay-catalog/src/lib.rs). Scoped replay and independent verification use separate non-admin identities on isolated loopback. `bay catalog rebuild --defra` repairs gaps; `bay catalog query --defra` refuses a stale projection. The v0.20.0 release does not honor the required direct grants. Do not grant admin as a workaround.
 

@@ -117,8 +117,9 @@ fn replay_fills_gaps_verifies_membership_and_deduplicates_after_a_retry() -> Res
         Step::Query(all),
     ];
     let server = serve(root, steps, true)?;
-    assert_eq!(rebuild(root, &journal)?, 1);
-    assert_eq!(rebuild(root, &journal)?, 0);
+    let reviewed = plan_id(&journal, &[&journal.documents[0]])?;
+    assert_eq!(rebuild(root, &journal, Some(&reviewed))?, 1);
+    assert_eq!(rebuild(root, &journal, None)?, 0);
     server.join().unwrap()
 }
 
@@ -146,9 +147,11 @@ fn preview_counts_historical_git_gaps_without_rebuild_access() -> Result<()> {
         ],
         false,
     )?;
-    assert_eq!(
-        serde_json::to_value(preview(root, &snapshot)?)?,
-        json!({"cursor":3,"missing":2,"missing_git":1})
+    let plan = preview(root, &snapshot)?;
+    assert_eq!((plan.cursor, plan.missing, plan.missing_git), (3, 2, 1));
+    assert_ne!(
+        plan.plan_id,
+        plan_id(&snapshot, &[&snapshot.documents[1], &snapshot.documents[2]])?
     );
     let args = ["catalog", "rebuild", "--defra", "-n", "--json"].map(String::from);
     crate::run(root, &args)?;
@@ -215,6 +218,43 @@ fn public_or_header_injecting_credentials_never_reach_the_socket() -> Result<()>
 }
 
 #[test]
+fn same_count_different_gap_or_new_journal_requires_review() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let id = Uuid::new_v4().to_string();
+    observe(root, &id, "stopped", None)?;
+    observe(root, &id, "running", None)?;
+    let snapshot = journal::read(root, true, None)?;
+    let pin = plan_id(&snapshot, &[&snapshot.documents[0]])?;
+    let args = ["catalog", "rebuild", "--defra", "--confirm", &pin].map(String::from);
+    let mut invalid = args.to_vec();
+    invalid.push("-n".into());
+    assert!(matches!(crate::run(root, &invalid), Err(Error::Usage)));
+    let rows = &snapshot.documents;
+    observe(root, &id, "detached", Some(5))?;
+    let newer = journal::read(root, true, None)?;
+    let server = serve(
+        root,
+        vec![
+            Step::DenyRead,
+            Step::DenyCreate,
+            Step::Query(json!({"data":{"BayObservation":[rows[0]]}})),
+            Step::DenyRead,
+            Step::DenyCreate,
+            // Only the journal tip changed: the new record is already projected.
+            Step::Query(json!({"data":{"BayObservation":&newer.documents[1..]}})),
+        ],
+        true,
+    )?;
+    assert!(matches!(
+        rebuild(root, &snapshot, Some(&pin)),
+        Err(Error::Changed)
+    ));
+    assert!(matches!(crate::run(root, &args), Err(Error::Changed)));
+    server.join().unwrap()
+}
+
+#[test]
 fn replay_requires_anonymous_read_and_create_denials_before_disclosure() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
@@ -232,9 +272,15 @@ fn replay_requires_anonymous_read_and_create_denials_before_disclosure() -> Resu
         ],
         true,
     )?;
-    assert!(matches!(rebuild(root, &snapshot), Err(Error::Service)));
+    assert!(matches!(
+        rebuild(root, &snapshot, None),
+        Err(Error::Service)
+    ));
     for _ in 0..3 {
-        assert!(matches!(rebuild(root, &snapshot), Err(Error::Anonymous)));
+        assert!(matches!(
+            rebuild(root, &snapshot, None),
+            Err(Error::Anonymous)
+        ));
     }
     server.join().unwrap()
 }

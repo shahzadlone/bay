@@ -2,6 +2,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::journal::Snapshot;
@@ -129,9 +130,25 @@ fn gaps<'journal>(
 
 #[derive(Serialize)]
 pub(crate) struct Preview {
+    pub plan_id: String,
     pub cursor: u64,
     pub missing: usize,
     pub missing_git: usize,
+}
+
+fn plan_id(snapshot: &Snapshot, pending: &[&Document]) -> Result<String> {
+    // The final signed record commits to the entire local predecessor chain.
+    // Each gap has a unique fixed-width ordinal within that chain.
+    let last = snapshot.documents.last().ok_or(Error::Empty)?;
+    let mut hash = Sha256::new();
+    hash.update(b"bay:operator:catalog-rebuild:v1\0");
+    hash.update(last.audience.as_bytes());
+    hash.update([0]);
+    hash.update(Sha256::digest(last.record.as_bytes()));
+    for document in pending {
+        hash.update(document.ordinal.as_bytes());
+    }
+    Ok(hex::encode(hash.finalize()))
 }
 
 pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
@@ -152,6 +169,7 @@ pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
         missing_git += usize::from(record.observation.git.is_some());
     }
     Ok(Preview {
+        plan_id: plan_id(snapshot, &pending)?,
         cursor: snapshot.cursor,
         missing: pending.len(),
         missing_git,
@@ -165,11 +183,16 @@ pub(crate) fn verify(root: &Path, snapshot: &Snapshot, id: Option<Uuid>) -> Resu
     Ok(())
 }
 
-pub(crate) fn rebuild(root: &Path, snapshot: &Snapshot) -> Result<usize> {
+pub(crate) fn rebuild(root: &Path, snapshot: &Snapshot, confirm: Option<&str>) -> Result<usize> {
     let client = Client::open(root, Access::Rebuild)?;
     require_denied(&client, READ_PROBE)?;
     require_denied(&client, WRITE_PROBE)?;
     let pending = missing(&client, snapshot, None)?;
+    if let Some(reviewed) = confirm {
+        if plan_id(snapshot, &pending)? != reviewed {
+            return Err(Error::Changed);
+        }
+    }
     for document in &pending {
         add(&client, document)?;
     }
