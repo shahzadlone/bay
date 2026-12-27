@@ -3161,6 +3161,13 @@ A failed report (`setup_failed`) does not retire the reader. For example,
 an unreadable outside workspace can block overlap review without blocking
 the selected group's inventory. Never treat a failed report as zero writers.
 
+The Rust client rejects an incomplete v1 inventory rather than inferring
+safe defaults. A registered Live member must declare a writable original;
+a Draft must identify its private project. `missing` is valid evidence
+of an absent directory, not a successful readiness check. An unavailable
+member still occupies its place in the selection. Keep the full list of
+unknowns visible when reviewing a potential move.
+
 For the deeper check negotiate `group_check_v1` as well. Pass the trusted owner and that inventory to `Client::group_check`. The client compares the exact ordered IDs, approved generations and barriers of inspected members. A changed generation requires refreshing the inventory. A blocked member can still be reported without opening it. A report with missing members, inconsistent totals, a claimed runtime probe or a writer transfer is rejected.
 
 For export reminders negotiate `group_exports_v1` and call

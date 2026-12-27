@@ -3,8 +3,8 @@
 mod group;
 pub use group::{
     ExportBlock, ExportState, GROUP_CHECK, GROUP_EXPORTS, GROUP_INVENTORY, GROUP_WRITERS,
-    GroupCheck, GroupExports, GroupInventory, GroupMember, GroupWriters, MemberCheck, MemberExport,
-    Resource, WriterReview,
+    GroupCheck, GroupExports, GroupInventory, GroupMember, GroupWriters, INVENTORY_UNKNOWNS,
+    MemberCheck, MemberExport, Resource, WriterReview,
 };
 pub mod history;
 mod progress;

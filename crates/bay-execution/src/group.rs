@@ -10,6 +10,18 @@ pub const GROUP_CHECK: &str = "group_check_v1";
 pub const GROUP_EXPORTS: &str = "group_exports_v1";
 pub const GROUP_WRITERS: &str = "group_writers_v1";
 
+pub const INVENTORY_UNKNOWNS: &[&str] = &[
+    "external_writers",
+    "mount_aliases",
+    "volume_generations",
+    "current_authoritative_bytes",
+    "tool_availability",
+    "pending_policy",
+    "sessions",
+    "capture_strategy",
+    "target_mapping",
+];
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GroupWriters {
@@ -382,6 +394,79 @@ pub enum GroupMember {
 }
 
 impl GroupMember {
+    fn valid(&self) -> bool {
+        let Self::Registered {
+            id,
+            name,
+            config_generation,
+            mode,
+            barrier,
+            entry,
+            dependencies,
+        } = self
+        else {
+            return !self.id().is_nil();
+        };
+        let live = mode == "original";
+        let guest = matches!(barrier.as_str(), "microvm" | "fullvm");
+        if id.is_nil()
+            || !label(name)
+            || *config_generation == 0
+            || !(mode == "copy" || live && barrier == "process")
+            || !matches!(
+                barrier.as_str(),
+                "process" | "container" | "gvisor" | "microvm" | "fullvm"
+            )
+            || !matches!(entry.as_str(), "shell" | "exec" | "none" | "omp" | "pi")
+            || barrier == "fullvm" && !matches!(entry.as_str(), "shell" | "none")
+        {
+            return false;
+        }
+
+        let mut seen = std::collections::BTreeSet::new();
+        for r in dependencies {
+            let kind = r.kind.as_str();
+            if !matches!(kind, "profile" | "sealed_input") && !seen.insert(kind) {
+                return false;
+            }
+            let valid = match kind {
+                "project" | "history" | "home" => {
+                    r.ownership == "workspace"
+                        && r.resource_id == format!("{id}:{kind}")
+                        && r.access
+                            == if kind == "history" {
+                                "host_managed"
+                            } else {
+                                "read_write"
+                            }
+                        && matches!(r.evidence.as_str(), "directory_present" | "missing")
+                }
+                "original" => {
+                    !guest
+                        && r.reference(
+                            "external",
+                            if live {
+                                "read_write"
+                            } else {
+                                "reviewed_exchange"
+                            },
+                        )
+                }
+                "image" | "profile" => r.reference("registry", "read_only"),
+                "sealed_input" => r.reference("registry", "host_only"),
+                _ => false,
+            };
+            if !valid {
+                return false;
+            }
+        }
+        seen.contains("home")
+            && seen.contains("history")
+            && seen.contains("project") != live
+            && (!live || seen.contains("original"))
+            && seen.contains("image") == (barrier != "process")
+    }
+
     pub fn id(&self) -> Uuid {
         match self {
             Self::Unavailable { id } | Self::Registered { id, .. } => *id,
@@ -397,6 +482,48 @@ pub struct Resource {
     pub access: String,
     pub ownership: String,
     pub evidence: String,
+}
+
+fn label(name: &str) -> bool {
+    name.len() <= 64
+        && name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        && Uuid::parse_str(name).is_err()
+}
+
+impl Resource {
+    fn reference(&self, ownership: &str, access: &str) -> bool {
+        self.ownership == ownership
+            && self.access == access
+            && self.evidence == "declared"
+            && self.resource_id.len() == 64
+            && self
+                .resource_id
+                .bytes()
+                .all(|b| matches!(b,b'0'..=b'9' | b'a'..=b'f'))
+    }
+}
+
+impl GroupInventory {
+    fn matches(&self, group: Uuid, revision: u64) -> bool {
+        self.schema == "bay.group.inventory.v1"
+            && !group.is_nil()
+            && self.id == group
+            && self.revision == revision
+            && revision > 0
+            && label(&self.name)
+            && !self.move_supported
+            && self.writer_closure == "unknown"
+            && self.unknown == INVENTORY_UNKNOWNS
+            && !self.members.is_empty()
+            && self
+                .members
+                .windows(2)
+                .all(|pair| pair[0].id() < pair[1].id())
+            && self.members.iter().all(GroupMember::valid)
+    }
 }
 
 impl<R, W> Client<R, W>
@@ -521,17 +648,7 @@ where
                 revision,
             },
         )?;
-        if graph.move_supported
-            || graph.writer_closure != "unknown"
-            || graph.schema != "bay.group.inventory.v1"
-            || graph.id != group
-            || graph.revision != revision
-            || graph.members.is_empty()
-            || graph
-                .members
-                .windows(2)
-                .any(|pair| pair[0].id() >= pair[1].id())
-        {
+        if !graph.matches(group, revision) {
             return Err(Error::Frame);
         }
         Ok(graph)
@@ -542,6 +659,109 @@ where
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn inventory_preserves_barrier_requirements_and_unavailable_members() -> Result<()> {
+        let group = Uuid::new_v4();
+        let id = Uuid::from_u128(1);
+        let directory = |kind: &str, access: &str| {
+            json!({
+                "resource_id":format!("{id}:{kind}"),"kind":kind,"ownership":"workspace",
+                "access":access,"evidence":"directory_present"
+            })
+        };
+        let mut graph = json!({
+            "schema":"bay.group.inventory.v1","id":group,"name":"pair","revision":1,
+            "writer_closure":"unknown","move_supported":false,"unknown":INVENTORY_UNKNOWNS,
+            "members":[{"id":id,"status":"registered","name":"example","mode":"copy",
+                "config_generation":3,"barrier":"microvm","entry":"omp","dependencies":[
+                    directory("home","read_write"),directory("history","host_managed"),
+                    directory("project","read_write"),
+                    {"resource_id":"a".repeat(64),"kind":"image","access":"read_only","ownership":"registry","evidence":"declared"}
+                ]},{"status":"unavailable","id":Uuid::from_u128(2)}]
+        });
+        let valid = |v: &serde_json::Value| {
+            serde_json::from_value::<GroupInventory>(v.clone()).is_ok_and(|g| g.matches(group, 1))
+        };
+        assert!(valid(&graph));
+        graph["members"][0]["barrier"] = json!("fullvm");
+        assert!(!valid(&graph));
+        graph["members"][0]["entry"] = json!("none");
+        assert!(valid(&graph));
+        graph["members"][0]["dependencies"].as_array_mut().unwrap().push(json!({
+            "resource_id":"b".repeat(64),"kind":"original","access":"reviewed_exchange","ownership":"external","evidence":"declared"
+        }));
+        assert!(!valid(&graph));
+        for kind in ["container", "gvisor"] {
+            graph["members"][0]["barrier"] = json!(kind);
+            assert!(valid(&graph));
+        }
+        graph["members"][0]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .remove(3);
+        assert!(!valid(&graph));
+        graph["members"][0]["barrier"] = json!("process");
+        assert!(valid(&graph));
+        graph["members"][1]["id"] = json!(id);
+        assert!(!valid(&graph));
+        Ok(())
+    }
+
+    #[test]
+    fn inventory_cannot_hide_a_live_writer_or_report_missing_data_as_verified() -> Result<()> {
+        let group = Uuid::new_v4();
+        let id = Uuid::new_v4();
+        let valid = json!({
+            "schema":"bay.group.inventory.v1","id":group,"name":"pair","revision":2,
+            "writer_closure":"unknown","move_supported":false,"unknown":INVENTORY_UNKNOWNS,
+            "members":[{"id":id,"status":"registered","name":"example","mode":"original",
+                "config_generation":3,"barrier":"process","entry":"shell","dependencies":[
+                    {"resource_id":format!("{id}:home"),"kind":"home","access":"read_write","ownership":"workspace","evidence":"missing"},
+                    {"resource_id":format!("{id}:history"),"kind":"history","access":"host_managed","ownership":"workspace","evidence":"directory_present"},
+                    {"resource_id":"a".repeat(64),"kind":"original","access":"read_write","ownership":"external","evidence":"declared"}
+                ]}]
+        });
+        let accepts =
+            |v| serde_json::from_value::<GroupInventory>(v).is_ok_and(|g| g.matches(group, 2));
+        assert!(accepts(valid.clone()));
+        for (path, value) in [
+            ("/unknown", json!([])),
+            ("/members/0/name", json!("bad\nlabel")),
+            ("/members/0/config_generation", json!(0)),
+            ("/members/0/mode", json!("copy")),
+            ("/members/0/barrier", json!("container")),
+            ("/members/0/dependencies/0/evidence", json!("verified")),
+            (
+                "/members/0/dependencies/1/resource_id",
+                json!(format!("{group}:history")),
+            ),
+            (
+                "/members/0/dependencies/2/access",
+                json!("reviewed_exchange"),
+            ),
+            (
+                "/members/0/dependencies/2/resource_id",
+                json!("private-path"),
+            ),
+        ] {
+            let mut bad = valid.clone();
+            *bad.pointer_mut(path).unwrap() = value;
+            assert!(!accepts(bad), "{path}");
+        }
+        let mut changed = valid;
+        let dependencies = changed["members"][0]["dependencies"]
+            .as_array_mut()
+            .unwrap();
+        let original = dependencies.pop().unwrap();
+        assert!(!accepts(changed.clone()));
+        let dependencies = changed["members"][0]["dependencies"]
+            .as_array_mut()
+            .unwrap();
+        dependencies.extend([original.clone(), original]);
+        assert!(!accepts(changed));
+        Ok(())
+    }
 
     #[test]
     fn export_review_checks_the_clock_window_and_each_member() -> Result<()> {

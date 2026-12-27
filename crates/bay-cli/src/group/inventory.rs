@@ -76,17 +76,7 @@ impl Inventory {
             members,
             writer_closure: "unknown",
             move_supported: false,
-            unknown: &[
-                "external_writers",
-                "mount_aliases",
-                "volume_generations",
-                "current_authoritative_bytes",
-                "tool_availability",
-                "pending_policy",
-                "sessions",
-                "capture_strategy",
-                "target_mapping",
-            ],
+            unknown: bay_execution::INVENTORY_UNKNOWNS,
         })
     }
 
