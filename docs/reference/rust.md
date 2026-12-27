@@ -875,6 +875,8 @@ In the dashboard and History, a reported focus loss, resize or bracketed paste c
 
 Wait for the approval prompt before responding. In line mode, Bay discards queued terminal input, including an unfinished line, before enrollment, settings review and adoption, pinned launcher entry, low-space save, history Reset, Apply, Absorb and Undo approvals. This does not distinguish a paste made after the prompt from typed input. Use the documented review IDs for noninteractive operations.
 
+If an interrupted settings update or pending ownership transfer leaves a stopped workspace in an unknown state, finish that operation before starting it or exporting it. For settings, inspect `bay config recover -n`. A broken marker is not proof that recovery finished. Do not delete it to force a start.
+
 Before deleting a local retention override, run `bay config explain checkpoints.retain`. Under `lower_retention_next_save`, compare the current proposal (`candidate`) with removing the setting (`without_override`). Each reduction from the approved limit lists the expiring checkpoints, the subset with encrypted conversations and the byte budget. `null` means no reduction to preview, not that future saves can never expire points. Fix an invalid inherited value before removing the override. Explanation does not adopt settings or expire checkpoints.
 
 In **Settings** (`i` in the library or `settings` in plain mode), a proposed reduction of the rolling count shows how many checkpoints would expire on the next ordinary save, including how many contain encrypted conversations. No labels, checkpoint IDs or transcripts appear in this warning. A busy or unsettled history means **Expiry not checked**, not zero. Reopen Settings to refresh the estimate.

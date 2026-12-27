@@ -268,7 +268,7 @@ fn decision(
 }
 
 fn preference_state(root: &Path, ws: &Path, cfg: &Config) -> &'static str {
-    if !matches!(ws.join("updating").try_exists(), Ok(false)) {
+    if !matches!(crate::workspace::present(&ws.join("updating")), Ok(false)) {
         return "interrupted";
     }
     match config::pending(root, ws, cfg) {

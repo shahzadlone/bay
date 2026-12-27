@@ -286,6 +286,9 @@ pub(crate) fn handle(
     review: Option<&str>,
 ) -> Result<()> {
     let guard = store::lock(ws)?;
+    if !matches!(args[0].as_str(), "stop" | "emergency-stop") {
+        crate::runtime::require_custody(ws)?;
+    }
     crate::migration::recover(ws)?;
     let cfg = config::load(root, ws)?;
     require!(&cfg == selected, "workspace settings changed; review again");
@@ -356,7 +359,7 @@ pub(crate) fn handle(
             return Ok(());
         }
         require!(
-            !ws.join("updating").try_exists()? && !ws.join("scope").try_exists()?,
+            !crate::workspace::present(&ws.join("scope"))?,
             "finish outstanding host recovery first"
         );
         bay_history::reconcile(ws)?;

@@ -1891,6 +1891,20 @@ fn policy_audit_distinguishes_interrupted_intents_and_rejects_untrusted_rows() {
         fs::write(&lock, toml::to_string(&cfg).unwrap()).unwrap();
         assert_eq!(f.json(&audit), report);
         assert_eq!(f.json(&unknown), serde_json::json!([]));
+        for marker in ["transfer.hold", "updating"] {
+            let hold = ws.join(marker);
+            std::os::unix::fs::symlink("unresolved", &hold).unwrap();
+            let attempt = f.run(&["start"]);
+            assert!(!attempt.status.success());
+            assert!(
+                String::from_utf8_lossy(&attempt.stderr)
+                    .contains("pending settings updates and transfers")
+            );
+            assert!(!ws.join("machine.json").exists());
+            f.ok(&["stop"]);
+            assert!(hold.is_symlink());
+            fs::remove_file(hold).unwrap();
+        }
         let rejected = f.run(&[
             "export",
             "--key",
@@ -3205,6 +3219,48 @@ fn held_settings_do_not_settle_history_or_activate_preferences() {
     fs::remove_file(interrupted).unwrap();
     f.ok(&["config", "refresh", "--confirm", id]);
     assert_eq!(f.json(&["plan"])["network"], "off");
+}
+
+#[test]
+fn held_cold_launch_and_export_leave_recovery_evidence_intact() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    f.ok(&["keygen", "../key"]);
+    let capture = ws.join("history/capture");
+    let archive = f.root.with_file_name("archive");
+    let export = ["export", "--key", "../key", "--out", "../archive"];
+    for name in ["updating", "transfer.hold"] {
+        let marker = ws.join(name);
+        for broken in [false, true] {
+            if broken {
+                std::os::unix::fs::symlink("absent", &marker).unwrap();
+            } else {
+                fs::write(&marker, "held").unwrap();
+            }
+            fs::write(&capture, "").unwrap();
+            let plan = f.json(&["plan"]);
+            assert_eq!(plan["phase"], "unknown");
+            assert_eq!(plan["decision"], "reconcile_before_open");
+            if name == "updating" {
+                assert_eq!(plan["settings_review"], "interrupted");
+            }
+            for args in [&["start"][..], &["exec", "--", "/bin/true"], &export] {
+                let result = f.run(args);
+                assert!(!result.status.success());
+                let reason = String::from_utf8(result.stderr).unwrap();
+                assert!(
+                    reason.contains("pending settings updates and transfers"),
+                    "{args:?}: {reason}"
+                );
+                assert!(capture.exists());
+                assert!(!ws.join("scope").exists() && !archive.exists());
+            }
+            fs::remove_file(&marker).unwrap();
+            fs::remove_file(&capture).unwrap();
+        }
+    }
+    f.ok(&export);
+    assert!(archive.is_file());
 }
 
 #[test]

@@ -233,6 +233,7 @@ max_ttl_seconds = 3600
             assert lock.read_bytes() == prior and hold.is_symlink()
         finally:
             hold.unlink()
+        library(b'R', other, 'stopped')
         frame(b'u', 'Type review')
         frame(b'review\r', 'Proposed:', 'retain = 18', 'Type adopt')
         frame(b'adopt\r', 'Preferences adopted', 'still stopped', other)

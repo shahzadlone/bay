@@ -75,7 +75,7 @@ pub(crate) fn state(ws: &Path) -> String {
     }
     if store::lock(ws).is_err()
         || ws.join("scope").exists()
-        || ws.join("updating").exists()
+        || require_custody(ws).is_err()
         || ws.join("migrating").exists()
     {
         return "unknown".into();
@@ -258,12 +258,17 @@ pub(crate) fn settings(ws: &Path, recovering: bool) -> Result<Locks> {
 /// holds custody. Keep this same lock through Live source admission and commit.
 pub(crate) fn transition(ws: &Path) -> Result<Locks> {
     let lock = store::lock(ws)?;
+    require_custody(ws)?;
+    settle_offline(ws, lock, false, bay_history::reconcile)
+}
+
+pub(crate) fn require_custody(ws: &Path) -> Result<()> {
     require!(
         !crate::workspace::present(&ws.join("updating"))?
             && !crate::workspace::present(&ws.join("transfer.hold"))?,
         "finish pending settings updates and transfers before changing the workspace"
     );
-    settle_offline(ws, lock, false, bay_history::reconcile)
+    Ok(())
 }
 
 fn settle_offline(ws: &Path, lock: File, saved_only: bool, reconcile: Reconcile) -> Result<Locks> {
@@ -314,10 +319,7 @@ pub(crate) fn prepare(ws: &Path, cfg: &Config) -> Result<(Scope, Option<bay_brok
         !cfg.barrier.private_kernel(),
         "refusing to run a microVM Draft under process isolation"
     );
-    require!(
-        !ws.join("updating").try_exists()?,
-        "configuration update incomplete; keep stopped and review bay config recover -n"
-    );
+    require_custody(ws)?;
     bay_history::verify_protected(ws)?;
     if cfg.workspace.exchange {
         bay_reconcile::ensure_ready(ws)?;
@@ -364,7 +366,7 @@ pub(crate) fn require_routes(cfg: &Config, broker: Option<&bay_broker::Broker>) 
 
 pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
     require!(!argv.is_empty(), "exec needs a command after --");
-    let _lock = offline(ws).map_err(|error| match error {
+    let _lock = transition(ws).map_err(|error| match error {
         Error::Busy(path) if path == ws && matches!(state(ws).as_str(), "running" | "detached") =>
             Error::Refused(format!("Workspace busy. Use bay open --id {0} to join, or bay stop {0} before batch execution.", cfg.id)),
         other => other,
@@ -1204,7 +1206,7 @@ fn selected(op: &str) -> Option<(&str, &str)> {
 }
 
 pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
-    let lock = offline(ws)?;
+    let lock = transition(ws)?;
     let cfg = config::load(root, ws)?;
     let launch_pin = config::digest(&cfg)?;
     require!(

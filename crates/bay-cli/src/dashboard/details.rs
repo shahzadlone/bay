@@ -340,7 +340,7 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
         |_| crate::Error::Refused("Cannot verify approved settings; refresh the selection".into());
     let cfg = current(root, row).map_err(unavailable)?;
     let ws = root.join("workspaces").join(text(row, "id"));
-    let interrupted = ws.join("updating").try_exists()?;
+    let interrupted = crate::workspace::present(&ws.join("updating"))?;
     let report = if interrupted {
         crate::config::approved_settings(&cfg)
     } else {

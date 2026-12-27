@@ -1474,7 +1474,7 @@ pub(crate) fn stopped_at(
         runtime::inspect_stopped(ws)
     } else if saved_only {
         runtime::offline_history(ws)
-    } else if matches!(args, [cmd, ..] if matches!(cmd.as_str(), "mode" | "rename" | "remap" | "exchange"))
+    } else if matches!(args, [cmd, ..] if matches!(cmd.as_str(), "mode" | "rename" | "remap" | "exchange" | "export"))
         || (args[0] == "migrate" && args.get(1).is_none_or(|target| target != "receipts"))
     {
         runtime::transition(ws)
@@ -1645,10 +1645,6 @@ pub(crate) fn stopped_at(
             require!(
                 !verify || cfg.barrier.kind == "process",
                 "--verify requires a full Process export"
-            );
-            require!(
-                !ws.join("updating").try_exists()?,
-                "configuration update incomplete"
             );
             // Import authenticates the archive, not the history it contains.
             // Reject a damaged rolling save before publishing an unusable kit.
