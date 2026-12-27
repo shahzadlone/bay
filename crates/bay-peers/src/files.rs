@@ -1,4 +1,4 @@
-//! One reviewed checkpoint file. Only a separate, Draft-only change-set
+//! One reviewed checkpoint file. Only a separate change-set
 //! grant and approval can replace or delete a matching file.
 use super::{Action, Endpoint, Error, Host, Result, Uuid, digest, now, store, uuid};
 use crate::change::Change;
@@ -162,10 +162,7 @@ impl Offer<'_> {
                 (tree, bytes, "accept-file-v1")
             }
             Content::Change(change) => {
-                if original.is_some() {
-                    return Err(Error::Denied);
-                }
-                let tree = bay_history::review_change(&ws, path, change.expected())
+                let tree = bay_history::review_change(&ws, original, path, change.expected())
                     .map_err(|_| Error::ChangeBase)?;
                 (tree, change.decode()?, "accept-change-v1")
             }
@@ -192,8 +189,17 @@ impl Offer<'_> {
             }
         };
         if let Some(root) = original {
-            review["effect"] = "Live Mode — Original Workspace: replace the host directory now to add one file (0600). Stop external writers before confirming; reopen the folder afterwards. No Apply, execution or reply.".into();
-            review["host"] = json!({"root":root, "destination":root.join(path), "removed":[], "modified":[], "tree":tree});
+            let (effect, removed, modified) = match self.content {
+                Content::Change(Change::Delete { .. }) => {
+                    ("DELETE the matching host file", Some(path), None)
+                }
+                Content::Change(Change::Replace { .. }) => {
+                    ("REPLACE the matching host file (0600)", None, Some(path))
+                }
+                _ => ("add one file (0600)", None, None),
+            };
+            review["effect"] = format!("Live Mode — Original Workspace: replace the host directory now to {effect}. Stop external writers before confirming; reopen the folder afterwards. No Apply, execution or reply.").into();
+            review["host"] = json!({"root":root, "destination":root.join(path), "removed":removed.as_slice(), "modified":modified.as_slice(), "tree":tree});
         }
         let plan = digest(&serde_json::to_vec(&(domain, self.receipt, &review))?);
         view["review"] = review;
@@ -228,6 +234,7 @@ impl Offer<'_> {
             Content::File(_) => bay_history::add_file(&ws, addition, check)?,
             Content::Change(change) => bay_history::change_file(
                 &ws,
+                original,
                 addition,
                 change.expected(),
                 matches!(change, Change::Delete { .. }),

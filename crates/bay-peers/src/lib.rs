@@ -81,7 +81,7 @@ pub enum Error {
     #[error("select distinct saved data or explicit absence under share in both checkpoints")]
     ChangeSelection,
     #[error(
-        "change requires a matching private Draft file or proven absence; check the base, links and permissions"
+        "change requires a matching file or proven absence; check the base, links and permissions"
     )]
     ChangeBase,
     #[error(

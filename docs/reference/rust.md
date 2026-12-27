@@ -3028,9 +3028,9 @@ for secrets. The comparison does not establish who authored the file.
 
 Use `change-set.v1` only when a recipient may need to **replace or
 delete** data. For additions alone use `files.v1`. Configure this
-channel on both stopped Drafts and approve it separately. As above,
-reverse the UUID and use `in` on the receiver. Both sides must name
-the same exact path. Neither side may be Live.
+channel on both stopped Bays and approve it separately. The sender
+must be a Draft. Reverse the UUID and use `in` on the receiver. Both
+sides must name the same exact path. The example sends to a Draft.
 
 ```toml
 [peers]
@@ -3085,6 +3085,20 @@ If the destination diverges, reject the offer and agree on a fresh base;
 there is no forced overwrite. An unrelated Draft edit invalidates approval.
 `receive`, `compare` and `accept-file` cannot authorize this operation.
 
+**Accept directly into a Live original.** Only on the receiving offline
+Process Bay, add `allow_live_changes = true` inside the specific
+`[[peers.channels]]` block for `change-set.v1`. Set both direction
+fields to `in` and use `review = "each"`. Approve the settings locally
+and check `bay peer channels`. A Draft grant alone cannot enable Live
+changes. Do not set this flag on the sender, on Drafts or for `files.v1`.
+
+Stop external writers before previewing. In `accept-change -n`, check
+`review.host.root`, `destination`, `modified` and `removed` against the
+operation and exact bytes. Confirmation swaps the **whole original
+directory** immediately, even for a single deletion. Reopen the folder.
+There is no Apply step. Keep the Undo receipt. A stale host tree or
+different enrolled directory invalidates the review.
+
 The pre-accept checkpoint policy and Undo procedure below apply. No
 automatic Apply, reply, script or Git operation. Only one path per offer;
 do not use separate approvals to simulate an atomic rename.
@@ -3097,7 +3111,7 @@ preserve the workspace and `history/restore-stage` for recovery.
 This check is not an exclusive lock on outside editors. Stop them
 before accepting a Live offer and keep them stopped through completion.
 
-A stopped Process **Live** Bay can also receive a file. In that case the recipient's `share` directory is on the host. Use `direction = "in"` on the receiver's `[peers]` and on **every** channel. Use only `files.v1` with `review = "each"` there. A Live Bay cannot send, receive notes or use device status. Ordinary Draft channels remain separate.
+A stopped Process **Live** Bay can also receive a file. In that case the recipient's `share` directory is on the host. Use `direction = "in"` on the receiver's `[peers]` and on **every** channel. Use `files.v1` with `review = "each"` for additions. Replacement and deletion require the separate Live change permission above. A Live Bay cannot send, receive notes or use device status.
 
 Both stopped local Bays must approve the **same** exact `share/NAME` path on a `files.v1` channel. Use the other UUID on each side, `out` on the Draft sender and `in` on the recipient. Create the real `share` directory in each project first. Only the sender should have the named file. Save a checkpoint there before preparing the offer.
 

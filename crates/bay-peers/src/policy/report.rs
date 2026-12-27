@@ -25,6 +25,8 @@ struct ChannelView {
     max_bytes: usize,
     ttl_seconds: u64,
     transformed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    allow_live_changes: bool,
     bridge: bool,
     direct: bool,
     #[serde(flatten)]
@@ -152,6 +154,7 @@ impl Peers {
                 max_bytes: row.max_bytes,
                 ttl_seconds: row.ttl_seconds,
                 transformed: row.transform.is_some(),
+                allow_live_changes: row.allow_live_changes,
                 bridge: row.bridge.is_some(),
                 direct: row.direct.is_some(),
                 comparison,
@@ -189,6 +192,12 @@ impl fmt::Display for Channels {
             };
             writeln!(f, "\n{} / {kind} / {:?} review", row.channel, row.review)?;
             writeln!(f, "Peer: {}", row.peer)?;
+            if row.allow_live_changes {
+                writeln!(
+                    f,
+                    "Live host changes: create, replace or delete after review"
+                )?;
+            }
             if row.transformed {
                 writeln!(f, "Pinned transform required; no raw notes")?;
             }

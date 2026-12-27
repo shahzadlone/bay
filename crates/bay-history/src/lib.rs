@@ -572,13 +572,14 @@ pub struct SeedReview {
 
 pub type SeedVisitor<'review> = dyn FnMut(&str) + 'review;
 
-/// Inspect a stopped private Draft, never an original host tree.
-pub fn review_change(ws: &Path, path: &str, expected: Option<&str>) -> Result<SeedReview> {
-    let project = original::project(ws)?;
-    check(
-        project == ws.join("project"),
-        "peer changes require a Draft",
-    )?;
+/// Only the caller holding the enrolled original lock can request Live review.
+pub fn review_change(
+    ws: &Path,
+    original: Option<&Path>,
+    path: &str,
+    expected: Option<&str>,
+) -> Result<SeedReview> {
+    let project = change_destination(ws, original)?;
     let seed = Tree::scan(&project, None)?;
     check(
         seed.change_digest(path)? == expected,
@@ -590,6 +591,18 @@ pub fn review_change(ws: &Path, path: &str, expected: Option<&str>) -> Result<Se
         files: seed.file_count(),
         bytes: seed.bytes()?,
     })
+}
+
+fn change_destination(ws: &Path, original: Option<&Path>) -> Result<PathBuf> {
+    let project = original::project(ws)?;
+    check(
+        original.map_or_else(
+            || project == ws.join("project"),
+            |root| root == project && project != ws.join("project"),
+        ),
+        "peer change destination differs from approval",
+    )?;
+    Ok(project)
 }
 
 pub fn review_seed(

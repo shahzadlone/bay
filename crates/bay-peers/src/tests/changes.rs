@@ -50,6 +50,52 @@ fn accept(id: Uuid, plan: Option<&str>) -> Action<'_> {
 }
 
 #[test]
+fn live_changes_require_explicit_incoming_authority_and_the_original_root() -> Result<()> {
+    let parent = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()?;
+    let host = parent.path().join("original");
+    let p = Pair::new();
+    let ws = p.ws(p.b);
+    let incoming = channel(p.a, "in", 1024);
+    let live = format!("{incoming}allow_live_changes = true\n");
+    p.configure(p.b, 2, &live);
+    assert!(Endpoint::load(&ws, p.b, OWNER).is_err());
+    fs::create_dir(ws.join("project/share"))?;
+    fs::rename(ws.join("project"), &host)?;
+    bay_history::bind_original(&ws, &host)?;
+    let configure = |policy: &str| -> Result<()> {
+        p.configure(p.b, 3, policy);
+        let text = fs::read_to_string(ws.join("bay.toml"))?.replace(
+            "mode = \"copy\"",
+            &format!("mode = \"original\"\nsource = {host:?}\nbinding = {host:?}"),
+        );
+        let hash = digest(text.as_bytes());
+        let lock = format!("owner = \"{OWNER}\"\ngeneration = 3\ndigest = \"{hash}\"\n{text}");
+        put(&ws.join("bay.toml"), text.as_bytes());
+        put(&ws.join("bay.lock"), lock.as_bytes());
+        Ok(())
+    };
+    for invalid in [
+        &incoming,
+        &live.replace("\"in\"", "\"both\""),
+        &live.replace("change-set.v1", "files.v1"),
+    ] {
+        configure(invalid)?;
+        assert!(Endpoint::load(&ws, p.b, OWNER).is_err());
+    }
+    configure(&live)?;
+    assert_eq!(
+        Endpoint::load(&ws, p.b, OWNER)?.original.as_ref(),
+        Some(&host)
+    );
+    assert!(bay_history::review_change(&ws, None, "share/report", None).is_err());
+    assert!(bay_history::review_change(&ws, Some(parent.path()), "share/report", None).is_err());
+    bay_history::review_change(&ws, Some(&host), "share/report", None)?;
+    Ok(())
+}
+
+#[test]
 fn change_requires_exact_bases_and_preserves_receipts_across_undo() -> Result<()> {
     let p = pair()?;
     let sender = p.ws(p.a);

@@ -29,7 +29,11 @@ pub(crate) fn peer_file_result(cfg: &Config, mut result: serde_json::Value) -> R
     let status = if prior {
         "Prior file receipt found. No file written this time."
     } else if cfg.workspace.original().is_some() {
-        "File accepted into Live. Reopen the replaced host folder."
+        match result["review"]["operation"].as_str() {
+            Some("delete") => "File deleted from Live. Reopen the replaced host folder.",
+            Some("replace") => "File replaced in Live. Reopen the replaced host folder.",
+            _ => "File accepted into Live. Reopen the replaced host folder.",
+        }
     } else if result["type"] == "change-set.v1" {
         match result["review"]["operation"].as_str() {
             Some("delete") => "File deleted from the private Draft.",

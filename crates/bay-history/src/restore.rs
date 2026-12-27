@@ -260,8 +260,8 @@ pub struct Addition<'a> {
     pub source: &'a str,
 }
 
-/// Repeatable policy and deadline check, never the mutation itself. Drafts
-/// check both before the final inventory pass and immediately before swap.
+/// Repeatable policy and deadline check, never the mutation itself. Check
+/// both before the final inventory pass and immediately before swap.
 pub trait Authorize<E>: FnMut() -> Result<(), E> {}
 impl<F, E> Authorize<E> for F where F: FnMut() -> Result<(), E> {}
 
@@ -304,10 +304,11 @@ enum Edit<'a> {
     },
 }
 
-/// Apply exactly one reviewed Draft change. Deletion is distinct from
-/// replacing a file with empty bytes and always requires an old digest.
+/// Apply one reviewed change while the caller holds the workspace and any
+/// enrolled original. Deletion always requires an old digest.
 pub fn change_file<E>(
     ws: &Path,
+    original: Option<&Path>,
     addition: Addition<'_>,
     expected: Option<&str>,
     delete: bool,
@@ -316,10 +317,10 @@ pub fn change_file<E>(
 where
     E: From<Error>,
 {
+    crate::change_destination(ws, original)?;
     check(
-        original::project(ws)? == ws.join("project")
-            && (!delete || expected.is_some() && addition.bytes.is_empty()),
-        "invalid private Draft change",
+        !delete || expected.is_some() && addition.bytes.is_empty(),
+        "invalid peer deletion",
     )?;
     commit_file(ws, addition, Edit::Change { expected, delete }, authorize)
 }

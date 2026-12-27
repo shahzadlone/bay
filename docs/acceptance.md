@@ -6,6 +6,21 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Explicit Live peer changes (Partial).** Linux debug
+`cf249f936325bd845058eaef401fba0337a8912540f1441d476a14a2132cd588`.
+`scripts/rust-peer-crash.py --bay target/debug/bay` passed all 40
+combinations: Draft or Live, add-only file or change-set create, replace
+and delete, interrupted before swap, after swap, before acknowledgment,
+on output failure and after Undo. Checked actual original bytes and mode,
+unrelated edits, host warnings, receipts and absence of repeat writes.
+A separate offline Container → Process Live run refused missing or pending
+opt-in and reverse offers, preserved a divergent target, then replaced
+and undid a matching file. Withdrawing the Live flag after preview
+invalidated the offer even after restoring the exact preferences.
+33 scoped Rust tests, Clippy and Dylint passed. This is a local host
+operation on one `share/NAME` path. No network delivery, multi-file
+atomicity or protection against arbitrary outside writers is implied.
+
 **R1/R3 · Rollback receipt check (Partial).** Linux debug
 `c17ce0fb2715273d33aaada9b87989810a7acb4434baebd100bce1be3bf3c06d`.
 `bay migrate verify` passed with a relocated archive from Process →

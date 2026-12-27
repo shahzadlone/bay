@@ -47,23 +47,24 @@ fn draft_change_preserves_both_roots_if_final_consent_races_a_writer() -> Result
         let (_tmp, ws) = workspace()?;
         let project = ws.join("project");
         fs::create_dir(project.join("share"))?;
-        let before = bay_history::review_change(&ws, "share/report", None)?;
+        let before = bay_history::review_change(&ws, None, "share/report", None)?;
         let addition = bay_history::Addition {
             path: "share/report",
             bytes: b"new",
             before: &before,
             source: "peer:review",
         };
-        let changed = bay_history::change_file(&ws, addition, None, false, || -> Result<()> {
-            if replace {
-                fs::rename(&project, ws.join("earlier"))?;
-                fs::create_dir_all(project.join("share"))?;
-                fs::write(project.join("file"), "start")?;
-            } else {
-                fs::write(project.join("file"), "edit")?;
-            }
-            Ok(())
-        });
+        let changed =
+            bay_history::change_file(&ws, None, addition, None, false, || -> Result<()> {
+                if replace {
+                    fs::rename(&project, ws.join("earlier"))?;
+                    fs::create_dir_all(project.join("share"))?;
+                    fs::write(project.join("file"), "start")?;
+                } else {
+                    fs::write(project.join("file"), "edit")?;
+                }
+                Ok(())
+            });
         assert!(changed.is_err());
         assert_eq!(
             fs::read_to_string(project.join("file"))?,
@@ -84,7 +85,7 @@ fn a_deadline_crossed_during_the_draft_inventory_cancels_the_swap() -> Result<()
     let (_tmp, ws) = workspace()?;
     let project = ws.join("project");
     fs::create_dir(project.join("share"))?;
-    let before = bay_history::review_change(&ws, "share/report", None)?;
+    let before = bay_history::review_change(&ws, None, "share/report", None)?;
     let addition = bay_history::Addition {
         path: "share/report",
         bytes: b"pending",
@@ -92,7 +93,7 @@ fn a_deadline_crossed_during_the_draft_inventory_cancels_the_swap() -> Result<()
         source: "peer:expiry",
     };
     let mut checked = false;
-    let result = bay_history::change_file(&ws, addition, None, false, || -> Result<()> {
+    let result = bay_history::change_file(&ws, None, addition, None, false, || -> Result<()> {
         if std::mem::replace(&mut checked, true) {
             return Err(Error::Invalid("expired"));
         }

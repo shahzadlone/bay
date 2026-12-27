@@ -485,7 +485,8 @@ impl Config {
                 && (!self.workspace.exchange || self.workspace.source.is_some()),
             "invalid seed or exchange target"
         );
-        self.peers.validate(self.id)?;
+        self.peers
+            .validate_workspace(self.id, self.workspace.original().is_some())?;
         let cwd = self.entry.path()?;
         let command = self.entry.command()?;
         if self.barrier.kind == "microvm" && matches!(self.entry.kind.as_str(), "omp" | "pi") {

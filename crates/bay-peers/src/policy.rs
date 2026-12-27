@@ -95,6 +95,8 @@ struct Channel {
     transform: Option<Transform>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     path: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    allow_live_changes: bool,
 }
 
 /// A ceiling and explicit per-peer grants. Neither implies the other.
@@ -117,6 +119,14 @@ pub(crate) fn valid_uuid(id: Uuid) -> bool {
 }
 
 impl Peers {
+    pub fn validate_workspace(&self, id: Uuid, live: bool) -> Result<()> {
+        self.validate(id)?;
+        if !live && self.channels.iter().any(|row| row.allow_live_changes) {
+            return Err(Error::Policy);
+        }
+        Ok(())
+    }
+
     pub fn validate(&self, id: Uuid) -> Result<()> {
         if !valid_uuid(id) || self.channels.len() > 256 {
             return Err(Error::Policy);
@@ -135,6 +145,10 @@ impl Peers {
                 || !(1..=MAX_BYTES).contains(&row.max_bytes)
                 || !(1..=MAX_TTL).contains(&row.ttl_seconds)
                 || row.bridge.as_ref().is_some_and(|b| !b.valid())
+                || (row.allow_live_changes
+                    && (row.kind != Kind::Change
+                        || row.direction != Direction::In
+                        || self.direction != Direction::In))
                 || (!matches!(row.kind, Kind::Files | Kind::Reference | Kind::Change)
                     && row.path.is_some())
                 || row
@@ -271,27 +285,30 @@ impl Endpoint {
         {
             return Err(Error::Approval);
         }
-        lock.peers.validate(id)?;
+        lock.peers
+            .validate_workspace(id, lock.workspace.mode == "original")?;
         // A Live endpoint cannot disclose data, pair a device, or use
-        // automatic channels. Only an operator can accept a staged addition.
-        let original =
-            match lock.workspace.mode.as_str() {
-                "copy" if !store::exists(&dir.join("original.json"))? => None,
-                "original"
-                    if lock.barrier.kind == "process"
-                        && local.workspace.as_ref() == Some(&lock.workspace)
-                        && !lock.workspace.exchange
-                        && lock.workspace.source == lock.workspace.binding
-                        && lock.peers.direction == Direction::In
-                        && lock.peers.channels.iter().all(|row| {
-                            row.kind == Kind::Files && row.direction == Direction::In
-                        })
-                        && store::exists(&dir.join("original.json"))? =>
-                {
-                    Some(lock.workspace.source.ok_or(Error::Approval)?)
-                }
-                _ => return Err(Error::Approval),
-            };
+        // automatic channels. A change-set needs explicit host-write opt-in
+        // in addition to per-offer review; prior Draft grants never suffice.
+        let original = match lock.workspace.mode.as_str() {
+            "copy" if !store::exists(&dir.join("original.json"))? => None,
+            "original"
+                if lock.barrier.kind == "process"
+                    && local.workspace.as_ref() == Some(&lock.workspace)
+                    && !lock.workspace.exchange
+                    && lock.workspace.source == lock.workspace.binding
+                    && lock.peers.direction == Direction::In
+                    && lock.peers.channels.iter().all(|row| {
+                        (row.kind == Kind::Files
+                            || (row.kind == Kind::Change && row.allow_live_changes))
+                            && row.direction == Direction::In
+                    })
+                    && store::exists(&dir.join("original.json"))? =>
+            {
+                Some(lock.workspace.source.ok_or(Error::Approval)?)
+            }
+            _ => return Err(Error::Approval),
+        };
         Ok(Self {
             original,
             revision: Revision {

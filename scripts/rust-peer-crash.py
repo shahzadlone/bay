@@ -18,8 +18,8 @@ CUTS = {
 
 
 def exercise(bay, base, live, cut, change=None):
-    assert change in (None, 'create', 'replace', 'delete') and not (live and change)
-    label = change or ('Live' if live else 'Draft')
+    assert change in (None, 'create', 'replace', 'delete')
+    label = ('Live' if live else 'Draft') + ' ' + (change or 'file')
     state = base / 'registry'
     env = {'BAY_HOME': str(state), 'HOME': str(base), 'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}
     source = base / 'source'
@@ -80,6 +80,8 @@ review = "each"
 max_bytes = 65536
 ttl_seconds = 300
 ''')
+            if live and change and owner == receiver:
+                config.write('allow_live_changes = true\n')
         refresh = ('config', 'refresh', '--id', owner)
         token = run(*refresh, '-n').split('Review ID: ')[1].split()[0]
         run(*refresh, '--confirm', token)
@@ -104,6 +106,21 @@ ttl_seconds = 300
         assert review.get('new_hex') == (None if payload is None else payload.hex())
     else:
         assert bytes.fromhex(review['hex']) == payload
+    if live:
+        host = review['review']['host']
+        assert host['root'] == str(original) and host['destination'] == str(incoming)
+        assert host['modified'] == (['share/report'] if change == 'replace' else [])
+        assert host['removed'] == (['share/report'] if change == 'delete' else [])
+        assert 'Live Mode' in review['review']['effect']
+        if change in ('replace', 'delete'):
+            assert change.upper() in review['review']['effect']
+        (project / 'other').write_bytes(b'changed')
+        stale = subprocess.run([bay, *accept, '--confirm', review['plan_id']], cwd=source, env=env,
+                               capture_output=True, timeout=10)
+        assert stale.returncode > 0
+        check_file(incoming, False)
+        (project / 'other').write_bytes(b'keep')
+        review = read(*accept, '-n')
     assert 'undo_preview' not in review
     if cut == 'lost-output':
         history = state / 'workspaces' / receiver / 'history'
@@ -223,7 +240,8 @@ if __name__ == '__main__':
     if not __debug__ or os.getuid() == 0 or os.geteuid() == 0:
         parser.error('run unprivileged with Python assertions enabled')
     os.umask(0o077)
-    for mode, change in ((False, None), (True, None), (False, 'create'), (False, 'replace'), (False, 'delete')):
-        for stage in CUTS:
-            with tempfile.TemporaryDirectory(prefix='bay-peer-cut-', dir='/tmp') as temp:
-                exercise(args.bay.resolve(strict=True), Path(temp), mode, stage, change)
+    for mode in (False, True):
+        for change in (None, 'create', 'replace', 'delete'):
+            for stage in CUTS:
+                with tempfile.TemporaryDirectory(prefix='bay-peer-cut-', dir='/tmp') as temp:
+                    exercise(args.bay.resolve(strict=True), Path(temp), mode, stage, change)
