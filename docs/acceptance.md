@@ -6,6 +6,27 @@
 
 ## Development checks outside the frozen kit
 
+**D4/D5 · Standalone OMP edit through Undo (Partial).** Linux x86-64,
+100×28 PTY, `pyte` and a **scripted** loopback provider. The actual OMP
+client issued one write with a successful native tool receipt and a
+completed answer persisted before detach and after Stop. After revocation,
+the edited Python function passed three held-out inputs inside the Draft.
+Independent inventories checked an untouched original, stale Apply refusal,
+reviewed Apply and Undo, including the unrelated binary file. All retained
+checkpoints verified. The lab retired. A wrong OMP pin was refused. No
+inference, subscription, Herdr or independent-machine claim.
+
+```sh
+systemd-run --user --scope --quiet -p Delegate=yes -p MemoryMax=10G \
+  -p MemorySwapMax=0 -p TasksMax=2048 \
+  python3 -IB scripts/rust-pty-review.py --bay "$bay" --omp "$omp" \
+  --bay-sha256 b89c5c16dad7acaf5f546e1fae40f00069e9a197e8960a14d08124fba45a130d \
+  --omp-sha256 91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a
+```
+
+Use independently verified hashes for other builds. This is supplemental,
+not a substitution for any of the six daily controls.
+
 **Candidate-bound supplemental costs**
 
 Use a quiet Linux machine with an isolated systemd scope. This checks
