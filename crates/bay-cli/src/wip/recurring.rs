@@ -107,6 +107,39 @@ pub(super) fn confirmation(dir: &Path, workspace: Uuid) -> Result<Option<String>
     Ok(None)
 }
 
+/// Inventory is not an authorization check. Never return the timer handle,
+/// destination or credential pin, or contact the provider.
+pub(crate) fn account_schedule(
+    root: &Path,
+    workspace: Uuid,
+    alias: &str,
+) -> Result<Option<&'static str>> {
+    let shelf = root.join("wip");
+    let dir = shelf.join(workspace.to_string());
+    for path in [&shelf, &dir] {
+        if !workspace::present(path)? {
+            return Ok(None);
+        }
+        store::private(path)?;
+    }
+    let _guard = store::DirectoryLock::Shared.acquire(&dir)?;
+    let Some(policy) = read(&dir)? else {
+        return Ok(None);
+    };
+    require!(
+        policy.workspace == workspace,
+        "WIP schedule belongs to another workspace"
+    );
+    if policy.account != alias {
+        return Ok(None);
+    }
+    Ok(match policy.state {
+        State::Ready => Some("ready"),
+        State::Paused => Some("paused"),
+        State::Disabled => None,
+    })
+}
+
 pub(super) fn overview(dir: &Path, workspace: Uuid) -> &'static str {
     match read(dir) {
         Ok(None) => "none",

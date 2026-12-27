@@ -159,7 +159,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
   bay policy list | revoke NAME|--account SLOT|--all
   bay policy runtime                       this run's route counts, not saved approvals
-  bay policy inventory --account SLOT        saved grants across registered Bays
+  bay policy inventory --account SLOT        saved grants and separate WIP schedules
   bay policy withdraw --account SLOT UUID... {-n | --confirm PLAN}
   bay policy audit [--unknown | --capacity]  broker decisions or journal space
   bay policy grant-package NAME --url URL --sha256 HEX --ttl TTL {-n | --confirm PLAN}

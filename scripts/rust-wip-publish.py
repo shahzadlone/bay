@@ -348,12 +348,48 @@ max_ttl_seconds = 600
             wip(*schedule, '300', '--confirm', plan, denied=True)
             return ['tick', '--policy', policy]
 
+        def inventory(expected, alias='backup', unavailable=False):
+            report = json.loads(run(bay, 'policy', 'inventory', '--account', alias, denied=unavailable))
+            assert report == dict(examined=2, matches=[], unavailable=[],
+                                  wip_schedules=[dict(id=wid, state=expected)] if expected else [],
+                                  wip_unavailable=[wid] if unavailable else [])
+
         tick = authorize()
+        inventory('ready')
+        inventory(None, 'Backup')
+        held = os.open(shelf, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            inventory(None, unavailable=True)
+        finally:
+            os.close(held)
+        schedule_path = shelf / 'schedule.json'
+        original_schedule = schedule_path.read_bytes()
+        schedule_path.write_bytes(b'corrupt')
+        inventory(None, unavailable=True)
+        schedule_path.write_bytes(original_schedule)
+        foreign = root / 'wip' / off / 'schedule.json'
+        foreign.parent.mkdir(exist_ok=True)
+        with foreign.open('xb') as file:
+            file.write(original_schedule)
+        partial = json.loads(run(bay, 'policy', 'inventory', '--account', 'unrelated', denied=True))
+        assert partial['wip_unavailable'] == [off] and not partial['wip_schedules']
+        foreign.unlink()
+        broker = project.parent / 'broker.json'
+        with broker.open('xb') as file:
+            file.write(b'broken')
+        partial = json.loads(run(bay, 'policy', 'inventory', '--account', 'backup', denied=True))
+        assert partial['unavailable'] == [wid] and partial['wip_unavailable'] == []
+        assert partial['wip_schedules'] == [dict(id=wid, state='ready')]
+        broker.unlink()
         active_slot = slot.read_text()
+        slot.unlink()
+        inventory('ready')
         slot.write_text(template + 'expires_unix_seconds=1\n')
         (project / 'data').write_text('expired account')
         wip(*tick, denied=True)
         assert wip('status')['schedule']['state'] == 'paused' and len(server.requests) == before
+        inventory('paused')
         slot.write_text(active_slot)
         tick = authorize()
         latest = shelf / 'latest.json'
@@ -455,6 +491,7 @@ max_ttl_seconds = 600
         wip('unschedule')
         wip(*tick, denied=True)
         assert wip('status')['schedule']['state'] == 'disabled'
+        inventory(None)
         assert len(server.requests) == before + 4
         (shelf / 'publication.json').write_text('{')
         (project / 'data').write_text('local only')

@@ -2084,6 +2084,16 @@ A saved policy naming another Bay's UUID makes the workspace `unavailable`, even
 
 Repeat the arguments with `--confirm PLAN_ID` instead of `-n`. Lifetime starts at approval, not preview. If the workspace revision, prior policy, reference or route changes, review again. Without either flag the grant is immediate. Inspect `bay policy list` before repeating a command after a lost response. `bay policy revoke --all` remains immediate, including during a running session.
 
+**Check scheduled uploads separately.** `wip_schedules` lists matching
+host authorizations by workspace UUID and state. `ready` means a timer
+may request publication, not that credentials are usable. `paused`
+requires fresh approval. Disabled schedules are omitted. A busy or
+unreadable shelf appears in `wip_unavailable` and makes inventory exit
+nonzero, independently of broker results. Neither route withdrawal nor
+emergency stop cancels host schedules. Stop the external timer, run
+`bay wip unschedule --id UUID` for each affected Bay, then check inventory
+again. Unschedule disables the current policy, not an old snapshot.
+
 **Withdraw an account from selected Bays.** Copy 1–128 distinct full
 workspace UUIDs from inventory. Never use a folder default for this action.
 

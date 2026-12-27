@@ -544,7 +544,7 @@ pub(crate) fn withdraw_account(root: &Path, owner: &str, args: &[String]) -> Res
     let Some(approval) = approval else {
         drop(guards);
         return crate::actions::output(&json!({"plan_id":plan, "account":alias, "targets":reviews,
-            "effect":"Remove matching saved grants, interrupt all live routes in selected Bays. Not atomic across Bays. No provider revocation."}));
+            "effect":"Remove matching saved grants, interrupt all live routes in selected Bays. WIP schedules remain separate: use bay wip unschedule. Not atomic across Bays. No provider revocation."}));
     };
     require!(
         *approval == plan && guards.iter().all(|(_, guard)| guard.current()),
@@ -572,8 +572,18 @@ pub(crate) fn account_inventory(root: &Path, alias: &str) -> Result<()> {
     let paths = store::workspaces(root)?;
     let mut matches = Vec::new();
     let mut unavailable = Vec::new();
+    let mut wip_schedules = Vec::new();
+    let mut wip_unavailable = Vec::new();
     for ws in &paths {
         let id = ws.file_name().unwrap().to_str().unwrap();
+        // A damaged broker policy must not hide a separate host authorization.
+        let workspace =
+            Uuid::parse_str(id).map_err(|_| Error::Refused("invalid workspace ID".into()))?;
+        match crate::wip::account_schedule(root, workspace, alias) {
+            Ok(Some(state)) => wip_schedules.push(serde_json::json!({"id":id,"state":state})),
+            Ok(None) => (),
+            Err(_) => wip_unavailable.push(id),
+        }
         let result = config::load(root, ws).and_then(|_| Ok(filter.inventory(ws)?));
         match result {
             Ok(saved) if !saved.is_empty() => {
@@ -589,10 +599,11 @@ pub(crate) fn account_inventory(root: &Path, alias: &str) -> Result<()> {
     );
     crate::actions::output(&serde_json::json!({
         "examined":paths.len(), "matches":matches, "unavailable":unavailable,
+        "wip_schedules":wip_schedules,"wip_unavailable":wip_unavailable,
     }))?;
     require!(
-        unavailable.is_empty(),
-        "account inventory incomplete; check unavailable workspaces"
+        unavailable.is_empty() && wip_unavailable.is_empty(),
+        "account inventory incomplete; check unavailable and wip_unavailable workspaces"
     );
     Ok(())
 }
