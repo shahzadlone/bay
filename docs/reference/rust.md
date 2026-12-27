@@ -2881,6 +2881,20 @@ Read `review.inventory` before confirming. `source` and `generation` identify th
 - No sealed records by default. Repeat `--sealed UUID` on both commands to include specific portable, unwithdrawn age ciphertexts. This is an audited export. The original recipient can still decrypt each copy independently of Bay. Revoking future exports cannot recall copies already sent. The total signed payload is limited to 32 MiB.
 - The output must be new. A failed or interrupted confirmation can consume the approval. If a file exists, verify it before deciding whether to export again. Never delete the previous known-good copy to make room for a retry.
 
+**Back up the inputs named by retained checkpoints.** Instead of listing
+individual `--sealed` IDs, add `--sealed-history` on both commands.
+Compare `review.sealed_history` and the recipient and ciphertext digests
+in `review.inventory.sealed`. A revision used by several points travels
+once. Unreferenced inputs stay out. A changed history needs a fresh review.
+An empty selection, missing or mismatched ciphertext, local-only record,
+pending or completed withdrawal, or kit over 32 MiB refuses the whole
+selection. To export a subset, review individual IDs instead.
+
+The kit still contains **no checkpoints or decryption keys**. Save the
+project archive separately. Keep the reviewed history digest to identify
+the selection; `kit verify` checks the signed inventory, not whether
+the source history has since changed.
+
 **Keep a private record of your launch commands.** Add `--include-entries`
 to **both** export commands. `review.entry_archive` gives the main kind
 and number of named shortcuts. The encrypted kit includes the approved

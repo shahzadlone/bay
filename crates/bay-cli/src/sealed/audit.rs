@@ -94,7 +94,34 @@ pub(super) fn list(root: &Path, id: Uuid) -> Result<Vec<Decision>> {
 // Bind approval to all prior attempts for this revision. Even removing the
 // destination after a lost response cannot turn the old plan into a new grant.
 pub(super) fn cursor(root: &Path, id: Uuid, revision: Uuid) -> Result<String> {
-    Ok(operation_cursor(root, id, revision, Operation::Export)?.0)
+    Ok(export_cursors(root, id, std::iter::once(revision))?
+        .pop()
+        .unwrap())
+}
+
+// A settings kit can span many checkpoints. Read and sort the journal
+// once, preserving the same per-revision cursor as an individual export.
+pub(super) fn export_cursors(
+    root: &Path,
+    id: Uuid,
+    ids: impl Iterator<Item = Uuid> + Clone,
+) -> Result<Vec<String>> {
+    let mut by_id: std::collections::BTreeMap<_, Vec<Decision>> =
+        ids.clone().map(|id| (id, Vec::new())).collect();
+    for event in list(root, id)? {
+        let Some(events) = by_id.get_mut(&event.revision) else {
+            continue;
+        };
+        require!(
+            !withdrawal(&event),
+            "sealed withdrawal pending; finish with bay sealed withdraw. This revision cannot be exported."
+        );
+        if event.operation == Operation::Export && event.outcome != Outcome::Denied {
+            events.push(event);
+        }
+    }
+    ids.map(|revision| config::digest(&by_id[&revision]))
+        .collect()
 }
 
 const VALIDATION_LIMIT: usize = 8;
@@ -174,17 +201,6 @@ pub(super) fn reconcile(root: &Path, id: Uuid, rows: &mut [super::Revision]) -> 
 
 fn attempts(root: &Path, id: Uuid, revision: Uuid, op: Operation) -> Result<Vec<Decision>> {
     let mut events = list(root, id)?;
-    // Both direct export and signed kit selection require this cursor.
-    // A crash after the intent but before the directory rename must not
-    // leave a previously reviewed export usable.
-    if op == Operation::Export {
-        require!(
-            !events
-                .iter()
-                .any(|event| event.revision == revision && withdrawal(event)),
-            "sealed withdrawal pending; finish with bay sealed withdraw. This revision cannot be exported."
-        );
-    }
     events.retain(|e| e.operation == op && e.revision == revision && e.outcome != Outcome::Denied);
     Ok(events)
 }

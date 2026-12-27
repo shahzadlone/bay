@@ -40,6 +40,8 @@ struct Export {
     out: PathBuf,
     #[arg(long)]
     sealed: Vec<Uuid>,
+    #[arg(long, conflicts_with = "sealed")]
+    sealed_history: bool,
     #[arg(long)]
     include_entries: bool,
     #[command(flatten)]
@@ -256,7 +258,14 @@ pub(crate) fn export(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> R
     let parent = dir.metadata()?;
     let signer = bay_transfer::settings_signer(root, &opts.sign_key)?;
     let key_id = bay_transfer::settings_key_id(root, &opts.key)?;
-    let mut selection = custody::Selection::review(root, cfg, &opts.sealed)?;
+    let history = opts
+        .sealed_history
+        .then(|| bay_history::portable_history(ws, false))
+        .transpose()?;
+    let mut selection = match &history {
+        Some(history) => custody::Selection::from_history(root, cfg, history)?,
+        None => custody::Selection::review(root, cfg, &opts.sealed)?,
+    };
     let policy = bay_broker::policy_history(ws, cfg.id)?;
     let kit = Kit {
         inventory: Manifest {
@@ -300,6 +309,11 @@ pub(crate) fn export(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> R
     payload.extend_from_slice(&policy);
     kit.inventory.validate(root, kit.startup.as_ref())?;
     let mut review = kit.review(&signer, &hash(&payload));
+    if let Some(history) = history {
+        review["sealed_history"] = json!({"points":history.points,"history_sha256":history.digest,
+            "distinct_revisions":history.sealed.len(),
+            "scope":"All sealed inputs referenced by retained checkpoints. No checkpoints, identities or permissions included."});
+    }
     review["out"] = json!(opts.out);
     review["bytes"] = total.into();
     let cursor = ws.join("kit-export");

@@ -205,17 +205,41 @@ pub(crate) struct Selection {
 }
 
 impl Selection {
+    pub fn from_history(
+        root: &Path,
+        cfg: &Config,
+        history: &bay_history::PortableHistory,
+    ) -> Result<Self> {
+        require!(
+            !history.sealed.is_empty(),
+            "no sealed inputs referenced by retained checkpoints"
+        );
+        let selected = Self::select(root, cfg, history.sealed.keys().copied().collect())?;
+        require!(
+            selected
+                .objects
+                .iter()
+                .all(|o| history.sealed.get(&o.revision) == Some(&o.ciphertext_sha256)),
+            "sealed revision conflicts with checkpoint history; verify local custody"
+        );
+        Ok(selected)
+    }
+
     pub fn review(root: &Path, cfg: &Config, ids: &[Uuid]) -> Result<Self> {
+        let pending: BTreeSet<_> = ids.iter().copied().collect();
+        require!(pending.len() == ids.len(), "duplicate sealed revision");
+        Self::select(root, cfg, pending)
+    }
+
+    fn select(root: &Path, cfg: &Config, mut pending: BTreeSet<Uuid>) -> Result<Self> {
         let mut selected = Self {
             objects: Vec::new(),
             paths: Vec::new(),
             cursors: Vec::new(),
         };
-        if ids.is_empty() {
+        if pending.is_empty() {
             return Ok(selected);
         }
-        let mut pending: BTreeSet<_> = ids.iter().copied().collect();
-        require!(pending.len() == ids.len(), "duplicate sealed revision");
         for row in receipts(root, cfg.id)? {
             if !pending.remove(&row.receipt.revision) {
                 continue;
@@ -232,9 +256,6 @@ impl Selection {
             let bytes = source::pin(&path)?.metadata()?.len();
             require!(bytes <= age::ENVELOPE_MAX, "oversized sealed input");
             let revision = row.receipt.revision;
-            selected
-                .cursors
-                .push(audit::cursor(root, cfg.id, revision)?);
             selected.paths.push(path);
             selected.objects.push(Object {
                 revision,
@@ -244,6 +265,8 @@ impl Selection {
             });
         }
         require!(pending.is_empty(), "unknown sealed revision");
+        selected.cursors =
+            audit::export_cursors(root, cfg.id, selected.objects.iter().map(|o| o.revision))?;
         Ok(selected)
     }
 

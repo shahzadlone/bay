@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W3/R1 · Checkpoint inputs in settings kits (Partial).** Linux debug
+`bbded73da14d25a6e8a32588000bdab5d6ca2126f7145d72b03c96b40afb52ea`.
+Six native age tests and two configuration-kit cases passed. Three
+checkpoint selections produced two distinct signed inventory members
+and one completed export decision per revision. Removing one selected
+record prevented publication without a partial kit or completed decision.
+Empty, stale and local-only selections failed. The kit still excludes
+checkpoint contents and private identities. No separate device tested.
+
 **W3/W6 · Pending changes and Git disclosure (Partial).** Linux debug
 `5d15774109998da90367ca3884dc0d0924e368312ba7f1a0cabd710db615128f`.
 Seven broker cases and `scripts/rust-{routes,wip,wip-publish}.py` passed.
