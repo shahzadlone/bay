@@ -228,7 +228,8 @@ fn inherited(root: &Path, row: &Value, ws: &Path, verify: bool) -> Result<String
     let points = bay_history::settled_points(&old)?;
     let mut out = format!(
         "Source: {source}\nRead-only · {} inherited checkpoints · metadata only\nOutside local retention. Return to History and press V to verify.\n\
-         Extract separately: bay ancestry --id {} POINT --out EMPTY_PRIVATE_DIR\n",
+         Extract separately: bay ancestry extract POINT --id {} --out NEW_DIRECTORY\n\
+         Add --host for the original or --paired for both saved trees.\n",
         points.len(),
         cfg.id
     );
@@ -772,7 +773,7 @@ fn extract(root: &Path, row: &Value, ws: &Path, point: &Point, key: char) -> Res
         saved.manifest_sha256 == point.manifest_sha256,
         "checkpoint changed; reload History"
     );
-    actions::extract(ws, &cfg, &point.id, dest, component, Some(&parent))?;
+    actions::extract(ws, &cfg, &point.id, dest, component, false, Some(&parent))?;
     Ok(format!(" Extracted {title} to {}", path.escape_default()))
 }
 

@@ -8883,6 +8883,22 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     let view = [&browse[..], &["--text", "hello"]].concat();
     let host = [&view[..], &["--host"]].concat();
     let diff = ["ancestry", "diff", &id, "--paired", "--id", "recovered"];
+    let both = base.join("pair");
+    let paired = [
+        "ancestry",
+        "extract",
+        &id,
+        "--id",
+        "recovered",
+        "--out",
+        both.to_str().unwrap(),
+        "--paired",
+    ];
+    f.bad(&[&paired[..], &["--host"]].concat());
+    let mut no_pair = paired;
+    no_pair[2] = &host_id;
+    f.bad(&no_pair);
+    assert!(!both.exists());
     assert!(f.ok(&browse).contains("hello"));
     assert_eq!(f.ok(&view), "old draft");
     assert_eq!(f.ok(&host), "old host");
@@ -8910,6 +8926,8 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
         f.bad(&diff);
         f.bad(&verify);
         f.bad(&["ancestry", "--id", "recovered"]);
+        f.bad(&paired);
+        assert!(!both.exists());
         assert_eq!(read(&marker), "held");
         fs::remove_file(marker).unwrap();
     }
@@ -8928,7 +8946,7 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
         review.to_str().unwrap(),
     ];
     let unavailable = || {
-        for args in [&verify[..], &host, &diff] {
+        for args in [&verify[..], &host, &diff, &paired] {
             let out = f.run(args);
             assert!(!out.status.success() && out.stdout.is_empty());
         }
@@ -8986,6 +9004,14 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     refuse();
     fs::rename(intact, host_object).unwrap();
     assert_eq!(f.json(&verify), expected);
+    assert!(!both.exists());
+    f.ok(&paired);
+    assert_eq!(read(&both.join("workspace/hello")), "old draft");
+    assert_eq!(read(&both.join("host/hello")), "old host");
+    fs::write(both.join("host/hello"), "review edits").unwrap();
+    f.bad(&paired);
+    assert_eq!(read(&both.join("host/hello")), "review edits");
+    assert_eq!(read(&current.join("project/hello")), "current");
     let recovered_host = base.join("host-only");
     fs::create_dir(&recovered_host).unwrap();
     fs::set_permissions(&recovered_host, fs::Permissions::from_mode(0o700)).unwrap();
@@ -9017,6 +9043,11 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
         f.ok(&extract);
         f.bad(&extract);
         assert_eq!(read(&destination.join("hello")), expected);
+        let separate = base.join(format!("new-{name}"));
+        extract[5] = separate.to_str().unwrap();
+        extract.insert(1, "extract");
+        f.ok(&extract);
+        assert_eq!(read(&separate.join("hello")), expected);
     }
     assert_eq!(read(&current.join("project/hello")), "current");
     assert!(!f.src.join("hello").exists());

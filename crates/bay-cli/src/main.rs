@@ -273,6 +273,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay fork NAME --key KEY ARCHIVE [--sha256 DIGEST] [--member UUID] [--defer-images] [--budget SIZE|unlimited] [-n | --confirm PLAN]
   bay ancestry [--verify | --receipts | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]] --id NAME
   bay ancestry compare ARCHIVE --key KEY --sha256 DIGEST --id NAME
+  bay ancestry extract ID --out NEW_DIRECTORY [--host | --paired | --receipt]
   bay ancestry browse ID [--host] [--text FILE]   inspect inherited files only
   bay ancestry browse ID --conversation [--key KEY] [--adapter omp|pi --cwd project:/PATH]
   bay ancestry diff ID (--parent | --paired | TO [--host])   compare inherited saves

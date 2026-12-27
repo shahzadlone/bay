@@ -2033,6 +2033,8 @@ bay ancestry browse POINT --id recovered
 bay ancestry browse POINT --text hello --id recovered
 bay ancestry browse POINT --host --text hello --id recovered
 bay ancestry diff POINT --paired --id recovered
+# Use an existing private parent. Do not create the final directory.
+bay ancestry extract POINT --out "$lab/paired" --paired --id recovered
 bay ancestry diff EARLIER LATER --id recovered
 mkdir -m 700 "$lab/earlier"
 bay ancestry --id recovered origin --out "$lab/earlier"
@@ -2041,9 +2043,17 @@ mkdir -m 700 "$lab/earlier-host"
 bay ancestry --id recovered POINT --out "$lab/earlier-host" --host
 # Recover the files that existed just before a restore on the source.
 bay ancestry --id recovered --receipts
-mkdir -m 700 "$lab/before-restore"
-bay ancestry --id recovered RECEIPT_ID --out "$lab/before-restore" --receipt
+bay ancestry extract RECEIPT_ID --out "$lab/before-restore" --receipt --id recovered
 ```
+
+`ancestry extract` publishes a new directory after verification, just
+like `checkpoint extract`, but reads the fork's inherited history.
+The default is the saved workspace. Use `--host` for the saved original,
+`--paired` for both `workspace/` and `host/` together, or `--receipt`
+for a Restore preimage. A missing side or damaged object prevents
+publication. The older `ancestry POINT --out` form above populates an
+existing empty private directory instead. Neither command applies edits
+or replaces a working tree.
 
 **Did the recovered files match the backup?** Before opening the
 recovered Draft, run `ancestry compare` with the digest saved separately

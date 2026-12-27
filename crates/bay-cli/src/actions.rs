@@ -608,12 +608,36 @@ pub(crate) fn extraction_parent(ws: &Path, cfg: &Config, dest: &Path) -> Result<
     Ok(std::fs::File::open(parent)?)
 }
 
+fn extract_command(ws: &Path, cfg: &Config, args: &[String], ancestry: bool) -> Result<()> {
+    let usage = || {
+        Error::Refused(format!(
+            "{} extract ID --out NEW_DIRECTORY [--host | --paired | --receipt]",
+            if ancestry { "ancestry" } else { "checkpoint" }
+        ))
+    };
+    let [_, id, flag, path, options @ ..] = args else {
+        return Err(usage());
+    };
+    if flag != "--out" {
+        return Err(usage());
+    }
+    let component = match options {
+        [] => bay_history::Component::Workspace,
+        [flag] if flag == "--host" => bay_history::Component::Host,
+        [flag] if flag == "--paired" => bay_history::Component::Paired,
+        [flag] if flag == "--receipt" => bay_history::Component::Receipt,
+        _ => return Err(usage()),
+    };
+    extract(ws, cfg, id, Path::new(path), component, ancestry, None)
+}
+
 pub(crate) fn extract(
     ws: &Path,
     cfg: &Config,
     id: &str,
     dest: &Path,
     component: bay_history::Component,
+    ancestry: bool,
     reviewed: Option<&std::fs::File>,
 ) -> Result<()> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -640,14 +664,17 @@ pub(crate) fn extract(
             .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir_in(parent)?,
     )?;
-    match component {
-        bay_history::Component::Workspace => {
-            bay_history::materialize(ws, id, staging.path())?;
-        }
-        bay_history::Component::Host => bay_history::materialize_host(ws, id, staging.path())?,
-        bay_history::Component::Paired => bay_history::materialize_pair(ws, id, staging.path())?,
-        bay_history::Component::Receipt => {
-            bay_history::materialize_receipt(ws, id, staging.path())?
+    let stage = staging.path();
+    if ancestry {
+        bay_history::extract_inherited(&crate::fork::ancestor(ws)?, id, stage, component)?;
+    } else {
+        match component {
+            bay_history::Component::Workspace => {
+                bay_history::materialize(ws, id, stage)?;
+            }
+            bay_history::Component::Host => bay_history::materialize_host(ws, id, stage)?,
+            bay_history::Component::Paired => bay_history::materialize_pair(ws, id, stage)?,
+            bay_history::Component::Receipt => bay_history::materialize_receipt(ws, id, stage)?,
         }
     }
     same(&extraction_parent(ws, cfg, dest)?)?;
@@ -1582,23 +1609,14 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             return output(&bay_history::set_budget(ws,&review)?)
         }
         [cmd,id] if cmd=="diff"=>return output(&bay_history::preview(ws,id)?),
-        [cmd,id,flag,path,options @ ..] if cmd=="extract" && flag=="--out"=>{
-            let side = match options {
-                [] => bay_history::Component::Workspace,
-                [flag] if flag == "--host" => bay_history::Component::Host,
-                [flag] if flag == "--paired" => bay_history::Component::Paired,
-                [flag] if flag == "--receipt" => bay_history::Component::Receipt,
-                _ => return Err(Error::Refused("checkpoint extract ID --out NEW_DIRECTORY [--host | --paired | --receipt]".into())),
-            };
-            return extract(ws,cfg,id,Path::new(path),side,None)
-        }
+        [cmd,..] if cmd=="extract"=>return extract_command(ws,cfg,args,false),
         [cmd,id,options @ ..] if cmd=="pin"||cmd=="unpin"=>{
             let review=pin_review(ws,cfg,id,cmd=="pin",None)?;
             if preview(options,&review.plan_id)?{return output(&review);}
             bay_history::pin(ws,id,cmd=="pin",false,retain)?;
         }
         [cmd,options @ ..] if cmd=="reset"=>return reset_history(ws,cfg,options),
-        _=>return Err(Error::Refused("checkpoint [--label LABEL | list | receipts | browse ID [--host] [--text FILE] | diff ID | verify ID|--all | extract ID --out NEW_DIRECTORY [--host] | pin ID | unpin ID | reset]".into())),
+        _=>return Err(Error::Refused("checkpoint [--label LABEL | list | receipts | browse ID [--host] [--text FILE] | diff ID | verify ID|--all | extract ID --out NEW_DIRECTORY [--host | --paired | --receipt] | pin ID | unpin ID | reset]".into())),
     }
     Ok(())
 }
@@ -2114,6 +2132,9 @@ pub(crate) fn stopped_at(
         "checkpoint" => return checkpoint(ws, &cfg, rest),
         "ancestry" if rest.first().is_some_and(|op| op == "compare") => {
             return crate::fork::compare(ws, &cfg, &rest[1..]);
+        }
+        "ancestry" if rest.first().is_some_and(|op| op == "extract") => {
+            return extract_command(ws, &cfg, rest, true);
         }
         "ancestry" => return crate::fork::ancestry(ws, rest),
         "restore" => return restore(ws, &cfg, rest),
