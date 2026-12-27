@@ -314,6 +314,8 @@ pub(crate) fn settings(
                     | "recipe-remove"
                     | "sealed-capture"
                     | "sealed-export"
+                    | "sealed-verify"
+                    | "sealed-validate"
                     | "kit-export"
             ),
         "Invalid settings approval target"

@@ -28,6 +28,8 @@ struct Verify {
     ciphertext_sha256: Option<String>,
     #[arg(long)]
     identity: PathBuf,
+    #[arg(long, conflicts_with = "kit_source")]
+    record: Option<PathBuf>,
     #[arg(long)]
     age: PathBuf,
     #[arg(long)]
@@ -249,27 +251,58 @@ fn prove(
 }
 
 pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
-    let opts=Verify::try_parse_from(args).map_err(|_|Error::Refused("sealed verify|validate REVISION --identity ABS --age ABS --age-sha256 HEX {-n | --confirm PLAN}".into()))?;
+    let opts=Verify::try_parse_from(args).map_err(|_|Error::Refused("sealed verify|validate REVISION --identity ABS --age ABS --age-sha256 HEX [--record ABS] {-n | --confirm PLAN}".into()))?;
     // Protect both preview input and key material in this one-shot command.
     // SAFETY: PR_SET_DUMPABLE takes an integer flag, no pointers.
     if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
         return Err(invalid());
     }
     // Do not hold an operator lock while waiting for a pipe to finish.
-    let fixture = if args[0] == "validate" {
+    let validate = args[0] == "validate";
+    require!(
+        validate || opts.record.is_none(),
+        "--record requires sealed validate"
+    );
+    require!(
+        !validate || opts.kit_source.is_none(),
+        "restored records are inert; verification only"
+    );
+    let mut fixture = None;
+    if validate && opts.record.is_none() {
+        use std::io::IsTerminal;
         require!(
-            opts.kit_source.is_none(),
-            "restored records are inert; verification only"
+            !io::stdin().is_terminal(),
+            "Redirect a record or use --record ABS for interactive approval"
         );
-        Some(super::schema::Fixture::read()?)
-    } else {
-        None
-    };
-    let registry = &crate::store::lock(root)?;
+        fixture = Some(super::schema::Fixture::read(io::stdin().lock())?);
+    }
     let _workspace = crate::runtime::inspect_stopped(ws)?;
     let cfg = &config::load(root, ws)?;
+    if fixture.is_some() {
+        require!(
+            crate::operator::settings_signer(root, cfg.id)?.is_none(),
+            "Signed validation requires --record ABS and a trusted host terminal"
+        );
+    }
+    let action = if validate {
+        "sealed-validate"
+    } else {
+        "sealed-verify"
+    };
+    let signer = crate::operator::disclosure(ws, cfg, action, opts.confirm.as_deref())?;
+    let registry = &crate::store::lock(root)?;
     let revision = Target::select(root, cfg, &opts)?;
-    let input = source::Input::inspect(root, registry, &opts.identity)?;
+    let shared = crate::store::DirectoryLock::Shared;
+    let input = source::Input::inspect_with(root, registry, &opts.identity, shared)?;
+    if let Some(path) = &opts.record {
+        let record =
+            source::Input::inspect_with(root, registry, path, crate::store::DirectoryLock::Shared)?;
+        record.distinct_record(&input)?;
+        let reader = record.reader()?;
+        fixture = Some(super::schema::Fixture::read(&reader)?);
+        record.check_reader(&reader)?;
+        record.check(path)?;
+    }
     require!(
         input.stamp.len <= 16384,
         "expected one native age identity up to 16 KiB"
@@ -289,6 +322,7 @@ pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         )
     };
     let mut review = json!({"action":action,"workspace":cfg.id,"source":revision.binding.workspace,"restored_kit":revision.restored,"revision":opts.revision,"ciphertext_sha256":revision.ciphertext_sha256,"recipient_sha256":revision.recipient_sha256,"age_sha256":opts.age_sha256,"effect":effect});
+    review["settings_sha256"] = json!(signer);
     let (cursor, budget) = audit::operation_cursor(root, cfg.id, opts.revision, operation)?;
     if let Some(budget) = budget {
         review["validation_budget"] = json!(budget);
@@ -300,6 +334,7 @@ pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         &opts.identity,
         &input.stamp,
         &opts.age,
+        &opts.record,
         fixture.as_ref().map(|(_, digest)| digest),
         cursor,
     ))?;

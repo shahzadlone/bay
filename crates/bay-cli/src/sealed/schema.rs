@@ -3,7 +3,7 @@ use crate::{Error, Result};
 use serde::{Deserialize, Deserializer, de};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::{self, Read},
+    io::Read,
 };
 use zeroize::Zeroizing;
 
@@ -91,14 +91,11 @@ impl Fixture {
         serde_json::from_slice(bytes).ok()
     }
 
-    pub(super) fn read() -> Result<(Self, String)> {
+    pub(super) fn read(input: impl Read) -> Result<(Self, String)> {
         let mut bytes = Zeroizing::new(Vec::with_capacity(MAX + 1));
-        io::stdin()
-            .lock()
-            .take((MAX + 1) as u64)
-            .read_to_end(&mut bytes)?;
+        input.take((MAX + 1) as u64).read_to_end(&mut bytes)?;
         let record = Self::parse(&bytes).ok_or_else(|| {
-            Error::Refused("expected one flat JSON record on stdin (64 KiB maximum)".into())
+            Error::Refused("expected one flat JSON record (64 KiB maximum)".into())
         })?;
         use sha2::{Digest, Sha256};
         Ok((record, format!("{:x}", Sha256::digest(&bytes))))

@@ -183,8 +183,9 @@ The Settings key also covers `sealed capture`, `sealed export` and
 authenticates the artifact, not your authority to export it. A changed
 source, destination or approver requires a fresh review. Failed operator
 authentication happens before the disclosure audit begins. Withdrawal
-remains available without a signature. Local key verification and
-record validation retain their separate host approval and attempt limits.
+remains available without a signature. Key verification and record
+validation use `sealed-verify` and `sealed-validate`. For signed
+validation, use `--record` so stdin remains available for the signer.
 
 Under this settings gate, all `bay policy grant-model`, `grant-git` and
 `grant-package` commands require a preview and signed `grant` confirmation,
@@ -3508,6 +3509,19 @@ Review the exact input yourself before approving. In a trusted host terminal, re
 ```sh
 bay sealed validate REVISION --id api --identity /private/recovery.key --age /usr/bin/age --age-sha256 "$pin" -n < record.json
 bay sealed validate REVISION --id api --identity /private/recovery.key --age /usr/bin/age --age-sha256 "$pin" --confirm PLAN < record.json
+```
+
+**With a Settings key**, use a standalone private record file rather
+than redirecting stdin. The same option works without a signing key.
+Use an absolute path outside Bay and registered projects, no links,
+mode `0400` or `0600`. The file must be distinct from the identity.
+Bay reads the record during preview and binds the exact path and bytes
+to the review without printing either. A different record needs a new
+preview. A refused signature spends no validation attempt.
+
+```sh
+bay sealed validate REVISION --id api --record /private/record.json --identity /private/recovery.key --age /usr/bin/age --age-sha256 "$pin" -n
+bay sealed validate REVISION --id api --record /private/record.json --identity /private/recovery.key --age /usr/bin/age --age-sha256 "$pin" --confirm PLAN
 ```
 
 A successful operation prints only `true` or `false`; an error is **not** a negative verdict. Each confirmation covers the exact bytes, even whitespace. Rules and records are each limited to 64 KiB and 128 distinct nonempty field names (128 UTF-8 bytes each). Use exactly the object form shown, with optional `required` naming distinct declared properties. Each property has only `type`: `string`, `integer` (signed 64-bit JSON integer), `boolean` or `null`. Nested records, arrays, floating-point literals, duplicate keys, references, plugins and unknown rule keywords are unsupported. Extra record fields produce `false`.

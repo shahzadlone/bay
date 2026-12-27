@@ -208,7 +208,7 @@ def sealed_changes(base, run, interactive, transition, ident, gate, public, age_
     subprocess.run([keygen, '-o', identity], check=True, capture_output=True, timeout=5)
     recipient = subprocess.check_output([keygen, '-y', identity], timeout=5).strip().decode()
     data = base / 'private-record'
-    data.write_bytes(b'synthetic confidential input')
+    data.write_bytes(b'{"type":"object","properties":{"private":{"type":"string"}},"required":["private"],"additionalProperties":false}')
     capture = ['sealed', 'capture', 'rules', '--id', ident, '--portable', '--from', data,
                '--recipient', recipient, '--age', age, '--age-sha256', hashlib.sha256(age.read_bytes()).hexdigest()]
     audit = ['sealed', 'audit', '--id', ident]
@@ -221,6 +221,36 @@ def sealed_changes(base, run, interactive, transition, ident, gate, public, age_
     interactive(command, 'ok')
     row, = json.loads(run('sealed', 'list', '--id', ident))
     revision = row['revision']
+    proof = [revision, '--id', ident, '--identity', identity, '--age', age,
+             '--age-sha256', hashlib.sha256(age.read_bytes()).hexdigest()]
+    verify = ['sealed', 'verify', *proof]
+    interactive(transition(verify), 'wrong')
+    interactive(transition(verify), 'ok')
+    record = base / 'test-record'
+    record.write_text('{"private":"record-canary"}')
+    validate = ['sealed', 'validate', *proof, '--record', record]
+    run(*verify, '--record', record, '-n', ok=False)
+    run(*validate[:-1], identity, '-n', ok=False)
+    link = base / 'record-link'
+    link.symlink_to(record)
+    run(*validate[:-1], link, '-n', ok=False)
+    record.chmod(0o644)
+    run(*validate, '-n', ok=False)
+    record.chmod(0o600)
+    before = run(*audit)
+    command = transition(validate)
+    run(*command, ok=False)
+    interactive(command, 'wrong')
+    assert run(*audit) == before
+    budget = ['sealed', 'audit', '--budget', revision, '--id', ident]
+    assert json.loads(run(*budget))['remaining'] == 8
+    record.write_text('{}')
+    interactive(command, 'stale')
+    assert json.loads(run(*budget))['remaining'] == 8
+    assert b'false' in interactive(transition(validate), 'ok').splitlines()
+    record.write_text('{"private":"record-canary"}')
+    assert b'true' in interactive(transition(validate), 'ok').splitlines()
+    assert json.loads(run(*budget))['remaining'] == 6
     output = base / 'saved.age'
     export = ['sealed', 'export', revision, '--id', ident, '--out', output]
     before = run(*audit)
@@ -570,6 +600,11 @@ def exercise(bay, base, races):
                 diagnostic = b'committed but output failed' if case == 'receipt' else b'change unconfirmed'
                 recovery = b'bay recipe --id' if args[0] == 'recipe' else b'bay plan --id'
                 assert diagnostic in data and recovery in data and b'panicked' not in data, data[-500:]
+            if args[:2] == ['sealed', 'validate']:
+                assert b'record-canary' not in data and os.fsencode(args[args.index('--record')+1]) not in data
+                if case == 'stale':
+                    assert b'sealed operation review expired' in data
+                return bytes(data)
         finally:
             if proc.poll() is None:
                 proc.kill()

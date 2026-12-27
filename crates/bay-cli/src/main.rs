@@ -258,6 +258,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay sealed verify REVISION --identity FILE --age BIN --age-sha256 HEX {-n | --confirm PLAN}
     restored kit only: add --kit-source UUID --slot SLOT --ciphertext-sha256 HEX
   bay sealed validate REVISION --identity FILE --age BIN --age-sha256 HEX {-n | --confirm PLAN} < RECORD.json
+  bay sealed validate REVISION --record ABS --identity FILE --age BIN --age-sha256 HEX {-n | --confirm PLAN}
   bay sealed export REVISION --out NEW_FILE -n    ciphertext only; separate approval
   bay sealed withdraw REVISION -n         block future local exports, not existing copies
   bay sealed audit [--unknown | --inventory | --budget REVISION]   inspect custody and attempts

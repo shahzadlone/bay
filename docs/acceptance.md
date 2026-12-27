@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W3/X1 · Signed verification and record validation (Partial).** Linux debug
+`95589ef76fd117847d4ca32b976ea3f2cd0456c34bb47d803301f488025f6dc8`.
+Six unit and twelve sealed integration tests passed. The native age PTY
+drill rejected identity reuse, symbolic links and permissive modes.
+A wrong signer and an edited record left eight attempts; approved false
+and true responses left six, with no record canary or path in the terminal.
+Local host validation only.
+
 **W3/X1 · Signed sealed disclosures (Partial).** Linux debug
 `d49ea1371e3b8492e8af13b4db85e49925f95a1daeaa1cf73e743366a930c015`.
 Twelve sealed tests including native age controls, two Draft kit tests

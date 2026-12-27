@@ -249,6 +249,14 @@ impl Input {
         })
     }
 
+    pub(super) fn distinct_record(&self, identity: &Self) -> Result<()> {
+        require!(
+            (self.stamp.dev, self.stamp.ino) != (identity.stamp.dev, identity.stamp.ino),
+            "record and identity must be distinct"
+        );
+        Ok(())
+    }
+
     pub fn distinct(&self, helper: &Metadata) -> Result<()> {
         require!(
             (helper.dev(), helper.ino()) != (self.stamp.dev, self.stamp.ino),
