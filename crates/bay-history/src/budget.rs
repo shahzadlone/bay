@@ -13,6 +13,9 @@ pub struct Usage {
     /// Expired retention charge, even when Undo still needs the object.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retiring_charge_bytes: Option<u64>,
+    /// Subset of retiring charges still referenced by at least one Undo tree.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retained_by_undo_bytes: Option<u64>,
     /// Measured under the publication lock, only on an expiring commit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allocation_change_bytes: Option<i128>,
@@ -88,6 +91,7 @@ impl Store {
             max_storage: self.state.max_storage,
             charged_bytes: 0,
             retiring_charge_bytes: None,
+            retained_by_undo_bytes: None,
             allocation_change_bytes: None,
             logical_bytes: 0,
             available_bytes: space.available_bytes,
@@ -178,8 +182,28 @@ impl Store {
         }
         if inventory {
             usage.storage = Some(self.storage(refs, charges, space.available_inodes)?);
+        } else if newest.is_none() && !usage.expiring.is_empty() {
+            usage.retained_by_undo_bytes = Some(self.undo_overlap(refs)?);
         }
         Ok(usage)
+    }
+
+    // After projected expiry, zero references means the last retained
+    // checkpoint let go. Remove a match so repeated files and receipts
+    // referencing the same encoded object contribute only once.
+    fn undo_overlap(&self, mut refs: HashMap<String, Object>) -> Result<u64> {
+        let mut bytes = 0;
+        let mut seen = HashSet::new();
+        for receipt in &self.state.receipts {
+            if seen.insert(&receipt.undo) {
+                for key in self.undo_tree(receipt)?.objects() {
+                    if let Some(object) = refs.remove(key).filter(|o| o.references == 0) {
+                        bytes = plus(bytes, object.bytes)?;
+                    }
+                }
+            }
+        }
+        Ok(bytes)
     }
 
     fn partition(
@@ -397,6 +421,7 @@ impl BudgetReview {
             self.usage.max_storage,
             self.usage.charged_bytes,
             self.usage.retiring_charge_bytes,
+            self.usage.retained_by_undo_bytes,
             &self.usage.expiring,
             &self.usage.expiring_sessions,
         )
@@ -433,7 +458,8 @@ pub fn set_budget(ws: &Path, review: &BudgetReview) -> Result<Usage> {
         usage.expiring == review.usage.expiring
             && usage.expiring_sessions == review.usage.expiring_sessions
             && usage.charged_bytes == review.usage.charged_bytes
-            && usage.retiring_charge_bytes == review.usage.retiring_charge_bytes,
+            && usage.retiring_charge_bytes == review.usage.retiring_charge_bytes
+            && usage.retained_by_undo_bytes == review.usage.retained_by_undo_bytes,
         "checkpoint charges changed since budget review",
     )?;
     let expire = !usage.expiring.is_empty();

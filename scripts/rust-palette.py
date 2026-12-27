@@ -1101,6 +1101,7 @@ def history_budget(bay, base, env, run):
         assert b'Y confirm budget' in pages[-1]
         combined = b''.join(pages)
         assert b'Charge removed:' in combined
+        assert b'Undo keeps: 0 bytes' in combined and b'Unreferenced:' in combined
         assert saved in combined and b'| Expire: origin' in combined and b'\n Expire: origin' not in combined
     try:
         ui.step(None, QUIT)

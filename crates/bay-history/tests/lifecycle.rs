@@ -461,6 +461,7 @@ fn rolling_estimate_counts_shared_objects_once_and_excludes_pinned_data() -> Res
     assert!(before > 0 && before < pinned.charged_bytes - start);
     let budget = bay_history::review_budget(&ws, Some(pinned.charged_bytes - before))?;
     assert_eq!(budget.usage().retiring_charge_bytes, Some(before));
+    assert_eq!(budget.usage().retained_by_undo_bytes, Some(0));
     assert_eq!(budget.usage().allocation_change_bytes, None);
     let after = bay_history::set_budget(&ws, &budget)?;
     let now = bay_history::usage(&ws)?.storage.unwrap();
@@ -478,6 +479,33 @@ fn rolling_estimate_counts_shared_objects_once_and_excludes_pinned_data() -> Res
 }
 
 #[test]
+fn budget_counts_duplicate_undo_bytes_only_after_the_last_point_expires() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let floor = bay_history::usage(&ws)?.charged_bytes;
+    let body = b"shared across undo and rolling checkpoints";
+    let project = ws.join("project");
+    for _ in 0..2 {
+        for name in ["file", "duplicate"] {
+            fs::write(project.join(name), body)?;
+        }
+        save(&ws, "manual", None, Some(8))?;
+        bay_history::restore(&ws, "origin", false, Some(8))?;
+    }
+    let usage = bay_history::usage(&ws)?;
+    let one = bay_history::review_budget(&ws, Some(usage.charged_bytes - 1))?;
+    assert_eq!(one.usage().retained_by_undo_bytes, Some(0));
+    let all = bay_history::review_budget(&ws, Some(floor))?;
+    let unreferenced = usage.storage.unwrap().rolling_only_bytes;
+    let held = usage.charged_bytes - floor - unreferenced;
+    assert!(held > 0);
+    assert_eq!(all.usage().retained_by_undo_bytes, Some(held));
+    let after = bay_history::set_budget(&ws, &all)?;
+    assert_eq!(after.retained_by_undo_bytes, Some(held));
+    assert_eq!(bay_history::receipts(&ws)?.len(), 2);
+    Ok(())
+}
+
+#[test]
 fn expiring_a_point_removes_charge_but_undo_still_owns_the_content() -> Result<()> {
     let (_tmp, ws) = workspace()?;
     let initial = bay_history::usage(&ws)?.charged_bytes;
@@ -489,14 +517,21 @@ fn expiring_a_point_removes_charge_but_undo_still_owns_the_content() -> Result<(
     let plan = bay_history::review_budget(&ws, Some(initial))?;
     let removed = plan.usage().retiring_charge_bytes.unwrap();
     assert_eq!(removed, before.charged_bytes - initial);
-    assert!(removed > before.storage.unwrap().rolling_only_bytes);
-    bay_history::set_budget(&ws, &plan)?;
+    let unreferenced = before.storage.unwrap().rolling_only_bytes;
+    assert!(removed > unreferenced);
+    let held = Some(removed - unreferenced);
+    assert_eq!(plan.usage().retained_by_undo_bytes, held);
+    assert_eq!(
+        bay_history::set_budget(&ws, &plan)?.retained_by_undo_bytes,
+        held
+    );
     let after = bay_history::usage(&ws)?;
     assert_eq!(after.charged_bytes, initial);
     assert!(after.storage.unwrap().undo_only_bytes > 0);
     let exact = bay_history::review_budget(&ws, Some(initial))?;
     let committed = bay_history::set_budget(&ws, &exact)?;
     assert_eq!(committed.retiring_charge_bytes, None);
+    assert_eq!(committed.retained_by_undo_bytes, None);
     assert_eq!(committed.allocation_change_bytes, None);
     let receipt = bay_history::receipts(&ws)?.pop().unwrap();
     bay_history::undo_restore(&ws, &receipt.id, BeforeRestore::Skip)?;

@@ -829,8 +829,14 @@ In this budget preview, `usage.expiring_sessions` lists the checkpoint IDs with 
 
 When points expire, `usage.retiring_charge_bytes` is how much the
 **retention charge** will drop. It includes objects still needed by Undo.
-On confirmation, `retiring_charge_bytes` and `allocation_change_bytes`
-are at the top level. The second number measures history blocks after
+`usage.retained_by_undo_bytes` is the part still needed by one or more
+Undo receipts, counted once per distinct encoded object. Subtract it
+from the removed charge to estimate how many encoded bytes lose their
+last reference. History shows this as **Unreferenced**. For example,
+removing 10 MiB of charge when Undo still needs 8 MiB leaves 2 MiB
+unreferenced, not 10 MiB of free disk space.
+On confirmation, both fields and `allocation_change_bytes`
+are at the top level. The last number measures history blocks after
 cleanup minus before publication. Negative means smaller; missing means
 not measured, not zero. In History, press Enter for the full result.
 Neither number is free space returned to the filesystem. Reflinks, Undo

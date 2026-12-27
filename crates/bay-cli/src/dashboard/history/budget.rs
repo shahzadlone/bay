@@ -112,6 +112,10 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path) -> Result<Option<Strin
     ];
     if let Some(bytes) = usage.retiring_charge_bytes {
         lines.push(format!("Charge removed: {bytes} bytes, not free space."));
+        if let Some(held) = usage.retained_by_undo_bytes {
+            lines.push(format!("Of that, Undo keeps: {held} bytes."));
+            lines.push(format!("Unreferenced: {} encoded bytes.", bytes - held));
+        }
     }
     losses(&mut lines, size.0, &usage.expiring, &usage.expiring_details);
     lines.push(format!("Review: {hash}"));
