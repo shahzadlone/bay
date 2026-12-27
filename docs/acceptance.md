@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**W4b · Busy checkpoint lists (Partial).** Linux debug
+`c1a911580e2f3bb2551594e184b749e0e6817a7de89e9c8416c78e67a3108632`.
+`rust-palette.py` focused PTYs: plain and dumb terminals declined
+inspection under a writer. Full-screen open and refresh returned to the
+dashboard on contention or a dangling Restore stage; the marker and
+retained list stayed unchanged. Reopening, filtered search, budget,
+reset and mixed-session controls passed. `rust-grace.py` verified a
+failed Stop left its capture marker through the reviewed budget
+increase; the next successful checkpoint cleared it. This checks
+index display and retry, not recovery of unsaved buffers.
+
 **X2 · Filtered observation history (Partial).** Linux debug
 `3b2c9b27d1d112d23e3611eb61088588d2f7faf09f65b651e894c22cb6203a37`.
 27 catalog tests, nine Draft/group cases and the opt-in private DefraDB

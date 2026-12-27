@@ -265,6 +265,26 @@ def history_pages(bay, base, env, run):
         ui.step(b'\x1b[<64;6;4M', b'History   7/8', b'saved-0')
         ui.step(b'\x1b[<64;6;4M', b'History   6/8', b'saved-1')
         ui.step(b'\x1b[<65;6;4M', b'History   7/8', b'saved-0')
+        ui.resize(120, 35)
+        ui.step(b'\x1b[I', b'History   7/8', b'\x1b[35;1H')
+        history = Path(env['BAY_HOME']) / 'workspaces' / os.fsdecode(ident) / 'history'
+        lock = os.open(history, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            ui.step(b'R', b'History busy', QUIT)
+            ui.step(b'h', b'History busy', QUIT)
+        finally:
+            os.close(lock)
+        ui.step(b'h', b'History   1/8')
+        stage = history / 'restore-stage'
+        stage.symlink_to('missing')
+        try:
+            ui.step(b'P', b'History unavailable', QUIT)
+            ui.step(b'h', b'History unavailable', QUIT)
+            assert stage.is_symlink()
+        finally:
+            stage.unlink()
+        ui.step(b'h', b'History   1/8')
         ui.step(ESC, QUIT)
         assert run(*listing) == before
     except BaseException:
@@ -419,6 +439,13 @@ def plain(bay, base, env, ids, run):
             for kind in (b'protected', b'beginning'):
                 assert point not in step(b'history ' + kind + ENTER, b'ID: origin')
             assert b'ID: origin' not in step(b'history manual\r', point)
+            history = Path(env['BAY_HOME']) / 'workspaces' / ids[1].decode() / 'history'
+            lock = os.open(history, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                assert point not in step(b'history\r', b'Cannot inspect this snapshot')
+            finally:
+                os.close(lock)
             for kind in (b'pinned', b'automatic'):
                 step(b'history ' + kind + ENTER, b'No matching checkpoints')
             step(b'history reset\r', b'cannot launch')

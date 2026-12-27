@@ -136,6 +136,8 @@ def exercise(bay, base):
         before = terminals(ws)['shutdown']['epoch']
         run('stop', ws.name, refused=True)
         assert terminals(ws)['primary']
+        capture = ws / 'history/capture'
+        assert capture.read_bytes() == b'1'
         index = ws / 'history/index'
         original = index.read_bytes()
         for invalid in [floor, '1', '0', '1GB']:
@@ -184,9 +186,11 @@ def exercise(bay, base):
         finally:
             ui.abort()
         assert terminals(ws)['shutdown']['epoch'] == before
+        assert capture.read_bytes() == b'1'
         cp('budget', '1MiB', '--confirm', plan['plan_id'], refused=True)
         stale = preview('unlimited')['plan_id']
         saved = cp()
+        assert not capture.exists()
         cp('budget', 'unlimited', '--confirm', stale, refused=True)
         stale = preview('unlimited')['plan_id']
         run('stop', ws.name)

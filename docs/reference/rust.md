@@ -747,6 +747,14 @@ Use the full UUID from the list. Resolve name collisions by renaming the active 
 
 In `bay -i`, select a Bay and press **h** for History. Press **f** to see only the selected event type, such as `manual`, `stop` or `apply-matched`. **R** refreshes the filtered list; **f** again shows all points. If the last matching point expires, History shows all points and explains why. The selected stop shows its reason, including whether the operator explicitly requested a checkpoint. The CLI `--cause` filter matches the exact cause, not a label, and returns an empty array when none match.
 
+History and plain `history` refuse a busy writer, pending collection
+or interrupted Restore instead of waiting or repairing the store.
+After a running Bay refuses Stop for lack of checkpoint budget, you
+can still inspect the published index and raise the limit with **s → L**.
+A failed refresh closes the list. If you just saved, read the action result before retrying
+**h**: a failed refresh does not undo the save. Check for recovery
+instructions if the interruption persists.
+
 **Find a checkpoint.** Press **/**, type part of a label or checkpoint
 ID and press **Enter**. Bay moves to the next match across all pages of
 the current list, wrapping at the end. **n** repeats forward; **N** goes

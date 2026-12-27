@@ -428,12 +428,33 @@ pub fn verify_all(ws: &Path) -> Result<usize> {
 }
 
 fn cold_history(ws: &Path) -> Result<Store> {
-    let store = Store::try_settled(ws)?;
+    without_restore_stage(Store::try_settled(ws)?)
+}
+
+fn without_restore_stage(store: Store) -> Result<Store> {
     match store.dir.join("restore-stage").symlink_metadata() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(store),
         Err(e) => Err(e.into()),
         Ok(_) => Err(Error::Invalid("restore stage requires recovery")),
     }
+}
+
+/// Display the published index for a running Bay. A refused Stop can leave
+/// a capture marker; keep a path to raising its finite budget without cleanup.
+pub fn running_points(ws: &Path) -> Result<Vec<Point>> {
+    let store = without_restore_stage(Store::try_read(ws)?)?;
+    if store.cleanup_pending()? {
+        check(
+            !store.state.collect && store.state.max_storage.is_some(),
+            "history cleanup pending",
+        )?;
+        let marker = store.dir.join("capture").symlink_metadata()?;
+        check(
+            marker.is_file() && marker.len() == 1,
+            "invalid capture marker",
+        )?;
+    }
+    store.points(&mut |_, _| Ok(()))
 }
 
 /// Metadata only. Do not repair an inherited store or wait on its writer.

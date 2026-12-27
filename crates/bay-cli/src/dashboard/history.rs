@@ -748,11 +748,8 @@ pub(super) fn plain(root: &Path, row: &Value, command: &str) -> Result<()> {
     };
     let cfg = current(root, row)?;
     let ws = root.join("workspaces").join(text(row, "id"));
-    let points = bay_history::list(&ws)?;
-    let Some(first) = points.first() else {
-        return Err(crate::Error::Refused("No retained checkpoints".into()));
-    };
-    current(root, row)?;
+    let points = retained(root, row, &ws)?;
+    let first = &points[0];
     let mut out = io::stdout().lock();
     writeln!(out, "Retained checkpoints · index only, not verified")?;
     if cfg.workspace.original().is_some() {
@@ -944,16 +941,36 @@ fn find_point(points: &[Point], at: usize, query: &str, reverse: bool) -> Option
         })
 }
 
+fn retained(root: &Path, row: &Value, ws: &Path) -> Result<Vec<Point>> {
+    let result = match text(row, "phase") {
+        "running" | "detached" => bay_history::running_points(ws),
+        _ => bay_history::settled_points(ws),
+    };
+    let points = match result {
+        Err(bay_history::Error::Filesystem(rustix::io::Errno::AGAIN)) => {
+            return Err(crate::Error::Refused("History busy. Retry h.".into()));
+        }
+        result => result?,
+    };
+    require!(!points.is_empty(), "No retained checkpoints");
+    current(root, row)?;
+    Ok(points)
+}
+
 pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
     require!(row["version"] == 2, "History requires a Rust workspace");
     let ws = root.join("workspaces").join(text(row, "id"));
-    let load = || -> Result<Vec<Point>> {
-        current(root, row)?;
-        let points = bay_history::list(&ws)?;
-        require!(!points.is_empty(), "No retained checkpoints");
-        Ok(points)
+    let load = |status: &str| -> Result<Vec<Point>> {
+        let result = current(root, row).and_then(|_| retained(root, row, &ws));
+        if result.is_err() && !status.is_empty() {
+            pager(
+                "History / Result before refresh failed",
+                &status.escape_debug().to_string(),
+            )?;
+        }
+        result
     };
-    let mut points = load()?;
+    let mut points = load("")?;
     let mut at = 0;
     let mut message = String::new();
     let mut filtered = Filter::All;
@@ -1032,10 +1049,7 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                 message = match reset::review(root, row, &ws) {
                     Ok(reset::Outcome::Unchanged(status)) => status.into(),
                     Ok(result) => {
-                        points = load()?;
-                        filtered = Filter::All;
-                        at = 0;
-                        match result {
+                        let status = match result {
                             reset::Outcome::CleanupPending => {
                                 " New Beginning protected. Cleanup pending.".into()
                             }
@@ -1054,7 +1068,11 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                                 }
                             }
                             reset::Outcome::Unchanged(_) => unreachable!(),
-                        }
+                        };
+                        points = load(&status)?;
+                        filtered = Filter::All;
+                        at = 0;
+                        status
                     }
                     Err(crate::Error::Busy(_)) => {
                         " Busy. Stop and check History before reset.".into()
@@ -1071,7 +1089,7 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             KeyCode::Char('L') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
                 message = match budget::review(root, row, &ws) {
                     Ok(Some(status)) => {
-                        points = load()?;
+                        points = load(&status)?;
                         filtered = Filter::All;
                         at = 0;
                         status
@@ -1089,7 +1107,7 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             KeyCode::Char(op @ ('c' | 'C')) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
                 match save::review(root, row, &ws, op == 'C') {
                     Ok(Some(status)) => {
-                        points = load()?;
+                        points = load(&status)?;
                         filtered = Filter::All;
                         at = 0;
                         message = status;
@@ -1188,18 +1206,7 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                         Err(_) => " Pin review failed. Check settings and refresh.".into(),
                     };
                 }
-                let mut next = match load() {
-                    Ok(next) => next,
-                    Err(error) => {
-                        if !message.is_empty() {
-                            pager(
-                                "History / Result before refresh failed",
-                                &message.escape_debug().to_string(),
-                            )?;
-                        }
-                        return Err(error);
-                    }
-                };
+                let mut next = load(&message)?;
                 if let Some(filter) = requested {
                     filtered = if filtered == filter {
                         Filter::All
