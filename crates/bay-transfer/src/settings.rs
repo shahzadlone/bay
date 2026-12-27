@@ -1,10 +1,7 @@
 //! One opaque configuration payload, not a workspace inventory. The encrypted
 //! stream contains a big-endian u32 length, the payload and an Ed25519ph
 //! signature. Its context is the same versioned magic used for key derivation.
-use std::{
-    os::{fd::AsRawFd, unix::fs::MetadataExt},
-    path::{Path, PathBuf},
-};
+use std::path::Path;
 
 use ed25519_dalek::pkcs8::DecodePrivateKey;
 use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
@@ -98,33 +95,26 @@ fn publish(
     use std::io::Seek;
     let (directory, dest) = destination;
     let output = storage::Output::new(root, dest, true)?;
-    let reviewed = directory.metadata()?;
-    let check = || -> Result<()> {
-        let now = output
-            .path()
-            .parent()
-            .ok_or(Error::Output)?
-            .symlink_metadata()?;
-        if !now.is_dir() || (now.dev(), now.ino()) != (reviewed.dev(), reviewed.ino()) {
-            return Err(Error::Output);
-        }
-        Ok(())
-    };
-    check()?;
-    let pinned = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+    output.check_parent(directory)?;
     let secret = encryption_key(root, key)?;
     if key_id(&secret) != expected_key_id {
         return Err(Error::KeyChanged);
     }
-    let mut file = tempfile::NamedTempFile::new_in(&pinned)?;
-    let mut writer = Sealer::new(&mut file, &secret, FORMAT)?;
+    let mut pending = output.temporary()?;
+    let file = pending.temp.as_file_mut();
+    let mut writer = Sealer::new(file, &secret, FORMAT)?;
     writer.write(&(payload.len() as u32).to_be_bytes())?;
     writer.write(payload)?;
     writer.write(&signature.to_bytes())?;
     writer.finish()?;
-    file.as_file().sync_all()?;
+    file.sync_all()?;
+    let staged = file.metadata()?;
     file.rewind()?;
-    let mut reader = Reader::new(&mut file, &secret)?;
+    let mut wire = crate::Wire {
+        file,
+        hash: Sha256::new(),
+    };
+    let mut reader = Reader::new(&mut wire, &secret)?;
     if reader.version != FORMAT || u32::from_be_bytes(reader.array()?) as usize != payload.len() {
         return Err(Error::Manifest);
     }
@@ -140,11 +130,12 @@ fn publish(
     if settings_key_id(root, key)? != expected_key_id {
         return Err(Error::KeyChanged);
     }
-    check()?;
-    file.persist_noclobber(pinned.join(dest.file_name().ok_or(Error::Output)?))
-        .map_err(|e| e.error)?;
-    directory.sync_all().map_err(Error::SettingsPublished)?;
-    Ok(())
+    let pin = format!("{:x}", wire.hash.finalize());
+    crate::PublishedBackup::check_revision(&staged, pending.temp.path())
+        .map_err(|_| Error::Output)?;
+    let published = output.publish_open(pending)?;
+    crate::PublishedBackup::check_publication(published, dest, &staged, Some(&pin))
+        .map_err(|_| Error::SettingsPublished)
 }
 
 /// Verified bytes and their original signature stay together through rekey.

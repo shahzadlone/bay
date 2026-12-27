@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W2/R1 · Signed settings publication (Partial).** Linux debug
+`14eeec7074947e1f9d4e68e98456464a35f86a4504caef1a83387b9056b36335`.
+Twelve settings/storage and four CLI cases (two native age) passed.
+With the signing key removed, swapping a second authentic kit or replacing
+the output parent invalidated approval. A `/dev/full` reply left the kit
+verifiable under its original signer and new key. Removed the original
+key and kit; restored offline in a fresh local registry. No independent
+machine or power-loss result.
+
 **R1 · Key and archive destination identity (Partial).** Linux debug
 `582c950e726f6b22823969c582ac1ad0cd7550a1e1383cf0d89052f4303d670a`.
 Twenty-four transfer and six CLI cases plus four local cold Git drills

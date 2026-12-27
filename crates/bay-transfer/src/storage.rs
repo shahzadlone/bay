@@ -229,7 +229,7 @@ impl Output {
         check_space(&self.parent, bytes)
     }
 
-    fn check_parent(&self, dir: &File) -> Result<()> {
+    pub(super) fn check_parent(&self, dir: &File) -> Result<()> {
         let meta = dir.metadata()?;
         let named = self.parent.symlink_metadata()?;
         let mask = if self.private { 0o077 } else { 0o022 };

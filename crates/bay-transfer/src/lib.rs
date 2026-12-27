@@ -69,9 +69,9 @@ pub enum Error {
     #[error("settings signature does not match the trusted signer and payload")]
     SettingsSignature,
     #[error(
-        "settings kit published; durability uncertain. Verify the destination before retrying: {0}"
+        "Settings kit published but final verification failed. Keep the source and run bay kit verify before relying on the destination."
     )]
-    SettingsPublished(#[source] std::io::Error),
+    SettingsPublished,
     #[error("expected a regular archive file")]
     Archive,
     #[error("choose a new output name outside BAY_HOME in a trusted directory")]
