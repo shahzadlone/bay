@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R1/W3 · Selected kit coverage (Partial).** Linux debug
+`98d8ae1509f218fb7562eca0dede18638bddc1c135fde53540e7ae88ff00747f`.
+Two native age kit tests and five related CLI tests passed. One signed
+kit matched a retained checkpoint locally and in an offline fork even
+after a later local-only reference made full coverage fail. An expired
+save of the same revision refused. Also rejected an empty Beginning,
+swapped revision labels, busy history and an unresolved restore stage.
+The selected digest identifies one manifest, not the full timeline.
+
 **D2/BAY-20 · Inspect before importing (Partial).** Linux debug
 `786c338df0d3553685b5bf47ce13df7e41e38215b703a2751c971744889f116c`.
 13 session and 14 CLI tests plus the mixed History PTY passed.

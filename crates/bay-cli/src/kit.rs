@@ -83,6 +83,8 @@ enum Operation {
         sealed_history: Option<Uuid>,
         #[arg(long, requires = "sealed_history", conflicts_with = "entries_toml")]
         ancestry: bool,
+        #[arg(long, requires = "sealed_history")]
+        point: Option<String>,
         #[arg(long)]
         check_image: bool,
     },
@@ -424,6 +426,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             records,
             sealed_history,
             ancestry,
+            point,
             check_image,
             ..
         } => {
@@ -469,13 +472,42 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                         == Some(&manifest.source.to_string()),
                     "settings kit belongs to another workspace"
                 );
-                let history = bay_history::portable_history(&history_root, false)?;
-                custody::verify_dependencies(&history, &manifest.sealed)?;
-                opened.review["verified_checkpoint_inputs"] = json!({
-                    "workspace":id, "source":manifest.source, "ancestry":ancestry,
-                    "history_sha256":history.digest,"points":history.points,"distinct_revisions":history.sealed.len(),
-                    "extra_revisions":manifest.sealed.len()-history.sealed.len(),
-                    "scope":"Signed ciphertext matches retained references only. No project data, decryption, local custody or permission checks."});
+                let (mut report, expected) = if let Some(point) = point {
+                    let saved = bay_history::retained_point(&history_root, &point)?;
+                    require!(
+                        saved
+                            .provenance
+                            .as_ref()
+                            .is_some_and(|p| !p.sealed.is_empty()),
+                        "no sealed inputs referenced by the selected checkpoint"
+                    );
+                    let refs = saved
+                        .provenance
+                        .into_iter()
+                        .flat_map(|p| p.sealed)
+                        .map(|r| (r.revision, r.ciphertext_sha256))
+                        .collect();
+                    (
+                        json!({"point":saved.id, "manifest_sha256":saved.manifest_sha256, "points":1}),
+                        refs,
+                    )
+                } else {
+                    let history = bay_history::portable_history(&history_root, false)?;
+                    (
+                        json!({"history_sha256":history.digest, "points":history.points}),
+                        history.sealed,
+                    )
+                };
+                custody::verify_dependencies(&expected, &manifest.sealed)?;
+                report["workspace"] = json!(id);
+                report["source"] = json!(manifest.source);
+                report["ancestry"] = json!(ancestry);
+                report["distinct_revisions"] = json!(expected.len());
+                report["extra_revisions"] = json!(manifest.sealed.len() - expected.len());
+                report["scope"] = json!(
+                    "Signed ciphertext matches retained references only. No project data, decryption, local custody or permission checks."
+                );
+                opened.review["verified_checkpoint_inputs"] = report;
             }
             if check_image {
                 let manifest = &opened.kit.inventory;

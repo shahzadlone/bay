@@ -5,7 +5,7 @@ use crate::{Error, Result, config::Config, store};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     io::Read,
     path::{Path, PathBuf},
@@ -199,10 +199,9 @@ pub(crate) fn verify_records(
 }
 
 pub(crate) fn verify_dependencies(
-    history: &bay_history::PortableHistory,
+    expected: &BTreeMap<Uuid, String>,
     objects: &[Object],
 ) -> Result<()> {
-    let expected = &history.sealed;
     require!(
         !expected.is_empty(),
         "no sealed inputs referenced by retained checkpoints"
@@ -241,7 +240,7 @@ impl Selection {
         history: &bay_history::PortableHistory,
     ) -> Result<Self> {
         let selected = Self::select(root, cfg, history.sealed.keys().copied().collect())?;
-        verify_dependencies(history, &selected.objects)?;
+        verify_dependencies(&history.sealed, &selected.objects)?;
         Ok(selected)
     }
 

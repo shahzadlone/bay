@@ -791,7 +791,7 @@ fn native_age_history_kit_requires_the_whole_reviewed_selection() {
             &cp[..],
             &["--confirm", preview(&cp)["plan_id"].as_str().unwrap()],
         ]
-        .concat());
+        .concat())
     };
     assert!(!lab.run(&args).status.success());
     let extra = base.join("individual");
@@ -822,7 +822,7 @@ fn native_age_history_kit_requires_the_whole_reviewed_selection() {
         !empty.status.success()
             && String::from_utf8_lossy(&empty.stderr).contains("no sealed inputs")
     );
-    save(&ids[0]);
+    let oldest = save(&ids[0]);
     let extra_report: Value = serde_json::from_str(&lab.ok(&coverage)).unwrap();
     assert_eq!(
         extra_report["verified_checkpoint_inputs"]["extra_revisions"],
@@ -867,7 +867,8 @@ fn native_age_history_kit_requires_the_whole_reviewed_selection() {
             .status
             .success()
     );
-    save(&ids[0]);
+    let portable = save(&ids[0]);
+    let one = ["--point", &portable];
     let confirm = |plan: &Value| {
         lab.run(&[&args[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat())
     };
@@ -1000,11 +1001,25 @@ fn native_age_history_kit_requires_the_whole_reviewed_selection() {
         .join("ancestry")
         .join(&lab.id)
         .join("history");
-    let guard = File::open(history).unwrap();
+    let focused = [&inherited[..], &one].concat();
+    let guard = File::open(&history).unwrap();
     rustix::fs::flock(&guard, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
-    let busy = lab.run(&inherited);
-    assert!(!busy.status.success() && busy.stdout.is_empty());
+    for command in [&inherited, &focused] {
+        let busy = lab.run(command);
+        assert!(!busy.status.success() && busy.stdout.is_empty());
+    }
     drop(guard);
+    let stage = history.join("restore-stage");
+    std::os::unix::fs::symlink("missing", &stage).unwrap();
+    assert!(!lab.run(&focused).status.success());
+    fs::remove_file(stage).unwrap();
+    let summary: Value = serde_json::from_str(&lab.ok(&focused)).unwrap();
+    let selected = &summary["verified_checkpoint_inputs"];
+    assert_eq!(selected["point"], portable);
+    assert_eq!(selected["ancestry"], true);
+    assert_eq!(selected["distinct_revisions"], 1);
+    assert_eq!(selected["extra_revisions"], 1);
+    assert!(selected.get("history_sha256").is_none());
     let observed: Value = serde_json::from_str(&lab.ok(&inherited)).unwrap();
     let old = &observed["verified_checkpoint_inputs"];
     assert_eq!(old["workspace"], recovered);
@@ -1026,7 +1041,34 @@ fn native_age_history_kit_requires_the_whole_reviewed_selection() {
     assert!(!lab.root.join("sealed").exists());
     fs::rename(&lab.root, base.join("destination")).unwrap();
     fs::rename(&source, &lab.root).unwrap();
-    save(&ids[2]);
+    let local_only = save(&ids[2]);
+    let saved: Value = serde_json::from_str(&lab.ok(&[
+        "checkpoint",
+        "list",
+        "--point",
+        &portable,
+        "--id",
+        &lab.id,
+    ]))
+    .unwrap();
+    assert_eq!(selected["manifest_sha256"], saved[0]["manifest_sha256"]);
+    lab.ok(&[&check[..], &one].concat());
+    let empty = lab.run(&[&check[..], &["--point", "origin"]].concat());
+    assert!(!empty.status.success() && empty.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&empty.stderr)
+            .contains("no sealed inputs referenced by the selected checkpoint")
+    );
+    for command in [
+        [&check[..], &["--point", &local_only]].concat(),
+        [&check[..], &["--point", &oldest]].concat(),
+        [&check[..7], &one].concat(),
+        [&check[..], &one, &["--entries-toml"]].concat(),
+        [&swapped[..], &one].concat(),
+    ] {
+        let refused = lab.run(&command);
+        assert!(!refused.status.success() && refused.stdout.is_empty());
+    }
     let gap = lab.run(&check);
     assert!(!gap.status.success() && gap.stdout.is_empty());
     assert!(String::from_utf8_lossy(&gap.stderr).contains("kit missing 1 of"));

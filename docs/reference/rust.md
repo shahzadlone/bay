@@ -3158,6 +3158,13 @@ offline. It does not test decryption, grant access, restore anything or
 require an unchanged project. Use `--records` for the separate comparison
 against copies restored into a new, empty Bay.
 
+**Only recovering one save?** Add `--point POINT` to the command above
+or to the fork check below. This is useful if a later checkpoint uses a
+local-only input. The report names the selected point and its
+`manifest_sha256`, not a whole-history digest. All references on that
+point must match and at least one must exist. Success says nothing about
+other saves. Omit `--point` before relying on a kit for the entire history.
+
 **Only the fork survived?** After recovering the workspace archive into a
 new registry, stop the fork and use its **new UUID** with `--ancestry`:
 

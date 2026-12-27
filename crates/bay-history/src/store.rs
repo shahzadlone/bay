@@ -387,7 +387,7 @@ pub fn page(
 
 /// Read exactly one retained manifest. This does not verify file objects.
 pub fn retained_point(ws: &Path, id: &str) -> Result<Point> {
-    let store = Store::try_settled(ws)?;
+    let store = crate::cold_history(ws)?;
     let index = store.state.locate(id)?;
     store.point(store.load(index)?, &store.state.events[index].digest)
 }
