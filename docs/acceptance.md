@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Signed preference adoption and recovery (Partial).** Linux debug
+`75428e913f26e0599f524a635d346dbb77d2ccf63c0c845acbf36a0c7c761f81`.
+`scripts/rust-operator.py` signed real refresh and recovery challenges.
+A changed candidate, transfer hold, reused signature and new pending
+exchange invalidated approval. Fresh recovery preserved the pending
+exchange and original bytes. Four configuration regressions, two unit
+and three adapter cases passed. Registry-owner key installation remains
+outside the check; no separate administrative boundary.
+
 **X1 · Optional cold-start signature (Partial).** Linux debug
 `4e687d1cdc8785eeee3acf6cf8c3289702b23270d8de655ff517513316e7f2a5`.
 `scripts/rust-operator.py` used separate disposable OpenSSL Ed25519 keys

@@ -18,18 +18,18 @@ use uuid::Uuid;
 
 const TTL: u64 = 90;
 const FILE: &str = "operator-start.pem";
-const DENIED: &str = "Operator start approval required. Use a trusted interactive host terminal.";
+const SETTINGS: &str = "operator-settings.pem";
+const DENIED: &str = "Operator approval required. Use a trusted interactive host terminal.";
 
-fn key(root: &Path) -> Result<Option<VerifyingKey>> {
-    let path = root.join(FILE);
+fn key(root: &Path, file: &str) -> Result<Option<VerifyingKey>> {
+    let path = root.join(file);
     if !workspace::present(&path)? {
         return Ok(None);
     }
     let pem = store::read(&path)?;
-    let public = VerifyingKey::from_public_key_pem(&pem).map_err(|_| {
-        Error::Refused("Invalid operator-start.pem; expected an Ed25519 public key".into())
-    })?;
-    require!(!public.is_weak(), "Invalid operator start key");
+    let public = VerifyingKey::from_public_key_pem(&pem)
+        .map_err(|_| Error::Refused(format!("Invalid {file}; expected an Ed25519 public key")))?;
+    require!(!public.is_weak(), "Invalid operator public key");
     Ok(Some(public))
 }
 
@@ -40,8 +40,12 @@ fn now() -> u64 {
 fn challenge(cfg: &Config, action: &str, digest: &str, public: &VerifyingKey) -> Result<String> {
     let uid = rustix::process::getuid().as_raw();
     let revision = config::digest(&(cfg, public.as_bytes()))?;
+    let domain = match action {
+        "supervisor" | "exec" => "bay-start-v1",
+        _ => "bay-settings-v1",
+    };
     Ok(format!(
-        "bay-start-v1:{uid}:{}:{}:{revision}:{action}:{digest}:{}",
+        "{domain}:{uid}:{}:{}:{revision}:{action}:{digest}:{}",
         cfg.id,
         cfg.generation,
         Uuid::new_v4()
@@ -53,7 +57,7 @@ fn verify(public: &VerifyingKey, text: &str, answer: &str, issued: u64, at: u64)
         at >= issued && at - issued < TTL,
         "Operator approval expired. Start again."
     );
-    let invalid = || Error::Refused("Invalid operator start signature; nothing started".into());
+    let invalid = || Error::Refused("Invalid operator signature; request refused".into());
     require!(
         answer.len() == 128 && answer.bytes().all(|b| b.is_ascii_hexdigit()),
         "Expected one Ed25519 signature as 128 hex digits"
@@ -92,7 +96,7 @@ fn prompt(text: &str) -> Result<String> {
         "{DENIED}"
     );
     require!(
-        text.starts_with("bay-start-v1:")
+        (text.starts_with("bay-start-v1:") || text.starts_with("bay-settings-v1:"))
             && text.len() < 512
             && text
                 .bytes()
@@ -101,7 +105,7 @@ fn prompt(text: &str) -> Result<String> {
     );
     writeln!(
         io::stderr().lock(),
-        "Bay · Operator start approval · sign this exact line without a newline within {TTL}s\n{text}\nSignature (hex), Enter cancels:"
+        "Bay · Operator approval · sign this exact line without a newline within {TTL}s\n{text}\nSignature (hex), Enter cancels:"
     )?;
     let stdin = io::stdin();
     let mode = rustix::termios::tcgetattr(&stdin).map_err(io::Error::from)?;
@@ -123,6 +127,10 @@ fn prompt(text: &str) -> Result<String> {
 }
 
 pub(crate) fn respond(socket: &mut UnixStream, text: &str) -> Result<()> {
+    require!(
+        text.starts_with("bay-start-v1:"),
+        "Unexpected start challenge"
+    );
     let answer = prompt(text)?;
     writeln!(socket, "{answer}")?;
     Ok(())
@@ -136,7 +144,7 @@ pub(crate) enum Start<'a> {
 
 pub(crate) fn admit(ws: &Path, cfg: &Config, start: Start<'_>) -> Result<()> {
     let root = ws.parent().unwrap().parent().unwrap();
-    let Some(public) = key(root)? else {
+    let Some(public) = key(root, FILE)? else {
         return Ok(());
     };
     let issued = now();
@@ -170,15 +178,44 @@ pub(crate) fn admit(ws: &Path, cfg: &Config, start: Start<'_>) -> Result<()> {
     };
     verify(&public, &challenge, &answer, issued, now())?;
     require!(
-        key(root)? == Some(public) && config::load(root, ws)? == *cfg,
+        key(root, FILE)? == Some(public) && config::load(root, ws)? == *cfg,
         "Start policy changed. Review again."
     );
     crate::runtime::require_custody(ws)
 }
 
+// A review hash already commits to the resolved proposal (including
+// profile pins). Callers re-evaluate mutable inputs after the prompt.
+pub(crate) fn settings(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    action: &str,
+    review: &str,
+) -> Result<bool> {
+    let Some(public) = key(root, SETTINGS)? else {
+        return Ok(false);
+    };
+    require!(
+        bay_core::valid_digest(review) && matches!(action, "adopt" | "recover"),
+        "Invalid settings approval target"
+    );
+    let issued = now();
+    let text = challenge(cfg, action, review, &public)?;
+    let answer = prompt(&text)?;
+    verify(&public, &text, &answer, issued, now())?;
+    require!(
+        key(root, SETTINGS)? == Some(public)
+            && config::load(root, ws)? == *cfg
+            && !workspace::present(&ws.join("transfer.hold"))?,
+        "Approval policy or workspace changed. Review again."
+    );
+    Ok(true)
+}
+
 pub(crate) fn vm(root: &Path) -> Result<()> {
     require!(
-        key(root)?.is_none(),
+        key(root, FILE)?.is_none(),
         "VM startup unavailable under operator start approval. Stop and recovery remain available."
     );
     Ok(())

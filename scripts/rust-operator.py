@@ -1,6 +1,8 @@
 #!/usr/bin/env -S python3 -I
 """Exercise cold admission with disposable keys, a real PTY and no personal registry."""
 import argparse
+import json
+import hashlib
 import os
 from pathlib import Path
 import pty
@@ -24,7 +26,11 @@ def exercise(bay, base):
         return subprocess.check_output(['/usr/bin/openssl', *args], cwd=base, env=env, timeout=5)
 
     run('init')
-    ident = run('enroll', 'isolated', '--empty', '--network', 'off', '--yes')
+    source = base / 'source'
+    source.mkdir()
+    (source / 'hello').write_text('original')
+    ident = run('enroll', 'isolated', '--from', source, '--quiesced', '--allow-exchange',
+                '--network', 'off', '--yes')
     ws = root / 'workspaces' / ident
     gate = root / 'operator-start.pem'
     for name in ['operator', 'second']:
@@ -61,13 +67,27 @@ def exercise(bay, base):
         try:
             if case != 'warm':
                 wait(b'Signature (hex)')
-                text = next(line for line in data.splitlines() if line.startswith(b'bay-start-v1:'))
-                assert ident.encode() in text and (b':exec:' if args == batch else b':supervisor:') in text
+                settings = args[0] == 'config'
+                prefix = b'bay-settings-v1:' if settings else b'bay-start-v1:'
+                text = next(line for line in data.splitlines() if line.startswith(prefix))
+                assert ident.encode() in text
+                if settings:
+                    verb = b':recover:' if args[1] == 'recover' else b':adopt:'
+                    assert verb + args[-1].encode() + b':' in text
+                else:
+                    assert (b':exec:' if args == batch else b':supervisor:') in text
                 (base / 'message').write_bytes(text)
                 secret = 'second' if case == 'wrong' else 'operator'
                 signature = openssl('pkeyutl', '-sign', '-rawin', '-inkey', secret, '-in', 'message').hex().encode()
                 if case == 'swap':
                     gate.write_bytes(other)
+                if case == 'edit':
+                    with (ws / 'bay.toml').open('a') as prefs:
+                        prefs.write('# changed during approval\n')
+                if case == 'exchange':
+                    journal.write_text(pending)
+                if case == 'held':
+                    (ws / 'transfer.hold').write_text('held')
                 if case == 'replay':
                     assert old and old != signature
                     signature = old
@@ -107,6 +127,50 @@ def exercise(bay, base):
         interactive(batch, 'ok')
         assert (ws / 'project/marker').read_bytes() == b'ok'
         print('Operator gate: key safety, unattended refusal, cancellation, key change, cold Open, warm rejoin, Stop, replay and exec passed')
+        gate = root / 'operator-settings.pem'
+        gate.write_bytes(public)
+        prefs = ws / 'bay.toml'
+        approved = ws / 'bay.lock'
+        initial = approved.read_bytes()
+        with prefs.open('a') as stream:
+            stream.write('\n[lifecycle]\non_empty="keep"\n')
+        refresh = ['config', 'refresh', '--id', ident]
+        def proposal():
+            return refresh + ['--confirm', run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0]]
+        adopt = proposal()
+        run(*adopt, ok=False)
+        for case in ['replay', 'wrong', 'held', 'edit']:
+            interactive(adopt, case)
+            (ws / 'transfer.hold').unlink(missing_ok=True)
+            assert approved.read_bytes() == initial and not (ws / 'updating').exists()
+        run(*adopt, ok=False)
+        adopt = proposal()
+        interactive(adopt, 'ok')
+        changed = approved.read_bytes()
+        assert changed != initial
+        (ws / 'project/hello').write_text('private')
+        exchange = json.loads(run('apply', '--id', ident, '--path', 'hello', '-n', '--json'))['plan_id']
+        journal = ws / 'reconcile/state.json'
+        clean = journal.read_text()
+        body = clean.split(',', 1)[1][:-1].replace('"pending":null', f'"pending":"{exchange}"')
+        pending = f'["{hashlib.sha256(body.encode()).hexdigest()}",{body}]'
+        marker = ws / 'updating'
+        marker.write_text('f' * 64)
+        recover = ['config', 'recover', '--id', ident]
+        recover += ['--confirm', json.loads(run(*recover, '-n'))['plan_id']]
+        run(*recover, ok=False)
+        interactive(recover, 'replay')
+        assert marker.exists()
+        interactive(recover, 'exchange')
+        assert marker.exists() and approved.read_bytes() == changed
+        renewed = json.loads(run(*recover[:-2], '-n'))
+        assert renewed['recovery']['pending_exchange'] == exchange
+        assert renewed['plan_id'] != recover[-1]
+        recover[-1] = renewed['plan_id']
+        interactive(recover, 'ok')
+        assert journal.read_text() == pending and (source / 'hello').read_text() == 'original'
+        assert approved.read_bytes() == changed and not marker.exists()
+        print('Settings signature: unattended, cross-action replay, held custody, changed preferences, adoption and recovery passed')
     finally:
         if (ws / 'control.sock').exists():
             run('emergency-stop', ident)

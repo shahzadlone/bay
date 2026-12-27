@@ -118,7 +118,15 @@ fn target(
     Ok(Some(next))
 }
 
-pub(crate) fn recover(root: &Path, ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
+struct Recovery {
+    raw: String,
+    home: bay_profiles::Recovery,
+    next: Option<Config>,
+    plan: String,
+    review: serde_json::Value,
+}
+
+fn recovery(root: &Path, ws: &Path, cfg: &Config) -> Result<Recovery> {
     let marker = ws.join("updating");
     require!(marker.try_exists()?, "no interrupted configuration update");
     // Older controllers could start an exchange during interrupted adoption.
@@ -164,6 +172,25 @@ pub(crate) fn recover(root: &Path, ws: &Path, cfg: &Config, options: &[String]) 
         "lower_retention_next_save":impact,
         "pending_exchange":pending,
     });
+    Ok(Recovery {
+        raw,
+        home,
+        next,
+        plan,
+        review,
+    })
+}
+
+pub(crate) fn recover(root: &Path, ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
+    let marker = ws.join("updating");
+    let Recovery {
+        raw,
+        home,
+        next,
+        plan,
+        review,
+    } = recovery(root, ws, cfg)?;
+    let selected = next.as_ref().unwrap_or(cfg);
     match options {
         [] => return actions::output(&serde_json::json!({"plan_id":plan,"recovery":review})),
         [flag] if flag == "-n" || flag == "--dry-run" => {
@@ -175,6 +202,12 @@ pub(crate) fn recover(root: &Path, ws: &Path, cfg: &Config, options: &[String]) 
                 "invalid or stale recovery review; run bay config recover -n".into(),
             ));
         }
+    }
+    if crate::operator::settings(root, ws, cfg, "recover", &plan)? {
+        require!(
+            recovery(root, ws, cfg)?.plan == plan,
+            "Settings recovery changed during signature review. Preview again."
+        );
     }
     bay_profiles::recover_home(ws, Some(&home))?;
     bay_profiles::verify_pins(ws, &selected.pins)?;

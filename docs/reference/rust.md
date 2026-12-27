@@ -51,6 +51,23 @@ public file while stopped. An absent file means no gate; a broken file
 refuses starts. Keep an independent copy and reinstall before opening
 restored work in another registry. No start signature is persisted.
 
+### Require a separate settings signature
+
+Install an Ed25519 public key in `$BAY_HOME/operator-settings.pem` with
+the same private permissions. This check is independent of start approval.
+Use a separate key for a different approver. Preview with `bay config
+refresh -n` or `bay config recover -n` as usual; a preview needs no key.
+On confirmation, verify the UUID, current generation, `adopt` or `recover`
+action and exact review ID in the `bay-settings-v1:` challenge. Sign the
+line as above. A start signature cannot approve a settings change.
+
+This covers preferences and profile revisions adopted by refresh, including
+interactive adoption on Open and each individual follower. An earlier
+follower can already be updated when a later approval fails. Recheck
+the remaining review set. New enrollment, migration, grants, pairing,
+emergency controls and editing the host key files are **not** covered
+by this settings check. The same trusted-account boundary applies.
+
 ### Which executable do I need?
 
 `bay --help` lists commands. `bay help checkpoint` or `bay checkpoint -h`
