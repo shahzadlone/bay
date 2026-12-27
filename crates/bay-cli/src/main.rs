@@ -685,12 +685,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
                     .pending(root, cfg.id, cfg.generation, &cfg.owner)?,
             )
         }
-        "peer" if rest == ["channels"] => {
-            actions::output(
-                &cfg.peers
-                    .channels(root, cfg.id, cfg.generation, &cfg.owner)?,
-            )
-        }
+        "peer" if rest == ["channels"] => actions::output(&actions::channel_review(root, &cfg)?),
         "peer"
             if rest
                 .first()

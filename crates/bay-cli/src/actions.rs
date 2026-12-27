@@ -16,6 +16,55 @@ where
     Ok(())
 }
 
+#[derive(Serialize)]
+pub(crate) struct ChannelReview<'cfg> {
+    #[serde(flatten)]
+    channels: bay_peers::Channels,
+    approved_network: &'cfg str,
+    original_access: &'static str,
+}
+
+pub(crate) fn channel_review<'cfg>(root: &Path, cfg: &'cfg Config) -> Result<ChannelReview<'cfg>> {
+    let channels = cfg
+        .peers
+        .channels(root, cfg.id, cfg.generation, &cfg.owner)?;
+    let ws = root.join("workspaces").join(cfg.id.to_string());
+    require!(
+        config::load(root, &ws)? == *cfg,
+        "Workspace changed; refresh before reviewing channels"
+    );
+    Ok(ChannelReview {
+        channels,
+        approved_network: &cfg.network.mode,
+        original_access: if cfg.workspace.original().is_some() {
+            "live"
+        } else if cfg.workspace.exchange {
+            "reviewed_exchange"
+        } else {
+            "none"
+        },
+    })
+}
+
+impl std::fmt::Display for ChannelReview<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(
+            f,
+            "Independent of peers: network policy {}.",
+            self.approved_network
+        )?;
+        match self.original_access {
+            "live" => writeln!(f, "Live writes reach the Original even with peers off.")?,
+            "reviewed_exchange" => writeln!(
+                f,
+                "Apply and Absorb can share an Original even with peers off."
+            )?,
+            _ => writeln!(f, "No Live writes or reviewed Original exchange.")?,
+        }
+        write!(f, "{}", self.channels)
+    }
+}
+
 pub(crate) fn peer_file_result(cfg: &Config, mut result: serde_json::Value) -> Result<()> {
     use std::io::Write;
 

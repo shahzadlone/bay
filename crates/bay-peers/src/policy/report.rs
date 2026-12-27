@@ -100,7 +100,11 @@ impl Peers {
         let load = |peer: Uuid| {
             let ws = base.join(peer.to_string());
             let _lock = store::lock(&ws)?;
-            Endpoint::load(&ws, peer, owner)
+            if peer == id && self.direction == Direction::None {
+                Endpoint::snapshot(&ws, peer, owner)
+            } else {
+                Endpoint::load(&ws, peer, owner)
+            }
         };
         let mut report = Channels {
             workspace: id,

@@ -686,6 +686,44 @@ fn files_channel_never_issues_a_reference() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn disabled_live_ceiling_allows_inspection_not_exchange() -> Result<()> {
+    let p = Pair::new();
+    let ws = p.ws(p.b);
+    let outside = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()?;
+    let original = outside.path().join("original");
+    fs::rename(ws.join("project"), &original)?;
+    bay_history::bind_original(&ws, &original)?;
+    let channel = policy(p.a, "none", "in", 1024, 600).replace("note.v1", "files.v1")
+        + "path = \"share/report\"\n";
+    p.configure(p.b, 2, &channel);
+    let candidate = fs::read_to_string(ws.join("bay.toml"))?.replace(
+        "mode = \"copy\"",
+        &format!("mode = \"original\"\nsource = {original:?}\nbinding = {original:?}"),
+    );
+    let hash = digest(candidate.as_bytes());
+    put(&ws.join("bay.toml"), candidate.as_bytes());
+    put(
+        &ws.join("bay.lock"),
+        format!("owner = \"{OWNER}\"\ngeneration = 2\ndigest = \"{hash}\"\n{candidate}").as_bytes(),
+    );
+    assert!(matches!(
+        Endpoint::load(&ws, p.b, OWNER),
+        Err(Error::Approval)
+    ));
+    #[derive(serde::Deserialize)]
+    struct Settings {
+        peers: crate::Peers,
+    }
+    let settings: Settings = toml::from_str(&candidate).unwrap();
+    let report = settings.peers.channels(p.root.path(), p.b, 2, OWNER)?;
+    assert!(report.to_string().contains("Disabled by local policy"));
+    assert!(!p.root.path().join("peers").exists());
+    Ok(())
+}
+
 fn staged_file() -> Result<(Pair, Uuid, u64)> {
     staged_into(None)
 }

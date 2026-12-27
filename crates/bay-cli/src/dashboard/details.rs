@@ -733,12 +733,9 @@ fn coverage(root: &Path, row: &Value) -> Result<String> {
 fn channels(root: &Path, row: &Value) -> Result<String> {
     let cfg = current(root, row)
         .map_err(|_| crate::Error::Refused("Workspace changed; refresh and reselect".into()))?;
-    let report = cfg
-        .peers
-        .channels(root, cfg.id, cfg.generation, &cfg.owner)
-        .map_err(|_| {
-            crate::Error::Refused("Check stopped state and approved peer settings".into())
-        })?;
+    let report = crate::actions::channel_review(root, &cfg).map_err(|_| {
+        crate::Error::Refused("Check stopped state and approved peer settings".into())
+    })?;
     Ok(report.to_string())
 }
 

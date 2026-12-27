@@ -1419,6 +1419,50 @@ def mixed_history(bay, base, env, run):
         ui.abort()
 
 
+def independent_paths(bay, base, env, run):
+    peer = run('enroll','offline-peer','--empty','--network','off','--yes')
+    for name, options, access, warning in (
+        ('seeded', [], 'none', b'No Live writes'),
+        ('exchange', ['--allow-exchange'], 'reviewed_exchange', b'Apply and Absorb'),
+        ('original', ['--live'], 'live', b'Live writes reach the Original'),
+    ):
+        folder = base / name
+        folder.mkdir(mode=0o700)
+        (folder / 'share').mkdir()
+        (folder / 'share/private-note').write_text('private-bytes')
+        ident = run('enroll', name, '--from', folder, '--quiesced', '--network', 'off', '--yes', *options)
+        path = Path(env['BAY_HOME']) / 'workspaces' / ident.decode() / 'bay.toml'
+        with path.open('a') as out:
+            out.write(f'''
+[peers]
+direction = "none"
+[[peers.channels]]
+peer = "{peer.decode()}"
+channel = "disabled"
+type = "files.v1"
+path = "share/private-note"
+review = "each"
+direction = "none"
+max_bytes = 512
+ttl_seconds = 120
+''')
+        args = ['config','refresh','--id',ident]
+        plan = run(*args, '-n').split(b'Review ID: ')[1].split()[0]
+        run(*args, '--confirm', plan)
+        raw = run('peer','channels','--id',ident)
+        review = json.loads(raw)
+        assert review['original_access'] == access and review['approved_network'] == 'off'
+        assert review['channels'][0]['comparison'] == 'disabled'
+        assert bytes(folder) not in raw and b'private-note' not in raw
+        ui = Console(bay, base, env, '--id',ident,size=(100,24))
+        try:
+            ui.step(None,QUIT)
+            frame = ui.step(b'o', warning,b'network policy off',b'Disabled by local policy',BACK)
+            assert bytes(folder) not in frame and b'private-note' not in frame
+        finally:
+            ui.abort()
+
+
 def channel_review(bay, base, env, run, ids):
     root = Path(env['BAY_HOME'])
     for ident, peer, direction, limit in ((ids[0], ids[1], 'out', 512), (ids[1], ids[0], 'in', 384)):
@@ -2353,6 +2397,7 @@ def exercise(bay, base):
     channel_review(bay, base, env, run, ids)
     group_review(bay, base, env, run, ids)
     tool_review(bay, base, env, run, ids)
+    independent_paths(bay, base, env, run)
     history_budget(bay, base, env, run)
     history_reset(bay, base, env, run)
     mixed_history(bay, base, env, run)

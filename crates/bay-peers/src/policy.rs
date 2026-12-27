@@ -258,6 +258,15 @@ where
 
 impl Endpoint {
     pub fn load(dir: &Path, id: Uuid, owner: &str) -> Result<Self> {
+        let endpoint = Self::snapshot(dir, id, owner)?;
+        // A disabled Live policy is inspectable, not an exchange endpoint.
+        if endpoint.original.is_some() && endpoint.peers.direction != Direction::In {
+            return Err(Error::Approval);
+        }
+        Ok(endpoint)
+    }
+
+    fn snapshot(dir: &Path, id: Uuid, owner: &str) -> Result<Self> {
         if store::exists(&dir.join("updating"))?
             || store::exists(&dir.join("transfer.hold"))?
             || store::exists(&dir.join("scope"))?
@@ -297,12 +306,13 @@ impl Endpoint {
                     && local.workspace.as_ref() == Some(&lock.workspace)
                     && !lock.workspace.exchange
                     && lock.workspace.source == lock.workspace.binding
-                    && lock.peers.direction == Direction::In
-                    && lock.peers.channels.iter().all(|row| {
-                        (row.kind == Kind::Files
-                            || (row.kind == Kind::Change && row.allow_live_changes))
-                            && row.direction == Direction::In
-                    })
+                    && (lock.peers.direction == Direction::None
+                        || (lock.peers.direction == Direction::In
+                            && lock.peers.channels.iter().all(|row| {
+                                (row.kind == Kind::Files
+                                    || (row.kind == Kind::Change && row.allow_live_changes))
+                                    && row.direction == Direction::In
+                            })))
                     && store::exists(&dir.join("original.json"))? =>
             {
                 Some(lock.workspace.source.ok_or(Error::Approval)?)
