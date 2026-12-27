@@ -212,7 +212,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay verify --key KEY [--sha256 DIGEST] [--receipt] ARCHIVE
   bay rekey --key OLD --new-key NEW --out NEW_ARCHIVE [--sha256 DIGEST] ARCHIVE
   bay export --key KEY --base ARCHIVE [--base-sha256 BASE_PIN] --out DELTA
-  bay combine --key KEY --base ARCHIVE --delta DELTA [--sha256 DELTA_PIN] --out NEW_ARCHIVE
+  bay combine --key KEY --base ARCHIVE --delta DELTA [--sha256 DELTA_PIN] --out NEW_ARCHIVE [--receipt]
   bay fork NAME --key KEY ARCHIVE [--sha256 DIGEST] [--member UUID] [--defer-images] [--budget SIZE|unlimited] [-n | --confirm PLAN]
   bay ancestry [--verify | --receipts | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]] --id NAME
   bay export --key KEY --out ARCHIVE [--verify]  verify and record full export on request

@@ -1315,11 +1315,22 @@ bay export --id demo --key "$lab/key" --base "$lab/demo.bay" \
 # Keep delta_sha256 from the JSON receipt independently of the media.
 # On the destination, use that recorded digest, not one read from the copy.
 bay combine --key "$lab/key" --base "$lab/demo.bay" --delta "$lab/changes.delta" \
-  --sha256 "$delta_pin" --out "$lab/new.bay"
-bay verify --key "$lab/key" "$lab/new.bay"
+  --sha256 "$delta_pin" --out "$lab/new.bay" --receipt
+# Record backup_sha256 from combine as new_pin. After moving the archive:
+bay verify --key "$lab/key" --sha256 "$new_pin" "$lab/new.bay"
 ```
 
 `combine` produces a new encrypted archive, not another writer. Never discard the base until the new archive has passed recovery. A migration still requires its own full rollback backup.
+
+`combine --receipt` prints the same `verified` inventory and `backup_sha256`
+as `verify --receipt` for the **new full archive**. Each reconstruction
+uses fresh encryption, so keep the receipt for the copy you actually move.
+Bay reads the published ciphertext back to check it against the receipt.
+Without `--receipt`, successful reconstruction remains silent and skips
+that extra read.
+If receipt output fails after publication, keep the archive. Recover its
+receipt with `bay verify --receipt --key "$lab/key" "$lab/new.bay"` rather
+than repeating the reconstruction.
 
 `--base-sha256` refuses a different base at export, even a fresh encryption
 of the same workspace. Incremental export reports `workspace_id`,

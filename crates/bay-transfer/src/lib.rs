@@ -121,6 +121,12 @@ pub enum Error {
 }
 
 #[derive(Debug, Serialize)]
+pub struct BackupReceipt {
+    pub verified: Inventory,
+    pub backup_sha256: String,
+}
+
+#[derive(Debug, Serialize)]
 pub struct Inventory {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<GroupKit>,
@@ -263,12 +269,15 @@ pub fn import(root: &Path, key: &Path, archive: &Path, dest: &Path) -> Result<()
 }
 
 // Hash exactly the ciphertext consumed by the authenticated reader, including EOF.
-struct Wire {
-    file: File,
+struct Wire<T = File> {
+    file: T,
     hash: Sha256,
 }
 
-impl Read for Wire {
+impl<T> Read for Wire<T>
+where
+    T: Read,
+{
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.file.read(buf)?;
         self.hash.update(&buf[..n]);
@@ -545,7 +554,10 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             }
             .check_path(&archive)?;
             if receipt {
-                report(&serde_json::json!({"verified":verified,"backup_sha256":backup_sha256}))
+                report(&BackupReceipt {
+                    verified,
+                    backup_sha256,
+                })
             } else {
                 report(&verified)
             }

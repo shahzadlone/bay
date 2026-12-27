@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Reconstructed archive receipt (Partial).** Linux debug
+`76a1fe61682b8c11c199f376be6442b6f55f1c17c16fe20af86d9651562bd683`.
+`scripts/rust-cold-git.py` compared Live and Draft `combine --receipt`
+with pinned `verify --receipt` and independent SHA-256 after deleting
+the source. With stdout directed to `/dev/full`, the command reported
+publication and a separate Verify recovered the receipt. In a disposable
+Draft, break in `publish_checked` immediately after `publish_open` and
+truncate, overwrite in place, or overwrite and restore mtime. All three
+GDB cases refused without a receipt. This checks publication, not
+future media durability. Retain the pin separately.
+
 **W4 · Filtered history windows (Partial).** Linux debug
 `352a482bd1b36877e29cf6ff8f53f80aa1976e483e58c7c5cab03c9c590201d3`.
 `checkpoint_pages`, `latest_summary` and `managed_session_round_trip`

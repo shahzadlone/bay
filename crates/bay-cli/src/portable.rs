@@ -22,16 +22,28 @@ pub(crate) fn combine(root: &Path, args: &[String]) -> Result<()> {
         sha256: Option<String>,
         #[arg(long)]
         out: PathBuf,
+        #[arg(long)]
+        receipt: bool,
     }
     let opts = Combine::try_parse_from(args)?;
-    Ok(bay_transfer::materialize_incremental(
+    if let Some(receipt) = bay_transfer::materialize_incremental(
         root,
         &opts.key,
         &opts.base,
         &opts.delta,
         &opts.out,
         opts.sha256.as_deref(),
-    )?)
+        opts.receipt,
+    )? {
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        writeln!(out, "{}", serde_json::to_string(&receipt)?)
+            .and_then(|()| out.flush())
+            .map_err(|_| crate::Error::Refused(
+                "Archive published but receipt output failed. Recover it with `bay verify --receipt --key KEY ARCHIVE`.".into()
+            ))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn manifest(ws: &Path, cfg: &Config) -> Result<Value> {

@@ -18,14 +18,14 @@ def drill(bay, base, live, incremental):
     original.mkdir()
     host = source
 
-    def run(*argv, cwd=None, refuse=None):
+    def run(*argv, cwd=None, refuse=None, stdout=subprocess.PIPE):
         env = dict(HOME=str(host), BAY_HOME=str(host / 'registry'), PATH='/usr/bin:/bin',
                    GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0')
-        result = subprocess.run(argv, cwd=cwd or host, env=env, capture_output=True,
+        result = subprocess.run(argv, cwd=cwd or host, env=env, stdout=stdout, stderr=subprocess.PIPE,
                                 text=True, timeout=20, stdin=subprocess.DEVNULL)
         if result.returncode != int(refuse is not None) or (refuse and refuse not in result.stderr):
             raise RuntimeError((argv, result.returncode, result.stderr))
-        return result.stdout.strip()
+        return (result.stdout or '').strip()
 
     def cli(*args, **kwargs):
         return run(bay, *args, **kwargs)
@@ -100,11 +100,19 @@ def drill(bay, base, live, incremental):
     shutil.rmtree(source)
     if incremental:
         combine = ('combine', '--key', key, '--base', baseline, '--out', archive,
-                   '--sha256', delta_pin, '--delta')
+                   '--sha256', delta_pin, '--receipt', '--delta')
         cli(*combine, disk / 'prior.delta', refuse='SHA-256')
         assert not archive.exists()
-        cli(*combine, delta)
-        digest = json.loads(cli('verify', '--receipt', '--key', key, archive))['backup_sha256']
+        receipt = json.loads(cli(*combine, delta))
+        digest = receipt['backup_sha256']
+        assert receipt == json.loads(cli('verify', '--receipt', '--key', key, '--sha256', digest, archive))
+        lost = disk / 'receipt-lost.bay'
+        with open('/dev/full', 'wb') as blocked:
+            cli('combine', '--key', key, '--base', baseline, '--delta', delta, '--out', lost,
+                '--sha256', delta_pin, '--receipt', stdout=blocked, refuse='Archive published but receipt output failed')
+        recovered = json.loads(cli('verify', '--receipt', '--key', key, lost))
+        assert recovered['verified'] == receipt['verified']
+        assert recovered['backup_sha256'] == hashlib.sha256(lost.read_bytes()).hexdigest() != digest
     assert digest == hashlib.sha256(archive.read_bytes()).hexdigest()
     check = ('tool', 'verify', '--bundle', bundle, '--sha256', manifest)
     assert json.loads(cli(*check))['verified_artifacts'] == 2

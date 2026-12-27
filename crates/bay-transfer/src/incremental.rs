@@ -244,13 +244,43 @@ fn capture(
         delta_bytes: sealed.bytes,
         delta_sha256: format!("{:x}", sealed.hash.finalize()),
     };
-    let file = output.publish_open(file)?;
-    let revision = file.metadata()?;
-    if revision.len() != receipt.delta_bytes {
+    let staged = file.as_file().metadata()?;
+    if staged.len() != receipt.delta_bytes {
         return Err(Error::BackupChanged);
     }
-    crate::PublishedBackup { file, revision }.check_path(dest)?;
+    publish_checked(output, file, dest, staged, Some(&receipt.delta_sha256))?;
     Ok(receipt)
+}
+
+fn publish_checked(
+    output: storage::Output,
+    staged: tempfile::NamedTempFile,
+    dest: &Path,
+    initial: std::fs::Metadata,
+    expected: Option<&str>,
+) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let mut file = output.publish_open(staged)?;
+    let revision = file.metadata()?;
+    // Publishing changes ctime. Compare the content stamp across the
+    // rename, then use the complete published revision for the path check.
+    if initial.len() != revision.len()
+        || initial.modified()? != revision.modified()?
+        || initial.mode() != revision.mode()
+    {
+        return Err(Error::BackupChanged);
+    }
+    // A same-length overwrite can preserve mtime. Bind the receipt to
+    // the published bytes, not just the metadata observed after rename.
+    if let Some(pin) = expected {
+        file.rewind()?;
+        let mut hash = Sha256::new();
+        let count = io::copy(&mut (&file).take(initial.len()), &mut hash)?;
+        if count != initial.len() || format!("{:x}", hash.finalize()) != pin {
+            return Err(Error::BackupChanged);
+        }
+    }
+    crate::PublishedBackup { file, revision }.check_path(dest)
 }
 
 // Drain literal runs directly from authenticated frames. An untrusted length
@@ -287,7 +317,8 @@ pub fn materialize_incremental(
     delta: &Path,
     dest: &Path,
     delta_sha256: Option<&str>,
-) -> Result<()> {
+    receipt: bool,
+) -> Result<Option<crate::BackupReceipt>> {
     let key = storage::key(key)?;
     let mut pinned = delta_sha256
         .map(|pin| crate::pinned_wire(delta, pin))
@@ -332,10 +363,22 @@ pub fn materialize_incremental(
         wire.check_digest(pin)?;
     }
     full.finish()?;
+    let staged = file.as_file().metadata()?;
     file.rewind()?;
-    let reader = Reader::new(&mut file, &key)?;
-    if workspace::receive(reader, None)?.projects != inventory.projects {
+    let mut wire = Wire {
+        file: &mut file,
+        hash: Sha256::new(),
+    };
+    let input: &mut dyn Read = if receipt { &mut wire } else { wire.file };
+    let verified = workspace::receive(Reader::new(input, &key)?, None)?;
+    if verified.projects != inventory.projects {
         return Err(Error::Base);
     }
-    output.publish(file)
+    let result = receipt.then(|| crate::BackupReceipt {
+        verified,
+        backup_sha256: format!("{:x}", wire.hash.finalize()),
+    });
+    let pin = result.as_ref().map(|r| r.backup_sha256.as_str());
+    publish_checked(output, file, dest, staged, pin)?;
+    Ok(result)
 }
