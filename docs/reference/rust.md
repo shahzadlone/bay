@@ -2976,7 +2976,7 @@ Unlike `peer channels`, this settles custody. Lock contention alone skips a peer
 
 In `bay -i`, **o** inspects policies only. For a stopped Bay, use **O** or **:peer queue** and read the consequences before pressing **Y**. Only then does Bay run the local pending check. The screen lists unavailable peers first, then directions, exchange IDs and UTC deadlines. An incomplete queue is not an all-clear.
 
-Each offer shows a **Private preview** command with the selected Bay's `--id`, the other Bay and the exchange ID. Run it separately in a private host terminal under the same registry. The final `-n` asks for review without approval; unlike the queue, this can display sensitive content. Checking the queue never releases or accepts an offer. The plain console remains read-only: use the explicit CLI command for this check.
+Each offer shows a **Private preview** command with the selected Bay's `--id`, the other Bay and the exchange ID. For incoming files, the queue distinguishes a private Draft from a Live host write. For Live changes it warns about possible replacement or deletion based on the channel, **not** by opening the payload. Run the preview separately in a private host terminal under the same registry to see the exact operation. The final `-n` asks for review without approval; unlike the queue, this can display sensitive content. Checking the queue never releases or accepts an offer. The plain console remains read-only: use the explicit CLI command for this check.
 
 ### Compare a checkpoint file without sending it
 

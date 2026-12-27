@@ -26,7 +26,7 @@ struct Offer {
 }
 
 impl Queue {
-    fn display(&self) -> String {
+    fn display(&self, live: bool) -> String {
         let mut body = format!("Bay: {}\n", self.workspace);
         if !self.unavailable.is_empty() {
             body.push_str("Incomplete. Check busy peers and approvals.\n");
@@ -62,6 +62,13 @@ impl Queue {
                 offer.kind.escape_default()
             )
             .unwrap();
+            if matches!(action, "accept-change" | "accept-file") {
+                body.push_str(match (live, action) {
+                    (false, _) => "Accept into private Draft only.\n",
+                    (true, "accept-change") => "Live: confirmation can create, replace or delete a HOST file. Stop external writers first.\n",
+                    (true, _) => "Live: confirmation adds a HOST file. Stop external writers first.\n",
+                });
+            }
             if offer.kind == "checkpoint-ref.v1" && action == "receive" {
                 body.push_str("Optional: compare against a local checkpoint before receipt.\n");
             }
@@ -108,6 +115,9 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
             )
         })?;
     let queue: Queue = serde_json::from_value(snapshot)?;
-    pager("Peer queue", &queue.display())?;
+    pager(
+        "Peer queue",
+        &queue.display(cfg.workspace.original().is_some()),
+    )?;
     Ok(String::new())
 }
