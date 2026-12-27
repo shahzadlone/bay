@@ -113,6 +113,120 @@ impl Pair {
 }
 
 #[test]
+fn pause_blocks_both_sides_and_clearing_does_not_revive_old_offers() -> Result<()> {
+    for sender in [true, false] {
+        let pair = Pair::new();
+        let (id, release) = pair.prepare();
+        let (pending, token) = pair.prepare();
+        pair.act(pair.a, Action::Release(id, Some(&release)), 101)?;
+        let actor = if sender { pair.a } else { pair.b };
+        let ws = pair.ws(actor);
+        let control = |verb| pause::control(pair.root.path(), &ws, verb);
+        let lock = store::lock(&ws)?;
+        assert!(matches!(control("pause"), Err(Error::Busy)));
+        drop(lock);
+        assert_eq!(control("pause-status")?["paused"], false);
+        for _ in 0..2 {
+            assert_eq!(control("pause")?["paused"], true);
+        }
+        assert!(matches!(pair.channels(actor), Err(Error::Paused)));
+        assert!(matches!(
+            pair.act(pair.b, Action::Receive(id, None), 102),
+            Err(Error::Paused)
+        ));
+        assert!(matches!(
+            pair.act(pair.a, Action::Release(pending, Some(&token)), 102),
+            Err(Error::Paused)
+        ));
+        assert!(matches!(control("unpause"), Err(Error::StillConfigured)));
+        let policy = if sender {
+            policy(pair.b, "out", "out", 2048, 120)
+        } else {
+            policy(pair.a, "in", "in", 1024, 60)
+        };
+        pair.configure(actor, 2, &policy);
+        assert!(matches!(control("unpause"), Err(Error::StillConfigured)));
+        pair.configure(actor, 3, "");
+        assert_eq!(control("unpause")?["paused"], false);
+        pair.configure(actor, 4, &policy);
+        assert!(matches!(
+            pair.act(pair.b, Action::Receive(id, None), 103),
+            Err(Error::Replay)
+        ));
+        assert!(matches!(
+            pair.act(pair.a, Action::Release(pending, Some(&token)), 103),
+            Err(Error::Replay)
+        ));
+        let fresh = pair.act(
+            pair.a,
+            Action::Note {
+                channel: "review",
+                text: Zeroizing::new("fresh".into()),
+            },
+            104,
+        )?;
+        assert_ne!(fresh["exchange_id"], id.to_string());
+    }
+    Ok(())
+}
+
+#[test]
+fn pause_before_first_exchange_fences_an_old_policy_after_unpause() -> Result<()> {
+    let pair = Pair::new();
+    let root = pair.root.path();
+    let ws = pair.ws(pair.a);
+    pause::control(root, &ws, "pause")?;
+    assert!(matches!(
+        device::transact(
+            root,
+            &ws,
+            &["identity".into()],
+            &[],
+            || Ok(10),
+            || unreachable!()
+        ),
+        Err(Error::Paused)
+    ));
+    assert!(!root.join("peers").exists());
+    pair.configure(pair.a, 2, "");
+    for _ in 0..2 {
+        pause::control(root, &ws, "unpause")?;
+    }
+    pair.configure(pair.a, 1, &policy(pair.b, "out", "out", 2048, 120));
+    assert!(matches!(pair.note(NOTE), Err(Error::Rollback)));
+    Ok(())
+}
+
+#[test]
+fn pause_survives_failed_cleanup_and_a_damaged_marker_still_denies() -> Result<()> {
+    let pair = Pair::new();
+    pair.prepare();
+    let ws = pair.ws(pair.a);
+    let root = pair.root.path();
+    let authority = root.join("peers/authority");
+    fs::rename(&authority, root.join("saved"))?;
+    assert!(matches!(
+        pause::control(root, &ws, "pause"),
+        Err(Error::PauseCleanup)
+    ));
+    assert_eq!(pause::control(root, &ws, "pause-status")?["paused"], true);
+    fs::rename(root.join("saved"), &authority)?;
+    pause::control(root, &ws, "pause")?;
+    assert!(matches!(pair.note(NOTE), Err(Error::Paused)));
+    pair.configure(pair.a, 2, "");
+    put(&ws.join("peer.pause"), b"damaged");
+    assert!(matches!(
+        pause::control(root, &ws, "unpause"),
+        Err(Error::Custody)
+    ));
+    assert!(matches!(
+        Endpoint::load(&ws, pair.a, OWNER),
+        Err(Error::Paused)
+    ));
+    Ok(())
+}
+
+#[test]
 fn every_ceiling_pair_in_both_directions_and_per_channel() {
     let p = Pair::new();
     let directions = ["none", "in", "out", "both"];

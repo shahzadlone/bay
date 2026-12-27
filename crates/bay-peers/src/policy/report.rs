@@ -106,6 +106,7 @@ impl Peers {
                 Endpoint::load(&ws, peer, owner)
             }
         };
+        crate::pause::admit(&base.join(id.to_string()))?;
         let mut report = Channels {
             workspace: id,
             generation,

@@ -6,6 +6,7 @@ mod change;
 mod exchange;
 mod files;
 pub use files::{Acceptance, accept_change, accept_file, import_receipt};
+mod pause;
 mod policy;
 mod projection;
 pub use projection::{Projection, projection};
@@ -62,6 +63,16 @@ pub enum Error {
     PollOutput(uuid::Uuid),
     #[error("conflicting signed responses for the same request; no replacement accepted")]
     Conflict,
+    #[error("peer communication paused; check bay peer pause-status at each endpoint")]
+    Paused,
+    #[error(
+        "peer pause recorded; custody cleanup unconfirmed. Repair peer storage and repeat bay peer pause"
+    )]
+    PauseCleanup,
+    #[error(
+        "to clear the pause, approve direction none with no peer channels first; previous grants cannot resume"
+    )]
+    StillConfigured,
     #[error("peer channel not permitted at both endpoints")]
     Denied,
     #[error("peer size, item or rate limit exceeded")]
@@ -402,6 +413,13 @@ impl<'a> Host<'a> {
 
 /// `args` starts with `peer`; the CLI resolves and removes the acting --id.
 pub fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+    if let [_, verb] = args {
+        if matches!(verb.as_str(), "pause" | "pause-status" | "unpause") {
+            let result = pause::control(root, ws, verb)?;
+            writeln!(io::stdout().lock(), "{result}")?;
+            return Ok(());
+        }
+    }
     // Read bounded standard input before taking either workspace lock. The
     // note never appears in command arguments, subprocesses or diagnostics.
     let (peer, action) = parse(args, io::stdin().lock())?;

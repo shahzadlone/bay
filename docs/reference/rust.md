@@ -3916,6 +3916,31 @@ In `bay -i`, **o** inspects policies only. For a stopped Bay, use **O** or **:pe
 
 Each offer shows a **Private preview** command with the selected Bay's `--id`, the other Bay and the exchange ID. For incoming files, the queue distinguishes a private Draft from a Live host write. For Live changes it warns about possible replacement or deletion based on the channel, **not** by opening the payload. Run the preview separately in a private host terminal under the same registry to see the exact operation. The final `-n` asks for review without approval; unlike the queue, this can display sensitive content. Checking the queue never releases or accepts an offer. The plain console remains read-only: use the explicit CLI command for this check.
 
+### Pause all peer communication for one Bay
+
+On the trusted host, stop the selected Bay first. Run
+`bay peer pause --id UUID` to block new local offers, imports, transforms
+and device status exchanges in both directions. No confirmation or
+contact with another device is needed. This also retires this endpoint's
+outstanding offers, requests and cached answers in the local journal.
+It **cannot recall** a released message or stop bytes already in flight.
+It does not stop an agent, revoke Internet routes or change the other
+device's policy. Don't use an older controller that ignores the pause.
+
+`bay peer pause-status --id UUID` checks the local block only. If busy,
+finish the conflicting operation and retry; don't assume a pause was
+installed. If output was lost or journal cleanup failed, check the
+marker with `pause-status`, repair storage if needed and repeat `pause`.
+Do not remove files manually.
+
+To start over, remove the channel entries and set `[peers]` to
+`direction = "none"` in private preferences. Review and confirm
+`bay config refresh --id UUID -n` with the usual separate `--confirm`
+step. Then run `bay peer unpause --id UUID`. Clearing the block records
+the disabled revision, even if this creates the first peer journal.
+It cannot restore old permissions or messages. Review any new channels
+separately at both ends.
+
 ### Compare a checkpoint file without sending it
 
 Use `checkpoint-ref.v1` between two stopped local Drafts. Both operators

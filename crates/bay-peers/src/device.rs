@@ -333,12 +333,14 @@ fn process(
     if endpoint.as_ref().is_ok_and(|e| e.original.is_some()) {
         return Err(Error::Denied);
     }
-    let mut state = if store::exists(&root.join("peers"))? {
-        Store::open(root, &owner)?
-    } else if args == ["identity"] && endpoint.is_ok() {
-        Store::create(root, &owner)?
+    let (mut state, endpoint) = if store::exists(&root.join("peers"))? {
+        (Store::open(root, &owner)?, endpoint)
     } else {
-        return Err(Error::Identity);
+        let approved = endpoint?;
+        if args != ["identity"] {
+            return Err(Error::Identity);
+        }
+        (Store::create(root, &owner)?, Ok(approved))
     };
     let start = clock()?;
     state.journal.advance(start)?;

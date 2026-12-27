@@ -78,7 +78,7 @@ pub(crate) fn owner(root: &Path) -> Result<String> {
     Ok(owner.to_owned())
 }
 
-fn publish(dir: &Path, name: &str, bytes: &[u8], replace: bool) -> Result<()> {
+pub(crate) fn publish(dir: &Path, name: &str, bytes: &[u8], replace: bool) -> Result<()> {
     let mut file = tempfile::Builder::new()
         .prefix(".staged-")
         .tempfile_in(dir)?;

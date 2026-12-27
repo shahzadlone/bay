@@ -258,6 +258,7 @@ where
 
 impl Endpoint {
     pub fn load(dir: &Path, id: Uuid, owner: &str) -> Result<Self> {
+        crate::pause::admit(dir)?;
         let endpoint = Self::snapshot(dir, id, owner)?;
         // A disabled Live policy is inspectable, not an exchange endpoint.
         if endpoint.original.is_some() && endpoint.peers.direction != Direction::In {
@@ -266,7 +267,7 @@ impl Endpoint {
         Ok(endpoint)
     }
 
-    fn snapshot(dir: &Path, id: Uuid, owner: &str) -> Result<Self> {
+    pub(crate) fn snapshot(dir: &Path, id: Uuid, owner: &str) -> Result<Self> {
         if store::exists(&dir.join("updating"))?
             || store::exists(&dir.join("transfer.hold"))?
             || store::exists(&dir.join("scope"))?

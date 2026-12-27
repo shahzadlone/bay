@@ -6,6 +6,18 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Local peer pause (Partial).** Linux debug
+`7b3122fb0bfceb09609cf734af3a634c859bcae890152d5f6c1b3f56bd46e1aa`.
+61 peer cases plus the separate real PINC/Vera bridge test, both Live
+and Draft file imports and the peer queue PTY passed. A synthetic CLI
+pair checked that pausing one endpoint leaves the other unpaused;
+identity and premature unpause refused, clearing after approved channel
+removal succeeded. Covered prior-generation rollback before first use,
+both sides of private and staged offers, pending device questions,
+receipts, damaged marker, busy workspace and interrupted journal cleanup.
+No claim of remote recall, operator authentication or stopping an
+already dispatched packet.
+
 **W4 · Shared charge and cap (Partial).** Linux debug
 `9593430d98dbdd6e25c2e172b6c8cc87b9adde6ade2fce552fa02ac15d72dd63`.
 `rust-resources.py` in ordinary delegation and with `--require-memory`

@@ -150,6 +150,34 @@ fn refused_poll_fences_the_withdrawn_revision_before_contact() -> Result<()> {
 }
 
 #[test]
+fn local_pause_retires_outstanding_device_questions_and_receipts() -> Result<()> {
+    let link = Link::new();
+    let prior = config(&identity(&link.sender), "in", 60);
+    let first = link.ask();
+    let second = link.ask();
+    let accepted = link.call("answer", &first, 11, || Status::Clean)?;
+    let delayed = link.call("answer", &second, 11, || Status::Dirty)?;
+    link.accept(&accepted, 12)?;
+    let p = &link.receiver;
+    let ws = p.ws(p.a);
+    pause::control(p.root.path(), &ws, "pause")?;
+    assert!(matches!(link.accept(&delayed, 13), Err(Error::Paused)));
+    assert!(matches!(
+        link.call("receipt", &accepted, 13, || unreachable!()),
+        Err(Error::Paused)
+    ));
+    p.configure(p.a, 3, "");
+    pause::control(p.root.path(), &ws, "unpause")?;
+    p.configure(p.a, 4, &prior);
+    assert!(matches!(link.accept(&delayed, 14), Err(Error::Replay)));
+    assert!(matches!(
+        link.call("receipt", &accepted, 14, || unreachable!()),
+        Err(Error::Replay)
+    ));
+    Ok(())
+}
+
+#[test]
 fn lost_answer_is_identical_and_can_be_consumed_only_once() {
     let link = Link::new();
     let question = link.ask();
