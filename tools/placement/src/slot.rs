@@ -19,6 +19,23 @@ enum State {
     Revoked,
 }
 
+impl State {
+    fn valid(self, job: Job) -> bool {
+        let issued = |lease: Lease| lease.job == job && (1..=2).contains(&lease.epoch);
+        match self {
+            // Free(1) exists only in memory. A stored free slot always
+            // follows retirement, and Free(3) is permanently exhausted.
+            Self::Free(next) => (2..=3).contains(&next),
+            Self::Running(lease) => issued(lease),
+            Self::Ready(grade) => {
+                issued(grade.lease)
+                    && grade.passed == CASES.map(|(number, estimate)| number.isqrt() == estimate)
+            }
+            Self::Revoked => true,
+        }
+    }
+}
+
 struct Slot<'a> {
     root: &'a Path,
     lock: File,
@@ -33,13 +50,14 @@ impl<'a> Slot<'a> {
         flock(&lock, FlockOperation::NonBlockingLockExclusive).map_err(io::Error::from)?;
         let record = root.join("slot");
         let state = if resume {
-            let (saved, state): (Job, State) = serde_json::from_reader(File::open(record)?)?;
-            if saved != job {
+            let (saved, state): (Job, State) = crate::journal::read(&record)?;
+            if saved != job || !state.valid(job) {
                 return Err(Error::Protocol);
             }
             state
         } else {
-            if record.try_exists()? {
+            if !matches!(record.symlink_metadata(), Err(err) if err.kind() == io::ErrorKind::NotFound)
+            {
                 return Err(Error::Protocol);
             }
             State::Free(1)
@@ -180,6 +198,50 @@ pub(super) fn run(resume: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_refuses_impossible_restart_records_without_reinitializing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let job = [255; 32];
+        let lease = Lease { job, epoch: 2 };
+        for state in [
+            State::Free(0),
+            State::Free(1),
+            State::Free(4),
+            State::Running(Lease {
+                epoch: 255,
+                ..lease
+            }),
+            State::Running(Lease {
+                job: [0; 32],
+                ..lease
+            }),
+            State::Ready(Grade {
+                lease,
+                passed: [true; 4],
+            }),
+        ] {
+            let path = root.join("slot");
+            let data = serde_json::to_vec(&(job, state)).unwrap();
+            std::fs::write(&path, &data).unwrap();
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+                .unwrap();
+            assert!(Slot::open(root, job, true).is_err());
+            assert!(Slot::open(root, job, false).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), data);
+        }
+        std::fs::remove_file(root.join("slot")).unwrap();
+        let mut slot = Slot::open(root, job, false).unwrap();
+        slot.store(State::Free(3)).unwrap();
+        drop(slot);
+        let mut slot = Slot::open(root, job, true).unwrap();
+        assert_eq!(
+            slot.handle(Request::Retire(lease)).unwrap(),
+            Reply::Retired(lease)
+        );
+        assert_eq!(slot.handle(Request::Reserve(lease)).unwrap(), Reply::Denied);
+    }
 
     #[test]
     fn pressure_and_expired_reservations_never_start_work() {

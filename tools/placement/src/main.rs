@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 mod coordinator;
 mod decision;
+mod journal;
 mod link;
 mod slot;
 mod worker;

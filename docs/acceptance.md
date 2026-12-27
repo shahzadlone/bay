@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**X4 · Placement journal recovery (Partial).** Linux lab binary
+`9ec8953034a235746b05da42b33500d83064ef958652158e83e00accb9ecf881`.
+From `tools/placement`, `cargo +nightly-2026-08-20 test --offline --locked
+--features vm-lab` passed all six cases; build, Clippy and Dylint passed.
+Tested the 512-byte boundary, unsafe files, invalid initial and exhausted
+epochs, conflicting worker results, interrupted execution, revoke and
+duplicate decisions. No guest reboot, external device or placement of
+user work. No rollback protection against valid older local evidence.
+
 **W3 · Account scope identity (Partial).** Linux debug
 `3b8787d4023a2b59ed106b0939c461efdbd627d2552e0aecabe9bc2321dc9b41`.
 Broker `account`, CLI Draft `account_grants`, Clippy and Dylint passed.

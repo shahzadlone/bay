@@ -19,7 +19,7 @@ fn commit(root: &Path, grade: Grade) -> Result<()> {
 }
 
 fn recover(root: &Path, expected: Grade) -> Result<Grade> {
-    let recorded = serde_json::from_reader(File::open(root.join("decision"))?)?;
+    let recorded: Grade = crate::journal::read(&root.join("decision"))?;
     if recorded != expected {
         return Err(Error::Protocol);
     }
