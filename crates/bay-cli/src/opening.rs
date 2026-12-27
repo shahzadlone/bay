@@ -398,11 +398,72 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
         return show(root);
     }
     let args = Args::try_parse_from(args)?;
-    let registry = store::lock(root)?;
+    let mut registry = store::lock(root)?;
+    let mut review = review_default(root, owner, &args, &registry)?;
+    let Some(confirm) = args.confirm.as_deref() else {
+        drop(registry);
+        return actions::output(
+            &serde_json::json!({"plan_id":review.plan,"opening":review.receipt}),
+        );
+    };
+    require!(confirm == review.plan, "default review expired");
+    let mut guards = Vec::with_capacity(review.signers.len());
+    if !review.signers.is_empty() {
+        drop(registry);
+        for (ws, cfg, expected) in &review.signers {
+            require!(
+                crate::operator::settings(root, ws, cfg, "default", confirm)? == Some(*expected),
+                "Default signer changed. Review again."
+            );
+        }
+        registry = store::lock(root)?;
+        for (ws, _, _) in &review.signers {
+            guards.push(store::DirectoryLock::Shared.acquire(ws)?);
+            crate::runtime::require_custody(ws)?;
+        }
+        let current = review_default(root, owner, &args, &registry)?;
+        require!(
+            current.plan == confirm && current.signers == review.signers,
+            "default review expired"
+        );
+        review = current;
+    }
+    review.publish()?;
+    drop(guards);
+    drop(registry);
+    actions::committed(
+        &review.receipt,
+        "Folder default changed but output failed. Check bay default --show; do not repeat confirmation.",
+    )
+}
+
+struct DefaultReview {
+    file: PathBuf,
+    next: Option<Choice>,
+    receipt: serde_json::Value,
+    plan: String,
+    signers: Vec<(PathBuf, Config, [u8; 32])>,
+}
+
+impl DefaultReview {
+    fn publish(&self) -> Result<()> {
+        let dir = self.file.parent().unwrap();
+        if let Some(choice) = &self.next {
+            store::dir(dir)?;
+            store::put(&self.file, &serde_json::to_vec(choice)?)?;
+        } else {
+            fs::remove_file(&self.file)?;
+            File::open(dir)?.sync_all()?;
+        }
+        Ok(())
+    }
+}
+
+fn review_default(root: &Path, owner: &str, args: &Args, registry: &File) -> Result<DefaultReview> {
     let folder = std::env::current_dir()?.canonicalize()?;
     let (file, prior) = record(root, &folder)?;
-    let mut candidates = Vec::new();
     let mut next = None;
+    let mut affected = Vec::new();
     for ws in store::workspaces(root)? {
         let cfg = config::load(root, &ws)?;
         if cfg.workspace.binding.as_ref() != Some(&folder) {
@@ -426,7 +487,7 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
                 id: cfg.id,
             });
         }
-        candidates.push((cfg.id, cfg.name, cfg.generation));
+        affected.push((ws, cfg));
     }
     if !args.clear {
         require!(
@@ -434,7 +495,7 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
             "run bay default in the exact bound directory of the selected Draft"
         );
         require!(
-            !bay_core::list_locked(&registry)?
+            !bay_core::list_locked(registry)?
                 .iter()
                 .any(|vm| vm.phase != "retired"
                     && !vm.binding.is_empty()
@@ -446,20 +507,32 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
         prior != next,
         "opening default already matches this selection"
     );
-    let receipt = serde_json::json!({"directory":folder,"owner":owner,"previous":prior,"next":next,"bindings":candidates,
+    let mut signatures = Vec::new();
+    let mut signers = Vec::new();
+    let candidates = affected
+        .iter()
+        .map(|(_, cfg)| (cfg.id, &cfg.name, cfg.generation))
+        .collect::<Vec<_>>();
+    let mut receipt = serde_json::json!({"directory":folder,"owner":owner,"previous":prior,"next":next,"bindings":candidates,
         "effect":"Select only bare bay or bay open. No changes to workspace files, entries or exchange authority."});
-    let plan = config::digest(&("opening-default-v1", &receipt))?;
-    let Some(confirm) = args.confirm else {
-        return actions::output(&serde_json::json!({"plan_id":plan,"opening":receipt}));
-    };
-    require!(confirm == plan, "default review expired");
-    let dir = file.parent().unwrap();
-    if let Some(choice) = next {
-        store::dir(dir)?;
-        store::put(&file, &serde_json::to_vec(&choice)?)?;
-    } else {
-        fs::remove_file(&file)?;
-        File::open(dir)?.sync_all()?;
+    let sole = affected.len() == 1;
+    for (ws, cfg) in affected {
+        if !sole && !prior.iter().chain(&next).any(|choice| choice.id == cfg.id) {
+            continue;
+        }
+        if let Some(public) = crate::operator::settings_signer(root, cfg.id)? {
+            use sha2::{Digest, Sha256};
+            signatures.push(serde_json::json!({"workspace":cfg.id,"sha256":format!("{:x}",Sha256::digest(public))}));
+            signers.push((ws, cfg, public));
+        }
     }
-    actions::output(&receipt)
+    receipt["signatures"] = serde_json::Value::Array(signatures);
+    let plan = config::digest(&("opening-default-v2", &receipt))?;
+    Ok(DefaultReview {
+        file,
+        next,
+        receipt,
+        plan,
+        signers,
+    })
 }

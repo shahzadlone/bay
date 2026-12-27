@@ -316,6 +316,17 @@ Before approving OMP or Pi, check the `Checkpoints` line for conversation, attac
 
 The `Enrollment review:` value on stderr binds the proposed UUID, registry storage, source root and digest, resolved settings, their displayed origins and imported executable paths and digests. Repeat the same arguments, replacing `-n --inventory` with `--confirm VALUE`. Even moving an unchanged setting from built-ins to registry defaults can require another review. Regenerate earlier preview tokens. After a lost reply, check the UUID before the colon with `bay status --id UUID`; the approval cannot recreate a quarantined or purged registration. `--yes` skips review and does **not** bind an earlier preview.
 
+**Who approves a folder default?** Review `opening.signatures` in the
+preview. Each still-bound previous or proposed selection with a Settings
+key signs the same plan separately, in UUID order. This includes a sole
+binding that would become the implicit choice on clearing. An unrelated
+sibling or a workspace no longer bound here does not sign. Confirming
+a default never signs a launch. If bindings or signers change during
+approval, preview again. Signed selections also require the affected
+signers' workspaces to be available at publication. Finish a pending
+transfer or settings update first. After a lost receipt use
+`bay default --show`.
+
 **Which Bay would open here?** `bay default --show` reports folder
 selection without starting a runtime or asking to create a Bay. `folder`
 and `bindings` show the nearest native shortcuts, including their approved

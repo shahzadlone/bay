@@ -201,6 +201,64 @@ def administer(bay, base, env, run, console, openssl, ident, races):
     print('Operator keys: concurrent changes excluded during Trial launch and grant publication')
 
 
+def defaults(bay, base, env, run, console, openssl):
+    folder = base / 'choices'
+    folder.mkdir()
+    root = Path(env['BAY_HOME'])
+    names = {}
+    for name in ('operator', 'second'):
+        uid = run('enroll', 'choice-' + name, '--empty', '--bind', folder, '--yes')
+        names[uid] = name
+        (root / f'{uid}.operator-settings.pem').write_bytes((base / f'{name}.pub').read_bytes())
+    first, second = names
+
+    def request(*args, fail=False):
+        proc = subprocess.run([bay, 'default', *args], env=env, cwd=folder, stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=5)
+        assert proc.returncode == int(fail), proc.stderr
+        if not fail:
+            return json.loads(proc.stdout)
+
+    def choose(target, expected, case=None):
+        args = ['--id', target] if target else ['--clear']
+        preview = request(*args, '-n')
+        order = [row['workspace'] for row in preview['opening']['signatures']]
+        assert order == sorted(expected)
+        command = [*args, '--confirm', preview['plan_id']]
+        request(*command, fail=True)
+        ui = console(bay, folder, env, *command, command='default')
+        try:
+            for index, uid in enumerate(order):
+                frame = ui.step(None, b'Signature (hex)')
+                text = next(line for line in frame.splitlines() if line.startswith(b'bay-settings-v1:'))
+                assert text.split(b':')[2] == uid.encode()
+                assert f":default:{preview['plan_id']}:".encode() in text
+                (base / 'message').write_bytes(text)
+                key = names[uid]
+                if index == 1 and case == 'wrong':
+                    key = names[order[0]]
+                if index == 1 and case == 'changed':
+                    run('enroll', 'choice-third', '--empty', '--bind', folder, '--yes')
+                if index == 1 and case == 'held':
+                    (root / 'workspaces' / order[0] / 'transfer.hold').write_text('held')
+                signature = openssl('pkeyutl', '-sign', '-rawin', '-inkey', key, '-in', 'message')
+                ui.send(signature.hex().encode() + b'\r')
+            assert ui.process.wait(5) == int(bool(case))
+        finally:
+            ui.abort()
+            if case == 'held':
+                (root / 'workspaces' / order[0] / 'transfer.hold').unlink(missing_ok=True)
+        assert request('--show')['selected'] == (first if case else target)
+
+    choose(first, [first])
+    choose(second, names, 'wrong')
+    choose(second, names, 'held')
+    choose(second, names, 'changed')
+    choose(second, names)
+    choose(None, [second])
+    print('Signed folder defaults: previous and new signers, wrong second key, concurrent binding, clear passed')
+
+
 def pairing(bay, base, env, interactive, public):
     """Two disposable registries. Only signed status packets cross the boundary."""
     sender, receiver = (dict(env, BAY_HOME=str(base / name)) for name in ('sender', 'receiver'))
@@ -598,6 +656,7 @@ def exercise(bay, base, races):
         gate = scoped
         assert json.loads(run('plan', sibling))['operator']['settings']['state'] == 'off'
         administer(bay, base, env, run, console, openssl, sibling, races)
+        defaults(bay, base, env, run, console, openssl)
         for option, expected in [(['--public-key', base / 'operator.pub'], 'configured'), (['--disable'], 'off')]:
             args = ['operator', 'start', '--id', sibling, *option]
             command = [*args, '--confirm', json.loads(run(*args, '-n'))['plan_id']]

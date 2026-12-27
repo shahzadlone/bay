@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**X1/W4 · Signed opening defaults (Partial).** Linux debug
+`f75f7f0b5d50e78d529622a1d1a7abe722afb7af9c3330c5ff15dec394fdec3a`.
+Six shortcut regressions and `scripts/rust-operator.py --races`
+passed. Two separate keys approved redirection. Wrong second signature,
+a new sibling and a late transfer hold on the first signer left the
+old default selected. Clearing restored ambiguity. One host account.
+
 **X1 · Operator key recovery (Partial).** Linux x86-64 debug
 `94cd3f7c57724e9054b1a0cfc1a268fca965fd02963045f0caf66631b5636d2f`.
 `scripts/rust-operator.py --races` exercised install and removal with
