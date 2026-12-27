@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**W1 · Portable Git seed (Partial).** Debug host
+`383b1b975f4c361f42110b381eeb8d5b2279d740db24908329f65a93aa955f8f`
+passed `scripts/rust-clone.py --interrupt` under a delegated scope.
+Two independent disposable registries on one Linux host used the same
+seed with different workspace UUIDs and route names. Wrong URL, changed
+commit, unknown version, extra credential field, non-private file, missing
+grant and first-registry approval were refused without upstream requests.
+After fresh review, both SHA-1 and SHA-256 checkouts matched offline.
+No private history, permission, login or offline Git objects travel in
+the recipe. This did not test a second physical machine.
+
 **W1/W5 · Offline clone verification (Partial).** Debug host
 `8916f36b41bf892f81d9a1f696f35790d207031b7aefe4fdbed875fa093b72db`
 with `scripts/rust-clone.py --interrupt` in a delegated scope. Discard

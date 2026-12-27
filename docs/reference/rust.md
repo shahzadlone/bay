@@ -1379,6 +1379,32 @@ Revoke the fetch grant even on failure. Ordinary runs retain
 access until withdrawal or expiry. Git's `origin` uses the local broker
 address, not an upstream credential.
 
+**Rebuild in another registry.** Save the preview's `review.recipe_toml`
+as a private host file (0600). It contains only `version = 1`, the
+canonical upstream `url` and the full `commit`. Treat the URL as private.
+This is a separate file from a tool recipe. It contains no credentials,
+permissions, conversations, local edits or Git objects. For example, to
+extract it from a saved preview on a trusted host:
+
+```sh
+(umask 077; set -C; jq -er '.review.recipe_toml' < clone-review.json > seed.toml)
+```
+
+Enroll another empty Process Draft and separately approve a fetch route
+to the exact same repository. The local route name may differ. Review
+the new workspace and authorization; the original approval cannot move.
+
+```sh
+bay clone --id second --route freshgit --recipe seed.toml -n
+read -r new_review
+bay clone --id second --route freshgit --recipe seed.toml --confirm "$new_review"
+bay policy revoke freshgit --id second
+```
+
+If the upstream default branch has moved, Bay will not silently substitute
+its new tip. Use a verified backup to recover the older state or review a
+new commit. A seed file is not an offline backup.
+
 **Beginning is empty** in this flow. Installing the clone does not open
 the Bay or create a checkpoint. Save and pin the clone before working;
 an ordinary rolling save can expire.

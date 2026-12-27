@@ -543,6 +543,11 @@ impl GitFetch {
         })
     }
 
+    /// Canonical upstream for host review, not the in-sandbox relay address.
+    pub fn upstream(&self) -> &str {
+        &self.url
+    }
+
     pub fn local_url(&self) -> Result<String> {
         let route = self.policy.route(&self.name)?;
         Ok(format!(

@@ -3,8 +3,19 @@ use super::{Config, File, Path, Result, Scope, Stdio, batch, config, durability,
 use crate::{actions, store, trial};
 use bay_broker::GitFetch;
 use clap::Parser;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
+
+/// Portable intent, never authentication, a workspace ID or a launch command.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Seed {
+    version: u8,
+    url: String,
+    commit: String,
+}
 
 #[derive(Parser)]
 #[command(name = "bay clone", no_binary_name = true)]
@@ -13,8 +24,10 @@ struct Options {
     route: Option<String>,
     #[arg(long, conflicts_with_all = ["route", "dry_run", "confirm"])]
     verify: bool,
-    #[arg(long)]
-    commit: String,
+    #[arg(long, required_unless_present = "recipe")]
+    commit: Option<String>,
+    #[arg(long, conflicts_with_all = ["commit", "verify"], requires = "route")]
+    recipe: Option<PathBuf>,
     #[arg(
         short = 'n',
         long,
@@ -104,10 +117,21 @@ fn checkout(
 
 pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let options = Options::try_parse_from(args)?;
+    let seed = options
+        .recipe
+        .as_ref()
+        .map(|path| -> Result<Seed> { Ok(toml::from_str(&store::read(path)?)?) })
+        .transpose()?;
+    let commit = match &seed {
+        Some(seed) => seed.commit.as_str(),
+        None => options
+            .commit
+            .as_deref()
+            .expect("clap requires --commit or --recipe"),
+    };
     require!(
-        matches!(options.commit.len(), 40 | 64)
-            && options
-                .commit
+        matches!(commit.len(), 40 | 64)
+            && commit
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
         "expected a full lowercase Git commit ID"
@@ -127,7 +151,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         );
         let report = crate::git::observe(ws, None)?;
         require!(
-            report.matches_head(&options.commit) == Some(true),
+            report.matches_head(commit) == Some(true),
             "local HEAD differs or is unavailable; inspect bay status --git before retrying"
         );
         return actions::output(&json!({"workspace":cfg.id,"commit":options.commit,
@@ -135,13 +159,24 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     };
     let target = empty(root, ws, cfg)?;
     let fetch = GitFetch::review(ws, cfg.generation, route)?;
+    if let Some(seed) = &seed {
+        require!(
+            seed.version == 1 && seed.url == fetch.upstream(),
+            "clone recipe version or upstream does not match the approved Git fetch"
+        );
+    }
     for spec in cfg.network.required.iter().flatten() {
         require!(
             spec.split_once(':') == Some((route, "git.fetch")),
             "clone admits only the selected Git fetch; required route {spec} cannot be provided. Review workspace network settings before cloning."
         );
     }
-    let review = json!({"action":"clone","workspace":cfg.id,"name":cfg.name,"generation":cfg.generation,"fetch":fetch,"commit":options.commit,
+    let recipe = toml::to_string(&Seed {
+        version: 1,
+        url: fetch.upstream().into(),
+        commit: commit.into(),
+    })?;
+    let review = json!({"action":"clone","workspace":cfg.id,"name":cfg.name,"generation":cfg.generation,"fetch":fetch,"commit":commit,"recipe_toml":recipe,
         "effect":"Replace only the empty private project with the verified default branch. No submodules, host checkout, launch or checkpoint. Review the files and revoke the grant before opening."});
     let plan = config::digest(&(&review, target, &cfg.owner))?;
     let Some(approval) = &options.confirm else {
@@ -154,7 +189,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     let stage = scratch.payload();
     store::dir(&stage.join("project"))?;
     store::dir(&stage.join("home"))?;
-    let broker = checkout(ws, cfg, &stage, fetch, route, &options.commit)?;
+    let broker = checkout(ws, cfg, &stage, fetch, route, commit)?;
     super::retired(ws)?;
     let staged = stage.join("project");
     let tree = bay_history::fingerprint(&staged)?;
@@ -174,6 +209,6 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     File::open(ws)?.sync_all()?;
     dir.sync_all()?;
     actions::output(
-        &json!({"workspace":cfg.id,"commit":options.commit,"tree_sha256":tree,"plan_id":plan,"phase":"installed","checkpoint_created":false}),
+        &json!({"workspace":cfg.id,"commit":commit,"tree_sha256":tree,"plan_id":plan,"phase":"installed","checkpoint_created":false}),
     )
 }

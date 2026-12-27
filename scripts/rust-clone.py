@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import tomllib
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -203,6 +204,27 @@ def exercise(bay, base, private, fmt, interrupt):
             assert not list(project.iterdir())
             authorize(grant)
         plan = preview(oid)
+        recipe = base / 'seed.toml'
+        text = json.loads(run(*command, oid, '-n'))['review']['recipe_toml']
+        assert tomllib.loads(text) == dict(version=1, url=url, commit=oid)
+        rebuild = [*command[:-1], '--recipe', recipe]
+        before = len(server.requests)
+        for invalid in (text.replace(url, url + '/other'), text.replace('version = 1', 'version = 2'),
+                        text + f'credential = "{marker}"\n'):
+            tomllib.loads(invalid)
+            recipe.write_text(invalid)
+            run(*rebuild, '-n', denied=True)
+        recipe.write_text(text)
+        recipe.chmod(0o644)
+        run(*rebuild, '-n', denied=True)
+        recipe.chmod(0o600)
+        run(*rebuild, '--commit', oid, '-n', denied=True)
+        run(*rebuild, '--verify', denied=True)
+        assert json.loads(run(*rebuild, '-n'))['plan_id'] == plan
+        recipe.write_text(text.replace(oid, mismatch))
+        run(*rebuild, '--confirm', plan, denied=True)
+        recipe.write_text(text)
+        assert len(server.requests) == before
         if restricted:
             # Lose the response, then establish the local result without
             # replaying the reviewed write or contacting the Git service.
@@ -248,6 +270,20 @@ def exercise(bay, base, private, fmt, interrupt):
         assert (project / 'file').read_text() == 'private clone'
         run(bay, 'checkpoint', 'verify', '--all', '--id', wid)
         assert len(server.requests) == before
+
+        env['BAY_HOME'] = str(base / 'fresh')
+        run(bay, 'init')
+        fresh = run(bay, 'enroll', 'second', '--empty', '--network', network, '--yes')
+        assert fresh != wid
+        fresh_clone = [bay, 'clone', '--id', fresh, '--route', 'freshgit', '--recipe', recipe]
+        run(*fresh_clone, '-n', denied=True)
+        authorize([fresh if arg == wid else 'freshgit' if arg == 'readgit' else arg for arg in grant])
+        run(*fresh_clone, '--confirm', plan, denied=True)
+        assert len(server.requests) == before
+        authorize(fresh_clone)
+        run(bay, 'policy', 'revoke', 'freshgit', '--id', fresh)
+        assert json.loads(run(bay, 'clone', '--verify', '--id', fresh, '--commit', oid))['phase'] == 'local_head_matches'
+        assert (base / 'fresh/workspaces' / fresh / 'project/file').read_text() == 'private clone'
         server.shutdown()
     print(fmt, 'review, stale grant, wrong commit, custody hold, emergency stop, controller loss, late file, atomic installation and history passed')
 
