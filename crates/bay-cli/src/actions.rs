@@ -1747,6 +1747,8 @@ pub(crate) fn stopped_at(
     let explaining = matches!(args, [cmd, op, ..] if cmd == "config" && op == "explain");
     let lock = if recovering_settings || refreshing {
         runtime::settings(ws, recovering_settings)
+    } else if args == ["observe"] {
+        runtime::catalog_sample(ws)
     } else if inspecting || bounded_history || managed || explaining || rollback || sampling {
         runtime::inspect_stopped(ws)
     } else if saved_only {

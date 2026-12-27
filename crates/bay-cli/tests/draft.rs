@@ -522,6 +522,56 @@ fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
 }
 
 #[test]
+fn plain_observation_preserves_unrelated_runtime_state_and_checks_live_identity() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let socket = ws.join("control.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    drop(listener);
+    f.ok(&["observe"]);
+    assert!(socket.exists());
+    std::os::unix::fs::symlink(ws.join("absent"), ws.join("original.json")).unwrap();
+    f.bad(&["observe"]);
+    assert_eq!(f.json(&["catalog", "query", "--json"])["cursor"], 1);
+
+    let live = Fixture::new();
+    fs::set_permissions(&live.src, fs::Permissions::from_mode(0o700)).unwrap();
+    let id = live.ok(&[
+        "enroll",
+        "direct",
+        "--from",
+        ".",
+        "--live",
+        "--quiesced",
+        "--yes",
+    ]);
+    live.ok(&["observe"]);
+    live.bad(&["observe", "--barrier"]);
+    live.bad(&["observe", "--git"]);
+    let ws = live.root.join("workspaces").join(&id);
+    let binding = ws.join("original.json");
+    let saved = ws.join("saved-binding");
+    fs::rename(&binding, &saved).unwrap();
+    let capture = ws.join("history/capture");
+    fs::write(&capture, "1").unwrap();
+    for target in [ws.join("absent"), saved.clone()] {
+        std::os::unix::fs::symlink(target, &binding).unwrap();
+        live.bad(&["observe"]);
+        live.bad(&["checkpoint", "list"]);
+        assert_eq!(read(&capture), "1");
+        assert!(binding.is_symlink());
+        fs::remove_file(&binding).unwrap();
+    }
+    fs::remove_file(capture).unwrap();
+    fs::rename(saved, binding).unwrap();
+    fs::rename(&live.src, live.src.with_file_name("saved")).unwrap();
+    fs::create_dir(&live.src).unwrap();
+    fs::set_permissions(&live.src, fs::Permissions::from_mode(0o700)).unwrap();
+    live.bad(&["observe", "--id", &id]);
+    assert_eq!(live.json(&["catalog", "query", "--json"])["cursor"], 1);
+}
+
+#[test]
 fn barrier_observation_is_explicit_and_does_not_repeat_an_old_sample() {
     let f = Fixture::new();
     f.enroll();
@@ -558,6 +608,7 @@ fn git_observation_never_labels_a_held_or_recovering_tree_as_current() {
     ] {
         let path = ws.join(marker);
         std::os::unix::fs::symlink(ws.join("missing"), &path).unwrap();
+        f.bad(&["observe"]);
         f.bad(&["observe", "--git"]);
         f.bad(&["observe", "--barrier"]);
         f.bad(&["observe", "--git", "--barrier"]);

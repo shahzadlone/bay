@@ -201,10 +201,13 @@ pub(crate) fn offline_history(ws: &Path) -> Result<Locks> {
 
 fn offline_config(ws: &Path) -> Result<Config> {
     let cfg = config::load(ws.parent().unwrap().parent().unwrap(), ws)?;
-    require!(
-        cfg.workspace.original().is_some() == ws.join("original.json").try_exists()?,
-        "workspace binding disagrees with Live authority"
-    );
+    let live = cfg.workspace.original().is_some();
+    let valid = match ws.join("original.json").symlink_metadata() {
+        Ok(metadata) => live && metadata.is_file(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => !live,
+        Err(error) => return Err(error.into()),
+    };
+    require!(valid, "workspace binding disagrees with Live authority");
     Ok(cfg)
 }
 
@@ -253,15 +256,26 @@ fn offline_guard(ws: &Path, saved_only: bool, reconcile: Reconcile) -> Result<Lo
     {
         // A read may not clean up a capture, retire a socket, or finish an
         // exchange on behalf of a fenced owner. Only inspect settled data.
-        let mut locks = settled(ws, workspace)?;
-        let cfg = offline_config(ws)?;
-        if let Some(path) = cfg.workspace.original().filter(|_| !saved_only) {
-            locks._original = Some(store::lock_directory(path)?);
-            bay_history::original_directory(ws, path)?;
-        }
-        return Ok(locks);
+        return settled_offline(ws, workspace, saved_only);
     }
     settle_offline(ws, workspace, saved_only, reconcile)
+}
+
+fn settled_offline(ws: &Path, workspace: File, saved_only: bool) -> Result<Locks> {
+    let mut locks = settled(ws, workspace)?;
+    let cfg = offline_config(ws)?;
+    if let Some(path) = cfg.workspace.original().filter(|_| !saved_only) {
+        locks._original = Some(store::lock_directory(path)?);
+        bay_history::original_directory(ws, path)?;
+    }
+    Ok(locks)
+}
+
+/// A catalog sample must not repair the workspace it describes.
+pub(crate) fn catalog_sample(ws: &Path) -> Result<Locks> {
+    let workspace = store::lock(ws)?;
+    require_custody(ws)?;
+    settled_offline(ws, workspace, false)
 }
 
 /// Only settings recovery may enter with an unfinished adoption. Check

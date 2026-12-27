@@ -4047,6 +4047,11 @@ The native trial does not put Vera in front of every database protocol message. 
 
 `bay observe` and `bay catalog query --json` use the local observation journal. Do not grant administrative privileges to get a remote projection working.
 
+`bay observe` records a stopped workspace without finishing interrupted
+operations or cleaning up a stale terminal socket. Finish Stop or recovery
+first. Plain observation checks the original folder's identity for Live;
+the optional Git and barrier samples require a stopped Draft.
+
 **Which barrier was approved?** `bay observe --barrier` records the
 stopped Draft's approved provider (`process`, `container`, `gvisor`,
 `microvm` or `fullvm`), not a proposed change or proof of enforcement.
