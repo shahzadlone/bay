@@ -30,6 +30,12 @@ pub(crate) struct Recipe {
 struct Options {
     #[arg(long, conflicts_with = "install")]
     bundle: Option<PathBuf>,
+    #[arg(long, requires_all = ["from", "sha256"], conflicts_with_all = ["bundle", "install"])]
+    replace: Option<String>,
+    #[arg(long, requires = "replace")]
+    from: Option<PathBuf>,
+    #[arg(long, requires = "replace")]
+    sha256: Option<String>,
     #[arg(long, requires = "artifacts")]
     install: Option<PathBuf>,
     #[arg(long, requires = "install")]
@@ -110,13 +116,56 @@ fn removals(cfg: &Config, old: &Recipe, next: &Recipe, remove: Option<&str>) -> 
 
 // An upgrade followed by a rollback can recreate the same recipe. Bind
 // consent to this particular installation, not just the pair of versions.
-fn installation(ws: &Path) -> Result<Option<(u64, u64, i64, i64)>> {
+#[derive(Serialize, PartialEq)]
+struct Installation {
+    directory: Option<(u64, u64, i64, i64)>,
+    revision: Option<uuid::Uuid>,
+}
+
+const REVISION: &str = "tool-revision";
+
+fn installation(ws: &Path) -> Result<Installation> {
+    let marker = ws.join(REVISION);
+    let revision = if crate::workspace::present(&marker)? {
+        Some(
+            uuid::Uuid::try_parse(&store::read(&marker)?)
+                .map_err(|_| crate::Error::Refused("invalid tool revision".into()))?,
+        )
+    } else {
+        None
+    };
+    Ok(Installation {
+        directory: directory_stamp(ws)?,
+        revision,
+    })
+}
+
+fn directory_stamp(ws: &Path) -> Result<Option<(u64, u64, i64, i64)>> {
     let path = ws.join("tools");
     if !path.try_exists()? {
         return Ok(None);
     }
     let m = path.symlink_metadata()?;
     Ok(Some((m.dev(), m.ino(), m.ctime(), m.ctime_nsec())))
+}
+
+fn replacement(old: &Recipe, name: &str, pin: &str) -> Result<Recipe> {
+    require!(
+        old.tools.contains_key(name),
+        "replace requires a staged tool; use --install for a new tool"
+    );
+    require!(
+        bay_core::valid_digest(pin),
+        "expected a SHA-256 artifact pin"
+    );
+    let mut tools = old.tools.clone();
+    tools.insert(name.to_owned(), pin.to_owned());
+    Ok(Recipe {
+        version: old.version,
+        platform: old.platform.clone(),
+        barrier: old.barrier.clone(),
+        tools,
+    })
 }
 
 pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
@@ -129,15 +178,18 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         );
         return bundle(ws, cfg, &old, &out, opt.confirm.as_deref());
     }
-    require!(
-        opt.install.is_some() || (!opt.dry_run && opt.confirm.is_none()),
-        "select --install or --bundle"
-    );
-    let (Some(path), Some(dir)) = (opt.install, opt.artifacts) else {
-        print!("{}", toml::to_string_pretty(&old)?);
-        return Ok(());
+    let next = match (&opt.install, &opt.replace, &opt.sha256) {
+        (Some(path), _, _) => toml::from_str(&store::read(path)?)?,
+        (_, Some(name), Some(pin)) => replacement(&old, name, pin)?,
+        _ => {
+            require!(
+                !opt.dry_run && opt.confirm.is_none(),
+                "select --install, --replace or --bundle"
+            );
+            print!("{}", toml::to_string_pretty(&old)?);
+            return Ok(());
+        }
     };
-    let next: Recipe = toml::from_str(&store::read(&path)?)?;
     require!(
         !cfg.barrier.private_kernel()
             && next.version == 1
@@ -153,21 +205,35 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         "unsupported tool"
     );
     removals(cfg, &old, &next, opt.remove.as_deref())?;
-    store::private(&dir)?;
+    if let Some(dir) = &opt.artifacts {
+        store::private(dir)?;
+    }
     let mut inputs = Vec::new();
     for (name, pin) in &next.tools {
         require!(
             bay_core::valid_digest(pin),
             "expected a SHA-256 artifact pin"
         );
-        let (input, hash) = inspect(&dir.join(pin))?;
-        require!(&hash == pin, "artifact pin mismatch");
-        inputs.push((name, input));
+        let input = if let Some(dir) = &opt.artifacts {
+            inspect(&dir.join(pin))?
+        } else if opt.replace.as_ref() == Some(name) {
+            inspect(opt.from.as_deref().expect("clap requires --from"))?
+        } else {
+            continue;
+        };
+        require!(&input.1 == pin, "artifact pin mismatch");
+        inputs.push((name, input.0));
     }
-    let plan = actions::review_id(cfg, "recipe", (&old, &next, installation(ws)?))?;
+    let operation = if opt.replace.is_some() {
+        "recipe-replace"
+    } else {
+        "recipe"
+    };
+    let prior = installation(ws)?;
+    let plan = actions::review_id(cfg, operation, (&old, &next, &prior))?;
     let Some(approval) = opt.confirm else {
         return actions::output(
-            &serde_json::json!({"plan_id":plan,"installed":old,"proposed":next,"remove":opt.remove,"effect":"Replace staged binaries. Check custom commands for dependencies. No change to startup, network or credentials."}),
+            &serde_json::json!({"plan_id":plan,"installed":old,"proposed":next,"remove":opt.remove,"replace":opt.replace,"effect":"Replace staged binaries. Check custom commands for dependencies. No change to startup, network or credentials."}),
         );
     };
     require!(approval == plan, "recipe review expired");
@@ -196,7 +262,31 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     } else {
         RenameFlags::NOREPLACE
     };
-    renameat_with(CWD, stage.path(), CWD, target, flags)?;
+    require!(
+        prior == installation(ws)?,
+        "tool installation changed during staging"
+    );
+    // Consume consent before the exchange. A crash here can require a
+    // fresh review but cannot revive a pre-rollback plan on coarse clocks.
+    store::put(
+        &ws.join(REVISION),
+        uuid::Uuid::new_v4().to_string().as_bytes(),
+    )?;
+    if let Some(name) = opt.replace {
+        // Leave existing siblings in place, including legacy standalone
+        // executables that must not acquire a shared-store dependency.
+        renameat_with(
+            CWD,
+            stage.path().join(&name),
+            CWD,
+            target.join(&name),
+            RenameFlags::EXCHANGE,
+        )?;
+        File::open(&target)?.sync_all()?;
+        File::open(stage.path())?.sync_all()?;
+    } else {
+        renameat_with(CWD, stage.path(), CWD, target, flags)?;
+    }
     File::open(ws)?.sync_all()?;
     actions::output(&next)
 }

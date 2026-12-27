@@ -6,6 +6,19 @@
 
 ## Development checks outside the frozen kit
 
+**W2 · Single-tool replacement (Partial).** Linux debug host
+`6b55f09bc6d69b70f3054e9ebec35f4b2e333ec1cbd3a3ba0eee96046a158a96`.
+Six focused `bay-cli --test draft` cases covered replacements, removals,
+bundle reinstall, changed artifacts, legacy siblings and quarantine.
+Under a delegated scope, enroll two empty Process Drafts with `true`
+in the OMP slot and a second `true` in the first Draft's Pi slot. Use
+`recipe --replace` to switch only the first OMP to `false`, then back.
+Cold `exec` returned the expected codes for all three slots both times.
+The interrupted-review control changed the approval generation without
+changing directory timestamps. These were ELF fixtures, not production
+harness compatibility tests.
+
+
 **W1 · Portable Git seed (Partial).** Debug host
 `383b1b975f4c361f42110b381eeb8d5b2279d740db24908329f65a93aa955f8f`
 passed `scripts/rust-clone.py --interrupt` under a delegated scope.

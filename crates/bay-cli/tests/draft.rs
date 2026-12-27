@@ -5221,6 +5221,98 @@ fn tool_rebuild_refuses_changed_artifacts_without_replacing_installed_tools() {
 }
 
 #[test]
+fn single_tool_replacement_preserves_other_pins_and_requires_new_rollback_consent() {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new();
+    let id = f.ok(&[
+        "enroll",
+        "one",
+        "--empty",
+        "--omp-binary",
+        "/usr/bin/true",
+        "--pi-binary",
+        "/usr/bin/true",
+        "--yes",
+    ]);
+    let ws = f.root.join("workspaces").join(&id);
+    let source = f._dir.path().join("new-tool");
+    let standalone = ws.join("tools/pi");
+    fs::remove_file(&standalone).unwrap();
+    fs::copy("/usr/bin/true", &standalone).unwrap();
+    fs::set_permissions(&standalone, fs::Permissions::from_mode(0o500)).unwrap();
+    let check_sibling = || {
+        assert_eq!(
+            fs::read(&standalone).unwrap(),
+            fs::read("/usr/bin/true").unwrap()
+        );
+        assert!(
+            !f.ok(&["tool", "list"])
+                .contains(&format!("workspace/{id}/pi"))
+        );
+    };
+    let read = || f.ok(&["recipe", "--id", &id]);
+    let original = read();
+    let bytes = fs::read("/usr/bin/false").unwrap();
+    let pin = format!("{:x}", Sha256::digest(&bytes));
+    let previous = format!("{:x}", Sha256::digest(fs::read("/usr/bin/true").unwrap()));
+    fs::write(&source, &bytes).unwrap();
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o600)).unwrap();
+    let replace = [
+        "recipe",
+        "--id",
+        &id,
+        "--replace",
+        "omp",
+        "--from",
+        source.to_str().unwrap(),
+        "--sha256",
+        &pin,
+    ];
+    let mut missing = replace;
+    missing[4] = "gents";
+    f.bad(&missing);
+    let initial = f.json(&replace);
+    // An interrupted publication can advance just the review generation.
+    // Keep the exact prior tools directory, including all of its timestamps.
+    let marker = ws.join("tool-revision");
+    fs::write(&marker, uuid::Uuid::new_v4().to_string()).unwrap();
+    fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
+    let mut stale = replace.to_vec();
+    stale.extend(["--confirm", initial["plan_id"].as_str().unwrap()]);
+    f.bad(&stale);
+    let review = f.json(&replace);
+    assert_eq!(review["replace"], "omp");
+    assert_eq!(review["proposed"]["tools"]["pi"], previous);
+    assert_eq!(review["proposed"]["tools"]["omp"], pin);
+    assert_eq!(read(), original);
+    let mut confirm = replace.to_vec();
+    confirm.extend(["--confirm", review["plan_id"].as_str().unwrap()]);
+    fs::copy("/usr/bin/true", &source).unwrap();
+    f.bad(&confirm);
+    fs::write(&source, bytes).unwrap();
+    fs::write(ws.join("transfer.hold"), "pending").unwrap();
+    f.bad(&confirm);
+    fs::remove_file(ws.join("transfer.hold")).unwrap();
+    assert_eq!(read(), original);
+    f.ok(&confirm);
+    let installed: toml::Table = toml::from_str(&read()).unwrap();
+    assert_eq!(installed["tools"]["omp"].as_str(), Some(pin.as_str()));
+    assert_eq!(installed["tools"]["pi"].as_str(), Some(previous.as_str()));
+    check_sibling();
+    let old = f.root.join("tool-store").join(&previous);
+    let mut rollback = replace;
+    rollback[6] = old.to_str().unwrap();
+    rollback[8] = &previous;
+    let review = f.json(&rollback);
+    let mut approve = rollback.to_vec();
+    approve.extend(["--confirm", review["plan_id"].as_str().unwrap()]);
+    f.ok(&approve);
+    f.bad(&confirm);
+    assert_eq!(read(), original);
+    check_sibling();
+}
+
+#[test]
 fn reviewed_removal_preserves_shared_pins_and_rollback_requires_fresh_consent() {
     let f = Fixture::new();
     for name in ["one", "two"] {

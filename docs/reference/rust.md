@@ -2137,7 +2137,26 @@ bay recipe --id recovered --install "$disk/toolkit/tools.toml" --artifacts "$dis
 bay recipe --id recovered --install "$disk/toolkit/tools.toml" --artifacts "$disk/toolkit" --confirm "$install_plan"
 ```
 
-**Upgrade a tool.** Save the old recipe and its exact binaries outside the registry. In a separate recipe change just the selected tool's digest. Preview and install from a private directory containing every proposed executable named by its digest. Test the new version in the stopped-and-reopened Bay before wider use. To undo the upgrade, preview the saved recipe again and confirm its new review ID. Other Bays and retained Trials keep their original versions.
+**Upgrade one tool.** Stop the Bay. Keep a verified offline bundle of the
+old tools for rollback. Obtain the new executable's SHA-256 from a trusted
+source. For a tool already staged in this Bay, you need only the replacement
+file, not another copy of the other executables:
+
+```sh
+bay recipe --id demo --replace omp --from "$lab/new-omp" --sha256 "$pin" -n
+read -r review
+bay recipe --id demo --replace omp --from "$lab/new-omp" --sha256 "$pin" --confirm "$review"
+```
+
+Compare the installed and proposed pins before confirming. Reopen and test
+the new version before wider use. To roll back, repeat the review with the
+previous digest and its file from the offline bundle. The original approval
+cannot be reused. This changes neither the startup command nor the private
+home. The replacement uses the shared tool store. A standalone sibling
+remains standalone. Other Bays and retained Trials keep their versions.
+If interrupted during replacement, inspect `bay recipe --id demo` before
+retrying. Even if the old version remains, start a new review. To add a
+tool or change several together, use a complete recipe with `--install`.
 
 **Remove or roll back a shared tool.** Stop the Bay, save its recipe as a private file (0600), and edit a separate copy to omit one tool. Change the startup entry first if it uses that executable. Check scripts yourself: Bay cannot infer indirect dependencies. Use the absolute registry path below. Each preview needs its own confirmation; repeat the same command with `--confirm PLAN_ID` instead of `-n`.
 
