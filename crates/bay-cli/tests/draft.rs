@@ -4606,6 +4606,51 @@ fn reducing_retention_requires_review_of_the_actual_rolling_order() {
 }
 
 #[test]
+fn budget_commit_reports_measured_allocation_not_promised_free_space() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let usage = || f.json(&["checkpoint", "usage"]);
+    let floor = usage()["charged_bytes"].to_string();
+    let objects = ws.join("history/objects");
+    let paths = || fs::read_dir(&objects).unwrap().map(|e| e.unwrap().path());
+    let retained: Vec<_> = paths().collect();
+    fs::write(ws.join("project/extra"), b"only in rolling").unwrap();
+    f.ok(&["checkpoint"]);
+    let prior = usage();
+    let review = f.json(&["checkpoint", "budget", &floor, "-n"]);
+    assert!(review["usage"].get("allocation_change_bytes").is_none());
+    let commit = [
+        "checkpoint",
+        "budget",
+        &floor,
+        "--confirm",
+        review["plan_id"].as_str().unwrap(),
+    ];
+    let object = paths().find(|p| !retained.contains(p)).unwrap();
+    let original = f._dir.path().join("prior-object");
+    fs::rename(&object, &original).unwrap();
+    let mut data = fs::read(&original).unwrap();
+    data.push(0);
+    fs::write(&object, data).unwrap();
+    fs::set_permissions(&object, fs::metadata(&original).unwrap().permissions()).unwrap();
+    let changed = f.json(&["checkpoint", "budget", &floor, "-n"]);
+    assert_eq!(
+        changed["usage"]["charged_bytes"],
+        review["usage"]["charged_bytes"]
+    );
+    assert_eq!(changed["usage"]["expiring"], review["usage"]["expiring"]);
+    assert_ne!(changed["plan_id"], review["plan_id"]);
+    f.bad(&commit);
+    fs::rename(&original, &object).unwrap();
+    let result = f.json(&commit);
+    let after = usage();
+    let change = |key: &str| after[key].as_i64().unwrap() - prior[key].as_i64().unwrap();
+    assert_eq!(result["retiring_charge_bytes"], -change("charged_bytes"));
+    assert_eq!(result["allocation_change_bytes"], change("allocated_bytes"));
+    assert_eq!(after["charged_bytes"].to_string(), floor);
+}
+
+#[test]
 fn changing_a_budget_invalidates_approval_even_without_expiry() {
     let f = Fixture::new();
     f.enroll();

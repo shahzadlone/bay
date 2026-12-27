@@ -10,6 +10,12 @@ pub struct Usage {
     pub max_storage: Option<u64>,
     /// Retained manifests and unique encoded objects, not recovery receipts.
     pub charged_bytes: u64,
+    /// Expired retention charge, even when Undo still needs the object.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retiring_charge_bytes: Option<u64>,
+    /// Measured under the publication lock, only on an expiring commit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allocation_change_bytes: Option<i128>,
     pub logical_bytes: u64,
     pub available_bytes: u64,
     pub expiring: Vec<String>,
@@ -81,6 +87,8 @@ impl Store {
         let mut usage = Usage {
             max_storage: self.state.max_storage,
             charged_bytes: 0,
+            retiring_charge_bytes: None,
+            allocation_change_bytes: None,
             logical_bytes: 0,
             available_bytes: space.available_bytes,
             expiring: Vec::new(),
@@ -128,6 +136,7 @@ impl Store {
             );
         }
         if let Some(limit) = usage.max_storage {
+            let before = usage.charged_bytes;
             for id in &self.state.rolling {
                 if usage.charged_bytes <= limit || Some(id.as_str()) == newest {
                     break;
@@ -154,6 +163,9 @@ impl Store {
                     usage.expiring_details.insert(expired, charge.detail);
                 }
                 usage.expiring.push(id.clone());
+            }
+            if !usage.expiring.is_empty() {
+                usage.retiring_charge_bytes = Some(before - usage.charged_bytes);
             }
             if usage.charged_bytes > limit {
                 let (protected_and_pinned, _) = self.partition(&mut refs, charges)?;
@@ -384,6 +396,7 @@ impl BudgetReview {
             &self.revision,
             self.usage.max_storage,
             self.usage.charged_bytes,
+            self.usage.retiring_charge_bytes,
             &self.usage.expiring,
             &self.usage.expiring_sessions,
         )
@@ -415,14 +428,27 @@ pub fn set_budget(ws: &Path, review: &BudgetReview) -> Result<Usage> {
         "history changed since budget review",
     )?;
     store.state.max_storage = review.usage.max_storage;
-    let usage = store.budget(None)?;
+    let mut usage = store.budget(None)?;
     check(
         usage.expiring == review.usage.expiring
             && usage.expiring_sessions == review.usage.expiring_sessions
-            && usage.charged_bytes == review.usage.charged_bytes,
+            && usage.charged_bytes == review.usage.charged_bytes
+            && usage.retiring_charge_bytes == review.usage.retiring_charge_bytes,
         "checkpoint charges changed since budget review",
     )?;
+    let expire = !usage.expiring.is_empty();
+    let before = if expire {
+        store.allocated_bytes().ok()
+    } else {
+        None
+    };
     store.state.rolling.drain(..usage.expiring.len());
-    store.publish(!usage.expiring.is_empty())?;
+    store.publish(expire)?;
+    if let Some(before) = before {
+        usage.allocation_change_bytes = store
+            .allocated_bytes()
+            .ok()
+            .map(|after| i128::from(after) - i128::from(before));
+    }
     Ok(usage)
 }

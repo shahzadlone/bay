@@ -1095,6 +1095,7 @@ def history_budget(bay, base, env, run):
             pages.append(ui.step(b' ', b'BAY / Budget', b'any other key cancels'))
         assert b'Y confirm budget' in pages[-1]
         combined = b''.join(pages)
+        assert b'Charge removed:' in combined
         assert saved in combined and b'| Expire: origin' in combined and b'\n Expire: origin' not in combined
     try:
         ui.step(None, QUIT)
@@ -1120,7 +1121,10 @@ def history_budget(bay, base, env, run):
         ui.step(b'Y', b'Budget not confirmed')
         assert usage()['max_storage'] is None and later in cp('list')
         review()
-        ui.step(b'Y', b'Budget saved. Expired: 2', b'origin')
+        before = usage()
+        ui.step(b'Y', b'Budget saved. Expired: 2', b'History:', b'origin')
+        after = usage()
+        assert before['charged_bytes'] > after['charged_bytes']
         assert usage()['max_storage'] == int(floor)
         assert [point['id'] for point in json.loads(cp('list'))] == ['origin']
         ui.step(b'c', b'History / Save', b'> Workspace')

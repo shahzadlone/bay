@@ -110,6 +110,9 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path) -> Result<Option<Strin
         "Pins and protection stay. Disk space freed may differ.".into(),
         format!("Permanently expiring: {}", usage.expiring.len()),
     ];
+    if let Some(bytes) = usage.retiring_charge_bytes {
+        lines.push(format!("Charge removed: {bytes} bytes, not free space."));
+    }
     losses(&mut lines, size.0, &usage.expiring, &usage.expiring_details);
     lines.push(format!("Review: {hash}"));
     if !confirm_pages(
@@ -131,7 +134,18 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path) -> Result<Option<Strin
         "Budget review changed"
     );
     let status = match bay_history::set_budget(ws, &plan) {
-        Ok(applied) => format!(" Budget saved. Expired: {}", applied.expiring.len()),
+        Ok(applied) => {
+            let mut message = format!(" Budget saved. Expired: {}", applied.expiring.len());
+            if let Some(bytes) = applied.retiring_charge_bytes {
+                let change = applied
+                    .allocation_change_bytes
+                    .map_or_else(|| "unknown".into(), |delta| format!("{delta:+} B"));
+                message.push_str(&format!(
+                    ". History: {change}. Removed charge: {bytes} B. Not filesystem free space."
+                ));
+            }
+            message
+        }
         Err(bay_history::Error::Cleanup(_)) => format!(
             " Budget saved. Expired: {}. Cleanup pending.",
             usage.expiring.len()

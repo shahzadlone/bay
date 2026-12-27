@@ -788,6 +788,17 @@ On a stopped workspace, use `bay checkpoint budget 10GiB -n`. Review `previous_l
 
 In this budget preview, `usage.expiring_sessions` lists the checkpoint IDs with conversations that would be removed to fit the proposed byte limit. It is omitted if empty. `usage.session_points` is the number **left after** that change. If it drops to zero, cancel and pin the conversation you need, then preview the budget again. This affects saved recovery copies, not the live journal.
 
+When points expire, `usage.retiring_charge_bytes` is how much the
+**retention charge** will drop. It includes objects still needed by Undo.
+On confirmation, `retiring_charge_bytes` and `allocation_change_bytes`
+are at the top level. The second number measures history blocks after
+cleanup minus before publication. Negative means smaller; missing means
+not measured, not zero. In History, press Enter for the full result.
+Neither number is free space returned to the filesystem. Reflinks, Undo
+and filesystem allocation can make the numbers differ. If cleanup is
+pending, the budget decision is already committed. Check `bay checkpoint
+usage` before doing anything else; do not repeat the confirmation.
+
 In stopped History press **L** to enter a checkpoint limit or `unlimited`. Enter previews; Space pages through every loss. Only uppercase **Y** on the final page applies the limit. Review the checkpoint ID, cause, label, coverage and encrypted session warning. The CLI exposes the same details in `usage.expiring_details`, keyed by each ID in `usage.expiring` (oldest rolling admission first). Neither the active project nor Undo receipts are deleted to meet this limit. Raising it later cannot bring an expired checkpoint back.
 
 For `bay checkpoint` and `bay checkpoint --label TEXT`, below 256 MiB free or 256 available inodes Bay asks **Save anyway?** (default No). Without a terminal use `bay checkpoint --save-anyway --label TEXT` only after reviewing available space. This accepts the warning, not a storage guarantee. Bay rechecks each history write against a 1 MiB reserve and requires at least four available inodes where reported. If a save fails, free space locally and retry. These warnings concern the host history store, not free space inside a guest.

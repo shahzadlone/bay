@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Budget expiry accounting (Partial).** Linux debug
+`52611ece0603dfe65c61685bc54333e6ef2b0784c12d2e9f3fbaea19db4561f2`.
+A stopped budget reduction reported the observed difference between
+two history allocation readings. A changed retiring object invalidated
+review despite unchanged surviving charge and expiry IDs. Shared
+ciphertext, protected content and Undo were retained. History at 60×12
+showed the projected charge and observed change. Neither value establishes
+filesystem-wide savings.
+
 **R1 · Private startup inventory (Partial).** Linux debug
 `57aa17b23b0400af3780cd4e9d240ca097b2d8a8d3f81c9f7d29ef032b428acc`.
 Restored a kit after removing the source registry and signing key.

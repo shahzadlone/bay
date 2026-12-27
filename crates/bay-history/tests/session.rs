@@ -441,6 +441,11 @@ fn budget_and_reset_track_shared_ciphertext_until_last_reference() -> Result<()>
     assert_eq!(usage(&ws)?.session_points, 2);
     let committed = bay_history::set_budget(&ws, &plan)?;
     assert_eq!(committed.expiring_sessions, plan.usage().expiring_sessions);
+    assert_eq!(
+        committed.retiring_charge_bytes,
+        Some(both.charged_bytes - usage(&ws)?.charged_bytes)
+    );
+    assert!(committed.retiring_charge_bytes.unwrap() < bytes.len() as u64);
     assert_eq!(usage(&ws)?.session_points, 1);
     assert!(matches!(session_bytes(&ws, &first), Err(Error::Expired(_))));
     assert_eq!(session_bytes(&ws, &second)?, bytes);

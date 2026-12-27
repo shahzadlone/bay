@@ -460,12 +460,47 @@ fn rolling_estimate_counts_shared_objects_once_and_excludes_pinned_data() -> Res
     );
     assert!(before > 0 && before < pinned.charged_bytes - start);
     let budget = bay_history::review_budget(&ws, Some(pinned.charged_bytes - before))?;
+    assert_eq!(budget.usage().retiring_charge_bytes, Some(before));
+    assert_eq!(budget.usage().allocation_change_bytes, None);
     let after = bay_history::set_budget(&ws, &budget)?;
+    let now = bay_history::usage(&ws)?.storage.unwrap();
+    assert_eq!(after.retiring_charge_bytes, Some(before));
+    assert_eq!(
+        after.allocation_change_bytes,
+        Some(i128::from(now.allocated_bytes) - i128::from(storage.allocated_bytes))
+    );
     assert_eq!(after.charged_bytes, pinned.charged_bytes - before);
     assert_eq!(
         bay_history::usage(&ws)?.storage.unwrap().rolling_only_bytes,
         0
     );
+    Ok(())
+}
+
+#[test]
+fn expiring_a_point_removes_charge_but_undo_still_owns_the_content() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let initial = bay_history::usage(&ws)?.charged_bytes;
+    let file = ws.join("project/file");
+    fs::write(&file, "held by undo")?;
+    save(&ws, "manual", None, Some(3))?;
+    bay_history::restore(&ws, "origin", false, Some(3))?;
+    let before = bay_history::usage(&ws)?;
+    let plan = bay_history::review_budget(&ws, Some(initial))?;
+    let removed = plan.usage().retiring_charge_bytes.unwrap();
+    assert_eq!(removed, before.charged_bytes - initial);
+    assert!(removed > before.storage.unwrap().rolling_only_bytes);
+    bay_history::set_budget(&ws, &plan)?;
+    let after = bay_history::usage(&ws)?;
+    assert_eq!(after.charged_bytes, initial);
+    assert!(after.storage.unwrap().undo_only_bytes > 0);
+    let exact = bay_history::review_budget(&ws, Some(initial))?;
+    let committed = bay_history::set_budget(&ws, &exact)?;
+    assert_eq!(committed.retiring_charge_bytes, None);
+    assert_eq!(committed.allocation_change_bytes, None);
+    let receipt = bay_history::receipts(&ws)?.pop().unwrap();
+    bay_history::undo_restore(&ws, &receipt.id, BeforeRestore::Skip)?;
+    assert_eq!(fs::read(&file)?, b"held by undo");
     Ok(())
 }
 
