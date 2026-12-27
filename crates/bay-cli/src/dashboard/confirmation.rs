@@ -15,6 +15,9 @@ fn consequence(op: &str) -> &'static str {
     match op {
         "open" => "Resume the current terminal, or start the configured entry if none is running.",
         "start" => "Start the provider without opening an agent or terminal.",
+        "preset" => {
+            "Start with this approved preset only. Do not change the default or join an existing run."
+        }
         "tmux-new" => "Create a dedicated tmux window. Type open there to start or join.",
         "zellij-new" => "Create a private Zellij tab. Type open there to start or join.",
         "focus-pane" => {

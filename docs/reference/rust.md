@@ -415,6 +415,17 @@ with `candidate` and `source` set to `null` until refresh. After approval
 the name is unknown. Quote dotted names in TOML (`[entries."check.all"]`)
 and use the full name in `bay config explain entries.check.all`.
 
+**Open a preset in the library.** Select a stopped Process, Container
+or gVisor Bay. Press **P** or search `:Choose preset`. Hover or use
+`j`/`k` to see what happens on exit. Home, End and Page Up/Down move
+through longer lists. Enter previews the highlighted name; it never
+launches it. Read the workspace ID, Live or Draft effect and startup
+policy before pressing `y`. Esc cancels. Commands and paths stay hidden:
+use `bay config explain entries.NAME --id UUID` privately first if unsure.
+Only approved settings apply. The picker does not adopt changes, reset
+execution receipts or join an existing terminal. If another client
+starts first, refresh and review Open instead.
+
 `bay entry list` also works while attached or detached. Its `when`
 is null for shells and headless presets. `bay terminals` reports
 `primary_preset` while a named terminal is live, otherwise null.

@@ -23,6 +23,87 @@ def expect(client, marker):
         assert client.read(deadline), (marker, client.captured[-1400:])
 
 
+def preset_picker(bay, base, env, run):
+    ident = run('enroll', 'picker', '--empty', '--network', 'off', '--yes')
+    ws = Path(env['BAY_HOME']) / 'workspaces' / ident
+    with (ws / 'bay.toml').open('a') as f:
+        f.write('\n[entries.build]\nkind="exec"\nargv=["/bin/bash","-c","echo once >> log; echo job-ready; read hidden"]\n'
+                '[entries.custom]\nkind="shell"\nargv=["/bin/sh","-i"]\n[entries.idle]\nkind="none"\n')
+        for i in range(29):
+            f.write(f'[entries.work{i:02}]\nkind="shell"\n')
+    refresh = ['config', 'refresh', '--id', ident]
+    run(*refresh, '--confirm', run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0])
+    lock = ws / 'bay.lock'
+    approved = lock.read_text()
+    other = approved.replace('read hidden', 'read replacement')
+    assert other != approved
+    log = ws / 'project/log'
+    clients = []
+
+    def client():
+        ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident, size=(108, 25))
+        clients.append(ui)
+        ui.step(None, b'Workspaces')
+        return ui
+
+    def choose():
+        ui = client()
+        ui.step(b'P', b'Approved presets', b'Run once.', ident.encode())
+        return ui
+
+    def review():
+        ui = choose()
+        frame = ui.step(b'\r', b'Preset: build', b'Confirm preset?', ident.encode())
+        assert b'read hidden' not in frame and b'/bin/bash' not in frame
+        return ui
+
+    try:
+        ui = client()
+        lock.write_text(other)
+        ui.step(b'P', b'Entry settings changed')
+        lock.write_text(approved)
+        ui = choose()
+        ui.step(b'\x1b[F', b'32/32', b'> work28')
+        ui.step(b'\x1b[H', b'1/32', b'> build')
+        ui.step(b'\x1b[<35;7;4M', b'custom shell command')
+        ui.step(b'\x1b[<0;7;4M', b'Preset: custom', b'custom shell command', b'Confirm preset?')
+        ui.step(b'\x1b', b'Workspaces')
+        ui = choose()
+        ui.step(b'\ry', b'Workspaces')
+        assert not (ws / 'control.sock').exists()
+        ui = review()
+        lock.write_text(other)
+        ui.step(b'y', b'Entry settings changed')
+        lock.write_text(approved)
+        ui = review()
+        run('start', ident)
+        ui.step(b'y', b'Workspace state changed')
+        assert not log.exists() and not json.loads(run('terminals', '--id', ident))['primary']
+        run('stop', ident)
+        ui = choose()
+        ui.step(b'jj', b'Start only.')
+        ui.step(b'\r', b'Preset: idle', b'Confirm preset?')
+        ui.step(b'y', b'Workspaces')
+        assert not json.loads(run('terminals', '--id', ident))['primary']
+        run('stop', ident)
+        ui = review()
+        ui.send(b'y')
+        expect(ui, b'job-ready')
+        assert json.loads(run('terminals', '--id', ident))['primary_preset'] == 'build'
+        ui.step(b'done\r', b'Workspaces')
+        run('stop', ident)
+        ui = review()
+        ui.step(b'y', b'Action failed')
+        assert log.read_text() == 'once\n' and lock.read_text() == approved
+        print('Preset picker: cold command, custom shell, headless, pointer, cancellation, stale locks and competing Start')
+    finally:
+        for ui in clients:
+            ui.abort()
+        lock.write_text(approved)
+        if (ws / 'control.sock').exists():
+            run('emergency-stop', ident)
+
+
 def exercise(bay, base, runsc):
     state = base / 'state'
     env = dict(HOME=str(base), BAY_HOME=str(state), PATH='/usr/bin:/bin', TERM='xterm-256color')
@@ -512,6 +593,7 @@ def exercise(bay, base, runsc):
     override()
     presets()
     warm_review()
+    preset_picker(bay, base, env, run)
     check('fast')
     check('success', detach=True)
     check('failure', exit_code=23)

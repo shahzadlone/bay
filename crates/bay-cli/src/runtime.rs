@@ -442,8 +442,9 @@ pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn launch(ws: &Path, cfg: &Config, pin: &str) -> Result<UnixStream> {
+fn launch(ws: &Path, cfg: &Config, pin: &str, fresh: bool) -> Result<UnixStream> {
     if let Ok(s) = connect(ws) {
+        require!(!fresh, "Workspace started elsewhere; review again");
         return Ok(s);
     }
     let mut cmd = Command::new(env::current_exe()?);
@@ -478,12 +479,24 @@ fn launch(ws: &Path, cfg: &Config, pin: &str) -> Result<UnixStream> {
     let msg = message(&mut parent)?;
     if msg != "ready" {
         let _ = proc.wait();
-        if let Ok(s) = connect(ws) {
-            return Ok(s);
+        if !fresh {
+            if let Ok(s) = connect(ws) {
+                return Ok(s);
+            }
         }
         return Err(Error::Refused(msg));
     }
-    connect(ws)
+    let stream = connect(ws)?;
+    // Never deliver a cold-only review to a replacement supervisor. The
+    // child cannot have its PID reused until this process reaps it.
+    if fresh {
+        let peer = rustix::net::sockopt::socket_peercred(&stream)?;
+        require!(
+            peer.pid.as_raw_nonzero().get() as u32 == proc.id(),
+            "Workspace restarted; review again"
+        );
+    }
+    Ok(stream)
 }
 
 pub(crate) fn withdraw_account(root: &Path, owner: &str, args: &[String]) -> Result<()> {
@@ -759,7 +772,7 @@ fn client_with_stream(ws: &Path, cfg: &Config, op: &str, stream: Option<UnixStre
         let mut s = if let Some(stream) = stream {
             stream
         } else if let Some(pin) = pin.as_deref().filter(|_| op != "watch") {
-            launch(ws, cfg, pin)?
+            launch(ws, cfg, pin, op.starts_with("fresh "))?
         } else {
             connect(ws)?
         };
@@ -1419,14 +1432,19 @@ impl Run<'_> {
                         None if op.starts_with("terminal-enter ") => {
                             self.validate_target(&op, launch_pin)
                         }
-                        None if op.starts_with("named ") => Err(Error::Refused(
-                            "named entries require a pinned launch".into(),
-                        )),
+                        None if op.starts_with("named ") || op.starts_with("fresh ") => Err(
+                            Error::Refused("named entries require a pinned launch".into()),
+                        ),
                         None => Ok(op.as_str()),
                     };
                     // Refusing admission is not a failed entry launch. In
                     // particular, leave an empty held supervisor running.
                     let selected = selected.and_then(|action| {
+                        let action=if let Some(cold)=action.strip_prefix("fresh ") {
+                            require!(!self.opened && self.job.is_none() && self.writer.is_none() && self.shells.is_empty(),
+                                "Workspace started elsewhere; review again");
+                            cold
+                        } else {action};
                         // Do not offer the join menu or checkpoint a different
                         // program when the operator asked for a shell only.
                         let action = if action == "shell-only" {
@@ -1475,8 +1493,11 @@ impl Run<'_> {
 }
 
 fn pinned_launch(action: &str) -> bool {
-    matches!(action, "open" | "shell" | "shell-only" | "start" | "watch")
-        || action.starts_with("named ")
+    matches!(
+        action,
+        "open" | "shell" | "shell-only" | "start" | "watch" | "fresh start"
+    ) || action.starts_with("named ")
+        || action.starts_with("fresh named ")
 }
 
 fn selected(op: &str) -> Option<(&str, &str)> {

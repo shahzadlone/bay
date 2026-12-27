@@ -32,6 +32,7 @@ i   Compare approved settings and proposed sources. Does not adopt changes.
 M   Review the first managed file conflict. Ask before revealing its path or repairing.
 u   Review pending preferences while stopped. Full details in host terminal.
 p   Inspect the next open. J checks a displayed OMP or Pi journal on demand.
+P   Choose an approved preset on a stopped Process, Container or gVisor Bay. Review before launch.
 r   Review model, Git and package routes, status and expiry. No changes.
 A   Check broker audit space and unknown outcomes. No route names.
 K   Check sealed inputs for missing captures. Counts only.

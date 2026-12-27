@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W1/W4b · Choose a startup preset (Partial).** Linux debug `57df95aa5a49efef6d5697a348eff0bfb185e59ce2ae95c74c5d8d3ea09920bd`. `rust-entry-exit.py` exercised the Process picker with 32 entries, custom shell descriptions, pointer review, cancellation, queued confirmation, stale same-generation locks, competing Start, headless startup and one-shot replay refusal. `rust-palette.py` pointer navigation and entry lifecycle checks for Process, Container and gVisor passed. No VM preset activation.
+
 **D5 · Group export history (Partial).** Linux debug `4d53b002d3d71f1c0ecf696d86c405fffa999df7b052e3032e591bc79de73870`. `groups` and `draft` tests distinguish old, absent, future and legacy receipts, rename versus checkpoint drift, busy, Live, missing and interrupted members. A matching receipt survives archive deletion and uncheckpointed edits: no claim of actual restore readiness.
 
 **X2 · Private Git observations (Partial).** Linux debug `057877d7f738f382f3f9ce664a0c80b2448be6dc535234d8b27f7eb8b375e1a7`. Read a v1 event written by the frozen pilot, added a v2 Git sample and confirmed the older reader refused that journal. `private_defra_scoped_projection` verified counts across gap repair, re-provisioning and group coverage on isolated loopback. Draft tests checked withheld observations during recovery, local-only upstream counts, path/ref/URL omission and superseding a Git sample with a plain event. No hosted data, remote fetch, peer publication or multi-device qualification.

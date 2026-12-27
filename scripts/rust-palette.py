@@ -152,7 +152,7 @@ def pointer(ui, ident):
     ui.palette(b'\x1b[<0;6;6M', b'Unsaved memory', b'Disabled: Already stopped')
     ui.quiet(ENTER)
     # Clicking Plan selects but cannot leave the palette. Only Enter opens it.
-    ui.palette(b'\x1b[<0;6;7M', b'Preview the next open')
+    ui.palette(b'\x1b[<0;6;8M', b'Preview the next open')
     ui.step(ENTER, b'BAY / Next open', ident, BACK)
     assert b'\x1b[?1003l' in ui.captured
     ui.step(ESC, QUIT, ident)

@@ -28,6 +28,7 @@ mod launch;
 mod managed;
 mod palette;
 mod pending;
+mod presets;
 mod refresh;
 mod view;
 use refresh::{Inventory, Monitor};
@@ -333,6 +334,9 @@ fn rows(
         let mut value = local(&ws, &cfg, live);
         if interactive {
             value["settings_review"] = preference_state(root, &ws, &cfg).into();
+            if !cfg.entries.is_empty() {
+                value["settings_pin"] = config::digest(&cfg)?.into();
+            }
             value["exchange"] = cfg.workspace.exchange.into();
             value["owner"] = cfg.owner.into();
         }
@@ -661,6 +665,7 @@ struct Selection {
     query: String,
     save_review: Option<String>,
     terminal_review: Option<String>,
+    preset: Option<presets::Choice>,
     label: Option<String>,
 }
 
@@ -905,6 +910,14 @@ fn invoke(root: &Path, row: &Value, action: &str, selection: &Selection) -> Resu
             row["phase"] != "unknown" && row["phase"] == runtime::state(&ws),
             "Workspace state changed or unknown; review the refreshed row"
         );
+        if action == "preset" {
+            require!(row["phase"] == "stopped", "Stop before opening a preset");
+            return selection
+                .preset
+                .as_ref()
+                .ok_or_else(|| crate::Error::Refused("Review the preset again".into()))?
+                .launch(&ws, &cfg);
+        }
         if action == "rename" {
             let label = selection
                 .label
@@ -1382,6 +1395,7 @@ fn choose(
         }
         let rust = selected.is_some_and(|row| row["version"] == 2);
         selection.label = None;
+        selection.preset = None;
         match key.code {
             KeyCode::Char('q') => return Ok("quit"),
             KeyCode::Char('R') => {
@@ -1515,6 +1529,22 @@ fn choose(
             KeyCode::Char('e') if rust && key.modifiers.is_empty() => return Ok("receipts"),
             _ if compact => (),
             KeyCode::Enter => pending = Some("open"),
+            KeyCode::Char('P')
+                if rust && (key.modifiers - event::KeyModifiers::SHIFT).is_empty() =>
+            {
+                match presets::choose(root, selected.unwrap(), inventory, monitor) {
+                    Ok(Some((choice, description))) => {
+                        selection.preset = Some(choice);
+                        pending = Some("preset");
+                        effect = description;
+                        clients = false;
+                    }
+                    Ok(None) => *notice = "Preset cancelled".into(),
+                    Err(e) => *notice = e.to_string().escape_debug().to_string(),
+                }
+                view.invalidate();
+                continue;
+            }
             KeyCode::Char('u') if rust && key.modifiers.is_empty() => return Ok("updates"),
             KeyCode::Char(c @ ('H' | 'F'))
                 if rust && (key.modifiers - event::KeyModifiers::SHIFT).is_empty() =>
