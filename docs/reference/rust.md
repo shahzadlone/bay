@@ -3927,7 +3927,10 @@ It **cannot recall** a released message or stop bytes already in flight.
 It does not stop an agent, revoke Internet routes or change the other
 device's policy. Don't use an older controller that ignores the pause.
 
-`bay peer pause-status --id UUID` checks the local block only. If busy,
+`bay peer pause-status --id UUID` checks the local block only.
+In `bay -i`, press **o** or enter `channels` in the plain console for
+the local pause notice. **O** skips the queue when paused. Neither view
+verifies journal cleanup. If busy,
 finish the conflicting operation and retry; don't assume a pause was
 installed. If output was lost or journal cleanup failed, check the
 marker with `pause-status`, repair storage if needed and repeat `pause`.

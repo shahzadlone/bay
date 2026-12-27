@@ -7,6 +7,7 @@ mod exchange;
 mod files;
 pub use files::{Acceptance, accept_change, accept_file, import_receipt};
 mod pause;
+pub use pause::paused;
 mod policy;
 mod projection;
 pub use projection::{Projection, projection};

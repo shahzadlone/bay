@@ -7,6 +7,16 @@ use uuid::Uuid;
 
 const MARKER: &str = "peer.pause";
 
+/// Local status only. Even an unreadable deny marker prevents admission.
+/// This does not establish journal cleanup or remote delivery state.
+pub fn paused(root: &Path, id: Uuid) -> Result<bool> {
+    let base = root.join("workspaces");
+    let ws = base.join(id.to_string());
+    store::directory(&base)?;
+    store::directory(&ws)?;
+    store::exists(&ws.join(MARKER))
+}
+
 pub(crate) fn admit(ws: &Path) -> Result<()> {
     if store::exists(&ws.join(MARKER))? {
         return Err(Error::Paused);
@@ -40,12 +50,11 @@ pub(crate) fn control(root: &Path, ws: &Path, verb: &str) -> Result<Value> {
     if ws != root.join("workspaces").join(id.to_string()) {
         return Err(Error::Identity);
     }
-    store::directory(&root.join("workspaces"))?;
-    store::directory(ws)?;
-    let marker = ws.join(MARKER);
     if verb == "pause-status" {
-        return Ok(json!({"workspace":id,"paused":store::exists(&marker)?}));
+        return Ok(json!({"workspace":id,"paused":paused(root, id)?}));
     }
+    store::directory(&root.join("workspaces"))?;
+    let marker = ws.join(MARKER);
     let _locks = [store::lock(ws)?, store::lock(root)?];
     let owner = store::owner(root)?;
     let binding = serde_json::to_vec(&("bay-peer-pause-v1", &owner, id))?;

@@ -1870,6 +1870,36 @@ ttl_seconds = 120
         if not approved:
             assert receipt == accepted
 
+    ui = Console(bay, base, env, '--id', a)
+    try:
+        ui.step(None, QUIT)
+        confirm(ui)
+        assert json.loads(run('peer', 'pause', '--id', a))['paused']
+        paused_journal = journal()
+        ui.step(b'Y', b'Peers paused. Press o for details.')
+        assert journal() == paused_journal
+    finally:
+        ui.abort()
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', a)
+    try:
+        ui.step(None, QUIT)
+        ui.resize(60, 12)
+        frame = ui.step(b'O', b'Peers paused. Press o for details.')
+        assert b'Y confirm peer check' not in frame
+        frame = ui.step(b'o', b'BAY / Peer channels', b'Peer communication paused locally.', a, BACK)
+        assert token not in frame and secret not in frame
+    finally:
+        ui.abort()
+    plain = Console(bay, base, env, '--plain', '--id', a)
+    try:
+        plain.step(None, b'| q > ')
+        frame = plain.step(b'channels' + ENTER, b'Peer communication paused locally.', b'bay peer unpause', b'| q > ')
+        assert b'Live writes' in frame and b'Apply and Absorb' in frame
+        assert b'journal' in frame and secret not in frame
+    finally:
+        plain.abort()
+    assert journal() == paused_journal
+
 
 def trash_review(bay, base, env, run):
     ident = run('enroll', 'paused-work', '--empty', '--yes')

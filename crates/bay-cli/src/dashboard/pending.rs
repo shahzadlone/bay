@@ -90,6 +90,9 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
         return Ok("Stop the selected Bay before checking peer offers.".into());
     }
     let cfg = current(root, row)?;
+    if bay_peers::paused(root, cfg.id)? {
+        return Ok("Peers paused. Press o for details.".into());
+    }
     if !history::confirm_pages(
         crossterm::terminal::size()?, "Peer check", "Local offers", "This can permanently retire pending offers.",
         &[
@@ -105,15 +108,14 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
         current(root, row)? == cfg,
         "Workspace changed; refresh first"
     );
-    let snapshot = cfg
-        .peers
-        .pending(root, cfg.id, cfg.generation, &cfg.owner)
-        .map_err(|_| {
-            Error::Refused(
-                "Check approvals and stopped state. Offers and device status may have been retired."
-                    .into(),
-            )
-        })?;
+    let snapshot = match cfg.peers.pending(root, cfg.id, cfg.generation, &cfg.owner) {
+        Ok(value) => value,
+        Err(bay_peers::Error::Paused) => return Ok("Peers paused. Press o for details.".into()),
+        Err(_) => return Err(Error::Refused(
+            "Check approvals and stopped state. Offers and device status may have been retired."
+                .into(),
+        )),
+    };
     let queue: Queue = serde_json::from_value(snapshot)?;
     pager(
         "Peer queue",

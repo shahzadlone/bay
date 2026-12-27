@@ -55,6 +55,9 @@ impl Peers {
         if store::owner(root)? != owner {
             return Err(Error::Approval);
         }
+        // A pause may have landed while a client was asking for consent.
+        // Don't advance even unrelated deadlines for a paused reviewer.
+        crate::pause::admit(&base.join(id.to_string()))?;
         let load = |peer: Uuid| Endpoint::load(&base.join(peer.to_string()), peer, owner);
         let actor = load(id);
         let current =

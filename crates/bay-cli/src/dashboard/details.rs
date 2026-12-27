@@ -804,10 +804,20 @@ fn coverage(root: &Path, row: &Value) -> Result<String> {
 fn channels(root: &Path, row: &Value) -> Result<String> {
     let cfg = current(root, row)
         .map_err(|_| crate::Error::Refused("Workspace changed; refresh and reselect".into()))?;
-    let report = crate::actions::channel_review(root, &cfg).map_err(|_| {
-        crate::Error::Refused("Check stopped state and approved peer settings".into())
-    })?;
-    Ok(report.to_string())
+    match crate::actions::channel_review(root, &cfg) {
+        Ok(report) => Ok(report.to_string()),
+        Err(crate::Error::Peers(bay_peers::Error::Paused)) => Ok(format!(
+            "Peer communication paused locally.\nBay: {}\n\
+             New peer exchanges are blocked. This does not recall delivered data, block Internet routes or prevent Live writes.\n\
+             Apply and Absorb can still share an Original when enabled.\n\
+             To start over, approve direction none with no channels before using bay peer unpause.\n\
+             This check did not open the journal or verify cleanup.",
+            cfg.id
+        )),
+        Err(_) => Err(crate::Error::Refused(
+            "Check stopped state and approved peer settings".into(),
+        )),
+    }
 }
 
 pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Result<()> {
