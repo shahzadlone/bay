@@ -225,7 +225,11 @@ pub(crate) enum Start<'a> {
 
 pub(crate) fn admit(ws: &Path, cfg: &Config, start: Start<'_>) -> Result<()> {
     let root = ws.parent().unwrap().parent().unwrap();
-    let Some(public) = key(root, cfg.id, FILE)? else {
+    let Some(public) = key(root, cfg.id, FILE).map_err(|error| match start {
+        Start::Unattended => Error::OperatorRequired,
+        _ => error,
+    })?
+    else {
         return Ok(());
     };
     let issued = now();
@@ -352,10 +356,20 @@ pub(crate) fn grant(
     Ok(guard)
 }
 
-// A Trial cannot turn a protected parent's start into an unattended run.
-// Unreadable or conflicting keys are not proof that the gate is disabled.
-pub(crate) fn unattended_parent(root: &Path, parent: Uuid) -> bool {
-    matches!(key(root, parent, FILE), Ok(None))
+#[derive(Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum StartPolicy {
+    Off,
+    Required,
+    Unavailable,
+}
+
+pub(crate) fn start_policy(root: &Path, id: Uuid) -> StartPolicy {
+    match key(root, id, FILE) {
+        Ok(None) => StartPolicy::Off,
+        Ok(Some(_)) => StartPolicy::Required,
+        Err(_) => StartPolicy::Unavailable,
+    }
 }
 
 pub(crate) fn vm(root: &Path, id: Uuid) -> Result<()> {

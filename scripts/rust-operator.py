@@ -418,11 +418,33 @@ def exercise(bay, base, races):
         review = json.loads(run(*trial, '-n'))
         child = run(*trial, '--confirm', review['plan_id'])
         parent_key = root / f'{sibling}.operator-start.pem'
+        def inspect_trial(parent, local, message):
+            info = json.loads(run('trial', 'inspect', child))
+            assert info['start_policy'] == dict(parent=parent, trial=local)
+            listed = json.loads(run('trial', 'list'))
+            assert next(row for row in listed if row['trial']['id'] == child)['start_policy'] == info['start_policy']
+            ui = console(bay, base, env, '--id', sibling, size=(104, 25))
+            try:
+                ui.step(None, b'q quit')
+                page = ui.step(b't', b'BAY / Trials', child.encode(), message, b'Esc back')
+                assert fingerprint.encode() not in page and str(root).encode() not in page
+            finally:
+                ui.abort()
+
+        parent_key.write_bytes(b'incomplete')
+        inspect_trial('unavailable', 'off', b'parent key unavailable')
+        assert 'PolicyDenied' in run('trial', 'exec', child, '--', '/bin/true', ok=False)
         parent_key.write_bytes(public)
+        inspect_trial('required', 'off', b'parent signature required')
         operation = 'ca8327d2-e344-429a-94c1-3fb99fab1715'
         task = ['trial', 'exec', child, '--operation', operation, '--', '/bin/sh', '-c', 'touch unauthorized']
         assert 'PolicyDenied' in run(*task, ok=False)
         parent_key.unlink()
+        child_key = root / f'{child}.operator-start.pem'
+        child_key.write_bytes(b'incomplete')
+        inspect_trial('off', 'unavailable', b'Trial key unavailable')
+        assert 'PolicyDenied' in run('trial', 'exec', child, '--', '/bin/true', ok=False)
+        child_key.unlink()
         assert 'already recorded' in run(*task, ok=False)
         assert json.loads(run('trial', 'receipt', child, operation))['state'] == 'policy_denied'
         assert not (root / 'trials' / child / 'project/unauthorized').exists()

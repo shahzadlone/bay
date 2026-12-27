@@ -81,6 +81,13 @@ and warm Process joins remain available. Back these public pins up
 separately, outside the project. Reinstall and check the effective
 fingerprints after restoring to a different host.
 
+`bay trial inspect UUID` and `bay trial list` report `start_policy.parent`
+and `start_policy.trial`. Either `required` or `unavailable` blocks a new
+unattended launch. Two `off` values say nothing about expiry, promotion,
+tool pins or other admission checks. In `bay -i`, select the parent and
+press **t** to see which start policy blocks a Trial. A new requirement
+does not terminate a running Trial.
+
 ### Install, rotate or remove a workspace signing key
 
 Use a trusted host terminal. Stop the Bay. For a settings change,

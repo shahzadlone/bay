@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**R2/W4 · Trial admission visibility (Partial).** Linux debug
+`e91d3ee720e22a9c6ee6672b5ce039a0cd4258299fa4a927c78f8a06a95721d8`.
+`scripts/rust-operator.py` compared `trial list`, `trial inspect` and
+the console for a gated parent and malformed parent and child keys.
+All blocked unattended execution. Three adapter controls and
+`scripts/rust-palette.py` `trial_review` passed in graphical and plain
+terminals. No remote placement check.
+
 **X1 · Operator key lifecycle (Partial).** Linux debug
 `0f38fc74f5000077a1ec197379c138b27ab9979b3b673ecd42f9ae51e2f6e163`.
 `scripts/rust-operator.py --bay target/debug/bay --races` used independent

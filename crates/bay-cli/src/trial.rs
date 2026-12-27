@@ -172,7 +172,7 @@ pub(crate) struct Access {
 }
 impl Access {
     pub(crate) fn permits_start(&self, root: &Path) -> bool {
-        crate::operator::unattended_parent(root, self.parent)
+        crate::operator::start_policy(root, self.parent) == crate::operator::StartPolicy::Off
     }
 
     pub fn broker(&self, root: &Path) -> Result<Option<bay_broker::Broker>> {
@@ -619,6 +619,8 @@ fn status(root: &Path, id: Uuid) -> Result<Value> {
     let ws = root.join("trials").join(id.to_string());
     Ok(
         json!({"trial":trial,"expired":now()?>=trial.expires, "promoted":promoted,
+            "start_policy":{"parent":crate::operator::start_policy(root,trial.parent),
+                "trial":crate::operator::start_policy(root,id)},
             "state":runtime::state(&ws),"barrier":"process","network":if trial.model.is_some() {"local-model"} else {"off"}}),
     )
 }
@@ -712,6 +714,14 @@ pub(crate) fn overview(root: &Path, parent: Uuid) -> Result<String> {
         "Parent {parent}\nProcess Trials · snapshot only. Expiry stops work, not storage.\n"
     );
     let mut found = false;
+    let restriction = |id| match crate::operator::start_policy(root, id) {
+        crate::operator::StartPolicy::Off => None,
+        crate::operator::StartPolicy::Required => Some("signature required"),
+        crate::operator::StartPolicy::Unavailable => Some("key unavailable"),
+    };
+    if let Some(reason) = restriction(parent) {
+        writeln!(out, "Trial launches blocked: parent {reason}.").unwrap();
+    }
     for entry in entries.into_iter().filter(|entry| entry.parent == parent) {
         found = true;
         let ws = root.join("trials").join(entry.id.to_string());
@@ -727,6 +737,9 @@ pub(crate) fn overview(root: &Path, parent: Uuid) -> Result<String> {
         };
         let lease = if entry.expired { "expired" } else { "expires" };
         writeln!(out,"\n{} · {state}\nBase: {} · {lease} at {} Unix ms\n{} input roots · {} tool pins · {route}",entry.id,entry.point,entry.expires,entry.inputs,entry.tools).unwrap();
+        if let Some(reason) = restriction(entry.id) {
+            writeln!(out, "Launch blocked: Trial {reason}.").unwrap();
+        }
         if let Some(id) = entry.promoted {
             writeln!(
                 out,
