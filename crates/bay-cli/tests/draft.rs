@@ -5042,6 +5042,69 @@ fn remapping_a_draft_never_redirects_exchange_or_replays_a_review() {
 }
 
 #[test]
+fn redirected_interactive_overrides_leave_legacy_registration_stopped() {
+    let f = Fixture::new();
+    let mut guest: Value =
+        serde_json::from_str(include_str!("../../bay-core/tests/fixtures/beta.json")).unwrap();
+    guest["owner"] = fs::read_to_string(f.root.join("owner"))
+        .unwrap()
+        .trim()
+        .into();
+    let file = f.root.join("projects/beta.json");
+    let saved = guest.to_string();
+    fs::write(&file, &saved).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    for entry in ["shell", "default"] {
+        let output = f.run(&["--entry", entry, "--id", "beta"]);
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && message.contains("requires a terminal"),
+            "{message}"
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), saved);
+    }
+}
+
+#[test]
+fn malformed_open_overrides_do_not_launch_the_configured_entry() {
+    let f = Fixture::new();
+    let id = f.ok(&[
+        "enroll",
+        "test",
+        "--empty",
+        "--network",
+        "off",
+        "--entry",
+        "exec",
+        "--yes",
+        "--",
+        "echo",
+        "task",
+    ]);
+    let ws = f.root.join("workspaces").join(&id);
+    for flags in [
+        vec!["--entry", "none", "--entry", "shell", "--id", &id],
+        vec!["open", "--entry", "unknown", &id],
+        vec!["open", &id, "--entry"],
+        vec![
+            "open", "--id", &id, "--entry", "none", "--expect", "OWNER", "1",
+        ],
+        vec!["open", &id, "--entry", "none", "--", "extra"],
+        vec!["open", "--id", "--entry", "none"],
+        vec!["open", "--id", "--entry", "none", &id],
+        vec!["open", &id, "--entry", "shell"],
+    ] {
+        f.bad(&flags);
+        assert!(!ws.join("control.sock").exists());
+    }
+    assert_eq!(
+        serde_json::from_str::<Value>(&f.ok(&["entry", "status", "--id", &id])).unwrap()["one_shot"]
+            ["state"],
+        "unclaimed"
+    );
+}
+
+#[test]
 fn show_opening_choice_follows_nearest_binding_without_authorizing_writes() {
     let f = Fixture::new();
     let show = ["default", "--show"];

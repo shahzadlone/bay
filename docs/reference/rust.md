@@ -342,6 +342,33 @@ Press **E** from any folder, even a bound one, for an **empty Draft** with no ho
 
 Library confirmations use a separate review showing the workspace name and UUID, mode, entry, network and effect. Long values wrap. If the review needs more than one screen, **Page Down** through it; approval is available only on the last page after reading the earlier pages. Resizing, pasting or leaving the window cancels the review. A stale review needs a refresh.
 
+**Choose what to open just this time.** From a bound folder:
+
+```sh
+bay --entry shell                 # manual terminal
+bay --entry none                  # Start without attaching
+bay --entry default               # ordinary Open
+bay open --id demo --entry shell  # from elsewhere
+```
+
+These requests use the saved folder default without changing the entry
+or its receipt. They do not enroll an unbound folder. Use `default` for
+the normal settings review; `none` and `shell` use approved settings.
+A running application is not stopped by `none`.
+
+On Process, Container and gVisor, `--entry shell` starts sandboxed Bash
+or rejoins an existing default or manual shell. It refuses to attach to
+an agent, one-shot command or custom shell command. Use ordinary `bay`
+to rejoin that terminal. Bay identifies what it launched, not programs
+you subsequently started inside Bash.
+
+A microVM Draft gives you a separate `/bin/sh -i` at the project root.
+A Full VM has just its primary shell; detach the current writer with F6
+before rejoining. An independent legacy VM uses its maintenance shell
+(`/bin/sh -l` without profile refresh) until Stop. Start can apply its
+configured profiles. No override can be combined with a pinned
+`--expect` launch.
+
 **Run a command at the start of each working session.** For Process,
 Container and gVisor, use a reviewed `exec` entry:
 

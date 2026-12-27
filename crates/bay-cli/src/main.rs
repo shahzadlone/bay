@@ -88,6 +88,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay status [ID] --tab-label        name and mode for a new tab; never rename existing tabs
   bay resources [ID] [--storage | --traffic | --recovery] [--json]
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
+  bay --entry shell|none|default [--id ID]  override this Open only
+  bay open [ID] --entry shell|none|default  use the same binding as bare bay
   bay open --id UUID --expect OWNER GENERATION    review a pinned host terminal launch
   bay herdr new|focus --socket PATH --workspace w1 --id UUID --expect OWNER GENERATION
   bay tmux new|focus --socket PATH --session '$0' --id UUID --expect OWNER GENERATION [--bin ABSOLUTE_TMUX]
@@ -290,6 +292,8 @@ fn run(mut args: Vec<String>) -> Result<()> {
     let bare = args.is_empty();
     if bare {
         args.push("open".into())
+    } else if args[0] == "--entry" {
+        args.insert(0, "open".into());
     }
     let cmd = args[0].as_str();
     match cmd {
@@ -514,10 +518,38 @@ fn take_id(args: &mut Vec<String>) -> Result<Option<String>> {
     Ok(None)
 }
 
+fn open_override(args: &mut Vec<String>) -> Result<Option<&'static str>> {
+    if args[0] != "open" {
+        return Ok(None);
+    }
+    let Some(index) = args.iter().position(|s| s == "--entry") else {
+        return Ok(None);
+    };
+    let command = match args.get(index + 1).map(String::as_str) {
+        Some("default") => "open",
+        Some("none") => "start",
+        Some("shell") => "shell",
+        _ => return Err(Error::Refused("use --entry shell, none or default".into())),
+    };
+    require!(args[index - 1] != "--id", "expected an ID after --id");
+    args.drain(index..index + 2);
+    require!(
+        match &args[1..] {
+            [] => true,
+            [id] => !id.starts_with('-') && !id.is_empty(),
+            [flag, id] => flag == "--id" && !id.starts_with('-') && !id.is_empty(),
+            _ => false,
+        },
+        "use bay open [--id ID] --entry shell|none|default"
+    );
+    Ok(Some(command))
+}
+
 fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
     if args[0] == "open" && args.iter().any(|arg| arg == "--expect") {
         return opening::pinned(root, &args[1..]);
     }
+    let choice = open_override(&mut args)?;
     let id = take_id(&mut args)?;
     let selected = workspace::select(root, id.as_deref(), args[0] == "open")?;
     let Some((ws, cfg)) = selected else {
@@ -530,6 +562,9 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             !(args[0] == "stop" && args.len() > 1),
             "independent VM stop does not support checkpoint flags"
         );
+        if let Some(command) = choice {
+            args[0] = command.into();
+        }
         return vm(root, args, &selected.id);
     };
     let session = sealed::session::Operation::parse(&args);
@@ -547,6 +582,15 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
                     "binding overlaps a legacy VM; use --id".into(),
                 ));
             }
+        }
+    }
+    if let Some(command) = choice {
+        match (command, cfg.barrier.kind.as_str()) {
+            ("shell", "fullvm") => (),
+            ("shell", _) if !cfg.barrier.private_kernel() => {
+                return terminal_action(root, &ws, &cfg, "shell-only");
+            }
+            _ => args[0] = command.into(),
         }
     }
     let cmd = args[0].as_str();
@@ -744,7 +788,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
 }
 
 fn terminal_action(root: &Path, ws: &Path, cfg: &config::Config, cmd: &str) -> Result<()> {
-    if matches!(cmd, "watch" | "shell" | "open") {
+    if matches!(cmd, "watch" | "shell" | "shell-only" | "open") {
         require!(
             io::stdin().is_terminal() && io::stdout().is_terminal(),
             "use a terminal or bay exec"

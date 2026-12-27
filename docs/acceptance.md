@@ -6,6 +6,18 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Per-open entry overrides (Partial).** Linux debug
+`93b604dcf4e086a12efdf2cf364d0381b30f4089d02f997160440cf84ab70bb0`.
+With two Drafts bound to the same directory, `--entry none` started
+only the chosen default. `--entry shell` rejoined a manual Bash with
+the same variable, refused an attached and a detached command, and
+later rejoined its successor shell. The command ran once. Separate
+guarded microVM and Q35 runs each started headlessly, entered a shell,
+wrote a file and returned it on Stop without changing the lock. Q35
+refused a second writer. A stopped legacy fixture rejected redirected
+interactive launches without changing registration; this was not a
+legacy guest boot.
+
 **W4 · Cold-open commands (Partial).** Linux debug
 `db7658cf63c14ff6a3b5f2f79f056d80c0af519a8eca6512c3b0a6eb5c6dc8c3`.
 In `scripts/rust-entry-exit.py`, Start and a manual shell left the

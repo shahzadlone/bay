@@ -21,7 +21,7 @@ pub use enroll::create;
 pub use runtime::draft::{Draft, draft_agent, draft_image};
 
 use std::{
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
 };
@@ -179,6 +179,12 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         return entry::change(root, args);
     }
     let (id, action) = parse(args)?;
+    if matches!(action, Action::Open | Action::Shell { tty: true, .. }) {
+        require(
+            io::stdin().is_terminal() && io::stdout().is_terminal(),
+            "interactive VM entry requires a terminal; use bay start for headless startup",
+        )?;
+    }
     if matches!(action, Action::Capacity) {
         let p = bay_core::resolve(root, id)?;
         let snapshot = admission::snapshot(root, &p);

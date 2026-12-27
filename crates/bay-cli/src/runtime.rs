@@ -745,7 +745,7 @@ fn client_with_stream(ws: &Path, cfg: &Config, op: &str, stream: Option<UnixStre
             );
         }
     }
-    let pin = if matches!(op, "open" | "shell" | "start" | "watch") {
+    let pin = if matches!(op, "open" | "shell" | "shell-only" | "start" | "watch") {
         Some(config::digest(cfg)?)
     } else {
         None
@@ -860,6 +860,7 @@ struct Run<'a> {
     job: Option<(File, Child)>,
     one_shot: bool,
     exec_started: bool,
+    primary_shell: bool,
     after_exit: config::OnExit,
     follow_offer: Option<FollowOffer>,
     held_result: Option<terminal::Outcome>,
@@ -927,6 +928,7 @@ impl Run<'_> {
         self.job = Some(self.spawn_terminal(kind, &argv, true)?);
         self.one_shot = kind == "exec";
         self.exec_started |= self.one_shot;
+        self.primary_shell = shell || (kind == "shell" && self.cfg.entry.argv.is_empty());
         self.follow_offer = None;
         self.after_exit = if shell {
             config::OnExit::Close
@@ -1337,6 +1339,17 @@ impl Run<'_> {
                     // Refusing admission is not a failed entry launch. In
                     // particular, leave an empty held supervisor running.
                     let selected = selected.and_then(|action| {
+                        // Do not offer the join menu or checkpoint a different
+                        // program when the operator asked for a shell only.
+                        let action = if action == "shell-only" {
+                            require!(
+                                self.job.is_none() || self.primary_shell,
+                                "the primary is not a shell; use bay open to rejoin it or choose a separate shell"
+                            );
+                            "shell"
+                        } else {
+                            action
+                        };
                         require!(
                             self.follow_offer.is_none() || !matches!(action, "open" | "shell"),
                             "entry finished; waiting for its writer to receive the outcome"
@@ -1380,7 +1393,9 @@ impl Run<'_> {
 fn selected(op: &str) -> Option<(&str, &str)> {
     op.strip_prefix("selected ")?
         .split_once(' ')
-        .filter(|(_, action)| matches!(*action, "open" | "shell" | "start" | "watch"))
+        .filter(|(_, action)| {
+            matches!(*action, "open" | "shell" | "shell-only" | "start" | "watch")
+        })
 }
 
 pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
@@ -1411,6 +1426,7 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         job: None,
         one_shot: false,
         exec_started: false,
+        primary_shell: false,
         after_exit: config::OnExit::Close,
         follow_offer: None,
         held_result: None,

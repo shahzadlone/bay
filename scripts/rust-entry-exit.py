@@ -243,7 +243,86 @@ def exercise(bay, base, runsc):
             if (ws / 'control.sock').exists():
                 run('emergency-stop', ident)
 
+    def override():
+        bound = base / 'bound'
+        bound.mkdir()
+        other = run('enroll', 'other', '--empty', '--bind', bound, '--entry', 'shell', '--network', 'off', '--yes')
+        ident = run('enroll', 'selected', '--empty', '--bind', bound, '--network', 'off', '--yes')
+        ws = state / 'workspaces' / ident
+
+        def local(*args):
+            return subprocess.check_output([bay, *args], cwd=bound, env=env, timeout=8, text=True).strip()
+
+        choice = ['default', '--id', ident]
+        local(*choice, '--confirm', json.loads(local(*choice, '-n'))['plan_id'])
+        approved = (ws / 'bay.lock').read_bytes()
+        try:
+            local('--entry', 'none')
+            assert (ws / 'control.sock').exists()
+            assert not (state / 'workspaces' / other / 'control.sock').exists()
+            shell = Console(bay, bound, env, 'shell', command='--entry')
+            try:
+                expect(shell, b'Ctrl-]')
+                shell.step(b'marker=84; echo linked=$marker\r', b'linked=84')
+                shell.send(b'\x1d')
+                assert shell.process.wait(5) == 0
+            finally:
+                shell.abort()
+            shell = Console(bay, base, env, ident, '--entry', 'shell', command='open')
+            try:
+                expect(shell, b'Ctrl-]')
+                shell.step(b'echo still=$marker\r', b'still=84')
+                shell.send(b'exit\r')
+                assert shell.process.wait(5) == 0
+            finally:
+                shell.abort()
+            assert not (ws / 'project/count').exists()
+
+            def denied():
+                client = Console(bay, base, env, 'shell', '--id', ident, command='--entry')
+                try:
+                    expect(client, b'primary is not a shell')
+                    assert client.process.wait(5) != 0
+                finally:
+                    client.abort()
+
+            task = Console(bay, bound, env, 'default', command='--entry')
+            try:
+                expect(task, b'waiting')
+                denied()
+                task.send(b'\x1d')
+                assert task.process.wait(5) == 0
+            finally:
+                task.abort()
+            denied()
+            task = Console(bay, bound, env, command='open')
+            try:
+                expect(task, b'waiting')
+                task.send(b'done\r')
+                expect(task, FOLLOW)
+                task.send(b'\x1d')
+                assert task.process.wait(5) == 0
+            finally:
+                task.abort()
+            shell = Console(bay, bound, env, 'shell', command='--entry')
+            try:
+                expect(shell, b'Ctrl-]')
+                shell.send(b'exit\r')
+                assert shell.process.wait(5) == 0
+            finally:
+                shell.abort()
+            run('stop', ident)
+            assert (ws / 'project/count').read_text() == 'ran\n'
+            assert (ws / 'bay.lock').read_bytes() == approved
+            print('Entry override: saved binding, idle Start, rejoin shell, refused busy and detached task, rejoin successor')
+        finally:
+            if (ws / 'control.sock').exists():
+                run('emergency-stop', ident)
+            if (state / 'workspaces' / other / 'control.sock').exists():
+                run('emergency-stop', other)
+
     recurring()
+    override()
     check('fast')
     check('success', detach=True)
     check('failure', exit_code=23)
