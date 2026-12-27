@@ -359,20 +359,45 @@ fn line(row: &Value) -> String {
     )
 }
 
+// Only suppress a row on positive evidence from the current local probe.
+// Legacy observations can describe a different, earlier guest checkout.
+fn needs_git_review(row: &Value) -> bool {
+    let report = &row["git_report"];
+    if row["version"] != 2 || report["source"] != "local" {
+        return true;
+    }
+    match text(report, "kind") {
+        "none" => false,
+        "git" | "github" => {
+            report["tracking"] != "tracked"
+                || report["dirty"] != 0
+                || report["ahead"] != 0
+                || report["behind"] != 0
+        }
+        _ => true,
+    }
+}
+
 pub(crate) fn list(root: &Path, args: &[String]) -> Result<()> {
     require!(
-        args.iter()
-            .all(|v| matches!(v.as_str(), "--json" | "--git" | "--runtime")),
-        "list [--json] [--runtime] [--git]"
+        args.iter().all(|v| matches!(
+            v.as_str(),
+            "--json" | "--git" | "--runtime" | "--git-review"
+        )),
+        "list [--json] [--runtime] [--git | --git-review]"
     );
     let json = args.iter().any(|s| s == "--json");
-    let git = args.iter().any(|s| s == "--git");
+    let review = args.iter().any(|s| s == "--git-review");
+    let git = review || args.iter().any(|s| s == "--git");
     if json && !git && store::workspaces(root)?.is_empty() {
         println!("{}", serde_json::to_string(&bay_core::list(root)?)?);
         return Ok(());
     }
     let live = !json || git || args.iter().any(|s| s == "--runtime");
-    let items = rows(root, live, git, false, json)?;
+    let mut items = rows(root, live, git, false, json || review)?;
+    if review {
+        items.retain(needs_git_review);
+    }
     if json {
         println!("{}", serde_json::to_string(&items)?);
     } else {

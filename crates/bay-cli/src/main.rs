@@ -78,6 +78,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay -i [--id ID] --tmux-socket PATH --tmux-session '$0' [--mux-bin PATH]
   bay -i [--id ID] --zellij-socket PATH [--mux-bin PATH]
   bay list [--json] [--runtime] [--git]  JSON skips runtime checks unless --runtime or --git
+  bay list --git-review [--json]        Check locally; list changes, tracking gaps and uncertain observations
   bay desktop snapshot [--git]           frozen read-only display for registered Rust Bays
   bay desktop watch                      read-only display feed, no automatic Git probes
   bay terminals | attach UUID            inspect terminals or rejoin an extra shell

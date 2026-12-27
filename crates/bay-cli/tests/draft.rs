@@ -310,6 +310,10 @@ fn unresolved_guest_record_keeps_host_files_out_of_service() {
     assert_eq!(plan["phase"], "VM custody");
     assert_eq!(plan["git"], "guest holds latest files · stop to inspect");
     assert_eq!(plan.get("git_report"), Some(&Value::Null));
+    assert_eq!(
+        f.json(&["list", "--git-review", "--json"])[0]["name"],
+        "demo"
+    );
     let compact = f.json(&["status", "--compact", "--git", "--json"]);
     assert_eq!(compact["git_state"], "guest_custody");
     assert!(compact["git"].is_null());
@@ -350,6 +354,8 @@ fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
                 .success()
         );
     };
+    let review = || f.json(&["list", "--git-review", "--json"]);
+    assert_eq!(review(), serde_json::json!([]));
     git(&["init", "-q", "--template=", "-b", "private-ref"]);
     git(&[
         "remote",
@@ -359,8 +365,19 @@ fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
     ]);
     git(&["add", "."]);
     git(&["commit", "--allow-empty", "-qm", "base"]);
+    assert_eq!(review()[0]["git_report"]["tracking"], "no-upstream");
     git(&["update-ref", "refs/remotes/origin/private-ref", "HEAD"]);
     git(&["branch", "-u", "origin/private-ref"]);
+    assert_eq!(review(), serde_json::json!([]));
+    fs::write(project.join("hello"), "dirty only").unwrap();
+    assert_eq!(review()[0]["git_report"]["dirty"], 1);
+    git(&["restore", "hello"]);
+    git(&["commit", "--allow-empty", "-qm", "ahead"]);
+    assert!(f.ok(&["list", "--git-review"]).contains("1 ahead"));
+    git(&["update-ref", "refs/remotes/origin/private-ref", "HEAD"]);
+    git(&["reset", "--soft", "HEAD^"]);
+    assert_eq!(review()[0]["git_report"]["behind"], 1);
+    git(&["update-ref", "refs/remotes/origin/private-ref", "HEAD"]);
     git(&["commit", "--allow-empty", "-qm", "ahead"]);
     let plan = f.json(&["plan", "--git"]);
     assert_eq!(plan["git_report"]["ahead"], 1);
@@ -404,6 +421,10 @@ fn git_observation_never_labels_a_held_or_recovering_tree_as_current() {
         assert!(row["git_observed_at"].is_null());
         assert_eq!(f.json(&compact)["git_state"], "unavailable");
         assert_eq!(f.json(&["list", "--json", "--git"])[0]["git"], "unknown");
+        assert_eq!(
+            f.json(&["list", "--json", "--git-review"])[0]["git"],
+            "unknown"
+        );
         assert!(path.is_symlink());
         fs::remove_file(path).unwrap();
     }

@@ -330,6 +330,7 @@ bay help                    # Discover the installed commands
 bay version                 # Identify the installed build
 bay list                    # List registered workspaces without opening them
 bay list --git --json       # Script a report of local Git observations
+bay list --git-review       # Show changes, tracking gaps and uncertain Git status
 bay --interactive           # Same console as bay -i
 bay plan atlas              # Inspect the next open without starting it
 bay status atlas            # Is this workspace running now?
@@ -345,7 +346,7 @@ bay repair atlas            # Reconcile an interrupted operation after diagnosis
 
 | Situation | Safe next step |
 | --- | --- |
-| Need a noninteractive inventory | `bay list --json` for registry data; `bay list --git --json` adds checkout observations. Read `git.source` before using counts. Only `tracking: "tracked"` supports ahead/behind. Dirty paths count once across index and worktree, including conflicts and nonignored untracked files. |
+| Need a noninteractive inventory | `bay list --json` for registry data; `bay list --git --json` adds checkout observations. Check `git_report.source` on native rows. Only `tracking: "tracked"` supports ahead/behind. `--git-review` keeps uncertain and cached results. No fetch. |
 | Checking launch decisions | `plan` explains the next open. It does not run or reserve resources. `status` describes the workspace now. `capacity` checks RAM, cgroup headroom, disk and pressure for a **cold** boot; refusal exits nonzero. A live attach does not need another VM. |
 | Need a terminal instead of the agent | `start` prepares the runtime. `shell` asks for a separate terminal. `exec` passes the arguments after `--` to one program inside; quote arguments so the host shell does not expand them first. |
 | Stopping with work in progress | Request Stop from the host; review affected jobs and save buffers. Stop isn’t Apply, a push or a reset. In the production design a failed required save must be surfaced, not reported as a protected shutdown. |

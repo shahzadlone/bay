@@ -191,8 +191,17 @@ For scripts, `bay list --git --json`, `bay status --git --json` and
 `none` means not a repository. For `git` and `github`, `dirty` counts
 changed entries. Interpret `ahead` and `behind` only with `tracking` set
 to `tracked`. A zero for an untracked branch proves nothing about pushes.
-The report contains neither branch names nor commit IDs. For example,
-list local work that needs review, including uncertain upstream status:
+The report contains neither branch names nor commit IDs.
+
+Use **`bay list --git-review`** to find work that needs a closer look.
+It runs the same local checks as `--git`, omitting only confirmed
+non-repositories and clean tracked branches even with their local upstream.
+It keeps dirty, ahead, behind, diverged, unborn, detached and no-upstream
+rows. Unknown results, guest custody and legacy rows stay visible even if
+a cached label says clean. An empty list says nothing about remote changes
+since the last fetch. `--json` keeps the normal row format.
+
+For a custom report restricted to native workspaces:
 
 ```sh
 bay list --git --json | jq -r '.[] | select(.version == 2) |
