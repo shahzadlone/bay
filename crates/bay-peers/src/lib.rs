@@ -29,9 +29,18 @@ use zeroize::Zeroizing;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(
-        "peer note TARGET_UUID CHANNEL < TEXT | file TARGET_UUID CHANNEL CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID [--pending] | cancel TARGET_UUID EXCHANGE_ID | reject SOURCE_UUID EXCHANGE_ID"
+        "peer note TARGET_UUID CHANNEL < TEXT | file TARGET_UUID CHANNEL CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID [--pending | --exchange EXCHANGE_ID] | cancel TARGET_UUID EXCHANGE_ID | reject SOURCE_UUID EXCHANGE_ID"
     )]
     Usage,
+    #[error(
+        "Peer decision recorded ({state}) but output failed. Do not repeat. Check bay peer list {peer} --exchange {exchange} --id {actor}"
+    )]
+    Recorded {
+        state: &'static str,
+        peer: Uuid,
+        exchange: Uuid,
+        actor: Uuid,
+    },
     #[error("peer requires distinct, canonical local workspace UUIDs")]
     Identity,
     #[error(
@@ -126,6 +135,7 @@ enum Action<'a> {
     Cancel(Uuid),
     Reject(Uuid),
     List,
+    Exchange(Uuid),
     Pending,
 }
 
@@ -173,6 +183,7 @@ where
         ("reject", [id]) => Action::Reject(uuid(id)?),
         ("list", []) => Action::List,
         ("list", [flag]) if flag == "--pending" => Action::Pending,
+        ("list", [flag, id]) if flag == "--exchange" => Action::Exchange(uuid(id)?),
         _ => return Err(Error::Usage),
     };
     Ok((other, action))
@@ -240,7 +251,9 @@ impl<'a> Host<'a> {
                 Action::File { channel, .. } => {
                     actor.file_path(&peer, channel)?;
                 }
-                Action::List | Action::Pending => return Ok(Value::Array(Vec::new())),
+                Action::List | Action::Exchange(_) | Action::Pending => {
+                    return Ok(Value::Array(Vec::new()));
+                }
                 _ => return Err(Error::Replay),
             }
             (
@@ -273,6 +286,7 @@ impl<'a> Host<'a> {
         let publish = !matches!(
             action,
             Action::List
+                | Action::Exchange(_)
                 | Action::Cancel(_)
                 | Action::Reject(_)
                 | Action::Receive(_, Some(_))
@@ -327,9 +341,47 @@ pub fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     // note never appears in command arguments, subprocesses or diagnostics.
     let (peer, action) = parse(args, io::stdin().lock())?;
     let host = Host::lock(root, ws, peer)?;
+    let actor = host.actor.0;
+    let decision = match &action {
+        Action::Note { .. } | Action::File { .. } => Some("private offer, not released"),
+        Action::Release(_, Some(_)) => Some("staged, not proof of receipt"),
+        Action::Receive(_, Some(_)) => Some("received"),
+        Action::Reject(_) => Some("rejected"),
+        Action::Cancel(_) => Some("cancellation recorded, not a recall"),
+        _ => None,
+    };
     let result = host.execute(action, now)?;
+    deliver(actor, peer, decision, &result, false)
+}
+
+fn deliver(
+    actor: Uuid,
+    peer: Uuid,
+    decision: Option<&'static str>,
+    result: &Value,
+    pretty: bool,
+) -> Result<()> {
     let mut output = io::stdout().lock();
-    serde_json::to_writer(&mut output, &result)?;
-    writeln!(output)?;
-    Ok(())
+    let write = if pretty {
+        serde_json::to_writer_pretty(&mut output, result)
+    } else {
+        serde_json::to_writer(&mut output, result)
+    };
+    write
+        .map_err(Error::from)
+        .and_then(|()| Ok(output.write_all(b"\n")?))
+        .and_then(|()| Ok(output.flush()?))
+        .map_err(|err| {
+            if let Some(state) = decision {
+                if let Some(exchange) = result["exchange_id"].as_str().and_then(|v| uuid(v).ok()) {
+                    return Error::Recorded {
+                        state,
+                        actor,
+                        peer,
+                        exchange,
+                    };
+                }
+            }
+            err
+        })
 }

@@ -98,7 +98,7 @@ pub(crate) fn project(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let binary = engine(root, &call.engine_sha256)?;
     let (input, _) = request(root, &call)?;
     let text = execute(root, binary, input, &call.operation)?;
-    actions::output(&permit.prepare(root, ws, text)?)
+    Ok(permit.present(root, ws, text)?)
 }
 
 pub(crate) fn run(root: &Path, cfg: &crate::config::Config, args: &[String]) -> Result<()> {

@@ -51,6 +51,19 @@ impl Projection {
         Ok(())
     }
 
+    /// Print a host-produced offer with recovery guidance on lost output.
+    pub fn present(self, root: &Path, ws: &Path, output: String) -> Result<()> {
+        let (actor, peer) = (self.source.id, self.target.id);
+        let result = self.prepare(root, ws, output)?;
+        super::deliver(
+            actor,
+            peer,
+            Some("private offer, not released"),
+            &result,
+            true,
+        )
+    }
+
     /// The trusted host supplies the output from exactly the pinned worker,
     /// never the operator's input. This creates a private review, not a send.
     pub fn prepare(self, root: &Path, ws: &Path, output: String) -> Result<Value> {

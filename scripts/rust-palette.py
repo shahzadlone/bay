@@ -1466,6 +1466,36 @@ engine_sha256 = "{'b' * 64}"
     assert not (root / 'peers').exists()
 
 
+def lost_note(bay, base, env, run, a, b, secret):
+    def lost(actor, other, verb, *args, text=None):
+        with open('/dev/full', 'wb') as out:
+            result = subprocess.run([bay, 'peer', '--id', actor, verb, other, *args], input=text,
+                                    cwd=base, env=env, stdout=out, stderr=subprocess.PIPE, timeout=8)
+        assert result.returncode == 1 and secret not in result.stderr, result.stderr
+        command = result.stderr.split(b'Check bay ')[1].split()
+        assert command[:4] == [b'peer', b'list', other, b'--exchange']
+        assert command[5:] == [b'--id', actor]
+        receipt, = json.loads(run(*command))
+        assert secret not in str(receipt).encode() and 'plan_id' not in receipt
+        assert receipt['exchange_id'].encode() == command[4]
+        return receipt
+
+    offer = lost(a, b, 'note', 'build', text=secret)
+    token = offer['exchange_id']
+    assert offer['state'] == 'pending-local'
+    assert json.loads(run('peer', '--id', b, 'list', a, '--exchange', token)) == []
+    release = json.loads(run('peer', '--id', a, 'release', b, token, '-n'))
+    staged = lost(a, b, 'release', token, '--confirm', release['plan_id'])
+    assert staged['state'] == 'staged'
+    incoming = json.loads(run('peer', '--id', b, 'receive', a, token, '-n'))
+    assert incoming['escaped_text'].encode() == secret
+    received = lost(b, a, 'receive', token, '--confirm', incoming['plan_id'])
+    assert received['state'] == 'received'
+    assert json.loads(run('peer', '--id', a, 'list', b, '--exchange', token)) == [staged]
+    assert lost(a, b, 'cancel', token)['state'] == 'cancelled'
+    assert json.loads(run('peer', '--id', b, 'list', a, '--exchange', token)) == [received]
+
+
 def peer_queue(bay, base, env, run):
     root = Path(env['BAY_HOME'])
     a, b = [run('enroll', name, '--empty', '--yes') for name in ('send', 'receive')]
@@ -1487,6 +1517,7 @@ ttl_seconds = 120
         args = ['config', 'refresh', '--id', actor]
         run(*args, '--confirm', run(*args, '-n').split(b'Review ID: ')[1].split()[0])
     secret = b'private-note-not-for-display'
+    lost_note(bay, base, env, run, a, b, secret)
     offer = json.loads(subprocess.run([bay, 'peer', '--id', a, 'note', b, 'build'], input=secret,
                                       env=env, cwd=base, check=True, capture_output=True, timeout=5).stdout)
     token = offer['exchange_id'].encode()

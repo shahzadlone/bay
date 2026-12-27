@@ -151,7 +151,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay policy grant-git NAME --operation fetch|push (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]
   bay peer channels [--id ID]                 compare channel policies without sending
   bay peer note|release|receive|cancel|reject
-  bay peer list PEER_UUID [--pending]         local reviews first by expiry with --pending
+  bay peer list PEER_UUID [--pending | --exchange EXCHANGE_ID]   inspect visible local decisions
   bay peer pending [--id ID]                  reviews across enabled local peers, plus gaps
   bay peer file PEER_UUID CHANNEL CHECKPOINT   review one approved saved file
   bay peer accept-file PEER_UUID EXCHANGE_ID [-n | --confirm PLAN]

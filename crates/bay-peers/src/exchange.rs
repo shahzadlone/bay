@@ -71,6 +71,11 @@ impl Record {
         self.key = None;
     }
 
+    fn visible(&self, actor: Uuid, peer: Uuid) -> bool {
+        self.envelope.pair(actor, peer)
+            && (self.envelope.source.id == actor || self.staged_receipt.is_some())
+    }
+
     fn view(&self, actor: Uuid) -> Value {
         let e = &self.envelope;
         // A staged receipt is not a read notification or an automatic reply.
@@ -506,14 +511,20 @@ impl Store {
                 Ok(record.view(a))
             }
             Action::Pending => Ok(Value::Array(self.journal.pending(a, |id| id == b))),
+            Action::Exchange(id) => Ok(Value::Array(
+                self.journal
+                    .items
+                    .get(&id)
+                    .filter(|r| r.visible(a, b))
+                    .map(|r| r.view(a))
+                    .into_iter()
+                    .collect(),
+            )),
             Action::List => Ok(Value::Array(
                 self.journal
                     .items
                     .values()
-                    .filter(|r| {
-                        r.envelope.pair(a, b)
-                            && (r.envelope.source.id == a || r.staged_receipt.is_some())
-                    })
+                    .filter(|r| r.visible(a, b))
                     .map(|r| r.view(a))
                     .collect(),
             )),

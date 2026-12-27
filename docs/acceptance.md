@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X · Local decision recovery (Partial).** Linux debug
+`ae2e2b713bc66b70b70ffaf15cbab9a3f6409e10bd54ad207b70b0cc6be50256`.
+`rust-palette.py` case `peer_queue` used `/dev/full` at offer, release,
+receipt and cancellation and followed the exact exchange commands. A
+second CLI drill repeated output loss with a saved file and a Wasmtime
+three-byte projection, then rejection. A third Bay saw no row; the sender
+saw staging, not rejection. No remote delivery claim.
+
 **W6 · File acceptance recovery (Partial).** Linux debug
 `3b6f5f0451896e826111c436ce8e6a9bd9786b130c68d83c9ac4482ef7fa858a`.
 `scripts/rust-peer-crash.py --bay target/debug/bay` passed ten Live and

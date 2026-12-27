@@ -361,6 +361,12 @@ fn previews_are_inert_and_only_approvals_advance_the_correct_side() {
         serde_json::json!([])
     );
     assert!(p.act(p.b, Action::Receive(id, None), 100).is_err());
+    for key in [id, Uuid::nil()] {
+        assert_eq!(
+            p.act(p.b, Action::Exchange(key), 100).unwrap(),
+            serde_json::json!([])
+        );
+    }
     assert!(
         p.act(p.b, Action::Release(id, Some(&release)), 100)
             .is_err()
@@ -387,6 +393,14 @@ fn previews_are_inert_and_only_approvals_advance_the_correct_side() {
     assert!(received.get("escaped_text").is_none());
     assert_eq!(received["staged_receipt"], staged["staged_receipt"]);
     assert_eq!(p.act(p.a, Action::List, 104).unwrap()[0]["state"], "staged");
+    assert_eq!(
+        p.act(p.a, Action::Exchange(id), 104).unwrap(),
+        serde_json::json!([staged])
+    );
+    assert_eq!(
+        p.act(p.b, Action::Exchange(id), 104).unwrap(),
+        serde_json::json!([received])
+    );
     assert!(matches!(
         p.act(p.b, Action::Receive(id, Some(plan)), 104),
         Err(Error::Replay)
