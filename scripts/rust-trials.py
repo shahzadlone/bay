@@ -2,6 +2,7 @@
 """Offline Process Trial independence and review drill, with no inherited state."""
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import resource
@@ -416,6 +417,38 @@ def exercise(bay, base):
     with protocol['connect'](bay, env, ['trial_lifecycle']) as pipe:
         def send(action):
             return protocol['call'](pipe, action)[0]
+        staging = state / 'trial-staging'
+        sample = Path(__file__).resolve().parents[1] / 'crates/bay-core/tests/fixtures/beta.json'
+        guest = json.loads(sample.read_text())
+        guest['owner'] = run('owner')
+        payload = json.dumps(['bay-upgrade-v1', guest['owner'], guest['vm'], guest['generation']],
+                             separators=(',', ':')).encode()
+        destination = str(uuid.UUID(bytes=hashlib.sha256(payload).digest()[:16], version=4))
+        record = state / 'projects/beta.json'
+        for phase in ('stopped', 'retired'):
+            guest['phase'] = phase
+            record.write_text(json.dumps(guest))
+            unrelated = str(uuid.uuid4())
+            assert send(dict(request, operation=unrelated))['target']['workspace'] == unrelated
+            assert send(dict(dispose, operation=unrelated))['state'] == 'collected'
+            assert send(dict(request, operation=destination))['state'] == 'setup_failed'
+            assert not (state / 'trials' / destination).exists()
+            guest['generation'] += 1
+        record.unlink()
+        unused = run('enroll', 'temporary', '--empty', '--yes')
+        for verb in ('put', 'purge'):
+            args = ('trash', verb, unused)
+            plan = json.loads(run(*args, '-n'))['plan_id']
+            run(*args, '--confirm', plan)
+            stamp = staging.stat().st_mtime_ns
+            assert send(dict(request, operation=unused))['state'] == 'setup_failed'
+            assert not (state / 'trials' / unused).exists() and staging.stat().st_mtime_ns == stamp
+        assert send(request)['target']['workspace'] == operation
+        promotion = json.loads(run('trial', 'inspect', operation))['trial']['promotion']
+        for collision in (promotion, parent, alternative, left):
+            stamp = staging.stat().st_mtime_ns
+            assert send(dict(request, operation=collision))['state'] == 'setup_failed'
+            assert staging.stat().st_mtime_ns == stamp
         assert send(request)['target']['workspace'] == operation
         assert send(dispose)['state'] == 'collected'
         remainder = state / 'retired-trials' / operation
@@ -426,6 +459,30 @@ def exercise(bay, base):
         assert send(dispose)['state'] == 'collected'
         assert send(request)['state'] == 'setup_failed'
         assert not (state / 'trials' / operation).exists()
+        enroll = [bay, 'enroll', 'reserved', '--empty']
+        previewed = subprocess.run([*enroll, '-n'], cwd=source, env=env, text=True,
+                                  capture_output=True, timeout=8, check=True)
+        token = previewed.stderr.split('Enrollment review: ')[1].split()[0]
+        reserved = token.split(':')[0]
+        assert send(dict(request, operation=reserved))['target']['workspace'] == reserved
+        for retired in (False, True):
+            if retired:
+                assert send(dict(dispose, operation=reserved))['state'] == 'collected'
+            run(*enroll[1:], '--confirm', token, ok=False)
+            assert not (state / 'workspaces' / reserved).exists()
+        run('enroll', 'reserved', '--empty', '--yes')
+        last = preview(*create)
+        fleet = [run('trial', *create, '--confirm', last) for _ in range(16)]
+        stamp = staging.stat().st_mtime_ns
+        run('trial', *create, '-n', ok=False)
+        run('trial', *create, '--confirm', last, ok=False)
+        assert send(dict(request, operation=str(uuid.uuid4())))['state'] == 'setup_failed'
+        assert staging.stat().st_mtime_ns == stamp
+        assert {row['trial']['id'] for row in json.loads(run('trial', 'list'))} == set(fleet)
+        approved('discard', fleet.pop())
+        fleet.append(approved(*create))
+        for child_id in fleet:
+            approved('discard', child_id)
     expiring = approved(*create, '--ttl', '1')
     execute(expiring, 'sleep 10', ok=False)
     assert json.loads(run('trial', 'inspect', expiring))['expired']

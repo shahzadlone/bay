@@ -1928,6 +1928,14 @@ def profile_settings(bay, base, env, run):
             frame = inspect(follower, b'Barrier change not applied', b'Approved only: process',
                             b'bay config explain barrier', plain=plain)
             assert b'a'*64 not in frame and b'bay config refresh' not in frame
+        ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', follower)
+        try:
+            ui.step(None, QUIT)
+            ui.resize(112, 30)
+            frame = ui.step(b'p', b'Barrier change not applied', b'bay config explain barrier', follower)
+            assert b'a'*64 not in frame
+        finally:
+            ui.abort()
     finally:
         prefs.write_bytes(initial)
     ws = lock.parent

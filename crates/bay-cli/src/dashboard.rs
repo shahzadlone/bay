@@ -158,8 +158,9 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     if git {
         annotate_local_git(root, &mut value, json)?;
     }
-    let review = preference_state(root, ws, cfg);
+    let (review, migration) = preferences(root, ws, cfg);
     let notices = bay_profiles::source_notices(root, &cfg.profiles);
+    value["migration_required"] = migration.into();
     value["settings_pending"] = (review != "current").into();
     value["settings_review"] = review.into();
     value["checkpoints"] = cfg.checkpoints.effective();
@@ -194,6 +195,9 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
         cfg.entry.kind,
         text(&value, "settings_review")
     );
+    if migration == Some(true) {
+        println!("{}", crate::Error::MigrationRequired(cfg.id));
+    }
     println!("{}", cfg.checkpoints);
     if let Some(message) = routes.message() {
         println!("{message}");
@@ -262,13 +266,20 @@ fn decision(
 }
 
 fn preference_state(root: &Path, ws: &Path, cfg: &Config) -> &'static str {
+    preferences(root, ws, cfg).0
+}
+
+// The compact observer schema intentionally has only four review states.
+// Full views can distinguish a provider change from an unreadable proposal.
+fn preferences(root: &Path, ws: &Path, cfg: &Config) -> (&'static str, Option<bool>) {
     if !matches!(crate::workspace::present(&ws.join("updating")), Ok(false)) {
-        return "interrupted";
+        return ("interrupted", None);
     }
     match config::pending(root, ws, cfg) {
-        Ok(false) => "current",
-        Ok(true) => "pending",
-        Err(_) => "unavailable",
+        Ok(false) => ("current", Some(false)),
+        Ok(true) => ("pending", Some(false)),
+        Err(crate::Error::MigrationRequired(_)) => ("unavailable", Some(true)),
+        Err(_) => ("unavailable", None),
     }
 }
 

@@ -386,7 +386,7 @@ def compatibility(lab, legacy, key, archive, moved, library, alpha, beta):
     lab.note('compatibility', reference_sha256=sha, members=review['projects'])
 
 
-def upgrade(lab, member, key, reference):
+def upgrade(lab, member, key, reference, *, check_trials=False):
     def run(*args, **kwargs):
         return lab.bay(*args, dest='legacy', **kwargs)
 
@@ -400,6 +400,23 @@ def upgrade(lab, member, key, reference):
     lab.admit()
     workspaces = lab.stores['legacy'] / 'workspaces'
     workspaces.mkdir(mode=0o700, exist_ok=True)
+    if check_trials:
+        target = review['upgrade']['to']
+        trials = lab.stores['legacy'] / 'trials'
+        trials.mkdir(mode=0o700, exist_ok=True)
+        occupied = trials / target
+        occupied.mkdir(mode=0o700)
+        try:
+            conflict = run(*switch, '--confirm', review['plan_id'], expect=False)
+            require(conflict.returncode and 'already used by a Trial' in conflict.stderr
+                    and not archive.exists(), 'upgrade proceeded with a conflicting Trial')
+            stopped(lab, 'legacy', member)
+        finally:
+            occupied.rmdir()
+        parent = run('enroll', lab.prefix + '-control', '--empty', '--yes').stdout.strip()
+        (workspaces / parent / 'project/input').write_text('control')
+        run('checkpoint', '--id', parent)
+        spec = json.loads(run('trial', 'create', '--id', parent, '--path', 'input', '-n').stdout)
     workspaces.chmod(0o500)
     try:
         failed = run(*switch, '--confirm', review['plan_id'], expect=False)
@@ -409,6 +426,17 @@ def upgrade(lab, member, key, reference):
         workspaces.chmod(0o700)
     require(lab.projects(dest='legacy')[member]['phase'] == 'retired',
             'publication failure did not leave the old writer fenced: ' + failed.stderr)
+    if check_trials:
+        import runpy
+        protocol = runpy.run_path(str(ROOT / 'scripts/rust-adapter.py'))
+        env = dict(lab.env, BAY_HOME=str(lab.stores['legacy']))
+        request = dict(op='provision', operation=target, parent=parent, point='latest',
+                       paths=['input'], tools=[], ttl=3600, approval=spec['plan_id'])
+        with protocol['connect'](lab.bin, env, ['trial_lifecycle']) as pipe:
+            reply = protocol['call'](pipe, request)[0]
+            require(reply['state'] == 'setup_failed' and not occupied.exists(),
+                    'Trial stole the retired source destination')
+        lab.note('upgrade-reservation', source=member, destination=target)
     retry = json.loads(run(*switch, '-n').stdout)
     require(retry['resume'] == review['upgrade']['to'] and retry['plan_id'] == review['plan_id'],
             'publication recovery selected another workspace')
@@ -809,7 +837,7 @@ def exercise(lab, scenario, legacy):
         lab.guest(alpha, 'sh', '-ec', 'echo indexed >tracked; git add tracked; echo dirty >tracked; '
                   'echo untracked >extra; echo private >~/note', dest='legacy')
         lab.stop(alpha, dest='legacy')
-        upgrade(lab, alpha, key, reference)
+        upgrade(lab, alpha, key, reference, check_trials=True)
         return
     lab.admit()
     lab.bay('enroll', '--image', image, '--memory', '384', '--bind', binding, alpha)
@@ -922,7 +950,7 @@ def cleanup(lab):
             continue
         for project, row in lab.projects(dest=dest).items():
             if row.get('version') == 2:
-                allowed = ('-adopted',) if dest == 'legacy' else ('-draft', '-reviewer')
+                allowed = ('-adopted', '-control') if dest == 'legacy' else ('-draft', '-reviewer')
                 require(row['name'] in {lab.prefix + suffix for suffix in allowed},
                         'unexpected Draft in test home')
                 require(not (root / 'workspaces' / project / 'scope').exists(),

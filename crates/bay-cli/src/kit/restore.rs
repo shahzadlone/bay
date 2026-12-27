@@ -80,6 +80,7 @@ pub(super) fn install(
         "restore the exact approved image before recreating this Bay"
     );
     workspace::unique(root, name, None)?;
+    crate::trial::available_identity(root, id)?;
     let marker = root.join("registrations").join(id.to_string());
     require!(
         !marker.try_exists()? && !base.join(id.to_string()).try_exists()? && id != manifest.source,

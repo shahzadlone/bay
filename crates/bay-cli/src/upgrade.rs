@@ -54,10 +54,24 @@ fn identity(p: &bay_core::Project) -> Result<Uuid> {
     Ok(uuid::Builder::from_random_bytes(hash.into_bytes()).into_uuid())
 }
 
+/// An interrupted cutover can leave a retired VM awaiting publication.
+pub(crate) fn reserved(registry: &File, id: Uuid) -> Result<bool> {
+    for mut project in bay_core::list_locked(registry)? {
+        if project.phase == "retired" {
+            project.generation = project.generation.saturating_sub(1);
+        }
+        if identity(&project)? == id {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn publish(root: &Path, stage: &Path, intent: &Intent) -> Result<()> {
     let base = root.join("workspaces");
     let ws = stage.join(intent.id.to_string());
     let target = base.join(intent.id.to_string());
+    crate::trial::available_identity(root, intent.id)?;
     require!(
         !root
             .join("registrations")
@@ -149,6 +163,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     }
     let destination = opt.image.as_ref().unwrap_or(&p.image);
     let id = identity(&p)?;
+    crate::trial::available_identity(root, id)?;
     let generation = p
         .generation
         .checked_add(1)
@@ -238,6 +253,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     locked.verify_source()?;
     let _lock = store::lock(root)?;
     workspace::unique(root, &intent.name, None)?;
+    crate::trial::available_identity(root, id)?;
     locked.retire()?;
     publish(root, &stage, &intent)
 }

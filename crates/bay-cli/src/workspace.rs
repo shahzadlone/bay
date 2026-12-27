@@ -785,6 +785,7 @@ fn create(
         );
     }
     unique(root, &locked.name, None)?;
+    crate::trial::available_identity(root, id)?;
     require!(
         !present(&root.join("registrations").join(id.to_string()))?,
         "enrollment already used; inspect the original UUID"
@@ -1015,15 +1016,18 @@ pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Confi
         !present(&ws.join("updating"))?,
         "configuration update incomplete; keep stopped and review bay config recover -n"
     );
+    let pending = config::pending(root, ws, cfg);
+    if let Err(error @ crate::Error::MigrationRequired(_)) = pending {
+        return Err(error);
+    }
     if !io::stderr().is_terminal() || crate::runtime::state(ws) != "stopped" {
         return Ok(None);
     }
     for notice in bay_profiles::source_notices(root, &cfg.profiles) {
         eprintln!("{notice}");
     }
-    match config::pending(root, ws, cfg) {
+    match pending {
         Ok(false) => return Ok(None),
-        Err(error @ crate::Error::MigrationRequired(_)) => return Err(error),
         Err(_) => {
             eprintln!(
                 "Preferences unavailable · using approved settings. Inspect with bay config refresh -n."

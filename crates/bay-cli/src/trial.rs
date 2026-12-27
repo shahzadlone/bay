@@ -431,6 +431,58 @@ struct Seed {
     model: Option<String>,
     ttl: u64,
 }
+
+/// A reviewed enrollment or upgrade ID may also be supplied as a Trial
+/// operation. Check both namespaces under the registry lock before publishing.
+pub(crate) fn available_identity(root: &Path, id: Uuid) -> Result<()> {
+    let key = id.to_string();
+    require!(
+        !workspace::present(&root.join("trials").join(&key))?
+            && !workspace::present(&retired(root, id))?
+            && !workspace::present(&root.join("retired-trials").join(&key))?,
+        "UUID already used by a Trial; review a fresh identity"
+    );
+    Ok(())
+}
+
+fn admit(root: &Path, registry: &File, operation: Option<Uuid>) -> Result<()> {
+    let trials = root.join("trials");
+    if workspace::present(&trials)? {
+        store::private(&trials)?;
+        for (index, entry) in fs::read_dir(&trials)?.enumerate() {
+            entry?;
+            require!(
+                index + 1 < api::trials::MAX_RETAINED,
+                "Trial capacity reached ({} retained); inspect bay trial list and discard reviewed attempts",
+                api::trials::MAX_RETAINED
+            );
+        }
+    }
+    if let Some(id) = operation {
+        available_identity(root, id)?;
+        require!(
+            !crate::upgrade::reserved(registry, id)?,
+            "Trial operation conflicts with a VM upgrade"
+        );
+        let key = id.to_string();
+        for base in ["workspaces", "registrations", "trash", "purging"] {
+            require!(
+                !workspace::present(&root.join(base).join(&key))?,
+                "Trial operation conflicts with a workspace identity"
+            );
+        }
+        for other in registrations(root)? {
+            let ws = trials.join(other.to_string());
+            store::private(&ws)?;
+            require!(
+                load(&ws, &config::load(root, &ws)?)?.promotion != id,
+                "Trial operation conflicts with a reserved promotion"
+            );
+        }
+    }
+    Ok(())
+}
+
 fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -> Result<()> {
     let (parent, _) = workspace::select(root, seed.id.as_deref(), false)?
         .ok_or_else(|| Error::Refused("select a parent workspace".into()))?;
@@ -440,6 +492,10 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
         cfg.barrier.kind == "process",
         "Trial requires Process; no barrier downgrade"
     );
+    {
+        let registry = store::DirectoryLock::Shared.acquire(root)?;
+        admit(root, &registry, operation)?;
+    }
     let selection =
         bay_history::trial_selection(&parent, &seed.from, &seed.paths, api::MAX_DATA as u64)?;
     let (inputs, input_bytes, input_files) = inspect_inputs(&selection, &seed.paths)?;
@@ -473,16 +529,10 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
         );
     }
     stage_tools(&parent, &stage, &tools)?;
-    let _registry = store::lock(root)?;
+    let registry = store::lock(root)?;
+    admit(root, &registry, operation)?;
     let trials = root.join("trials");
     store::dir(&trials)?;
-    require!(
-        fs::read_dir(&trials)?
-            .take(api::trials::MAX_RETAINED)
-            .count()
-            < api::trials::MAX_RETAINED,
-        "Trial capacity reached; inspect and discard retained attempts"
-    );
     initialize(root, &stage, id, "trial")?;
     let trial = Trial {
         id,
@@ -499,11 +549,6 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
     };
     store::put(&stage.join("trial.json"), &serde_json::to_vec(&trial)?)?;
     if operation.is_some() {
-        require!(
-            !root.join("workspaces").join(id.to_string()).try_exists()?
-                && !retired(root, id).try_exists()?,
-            "operation already used"
-        );
         let binding = seed.binding(cfg.id, &hash)?;
         store::put(&stage.join("automation"), binding.as_bytes())?;
         store::put(
@@ -739,6 +784,7 @@ fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approva
     let dest = root.join("workspaces");
     let id = trial.promotion;
     let published = dest.join(id.to_string());
+    available_identity(root, id)?;
     if published.try_exists()? {
         let proof = store::read(&published.join("trial-source"))?;
         require!(
@@ -750,6 +796,11 @@ fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approva
         return promoted(id);
     }
     require!(now()? < trial.expires, "expired Trial");
+    require!(
+        !workspace::present(&root.join("registrations").join(id.to_string()))?
+            && !workspace::present(&ws.join("promoted"))?,
+        "promotion already recorded; recover the original workspace"
+    );
     workspace::unique(root, &name, None)?;
     let project = ws.join("project");
     let digest = bay_history::fingerprint(&project)?;

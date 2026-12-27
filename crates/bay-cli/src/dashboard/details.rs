@@ -1,6 +1,6 @@
 pub(super) mod plain;
 
-use super::{current, decision, preference_state, text};
+use super::{current, decision, preferences, text};
 use crate::{Result, runtime};
 use crossterm::{
     cursor,
@@ -212,7 +212,11 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
         next.push('\n');
         next.push_str(message);
     }
-    let review = preference_state(root, &ws, &cfg);
+    let (review, migration) = preferences(root, &ws, &cfg);
+    if migration == Some(true) {
+        next.push_str("\nBarrier change not applied. Inspect with bay config explain barrier --id ");
+        next.push_str(text(row, "id"));
+    }
     let terminal = occupancy(&ws, &cfg, &phase);
     let history = history(&ws);
     let (conversation, journal) = conversation(&ws, &cfg, &phase)?;

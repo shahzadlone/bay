@@ -731,9 +731,14 @@ fn terminal_action(root: &Path, ws: &Path, cfg: &config::Config, cmd: &str) -> R
         );
     }
     if cmd == "open" {
+        // A warm attachment needs no cold-start approval. Keep the same
+        // connection: if that run exits, never turn reattach into launch.
+        if let Ok(stream) = runtime::connect(ws) {
+            return runtime::rejoin(ws, cfg, stream);
+        }
         match workspace::offer(root, ws, cfg) {
             Ok(Some(approved)) => return runtime::client(ws, &approved, cmd),
-            Err(error @ Error::MigrationRequired(_)) => {
+            Err(error @ Error::MigrationRequired(_)) if io::stderr().is_terminal() => {
                 eprintln!("{error}");
                 let answer = bay_terminal::approval(
                     io::stderr(),

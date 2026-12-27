@@ -6,6 +6,30 @@
 
 ## Development checks outside the frozen kit
 
+**W1/R3 · Next open under a proposed migration (Partial).** Linux debug
+`0d1f3ea7668a7c89a992f473bd47ac108e3d9149149eb9a5a8ec41cd4a027bd7`.
+A redirected prompt refused cold Process open both stopped and with an
+abandoned scope. A fresh typed approval used only the approved Process
+Draft. Reattaching preserved the shell variable and scope under a
+changed proposal. Full status and Next open disclosed migration without
+the candidate image. Compact status kept its original schema. Verified
+with `rust-approvals.py`, profile settings PTYs and `rust-stalled.py`.
+
+**R2/R3 · Trial identity and VM upgrade (Partial).** Linux debug
+`23144b4efbfa5be9d2fd0c6fca46bdbf3585d93cf730a19cf0256968b44cea2b`,
+prior Rust controller
+`2673bf592d6262afc632b333789fa00c7b07a9dea69745cc7741f9e25054b900`.
+`rust-vm.py --case upgrade` rejected an occupied UUID before retirement.
+After a forced publication failure, automated provisioning could not take
+the retired source's destination. The outer command timed out during
+recovery. A separately guarded continuation on the same disposable
+registry finished the original confirmation, verified the backup,
+refused both old starts and replay, recovered indexed, dirty, untracked
+and home data, verified Beginning and confirmed shutdown. Not a single
+uninterrupted pass or a Go compatibility run. `rust-trials.py` on the
+subsequent debug build also admitted unrelated IDs, rejected enrollment
+collisions and checked the 16-retained boundary before staging.
+
 **R2 · Cancel a Trial command (Partial).** Linux debug
 `5758f5a0bef7d8efbbce21936d66718b3684f99e6c231b06d25ba2ce9de206c9`.
 A sleeping child and its shell stopped after an exact request. A sibling

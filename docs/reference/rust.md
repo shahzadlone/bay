@@ -902,8 +902,18 @@ impact. `migration_required: true` means these values cannot be adopted
 by Refresh. Inspection does not verify the proposed image.
 On interactive cold open of a Process, Container or gVisor Bay with a
 terminal for stderr, type `open` to keep using the approved barrier;
-Enter cancels. `start`, `exec`, explicit `shell` and VM launches do not
-use this prompt. No new boundary is implied by an edit.
+Enter cancels. If stderr is redirected, cold `bay` or `bay open`
+refuses this change of context rather than hiding the question. This
+does not disconnect an existing run. `start`, `exec`, explicit `shell`
+and VM launches do not use this prompt. No new boundary is implied by
+an edit.
+
+In **Next open** (`p`) and full `bay status`, a barrier change gets a
+separate warning. `bay plan` and `bay status --json` include
+`migration_required`: true for a detected barrier or image change, false
+for an evaluated proposal needing no migration, null if Bay cannot
+evaluate it. The compact observer format stays unchanged: a migration
+still reports `settings_review: unavailable` and needs attention.
 
 `bay status` and `bay plan` compare the approved settings with the current defaults, profile revisions and workspace overrides. `settings_review` is `current`, `pending`, `unavailable` if Bay cannot evaluate the candidate, or `interrupted` during an incomplete adoption. Only `current` clears `settings_pending`. Entry and network still describe the approved lock. Run `bay config refresh -n` to inspect changes or diagnose an invalid candidate; checking status never installs profile files.
 
@@ -1867,6 +1877,18 @@ before confirmation, review again or name the earlier retained ID.
 Bay verifies the selected checkpoint, not every older manifest. A missing
 newest manifest never causes fallback. Use `bay checkpoint verify --all`
 to check the rest of the history.
+
+A registry holds at most **16 retained Trials**, including expired or
+promoted ones until discard. This is a registration limit, not a safe
+concurrency estimate. Preview checks before reading inputs; confirmation
+checks again under the registry lock. At capacity use `bay trial list`,
+then review `bay trial discard UUID -n`. No automatic eviction.
+
+For automated provisioning use a fresh operation UUID. A workspace ID
+stays reserved through quarantine and permanent removal. Pending Trial
+promotions keep their own destination UUID. A discarded Trial ID cannot
+be reused for enrollment. If an older enrollment review collides, obtain
+a fresh preview rather than removing registration records.
 
 **Bound a command and recover its outcome.** Choose a fresh run UUID
 before execution when you may lose the terminal. Without `--operation`

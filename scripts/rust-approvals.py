@@ -68,11 +68,38 @@ def exercise(bay, base):
         assert result.returncode and b'bay config explain barrier --id ' + ident in result.stderr
         assert b'a'*64 not in result.stderr
         assert json.loads(run('config', 'explain', 'barrier'))['migration_required']
+        for command in [('plan',), ('status', '--json')]:
+            state_view = json.loads(run(*command))
+            assert state_view['migration_required'] and state_view['settings_review'] == 'unavailable'
+            assert state_view['barrier'] == 'process' and 'a'*64 not in json.dumps(state_view)
+        assert b'bay config explain barrier --id ' + ident in run('status')
+        compact = json.loads(run('status', '--compact', '--json'))
+        assert compact['attention'] and compact['settings_review'] == 'unavailable'
+        assert 'migration_required' not in compact
+        reader, terminal = pty.openpty()
+        try:
+            for stale in (False, True):
+                scope = ws / 'scope'
+                if stale:
+                    scope.write_text('/sys/fs/cgroup/bay-93aa465a-1c8e-476f-9eba-027a20002b14')
+                os.write(reader, b'open\rexit\r')
+                refused = subprocess.run([bay], cwd=host, env=env, stdin=terminal, stdout=terminal,
+                                         stderr=subprocess.PIPE, timeout=5)
+                assert refused.returncode == 1 and b'bay config explain barrier' in refused.stderr
+                assert not (ws / 'control.sock').exists() and (ws / 'bay.lock').read_bytes() == approved
+                if stale:
+                    scope.unlink()
+        finally:
+            os.close(reader)
+            os.close(terminal)
         proposal = json.loads(run('config', 'explain', 'checkpoints.retain'))
         assert proposal['migration_required'] and proposal['candidate'] == 1
         assert proposal['source'] == 'defaults.toml' and proposal['lower_retention_next_save']['candidate']
+        global_settings.write_text('broken = [')
+        assert json.loads(run('plan'))['migration_required'] is None
     finally:
         global_settings.unlink()
+    assert json.loads(run('plan'))['migration_required'] is False
     # Undo restores files, not the previous common base. Use independent paths.
     for direction, src, dst in [('apply', private, host), ('absorb', host, private)]:
         src, dst = src / direction, dst / direction

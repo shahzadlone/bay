@@ -5414,6 +5414,13 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
     fs::write(file, damaged).unwrap();
     fresh.bad(&confirm);
     fs::write(file, encrypted).unwrap();
+    let assigned = plan["review"]["new_id"].as_str().unwrap();
+    let trial = fresh.root.join("trials").join(assigned);
+    fs::create_dir_all(&trial).unwrap();
+    fresh.bad(&confirm);
+    assert!(!fresh.root.join("profiles").exists());
+    assert!(!fresh.root.join("tool-store").exists());
+    fs::remove_dir(trial).unwrap();
     let new_id = fresh.ok(&confirm);
     assert_ne!(new_id, id);
     assert_eq!(plan["review"]["new_id"], new_id);

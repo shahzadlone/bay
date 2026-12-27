@@ -720,7 +720,15 @@ fn stopping(op: &str) -> bool {
     )
 }
 
+pub(crate) fn rejoin(ws: &Path, cfg: &Config, stream: UnixStream) -> Result<()> {
+    client_with_stream(ws, cfg, "open", Some(stream))
+}
+
 pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
+    client_with_stream(ws, cfg, op, None)
+}
+
+fn client_with_stream(ws: &Path, cfg: &Config, op: &str, stream: Option<UnixStream>) -> Result<()> {
     if op == "emergency-stop" {
         let status = emergency_one(ws, &cfg.owner, &cfg.id.to_string())?;
         require!(status != "inactive", "workspace is not running");
@@ -728,7 +736,7 @@ pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
         return Ok(());
     }
     if let ("open", Some(agent)) = (op, crate::dashboard::process_agent(cfg)) {
-        if state(ws) == "stopped" {
+        if stream.is_none() && state(ws) == "stopped" {
             let routes = bay_broker::routes(ws).ok();
             let readiness = crate::dashboard::readiness(ws, &cfg.entry.kind, routes.as_deref());
             eprintln!(
@@ -745,7 +753,9 @@ pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
     let reply = if stopping(op) {
         stop::send(ws, cfg, op)?
     } else {
-        let mut s = if let Some(pin) = pin.as_deref().filter(|_| op != "watch") {
+        let mut s = if let Some(stream) = stream {
+            stream
+        } else if let Some(pin) = pin.as_deref().filter(|_| op != "watch") {
             launch(ws, cfg, pin)?
         } else {
             connect(ws)?
