@@ -393,6 +393,11 @@ pub fn list(ws: &Path) -> Result<Vec<Point>> {
     Store::read(ws)?.points(&mut |_, _| Ok(()))
 }
 
+/// Like `list`, but never queue behind a writer while inspecting a registry.
+pub fn try_list(ws: &Path) -> Result<Vec<Point>> {
+    Store::open(ws, rustix::fs::FlockOperation::NonBlockingLockShared)?.points(&mut |_, _| Ok(()))
+}
+
 /// Read just the newest retained manifest, not necessarily the protected one.
 /// Never reconcile, sweep or fall back to an older row on error.
 pub fn latest_point(ws: &Path) -> Result<Point> {

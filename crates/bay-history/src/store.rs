@@ -791,7 +791,7 @@ impl Store {
         })
     }
 
-    fn open(ws: &Path, mode: FlockOperation) -> Result<Self> {
+    pub(super) fn open(ws: &Path, mode: FlockOperation) -> Result<Self> {
         Ok(Self::open_index(ws, mode)?.0)
     }
 

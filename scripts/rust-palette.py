@@ -1608,6 +1608,65 @@ def trash_review(bay, base, env, run):
         finally:
             ui.abort()
     assert run('trash', 'list') == before
+    cold = Path(env['BAY_HOME']) / 'trash' / ident.decode()
+    peer = run('enroll', 'another', '--empty', '--yes')
+    plan = json.loads(run('trash', 'put', peer, '-n'))
+    run('trash', 'put', peer, '--confirm', plan['plan_id'])
+    def partial():
+        rows = {r['id']: r for r in json.loads(run('trash', 'list'))}
+        assert rows[peer.decode()]['next_review'] == 'restore'
+        blocked = rows[ident.decode()]
+        assert blocked['next_review'] is None and blocked['details_unavailable']
+        assert 'checkpoints' not in blocked and 'allocated_bytes' not in blocked
+        ui = Console(bay, base, env)
+        try:
+            ui.step(None, QUIT)
+            ui.step(b'Z', ident, peer, b'Review unavailable', b'bay trash restore UUID -n', BACK)
+        finally:
+            ui.abort()
+    fd = os.open(cold / 'history', os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        partial()
+    finally:
+        os.close(fd)
+    index = cold / 'history' / 'index'
+    saved = index.with_name('retained')
+    index.rename(saved)
+    partial()
+    saved.rename(index)
+    plan = json.loads(run('trash', 'restore', peer, '-n'))
+    run('trash', 'restore', peer, '--confirm', plan['plan_id'])
+    peer_path = Path(env['BAY_HOME']) / 'workspaces' / peer.decode()
+    assert peer_path.is_dir()
+    capture = cold / 'history' / 'capture'
+    head = cold / 'broker.lock'
+    capture.write_bytes(b'1')
+    capture.chmod(0o400)
+    head.write_bytes(b'd' * 64)
+    head.chmod(0o600)
+    for verb, text in [
+        ('revoke', b'bay trash revoke UUID -n'),
+        ('recover', b'bay trash recover UUID -n'),
+        (None, b'Review unavailable'),
+    ]:
+        assert json.loads(run('trash', 'list'))[0]['next_review'] == verb
+        for args in [(), ('--plain',)]:
+            ui = Console(bay, base, env, *args)
+            try:
+                ui.step(None, b'| q > ' if args else QUIT)
+                frame = ui.step(b'trash' + ENTER if args else b'Z', ident, text,
+                                b'| q > ' if args else BACK)
+                assert b'bay trash restore' not in frame and b'd' * 32 not in frame
+            finally:
+                ui.abort()
+        assert capture.read_bytes() == b'1'
+        if verb == 'revoke':
+            assert head.read_bytes() == b'd' * 64
+            change('revoke')
+        elif verb == 'recover':
+            capture.chmod(0o644)
+    capture.unlink()
     change('restore')
     ui = Console(bay, base, env, '--id', ident)
     try:

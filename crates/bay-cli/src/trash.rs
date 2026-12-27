@@ -111,11 +111,10 @@ fn inventory(ws: &Path) -> Result<Inventory> {
     Ok(inventory)
 }
 
-fn describe(root: &Path, ws: &Path) -> Result<Value> {
+fn describe(root: &Path, ws: &Path, cfg: &config::Config) -> Result<Value> {
     store::private(ws)?;
-    let cfg = config::load(root, ws)?;
     let inv = inventory(ws)?;
-    let points = bay_history::list(ws)?;
+    let points = bay_history::try_list(ws)?;
     let sealed = crate::sealed::inventory(root, cfg.id)?;
     Ok(
         json!({"id":cfg.id,"owner":cfg.owner,"name":cfg.name,"mode":cfg.workspace.label(),
@@ -136,9 +135,6 @@ pub(crate) fn summary(root: &Path) -> Result<String> {
         return Ok("No quarantined Bays or pending purge cleanup.".into());
     }
     let mut body = String::from("Read only.");
-    if rows.iter().any(|row| row["phase"] == "quarantined") {
-        body.push_str(" Quarantined only: bay trash restore UUID -n");
-    }
     for row in rows {
         let id = row["id"].as_str().unwrap();
         if row["phase"] == "purging" {
@@ -151,9 +147,29 @@ pub(crate) fn summary(root: &Path) -> Result<String> {
                 row["mode"].as_str().unwrap()
             )
             .unwrap();
+            body.push_str(match row["next_review"].as_str() {
+                Some("restore") => "\nbay trash restore UUID -n",
+                Some("recover") => "\nUnfinished work: bay trash recover UUID -n",
+                Some("revoke") => "\nMissing approval policy: bay trash revoke UUID -n",
+                _ => "\nReview unavailable. Check bay trash list.",
+            });
         }
     }
     Ok(body)
+}
+
+// Guidance only. A preview must still check bindings, groups and custody.
+fn next_review(ws: &Path, cfg: &config::Config) -> Option<&'static str> {
+    if bay_broker::check_ungranted(ws).is_err() {
+        return bay_broker::OrphanedApproval::inspect(ws)
+            .ok()
+            .map(|_| "revoke");
+    }
+    match recovery(ws, cfg) {
+        Ok(Some(_)) => Some("recover"),
+        Ok(None) => Some("restore"),
+        Err(_) => None,
+    }
 }
 
 fn entries(root: &Path, detailed: bool) -> Result<Vec<Value>> {
@@ -190,12 +206,25 @@ fn entries(root: &Path, detailed: bool) -> Result<Vec<Value>> {
                 }
                 rows.push(row);
             } else {
+                let cfg = config::load(root, &path)?;
+                let mut next = next_review(&path, &cfg);
+                let identity = || json!({"id":cfg.id,"name":cfg.name,"mode":cfg.workspace.label()});
                 let mut row = if detailed {
-                    describe(root, &path)?
+                    match describe(root, &path, &cfg) {
+                        Ok(info) => info,
+                        Err(_) => {
+                            if next != Some("revoke") {
+                                next = None;
+                            }
+                            let mut partial = identity();
+                            partial["details_unavailable"] = true.into();
+                            partial
+                        }
+                    }
                 } else {
-                    let cfg = config::load(root, &path)?;
-                    json!({"id":cfg.id,"name":cfg.name,"mode":cfg.workspace.label()})
+                    identity()
                 };
+                row["next_review"] = json!(next);
                 row["phase"] = "quarantined".into();
                 rows.push(row);
             }
@@ -423,7 +452,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             .any(|row| row["trial"]["parent"] == key || row["trial"]["promotion"] == key),
         "resolve dependent Trials first"
     );
-    let info = describe(root, ws)?;
+    let info = describe(root, ws, &cfg)?;
     let mut details = json!({"action":action,"workspace":info,"permanent":action=="purge","host_tree":"unchanged"});
     if let Some(recovery) = recovery {
         details["recovery"] = recovery;

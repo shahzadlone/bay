@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Quarantine guidance (Partial).** Debug host
+`2ae3b3fc55a931dc73821f69baaa18d33b1ab2b84ac9a38034692f22ce089d68`:
+nine Draft tests, CLI/history Clippy/Dylint and the `rust-palette.py` trash PTY
+case passed. Both consoles showed withdrawal before recovery for combined
+orphaned approval and capture, then recovery after withdrawal. An invalid
+marker withheld guidance; viewing left the marker and approval untouched.
+With two archived entries, locking one history or removing its index
+withheld that entry's counts without hiding its neighbor.
+This is not authorization or a complete restore check.
+
 **W3 · Lost route policy (Partial).** Debug host
 `ef6358e1cb4d41c497f47bc5c329f520d4da4c1b957e31bb29e0d2bd7a2b7cb6`:
 five broker, six Draft and four console cases, `rust-routes.py` and

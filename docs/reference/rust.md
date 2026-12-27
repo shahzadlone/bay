@@ -427,8 +427,15 @@ bay trash restore UUID --confirm RESTORE_PLAN
 
 Press **Z** in `bay -i` or type `trash` in the plain console, even if
 the active library is empty. This separate list shows quarantined names,
-modes and UUIDs without opening project files or starting a Bay. It does
-not check restore eligibility. A committed purge awaiting cleanup shows
+modes and UUIDs without opening project files or starting a Bay. Each
+entry suggests a preview: `revoke` for an orphaned approval first,
+`recover` for unfinished work or `restore` for ordinary return. Replace
+`UUID` with the ID shown. `bay trash list` reports this as `next_review`
+(`null` if unverifiable). If history is busy or details cannot be read,
+`details_unavailable: true` replaces the counts and sizes for that entry.
+Other Bays remain visible. Refresh after withdrawal. A suggestion does not
+check all restore conditions or authorize a change.
+A committed purge awaiting cleanup shows
 only the UUID and directions to `bay trash list`, never a confirmation
 value. Close and reopen the list to refresh it.
 
