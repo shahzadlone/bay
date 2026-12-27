@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Selected profile and checkpoint evidence (Partial).** Debug Bay
+`632a4f4baacbf0d1138a17bbfa418931af000236e9494406b36d7aa4c1080a4c`
+refused ambiguous profile digests, the wrong checkpoint history and a
+damaged object. Historical inspection preserved the pre-pin state. Private
+DefraDB replay matched the signed combined sample after store replacement.
+No independent recovery or session decryption is implied.
+
 **X2 · Observation history and retained anchors (Partial).** Debug Bay
 `f20d9a9fa0282c1671d6f5386a3501596f7459ab34ac9394b421c134c7113e9c`
 checked earlier positions after later observations, tied timestamps and

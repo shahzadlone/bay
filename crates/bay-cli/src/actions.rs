@@ -1778,6 +1778,7 @@ pub(crate) fn stopped_at(
     let (mut observe_git, mut observe_barrier, mut observe_recovery) = (false, false, false);
     let mut observe_profiles = false;
     let mut profile_revision = None;
+    let mut checkpoint_selection = None;
     if args[0] == "observe" {
         let mut flags = args[1..].iter();
         while let Some(flag) = flags.next() {
@@ -1786,6 +1787,14 @@ pub(crate) fn stopped_at(
                 "--barrier" if !observe_barrier => observe_barrier = true,
                 "--recovery" if !observe_recovery => observe_recovery = true,
                 "--profiles" if !observe_profiles => observe_profiles = true,
+                "--checkpoint" if checkpoint_selection.is_none() => {
+                    let (Some(history), Some(point)) = (flags.next(), flags.next()) else {
+                        return Err(Error::Refused(
+                            "expected checkpoint history UUID and point ID".into(),
+                        ));
+                    };
+                    checkpoint_selection = Some((history, point));
+                }
                 "--profile-revision" if profile_revision.is_none() => {
                     profile_revision = Some(
                         flags
@@ -1798,14 +1807,18 @@ pub(crate) fn stopped_at(
                 }
                 _ => {
                     return Err(Error::Refused(
-                        "usage: bay observe [--git] [--barrier] [--recovery] [--profiles] [--profile-revision SHA256]".into(),
+                        "usage: bay observe [--git] [--barrier] [--recovery] [--profiles] [--profile-revision SHA256] [--checkpoint HISTORY_UUID POINT]".into(),
                     ));
                 }
             }
         }
     }
     observe_profiles |= profile_revision.is_some();
-    let sampling = observe_git || observe_barrier || observe_recovery || observe_profiles;
+    let sampling = observe_git
+        || observe_barrier
+        || observe_recovery
+        || observe_profiles
+        || checkpoint_selection.is_some();
     let managed = inventory
         || args == ["profile", "status", "--files"]
         || matches!(args, [cmd, op, ..] if cmd == "profile" && op == "repair");
@@ -2081,7 +2094,7 @@ pub(crate) fn stopped_at(
                 !sampling
                     || (cfg.workspace.mode == "copy"
                         && !workspace::present(&ws.join("original.json"))?),
-                "Git, barrier, recovery and profile observations require a stopped Draft"
+                "Git, barrier, recovery, checkpoint and profile observations require a stopped Draft"
             );
             let changed = if cfg.workspace.exchange {
                 Some(bay_reconcile::changed(ws)?)
@@ -2125,6 +2138,20 @@ pub(crate) fn stopped_at(
                     &cfg.id.to_string(),
                     changed,
                     bay_catalog::Samples {
+                        verified_point: checkpoint_selection
+                            .map(|(history, point)| {
+                                let saved = bay_history::verified_point(ws, history, point)?;
+                                Ok::<_, Error>(bay_catalog::VerifiedPoint {
+                                    history_id: saved.history_id,
+                                    id: saved.id,
+                                    cause: saved.cause,
+                                    coverage: saved.coverage.into(),
+                                    protected: saved.protected,
+                                    pinned: saved.pinned,
+                                    created_at: saved.created_at,
+                                })
+                            })
+                            .transpose()?,
                         profiles: observe_profiles
                             .then(|| profile_observation(root, &cfg, profile_revision))
                             .transpose()?,

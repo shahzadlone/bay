@@ -129,8 +129,54 @@ pub struct Profiles {
     pub revision: Option<ProfileRevision>,
 }
 
+/// A verification observation, not permission to retrieve a checkpoint.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerifiedPoint {
+    pub history_id: String,
+    pub id: String,
+    pub cause: String,
+    pub coverage: String,
+    pub protected: bool,
+    pub pinned: bool,
+    pub created_at: u64,
+}
+
+impl VerifiedPoint {
+    fn validate(&self, observed_at_ms: u64) -> Result<()> {
+        let origin = self.id == "origin";
+        if parse_id(&self.history_id).is_err()
+            || (!origin && parse_id(&self.id).is_err())
+            || origin != (self.cause == "beginning")
+            || self.created_at > observed_at_ms / 1000
+            || !matches!(self.coverage.as_str(), "host" | "paired" | "workspace")
+            || !matches!(
+                self.cause.as_str(),
+                "beginning"
+                    | "apply-matched"
+                    | "manual"
+                    | "stop"
+                    | "restore"
+                    | "absorb"
+                    | "peer-accept"
+                    | "apply"
+                    | "migrate"
+                    | "open"
+                    | "reattach"
+                    | "handoff"
+                    | "timer"
+            )
+            || (self.protected && !matches!(self.cause.as_str(), "beginning" | "apply-matched"))
+        {
+            return Err(Error::Integrity);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 pub struct Samples {
+    pub verified_point: Option<VerifiedPoint>,
     pub profiles: Option<Profiles>,
     pub git: Option<Git>,
     pub barrier: Option<Barrier>,
@@ -178,6 +224,12 @@ pub(crate) struct Observation {
         skip_serializing_if = "Option::is_none"
     )]
     pub profiles: Option<Profiles>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub verified_point: Option<VerifiedPoint>,
 }
 
 impl Observation {
@@ -186,7 +238,8 @@ impl Observation {
         if (self.git.is_some()
             || self.barrier.is_some()
             || self.recovery.is_some()
-            || self.profiles.is_some())
+            || self.profiles.is_some()
+            || self.verified_point.is_some())
             && !matches!(self.phase, Phase::Stopped)
         {
             return Err(Error::Integrity);
@@ -203,13 +256,24 @@ impl Observation {
                 return Err(Error::Integrity);
             }
         }
-        if let Some(profiles) = &self.profiles {
-            if let Some(revision) = &profiles.revision {
-                revision.validate(profiles)?;
-                digest.update(b"bay:operator:workspace-observation:v6\0");
-            } else {
-                digest.update(b"bay:operator:workspace-observation:v5\0");
+        let revision = self.profiles.as_ref().and_then(|p| p.revision.as_ref());
+        if let (Some(profiles), Some(selected)) = (&self.profiles, revision) {
+            selected.validate(profiles)?;
+        }
+        if let Some(point) = &self.verified_point {
+            point.validate(self.observed_at_ms)?;
+            if self
+                .recovery
+                .as_ref()
+                .is_some_and(|r| (r.protected == point.id) != point.protected)
+            {
+                return Err(Error::Integrity);
             }
+            digest.update(b"bay:operator:workspace-observation:v7\0");
+        } else if revision.is_some() {
+            digest.update(b"bay:operator:workspace-observation:v6\0");
+        } else if self.profiles.is_some() {
+            digest.update(b"bay:operator:workspace-observation:v5\0");
         } else if self.recovery.is_some() {
             digest.update(b"bay:operator:workspace-observation:v4\0");
         } else if self.barrier.is_some() {
@@ -399,6 +463,7 @@ fn append_with_clock(
         barrier,
         recovery,
         profiles,
+        verified_point,
     } = samples;
     let id = parse_id(id)?;
     let phase = match phase {
@@ -408,7 +473,11 @@ fn append_with_clock(
         "unknown" => Phase::Unknown,
         _ => return Err(Error::Observation),
     };
-    if (git.is_some() || barrier.is_some() || recovery.is_some() || profiles.is_some())
+    if (git.is_some()
+        || barrier.is_some()
+        || recovery.is_some()
+        || profiles.is_some()
+        || verified_point.is_some())
         && !matches!(phase, Phase::Stopped)
     {
         return Err(Error::Observation);
@@ -438,6 +507,7 @@ fn append_with_clock(
         barrier,
         recovery,
         profiles,
+        verified_point,
     };
     let record = Record {
         signature: hex::encode(key.sign(&observation.digest()?).to_bytes()),

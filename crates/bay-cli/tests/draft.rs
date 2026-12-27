@@ -5147,6 +5147,54 @@ fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
 }
 
 #[test]
+fn observation_of_one_verified_checkpoint_tracks_pin_changes_without_labels() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let point = f.ok(&["checkpoint", "--label", "private-marker"]);
+    let list = f.json(&["checkpoint", "list", "--point", &point]);
+    let history = list[0]["history_id"].as_str().unwrap();
+    let sample = |id: &str| {
+        f.ok(&["observe", "--checkpoint", history, id]);
+        let report = f.json(&["catalog", "query", "--json"]);
+        assert!(!report.to_string().contains("private-marker"));
+        assert!(report["observations"][0].get("recovery").is_none());
+        report["observations"][0]["verified_point"].clone()
+    };
+    f.bad(&["observe", "--checkpoint", &point, "origin"]);
+    f.bad(&["observe", "--checkpoint", history]);
+    assert_eq!(sample("origin")["protected"], true);
+    let manual = sample(&point);
+    assert_eq!(manual["cause"], "manual");
+    assert_eq!(manual["id"], point);
+    assert_eq!(manual["pinned"], false);
+    let plan = f.json(&["checkpoint", "pin", &point, "-n"]);
+    f.ok(&[
+        "checkpoint",
+        "pin",
+        &point,
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(sample(&point)["pinned"], true);
+    assert_eq!(
+        f.json(&["catalog", "query", "--at", "2", "--json"])["observations"][0]["verified_point"],
+        manual
+    );
+    let object = fs::read_dir(ws.join("history/objects"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let permissions = object.metadata().unwrap().permissions();
+    fs::set_permissions(&object, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&object, "damaged").unwrap();
+    fs::set_permissions(object, permissions).unwrap();
+    f.bad(&["observe", "--checkpoint", history, &point]);
+    assert_eq!(f.json(&["catalog", "query", "--json"])["cursor"], 3);
+}
+
+#[test]
 fn pin_policy_preserves_existing_pins_and_allows_release() {
     let f = Fixture::new();
     let ws = f.enroll();

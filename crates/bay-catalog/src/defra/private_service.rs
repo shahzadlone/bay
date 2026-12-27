@@ -193,6 +193,15 @@ fn private_defra_scoped_projection() -> Result<()> {
                     }),
                 }),
                 barrier: Some(crate::Barrier::Gvisor),
+                verified_point: Some(crate::VerifiedPoint {
+                    history_id: Uuid::new_v4().to_string(),
+                    id: "origin".into(),
+                    cause: "beginning".into(),
+                    coverage: "workspace".into(),
+                    protected: true,
+                    pinned: false,
+                    created_at: 1,
+                }),
                 profiles: Some(crate::Profiles {
                     pinned: 1,
                     current: 3,
@@ -217,6 +226,7 @@ fn private_defra_scoped_projection() -> Result<()> {
         assert_eq!(pending.missing_recovery, 1);
         assert_eq!(pending.missing_profiles, 1);
         assert_eq!(pending.missing_profile_revisions, 1);
+        assert_eq!(pending.missing_verified_points, 1);
         assert_eq!(
             (
                 pending.missing,

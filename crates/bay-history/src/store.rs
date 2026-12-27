@@ -392,6 +392,18 @@ pub fn retained_point(ws: &Path, id: &str) -> Result<Point> {
     store.point(store.load(index)?, &store.state.events[index].digest)
 }
 
+/// Bind a verification receipt to one history epoch, including reusable `origin`.
+/// Keep the index lock through object checks and the pin/protection lookup.
+pub fn verified_point(ws: &Path, history: &str, id: &str) -> Result<Point> {
+    let store = Store::try_settled(ws)?;
+    check(
+        store.state.history_id == history,
+        "checkpoint history changed",
+    )?;
+    let index = store.state.locate(id)?;
+    store.point(store.verified_at(index)?, &store.state.events[index].digest)
+}
+
 /// Restore recovery collects objects using every retained manifest and Undo
 /// tree. A pre-Restore checkpoint also verifies the protected contents.
 /// Check those prerequisites before an accompanying journal import can commit.

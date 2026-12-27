@@ -4093,7 +4093,10 @@ The native trial does not put Vera in front of every database protocol message. 
 `bay observe` records a stopped workspace without finishing interrupted
 operations or cleaning up a stale terminal socket. Finish Stop or recovery
 first. Plain observation checks the original folder's identity for Live;
-the optional Git, barrier, recovery and profile samples require a stopped Draft.
+all additional samples require a stopped Draft. The highest selected
+format wins: plain v1, Git v2, barrier v3, recovery v4, profile counts v5,
+one profile revision v6, verified checkpoint v7. Upgrade readers first;
+older readers cannot replay journals that contain newer records.
 
 **Which Bays follow changed profiles?** Run `bay observe --profiles` on
 each selected Bay and inspect `bay catalog query --json`. `profiles`
@@ -4106,9 +4109,7 @@ paths and contents stay out of the sample. A plain observation supersedes
 the sample without deleting history. Check `missing_profiles` in the
 private replay preview before submitting historical records.
 
-Without `--profile-revision`, `--profiles` selects signed v5 even in combination with other flags;
-earlier readers cannot replay this journal. Omission means **not sampled**,
-not zero changes.
+An absent `profiles` field means **not sampled**, not zero changes.
 
 `bay catalog query --profile-review` lists the latest observations
 with changed or unavailable followed heads, plus rows with no profile
@@ -4132,6 +4133,20 @@ host command arguments and private projections, including group member
 reports. Review `missing_profile_revisions` before replay. Earlier readers
 cannot replay v6 journals. No names or file contents are included.
 
+**Was a particular checkpoint readable?** On a stopped Draft, get
+`history_id` and `id` from `bay checkpoint list --point origin` or
+another retained point. Run `bay observe --checkpoint "$history_id" "$id"`
+using those two values. The history UUID prevents a Reset from silently
+substituting a different Beginning. Bay verifies the selected manifest
+and stored objects before recording `verified_point`: history and point
+IDs, creation time, cause, workspace/host/paired coverage, pin and
+protection at observation. No file names, labels, content hashes or
+conversation details are included. This does not decrypt a conversation
+or prove the point is still retained. Inspect earlier pin states with
+`catalog query --at`. This flag selects signed v7 regardless of other
+samples; older readers cannot replay it. It does not imply `--recovery`.
+Review `missing_verified_points` before private replay.
+
 **Did my checkpoint history change since export?** Run
 `bay observe --recovery` and then `bay catalog query --id "$id" --json`.
 The optional `recovery` field shows the latest and protected checkpoint
@@ -4143,8 +4158,6 @@ receipts without an index digest). A match does **not** verify the
 archive still exists, include unsaved edits or check checkpoint contents.
 No archive path, digest, conversation metadata or label is recorded.
 
-Without profile sampling, `--recovery` writes signed v4 observations even when combined with
-`--git` or `--barrier`. Older readers cannot replay that journal.
 Group observations use only the latest sample per member. A subsequent
 observation without `--recovery` omits it, but earlier samples remain
 eligible for private replay; preview `missing_recovery` before submitting.
@@ -4160,8 +4173,7 @@ and `--max-age-ms` for sample age, not backup age.
 **Which barrier was approved?** `bay observe --barrier` records the
 stopped Draft's approved provider (`process`, `container`, `gvisor`,
 `microvm` or `fullvm`), not a proposed change or proof of enforcement.
-Combine with `--git` for a single observation. Without recovery or profile sampling,
-`--barrier` writes a signed v3 event; older readers cannot replay the journal.
+Combine with `--git` for a single observation.
 This does not record image names, paths or policy. `catalog query` and
 `group observations` show `barrier` only when present in the latest
 sample. Private DefraDB replay includes earlier samples too. Its
