@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Repair cost before writing (Partial).** Linux debug
+`ab5e476581af5133716df21e3cbf27b78dbef3525cadf5316940df7c7d7952de`.
+22 transfer/resume tests and two CLI adapter cases passed. Preview on
+a read-only payload preserved the damaged inode and bytes, predicted
+actual repair writes and accounted for matching and mismatched torn
+tails. Covered fully staged short final chunks, cancellation, bad pins,
+oversized staging and damaged published files. No independent disk or
+physical copy-on-write allocation guarantee.
+
 **R3 · Removed protections (Partial).** Linux debug
 `a6d2a51d9a9ca071247eb43cb24bf2c15f07489f399499267bdca7fab3667141`.
 The classification test covered all 25 provider combinations, historical

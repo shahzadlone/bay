@@ -32,7 +32,7 @@ pub(super) struct Args {
     #[arg(long)]
     sha256: Option<String>,
     /// Preview a new copy or an existing Resume without writing or publishing.
-    #[arg(short = 'n', long, conflicts_with_all = ["begin", "cancel", "repair", "inspect"])]
+    #[arg(short = 'n', long, conflicts_with_all = ["begin", "cancel", "inspect"])]
     dry_run: bool,
     /// Retire this unpublished copy and release its payload space.
     #[arg(long, requires = "resume", conflicts_with_all = ["inspect","repair","max_chunks","bytes_per_second"])]
@@ -254,6 +254,15 @@ impl TransferStep {
         );
         Ok(Some(serde_json::to_vec(&observed)?))
     }
+}
+
+// Range accounting is not a durable progress report. A preview authenticates
+// the proposed replacements but never counts them as verified staging bytes.
+struct Ranges {
+    end: u64,
+    reused: u64,
+    repaired: u64,
+    tail: u64,
 }
 
 struct Plan<'a> {
@@ -542,6 +551,9 @@ impl Stage {
         args: &Args,
     ) -> Result<usize> {
         let keep = self.authenticate(source, offset, partial, buf, args)?;
+        if args.dry_run {
+            return Ok(keep);
+        }
         let digest = self.chunks[(offset / CHUNK) as usize];
         let suffix = &buf[keep..];
         let mut pos = offset + keep as u64;
@@ -563,11 +575,7 @@ impl Stage {
         Ok(keep)
     }
 
-    fn copy(&mut self, plan: &Plan, args: &Args, present: u64) -> Result<Progress> {
-        if present > plan.size {
-            return Err(Error::Chunk);
-        }
-        plan.out.check_space(plan.size - present)?;
+    fn ranges(&self, plan: &Plan, args: &Args, present: u64) -> Result<Ranges> {
         let mut buf = vec![0; CHUNK.min(plan.size) as usize];
         let mut reused = 0;
         let mut verified = 0;
@@ -601,15 +609,27 @@ impl Stage {
             }
             verified += n;
         }
+        Ok(Ranges {
+            end: verified,
+            reused,
+            repaired,
+            tail,
+        })
+    }
+
+    fn copy(&mut self, plan: &Plan, args: &Args, present: u64) -> Result<Progress> {
+        let growth = plan.size.checked_sub(present).ok_or(Error::Chunk)?;
+        plan.out.check_space(growth)?;
+        let ranges = self.ranges(plan, args, present)?;
         self.payload.sync_all()?;
-        if self.payload.metadata()?.len() != verified {
+        if self.payload.metadata()?.len() != ranges.end {
             return Err(Error::Chunk);
         }
-        let mut status = Progress::new(plan.id, plan.size, reused, verified);
-        status.repaired_bytes = repaired;
-        status.reused_tail_bytes = tail;
-        status.copied_bytes -= tail;
-        status.reused_bytes += tail;
+        let mut status = Progress::new(plan.id, plan.size, ranges.reused, ranges.end);
+        status.repaired_bytes = ranges.repaired;
+        status.reused_tail_bytes = ranges.tail;
+        status.copied_bytes -= ranges.tail;
+        status.reused_bytes += ranges.tail;
         Ok(status)
     }
 
@@ -737,6 +757,20 @@ impl Stage {
 #[serde(untagged)]
 pub(super) enum Outcome {
     Progress(Progress),
+    RepairPreview {
+        phase: &'static str,
+        transfer_id: Uuid,
+        total_bytes: u64,
+        staged_bytes: u64,
+        reusable_bytes: u64,
+        repair_bytes: u64,
+        remaining_growth_bytes: u64,
+        invocation_bytes: u64,
+        minimum_write_ms: Option<u64>,
+        available_bytes: u64,
+        reserve_bytes: u64,
+        shortfall_bytes: u64,
+    },
     ResumePreview {
         phase: &'static str,
         current: Progress,
@@ -771,10 +805,48 @@ fn pacing(args: &Args, bytes: u64) -> Result<Option<u64>> {
         .map_err(|_| Error::StreamLimit)
 }
 
+fn preview_repair(
+    mut stage: Stage,
+    plan: &Plan<'_>,
+    args: &Args,
+    key: &[u8; 32],
+) -> Result<Outcome> {
+    if stage.published {
+        return stage.observe(plan, args, key).map(Outcome::Progress);
+    }
+    stage.payload.sync_all()?;
+    let before = stage.payload.metadata()?;
+    let staged_bytes = before.len();
+    let remaining_growth_bytes = plan.size.checked_sub(staged_bytes).ok_or(Error::Chunk)?;
+    let ranges = stage.ranges(plan, args, staged_bytes)?;
+    stage.recheck(plan, args, key)?;
+    stage.check_name(&before, plan)?;
+    plan.out.require_new()?;
+    let available_bytes = storage::available(plan.out.path().parent().ok_or(Error::Output)?)?;
+    let invocation_bytes = remaining_growth_bytes + ranges.repaired;
+    Ok(Outcome::RepairPreview {
+        phase: "repair_preview",
+        transfer_id: plan.id,
+        total_bytes: plan.size,
+        staged_bytes,
+        reusable_bytes: ranges.reused + ranges.tail,
+        repair_bytes: ranges.repaired,
+        remaining_growth_bytes,
+        invocation_bytes,
+        minimum_write_ms: pacing(args, invocation_bytes)?,
+        available_bytes,
+        reserve_bytes: storage::RESERVE,
+        shortfall_bytes: storage::shortfall(available_bytes, remaining_growth_bytes)?,
+    })
+}
+
 fn preview_resume(plan: &Plan<'_>, args: &Args, key: &[u8; 32]) -> Result<Outcome> {
     let mut stage = Stage::resume(plan, key, true)?;
     if stage.cancelled {
         return stage.retire(plan, args, key).map(Outcome::Progress);
+    }
+    if args.repair {
+        return preview_repair(stage, plan, args, key);
     }
     let before = stage.payload.metadata()?;
     let current = stage.observe(plan, args, key)?;

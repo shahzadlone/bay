@@ -1371,6 +1371,16 @@ bay transfer --key "$lab/key" --out "$lab/copy.bay" --sha256 "$backup_sha256" --
 
 Ordinary Resume refuses corrupt chunks. To explicitly replace bad **staging** bytes, repeat Resume with `--repair` instead of `--max-chunks` or `--inspect`. Bay authenticates the pinned manifest, verifies replacement chunks against it and completes the copy. It never repairs a published destination. `repaired_bytes` counts rewritten bytes within `copied_bytes`; `reused_tail_bytes` counts a matching torn prefix within `reused_bytes` only after the whole chunk verifies. Both fields are omitted when zero. A changed source or damaged manifest requires independent recovery.
 
+**Estimate a repair first.** Add `-n` to `--resume ID --repair` with
+the original paths and pin. `repair_preview` authenticates replacement
+chunks without rewriting staging or publishing. `staged_bytes` is a
+length, not verified progress. `repair_bytes` counts staged bytes to
+overwrite, including any mismatched partial tail. Add `remaining_growth_bytes`
+to get `invocation_bytes`. The space estimate covers growth and reserve,
+not extra physical allocations on copy-on-write storage. Rerun without
+`-n` to repair and finish. A cancelled or completed copy reports its
+existing status instead. A damaged published archive still fails.
+
 `--inspect` requires an existing transfer ID and no copy limits. Use it between invocations, not while another process holds the transfer lock. It authenticates the manifest and rechecks completed chunks without appending, repairing or publishing. `paused` excludes any incomplete tail from verified bytes. `staged` means all bytes verified but the destination has not been published; resume without `--inspect` to finish. `complete` means the published file verified, not that ownership moved.
 
 After a disconnect, even an inspection can wait for disk writes from the previous process to finish. Bay syncs staging data or the publication directories before acknowledging progress. A sync failure returns no progress report. Keep the original archive and journal and inspect again after resolving the storage problem.

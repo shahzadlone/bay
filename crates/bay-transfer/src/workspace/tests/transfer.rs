@@ -159,6 +159,11 @@ fn pinned_transfer_rejects_changed_or_missing_receipt_and_preserves_publication(
     assert!(!f.out.exists());
     let args = ["--resume", &id, "--sha256", &pin];
     assert!(f.options(&["--resume", &id, "-n"]).is_err());
+    assert!(f.options(&["--resume", &id, "--repair", "-n"]).is_err());
+    assert!(
+        f.options(&["--resume", &id, "--repair", "-n", "--sha256", &wrong])
+            .is_err()
+    );
     assert!(
         f.options(&["--resume", &id, "-n", "--sha256", &wrong])
             .is_err()
@@ -210,6 +215,10 @@ fn cancellation_is_terminal_even_across_a_cut_before_space_reclamation() -> Resu
             fs::rename(&payload, &retired)?;
             assert_eq!(f.inspect(id)?["phase"], "cancelling");
             assert_eq!(f.options(&["--resume", id, "-n"])?, f.inspect(id)?);
+            assert_eq!(
+                f.options(&["--resume", id, "--repair", "-n"])?,
+                f.inspect(id)?
+            );
             assert_eq!(retired.metadata()?.len(), MIB as u64);
             assert_eq!(f.copy(Some(id), "1")?["phase"], "cancelling");
             assert_eq!(retired.metadata()?.len(), MIB as u64);
@@ -681,14 +690,69 @@ fn explicit_repair_refetches_bad_staging_ranges_but_not_published_bytes() -> Res
         f.options(&["--resume", id, "--repair", "--max-chunks", "1"])
             .is_err()
     );
+    let damaged = fs::read(&payload)?;
+    file.set_permissions(Permissions::from_mode(0o400))?;
+    let dry = [
+        "--resume",
+        id,
+        "--repair",
+        "-n",
+        "--bytes-per-second",
+        "1000",
+    ];
+    let preview = f.options(&dry)?;
+    assert_eq!(preview["phase"], "repair_preview");
+    assert!(preview.get("verified_bytes").is_none());
+    assert_eq!(preview["staged_bytes"], damaged.len());
+    assert_eq!(
+        preview["remaining_growth_bytes"],
+        wire.len() - damaged.len()
+    );
+    assert_eq!(preview["repair_bytes"], MIB + 1);
+    assert_eq!(preview["reusable_bytes"], MIB);
+    assert_eq!(preview["minimum_write_ms"], wire.len() - MIB);
+    assert_eq!(fs::read(&payload)?, damaged);
+    assert_eq!(file.metadata()?.ino(), payload.metadata()?.ino());
+    assert!(!f.out.exists());
+    file.set_permissions(Permissions::from_mode(0o600))?;
     let done = f.options(&repair)?;
+    assert_eq!(done["copied_bytes"], preview["invocation_bytes"]);
     assert_eq!(done["repaired_bytes"], MIB + 1);
     assert_eq!(done["reused_bytes"], MIB);
     assert_eq!(done["copied_bytes"], wire.len() - MIB);
     assert_eq!(fs::read(&f.out)?, wire);
+    assert_eq!(f.options(&dry)?["phase"], "complete");
     file.write_all_at(&[wire[0] ^ 1], 0)?;
+    assert!(f.options(&dry).is_err());
     assert!(f.options(&repair).is_err());
     assert_eq!(fs::read(&f.out)?[0], wire[0] ^ 1);
+    Ok(())
+}
+
+#[test]
+fn repair_preview_reuses_torn_bytes_and_counts_only_rewrites_for_full_staging() -> Result<()> {
+    let f = Fixture::new(MIB + 83)?;
+    let paused = f.copy(None, "1")?;
+    let id = paused["transfer_id"].as_str().unwrap();
+    let payload = f.stage(id).join("payload");
+    let wire = fs::read(&f.source)?;
+    let dry = ["--resume", id, "--repair", "--dry-run"];
+    let file = File::options().write(true).open(&payload)?;
+    file.write_all_at(&wire[MIB..MIB + 53], MIB as u64)?;
+    let preview = f.options(&dry)?;
+    assert_eq!(preview["reusable_bytes"], MIB + 53);
+    assert_eq!(preview["repair_bytes"], 0);
+    assert_eq!(preview["invocation_bytes"], wire.len() - MIB - 53);
+    file.write_all_at(&wire[MIB..], MIB as u64)?;
+    assert_eq!(f.options(&dry)?["invocation_bytes"], 0);
+    file.write_all_at(&[wire[MIB] ^ 1], MIB as u64)?;
+    let preview = f.options(&dry)?;
+    assert_eq!(preview["repair_bytes"], wire.len() - MIB);
+    assert_eq!(preview["remaining_growth_bytes"], 0);
+    assert!(f.inspect(id).is_err());
+    file.set_len(wire.len() as u64 + 1)?;
+    assert!(f.options(&dry).is_err());
+    assert!(!f.out.exists());
     Ok(())
 }
 
@@ -703,6 +767,10 @@ fn transfer_rejects_modified_journal_and_invalid_kits() -> Result<()> {
         .open(manifest)?
         .write_all(b"junk")?;
     assert!(matches!(f.copy(Some(id), "1"), Err(Error::Trailing)));
+    assert!(matches!(
+        f.options(&["--resume", id, "--repair", "-n"]),
+        Err(Error::Trailing)
+    ));
     let malformed = Builder::new()?.finish(&*storage::key(&f.key)?, true)?;
     fs::write(&f.source, malformed)?;
     assert!(f.copy(None, "1").is_err());
