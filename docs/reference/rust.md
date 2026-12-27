@@ -264,6 +264,8 @@ In `bay -i`, **c** reviews an unnamed checkpoint. Press lowercase **l** for a la
 
 If space runs low, the review shows available bytes and inodes before **y**. A change across the warning threshold invalidates the review. At the reserve, Bay refuses the save rather than asking you to override it. Free space and retry. A Stop configured without a checkpoint does not require save space.
 
+A reserve refusal reports the required and available bytes or inodes for the **current write**, not a prediction for the whole save. Bay rounds up to filesystem blocks and keeps 1 MiB free. It checks again after syncing staged history data, before publishing it. A staged file already occupies one of the four inodes required to start a write. These checks cannot reserve capacity against other writers or override quotas. No older checkpoint is evicted to meet a free-space warning.
+
 **Create without opening.** From an unbound folder, run `bay -i` and press **n**. This uses the current host folder, not the selected row. Stop external writers, name the workspace and choose:
 
 - `copy` — Draft Mode, private copy without host exchange.

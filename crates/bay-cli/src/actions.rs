@@ -1207,6 +1207,18 @@ fn protect_apply(ws: &Path, cfg: &Config, host: &Path, receipt: &str, console: b
             Err(error) => {
                 let reason = match &error {
                     Error::History(bay_history::Error::Invalid(reason)) => *reason,
+                    Error::History(bay_history::Error::Space {
+                        required,
+                        available,
+                    }) => &format!(
+                        "Checkpoint needs {required} bytes including reserve; {available} available. Do not repeat Apply."
+                    ),
+                    Error::History(bay_history::Error::Inodes {
+                        required,
+                        available,
+                    }) => &format!(
+                        "Checkpoint needs {required} inodes; {available} available. Do not repeat Apply."
+                    ),
                     Error::History(bay_history::Error::Budget { .. }) => {
                         "checkpoint budget insufficient"
                     }

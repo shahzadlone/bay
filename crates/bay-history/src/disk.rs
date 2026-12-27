@@ -122,23 +122,31 @@ impl Capacity {
     }
 
     pub fn check_write(self, bytes: u64) -> Result<()> {
-        check(
-            self.available_inodes
-                .is_none_or(|n| n >= Self::MIN_WRITE_INODES),
-            "insufficient checkpoint inodes; free files locally and retry",
-        )?;
+        self.check_inodes(Self::MIN_WRITE_INODES)?;
         self.check_bytes(bytes)
+    }
+
+    fn check_inodes(self, required: u64) -> Result<()> {
+        if let Some(available) = self.available_inodes.filter(|n| *n < required) {
+            return Err(Error::Inodes {
+                required,
+                available,
+            });
+        }
+        Ok(())
     }
 
     fn check_bytes(self, bytes: u64) -> Result<()> {
         let blocks = bytes.div_ceil(self.block);
-        check(
-            self.available_bytes
-                >= blocks
-                    .saturating_mul(self.block)
-                    .saturating_add(Self::WRITE_RESERVE_BYTES),
-            "insufficient checkpoint space; preserve the 1 MiB reserve, free space locally and retry",
-        )
+        let required =
+            u128::from(blocks) * u128::from(self.block) + u128::from(Self::WRITE_RESERVE_BYTES);
+        if u128::from(self.available_bytes) < required {
+            return Err(Error::Space {
+                required,
+                available: self.available_bytes,
+            });
+        }
+        Ok(())
     }
 }
 
@@ -164,6 +172,10 @@ fn storage_checks_inodes_and_whole_blocks_separately() {
     assert!(space.low());
     space.available_inodes = None;
     assert!(!space.low());
+    space.available_bytes = u64::MAX;
+    assert!(
+        matches!(space.check_write(u64::MAX), Err(Error::Space { required, .. }) if required > u128::from(u64::MAX))
+    );
 }
 
 pub fn capacity(path: &Path) -> Result<Capacity> {
@@ -244,11 +256,61 @@ fn persist(temp: NamedTempFile, path: &Path, replace: bool) -> Result<()> {
     if replace {
         #[cfg(test)]
         crate::publication::interrupt("staged");
+    }
+    // Delayed allocation and other writers can consume the reserve while
+    // staging. The temporary inode and its blocks are already charged.
+    let remaining = Capacity::from_stat(rustix::fs::fstatvfs(temp.as_file())?)?;
+    publish(temp, path, replace, remaining)
+}
+
+fn publish(temp: NamedTempFile, path: &Path, replace: bool, remaining: Capacity) -> Result<()> {
+    remaining.check_inodes(Capacity::MIN_WRITE_INODES - 1)?;
+    remaining.check_bytes(0)?;
+    if replace {
         temp.persist(path)
     } else {
         temp.persist_noclobber(path)
     }
     .map_err(|err| err.error)?;
+    Ok(())
+}
+
+#[test]
+fn staging_pressure_cannot_replace_the_previous_decision() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let index = dir.path().join("index");
+    fs::write(&index, b"previous")?;
+    let stage = || -> Result<NamedTempFile> {
+        let mut temp = NamedTempFile::new_in(dir.path())?;
+        temp.write_all(b"candidate")?;
+        Ok(temp)
+    };
+    let mut remaining = Capacity {
+        available_bytes: Capacity::WRITE_RESERVE_BYTES - 1,
+        available_inodes: Some(Capacity::MIN_WRITE_INODES - 1),
+        block: 4096,
+    };
+    assert!(matches!(
+        publish(stage()?, &index, true, remaining),
+        Err(Error::Space {
+            required: 1048576,
+            available: 1048575
+        })
+    ));
+    remaining.available_bytes += 1;
+    remaining.available_inodes = Some(2);
+    assert!(matches!(
+        publish(stage()?, &index, true, remaining),
+        Err(Error::Inodes {
+            required: 3,
+            available: 2
+        })
+    ));
+    assert_eq!(fs::read(&index)?, b"previous");
+    assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+    remaining.available_inodes = Some(3);
+    publish(stage()?, &index, true, remaining)?;
+    assert_eq!(fs::read(index)?, b"candidate");
     Ok(())
 }
 

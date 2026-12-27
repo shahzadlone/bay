@@ -54,6 +54,14 @@ pub enum Error {
     Unsupported(PathBuf, &'static str),
     #[error("checkpoint: {0}")]
     Invalid(&'static str),
+    #[error(
+        "insufficient checkpoint space: need {required} bytes including the 1 MiB reserve, {available} available; free space locally and retry"
+    )]
+    Space { required: u128, available: u64 },
+    #[error(
+        "insufficient checkpoint inodes: need {required}, {available} available; free files locally and retry"
+    )]
+    Inodes { required: u64, available: u64 },
     /// The candidate did not fit. No new checkpoint, expiry, reset or restore
     /// decision was published; the caller may retry with reduced coverage.
     #[error(

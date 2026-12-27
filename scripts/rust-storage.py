@@ -167,6 +167,10 @@ def save_pressure(ws):
         with exhaust(blocks):
             proc = subprocess.run(['/bay', 'checkpoint', '--save-anyway'], capture_output=True, timeout=10)
             require(proc.returncode > 0 and b'1 MiB reserve' in proc.stderr and not proc.stdout, proc)
+            require(b'need ' in proc.stderr and b'bytes including' in proc.stderr and
+                    b'available' in proc.stderr, proc.stderr)
+            if blocks == 256:
+                require(b'need 1052672 bytes' in proc.stderr and b'1048576 available' in proc.stderr, proc.stderr)
             # Opening an offline command reconciles abandoned captures.
             require((ws / 'history/capture').exists() == (blocks == 260),
                     'expected only the second save to cross the capture boundary')
@@ -208,6 +212,33 @@ def save_pressure(ws):
         require(ids == ({p['id'] for p in json.loads(prior)} - set(victims)) | {point}, ids)
     print('Host and paired: low-space review, reserve refusal, retry and exact rolling expiry passed', flush=True)
     print('Checkpoint: low-space refusal, PTY cancel/save, reserve and interrupted capture passed', flush=True)
+
+
+def promotion_pressure():
+    root = VOLUME / 'promotion'
+    source = root / 'source'
+    source.mkdir(parents=True)
+    os.chdir(source)
+    os.environ['BAY_HOME'] = str(root / 'state')
+    bay('init')
+    ident = bay('enroll', 'trial', '--from', '.', '--quiesced', '--allow-exchange', '--network', 'off', '--yes')
+    draft = root / 'state/workspaces' / ident / 'project'
+    (draft / 'marker').write_text('new')
+    points = bay('checkpoint', 'list')
+    with console() as step:
+        step(b'amarker\r', b'A confirm')
+        with exhaust(256):
+            step(b'A', b'Protection unchanged. Applied to host.')
+            frame = step(b'!', b'Do not repeat Apply.')
+            require(b'Checkpoint needs' in frame and b'available' in frame and b'Receipt:' in frame, frame)
+        step(b'\x1b', b'Enter open')
+    require((source / 'marker').read_text() == 'new', 'host did not receive the transfer')
+    require(bay('checkpoint', 'list') == points, 'failed promotion changed protection')
+    receipts = json.loads(bay('exchange', 'receipts'))
+    require(len(receipts) == 1, receipts)
+    os.chdir(VOLUME)
+    shutil.rmtree(root)
+    print('Apply: committed once, pressure preserved protection and receipt with space diagnostics', flush=True)
 
 
 def exercise(stage, blocks):
@@ -471,6 +502,7 @@ def trial():
     os.umask(0o077)
     Path('/restore').chmod(0o700)
     warning_boundary()
+    promotion_pressure()
     encrypted_reset_pressure()
     group_pressure()
     for stage, blocks in [('backup', 2), ('journal', 0), ('lock', 1), ('receipt', 2)]:
