@@ -2892,8 +2892,24 @@ selection. To export a subset, review individual IDs instead.
 
 The kit still contains **no checkpoints or decryption keys**. Save the
 project archive separately. Keep the reviewed history digest to identify
-the selection; `kit verify` checks the signed inventory, not whether
-the source history has since changed.
+the selection. Plain `kit verify` checks the signed inventory alone.
+
+**Does a saved kit still cover my checkpoints?** On the stopped source
+or a restored Bay with the same UUID, run:
+
+```sh
+bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" \
+  --sealed-history "$source_uuid"
+```
+
+`verified_checkpoint_inputs` compares each distinct reference in current
+history to a signed ciphertext. Additional members count as `extra_revisions`.
+A different source, no retained references, a missing member or a conflicting
+digest fails the command. Older or individually selected kits can pass if
+they cover every reference. This works even if the original input store is
+offline. It does not test decryption, grant access, restore anything or
+require an unchanged project. Use `--records` for the separate comparison
+against copies restored into a new, empty Bay.
 
 **Keep a private record of your launch commands.** Add `--include-entries`
 to **both** export commands. `review.entry_archive` gives the main kind

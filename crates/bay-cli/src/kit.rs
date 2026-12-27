@@ -79,6 +79,8 @@ enum Operation {
         bundle: Option<PathBuf>,
         #[arg(long)]
         records: Option<Uuid>,
+        #[arg(long, conflicts_with = "entries_toml")]
+        sealed_history: Option<Uuid>,
         #[arg(long)]
         check_image: bool,
     },
@@ -418,6 +420,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             entries_toml,
             bundle,
             records,
+            sealed_history,
             check_image,
             ..
         } => {
@@ -441,6 +444,28 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                     "workspace": id, "ciphertexts": manifest.sealed.len(),
                     "scope":"Stored inventory, policy and encrypted copies only. No decryption, active settings or project comparison."
                 });
+            }
+            if let Some(id) = sealed_history {
+                let manifest = &opened.kit.inventory;
+                require!(
+                    id == manifest.source,
+                    "settings kit belongs to another workspace"
+                );
+                let base = root.join("workspaces");
+                store::private(&base)?;
+                let ws = base.join(id.to_string());
+                store::private(&ws)?;
+                let _stopped = crate::runtime::inspect_stopped(&ws)?;
+                require!(
+                    config::load(root, &ws)?.id == id,
+                    "workspace identity changed"
+                );
+                let history = bay_history::portable_history(&ws, false)?;
+                custody::verify_dependencies(&history, &manifest.sealed)?;
+                opened.review["verified_checkpoint_inputs"] = json!({
+                    "history_sha256":history.digest,"points":history.points,"distinct_revisions":history.sealed.len(),
+                    "extra_revisions":manifest.sealed.len()-history.sealed.len(),
+                    "scope":"Signed ciphertext matches retained references only. No project data, decryption, local custody or permission checks."});
             }
             if check_image {
                 let manifest = &opened.kit.inventory;

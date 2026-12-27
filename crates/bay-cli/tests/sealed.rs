@@ -794,7 +794,69 @@ fn native_age_history_kit_requires_the_whole_reviewed_selection() {
         .concat());
     };
     assert!(!lab.run(&args).status.success());
+    let extra = base.join("individual");
+    let selected = [
+        &args[..9],
+        &[text(&extra), "--sealed", &ids[0], "--sealed", &ids[1]],
+    ]
+    .concat();
+    let approval = preview(&selected);
+    lab.ok(&[
+        selected.as_slice(),
+        &["--confirm", approval["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let coverage = [
+        "kit",
+        "verify",
+        text(&extra),
+        "--key",
+        text(&key),
+        "--signer",
+        &signer,
+        "--sealed-history",
+        &lab.id,
+    ];
+    let empty = lab.run(&coverage);
+    assert!(
+        !empty.status.success()
+            && String::from_utf8_lossy(&empty.stderr).contains("no sealed inputs")
+    );
     save(&ids[0]);
+    let extra_report: Value = serde_json::from_str(&lab.ok(&coverage)).unwrap();
+    assert_eq!(
+        extra_report["verified_checkpoint_inputs"]["extra_revisions"],
+        1
+    );
+    let data = bay_transfer::open_settings(&lab.root, &key, &signer, &extra).unwrap();
+    let split = data.iter().position(|b| *b == b'\n').unwrap();
+    let mut header: Value = serde_json::from_slice(&data[..split]).unwrap();
+    // Valid signature and member digests, but the signed labels are swapped.
+    let members = header["inventory"]["sealed"].as_array_mut().unwrap();
+    let first_id = members[0]["revision"].take();
+    members[0]["revision"] = members[1]["revision"].take();
+    members[1]["revision"] = first_id;
+    let mut payload = serde_json::to_vec(&header).unwrap();
+    payload.extend_from_slice(&data[split..]);
+    let conflict = base.join("conflict");
+    bay_transfer::seal_settings(
+        &lab.root,
+        &key,
+        &bay_transfer::settings_key_id(&lab.root, &key).unwrap(),
+        &signing,
+        &signer,
+        &payload,
+        (&File::open(base).unwrap(), &conflict),
+    )
+    .unwrap();
+    let mut swapped = coverage;
+    swapped[2] = text(&conflict);
+    let bad = lab.run(&swapped);
+    assert!(
+        !bad.status.success()
+            && String::from_utf8_lossy(&bad.stderr).contains("conflicts with checkpoint history")
+    );
+    let prior = lab.audit();
     let first = preview(&args);
     assert_eq!(
         first["review"]["inventory"]["sealed"][0]["revision"],
@@ -827,6 +889,7 @@ fn native_age_history_kit_requires_the_whole_reviewed_selection() {
     let completed = || {
         lab.audit()
             .into_iter()
+            .filter(|event| !prior.contains(event))
             .filter(|e| e["operation"] == "export" && e["outcome"] == "completed")
             .collect::<Vec<_>>()
     };
@@ -855,8 +918,44 @@ fn native_age_history_kit_requires_the_whole_reviewed_selection() {
     for id in &ids[..2] {
         assert!(members.iter().any(|m| m["revision"] == *id));
     }
-    fs::rename(&output, base.join("complete")).unwrap();
+    let check = [
+        "kit",
+        "verify",
+        text(&output),
+        "--key",
+        text(&key),
+        "--signer",
+        &signer,
+        "--sealed-history",
+        &lab.id,
+    ];
+    let mut other = check;
+    other[8] = &ids[0];
+    assert!(!lab.run(&other).status.success());
+    assert!(
+        !lab.run(&[&check[..], &["--entries-toml"]].concat())
+            .status
+            .success()
+    );
+    let audit = lab.audit();
+    let store = lab.root.join("sealed").join(&lab.id);
+    let offline = base.join("offline");
+    fs::rename(&store, &offline).unwrap();
+    let covered: Value = serde_json::from_str(&lab.ok(&check)).unwrap();
+    let report = &covered["verified_checkpoint_inputs"];
+    assert_eq!(
+        report["history_sha256"],
+        review["review"]["sealed_history"]["history_sha256"]
+    );
+    assert_eq!(report["distinct_revisions"], 2);
+    assert_eq!(report["extra_revisions"], 0);
+    assert_eq!(lab.audit(), audit);
+    fs::rename(offline, store).unwrap();
     save(&ids[2]);
+    let gap = lab.run(&check);
+    assert!(!gap.status.success() && gap.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&gap.stderr).contains("kit missing 1 of"));
+    fs::rename(&output, base.join("complete")).unwrap();
     assert!(!lab.run(&args).status.success() && !output.exists());
 }
 

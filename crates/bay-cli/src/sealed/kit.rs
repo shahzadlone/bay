@@ -198,6 +198,36 @@ pub(crate) fn verify_records(
     Ok(())
 }
 
+pub(crate) fn verify_dependencies(
+    history: &bay_history::PortableHistory,
+    objects: &[Object],
+) -> Result<()> {
+    let expected = &history.sealed;
+    require!(
+        !expected.is_empty(),
+        "no sealed inputs referenced by retained checkpoints"
+    );
+    // Decoding already authenticated the members and rejected duplicate IDs.
+    let mut matches = 0usize;
+    for object in objects {
+        if let Some(hash) = expected.get(&object.revision) {
+            require!(
+                hash == &object.ciphertext_sha256,
+                "sealed revision conflicts with checkpoint history; verify local custody"
+            );
+            matches += 1;
+        }
+    }
+    if matches != expected.len() {
+        return Err(Error::Refused(format!(
+            "kit missing {} of {} distinct checkpoint inputs",
+            expected.len() - matches,
+            expected.len()
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) struct Selection {
     pub objects: Vec<Object>,
     paths: Vec<PathBuf>,
@@ -210,18 +240,8 @@ impl Selection {
         cfg: &Config,
         history: &bay_history::PortableHistory,
     ) -> Result<Self> {
-        require!(
-            !history.sealed.is_empty(),
-            "no sealed inputs referenced by retained checkpoints"
-        );
         let selected = Self::select(root, cfg, history.sealed.keys().copied().collect())?;
-        require!(
-            selected
-                .objects
-                .iter()
-                .all(|o| history.sealed.get(&o.revision) == Some(&o.ciphertext_sha256)),
-            "sealed revision conflicts with checkpoint history; verify local custody"
-        );
+        verify_dependencies(history, &selected.objects)?;
         Ok(selected)
     }
 
