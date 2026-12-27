@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W6 · Earlier Git saves (Partial).** Linux debug `151b2dbc76844666e7adb84cb5a3d6e6a570ce6cb19094b753187bd1fcca73d3`. `scripts/rust-wip.py --cuts` verified an earlier save with a missing or corrupt latest receipt and damaged current bundle, refused a rolled-back baseline and wrong-slot or linked receipts, and resumed from an already retained receipt. Draft Git SHA-1 and Live Git SHA-256 passed. `scripts/rust-wip-publish.py` checked both formats against local smart HTTP, including no requests from inspection and independent pre-history publication guards. Not an independent backup, signed history or external server test.
+
 **W3 · Run-local service routes (Partial).** Linux debug `6d6bb1459a48633d01cfe9af78e6374bcf8cfa76cf47870b7701e2edcd14dcea`. In a delegated scope `scripts/rust-routes.py --bay target/debug/bay --runtime` compared the CLI and real terminal with networking off, an empty listener, a rotated synthetic header, same-name reapproval, cold restart, malformed saved policy and stopped workspaces. An inotify access watch with a positive control saw no header reads during inspection. Broker tests rejected mid-scan replacement and distinguished observation from latching withdrawal. No external account, inference, successful delivery or guest listener qualified.
 
 **W5 · Budget expiry accounting (Partial).** Linux debug

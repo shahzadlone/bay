@@ -163,6 +163,7 @@ max_ttl_seconds = 600
         stale = wip(*publish, 'first', '-n')['plan_id']
         (project / 'data').write_text('approved')
         saved = wip('save')['latest']
+        assert wip('inspect', '1')['save']['sequence'] == 1 and not server.requests
         wip(*publish, 'first', '--confirm', stale, denied=True)
         preview = wip(*publish, 'first', '-n')
         ref = f'refs/heads/bay-wip/{wid}/first'
@@ -213,6 +214,13 @@ max_ttl_seconds = 600
         summary_bytes = summary.read_bytes()
         baseline_bytes = baseline.read_bytes()
         baseline.write_bytes(old_baseline)
+        wip('status', denied=True)
+        wip('save', denied=True)
+        assert wip('inspect', '2')['save'] == saved
+        # Exercise publication evidence independently on pre-history shelves.
+        receipts = shelf / 'history'
+        withheld_history = base / 'withheld-history'
+        receipts.rename(withheld_history)
         assert wip('status')['publication'] == 'unavailable'
         wip('save', denied=True)
         wip(*publish, 'fresh', '-n', denied=True)
@@ -225,6 +233,7 @@ max_ttl_seconds = 600
         assert wip('status')['publication'] == 'unavailable'
         wip('save', denied=True)
         baseline.write_bytes(baseline_bytes)
+        withheld_history.rename(receipts)
         # A matching summary and reservation set from another shelf is not
         # evidence for this workspace, even with a newer local save.
         other = root / 'wip' / off
@@ -369,10 +378,12 @@ max_ttl_seconds = 600
         sent_summary = summary.read_bytes()
         sent_baseline = baseline.read_bytes()
         summary.unlink()
+        receipts.rename(withheld_history)
         baseline.write_bytes(old_baseline)
         wip('save', denied=True)
         assert baseline.read_bytes() == old_baseline
         baseline.write_bytes(sent_baseline)
+        withheld_history.rename(receipts)
         summary.write_bytes(prior_summary)
         new_ref, = set(shelf.glob('ref-*.json')) - prior_refs
         new_ref.rename(base / 'sent-reservation')

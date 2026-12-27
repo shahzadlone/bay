@@ -83,6 +83,9 @@ def exercise(base, bay, live, fmt, cuts):
     assert not any((recovered / f).exists() for f in ('private', 'PRIVATE', 'formerly-tracked', 'excluded', 'remove'))
     assert (recovered / 'forced').read_text() == 'current bytes'
     record = bundle.parent / 'latest.json'
+    assert wip('inspect', '1') == {'save': receipt, 'bundle': str(bundle)}
+    for bad in ('0', '01', '+1', '-1', '2', '../1', '18446744073709551616'):
+        run(bay, 'wip', 'inspect', bad, '--id', ident, denied=True)
     original = record.read_bytes()
     for key in ('tree', 'parent', 'git_commit', 'sequence'):
         damaged = json.loads(original)
@@ -145,18 +148,56 @@ end'''
             cut('bay_history::disk::Capacity::check_write',
                 'set variable self.available_bytes = 1048576', '1 MiB reserve', skip=2)
         (tree / 'tracked').write_text('new bytes\n')
+        archive = bundle.parent / 'history'
+        first = archive / '1.json'
+        assert not archive.exists()
+        archive.mkdir()
+        first.write_bytes(b'conflict')
+        run(bay, 'wip', 'save', '--id', ident, denied=True)
+        assert first.read_bytes() == b'conflict'
+        first.unlink()
+        # Simulate a cut after preserving #1, before switching latest.
+        first.write_bytes(record.read_bytes())
         assert wip('save', '--if-changed')['latest']['sequence'] == 2
         assert wip('save', '--if-changed')['outcome'] == 'unchanged'
         run(bay, 'stop', ident)
     finally:
         run(bay, 'emergency-stop', '--all')
+    second = wip('status')
+    assert wip('inspect','1')['save'] == receipt
+    assert wip('inspect','2')['save'] == second['latest']
+    assert wip('save')['latest']['sequence'] == 3
+    latest = record.read_bytes()
+    record.write_bytes(first.read_bytes())
+    run(bay,'wip','save','--id',ident,denied=True)
+    assert wip('inspect','2')['save'] == second['latest']
+    record.unlink()
+    assert wip('status')['outcome'] == 'missing-baseline'
+    run(bay,'wip','save','--id',ident,denied=True)
+    assert wip('inspect','1')['save'] == receipt
+    record.write_bytes(b'damaged')
+    assert wip('inspect','1')['save'] == receipt
+    record.write_bytes(latest)
+    prior = first.read_bytes()
+    first.write_bytes((archive/'2.json').read_bytes())
+    run(bay,'wip','inspect','1','--id',ident,denied=True)
+    first.unlink()
+    first.symlink_to(archive/'2.json')
+    run(bay,'wip','inspect','1','--id',ident,denied=True)
+    first.unlink()
+    first.write_bytes(prior)
     damaged = Path(wip('status')['bundle'])
     assert damaged != bundle and bundle.exists()
     damaged.write_bytes(b'broken')
     for args in [('status',), ('save', '--if-changed')]:
         run(bay, 'wip', *args, '--id', ident, denied=True)
     assert hashlib.sha256(bundle.read_bytes()).hexdigest() == receipt['bundle_sha256']
-    print(fmt, 'Live' if live else 'Draft', 'verified independent recovery, local ticks, active save and corruption refusal')
+    assert wip('inspect','1') == {'save': receipt, 'bundle': str(bundle)}
+    run(bay,'wip','inspect','3','--id',ident,denied=True)
+    absent = subprocess.run([bay,'wip','inspect','999','--id',ident], env=env, cwd=project,
+                            text=True, capture_output=True, timeout=5)
+    assert absent.returncode and 'no matching Git recovery receipt' in absent.stderr
+    print(fmt, 'Live' if live else 'Draft', 'verified independent recovery, retained receipts, active save and corruption refusal')
 
 
 if __name__ == '__main__':

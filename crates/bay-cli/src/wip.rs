@@ -12,7 +12,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{self, BufRead, BufReader, Read, Seek},
+    io::{self, BufRead, BufReader, Read, Seek, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
     process::{Command, Stdio},
@@ -23,8 +23,8 @@ const MAX: u64 = 512 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Receipt {
-    latest: Save,
+struct Receipt<T> {
+    latest: T,
     checksum: String,
 }
 
@@ -249,18 +249,109 @@ fn previous(dir: &Path, cfg: &Config) -> Result<Option<Save>> {
     if !workspace::present(&last)? {
         return Ok(None);
     }
-    let receipt: Receipt = serde_json::from_str(&store::read(&last)?)?;
+    let save = receipt_at(&last)?;
+    check_archive(dir, &save)?;
+    save.verify(dir, cfg)?;
+    Ok(Some(save))
+}
+
+fn receipt_at(path: &Path) -> Result<Save> {
+    let receipt: Receipt<Save> = serde_json::from_str(&store::read(path)?)?;
     require!(
         config::digest(&receipt.latest)? == receipt.checksum,
         "Git recovery receipt damaged"
     );
-    receipt.latest.verify(dir, cfg)?;
-    Ok(Some(receipt.latest))
+    Ok(receipt.latest)
+}
+
+fn number(text: &str) -> Result<u64> {
+    text.parse::<u64>()
+        .ok()
+        .filter(|v| *v > 0 && v.to_string() == text)
+        .ok_or_else(|| Error::Refused("expected a positive Git save number".into()))
+}
+
+// A retry can encounter the current receipt archived just before a cut.
+// Never reuse a sequence behind a known newer save.
+fn check_archive(dir: &Path, save: &Save) -> Result<()> {
+    let history = dir.join("history");
+    if !workspace::present(&history)? {
+        return Ok(());
+    }
+    store::private(&history)?;
+    for item in fs::read_dir(&history)? {
+        let item = item?;
+        let name = item.file_name();
+        let seq = name
+            .to_str()
+            .and_then(|s| s.strip_suffix(".json"))
+            .ok_or_else(|| Error::Refused("unexpected Git recovery archive entry".into()))?;
+        let seq = number(seq)?;
+        require!(
+            seq <= save.sequence,
+            "Git recovery baseline precedes retained history"
+        );
+        if seq == save.sequence {
+            require!(
+                store::read(&item.path())?.as_bytes() == encoded(save)?,
+                "conflicting Git recovery receipt"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn encoded(save: &Save) -> Result<Vec<u8>> {
+    Ok(serde_json::to_vec(&Receipt {
+        latest: save,
+        checksum: config::digest(save)?,
+    })?)
+}
+
+fn archive(dir: &Path, save: &Save) -> Result<()> {
+    let history = dir.join("history");
+    store::dir(&history)?;
+    let target = history.join(format!("{}.json", save.sequence));
+    let data = encoded(save)?;
+    if workspace::present(&target)? {
+        require!(
+            store::read(&target)?.as_bytes() == data,
+            "conflicting Git recovery receipt"
+        );
+    } else {
+        bay_history::capacity(dir)?.check_write(data.len() as u64)?;
+        let mut staged = tempfile::NamedTempFile::new_in(dir)?;
+        staged.write_all(&data)?;
+        staged.as_file().sync_all()?;
+        staged.persist_noclobber(target).map_err(|e| e.error)?;
+    }
+    File::open(history)?.sync_all()?;
+    Ok(())
+}
+
+fn inspect(dir: &Path, cfg: &Config, seq: u64) -> Result<()> {
+    let _lock = store::DirectoryLock::Shared.acquire(dir)?;
+    let history = dir.join("history");
+    let mut path = dir.join("latest.json");
+    if workspace::present(&history)? {
+        store::private(&history)?;
+        let saved = history.join(format!("{seq}.json"));
+        if workspace::present(&saved)? {
+            path = saved;
+        }
+    }
+    let save = receipt_at(&path)?;
+    require!(save.sequence == seq, "no matching Git recovery receipt");
+    save.verify(dir, cfg)?;
+    actions::output(
+        &json!({"save":save,"bundle":dir.join(format!("{}.bundle",save.bundle_sha256))}),
+    )
 }
 
 fn missing_baseline(dir: &Path, prior: Option<&Save>) -> Result<bool> {
     Ok(prior.is_none()
-        && (workspace::present(&dir.join("schedule.json"))?
+        && (workspace::present(&dir.join("history"))?
+            || workspace::present(&dir.join("schedule.json"))?
             || workspace::present(&dir.join("publication.json"))?
             || publish::inventory(dir)?.is_some()))
 }
@@ -318,11 +409,13 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         [s] if s == "unschedule" => (true, false),
         [s, f, _] if s == "tick" && f == "--policy" => (false, true),
         [s] if s == "status" => (true, false),
+        [s, _] if s == "inspect" => (true, false),
         [s] if s == "save" => (false, false),
         [s, f] if s == "save" && f == "--if-changed" => (false, true),
         _ => {
             return Err(Error::Refused(
-                "use bay wip status, save, publish, schedule, tick or unschedule".into(),
+                "use bay wip status, inspect NUMBER, save, publish, schedule, tick or unschedule"
+                    .into(),
             ));
         }
     };
@@ -336,13 +429,19 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     for path in [&shelf, &dir] {
         if status {
             if !workspace::present(path)? {
-                require!(args[0] == "status", "save a Git bundle before publication");
+                require!(
+                    args[0] == "status",
+                    "no Git recovery shelf; save a Git bundle first"
+                );
                 return report(&dir, None, "empty");
             }
             store::private(path)?;
         } else {
             store::dir(path)?;
         }
+    }
+    if args[0] == "inspect" {
+        return inspect(&dir, cfg, number(&args[1])?);
     }
     let _lock = store::lock(&dir)?;
     if args[0] == "unschedule" {
@@ -417,23 +516,25 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         publish::check_baseline(&dir, previous)?;
     }
     let sequence = prior
+        .as_ref()
         .map_or(0, |s| s.sequence)
         .checked_add(1)
         .ok_or_else(|| Error::Refused("Git recovery sequence exhausted".into()))?;
     bay_history::capacity(&dir)?.check_write(1)?;
     let (save, staged) = capture(ws, cfg, &dir, sequence, state)?;
-    let receipt = Receipt {
-        checksum: config::digest(&save)?,
-        latest: save,
-    };
-    let bytes = serde_json::to_vec(&receipt)?;
+    let bytes = encoded(&save)?;
     bay_history::capacity(&dir)?.check_write(bytes.len() as u64)?;
     revalidate()?;
-    install(&dir, cfg, &receipt.latest, staged)?;
+    if let Some(previous) = &prior {
+        archive(&dir, previous)?;
+        bay_history::capacity(&dir)?.check_write(bytes.len() as u64)?;
+        revalidate()?;
+    }
+    install(&dir, cfg, &save, staged)?;
     store::put(&dir.join("latest.json"), &bytes)?;
     if args[0] == "tick" {
         drop((_offline, _host));
-        return recurring::tick(ws, &dir, cfg, &receipt.latest, &args[2]);
+        return recurring::tick(ws, &dir, cfg, &save, &args[2]);
     }
-    report(&dir, Some(&receipt.latest), "saved")
+    report(&dir, Some(&save), "saved")
 }

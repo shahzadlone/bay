@@ -1853,6 +1853,7 @@ A Git bundle is for recovering the working tree **and its reachable Git history*
 bay wip save --id project
 bay wip status --id project
 bay wip save --id project --if-changed
+bay wip inspect 1 --id project
 ```
 
 `save` captures current working files, deletions, executable bits, symlink targets and nonignored untracked files into a synthetic child of HEAD. The current index determines **membership** (including force-added files), not bytes. It leaves the branch, real index, checkpoint list and remote alone. An ignored file may still be tracked or present in earlier commits. Do not share a bundle on the assumption that `.gitignore` removes history.
@@ -1867,6 +1868,17 @@ git clone --no-local --template= -- "$bundle" recovered
 git -C recovered rev-parse HEAD
 git -C recovered fsck --strict
 ```
+
+**Need an earlier save?** `bay wip inspect 1` verifies save #1 against
+its own receipt and returns `bundle` and `save`, not a publication
+verdict. Use `save.git_commit` for the comparison above. No remote is
+contacted and the current save stays selected. Before advancing, Bay keeps
+the previous receipt under `$BAY_HOME/wip/UUID/history/`. An archived save
+can still be checked if the latest bundle or receipt is lost. This cannot
+reconstruct receipts discarded by older versions. Preserve the whole shelf:
+a matching copy of the current receipt can also mean an interrupted save,
+not proof that a newer save never existed. These local checksums do not
+protect against rollback by the operator.
 
 The [disposable recovery drill](../../scripts/rust-wip.py) checks Git SHA-1 and SHA-256 repositories, Draft and Live, ignored and staged changes, and damaged receipts and bundles. With `--cuts` and a debug build it also changes supervisor epochs during capture and limits the test process's observed space without filling a host disk.
 
