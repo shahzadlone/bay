@@ -22,19 +22,12 @@ impl Manifest {
         };
         prefs.insert("id".into(), id.to_string().into());
         prefs.insert("name".into(), name.into());
-        let mut barrier = self.recipe.barrier.clone();
-        barrier.inventory = None;
-        prefs.insert("barrier".into(), toml::Value::try_from(barrier)?);
-        prefs.insert(
-            "checkpoints".into(),
-            toml::Value::try_from(self.checkpoints.effective())?,
-        );
-        let mut lifecycle = self.lifecycle.clone();
-        lifecycle.empty_grace_seconds = Some(lifecycle.grace());
-        lifecycle
-            .empty_preset
-            .get_or_insert_with(|| "standalone".into());
-        prefs.insert("lifecycle".into(), toml::Value::try_from(lifecycle)?);
+        config::freeze_policy(
+            &mut prefs,
+            &self.recipe.barrier,
+            &self.checkpoints,
+            &self.lifecycle,
+        )?;
         Ok(prefs)
     }
 

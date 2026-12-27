@@ -1147,6 +1147,72 @@ fn display_sources(saved: Option<&Origins>) -> serde_json::Value {
     sources
 }
 
+// Pin values normally omitted from the lock so a new default cannot change
+// the next save or shutdown. Inventory is revalidated, never a preference.
+pub(crate) fn freeze_policy(
+    prefs: &mut toml::Table,
+    barrier: &Barrier,
+    checkpoints: &Checkpoints,
+    lifecycle: &Lifecycle,
+) -> Result<()> {
+    let mut provider = toml::Table::new();
+    provider.insert("kind".into(), barrier.kind.clone().into());
+    if let Some(image) = &barrier.image {
+        provider.insert("image".into(), image.clone().into());
+    }
+    prefs.insert("barrier".into(), provider.into());
+    prefs.insert(
+        "checkpoints".into(),
+        toml::Value::try_from(checkpoints.effective())?,
+    );
+    let mut shutdown = lifecycle.clone();
+    shutdown.empty_grace_seconds = Some(lifecycle.grace());
+    shutdown
+        .empty_preset
+        .get_or_insert_with(|| "standalone".into());
+    prefs.insert("lifecycle".into(), toml::Value::try_from(shutdown)?);
+    Ok(())
+}
+
+pub(crate) fn approved_preferences(cfg: &Config) -> Result<String> {
+    require!(
+        cfg.profiles.len() == cfg.pins.len()
+            && cfg
+                .profiles
+                .iter()
+                .zip(&cfg.pins)
+                .all(|(name, pin)| bay_profiles::revision(name, pin).is_some()),
+        "cannot reconstruct approved profile revisions"
+    );
+    let mut prefs = toml::Table::new();
+    prefs.insert("schema".into(), cfg.schema.into());
+    prefs.insert("id".into(), cfg.id.to_string().into());
+    prefs.insert("name".into(), cfg.name.clone().into());
+    prefs.insert("profiles".into(), toml::Value::try_from(&cfg.pins)?);
+    prefs.insert("workspace".into(), toml::Value::try_from(&cfg.workspace)?);
+    prefs.insert("entry".into(), toml::Value::try_from(&cfg.entry)?);
+    let mut network = toml::Table::new();
+    network.insert("mode".into(), cfg.network.mode.clone().into());
+    network.insert(
+        "required".into(),
+        toml::Value::try_from(cfg.network.required.as_deref().unwrap_or_default())?,
+    );
+    prefs.insert("network".into(), network.into());
+    let updates = cfg
+        .updates
+        .as_ref()
+        .map_or(&Approval::Individual, |value| &value.approval);
+    prefs.insert(
+        "updates".into(),
+        toml::Value::try_from(serde_json::json!({"approval":updates}))?,
+    );
+    if cfg.peers != bay_peers::Peers::default() {
+        prefs.insert("peers".into(), toml::Value::try_from(&cfg.peers)?);
+    }
+    freeze_policy(&mut prefs, &cfg.barrier, &cfg.checkpoints, &cfg.lifecycle)?;
+    Ok(toml::to_string_pretty(&prefs)?)
+}
+
 pub(crate) fn approved_settings(active: &Config) -> serde_json::Value {
     serde_json::json!({
         "id": active.id, "generation": active.generation,

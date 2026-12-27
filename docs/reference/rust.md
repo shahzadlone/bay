@@ -891,6 +891,28 @@ For example, `bay config explain lifecycle.empty_grace_seconds` shows the delay 
 
 `migration_required` compares the **current proposal** to the approved barrier and image, not the hypothetical fallback. If true, the proposal is shown without validating it for launch. A shell at the project root uses `/bin/sh` on either VM and `/bin/bash -i` on Process, Container or gVisor. In a microVM, manual entry (`none`) and a shell configured with a subdirectory use `/bin/sh -i`. Removing only `[entry]` keeps the proposed barrier.
 
+**Lost or damaged `bay.toml`?** On the host, stop the Bay. Save its
+approved settings to a **new private file outside the workspace**:
+
+```sh
+(umask 077; set -C; bay config explain --id demo --preferences > "$HOME/demo-recovery.toml")
+```
+
+Only use a successful, complete export. This is editable TOML for the
+**same Bay**, not the original text. It includes local paths, startup
+arguments and approved peer policies. Keep it private. It fixes profile
+revisions and writes effective settings explicitly, so later defaults
+and channel updates won't silently replace these values. It contains
+neither the profile files nor credentials supplied by the broker.
+For another machine use a configuration kit or full backup instead.
+
+Keep a separate copy of any broken candidate. Inspect the export before
+using it as the host-owned `bay.toml`. Review `bay config refresh -n`
+and confirm only after checking the new review. This changes provenance;
+remove individual overrides or restore followed profile names only if
+you intend to follow updates again. Invalid global settings or missing
+profile revisions must still be fixed before approval.
+
 **Changed the barrier in a settings file?** Settings shows **Barrier
 change not applied**. Refresh cannot switch providers or images, even
 if the target image is installed. Inspect the proposal privately with

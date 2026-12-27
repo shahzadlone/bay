@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W1 · Approved preferences recovery (Partial).** Linux debug
+`eefbe4ac07cbbf0f7e83b9106e28a33502e8c29c689bb570f9d4edfe15fe478d`.
+Eleven focused Draft integration cases and seven configuration units
+passed, plus CLI Clippy and Dylint. `config explain --preferences`
+worked with broken defaults and broken or missing local input. It kept
+approved pins after a channel update and retained Live and Draft peer
+policy. A stale socket survived export; migration, transfer, adoption
+and checkpoint markers blocked it without cleanup. Local recovery only;
+this does not reconstruct the original source text or a profile catalog.
+
 **X1 · Receiver-local comparison (Partial).** Linux debug
 `f1ab48266fdc36441d1fa3a411423289f3c2bc8da2da68362c4ebfb77da8ad90`.
 The queue PTY compared matching and same-length differing saved files

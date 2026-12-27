@@ -1612,6 +1612,12 @@ ttl_seconds = 300
         f.bad(&["peer", "--id", &b, "request", a, "review"]);
         f.bad(&["peer", "--id", &b, "transform", a, "review", "missing"]);
     }
+    let recovered: toml::Table =
+        toml::from_str(&f.ok(&["config", "explain", "--id", &b, "--preferences"])).unwrap();
+    let locked: toml::Table = toml::from_str(&read(&receiver.join("bay.lock"))).unwrap();
+    for key in ["workspace", "peers"] {
+        assert_eq!(recovered[key], locked[key]);
+    }
     let report = f.json(&channels);
     assert_eq!(report["channels"][0]["direction"], "in");
     assert_eq!(report["channels"][0]["type"], "files.v1");
@@ -3470,6 +3476,14 @@ fn profile_head_changes_require_review_for_each_follower() {
     let left = enroll("left");
     let right = enroll("right");
     publish("set nonumber\n");
+    let pinned = f.ok(&["config", "explain", "--preferences", "--id", "left"]);
+    let frozen: toml::Table = toml::from_str(&pinned).unwrap();
+    let approved = f.json(&["config", "explain", "--sources", "--id", "left"]);
+    assert_eq!(
+        serde_json::to_value(&frozen["profiles"]).unwrap(),
+        approved["active"]["pins"]
+    );
+    assert_ne!(approved["active"]["pins"], approved["candidate"]["pins"]);
     for name in ["left", "right"] {
         assert_eq!(f.json(&["plan", name])["settings_review"], "pending");
     }
@@ -4589,6 +4603,85 @@ fn checkpoint_review_resolves_presets_and_replaces_write_triggers() {
     assert_eq!(status["checkpoints"]["on_handoff"], true);
     assert_eq!(status["checkpoints"]["interval_minutes"], 2);
     check_summary(&f.ok(&["status"]));
+}
+
+#[test]
+fn rebuilt_preferences_keep_approved_defaults_without_reusing_a_broken_candidate() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let prefs = ws.join("bay.toml");
+    let lock = ws.join("bay.lock");
+    let approved = fs::read(&lock).unwrap();
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "broken = [").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&prefs, "candidate-secret = [").unwrap();
+    let explain = ["config", "explain", "--preferences"];
+    let text = f.ok(&explain);
+    assert!(!text.contains("candidate-secret"));
+    assert_eq!(fs::read_to_string(&prefs).unwrap(), "candidate-secret = [");
+    fs::remove_file(&prefs).unwrap();
+    assert_eq!(f.ok(&explain), text);
+    assert!(!prefs.exists());
+    let socket = ws.join("control.sock");
+    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    assert_eq!(f.ok(&explain), text);
+    for marker in ["migrating", "transfer.hold", "updating", "history/capture"] {
+        let file = ws.join(marker);
+        fs::write(&file, "unsettled").unwrap();
+        f.bad(&explain);
+        assert_eq!(read(&file), "unsettled");
+        assert!(socket.exists() && !prefs.exists());
+        fs::remove_file(file).unwrap();
+    }
+    fs::remove_file(socket).unwrap();
+    let recovered: toml::Table = toml::from_str(&text).unwrap();
+    for field in [
+        "owner",
+        "origins",
+        "digest",
+        "generation",
+        "pins",
+        "peers",
+        "defaults_sha256",
+    ] {
+        assert!(!recovered.contains_key(field));
+    }
+    fs::write(&prefs, text).unwrap();
+    fs::set_permissions(&prefs, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(
+        &defaults,
+        r#"
+[barrier]
+kind = "container"
+image = "missing"
+[entry]
+kind = "exec"
+argv = ["private-default"]
+[checkpoints]
+on_stop = false
+before_write = ["restore"]
+include_session = false
+compression = "none"
+deduplication = "file"
+allow_pinning = false
+[lifecycle]
+empty_preset = "gentrix"
+[network]
+required = ["chat:model.chat"]
+"#,
+    )
+    .unwrap();
+    let review = f.json(&["config", "explain", "--sources"]);
+    let candidate = &review["candidate"];
+    for field in ["barrier", "entry", "checkpoints", "profiles", "updates"] {
+        assert_eq!(candidate[field], review["active"][field], "{field}");
+    }
+    assert_eq!(candidate["lifecycle"]["empty_grace_seconds"], 0);
+    assert_eq!(candidate["network"]["required"], serde_json::json!([]));
+    assert_eq!(review["pending"], true);
+    f.ok(&["config", "refresh", "-n"]);
+    assert_eq!(fs::read(&lock).unwrap(), approved);
 }
 
 #[test]

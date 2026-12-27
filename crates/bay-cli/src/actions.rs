@@ -1612,9 +1612,10 @@ pub(crate) fn stopped_at(
     let recovering_settings = matches!(args, [cmd, op, ..] if cmd == "config" && op == "recover");
     let refreshing = matches!(args, [cmd, op, tail @ ..] if matches!(cmd.as_str(), "config" | "profile")
         && (op == "refresh" || (op == "status" && tail.is_empty())));
+    let exporting = args == ["config", "explain", "--preferences"];
     let lock = if recovering_settings || refreshing {
         runtime::settings(ws, recovering_settings)
-    } else if inspecting || bounded_history || managed {
+    } else if inspecting || bounded_history || managed || exporting {
         runtime::inspect_stopped(ws)
     } else if saved_only {
         runtime::offline_history(ws)
@@ -1637,6 +1638,9 @@ pub(crate) fn stopped_at(
         generation.is_none_or(|g| g == cfg.generation),
         "Workspace changed; review again"
     );
+    if exporting {
+        runtime::require_custody(ws)?;
+    }
     let cmd = args[0].as_str();
     let rest = &args[1..];
     if cfg.workspace.exchange && !recovering_settings {
@@ -1748,6 +1752,13 @@ pub(crate) fn stopped_at(
                 return workspace::adoption::recover(root, ws, &cfg, options);
             }
             [verb] if verb == "explain" => println!("{}", toml::to_string_pretty(&cfg)?),
+            [verb, flag] if cmd == "config" && verb == "explain" && flag == "--preferences" => {
+                use std::io::Write;
+                let text = config::approved_preferences(&cfg)?;
+                let mut out = std::io::stdout().lock();
+                out.write_all(text.as_bytes())?;
+                out.flush()?;
+            }
             [verb, field] if verb == "explain" => {
                 let key = (field != "--sources").then_some(field.as_str());
                 return output(&config::explain_sources(root, ws, &cfg, key)?);
@@ -1763,7 +1774,7 @@ pub(crate) fn stopped_at(
             }
             _ => {
                 return Err(Error::Refused(
-                    "config explain [--sources | entry | barrier | SECTION.FIELD] | config refresh [-n | --confirm PLAN]".into(),
+                    "config explain [--preferences | --sources | entry | barrier | SECTION.FIELD] | config refresh [-n | --confirm PLAN]".into(),
                 ));
             }
         },
