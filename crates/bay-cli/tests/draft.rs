@@ -892,6 +892,24 @@ fn operator_guidance_before_and_after_binding() {
             "{message}"
         );
     }
+    for home in [
+        None,
+        Some(missing.clone()),
+        Some(f.root.with_file_name("locked.bay-vault")),
+    ] {
+        for verb in ["not-a-command", "checkpiont", "--staus"] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_bay"));
+            cmd.env_clear().current_dir(&f.src);
+            if let Some(path) = &home {
+                cmd.env("BAY_HOME", path);
+            }
+            let out = cmd.arg(verb).output().unwrap();
+            let message = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(out.status.code(), Some(2), "{message}");
+            assert!(message.contains(verb) && message.contains("bay --help"));
+            assert!(!message.contains("bay init"));
+        }
+    }
     assert!(!missing.exists());
     for bound in [false, true] {
         if bound {
@@ -904,6 +922,10 @@ fn operator_guidance_before_and_after_binding() {
                 assert!(usage.contains("other writers") && usage.contains("Apply and Absorb"));
             }
         }
+        use rustix::fs::inotify;
+        let events =
+            inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC).unwrap();
+        inotify::add_watch(&events, f.root.join("owner"), inotify::WatchFlags::OPEN).unwrap();
         let typo = f.run(&["not-a-command"]);
         assert_eq!(typo.status.code(), Some(2));
         assert!(
@@ -911,6 +933,13 @@ fn operator_guidance_before_and_after_binding() {
                 .unwrap()
                 .contains("not-a-command")
         );
+        let mut buf = [0; 128];
+        assert_eq!(
+            rustix::io::read(&events, &mut buf[..]),
+            Err(rustix::io::Errno::AGAIN)
+        );
+        f.ok(&["owner"]);
+        assert!(rustix::io::read(&events, &mut buf[..]).is_ok());
     }
     let unprobed = f.json(&["list", "--json"]);
     assert_eq!(unprobed[0]["phase_observed"], false);

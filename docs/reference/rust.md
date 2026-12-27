@@ -6,6 +6,11 @@ Start with a **disposable, synthetic project**. This is a separate binary from t
 
 ### Which executable do I need?
 
+`bay --help` lists commands. `bay help checkpoint` or `bay checkpoint -h`
+shows usage without opening a registry. An unknown top-level command
+exits with status 2 before looking up `BAY_HOME`. Don't initialize a new
+registry to fix a typo.
+
 Copying a folder into a Draft, switching Live to Draft and promoting a
 Trial need GNU coreutils at `/usr/bin/cp` **on the host**. Review checks
 for an executable file without running it. Actual copying needs archive,

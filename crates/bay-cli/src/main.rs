@@ -295,28 +295,37 @@ fn main() -> ExitCode {
     }
 }
 
+fn usage_lines(cmd: &str) -> impl Iterator<Item = &'static str> + '_ {
+    HELP.lines()
+        .filter_map(|line| line.strip_prefix("  bay "))
+        .filter(move |line| {
+            let mut words = line.split_whitespace();
+            let mut name = words.next();
+            while name.is_some() && name != Some(cmd) && words.next() == Some("|") {
+                name = words.next();
+            }
+            name == Some(cmd)
+        })
+}
+
+fn unknown_command(cmd: &str) -> Error {
+    clap::Error::raw(
+        clap::error::ErrorKind::UnknownArgument,
+        format!("unknown command {cmd:?}; see bay --help\n"),
+    )
+    .into()
+}
+
 fn usage(cmd: &str) -> Result<()> {
     if cmd == "enroll" {
         return workspace::enroll(Path::new(""), &["enroll".into(), "--help".into()]).map(|_| ());
     }
-    let mut found = false;
-    for line in HELP.lines().filter_map(|line| line.strip_prefix("  bay ")) {
-        let mut words = line.split_whitespace();
-        let mut name = words.next();
-        while name.is_some() && name != Some(cmd) && words.next() == Some("|") {
-            name = words.next();
-        }
-        if name == Some(cmd) {
-            println!("  bay {line}");
-            found = true;
-        }
+    let mut lines = usage_lines(cmd).peekable();
+    if lines.peek().is_none() {
+        return Err(unknown_command(cmd));
     }
-    if !found {
-        return Err(clap::Error::raw(
-            clap::error::ErrorKind::UnknownArgument,
-            format!("unknown command {cmd:?}; see bay --help\n"),
-        )
-        .into());
+    for line in lines {
+        println!("  bay {line}");
     }
     println!(
         "\nUse --id NAME_OR_UUID outside a bound folder. A dry run (-n) never approves a change."
@@ -354,6 +363,10 @@ fn run(mut args: Vec<String>) -> Result<()> {
             return recipe::verify_bundle(Path::new(dir), pin);
         }
         _ => (),
+    }
+    // Public verbs must have usage. A typo must not even open the registry.
+    if !matches!(cmd, "__serve" | "zellij-present") && usage_lines(cmd).next().is_none() {
+        return Err(unknown_command(cmd));
     }
     let root = store::root()?;
     let mount = vault::admit(&root)?;
