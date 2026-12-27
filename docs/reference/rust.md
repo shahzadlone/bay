@@ -1861,6 +1861,16 @@ not extra physical allocations on copy-on-write storage. Rerun without
 `-n` to repair and finish. A cancelled or completed copy reports its
 existing status instead. A damaged published archive still fails.
 
+**How much data is still intact?** The preview counts whole staged
+chunks that match the sealed manifest, including good chunks after
+a bad one. `intact_bytes + missing_bytes = total_bytes`. Missing
+chunks include damaged chunks, unfinished chunks and chunks not yet
+received. `damaged_chunks` counts only chunks with mismatched staged
+bytes. `first_damaged_chunk` starts at 1, or is `null` when none
+mismatch. A matching partial chunk can save writes (`reusable_bytes`)
+but remains missing in full. These figures describe the current file,
+not a successful repair or publication.
+
 `--inspect` requires an existing transfer ID and no copy limits. Use it between invocations, not while another process holds the transfer lock. It authenticates the manifest and rechecks completed chunks without appending, repairing or publishing. `paused` excludes any incomplete tail from verified bytes. `staged` means all bytes verified but the destination has not been published; resume without `--inspect` to finish. `complete` means the published file verified, not that ownership moved.
 
 After a disconnect, even an inspection can wait for disk writes from the previous process to finish. Bay syncs staging data or the publication directories before acknowledging progress. A sync failure returns no progress report. Keep the original archive and journal and inspect again after resolving the storage problem.

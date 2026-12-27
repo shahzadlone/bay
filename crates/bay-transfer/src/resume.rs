@@ -263,6 +263,7 @@ struct Ranges {
     reused: u64,
     repaired: u64,
     tail: u64,
+    first_damaged_chunk: Option<u64>,
 }
 
 struct Plan<'a> {
@@ -581,6 +582,7 @@ impl Stage {
         let mut verified = 0;
         let mut repaired = 0;
         let mut tail = 0;
+        let mut first_damaged_chunk = None;
         let mut remaining = if let Some(limit) = args.through_chunk {
             limit.get().saturating_sub(present / CHUNK)
         } else {
@@ -595,6 +597,7 @@ impl Stage {
                     Err(Error::Chunk) if args.repair => {
                         self.fetch(&plan.source, verified, 0, bytes, args)?;
                         repaired += n;
+                        first_damaged_chunk.get_or_insert(verified / CHUNK + 1);
                     }
                     Err(err) => return Err(err),
                 }
@@ -603,6 +606,9 @@ impl Stage {
                 let kept = self.fetch(&plan.source, verified, partial, bytes, args)? as u64;
                 tail += kept;
                 repaired += partial as u64 - kept;
+                if kept < partial as u64 {
+                    first_damaged_chunk.get_or_insert(verified / CHUNK + 1);
+                }
                 remaining -= 1;
             } else {
                 break;
@@ -614,6 +620,7 @@ impl Stage {
             reused,
             repaired,
             tail,
+            first_damaged_chunk,
         })
     }
 
@@ -774,6 +781,13 @@ pub(super) enum Outcome {
         transfer_id: Uuid,
         total_bytes: u64,
         staged_bytes: u64,
+        chunk_bytes: u64,
+        intact_chunks: u64,
+        intact_bytes: u64,
+        damaged_chunks: u64,
+        first_damaged_chunk: Option<u64>,
+        missing_chunks: u64,
+        missing_bytes: u64,
         reusable_bytes: u64,
         repair_bytes: u64,
         remaining_growth_bytes: u64,
@@ -836,11 +850,21 @@ fn preview_repair(
     plan.out.require_new()?;
     let available_bytes = storage::available(plan.out.path().parent().ok_or(Error::Output)?)?;
     let invocation_bytes = remaining_growth_bytes + ranges.repaired;
+    // Only the last range can be short. An intact torn prefix saves
+    // writes but does not count toward a complete authenticated chunk.
+    let intact_chunks = ranges.reused.div_ceil(CHUNK);
     Ok(Outcome::RepairPreview {
         phase: "repair_preview",
         transfer_id: plan.id,
         total_bytes: plan.size,
         staged_bytes,
+        chunk_bytes: CHUNK,
+        intact_chunks,
+        intact_bytes: ranges.reused,
+        damaged_chunks: ranges.repaired.div_ceil(CHUNK),
+        first_damaged_chunk: ranges.first_damaged_chunk,
+        missing_chunks: plan.size.div_ceil(CHUNK) - intact_chunks,
+        missing_bytes: plan.size - ranges.reused,
         reusable_bytes: ranges.reused + ranges.tail,
         repair_bytes: ranges.repaired,
         remaining_growth_bytes,
