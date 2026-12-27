@@ -56,6 +56,22 @@ struct Report {
     observations: Vec<Row>,
 }
 
+fn needs_git_review(git: Option<journal::Git>) -> bool {
+    !matches!(
+        git,
+        Some(
+            journal::Git::NotGit {}
+                | journal::Git::Repo {
+                    dirty_paths: 0,
+                    tracking: Some(journal::Tracking {
+                        ahead: 0,
+                        behind: 0
+                    }),
+                }
+        )
+    )
+}
+
 fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report {
     let mut unknown = 0;
     let observations = snapshot
@@ -68,21 +84,7 @@ fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report
             if options.unapplied && unapplied != Some(true) {
                 return None;
             }
-            if options.git_review
-                && matches!(
-                    observation.git,
-                    Some(
-                        journal::Git::NotGit {}
-                            | journal::Git::Repo {
-                                dirty_paths: 0,
-                                tracking: Some(journal::Tracking {
-                                    ahead: 0,
-                                    behind: 0
-                                }),
-                            }
-                    )
-                )
-            {
+            if options.git_review && !needs_git_review(observation.git) {
                 return None;
             }
             Some(Row {
@@ -156,6 +158,8 @@ pub struct Counts {
     pub future: usize,
     pub missing: usize,
     pub recent_unknown: usize,
+    pub recent_git_review: usize,
+    pub recent_git_unsampled: usize,
 }
 
 impl Coverage {
@@ -177,6 +181,8 @@ impl Coverage {
                 Freshness::Expired => counts.expired += 1,
                 Freshness::Recent => {
                     counts.recent += 1;
+                    counts.recent_git_review += usize::from(needs_git_review(member.git));
+                    counts.recent_git_unsampled += usize::from(member.git.is_none());
                     if matches!(member.phase, Some(Phase::Unknown))
                         || member.unapplied_paths.is_none()
                     {
@@ -438,12 +444,39 @@ mod tests {
             (counts.recent, counts.recent_unknown, counts.missing),
             (1, 1, 1)
         );
+        assert_eq!(
+            (counts.recent_git_review, counts.recent_git_unsampled),
+            (1, 1)
+        );
+        crate::observe_git(
+            dir.path(),
+            &ids[0].to_string(),
+            Some(0),
+            journal::Git::Unknown {},
+        )?;
+        crate::observe_git(
+            dir.path(),
+            &ids[1].to_string(),
+            Some(0),
+            journal::Git::NotGit {},
+        )?;
+        let updated = coverage(dir.path(), &ids, u64::MAX, false)?;
+        let counts = updated.counts(&ids)?;
+        assert_eq!(
+            (counts.recent_git_review, counts.recent_git_unsampled),
+            (1, 0)
+        );
+        assert_eq!(updated.counts(&ids[1..])?.recent_git_review, 0);
         assert!(report.counts(&[ids[0], ids[0]]).is_err());
         assert!(report.counts(&[Uuid::new_v4()]).is_err());
         let mut historical = report;
         historical.members[0].freshness = Freshness::Expired;
         historical.members[1].freshness = Freshness::Future;
         let counts = historical.counts(&ids)?;
+        assert_eq!(
+            (counts.recent_git_review, counts.recent_git_unsampled),
+            (0, 0)
+        );
         assert_eq!(
             (
                 counts.expired,

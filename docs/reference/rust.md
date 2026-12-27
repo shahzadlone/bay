@@ -4086,6 +4086,12 @@ group uses the same local journal snapshot and a 60-second window.
 unapplied-path count. No sibling names or IDs, network query or implicit
 refresh. Reopen to check again. **G** lists the memberships themselves.
 
+**Recent Git** counts only members with a recent observation. The review
+count uses the same rule as `catalog query --git-review` and includes
+the **not sampled** subset. A failed probe counts for review but was
+sampled. Missing, expired and future observations appear separately;
+zero recent Git issues doesn't clear those gaps.
+
 **Which members haven't been observed recently?** Run
 `bay group observations backend --max-age-ms 60000`. This includes
 every UUID in the named group at the reported revision, even missing or

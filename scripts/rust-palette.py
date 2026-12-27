@@ -1980,9 +1980,11 @@ def group_review(bay, base, env, run, ids):
         ui.step(ESC, QUIT)
         assert json.loads(run('catalog', 'query', '--json'))['cursor'] == before
         run('observe', '--id', ids[0])
-        run('observe', '--id', ids[1])
+        run('observe', '--git', '--id', ids[1])
         ui.resize(60, 12)
         frame = ui.step(b'g', b'Recent 2/2', b'Missing 0', BACK)
+        assert ids[1] not in frame
+        frame = ui.step(b'\x1b[F', b'Recent Git: 1 for review (1 not sampled)', BACK)
         assert ids[1] not in frame
         ui.step(ESC, QUIT)
     finally:
@@ -1992,7 +1994,9 @@ def group_review(bay, base, env, run, ids):
         ui.step(None, b'| q > ')
         frame = ui.step(b'groups' + ENTER, shared, other, b'not verified backups', b'| q > ')
         assert ids[0] not in frame
-        frame = ui.step(b'coverage' + ENTER, b'Recent 1/1', b'Recent 2/2', b'| q > ')
+        frame = ui.step(b'coverage' + ENTER, b'Recent 1/1', b'Recent 2/2',
+                        b'Recent Git: 1 for review (1 not sampled)',
+                        b'Recent Git: 0 for review (0 not sampled)', b'| q > ')
         assert ids[0] not in frame and b'not live' in frame
     finally:
         ui.abort()

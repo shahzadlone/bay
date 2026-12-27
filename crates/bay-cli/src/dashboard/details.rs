@@ -780,7 +780,7 @@ fn coverage(root: &Path, row: &Value) -> Result<String> {
         let counts = report.counts(&group.members)?;
         write!(
             summary,
-            "\n{} · revision {}\nRecent {}/{} · unknown {}\nMissing {} · expired {} · future {}",
+            "\n{} · revision {}\nRecent {}/{} · unknown {}\nMissing {} · expired {} · future {}\nRecent Git: {} for review ({} not sampled)",
             group.name.escape_debug(),
             group.revision,
             counts.recent,
@@ -788,7 +788,9 @@ fn coverage(root: &Path, row: &Value) -> Result<String> {
             counts.recent_unknown,
             counts.missing,
             counts.expired,
-            counts.future
+            counts.future,
+            counts.recent_git_review,
+            counts.recent_git_unsampled
         )
         .unwrap();
     }
