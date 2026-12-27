@@ -61,6 +61,26 @@ chown 1000:1000 /scratch
 echo 'proof:x:1000:1000::/scratch:/bin/sh' >> /etc/passwd
 cd /scratch
 su -s /bin/sh proof -c 'export LD_LIBRARY_PATH=/lab HOME=/scratch BAY_HOME=/scratch/state; exec /probe --ignored --exact transport::tests::guests::projection --nocapture'
+if test -x /accounts-test; then
+    /ldconfig -X -i -f /dev/null /lab
+    mkdir /accounts
+    mount -t tmpfs -o size=128m,mode=0711 tmpfs /accounts
+    cd /accounts
+    echo 'bayowner:x:1101:1101::/accounts/operator:/bin/sh' >> /etc/passwd
+    echo 'bayother:x:1102:1102::/accounts/builder:/bin/sh' >> /etc/passwd
+    mkdir operator builder operator-state builder-state
+    chown 1101:1101 operator operator-state
+    chown 1102:1102 builder builder-state
+    su -s /bin/sh bayowner -c 'exec /accounts-test prepare' </dev/null
+    workspace=$(cat operator/identity)
+    test "${#workspace}" = 36
+    case "$workspace" in *[!0-9a-f-]*) exit 1;; esac
+    su -s /bin/sh bayother -c "exec /accounts-test separate $workspace" </dev/null
+    su -s /bin/sh bayowner -c "exec /accounts-test verify $workspace" </dev/null
+    cd /scratch
+    umount /accounts
+    echo ACCOUNTS-OK
+fi
 if test -x /replica; then
     su -s /bin/sh proof -c 'export LD_LIBRARY_PATH=/lab HOME=/scratch; exec /replica'
 fi
@@ -99,6 +119,12 @@ def assemble(lab, args):
     builder = runpy.run_path(str(ROOT / 'scripts/rust-qemu-image.py'))
     target = lab.root / 'pair.cpio'
     binaries = {'node': args.node, 'probe': args.probe, 'bay': args.bay, 'vera': args.vera}
+    if args.accounts:
+        binaries['accounts-test'] = ROOT / 'tests/pair/accounts.sh'
+        binaries['usr/bin/cp'] = Path('/usr/bin/cp')
+        binaries['ldconfig'] = Path('/usr/bin/ldconfig')
+        for name in ('libacl.so.1', 'libattr.so.1'):
+            binaries['lab/' + name] = Path('/usr/lib') / name
     if args.replica:
         binaries['replica'] = args.replica
     if args.placement:
@@ -325,6 +351,7 @@ def exchange(lab, processes, args):
     placement = Placement(lab, processes) if args.placement else None
     status = Status(processes) if args.pinc else None
     pins, done, verified = {}, set(), False
+    accounts = set()
     output = {key: b'' for key in processes}
     deadline = time.monotonic() + (90 if status else 45)
     with selectors.DefaultSelector() as mux:
@@ -361,6 +388,10 @@ def exchange(lab, processes, args):
                                 'unexpected projection digest')
                         verified = True
                         send(processes, 'sender', b'verified')
+                    elif line == b'ACCOUNTS-OK':
+                        require(args.accounts and verified and role not in accounts,
+                                'unexpected account verification')
+                        accounts.add(role)
                     elif placement and line.startswith(b'PLACEMENT '):
                         require(verified and (not native or native.checked), 'premature placement stage')
                         placement.handle(role, line)
@@ -370,6 +401,7 @@ def exchange(lab, processes, args):
                         status.handle(role, line)
                     elif line == b'BAY-PAIR-OK':
                         require(verified and role not in done and (not native or native.checked)
+                                and (not args.accounts or role in accounts)
                                 and (not placement or role in placement.complete)
                                 and (not status or role in status.revoked),
                                 'guest skipped verification')
@@ -393,6 +425,10 @@ def run(lab, args):
             for role, cable in [('receiver', left), ('sender', right)]:
                 processes[role] = boot(lab, args, role, cable, image)
         exchange(lab, processes, args)
+        if args.accounts:
+            lab.note('separate-accounts', guests=2, own_registry='verified',
+                     other_registry='refused', original='unchanged', draft='verified')
+            print('Two guest accounts per kernel: private originals, Drafts and histories checked.')
         if args.replica:
             lab.note('native-merge', same_document=True, same_cid=True, stopped_delivery=True)
             print('Native DefraDB.rs replication: matching document and version CID; second write stayed local.')
@@ -430,6 +466,8 @@ def main():
                         help='also exercise one-shot peer status with this bay-pinc helper')
     parser.add_argument('--placement', type=lambda p: Path(p).resolve(strict=True),
                         help='opt into the synthetic VM-only scheduling drill with this bay-placement binary')
+    parser.add_argument('--accounts', action='store_true',
+                        help='also verify separate unprivileged registry owners inside each guest')
     parser.add_argument('--modules', required=True, help='kernel release matching boot/kernel')
     parser.add_argument('--in-scope', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()

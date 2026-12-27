@@ -6,6 +6,19 @@
 
 ## Development checks outside the frozen kit
 
+**D0/D4 · Separate registry owners (Partial).** Linux debug
+`41532467824ece3d6809005b11cf5372fbb9b6fb77f7847a7b40ce36df02ba9c`.
+[Two Q35 guests](reference/rust.md#two-guest-network-drill) with
+`--accounts` on one host. Both guests passed PINC projection, then
+two different unprivileged UIDs in each guest enrolled the same name
+in separate registries. The 128 MiB volume triggered the low-space
+refusal; explicit saves passed individual and full-history verification.
+The second UID lacked read/write access to the first UID’s home canary,
+original, Draft and index; Bay refused the foreign registry with status
+1 and the expected ownership error. Original, private edit, canary and
+manual point rechecked. Both guests shut down. No host accounts changed.
+This does not qualify a shared desktop, same-UID agents or authentication.
+
 **W4b · Read-only panel search (Partial).** Linux debug
 `41532467824ece3d6809005b11cf5372fbb9b6fb77f7847a7b40ce36df02ba9c`.
 `rust-console.py` and `rust-palette.py` History pages and mixed History:

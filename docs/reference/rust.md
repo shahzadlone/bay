@@ -4245,6 +4245,11 @@ python3 -I scripts/rust-pair.py --bay target/release/bay --probe "$probe" \
 
 The base drill qualifies a **test-only, Bay-mediated projection**, not automatic DefraDB replication or independent hardware failure. The `vm-lab` probe is not compiled into the regular bridge. The saved private receipt contains input hashes, link transitions and guard observations, not token files or guest disks.
 
+Add `--accounts` for the [separate Linux account rehearsal](../operator-boundaries.md#rehearse-separate-linux-accounts).
+It adds GNU `cp`, `ldconfig`, `libacl` and `libattr` to the guest
+image and creates synthetic users only inside the two disposable guests.
+Do not run the guest script directly.
+
 Add `--pinc "$BAY_PINC_BIN"` to run the actual `serve-status` and `poll` commands between fresh workspaces on the two guests. This stage also needs `/usr/bin/ldconfig`, Bubblewrap 0.13.1, Bash and the Process runtime libraries. The recipient checks five distinct replies: no repository, clean commit, untracked file, cleaned tree and unobservable filter configuration. Only the second and fourth observations may report `clean`. Only public identities, clock alignment and readiness are coordinated through the consoles. The challenge and answer travel over the private virtual cable. The driver requires a recipient receipt and checks refusal on both ends after changing a helper or removing the grant.
 
 The guest briefly holds both the boot archive and its expanded files in memory. The driver rejects combined fixture inputs above 560 MiB before starting either guest. Use stripped **copies** for large debug builds; never change an installed, pinned binary in place. For example, use `strip -o "$private/probe" "$probe"` and `strip -o "$private/bay-pinc" "$BAY_PINC_BIN"` and supply the copies to the driver. The drill records the digests of the binaries actually used.

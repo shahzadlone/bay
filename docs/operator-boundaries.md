@@ -27,6 +27,21 @@ The registry owner value and generation prevent selecting the wrong registration
 2. **One physical machine with mixed-trust users.** Use separate login accounts: one trusted human-controlled operator owns Bay state, artifacts, credentials, binary directory and picker config; a separate low-authority account runs any unconfined agents. Projects and vault live outside the low-authority account, with private parent directories. Use a separate login/terminal session to run Bay as the operator and the operator's Herdr instance. Grant access to `/dev/kvm` only as needed using your distro's ACL/group. Do not put the untrusted account in `sudo`, `wheel`, `docker`, or operator groups; do not share user buses, desktop sessions, terminals, `SSH_AUTH_SOCK`, service sockets, inherited FDs or passwordless sudo. A same-user cached authentication token or a GUI session that can inject input into the operator terminal can undo this separation. Account creation, access changes and moving real secrets intentionally are **not** automated here. Administrative separation is only useful if the rest of the OS setup enforces it.
 3. **Separate owned machine.** Run Bay and Herdr on a host never used for unconfined agents. Access the human operator account from a trusted terminal using your normal secured login; don't forward the SSH agent or expose the management layer to guests. This also lets you place a heavier project on a larger machine. Transfer through `bay move` or an explicit backup fork; do not share a live registry over network storage. An ordinary backup duplicated onto a second machine cannot provide global exclusion by itself.
 
+### Rehearse separate Linux accounts
+
+Add `--accounts` to the [two-guest rehearsal](reference/rust.md#two-guest-network-drill)
+using only disposable fixtures. Each Linux guest creates two unprivileged
+UIDs, each with a private home and a separate registry under a common
+administrator-owned parent. Both use the same Bay binary and workspace
+name. Both must save and verify their own checkpoints. Even with the
+operator's exact UUID and registry path, the other account must lack file
+access and fail verification. The operator then checks the original,
+private edit, synthetic home canary and saved point again.
+
+The test never creates accounts on the laptop. It exercises Linux
+filesystem permissions, not separate desktop sessions, human presence,
+protected service sockets or safety from programs running as the operator.
+
 ## Configure tools, not copies of your entire home
 
 Stage the particular Vim config, shell/editor files and agent skills you want followers to receive in a private curated source root. If an existing dotfile is a symlink, select the reviewed regular file, not the host link. Reject secrets, histories, browsers, auth databases and PKI files from profile inputs. Even a harmless-looking rc file or skill can execute code **inside** the guest. Review its semantics as well as its bytes. For package changes build a **new image**; changing a profile isn't an OS package manager and rolling it back doesn't undo migrations made by a newer binary. Never accept a workspace-authored image/profile silently. A clean `enroll --recipe` is not a recovery of ignored work or conversation history.
