@@ -2485,6 +2485,22 @@ Install the exact approved image first when one is named. For staged tools, add 
 
 **After an interruption:** check `bay status --id UUID` for the reviewed UUID before retrying. A published workspace missing its registration needs `bay registry backfill -n` and separate approval. A pre-publication failure can leave unused immutable objects and private staging data, not a second running Bay. Recovered `kit-records/` under the host workspace record holds the inventory, `policy.json` and any `<revision>.age` files. These are inert, not agent files, reissued grants or newly exportable sealed revisions. Keep the original kit; later workspace exports do not carry this directory.
 
+**Check the recovered records together.** Stop the destination and use
+its new workspace UUID, even after a rename. Supply the original signed
+kit, its recovery key and the independently trusted signer:
+
+```sh
+bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" \
+  --records "$new_uuid"
+```
+
+`verified_records` compares the exact stored inventory, policy history
+and every selected encrypted copy against the authenticated kit. Missing,
+extra or changed records fail the check. No age identity is needed. This
+checks stored bytes only, not decryptability, current profiles, project
+files or the origin of the receiving workspace. Use the same Bay version
+that wrote the restored inventory; formatting changes count as differences.
+
 **Check one recovered input** while the new Draft is stopped. Use `inventory.source` and the matching `inventory.sealed[]` revision and `ciphertext_sha256` from the independently signature-verified `bay kit verify` result, not from a local directory listing. Get the original slot from your trusted source records.
 
 ```sh

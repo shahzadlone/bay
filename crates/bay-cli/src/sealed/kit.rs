@@ -108,6 +108,96 @@ pub(super) fn restored(
     Ok((path, item.recipient_sha256.clone()))
 }
 
+/// Compare the complete inert directory, not the current active preferences.
+/// Use only the verified archive for names, sizes and expected digests.
+pub(crate) fn verify_records(
+    ws: &Path,
+    review: &serde_json::Value,
+    policy_sha256: &str,
+    policy_bytes: usize,
+    objects: &[Object],
+) -> Result<()> {
+    use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+    use std::os::unix::fs::MetadataExt;
+    let dir = ws.join("kit-records");
+    let workspace = File::open(ws)?;
+    let flags = ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV;
+    let open_dir = || {
+        openat2(
+            &workspace,
+            "kit-records",
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+            flags,
+        )
+    };
+    let records = File::from(open_dir()?);
+    let start = source::Stamp::from(&records.metadata()?);
+    store::private(&dir)?;
+    let member = |name: &str| -> Result<(File, std::fs::Metadata)> {
+        let pin = File::from(openat2(
+            &records,
+            name,
+            OFlags::PATH | OFlags::CLOEXEC,
+            Mode::empty(),
+            flags,
+        )?);
+        let meta = pin.metadata()?;
+        require!(
+            meta.is_file() && meta.nlink() == 1,
+            "expected a standalone kit record"
+        );
+        Ok((pin, meta))
+    };
+    let mut checked = Vec::with_capacity(objects.len() + 2);
+    let mut compare = |name: &str, bytes: usize, expected: &str| -> Result<()> {
+        let (pin, m) = member(name)?;
+        require!(
+            m.uid() == rustix::process::geteuid().as_raw()
+                && matches!(m.mode() & 0o7777, 0o600 | 0o400)
+                && m.len() == bytes as u64
+                && age::digest(&mut source::read_handle(&pin)?, m.len())? == expected,
+            "recovered record differs from the signed kit or has unsafe permissions"
+        );
+        checked.push((name.to_owned(), source::Stamp::from(&m)));
+        Ok(())
+    };
+    let inventory = serde_json::to_vec(review)?;
+    compare(
+        "inventory.json",
+        inventory.len(),
+        &format!("{:x}", Sha256::digest(&inventory)),
+    )?;
+    compare("policy.json", policy_bytes, policy_sha256)?;
+    for item in objects {
+        compare(
+            &format!("{}.age", item.revision),
+            item.bytes,
+            &item.ciphertext_sha256,
+        )?;
+    }
+    use std::os::fd::AsRawFd;
+    let mut entries = std::fs::read_dir(format!("/proc/self/fd/{}", records.as_raw_fd()))?;
+    for _ in 0..checked.len() {
+        require!(
+            entries.next().transpose()?.is_some(),
+            "missing recovered kit record"
+        );
+    }
+    require!(entries.next().is_none(), "unexpected recovered kit record");
+    for (name, stamp) in checked {
+        require!(
+            source::Stamp::from(&member(&name)?.1) == stamp,
+            "recovered record changed during verification"
+        );
+    }
+    require!(
+        source::Stamp::from(&File::from(open_dir()?).metadata()?) == start,
+        "recovered directory changed during verification"
+    );
+    Ok(())
+}
+
 pub(crate) struct Selection {
     pub objects: Vec<Object>,
     paths: Vec<PathBuf>,

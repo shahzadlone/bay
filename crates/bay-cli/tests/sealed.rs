@@ -861,6 +861,28 @@ fn native_age_configuration_kit_has_only_reviewed_portable_ciphertext() {
             .join("kit-records");
         assert!(records.join("inventory.json").metadata().unwrap().len() > 1 << 20);
         let body = records.join(format!("{revision}.age"));
+        let compare = [
+            "kit",
+            "verify",
+            text(&large),
+            "--key",
+            text(&key),
+            "--signer",
+            &signer,
+            "--records",
+            &new,
+        ];
+        let verified: Value = serde_json::from_str(&destination.ok(&compare)).unwrap();
+        assert_eq!(verified["verified_records"]["ciphertexts"], 1);
+        let mut wrong = compare;
+        wrong[8] = &ordinary;
+        assert!(!destination.run(&wrong).status.success());
+        let mut ciphertext = fs::read(&body).unwrap();
+        ciphertext[0] ^= 1;
+        fs::write(&body, &ciphertext).unwrap();
+        assert!(!destination.run(&compare).status.success());
+        ciphertext[0] ^= 1;
+        fs::write(&body, ciphertext).unwrap();
         let opened = decrypt(&lab.binary, &identity_path, &body);
         assert!(opened.status.success());
         let mut parts = opened.stdout.splitn(2, |b| *b == b'\n');

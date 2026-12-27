@@ -69,6 +69,8 @@ enum Operation {
         show_profiles: bool,
         #[arg(long)]
         bundle: Option<PathBuf>,
+        #[arg(long)]
+        records: Option<Uuid>,
     },
     Restore {
         name: String,
@@ -314,8 +316,29 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         Operation::Verify {
             show_profiles,
             bundle,
+            records,
             ..
         } => {
+            if let Some(id) = records {
+                let base = root.join("workspaces");
+                store::private(&base)?;
+                let ws = base.join(id.to_string());
+                store::private(&ws)?;
+                let _stopped = crate::runtime::inspect_stopped(&ws)?;
+                config::load(root, &ws)?;
+                let manifest = &opened.kit.inventory;
+                custody::verify_records(
+                    &ws,
+                    &opened.review,
+                    &manifest.policy_sha256,
+                    manifest.policy_bytes,
+                    &manifest.sealed,
+                )?;
+                opened.review["verified_records"] = json!({
+                    "workspace": id, "ciphertexts": manifest.sealed.len(),
+                    "scope":"Stored inventory, policy and encrypted copies only. No decryption, active settings or project comparison."
+                });
+            }
             if let Some(dir) = bundle {
                 opened.review["verified_bundle"] =
                     recipe::kit_bundle(&dir, &opened.kit.inventory.recipe)?;

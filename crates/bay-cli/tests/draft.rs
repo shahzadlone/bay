@@ -5756,8 +5756,32 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
     assert!(!recovered.join("broker.json").exists());
     let audit = read(&recovered.join("kit-records/policy.json"));
     assert!(audit.contains("approved") && !audit.contains("example.org"));
+    let records = [&paired[..], &["--records", &new_id]].concat();
+    let checked = fresh.json(&records);
+    assert_eq!(checked["verified_records"]["workspace"], new_id);
+    assert_eq!(checked["verified_records"]["ciphertexts"], 0);
+    assert_eq!(checked["verified_bundle"], matched["verified_bundle"]);
+    assert!(!checked.to_string().contains("approved-vimrc"));
+    let inert = recovered.join("kit-records");
+    let policy = inert.join("policy.json");
+    fs::write(&policy, audit.replace("approved", "tampered")).unwrap();
+    fresh.bad(&records);
+    fs::write(&policy, audit).unwrap();
+    let unexpected = inert.join("other");
+    fs::write(&unexpected, "private").unwrap();
+    fresh.bad(&records);
+    fs::remove_file(unexpected).unwrap();
+    let original = inert.join("inventory.json");
+    let moved = fresh._dir.path().join("held-inventory");
+    fs::rename(&original, &moved).unwrap();
+    fresh.bad(&records);
+    std::os::unix::fs::symlink(&moved, &original).unwrap();
+    fresh.bad(&records);
+    fs::remove_file(&original).unwrap();
+    fs::rename(moved, original).unwrap();
     fresh.ok(&["checkpoint", "verify", "origin", "--id", &new_id]);
     fresh.ok(&["rename", "different", "--id", &new_id]);
+    assert_eq!(fresh.json(&records), checked);
     fresh.bad(&confirm);
     assert_eq!(
         fs::read_dir(fresh.root.join("workspaces")).unwrap().count(),
