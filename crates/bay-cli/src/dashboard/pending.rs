@@ -48,12 +48,6 @@ impl Queue {
                 ("From", offer.source, "accept-file")
             } else if offer.kind == "change-set.v1" {
                 ("From", offer.source, "accept-change")
-            } else if offer.kind == "checkpoint-ref.v1" {
-                (
-                    "From",
-                    offer.source,
-                    "compare with a saved point or receive",
-                )
             } else {
                 ("From", offer.source, "receive")
             };
@@ -61,8 +55,24 @@ impl Queue {
                 .ok()
                 .and_then(|t| t.format(&Rfc3339).ok())
                 .unwrap_or_else(|| "unknown".into());
-            writeln!(body, "\n{direction} {peer}\nExchange: {}\n{} / {} / review: {action} -n\nExpires: {expiry}",
-                offer.exchange_id, offer.channel.escape_default(), offer.kind.escape_default()).unwrap();
+            writeln!(
+                body,
+                "\n{direction} {peer}\n{} / {} / Expires: {expiry}",
+                offer.channel.escape_default(),
+                offer.kind.escape_default()
+            )
+            .unwrap();
+            if offer.kind == "checkpoint-ref.v1" && action == "receive" {
+                body.push_str("Optional: compare against a local checkpoint before receipt.\n");
+            }
+            // Even the narrowest pager has room for one UUID and a
+            // continuation. Put argument separators on the following line.
+            writeln!(
+                body,
+                "Private preview:\nbay peer --id \\\n{}\\\n  {action} \\\n{peer}\\\n  \\\n{}\\\n  -n",
+                self.workspace, offer.exchange_id
+            )
+            .unwrap();
         }
         body
     }

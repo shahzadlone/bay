@@ -2884,7 +2884,9 @@ Review it with `release ... -n` before deciding whether to send it.
 
 Unlike `peer channels`, this settles custody. Lock contention alone skips a peer. Once Bay holds the lock, an invalid approval or outstanding guest custody revokes that endpoint’s pending offers, **including offers with other Bays**, just like pairwise review. Expiry applies even when every peer is busy. A changed or invalid endpoint can also invalidate its device status requests and erase cached answers and receipts, including those with other devices. If a deadline passes during review, refresh before acting.
 
-In `bay -i`, **o** inspects policies only. For a stopped Bay, use **O** or **:peer queue** and read the consequences before pressing **Y**. Only then does Bay run the local pending check. The screen lists unavailable peers first, then directions, exchange IDs and UTC deadlines. An incomplete queue is not an all-clear. Review the named operation separately from the host; checking the queue never releases or accepts an offer. The plain console remains read-only: use the explicit CLI command for this check.
+In `bay -i`, **o** inspects policies only. For a stopped Bay, use **O** or **:peer queue** and read the consequences before pressing **Y**. Only then does Bay run the local pending check. The screen lists unavailable peers first, then directions, exchange IDs and UTC deadlines. An incomplete queue is not an all-clear.
+
+Each offer shows a **Private preview** command with the selected Bay's `--id`, the other Bay and the exchange ID. Run it separately in a private host terminal under the same registry. The final `-n` asks for review without approval; unlike the queue, this can display sensitive content. Checking the queue never releases or accepts an offer. The plain console remains read-only: use the explicit CLI command for this check.
 
 ### Compare a checkpoint file without sending it
 

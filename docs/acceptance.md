@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W4b/X1 · Private review commands (Partial).** Linux debug
+`81934be8df403c685c41eb8b94cb2eff2ff15fd6e8d204812bdbb57b95387187`.
+`rust-palette.py` peer queue PTY checked exact sender, recipient and
+exchange argument order at 90×20; resized to 40×35 and required a
+fresh, wrapped frame for change reviews. Unreleased incoming offers,
+payloads and plan IDs stayed hidden. Release preview returned the same
+plan. CLI Clippy and Dylint passed. Host review remains separate; no
+clipboard integration or approval inside the pager.
+
 **X1 · Recipient text review (Partial).** Linux debug
 `5efb191420c42543efa25fb43436799d9e82f7269d8e14cef6e7ed2df0adccc2`.
 Four `bay-reconcile` transfer diff tests, five `bay-peers` change

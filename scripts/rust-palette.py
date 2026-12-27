@@ -1551,13 +1551,17 @@ ttl_seconds = 120
         assert b'erase saved device status answers and receipts' in disclosure
         assert secret not in frame and token not in frame
 
-    def snapshot(actor, *tokens):
+    def snapshot(actor, *tokens, narrow=False):
         ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', actor)
         try:
             ui.step(None, QUIT)
             ui.resize(90, 20)
             confirm(ui)
             frame = ui.step(b'Y', b'BAY / Peer queue', BACK, *tokens)
+            if narrow:
+                ui.resize(40, 35)
+                frame = ui.step(b'k', b'BAY / Peer queue', BACK, b'  -n', b'From \r\n ')
+                assert b'From ' + a not in frame
             assert secret not in frame and offer['plan_id'].encode() not in frame
             return frame
         finally:
@@ -1585,9 +1589,19 @@ ttl_seconds = 120
         assert token not in snapshot(a, b'Incomplete', b'Unavailable: ' + b)
     finally:
         os.close(lock)
-    snapshot(a, b'To ' + b, token, b'release -n', b'Expires:')
+    def preview_command(actor, verb, peer, ticket, *tokens):
+        lines = [b'bay peer --id \\', actor + b'\\', b'  ' + verb + b' \\', peer + b'\\',
+                 b'  \\', ticket + b'\\', b'  -n']
+        frame = snapshot(actor, b'Private preview:', *lines, *tokens, narrow=verb == b'accept-change')
+        command = frame.split(b'Private preview:', 1)[1].split(b' -n', 1)[0] + b' -n'
+        assert [line.strip() for line in command.splitlines() if line.strip()] == [
+            line.strip() for line in lines]
+        return frame
+
+    preview_command(a, b'release', b, token, b'To ' + b, b'Expires:')
+    assert json.loads(run('peer', '--id', a, 'release', b, token, '-n'))['plan_id'] == offer['plan_id']
     run('peer', '--id', a, 'release', b, token, '--confirm', offer['plan_id'])
-    snapshot(b, b'From ' + a, token, b'receive -n')
+    preview_command(b, b'receive', a, token, b'From ' + a)
     assert token not in snapshot(a, b'Visible decisions: 0')
     assert json.loads(run('peer', '--id', b, 'pending'))['pending'][0]['exchange_id'] == offer['exchange_id']
 
@@ -1635,7 +1649,8 @@ ttl_seconds = 120
     ref = out['exchange_id']
     assert ref.encode() not in snapshot(b, b'Visible decisions: 0')
     run('peer', '--id', a, 'release', b, ref, '--confirm', out['plan_id'])
-    queue = snapshot(b, ref.encode(), b'checkpoint-ref.v1', b'compare', b'receive -n')
+    queue = preview_command(b, b'receive', a, ref.encode(), b'checkpoint-ref.v1',
+                            b'Optional: compare against a local checkpoint')
     for data in (queue, run('peer', 'pending', '--id', b), run('peer', 'list', a, '--exchange', ref, '--id', b)):
         assert sha.encode() not in data and secret not in data and b'share/report' not in data
     local = root / 'workspaces' / b.decode() / 'project/share/report'
@@ -1685,7 +1700,7 @@ ttl_seconds = 120
         assert proposal['change']['operation'] == operation
         ticket = proposal['exchange_id']
         run('peer', '--id', a, 'release', b, ticket, '--confirm', proposal['plan_id'])
-        frame = snapshot(b, ticket.encode(), b'change-set.v1', b'accept-change -n')
+        frame = preview_command(b, b'accept-change', a, ticket.encode(), b'change-set.v1')
         assert b'share/report' not in frame and sha.encode() not in frame
         accept = ('peer', '--id', b, 'accept-change', a, ticket)
         preview = json.loads(run(*accept, '-n'))
