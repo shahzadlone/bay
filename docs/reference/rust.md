@@ -873,7 +873,7 @@ Finish a pending ownership transfer before refreshing settings or running `bay c
 
 In the dashboard and History, a reported focus loss, resize or bracketed paste cancels a pending confirmation. Return to the terminal and review again. Bay also rechecks the terminal size when you press the confirmation key. Terminals that don't report focus changes or mark pasted text cannot distinguish those events from ordinary typing.
 
-At line-mode enrollment and settings reviews, wait for **Type create**, **Type review** or **Type adopt** before responding. Bay discards queued terminal input before each of these prompts, including an unfinished line. This does not distinguish a paste made after the prompt from typed input.
+Wait for the approval prompt before responding. In line mode, Bay discards queued terminal input, including an unfinished line, before enrollment, settings review and adoption, pinned launcher entry, low-space save, history Reset, Apply, Absorb and Undo approvals. This does not distinguish a paste made after the prompt from typed input. Use the documented review IDs for noninteractive operations.
 
 Before deleting a local retention override, run `bay config explain checkpoints.retain`. Under `lower_retention_next_save`, compare the current proposal (`candidate`) with removing the setting (`without_override`). Each reduction from the approved limit lists the expiring checkpoints, the subset with encrypted conversations and the byte budget. `null` means no reduction to preview, not that future saves can never expire points. Fix an invalid inherited value before removing the override. Explanation does not adopt settings or expire checkpoints.
 

@@ -682,7 +682,7 @@ pub(crate) fn manual_save(
     approved: bool,
     review: Option<&str>,
 ) -> Result<()> {
-    use std::io::{self, IsTerminal, Write};
+    use std::io::{self, IsTerminal};
     let path = ws.join("history");
     let space = bay_history::capacity(&path)?;
     space.check_write(1)?;
@@ -693,11 +693,8 @@ pub(crate) fn manual_save(
                 io::stdin().is_terminal() && io::stderr().is_terminal(),
                 "checkpoint not saved; free space or pass --save-anyway before the label"
             );
-            eprint!("Save anyway? [y/N] ");
-            io::stderr().flush()?;
-            let mut reply = String::new();
-            io::stdin().read_line(&mut reply)?;
-            require!(matches!(reply.trim(), "y" | "Y"), "checkpoint cancelled");
+            let reply = bay_terminal::approval(io::stderr(), "Save anyway? [y/N] ")?;
+            require!(matches!(reply.as_str(), "y" | "Y"), "checkpoint cancelled");
         }
     }
     let action = args.get(2).map_or_else(
@@ -727,7 +724,7 @@ pub(crate) fn manual_save(
 }
 
 fn reset_history(ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
-    use std::io::{self, IsTerminal, Write};
+    use std::io::{self, IsTerminal};
     let result = if options.first().is_some_and(|s| s == "--confirm") {
         require!(options.len() == 2, "expected --confirm REVIEW_ID");
         reset_commit(ws, cfg, &options[1])?
@@ -741,11 +738,11 @@ fn reset_history(ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
         if !options.is_empty() || !io::stdin().is_terminal() || !io::stdout().is_terminal() {
             return Ok(());
         }
-        print!("Type reset to replace this history [Cancel]: ");
-        io::stdout().flush()?;
-        let mut reply = String::new();
-        io::stdin().read_line(&mut reply)?;
-        require!(reply.trim() == "reset", "history reset cancelled");
+        let reply = bay_terminal::approval(
+            io::stdout(),
+            "Type reset to replace this history [Cancel]: ",
+        )?;
+        require!(reply == "reset", "history reset cancelled");
         reset_commit(ws, cfg, &id)?
     };
     println!("Created a new protected Beginning. Workspace files unchanged.");

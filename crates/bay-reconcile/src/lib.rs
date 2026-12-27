@@ -26,6 +26,8 @@ pub enum Error {
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]
+    Terminal(#[from] bay_terminal::Error),
+    #[error(transparent)]
     Linux(#[from] rustix::io::Errno),
     #[error(transparent)]
     Json(#[from] serde_json::Error),

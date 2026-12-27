@@ -357,11 +357,8 @@ fn confirmation(plan: &Plan) -> &'static str {
 
 fn prompt(verb: &str, count: usize) -> Result<bool> {
     let phrase = format!("{verb} {count}");
-    eprint!("Type {phrase:?} to confirm, or enter to cancel: ");
-    io::stderr().flush()?;
-    let mut line = String::new();
-    io::stdin().read_line(&mut line)?;
-    Ok(line.trim() == phrase)
+    let label = format!("Type {phrase:?} to confirm, or enter to cancel: ");
+    Ok(bay_terminal::approval(io::stderr(), &label)? == phrase)
 }
 
 fn only_path<'a, I>(mut paths: I) -> Option<&'a String>

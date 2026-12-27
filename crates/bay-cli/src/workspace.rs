@@ -88,7 +88,7 @@ pub(crate) fn path(root: &Path, p: &Path) -> Result<PathBuf> {
     Ok(abs)
 }
 
-pub(crate) fn prompt(label: &str) -> Result<String> {
+fn prompt(label: &str) -> Result<String> {
     require!(
         io::stdin().is_terminal() && io::stderr().is_terminal(),
         "interactive terminal required"
@@ -100,38 +100,8 @@ pub(crate) fn prompt(label: &str) -> Result<String> {
     Ok(line.trim().to_owned())
 }
 
-// Read one terminal record directly. A quoted newline can leave a second
-// answer inside Rust's stdin buffer where a terminal flush cannot reach it.
 fn approval(label: &str) -> Result<String> {
-    use rustix::termios::{LocalModes, QueueSelector, tcflush, tcgetattr};
-    let stdin = io::stdin();
-    require!(
-        stdin.is_terminal() && io::stderr().is_terminal(),
-        "interactive terminal required"
-    );
-    let modes = tcgetattr(&stdin)?.local_modes;
-    require!(
-        modes.contains(LocalModes::ICANON) && modes.bits() & libc::EXTPROC == 0,
-        "line-mode confirmation requires a canonical terminal"
-    );
-    tcflush(&stdin, QueueSelector::IFlush)?;
-    eprint!("{label}");
-    io::stderr().flush()?;
-    // Leave room past the maximum accepted length: a quoted newline at
-    // the read boundary must never turn a truncated answer into consent.
-    let mut record = [0; 129];
-    let n = rustix::io::read(&stdin, &mut record[..])?;
-    require!(n < record.len(), "confirmation too long; cancelled");
-    let Some(answer) = record[..n].strip_suffix(b"\n") else {
-        return Err(crate::Error::Refused(
-            "incomplete confirmation; cancelled".into(),
-        ));
-    };
-    require!(
-        answer.iter().all(|c| c.is_ascii_graphic() || *c == b' '),
-        "invalid confirmation; enter one line"
-    );
-    Ok(std::str::from_utf8(answer).unwrap().trim().to_owned())
+    Ok(bay_terminal::approval(io::stderr(), label)?)
 }
 
 fn folder_label(folder: &Path) -> String {

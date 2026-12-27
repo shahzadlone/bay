@@ -31,6 +31,8 @@ pub(crate) enum Error {
     #[error("{0}")]
     Io(#[from] io::Error),
     #[error(transparent)]
+    Terminal(#[from] bay_terminal::Error),
+    #[error(transparent)]
     Os(#[from] rustix::io::Errno),
     #[error(transparent)]
     Json(#[from] serde_json::Error),

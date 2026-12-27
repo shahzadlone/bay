@@ -120,16 +120,29 @@ def save_pressure(ws):
     for answer in (b'n\n', b'y\n'):
         master, slave = pty.openpty()
         try:
-            with subprocess.Popen(cmd, stdin=slave, stderr=slave, stdout=subprocess.PIPE) as child:
+            os.write(master, b'y\n')
+            child = subprocess.Popen(cmd, stdin=slave, stderr=slave, stdout=subprocess.PIPE)
+            try:
+                message = bytearray()
+                deadline = time.monotonic() + 5
+                while b'Save anyway?' not in message:
+                    remaining = deadline - time.monotonic()
+                    require(remaining > 0 and select.select([master], [], [], remaining)[0], message)
+                    message.extend(os.read(master, 4096))
                 os.write(master, answer)
                 output, _ = child.communicate(timeout=10)
-                message = os.read(master, 4096)
-                require(b'Save anyway?' in message, message)
+                while select.select([master], [], [], 0)[0]:
+                    message.extend(os.read(master, 4096))
                 if answer == b'n\n':
                     require(child.returncode > 0 and not output and bay('checkpoint', 'list') == initial, message)
                 else:
                     require(child.returncode == 0 and message.count(b'Low checkpoint space') == 2, message)
                     bay('checkpoint', 'verify', output.decode().strip())
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+                child.stdout.close()
         finally:
             os.close(master)
             os.close(slave)

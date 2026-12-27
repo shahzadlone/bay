@@ -211,6 +211,7 @@ dependencies = [
  "bay-profiles",
  "bay-reconcile",
  "bay-sandbox",
+ "bay-terminal",
  "bay-transfer",
  "clap",
  "crossterm",
@@ -400,6 +401,7 @@ dependencies = [
 name = "bay-reconcile"
 version = "0.1.0"
 dependencies = [
+ "bay-terminal",
  "clap",
  "diffy",
  "rustix 1.1.6",
@@ -421,6 +423,15 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "bay-terminal"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rustix 1.1.6",
  "thiserror",
 ]
 

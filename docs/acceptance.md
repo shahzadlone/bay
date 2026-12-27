@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Cross-command approvals (Partial).** Linux debug `005ceee04dee68d27de8be6c8a1ab08d2a3ec5e0e9d2dfa2d5ce2d5a2374e460`. `rust-approvals.py` checked explicit pinned-launch cancellation and both queued and fresh Apply, Absorb, Undo and Reset answers. `rust-storage.py` verified the low-space prompt on an isolated volume, including fresh refusal after a queued yes. `rust-routes.py`, `rust-workspaces.py --enrollment`, 21 Draft tests, 18 transfer tests, CLI/reconcile/terminal Clippy and Dylint passed. No live launcher session used.
+
 **D5 · Line-mode consent (Partial).** Linux debug `ea4bcf294e035f2547ff141c6abc70fce74bc4e40bfb4a8516a947293cddd4cc`. `rust-routes.py` exercised complete and unfinished queued answers, quoted newlines including the read boundary, and noncanonical terminals during enrollment and preference review. No unexpected workspace or lock change. Ten focused Draft cases, `rust-workspaces.py --enrollment`, CLI Clippy and Dylint passed. This does not authenticate whoever types at the terminal.
 
 **D5 · Settings custody (Partial).** Linux debug `08c7dc0fe5e459c34ec5ea3294ca476b61012c5849434172251adfbfd2d09671`. Eight Draft cases covered individual review, recovery and follower exclusions including broken links. `rust-routes.py` inserted a transfer hold at the interactive adoption prompt. The lock stayed unchanged and a fresh approval succeeded after release. CLI Clippy and Dylint passed. Group activation remains per recipient.

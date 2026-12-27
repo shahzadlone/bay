@@ -86,10 +86,13 @@ pub(crate) fn pinned(root: &Path, args: &[String]) -> Result<()> {
     } else {
         "Draft: edits stay in the private copy".into()
     };
-    let answer = crate::workspace::prompt(&format!(
-        "{} · {id} · generation {generation}\n{mode}\n{} · network {} · entry {}\nResume or start the approved entry. Type open to continue, Enter to cancel: ",
-        cfg.name, cfg.barrier.kind, cfg.network.mode, cfg.entry.kind
-    ))?;
+    let answer = bay_terminal::approval(
+        io::stderr(),
+        &format!(
+            "{} · {id} · generation {generation}\n{mode}\n{} · network {} · entry {}\nResume or start the approved entry. Type open to continue, Enter to cancel: ",
+            cfg.name, cfg.barrier.kind, cfg.network.mode, cfg.entry.kind
+        ),
+    )?;
     require!(answer == "open", "open cancelled");
     let unchanged = |file: &File, path: &Path| -> Result<bool> {
         let held = file.metadata()?;
