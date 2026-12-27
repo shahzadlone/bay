@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Line-mode consent (Partial).** Linux debug `ea4bcf294e035f2547ff141c6abc70fce74bc4e40bfb4a8516a947293cddd4cc`. `rust-routes.py` exercised complete and unfinished queued answers, quoted newlines including the read boundary, and noncanonical terminals during enrollment and preference review. No unexpected workspace or lock change. Ten focused Draft cases, `rust-workspaces.py --enrollment`, CLI Clippy and Dylint passed. This does not authenticate whoever types at the terminal.
+
 **D5 · Settings custody (Partial).** Linux debug `08c7dc0fe5e459c34ec5ea3294ca476b61012c5849434172251adfbfd2d09671`. Eight Draft cases covered individual review, recovery and follower exclusions including broken links. `rust-routes.py` inserted a transfer hold at the interactive adoption prompt. The lock stayed unchanged and a fresh approval succeeded after release. CLI Clippy and Dylint passed. Group activation remains per recipient.
 
 **D5 · Apply outcome (Partial).** Linux debug `9b8a599c5cac3f24e4ef2880fa48bc85973e1c3ec95b5d9b53f1939d23193a4b`. `rust-palette.py` checked the actual protected ID after a match and the reason after a partial Apply. `rust-workspaces.py --exchange-only`, `rust-merge.py`, 13 Draft cases, seven shared exchange cases, CLI Clippy and Dylint passed. The interrupted promotion test added an injected I/O error after index replacement and before directory sync. Recovery kept exactly one verified pair; this does not simulate physical power loss.

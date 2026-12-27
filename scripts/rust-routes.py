@@ -209,6 +209,14 @@ max_ttl_seconds = 3600
         # Replace the sensitive fixture before authorizing a full review.
         prefs.write_text(approved + "\n[checkpoints]\nretain=17\n")
         frame(b'u', other, 'scrollback', 'Type review')
+        frame(b'review\x16\nadopt\r', 'invalid confirmation', other)
+        assert lock.read_bytes() == prior
+        for queued in (b'adopt\r', b'adopt'):
+            frame(b'u', other, 'scrollback', 'Type review')
+            frame(b'review\r' + queued, 'Proposed:', 'Type adopt')
+            frame(b'\r', 'No preferences adopted', other)
+            assert lock.read_bytes() == prior
+        frame(b'u', other, 'scrollback', 'Type review')
         frame(b'\r', 'No preferences adopted', other)
         assert lock.read_bytes() == prior
         frame(b'u', 'Type review')
@@ -255,6 +263,58 @@ max_ttl_seconds = 3600
             child.wait()
         os.close(master)
         os.close(slave)
+    # The cooked enrollment prompt must also discard answers sent while
+    # the operator was requesting an inventory, even without a newline.
+    folder = base / 'queued'
+    folder.mkdir()
+    (folder / 'note').write_text('safe')
+    prefs.write_text(prefs.read_text() + '\n# pending review\n')
+    for command in (['enroll', 'queued', '--from', '.', '--quiesced'], ['open', '--id', other]):
+        for mode in ('noncanonical', 'quoted', 'boundary'):
+            reader, terminal = pty.openpty()
+            if mode == 'noncanonical':
+                attrs = termios.tcgetattr(terminal)
+                attrs[3] &= ~termios.ICANON
+                termios.tcsetattr(terminal, termios.TCSANOW, attrs)
+            saved = lock.read_bytes()
+            client = subprocess.Popen([bay, *command], stdin=terminal, stdout=terminal,
+                                      stderr=terminal, env=env, cwd=folder)
+            try:
+                if mode != 'noncanonical':
+                    enroll = command[0] == 'enroll'
+                    frame(None, 'Type create' if enroll else 'Type review', fd=reader)
+                    if mode == 'boundary':
+                        os.write(reader, (b'create' if enroll else b'review').ljust(127) + b'\x16\ncancel\r')
+                    else:
+                        os.write(reader, b'files\x16\ncreate\r' if enroll else b'review\x16\nadopt\r')
+                reason = {'quoted': 'invalid confirmation', 'noncanonical': 'canonical terminal',
+                          'boundary': 'confirmation too long'}[mode]
+                frame(None, reason, fd=reader)
+                assert client.wait(timeout=5) != 0
+                assert saved == lock.read_bytes()
+                assert all(row['name'] != 'queued' for row in json.loads(run('list', '--json')))
+            finally:
+                if client.poll() is None:
+                    client.kill()
+                    client.wait()
+                os.close(reader)
+                os.close(terminal)
+    for queued in (b'create\r', b'create'):
+        reader, terminal = pty.openpty()
+        client = subprocess.Popen([bay, 'enroll', 'queued', '--from', '.', '--quiesced'],
+                                  stdin=terminal, stdout=terminal, stderr=terminal, env=env, cwd=folder)
+        try:
+            frame(None, 'Type create', fd=reader)
+            frame(b'files\r' + queued, 'note', 'Type create', fd=reader)
+            os.write(reader, b'\r')
+            assert client.wait(timeout=5) == 0
+            assert all(row['name'] != 'queued' for row in json.loads(run('list', '--json')))
+        finally:
+            if client.poll() is None:
+                client.kill()
+                client.wait()
+            os.close(reader)
+            os.close(terminal)
     print('Routes: selection, operation, expiry, redaction, withheld credential and offline review passed')
     print('Settings: pending sources, argument redaction, name validation, cancellation and stale review passed')
 

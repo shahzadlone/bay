@@ -100,6 +100,40 @@ pub(crate) fn prompt(label: &str) -> Result<String> {
     Ok(line.trim().to_owned())
 }
 
+// Read one terminal record directly. A quoted newline can leave a second
+// answer inside Rust's stdin buffer where a terminal flush cannot reach it.
+fn approval(label: &str) -> Result<String> {
+    use rustix::termios::{LocalModes, QueueSelector, tcflush, tcgetattr};
+    let stdin = io::stdin();
+    require!(
+        stdin.is_terminal() && io::stderr().is_terminal(),
+        "interactive terminal required"
+    );
+    let modes = tcgetattr(&stdin)?.local_modes;
+    require!(
+        modes.contains(LocalModes::ICANON) && modes.bits() & libc::EXTPROC == 0,
+        "line-mode confirmation requires a canonical terminal"
+    );
+    tcflush(&stdin, QueueSelector::IFlush)?;
+    eprint!("{label}");
+    io::stderr().flush()?;
+    // Leave room past the maximum accepted length: a quoted newline at
+    // the read boundary must never turn a truncated answer into consent.
+    let mut record = [0; 129];
+    let n = rustix::io::read(&stdin, &mut record[..])?;
+    require!(n < record.len(), "confirmation too long; cancelled");
+    let Some(answer) = record[..n].strip_suffix(b"\n") else {
+        return Err(crate::Error::Refused(
+            "incomplete confirmation; cancelled".into(),
+        ));
+    };
+    require!(
+        answer.iter().all(|c| c.is_ascii_graphic() || *c == b' '),
+        "invalid confirmation; enter one line"
+    );
+    Ok(std::str::from_utf8(answer).unwrap().trim().to_owned())
+}
+
 fn folder_label(folder: &Path) -> String {
     let mut name = String::new();
     for byte in folder.file_name().unwrap_or_default().as_encoded_bytes() {
@@ -405,7 +439,7 @@ fn approve_source(source: Option<(&Path, &bay_history::SeedReview)>) -> Result<b
         eprintln!("Type files to list all paths before approval. Blank cancels.");
     }
     loop {
-        let answer = prompt("Type create to approve: ")?;
+        let answer = approval("Type create to approve: ")?;
         match (answer.as_str(), source) {
             ("files", Some((path, reviewed))) => {
                 eprintln!("Kind · mode · logical bytes · escaped path");
@@ -1026,7 +1060,7 @@ pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Confi
         }
         Ok(true) => {}
     }
-    match prompt(&format!(
+    match approval(&format!(
         "{} · Preferences changed. Type review, cancel, or Enter for later: ",
         cfg.name
     ))?
@@ -1044,7 +1078,7 @@ pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Confi
     let next = proposal(root, ws, cfg)?;
     let hash = settings_review(ws, cfg, &next, true)?;
     preview(root, ws, cfg, &next, &hash)?;
-    match prompt("Type adopt to approve these settings, cancel, or Enter for later: ")?.as_str() {
+    match approval("Type adopt to approve these settings, cancel, or Enter for later: ")?.as_str() {
         "" => Ok(None),
         "adopt" => {
             review(root, ws, cfg, Some(&hash))?;
