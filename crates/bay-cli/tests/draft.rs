@@ -4262,11 +4262,21 @@ fn observation_requires_a_unique_approved_profile_digest() {
         scope.spawn(move || {
             let text = f.ok(&["status", "--compact"]);
             let json = f.json(&["status", "--compact", "--json"]);
-            tx.send((text, json)).ok();
+            f.ok(&["observe", "--profiles"]);
+            let sampled = f.json(&["catalog", "query", "--profile-review", "--json"]);
+            tx.send((text, json, sampled)).ok();
         });
         let result = rx.recv_timeout(std::time::Duration::from_secs(3));
         drop(catalog);
-        let (text, json) = result.expect("indicators must not wait for the publisher");
+        let (text, json, sampled) =
+            result.expect("status and observations must not wait for the publisher");
+        assert_eq!(
+            sampled["observations"][0]["profiles"],
+            serde_json::json!({
+                "pinned":0, "current":0, "changed":0, "unavailable":2
+            })
+        );
+        assert!(!sampled.to_string().contains(digest(0)));
         assert!(text.ends_with("settings unavailable"));
         assert_eq!(json["settings_review"], "unavailable");
         assert_eq!(json["attention"], true);

@@ -181,12 +181,21 @@ fn profile_observation(
         "incomplete approved profile pins"
     );
     let mut counts = bay_catalog::Profiles::default();
+    // A busy catalog makes every follower unavailable for this sample.
+    // Fixed pins need no catalog access.
+    let catalog = std::cell::OnceCell::new();
     for (reference, pin) in cfg.profiles.iter().zip(&cfg.pins) {
         let (_, digest, follows) = bay_profiles::revision(reference, pin)
             .ok_or_else(|| Error::Refused("invalid approved profile revision".into()))?;
-        let head = follows
-            .then(|| bay_profiles::pin(root, reference).ok())
-            .flatten();
+        let head = if follows {
+            catalog
+                .get_or_init(|| bay_profiles::SettingsReader::try_open(root).ok())
+                .as_ref()
+                .and_then(|reader| reader.resolve(reference).ok())
+                .map(|(pin, _)| pin)
+        } else {
+            None
+        };
         match &head {
             None if !follows => counts.pinned += 1,
             Some(value) if value == pin => counts.current += 1,

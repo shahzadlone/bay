@@ -4137,6 +4137,9 @@ the sample without deleting history. Check `missing_profiles` in the
 private replay preview before submitting historical records.
 
 An absent `profiles` field means **not sampled**, not zero changes.
+All followed heads use one catalog read. If a publisher holds the catalog,
+the observation records every followed head as `unavailable`; fixed pins
+still count as `pinned`. Sample again after publication to clear the alert.
 
 `bay catalog query --profile-review` lists the latest observations
 with changed or unavailable followed heads, plus rows with no profile
