@@ -258,7 +258,7 @@ pub(crate) fn attach(
     lease: uuid::Uuid,
     on_detach: bool,
     label: String,
-) -> Result<()> {
+) -> Result<bool> {
     require!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "attachment requires a terminal"
@@ -291,7 +291,7 @@ pub(crate) fn attach(
         if socket_ready {
             let n = stream.read(&mut buf)?;
             if n == 0 {
-                break;
+                return Ok(true);
             }
             title.forward(&buf[..n], &mut output)?;
             output.flush()?;
@@ -312,7 +312,7 @@ pub(crate) fn attach(
             }
         }
     }
-    Ok(())
+    Ok(false)
 }
 
 // Detach is authorized over a different socket. Consume all earlier frames

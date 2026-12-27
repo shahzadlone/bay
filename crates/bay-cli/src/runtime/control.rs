@@ -49,6 +49,29 @@ impl Run<'_> {
         let (token, answer) = rest.split_once(' ').unwrap_or((rest, ""));
         let id =
             Uuid::parse_str(token).map_err(|_| Error::Refused("invalid client request".into()))?;
+        if choice == "follow" {
+            let offer = self
+                .follow_offer
+                .as_ref()
+                .filter(|(end, _)| self.lease == id && Instant::now() < *end);
+            let Some((_, writer)) = offer else {
+                writeln!(s, "done")?;
+                return Ok(false);
+            };
+            require_writer(Some(writer), s)?;
+            self.follow_offer = None;
+            super::require_custody(self.ws)?;
+            super::require_routes(&self.cfg, self.broker.as_ref())?;
+            if self.cfg.checkpoints.open() {
+                self.capture("open", None)?;
+            }
+            if terminal::ready(s.as_raw_fd(), -1, 0)?.0 {
+                return Ok(false);
+            }
+            self.entry(true)?;
+            self.writer(s)?;
+            return Ok(false);
+        }
         if matches!(choice, "attach" | "separate" | "request" | "grant") {
             super::require_custody(self.ws)?;
         }
@@ -220,7 +243,14 @@ impl Run<'_> {
                 index += 1;
             }
         }
-        if self.job.is_some() || !self.shells.is_empty() {
+        if self
+            .follow_offer
+            .as_ref()
+            .is_some_and(|(end, _)| Instant::now() >= *end)
+        {
+            self.follow_offer = None;
+        }
+        if self.job.is_some() || !self.shells.is_empty() || self.follow_offer.is_some() {
             self.empty.busy();
             return Ok(false);
         }

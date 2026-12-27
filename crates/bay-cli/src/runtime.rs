@@ -854,6 +854,8 @@ struct Run<'a> {
     broker: Option<bay_broker::Broker>,
     job: Option<(File, Child)>,
     one_shot: bool,
+    follow_shell: bool,
+    follow_offer: Option<(Instant, UnixStream)>,
     writer: Option<UnixStream>,
     watchers: Vec<UnixStream>,
     admissions: u64,
@@ -917,6 +919,8 @@ impl Run<'_> {
         let kind = if shell { "shell" } else { &self.cfg.entry.kind };
         self.job = Some(self.spawn_terminal(kind, &argv, true)?);
         self.one_shot = kind == "exec";
+        self.follow_offer = None;
+        self.follow_shell = !shell && self.cfg.entry.on_exit == Some(config::OnExit::Shell);
         self.empty.busy();
         Ok(())
     }
@@ -1215,15 +1219,25 @@ impl Run<'_> {
             return Ok(());
         }
         if let Some(exit) = exit {
+            let mut follow = self.follow_shell && exit.success();
             if self.one_shot {
                 let entry = &self.cfg.entry;
                 if let Err(e) = bay_entry::record_exit(self.ws, &entry.argv, &entry.path()?, exit) {
                     self.problem = Some(format!("Could not record one-shot exit: {e}"));
+                    follow = false;
                 }
             }
+            // Never feed queued application input to a shell. Only the exiting
+            // writer can redeem this offer, on a fresh control connection.
+            // Leave the read half open for a last resize from a slow client.
+            // The old socket is discarded, not connected to the successor.
+            self.follow_offer = self
+                .writer
+                .take()
+                .filter(|s| follow && s.shutdown(std::net::Shutdown::Write).is_ok())
+                .map(|s| (Instant::now() + Duration::from_secs(3), s));
             self.screen = terminal::Screen::default();
             self.job = None;
-            self.writer = None;
             self.watchers.clear();
         }
         Ok(())
@@ -1299,6 +1313,10 @@ impl Run<'_> {
                     // Refusing admission is not a failed entry launch. In
                     // particular, leave an empty held supervisor running.
                     let selected = selected.and_then(|action| {
+                        require!(
+                            self.follow_offer.is_none() || !matches!(action, "open" | "shell"),
+                            "entry finished; waiting for its writer to enter the shell"
+                        );
                         if matches!(action, "open" | "shell" | "start") {
                             require_custody(self.ws)?;
                         }
@@ -1364,6 +1382,8 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         admissions: 0,
         job: None,
         one_shot: false,
+        follow_shell: false,
+        follow_offer: None,
         screen: Default::default(),
         lease: Uuid::new_v4(),
         pending: None,

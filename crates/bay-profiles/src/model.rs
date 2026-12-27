@@ -264,6 +264,7 @@ fn settings_valid(settings: &toml::Table) -> Result<()> {
                     .is_ok_and(|v| valid_requirements(&v)),
                 ("updates", "approval") => matches!(text, "individual" | "followers"),
                 ("entry", "kind") => matches!(text, "shell" | "omp" | "pi" | "exec" | "none"),
+                ("entry", "on_exit") => matches!(text, "close" | "shell"),
                 ("entry", "cwd") => text
                     .strip_prefix("project:/")
                     .is_some_and(|path| path.is_empty() || safe_path(path).is_ok()),
@@ -337,6 +338,10 @@ fn settings_valid(settings: &toml::Table) -> Result<()> {
                 _ => false,
             };
             require(valid, "incomplete or inconsistent profile entry")?;
+            require(
+                !table.contains_key("on_exit") || matches!(kind, Some("omp" | "pi" | "exec")),
+                "on_exit requires an exec, omp or pi entry",
+            )?;
         }
     }
     Ok(())

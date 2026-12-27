@@ -1,0 +1,177 @@
+#!/usr/bin/env -S python3 -I
+"""Check successful entry-to-shell transitions and failure boundaries in disposable Drafts."""
+import argparse
+import json
+import os
+from pathlib import Path
+import runpy
+import socket
+import subprocess
+import tempfile
+import termios
+import time
+
+
+Console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+FOLLOW = b'entry finished successfully'
+
+
+def expect(client, marker):
+    deadline = time.monotonic() + 15
+    while marker not in client.captured:
+        assert client.read(deadline), (marker, client.captured[-1400:])
+
+
+def exercise(bay, base, runsc):
+    state = base / 'state'
+    env = dict(HOME=str(base), BAY_HOME=str(state), PATH='/usr/bin:/bin', TERM='xterm-256color')
+    if runsc:
+        env['BAY_RUNSC'] = str(runsc.resolve(strict=True))
+
+    def run(*args):
+        result = subprocess.run([bay, *args], cwd=base, env=env, timeout=15, text=True, capture_output=True)
+        assert result.returncode == 0, (args, result.stderr)
+        return result.stdout.strip()
+
+    run('init')
+    oci = base / 'oci'
+    digest = runpy.run_path(str(Path(__file__).with_name('rust-workspaces.py')))['image'](oci)
+    run('image', 'add', '--oci', oci, '--digest', digest)
+    source = base / 'original'
+    (source / 'src').mkdir(parents=True)
+
+    def fast_entry(ident, ws):
+        def connect(message):
+            stream = socket.socket(socket.AF_UNIX)
+            stream.settimeout(5)
+            stream.connect(str(ws / 'control.sock'))
+            stream.sendall(message + b'\n')
+            return stream
+
+        run('start', ident)
+        with connect(b'open') as initial:
+            first = initial.makefile('rb').readline().strip()
+            assert first.startswith(b'attached '), first
+            assert initial.recv(1) == b''
+            initial.sendall(bytes([0, 0, 100, 0, 30]))
+            for action in [b'open', b'shell']:
+                with connect(action) as contender:
+                    assert b'waiting for its writer' in contender.recv(1024)
+            with connect(b'follow ' + first.split()[1]) as shell:
+                second = shell.makefile('rb').readline().strip()
+                assert second.startswith(b'attached ') and first != second, second
+                with connect(b'follow ' + first.split()[1]) as stale:
+                    assert stale.recv(1024) == b'done\n'
+                line = b'echo ready >result; exit\r'
+                shell.sendall(bytes([1, 0, 0, 0, len(line)]) + line)
+                while shell.recv(8192):
+                    pass
+        assert (ws / 'project/src/result').read_text() == 'ready\n'
+        run('stop', ident)
+        points = json.loads(run('checkpoint', 'list', '--id', ident))
+        assert sum(p['cause'] == 'open' for p in points) == 2, points
+        print('Immediate exit: old resize accepted, competing Open and shell refused, fresh lease, open checkpoints')
+
+    def check(name, provider='process', *, exit_code=0, policy='shell', detach=False, missing=False):
+        args = ['--oci', digest] if provider != 'process' else []
+        command = ['not-installed-here'] if missing else [
+            '/bin/bash', '-c', f'echo once >>count; echo running; read -r x; exit {exit_code}']
+        if name == 'fast':
+            command = ['/bin/true']
+        (state / 'defaults.toml').write_text(
+            f'[entry]\nkind="exec"\ncwd="project:/src"\nargv={json.dumps(command)}\n'
+            f'on_exit="{policy}"\n[lifecycle]\non_empty="keep"\n[checkpoints]\non_open=true\n')
+        ident = run('enroll', name, '--from', source, '--quiesced', '--barrier', provider,
+                    *args, '--network', 'off', '--yes')
+        ws = state / 'workspaces' / ident
+        work = ws / 'project/src'
+        assert json.loads(run('plan', ident))['entry_on_exit'] == policy
+        assert json.loads(run('config', 'explain', 'entry.on_exit', '--id', ident))['active'] == policy
+
+        if name == 'fast':
+            try:
+                fast_entry(ident, ws)
+            finally:
+                if (ws / 'control.sock').exists():
+                    run('emergency-stop', ident)
+            return
+
+        def attach(command):
+            return Console(bay, base, env, ident, command=command, size=(103, 27))
+
+        def end(client):
+            assert client.process.wait(6) == 0
+            while client.read(time.monotonic() + .02):
+                pass
+            assert FOLLOW not in client.captured and termios.tcgetattr(client.slave) == client.initial
+
+        client = attach('open')
+        try:
+            if missing:
+                client.process.wait(6)
+                while client.read(time.monotonic() + .02):
+                    pass
+                assert FOLLOW not in client.captured
+            else:
+                expect(client, b'running')
+                if detach:
+                    client.send(b'\x1d')
+                    end(client)
+                    client.abort()
+                    client = attach('open')
+                    expect(client, b'running')
+                client.send(b'finish\recho unexpected >leaked\r')
+                if exit_code == 0 and policy == 'shell':
+                    expect(client, FOLLOW)
+                    client.step(b'echo "$PWD:$COLUMNS:$LINES"; echo changed >result\r', b'/work/repo/src:103:27')
+                    client.send(b'exit\r')
+                end(client)
+                assert (work / 'count').read_text() == 'once\n'
+                assert not (work / 'leaked').exists()
+                assert (work / 'result').exists() == (exit_code == 0 and policy == 'shell')
+            if (ws / 'control.sock').exists():
+                run('stop', ident)
+            receipt = json.loads(run('entry', 'status', '--id', ident))['one_shot']
+            if missing:
+                assert receipt['state'] == 'claimed' or receipt.get('code', 0) != 0, receipt
+            else:
+                assert receipt == {'state': 'exited', 'code': exit_code}, receipt
+            if detach:
+                points = json.loads(run('checkpoint', 'list', '--id', ident))
+                before_shell = next(p['id'] for p in points if p['cause'] == 'open')
+                changes = json.loads(run('checkpoint', 'diff', 'origin', before_shell, '--id', ident))
+                assert changes['added'] == ['src/count'], changes
+                client.abort()
+                client = attach('shell')
+                client.step(None, b'Ctrl-]')
+                client.send(b'exit\r')
+                end(client)
+                run('stop', ident)
+                assert json.loads(run('entry', 'status', '--id', ident))['one_shot'] == receipt
+            print(name, receipt)
+        finally:
+            client.abort()
+            if (ws / 'control.sock').exists():
+                run('emergency-stop', ident)
+
+    check('fast')
+    check('success', detach=True)
+    check('failure', exit_code=23)
+    check('close', policy='close')
+    check('missing', missing=True)
+    check('container', 'container')
+    if runsc:
+        check('gvisor', 'gvisor')
+    assert not any((source / 'src').iterdir())
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bay', type=Path, required=True)
+    parser.add_argument('--runsc', type=Path)
+    options = parser.parse_args()
+    if not __debug__ or not os.getuid():
+        parser.error('requires unprivileged Linux and asserts')
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir='/tmp') as temp:
+        exercise(options.bay.resolve(strict=True), Path(temp), options.runsc)

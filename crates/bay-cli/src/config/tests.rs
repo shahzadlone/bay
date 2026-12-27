@@ -175,13 +175,20 @@ fn whole_section_explanation_keeps_hidden_image_and_argv_out_of_the_candidate() 
     let mut active = resolve(&root, &text, 1)?;
     active.origins = None;
     let image = format!("sha256:{}", "a".repeat(64));
-    store::put(&root.join("defaults.toml"),format!("[entry]\nkind='exec'\nargv=['echo','inherited']\ncwd='project:/src'\n[barrier]\nkind='container'\nimage='{image}'\n").as_bytes())?;
+    store::put(&root.join("defaults.toml"),format!("[entry]\nkind='exec'\nargv=['echo','inherited']\ncwd='project:/src'\non_exit='shell'\n[barrier]\nkind='container'\nimage='{image}'\n").as_bytes())?;
     let explain = |section| explain_sources(&root, &ws, &active, Some(section));
     let entry = explain("entry")?;
     assert_eq!(entry["pending"], false);
     assert!(entry["active_sources"].is_null());
     assert_eq!(entry["candidate"]["command"], serde_json::json!([]));
     assert_eq!(entry["candidate"]["directory"], "/work/repo");
+    assert_eq!(entry["candidate"]["on_exit"], "close");
+    assert_eq!(entry["without_override"]["value"]["on_exit"], "shell");
+    assert_eq!(entry["candidate_sources"]["on_exit"], "built-in");
+    assert_eq!(
+        entry["without_override"]["sources"]["on_exit"],
+        "defaults.toml"
+    );
     assert_eq!(
         entry["without_override"]["value"]["command"],
         serde_json::json!(["echo", "inherited"])
@@ -199,6 +206,34 @@ fn whole_section_explanation_keeps_hidden_image_and_argv_out_of_the_candidate() 
         "defaults.toml"
     );
     assert_eq!(store::read(&ws.join("bay.toml"))?, text);
+    Ok(())
+}
+
+#[test]
+fn exit_policy_does_not_change_old_locks_or_leak_into_guest_entries() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (root, _) = registry(&dir)?;
+    for kind in ["shell", "none", "omp", "pi"] {
+        let text = preferences_for(kind);
+        let cfg = resolve(&root, &text, 1)?;
+        assert!(!toml::to_string(&cfg)?.contains("on_exit"));
+        let explicit = resolve(&root, &(text + "on_exit='shell'\n"), 1);
+        if matches!(kind, "shell" | "none") {
+            assert!(explicit.is_err());
+        } else {
+            let mut cfg = explicit?;
+            cfg.network.mode = "off".into();
+            cfg.lifecycle.empty_grace_seconds = Some(0);
+            cfg.barrier.kind = "microvm".into();
+            cfg.barrier.image = Some("a".repeat(64));
+            assert!(
+                cfg.validate_fields(true)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("on_exit")
+            );
+        }
+    }
     Ok(())
 }
 

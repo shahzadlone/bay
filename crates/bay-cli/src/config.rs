@@ -36,12 +36,26 @@ pub(crate) struct Entry {
     pub argv: Vec<String>,
     #[serde(default = "root_cwd")]
     pub cwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_exit: Option<OnExit>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum OnExit {
+    #[default]
+    Close,
+    Shell,
 }
 fn root_cwd() -> String {
     "project:/".into()
 }
 impl Entry {
     pub fn command(&self) -> Result<Vec<String>> {
+        require!(
+            self.on_exit.is_none() || matches!(self.kind.as_str(), "exec" | "omp" | "pi"),
+            "on_exit requires an exec, omp or pi entry"
+        );
         require!(self.argv.iter().all(|s| !s.contains('\0')), "invalid argv");
         match self.kind.as_str() {
             "none" if self.argv.is_empty() => Ok(vec![]),
@@ -487,6 +501,10 @@ impl Config {
         );
         self.peers
             .validate_workspace(self.id, self.workspace.original().is_some())?;
+        require!(
+            self.entry.on_exit.is_none() || !self.barrier.private_kernel(),
+            "entry.on_exit is available only on Process, Container and gVisor"
+        );
         let cwd = self.entry.path()?;
         let command = self.entry.command()?;
         if self.barrier.kind == "microvm" && matches!(self.entry.kind.as_str(), "omp" | "pi") {
@@ -800,7 +818,9 @@ pub(crate) fn offline_lock(root: &Path, text: &str, barrier: &Barrier) -> Result
 fn settings(config: &Config) -> serde_json::Value {
     serde_json::json!({
         "barrier": {"kind": config.barrier.kind, "image": config.barrier.image},
-        "entry": config.entry, "network": config.network, "checkpoints": config.checkpoints.effective(),
+        "entry": {"kind":config.entry.kind,"argv":config.entry.argv,"cwd":config.entry.cwd,
+                  "on_exit":config.entry.on_exit.unwrap_or_default()},
+        "network": config.network, "checkpoints": config.checkpoints.effective(),
         "lifecycle": config.lifecycle,
         "updates": {"approval": config.updates.as_ref().map_or(&Approval::Individual, |u| &u.approval)},
         "profiles": config.profiles, "pins": config.pins,
@@ -843,7 +863,11 @@ impl Config {
         origins.iter().map(|(k, v)| (k.as_str(), v.as_str())).chain(
             Checkpoints::SESSION_FIELDS
                 .into_iter()
-                .chain(["checkpoints.compression", "checkpoints.deduplication"])
+                .chain([
+                    "checkpoints.compression",
+                    "checkpoints.deduplication",
+                    "entry.on_exit",
+                ])
                 .filter(|key| !origins.contains_key(*key))
                 .map(|key| (key, "built-in")),
         )
@@ -872,7 +896,8 @@ impl Config {
 // unchanged preferences would invalidate approvals and flag settings drift.
 fn policy_source<'a>(origins: &'a Origins, key: &str) -> Option<&'a str> {
     origins.get(key).map(String::as_str).or_else(|| match key {
-        "lifecycle.empty_preset"
+        "entry.on_exit"
+        | "lifecycle.empty_preset"
         | "updates.approval"
         | "network.required"
         | "checkpoints.compression"
@@ -888,6 +913,7 @@ fn policy_source<'a>(origins: &'a Origins, key: &str) -> Option<&'a str> {
 // preferences or a historical lock. A preset delay is derived, not a layer.
 fn implicit_layer(key: &str) -> Option<serde_json::Value> {
     match key {
+        "entry.on_exit" => Some("close".into()),
         "lifecycle.empty_preset" => Some("standalone".into()),
         "updates.approval" => Some(serde_json::json!(Approval::Individual)),
         "network.required" => Some(serde_json::json!([])),
@@ -959,7 +985,7 @@ fn section_sources<'a>(
         })
         .collect();
     if section == "entry" {
-        for name in ["argv", "cwd"] {
+        for name in ["argv", "cwd", "on_exit"] {
             fields.entry(name).or_insert("built-in");
         }
     }
@@ -987,6 +1013,7 @@ impl Entry {
 fn entry_view(entry: &Entry, barrier: &Barrier) -> Result<serde_json::Value> {
     Ok(
         serde_json::json!({"kind":entry.kind,"argv":entry.argv,"cwd":entry.cwd,
+        "on_exit":entry.on_exit.unwrap_or_default(),
         "command":entry.projected_command(barrier)?,"directory":entry.path()?,"barrier":barrier.kind}),
     )
 }
@@ -1142,6 +1169,7 @@ fn display_sources(saved: Option<&Origins>) -> serde_json::Value {
     if let Some(origins) = sources.as_object_mut() {
         for key in Checkpoints::SESSION_FIELDS.into_iter().chain([
             "updates.approval",
+            "entry.on_exit",
             "checkpoints.compression",
             "checkpoints.deduplication",
         ]) {

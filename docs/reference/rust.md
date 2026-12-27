@@ -342,6 +342,40 @@ Press **E** from any folder, even a bound one, for an **empty Draft** with no ho
 
 Library confirmations use a separate review showing the workspace name and UUID, mode, entry, network and effect. Long values wrap. If the review needs more than one screen, **Page Down** through it; approval is available only on the last page after reading the earlier pages. Resizing, pasting or leaving the window cancels the review. A stale review needs a refresh.
 
+**Stay inside after the agent exits.** On Process, Container and gVisor,
+set `on_exit` in the same entry as the command. For example:
+
+```toml
+[entry]
+kind = "omp"
+argv = ["omp", "--auto-approve"]
+cwd = "project:/"
+on_exit = "shell"
+```
+
+Use `bay config explain entry` to compare the approved entry, the edit
+and what would replace the entire section if you removed it. Review
+`bay config refresh -n` while stopped. The same option works for `pi`
+and one-shot `exec` entries, including `[settings.entry]` in a profile.
+Omit it to close the terminal as usual, or specify `"close"` explicitly.
+A local entry replaces the profile's exit policy along with its command.
+
+- On exit **code 0**, the attached writer gets a fresh `/bin/bash -i`
+  inside the same barrier at the configured directory. Wait for
+  `entry finished successfully` before typing. The old terminal's input,
+  viewers and pending handoffs do not follow. A new lease replaces the old
+  one; the shell can detach and resume normally.
+- The original client has three seconds to request the shell automatically.
+  Another Open cannot take its place during that interval. Bay checks
+  custody, routes and any required Open checkpoint before starting Bash.
+  The checkpoint may take longer. An unavailable shell never falls back
+  to the host.
+- A detached exit, launch error, nonzero status, signal or failed one-shot
+  receipt produces no new shell. Ctrl-C is input to the application,
+  not a command to launch Bash. `bay shell` and the replacement shell
+  never chain into another shell. The ordinary empty-run policy applies
+  when the last program finishes.
+
 **One-shot commands.** For host-managed `entry.kind = "exec"`, press **p** for the receipt without showing arguments. Once stopped, `bay entry status` includes the configured arguments and `one_shot`. `unclaimed` means the exact command and working directory have no claim in this workspace. Bay records `claimed` before launch: it might still be running, never have started, or have finished without a recorded outcome. Forced Stop or loss of the supervisor can leave it there. `exited` with `code` or `signaled` with `signal` reports the supervised process, not proof that a requested change succeeded. No claimed command automatically repeats. Inspect the files with `bay shell`, then stop. Only use `bay entry reset` if running it again is safe. This local receipt is not a cross-machine guarantee. VM guests manage their own records.
 
 In `bay -i`, select a stopped Draft with approved host exchange. Press **a** to Apply a current Draft file to the original folder or **b** to Absorb a host file into the private Draft. Use **↑/↓** and **Enter** on a changed path or type an exact project-relative path. **h → a** selects the saved version from History. Suggestions never authorize writes. Live already edits the original and doesn't use Apply.

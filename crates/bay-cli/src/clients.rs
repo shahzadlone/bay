@@ -61,14 +61,29 @@ pub(crate) fn notify(
     if let Some(path) = cfg.workspace.original() {
         eprintln!("Edits change {path:?} immediately");
     }
-    terminal::attach(
-        s.try_clone()?,
-        viewer,
-        ws,
-        token,
-        cfg.lifecycle.on_detach == "stop",
-        tab_label(cfg),
-    )
+    let stop = cfg.lifecycle.on_detach == "stop";
+    let ended = terminal::attach(s.try_clone()?, viewer, ws, token, stop, tab_label(cfg))?;
+    if !ended || viewer || cfg.entry.on_exit != Some(crate::config::OnExit::Shell) {
+        return Ok(());
+    }
+    // A stopped supervisor has no offer. Never cold-start a shell on EOF.
+    let Ok(mut next) = connect(ws) else {
+        return Ok(());
+    };
+    // Admission expires quickly, but the approved on-open checkpoint may not.
+    next.set_read_timeout(None)?;
+    let reply = request(&mut next, &format!("follow {token}"))?;
+    if reply == "done" {
+        return Ok(());
+    }
+    let lease = reply
+        .strip_prefix("attached ")
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .ok_or_else(|| Error::Refused("invalid shell attachment".into()))?;
+    rustix::termios::tcflush(io::stdin(), rustix::termios::QueueSelector::IFlush)?;
+    eprintln!("\nBay · entry finished successfully · sandboxed Bash");
+    terminal::attach(next, false, ws, lease, stop, tab_label(cfg))?;
+    Ok(())
 }
 
 pub(crate) fn tab_label(cfg: &Config) -> String {

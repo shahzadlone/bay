@@ -445,9 +445,11 @@ fn prepare_entry(updated: &mut Config, prefs: &mut toml::Table, opt: &Options) -
             kind: "shell".into(),
             argv: Vec::new(),
             cwd: "project:/".into(),
+            on_exit: None,
         };
         prefs.insert("entry".into(), toml::Value::try_from(&updated.entry)?);
         if let Some(origins) = &mut updated.origins {
+            origins.remove("entry.on_exit");
             for field in ["entry.kind", "entry.argv", "entry.cwd"] {
                 origins.insert(field.into(), "bay.toml".into());
             }

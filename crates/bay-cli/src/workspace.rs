@@ -569,6 +569,7 @@ fn create(
             kind,
             argv: opt.argv,
             cwd: "project:/".into(),
+            on_exit: None,
         }),
         workspace: &workspace,
     })?;
@@ -606,6 +607,12 @@ fn create(
         &mut *out
     };
     writeln!(info, "{}", toml::to_string_pretty(&locked)?)?;
+    if locked.entry.on_exit == Some(config::OnExit::Shell) {
+        writeln!(
+            out,
+            "After successful exit with a writer: open a sandboxed Bash shell"
+        )?;
+    }
     if ui.is_some() {
         writeln!(
             out,

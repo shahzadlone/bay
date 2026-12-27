@@ -466,6 +466,31 @@ fn repair_uses_only_approved_files_and_preserves_private_conflicts() -> Result<(
 }
 
 #[test]
+fn shell_follow_requires_a_command_or_native_agent_profile() -> Result<()> {
+    let root = private();
+    let src = private();
+    for (entry, accept) in [
+        ("kind='pi'\non_exit='shell'", true),
+        ("kind='exec'\nargv=['echo','done']\non_exit='close'", true),
+        ("kind='none'\non_exit='shell'", false),
+        ("kind='shell'\non_exit='shell'", false),
+        ("kind='omp'\non_exit='restart'", false),
+    ] {
+        let path = put(
+            src.path(),
+            "profile.toml",
+            &format!("schema = 1\n[settings.entry]\n{entry}\n"),
+        );
+        assert_eq!(
+            review(root.path(), "daily", &path).is_ok(),
+            accept,
+            "{entry}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn unsafe_inputs_are_rejected_before_review() -> Result<()> {
     let root = private();
     let src = private();

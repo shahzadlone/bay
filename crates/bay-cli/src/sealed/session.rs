@@ -660,6 +660,7 @@ pub(super) fn adapter(
             kind: kind.to_owned(),
             cwd: cwd.to_owned(),
             argv: Vec::new(),
+            on_exit: None,
         };
         &saved
     } else if let Some(source) = old {

@@ -236,6 +236,11 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
         0 => "off".into(),
         n => format!("{n} min"),
     };
+    let follow = if cfg.entry.on_exit == Some(crate::config::OnExit::Shell) {
+        "\nAfter successful exit with a writer: sandboxed Bash"
+    } else {
+        ""
+    };
     let impact = if cfg.workspace.original().is_some() {
         "Edits immediately change the original folder."
     } else {
@@ -243,7 +248,7 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
     };
     Ok((
         format!(
-            "{} / {}\nState: {phase} · {next}\n{terminal}\n{}\n{impact}\nBarrier: {} · Network: {}\nApproved generation: {} · Preferences: {review}\nEntry: {} · Arguments hidden{conversation}\n{history}\n{}\nDetach: {} · Empty: {empty} · Idle shutdown: {idle}\nSnapshot only. Open checks current state again.",
+            "{} / {}\nState: {phase} · {next}\n{terminal}\n{}\n{impact}\nBarrier: {} · Network: {}\nApproved generation: {} · Preferences: {review}\nEntry: {} · Arguments hidden{follow}{conversation}\n{history}\n{}\nDetach: {} · Empty: {empty} · Idle shutdown: {idle}\nSnapshot only. Open checks current state again.",
             cfg.name,
             cfg.id,
             cfg.workspace.label(),
@@ -474,6 +479,7 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
         "network.mode",
         "network.required",
         "entry.kind",
+        "entry.on_exit",
         "barrier.kind",
         "updates.approval",
         "lifecycle.on_detach",

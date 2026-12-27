@@ -6,6 +6,20 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Shell after a successful attached entry (Partial).** Linux debug
+`0aa056ba241dfa97b7be4f811f6c7a4c0bec35320f879c3ceb4f3efa0f99f713`.
+`scripts/rust-entry-exit.py --bay target/debug/bay --runsc .build/provider/runsc`
+exercised Process, Container and gVisor. Process included immediate
+exit with late resize, competing clients, lease replacement, manual
+shell, detach and reattach, missing executable, exit 23 and explicit
+close. A checkpoint comparison against Beginning showed the command's
+edit but not the subsequent shell edit. Separate Process drills covered
+detached exit and a lost claim at receipt publication (neither spawned
+a shell), plus `bay -i` preview without exposing arguments. In isolated
+offline OMP and Pi terminals, Ctrl-D returned to sandboxed Bash, a
+file written there survived exit and Stop, and Pi retained its selected
+ID. No model turn, host configuration, live account or VM was involved.
+
 **W4/R3 · Manual startup through Full VM (Partial).** Linux debug
 `efd3eee119b523a16a1355592117fca7b23c3a96d7662e25d7f81ff3cfb46876`.
 A guarded Process → Q35 → Process exercise rejected a nested manual

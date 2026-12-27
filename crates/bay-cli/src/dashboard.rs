@@ -166,6 +166,9 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     value["checkpoints"] = cfg.checkpoints.effective();
     value["lifecycle"] = cfg.shutdown_summary();
     value["entry_argv"] = json!(cfg.entry.projected_command(&cfg.barrier)?);
+    if let Some(on_exit) = cfg.entry.on_exit {
+        value["entry_on_exit"] = json!(on_exit);
+    }
     value["cwd"] = cfg.entry.path()?.into();
     let phase = text(&value, "phase");
     let block = exchange_block(ws, cfg, phase);
