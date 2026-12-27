@@ -86,13 +86,7 @@ pub(crate) fn indicator_snapshot(root: &Path, ws: &Path, cfg: &Config, git: bool
         ("unavailable", Value::Null)
     } else {
         match git_report(root, &row) {
-            Ok(Some(report)) => {
-                // The shared probe parser defaults to guest provenance.
-                // This adapter only observes the local tree in isolation.
-                let mut report = serde_json::to_value(report)?;
-                report["source"] = "local".into();
-                ("observed", report)
-            }
+            Ok(Some(report)) => ("observed", local_git(&report)?),
             Ok(None) | Err(_) => ("unavailable", Value::Null),
         }
     };
@@ -162,8 +156,7 @@ impl Managed {
 pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bool) -> Result<()> {
     let mut value = local(ws, cfg, true);
     if git {
-        let observation = git_observation(root, &value);
-        annotate_git(&mut value, observation);
+        annotate_local_git(root, &mut value, json)?;
     }
     let review = preference_state(root, ws, cfg);
     let notices = bay_profiles::source_notices(root, &cfg.profiles);
@@ -279,7 +272,7 @@ fn preference_state(root: &Path, ws: &Path, cfg: &Config) -> &'static str {
     }
 }
 
-fn rows(root: &Path, live: bool, git: bool, interactive: bool) -> Result<Vec<Value>> {
+fn rows(root: &Path, live: bool, git: bool, interactive: bool, json: bool) -> Result<Vec<Value>> {
     let mut items = Vec::new();
     for record in bay_core::list(root)? {
         let mut value = serde_json::to_value(&record)?;
@@ -314,8 +307,7 @@ fn rows(root: &Path, live: bool, git: bool, interactive: bool) -> Result<Vec<Val
             value["owner"] = cfg.owner.into();
         }
         if git {
-            let observation = git_observation(root, &value);
-            annotate_git(&mut value, observation);
+            annotate_local_git(root, &mut value, json)?;
         }
         items.push(value);
     }
@@ -369,7 +361,7 @@ pub(crate) fn list(root: &Path, args: &[String]) -> Result<()> {
         return Ok(());
     }
     let live = !json || git || args.iter().any(|s| s == "--runtime");
-    let items = rows(root, live, git, false)?;
+    let items = rows(root, live, git, false, json)?;
     if json {
         println!("{}", serde_json::to_string(&items)?);
     } else {
@@ -447,10 +439,38 @@ fn git_observation(root: &Path, row: &Value) -> Observation {
 }
 
 fn observe(root: &Path, row: &Value) -> Result<Observation> {
-    Ok(match git_report(root, row)? {
+    git_report(root, row).map(git_label)
+}
+
+fn git_label(report: Option<bay_core::git::Report>) -> Observation {
+    match report {
         Some(report) => report.into_observation(),
         None => ("guest holds latest files · stop to inspect".into(), None),
-    })
+    }
+}
+
+fn local_git(report: &bay_core::git::Report) -> Result<Value> {
+    // The shared parser defaults to guest provenance.
+    let mut value = serde_json::to_value(report)?;
+    value["source"] = "local".into();
+    Ok(value)
+}
+
+fn annotate_local_git(root: &Path, row: &mut Value, json: bool) -> Result<()> {
+    let result = git_report(root, row);
+    if json {
+        row["git_report"] = match &result {
+            Ok(Some(report)) => local_git(report)?,
+            _ => Value::Null,
+        };
+    }
+    annotate_git(
+        row,
+        result
+            .map(git_label)
+            .unwrap_or_else(|_| ("unknown".into(), None)),
+    );
+    Ok(())
 }
 
 // Don't hold a writer lease over a slow Git command. Sample the checkout

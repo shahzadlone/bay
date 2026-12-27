@@ -170,6 +170,22 @@ or supervisor change during the probe. Finish recovery and refresh. Checking
 Git does not settle a pending operation. A running editor can still change
 individual files during a scan; this is not a snapshot.
 
+For scripts, `bay list --git --json`, `bay status --git --json` and
+`bay plan --git` include `git_report` on native (version 2) rows. It is
+`null` when unavailable and omitted without `--git`. Check `kind` first:
+`none` means not a repository. For `git` and `github`, `dirty` counts
+changed entries. Interpret `ahead` and `behind` only with `tracking` set
+to `tracked`. A zero for an untracked branch proves nothing about pushes.
+The report contains neither branch names nor commit IDs. For example,
+list local work that needs review, including uncertain upstream status:
+
+```sh
+bay list --git --json | jq -r '.[] | select(.version == 2) |
+  select(.git_report == null or (.git_report | .kind != "none" and
+    (.dirty > 0 or .tracking != "tracked" or .ahead > 0 or .behind > 0))) |
+  [.name, .git] | @tsv'
+```
+
 In the new terminal, write `echo edited > hello`. Press **Ctrl-]**. The shell stays alive. From the host, use `bay` again to reattach, or `bay -i` to browse. Git observations don't fetch and can't establish that a remote tracking ref is fresh.
 
 Reattaching to a Process terminal redraws the supervisor's current visible cells, not an arbitrary suffix of terminal output. The process owns unsent input. This isn't a transcript, scrollback archive or terminal-memory checkpoint: Stop ends the process. Workspace labels in supported terminal titles distinguish a **Draft** from **LIVE**. The title is a convenience, not a trusted identity check; review the host UUID and target before a write.

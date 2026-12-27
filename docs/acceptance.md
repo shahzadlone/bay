@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Structured Git readings (Partial).** Debug
+`097a5ffd045206d54b9f6613f3a75974bcb9716581789ebe3febc77ac6dc3cbd`.
+Local tracked GitHub fixture, initially clean and one commit ahead, then
+one untracked path. JSON counts and observation times agreed with the
+labels without exposing refs. The documented jq selection included an
+unborn repository and an unavailable Draft, excluded a non-repository.
+Plain PTY `git` distinguished a fresh reading from a failed inspection.
+No network request or evidence of remote freshness.
+
 **W4 · Git observation custody (Partial).** Linux debug
 `3d08b04ed11907eb655a8f530ac3937ff0dbb91711ef7c9dc47ae5149aede43b`.
 `git_observation_never_labels_a_held_or_recovering_tree_as_current`

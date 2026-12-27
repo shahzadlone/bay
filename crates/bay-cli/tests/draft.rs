@@ -309,6 +309,7 @@ fn unresolved_guest_record_keeps_host_files_out_of_service() {
     let plan = f.json(&["plan", "--git"]);
     assert_eq!(plan["phase"], "VM custody");
     assert_eq!(plan["git"], "guest holds latest files · stop to inspect");
+    assert_eq!(plan.get("git_report"), Some(&Value::Null));
     let compact = f.json(&["status", "--compact", "--git", "--json"]);
     assert_eq!(compact["git_state"], "guest_custody");
     assert!(compact["git"].is_null());
@@ -331,6 +332,57 @@ fn unresolved_guest_record_keeps_host_files_out_of_service() {
 }
 
 #[test]
+fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let project = ws.join("project");
+    let git = |args: &[&str]| {
+        assert!(
+            Command::new("/usr/bin/git")
+                .env_clear()
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .current_dir(&project)
+                .args(["-c", "user.name=Test", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    };
+    git(&["init", "-q", "--template=", "-b", "private-ref"]);
+    git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/example/private-url",
+    ]);
+    git(&["add", "."]);
+    git(&["commit", "--allow-empty", "-qm", "base"]);
+    git(&["update-ref", "refs/remotes/origin/private-ref", "HEAD"]);
+    git(&["branch", "-u", "origin/private-ref"]);
+    git(&["commit", "--allow-empty", "-qm", "ahead"]);
+    let plan = f.json(&["plan", "--git"]);
+    assert_eq!(plan["git_report"]["ahead"], 1);
+    assert_eq!(plan["git_report"]["dirty"], 0);
+    fs::write(project.join("private-path"), "changed").unwrap();
+    let list = f.json(&["list", "--git", "--json"]);
+    for row in [&list[0], &f.json(&["status", "--git", "--json"])] {
+        let report = &row["git_report"];
+        assert_eq!(
+            report,
+            &serde_json::json!({
+                "kind":"github", "tracking":"tracked", "source":"local",
+                "dirty":1, "ahead":1, "behind":0, "observed_at":row["git_observed_at"],
+            })
+        );
+        assert!(report["observed_at"].as_str().unwrap().ends_with('Z'));
+    }
+    assert!(f.json(&["plan"]).get("git_report").is_none());
+    assert!(f.json(&["list", "--json"])[0].get("git_report").is_none());
+}
+
+#[test]
 fn git_observation_never_labels_a_held_or_recovering_tree_as_current() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -348,6 +400,7 @@ fn git_observation_never_labels_a_held_or_recovering_tree_as_current() {
         std::os::unix::fs::symlink(ws.join("missing"), &path).unwrap();
         let row = f.json(&status);
         assert_eq!(row["git"], "unknown", "{marker}");
+        assert_eq!(row.get("git_report"), Some(&Value::Null));
         assert!(row["git_observed_at"].is_null());
         assert_eq!(f.json(&compact)["git_state"], "unavailable");
         assert_eq!(f.json(&["list", "--json", "--git"])[0]["git"], "unknown");

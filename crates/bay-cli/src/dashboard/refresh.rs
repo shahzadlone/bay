@@ -48,7 +48,7 @@ fn order(a: &Value, b: &Value) -> std::cmp::Ordering {
 impl Inventory {
     pub fn read(root: &Path) -> Result<Self> {
         let observed = Instant::now();
-        let mut items = rows(root, true, false, true)?;
+        let mut items = rows(root, true, false, true, false)?;
         items.sort_unstable_by(order);
         Ok(Self {
             git: (0..items.len()).map(|_| None).collect(),
