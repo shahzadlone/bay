@@ -133,14 +133,26 @@ impl<'root> Machine<'root> {
                 fs::remove_file(p)?;
             }
         }
-        let mut child = cmd.spawn()?;
+        let mut child = cmd.spawn().map_err(|err| {
+            Error::Refused(format!("Cannot start Q35 launcher ({err}). Check BAY_QEMU, execute permissions and the host loader."))
+        })?;
         drop(cmd);
         let outcome = (|| -> Result<()> {
             let deadline = Instant::now() + Duration::from_secs(8);
             while !self.dir.join("term").try_exists()? {
+                if let Some(status) = child.try_wait()? {
+                    let hint = if status.code() == Some(127) {
+                        "Check the launcher's shared libraries and trusted BAY_QEMU_LIB directory."
+                    } else {
+                        "Check KVM access and QEMU device and sandbox support."
+                    };
+                    return Err(Error::Refused(format!(
+                        "Q35 launcher exited before device initialization ({status}). {hint}"
+                    )));
+                }
                 require!(
-                    child.try_wait()?.is_none() && Instant::now() < deadline,
-                    "Q35 failed to initialize its devices"
+                    Instant::now() < deadline,
+                    "Q35 device initialization timed out after 8 seconds. Check host load and KVM availability."
                 );
                 thread::sleep(Duration::from_millis(20));
             }

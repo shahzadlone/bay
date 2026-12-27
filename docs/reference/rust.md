@@ -2840,6 +2840,15 @@ bay migrate --id demo --barrier fullvm --image "$boot_id" \
 
 Review the inventory and any startup review as above. Repeat with the required confirmations. Registration hashes the launcher, firmware, kernel and initramfs; it does not establish their provenance. Use `bay open demo` for the single shell and F6 to detach. `bay exec demo -- /bin/sh -c 'pwd; id'` runs a bounded noninteractive command (no stdin, stdout only). Use `bay stop demo` to power down, cold-read the disk, verify both trees and retire the disk. `emergency-stop` cuts power without claiming a checkpoint. Keep the boot files and matching launcher for recovery. No arbitrary OS images, passthrough devices, second shell, automatic harness or live memory transfer.
 
+**If startup fails:** a launcher that cannot start needs an executable
+and compatible host loader. An early exit with status 127 can mean a
+shared library is missing. Check `BAY_QEMU_LIB` against the trusted
+installation; never point it into the project. Other early exits can
+indicate unavailable KVM or unsupported devices. A timeout means the
+terminal socket did not appear within eight seconds. These are separate
+from a guest protocol or disk lease mismatch. Bay does not forward the
+launcher’s raw stderr.
+
 The guarded drill is `BAY_QEMU_BOOT="$lab/boot" python3 -I scripts/rust-vm.py --case qemu --bay target/release/bay`. It uses its own disposable registry and never opens `demo`.
 
 ### Independent offline VMs
