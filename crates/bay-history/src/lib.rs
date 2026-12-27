@@ -29,7 +29,9 @@ pub use restore::{
     selected_restore, undo_restore,
 };
 pub use store::{Page, PointFilter, RecentEvent, page, recent_events, try_reconcile};
-pub use store::{Point, SessionCapture, latest_session, session_bytes, verify_sessions};
+pub use store::{
+    Point, SessionCapture, latest_session, session_bytes, session_issue, verify_sessions,
+};
 
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::collections::{BTreeMap, BTreeSet};

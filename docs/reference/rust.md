@@ -497,6 +497,15 @@ Repeat a key to show all. Filters replace each other. Protection can move after 
 
 **What was saved most recently?** Next open reports conversation coverage from the newest retained index entry, not the protected checkpoint or the journal that will resume. Older indexes can say unknown. On a stopped Bay, `bay checkpoint list --latest` reads only that entry's manifest and returns one list row with its event, label and coverage. A newer files-only save does not inherit an older conversation. A missing newest manifest or pending cleanup is an error, not a reason to substitute an older save. This shortcut does not check other manifests or file data; use `bay checkpoint verify --all` before relying on the history.
 
+**Missing checkpoint output?** If stdout fails after a confirmed save,
+Stop or Reset, read stderr for the committed result. Open
+`bay -i --id UUID` and press **h** for History. When stopped, use
+`bay checkpoint list --id UUID` rather than repeating a save: another
+manual save can expire an older point even with the same label and files.
+Stop can report `no new checkpoint` when configured not to capture.
+If the conversation coverage warning says unavailable, check that exact
+ID, not whichever point is newest now.
+
 **Missing Restore output?** Restore and its Undo each create a separate
 receipt when files change. If stdout fails after commit, stderr gives
 the new receipt and exact Undo preview. If both streams were lost, check

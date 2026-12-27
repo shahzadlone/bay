@@ -423,13 +423,23 @@ pub(crate) struct CaptureOptions {
     pub confirm: Option<String>,
 }
 
+pub(crate) fn history_result(cfg: &Config, result: &str, action: &str) -> Result<()> {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{result}").and_then(|()| out.flush()).map_err(|_| {
+        Error::Refused(format!(
+            "{action} committed but output failed. Result: {result}. Do not repeat. Open bay -i --id {0} and press h for History. When stopped: bay checkpoint list --id {0}",
+            cfg.id
+        ))
+    })
+}
+
 fn capture_command(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     use clap::Parser;
     let opts = CaptureOptions::try_parse_from(args).map_err(|e| Error::Refused(e.to_string()))?;
     let result = capture_review(ws, cfg, &opts)?;
     if let Some(id) = result.as_str() {
-        println!("{id}");
-        Ok(())
+        history_result(cfg, id, "Checkpoint")
     } else {
         output(&result)
     }
@@ -790,10 +800,15 @@ fn reset_history(ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
         require!(reply == "reset", "history reset cancelled");
         reset_commit(ws, cfg, &id)?
     };
-    println!("Created a new protected Beginning. Workspace files unchanged.");
-    println!("{}", reset_result(&result));
     after_save(&ws.join("history"));
-    Ok(())
+    history_result(
+        cfg,
+        &format!(
+            "Created a new protected Beginning. Workspace files unchanged.\n{}",
+            reset_result(&result)
+        ),
+        "History reset",
+    )
 }
 
 fn reset_source<'a>(
@@ -1114,9 +1129,9 @@ fn history_page(ws: &Path, args: &[String]) -> Result<()> {
 fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let retain = cfg.checkpoints.limit();
     match args {
-        []=>println!("{}",automatic::save(ws,cfg,"manual",None,None)?),
+        []=>return history_result(cfg,&automatic::save(ws,cfg,"manual",None,None)?,"Checkpoint"),
         [cmd,..] if cmd=="create"=>return capture_command(ws,cfg,args),
-        [flag,label] if flag=="--label"=>println!("{}",automatic::save(ws,cfg,"manual",Some(label),None)?),
+        [flag,label] if flag=="--label"=>return history_result(cfg,&automatic::save(ws,cfg,"manual",Some(label),None)?,"Checkpoint"),
         [cmd] if cmd=="list"=>return output(&bay_history::list(ws)?),
         [cmd,flag] if cmd=="list" && flag=="--latest"=>return output(&[bay_history::latest_point(ws)?]),
         [cmd,flag,rest @ ..] if cmd=="list" && flag=="--limit"=>return history_page(ws,rest),

@@ -606,13 +606,14 @@ impl<'a> Custody<'a> {
         if reset {
             let result =
                 bay_history::reset_with_session(ws, host, &review, &operation, &encrypted)?;
-            println!("origin");
             use std::io::Write;
             let _ = writeln!(
                 std::io::stderr().lock(),
                 "{}",
                 actions::reset_result(&result)
             );
+            actions::after_save(&folder);
+            actions::history_result(cfg, "origin", "History reset")
         } else {
             let point = bay_history::save_session(
                 ws,
@@ -623,10 +624,9 @@ impl<'a> Custody<'a> {
                 cfg.checkpoints.limit(),
                 &encrypted,
             )?;
-            println!("{point}");
+            actions::after_save(&folder);
+            actions::history_result(cfg, &point, "Checkpoint")
         }
-        actions::after_save(&folder);
-        Ok(())
     }
 }
 

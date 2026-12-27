@@ -324,6 +324,12 @@ pub fn page(
     })
 }
 
+/// Read coverage for the acknowledged point, not a later save by another client.
+pub fn session_issue(ws: &Path, id: &str) -> Result<Option<String>> {
+    let store = Store::try_settled(ws)?;
+    Ok(store.load(store.state.locate(id)?)?.session_issue)
+}
+
 /// Return a count and at most five retained events under one nonblocking lock.
 pub fn recent_events(ws: &Path) -> Result<(usize, Vec<RecentEvent>)> {
     let store = Store::open(ws, FlockOperation::NonBlockingLockShared)?;

@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D2 · Checkpoint output loss (Partial).** Linux debug
+`672068a4d6f26d4376c96589d28083e08f2763e7fbeac5f0c2ea7cc02f8a64bf`.
+In a disposable Process Draft, redirect stdout to `/dev/full` for plain,
+labelled, paired and running saves, Reset and Stop with a checkpoint.
+Compare each stderr result to History. Before Stop, `bay -i --id UUID`
+then **h** showed the running save's ID and label in a PTY. Explicit
+Pi-format conversation Create and Reset retained verifiable encrypted
+sessions. `scripts/rust-stop-race.py` passed lost replies, no-save Stop
+and rejection of missing, malformed and stale receipts. Not a model run.
+
 **D2/D5 · Restore receipt loss (Partial).** Linux debug
 `e08821aaceed31a13a9c50120547facbf04e8febdd3f64022ff79c82f184105d`.
 `lost_restore_output` redirected selected Restore, unchanged Restore
