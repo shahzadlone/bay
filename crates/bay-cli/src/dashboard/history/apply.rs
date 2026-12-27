@@ -1,3 +1,4 @@
+mod batch;
 mod picker;
 
 use super::{current, recovery};
@@ -18,6 +19,7 @@ use std::{
 enum Decision {
     Confirm,
     Resolve(char),
+    Mark(bay_reconcile::BatchChoice),
     Cancel,
 }
 
@@ -74,13 +76,25 @@ fn show_diff(size: (u16, u16), absorb: bool, merged: bool, text: &str) -> Result
 
 type LoadDiff<'review> = dyn Fn() -> Result<String> + 'review;
 
+#[derive(Clone, Copy)]
+enum Stage<'a> {
+    Single(&'a bay_reconcile::FileReview),
+    File(&'a bay_reconcile::BatchFile<'a>),
+    Summary,
+}
+
 fn approve(
     lines: &[String],
-    plan: &bay_reconcile::FileReview,
+    stage: Stage<'_>,
     absorb: bool,
     preview_only: bool,
-    diff: &LoadDiff<'_>,
+    diff: Option<&LoadDiff<'_>>,
 ) -> Result<Decision> {
+    let resolved = match stage {
+        Stage::Summary => true,
+        Stage::Single(plan) => plan.plan_id.is_some(),
+        Stage::File(_) => false,
+    };
     let size @ (width, height) = terminal::size()?;
     require!(
         width >= 60 && height >= 12,
@@ -127,7 +141,7 @@ fn approve(
         let last = page + 1 == pages.len();
         let prompt = if !last {
             "Page Down to review more"
-        } else if plan.plan_id.is_some() {
+        } else if resolved {
             if preview_only {
                 "Enter show command (no write)"
             } else if absorb {
@@ -135,17 +149,27 @@ fn approve(
             } else {
                 "A confirm Apply to HOST"
             }
-        } else if plan.can_keep_both {
-            "No write. k Keep both / r Resolve"
-        } else if plan.can_resolve {
-            "No write. r Resolve"
         } else {
-            "No write. Resolve edits separately."
+            match stage {
+                Stage::File(file) if file.deletion && file.conflict => {
+                    "D Delete / p Keep destination"
+                }
+                Stage::File(file) if file.deletion => "D Accept deletion",
+                Stage::File(file) if file.conflict => "s Use source / p Keep destination",
+                Stage::File(_) => "Enter include change",
+                Stage::Single(plan) if plan.can_keep_both => "No write. k Keep both / r Resolve",
+                Stage::Single(plan) if plan.can_resolve => "No write. r Resolve",
+                _ => "No write. Resolve edits separately.",
+            }
         };
-        if last && plan.plan_id.is_some() && !super::fresh_confirmation()? {
+        if last && (resolved || matches!(stage, Stage::File(_))) && !super::fresh_confirmation()? {
             return Ok(Decision::Cancel);
         }
-        writeln!(out, " d Diff (may reveal secrets) / i Toggle hashes + ID\r")?;
+        if diff.is_some() {
+            writeln!(out, " d Diff (may reveal secrets) / i Toggle hashes + ID\r")?;
+        } else {
+            writeln!(out, " Review all marked paths / i Toggle hashes + ID\r")?;
+        }
         write!(out, " {prompt} / Esc cancels")?;
         {
             let mut terminal = io::stdout().lock();
@@ -159,25 +183,29 @@ fn approve(
                 expanded = !expanded;
                 page = 0;
             }
-            Some(KeyCode::Char('d')) => {
-                if !show_diff(size, absorb, plan.merged.is_some(), &diff()?)? {
+            Some(KeyCode::Char('d')) if diff.is_some() => {
+                let merged = matches!(stage, Stage::Single(plan) if plan.merged.is_some());
+                if !show_diff(size, absorb, merged, &diff.unwrap()()?)? {
                     return Ok(Decision::Cancel);
                 }
             }
-            Some(KeyCode::Char('k')) if last && plan.can_keep_both => {
-                return Ok(Decision::Resolve('k'));
+            Some(key) if last && !resolved => {
+                return match stage {
+                    Stage::Single(plan) if key == KeyCode::Char('k') && plan.can_keep_both => {
+                        Ok(Decision::Resolve('k'))
+                    }
+                    Stage::Single(plan) if key == KeyCode::Char('r') && plan.can_resolve => {
+                        resolve(size, plan, absorb)
+                    }
+                    Stage::File(file) => Ok(batch::choice(key, file)),
+                    _ => Ok(Decision::Cancel),
+                };
             }
-            Some(KeyCode::Char('r')) if last && plan.can_resolve => {
-                return resolve(size, plan, absorb);
-            }
-            Some(KeyCode::Enter) if preview_only && last && plan.plan_id.is_some() => {
+            Some(KeyCode::Enter) if preview_only && last && resolved => {
                 return Ok(Decision::Confirm);
             }
             Some(KeyCode::Char(key))
-                if !preview_only
-                    && last
-                    && plan.plan_id.is_some()
-                    && key == if absorb { 'B' } else { 'A' } =>
+                if !preview_only && last && resolved && key == if absorb { 'B' } else { 'A' } =>
             {
                 return Ok(Decision::Confirm);
             }
@@ -324,8 +352,8 @@ fn transfer(
         }
         Ok::<_, Error>(guard)
     };
-    let path = if let Intent::Resolve(Some(path)) = intent {
-        path.to_owned()
+    let mut paths = if let Intent::Resolve(Some(path)) = intent {
+        vec![path.to_owned()]
     } else {
         let paths = {
             let _guard = guard()?;
@@ -345,95 +373,115 @@ fn transfer(
         } else {
             effect
         };
-        let Some(path) = picker::choose(title, effect, paths)? else {
+        let Some(paths) = picker::choose(title, effect, paths)? else {
             return Ok(" Cancelled".into());
         };
-        path
+        paths
     };
-    let mut plan = {
-        let _guard = guard()?;
-        if preview_only {
-            let Some(conflict) =
-                bay_reconcile::review_conflict(ws, host, source, path.clone(), &policy)?
-            else {
-                return Ok("No conflict or independent destination edit for this path.".into());
-            };
-            conflict
-        } else {
-            bay_reconcile::review_file(ws, host, source, path.clone(), &policy)?
-        }
-    };
-    let decide = |lines: &[String], plan: &bay_reconcile::FileReview| {
-        approve(lines, plan, absorb, preview_only, &|| {
+    let id = if paths.len() > 1 {
+        let review = {
             let _guard = guard()?;
-            Ok(plan.diff(ws, &policy)?)
-        })
-    };
-    let mut lines = details(cfg.id, source, host, &path, &plan);
-    let shared = actions::shared_source_warning(root, &cfg);
-    if let Some(warning) = &shared {
-        lines.push(warning.clone());
-    }
-    if plan.plan_id.is_none() {
-        let side = if absorb { "DRAFT" } else { "HOST" };
-        let (choice, explanation) = match decide(&lines, &plan)? {
-            Decision::Resolve('p') => return Ok(" Kept destination. No changes applied".into()),
-            Decision::Resolve('k') => {
-                let Some(name) = recovery::prompt(
-                    "Keep both - leave the original unchanged",
-                    effect,
-                    "Unused project-relative sibling path",
-                )?
-                else {
-                    return Ok(" Cancelled".into());
-                };
-                let note = format!(
-                    "Keep original. Add incoming file to {side}: {}",
-                    name.escape_default()
-                );
-                (Resolution::Both(name), note)
-            }
-            Decision::Resolve('m') => {
-                let Some(dir) = recovery::prompt(
-                    "Manual merge - private directory (0700)",
-                    "Outside both trees: base and result files",
-                    "Absolute directory path",
-                )?
-                else {
-                    return Ok(" Cancelled".into());
-                };
-                let note = format!("Use staged result on {side} only: {}", dir.escape_default());
-                (Resolution::Merge(dir.into()), note)
-            }
-            Decision::Resolve('D') => (
-                Resolution::Source,
-                format!("DELETE independent file on {side}. Source absent."),
-            ),
-            Decision::Resolve('s') => (
-                Resolution::Source,
-                format!("Use source. Discard independent changes on {side}."),
-            ),
-            _ => return Ok(" No changes applied".into()),
+            bay_reconcile::BatchReview::begin(ws, host, source, paths, &policy)?
         };
-        {
+        let Some(id) = batch::review(root, review, &policy, source, preview_only, &guard)? else {
+            return Ok(" Cancelled. No files transferred.".into());
+        };
+        id
+    } else {
+        let path = paths.pop().unwrap();
+        let mut plan = {
             let _guard = guard()?;
-            plan = plan.resolve(ws, choice, &policy)?;
+            if preview_only {
+                let Some(conflict) =
+                    bay_reconcile::review_conflict(ws, host, source, path.clone(), &policy)?
+                else {
+                    return Ok("No conflict or independent destination edit for this path.".into());
+                };
+                conflict
+            } else {
+                bay_reconcile::review_file(ws, host, source, path.clone(), &policy)?
+            }
+        };
+        let decide = |lines: &[String], plan: &bay_reconcile::FileReview| {
+            approve(
+                lines,
+                Stage::Single(plan),
+                absorb,
+                preview_only,
+                Some(&|| {
+                    let _guard = guard()?;
+                    Ok(plan.diff(ws, &policy)?)
+                }),
+            )
+        };
+        let mut lines = details(cfg.id, source, host, &path, &plan);
+        let shared = actions::shared_source_warning(root, &cfg);
+        if let Some(warning) = &shared {
+            lines.push(warning.clone());
         }
-        lines = details(cfg.id, source, host, &path, &plan);
-        lines.extend(shared);
-        lines.push(explanation);
-    }
-    if let Some(impact) = plan.checkpoints() {
-        lines.extend(impact.notices());
-    }
-    let id = plan
-        .plan_id
-        .as_ref()
-        .ok_or_else(|| Error::Refused("No executable change".into()))?;
-    lines.push(format!("Review: {id}"));
-    if !matches!(decide(&lines, &plan)?, Decision::Confirm) {
-        return Ok(" Cancelled".into());
-    }
+        if plan.plan_id.is_none() {
+            let side = if absorb { "DRAFT" } else { "HOST" };
+            let (choice, explanation) = match decide(&lines, &plan)? {
+                Decision::Resolve('p') => return Ok(" Kept destination. No changes applied".into()),
+                Decision::Resolve('k') => {
+                    let Some(name) = recovery::prompt(
+                        "Keep both - leave the original unchanged",
+                        effect,
+                        "Unused project-relative sibling path",
+                    )?
+                    else {
+                        return Ok(" Cancelled".into());
+                    };
+                    let note = format!(
+                        "Keep original. Add incoming file to {side}: {}",
+                        name.escape_default()
+                    );
+                    (Resolution::Both(name), note)
+                }
+                Decision::Resolve('m') => {
+                    let Some(dir) = recovery::prompt(
+                        "Manual merge - private directory (0700)",
+                        "Outside both trees: base and result files",
+                        "Absolute directory path",
+                    )?
+                    else {
+                        return Ok(" Cancelled".into());
+                    };
+                    let note =
+                        format!("Use staged result on {side} only: {}", dir.escape_default());
+                    (Resolution::Merge(dir.into()), note)
+                }
+                Decision::Resolve('D') => (
+                    Resolution::Source,
+                    format!("DELETE independent file on {side}. Source absent."),
+                ),
+                Decision::Resolve('s') => (
+                    Resolution::Source,
+                    format!("Use source. Discard independent changes on {side}."),
+                ),
+                _ => return Ok(" No changes applied".into()),
+            };
+            {
+                let _guard = guard()?;
+                plan = plan.resolve(ws, choice, &policy)?;
+            }
+            lines = details(cfg.id, source, host, &path, &plan);
+            lines.extend(shared);
+            lines.push(explanation);
+        }
+        if let Some(impact) = plan.checkpoints() {
+            lines.extend(impact.notices());
+        }
+        let id = plan
+            .plan_id
+            .as_ref()
+            .ok_or_else(|| Error::Refused("No executable change".into()))?;
+        lines.push(format!("Review: {id}"));
+        if !matches!(decide(&lines, &plan)?, Decision::Confirm) {
+            return Ok(" Cancelled".into());
+        }
+        plan.plan_id.unwrap()
+    };
     if preview_only {
         return Ok(format!(
             "No files transferred. Only after reviewing the changes and stopping writers:\nbay {op} --id {} --confirm {id}",

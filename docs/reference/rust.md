@@ -282,6 +282,12 @@ In `bay -i`, select a stopped Draft with approved host exchange. Press **a** to 
 
 **Finding a file:** press **Ctrl-F** and type a case-sensitive substring. Only matching suggestions are selectable; an empty result does not turn your query into a file path. Press **Ctrl-F** again to clear the filter and return to exact entry. Use **Home/End**, **Page Up/Down** or the wheel to navigate. **Left/Right** steps through the escaped name when two long paths end the same way. Hover previews without changing the `>` selection; the first Enter while hovering another row returns to the selection. Click to select, then **Enter** for the full review.
 
+**Several files, one receipt.** Mark paths with **Ctrl-T** or right-click. `+` marks stay selected across filters. **Enter** reviews only the marked files, including marks hidden by a filter, in path order. For two or more files:
+
+1. Review each file. **Enter** includes an ordinary add or replacement. For independent edits choose **s** to use the source or **p** to preserve the destination. Only uppercase **D** selects a deletion. Use a single-file review for Keep both or a staged merge.
+2. Review the combined list, destination and checkpoint effects. **Esc** abandons the batch. No file is written during selection. If every choice preserves the destination, there is nothing to transfer.
+3. Confirm once with **A** or **B**. One receipt covers the writes, and one Undo reviews their reversal. Other programs can observe individual writes; stop outside writers first. Standalone `bay resolve` shows a command instead of executing it.
+
 - Compare the destination, sizes and modes, including any `absent` side. **i** toggles the exact hashes and review ID. **d** reveals an escaped local text comparison. It can expose secrets on the screen. `-` is the destination; `+` is incoming; `>` marks a wrapped continuation. **Enter** returns to review; **Esc** cancels.
 - Only uppercase **A** confirms Apply; only uppercase **B** confirms Absorb. The other direction's key cancels. A conflicting file stays untouched. A changed configuration or file invalidates the review. Use `bay undo RECEIPT -n` to review a reversal.
 - Wait for the final confirmation prompt. Bay cancels when input is already queued as it prepares to offer Apply, Absorb, Restore or Undo. Selecting a file, paging, toggling hashes or returning from a diff does not authorize a write.

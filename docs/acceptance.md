@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Marked Resolve (Partial).** Linux debug `b10e009e8bccd9e597cf2e9e46c7ee1249bfc215aa30a64934e93df42dde2d13`. 19 transfer and 13 focused Draft cases, `rust-palette.py` marked, narrow and guided exchange cases, `rust-workspaces.py --exchange-only`, CLI and reconcile Clippy and Dylint passed. Both directions combined ordinary changes, independent edits, skipped paths and an explicit deletion in one receipt and reversal. PTYs exercised marks across empty filters, a queued approval, drift, two saved files, an expired source and preview-only Resolve. Sibling and staged merge decisions remain single-file operations.
+
 **D5 · Emergency withdrawal (Partial).** Linux debug `7095f86bda080c9d28dc4a85da144e241a287c842beeb71537315d97549f7bb5`. Three Draft and two adapter cases plus CLI Clippy and Dylint passed. With a regular or dangling guest record, Process `emergency-stop ID --revoke` reported unverified shutdown and still removed the selected routes. The record and another workspace’s routes stayed intact.
 
 **D5 · Damaged guest record (Partial).** Linux debug `1b5c9595cf8dd3dbe479e4c1a0f1cc411711ac650cb3bd89e5f47e7027d9d03b`. Nine Draft, four adapter and four CLI unit tests plus CLI Clippy and Dylint passed. A dangling guest record suppressed host working-tree observations and blocked cold operations; VM configuration fixtures preserved the damaged record on Start and Stop. No live VM or physical handoff tested here.

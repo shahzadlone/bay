@@ -5,6 +5,7 @@ use crossterm::event::{Event, KeyEventKind, KeyModifiers, MouseButton, MouseEven
 struct Picker {
     size: (u16, u16),
     paths: Vec<String>,
+    marked: std::collections::BTreeSet<usize>,
     matches: Vec<usize>,
     filtering: bool,
     input: String,
@@ -81,10 +82,18 @@ impl Picker {
             let prefix = if skip == 0 { "" } else { "..." };
             writeln!(out, " {field}: {prefix}{}\r", &input[skip..])?;
         }
-        writeln!(
-            out,
-            " Up/Down or click selects / Enter previews / Esc cancels\r"
-        )?;
+        if self.marked.is_empty() {
+            writeln!(
+                out,
+                " Up/Down or click / Ctrl-T mark / Enter previews / Esc\r"
+            )?;
+        } else {
+            writeln!(
+                out,
+                " {} marked / Ctrl-T toggle / Enter review marks / Esc\r",
+                self.marked.len()
+            )?;
+        }
         let room = usize::from(width - 4);
         let count = self.count();
         if self.filtering && count == 0 {
@@ -101,11 +110,21 @@ impl Picker {
             } else {
                 ' '
             };
-            let path = self.paths[self.index(i)].escape_default().to_string();
-            if path.len() > room {
-                writeln!(out, " {mark} ...{}\r", &path[path.len() - (room - 3)..])?;
+            let index = self.index(i);
+            let checked = if self.marked.contains(&index) {
+                '+'
             } else {
-                writeln!(out, " {mark} {path}\r")?;
+                ' '
+            };
+            let path = self.paths[index].escape_default().to_string();
+            if path.len() > room {
+                writeln!(
+                    out,
+                    "{checked}{mark} ...{}\r",
+                    &path[path.len() - (room - 3)..]
+                )?;
+            } else {
+                writeln!(out, "{checked}{mark} {path}\r")?;
             }
         }
         if count > 0 {
@@ -127,6 +146,16 @@ impl Picker {
             write!(out, "\r\n {}", &path[start..(start + room).min(path.len())])?;
         }
         Ok(out.flush()?)
+    }
+
+    fn toggle(&mut self) {
+        if self.count() == 0 || (!self.filtering && !self.input.is_empty()) {
+            return;
+        }
+        let index = self.index(self.selected);
+        if !self.marked.remove(&index) {
+            self.marked.insert(index);
+        }
     }
 
     fn key(&mut self) -> Result<KeyCode> {
@@ -152,9 +181,14 @@ impl Picker {
                             }
                             self.hover = hover;
                         }
-                        MouseEventKind::Down(MouseButton::Left) if at.is_some() => {
+                        MouseEventKind::Down(button @ (MouseButton::Left | MouseButton::Right))
+                            if at.is_some() =>
+                        {
                             self.selected = at.unwrap();
                             self.hover = None;
+                            if button == MouseButton::Right {
+                                self.toggle();
+                            }
                         }
                         MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if at.is_some() => {
                             self.hover = None;
@@ -181,6 +215,15 @@ impl Picker {
                         self.filter();
                         return Ok(KeyCode::Null);
                     }
+                    if key.code == KeyCode::Char('t')
+                        && key.modifiers == KeyModifiers::CONTROL
+                        && !self.overflow
+                    {
+                        if self.hover.take().is_none() {
+                            self.toggle();
+                        }
+                        return Ok(KeyCode::Null);
+                    }
                     if !(key.modifiers - KeyModifiers::SHIFT).is_empty() {
                         return Ok(KeyCode::Esc);
                     }
@@ -200,7 +243,7 @@ impl Picker {
         }
     }
 
-    fn pick(mut self, title: &str, effect: &str) -> Result<Option<String>> {
+    fn pick(mut self, title: &str, effect: &str) -> Result<Option<Vec<String>>> {
         let _pointer = Pointer::capture()?;
         loop {
             self.draw(title, effect)?;
@@ -210,11 +253,19 @@ impl Picker {
                 KeyCode::Esc => return Ok(None),
                 KeyCode::Enter if self.overflow => return Ok(None),
                 KeyCode::Enter if !self.filtering && !self.input.is_empty() => {
-                    return Ok(Some(self.input));
+                    return Ok(Some(vec![self.input]));
+                }
+                KeyCode::Enter if !self.marked.is_empty() => {
+                    return Ok(Some(
+                        self.marked
+                            .into_iter()
+                            .map(|i| std::mem::take(&mut self.paths[i]))
+                            .collect(),
+                    ));
                 }
                 KeyCode::Enter if self.count() > 0 => {
                     let i = self.index(self.selected);
-                    return Ok(Some(self.paths.swap_remove(i)));
+                    return Ok(Some(vec![self.paths.swap_remove(i)]));
                 }
                 KeyCode::Home => self.selected = 0,
                 KeyCode::End => self.selected = last,
@@ -228,7 +279,9 @@ impl Picker {
                     self.input.pop();
                     self.filter();
                 }
-                KeyCode::Char(c) if !c.is_control() => {
+                KeyCode::Char(c)
+                    if !c.is_control() && (self.marked.is_empty() || self.filtering) =>
+                {
                     self.overflow |= self.input.len() + c.len_utf8() > 4096;
                     if !self.overflow {
                         self.input.push(c);
@@ -248,7 +301,7 @@ pub(super) fn choose(
     title: &str,
     effect: &str,
     paths: bay_reconcile::Result<Vec<String>>,
-) -> Result<Option<String>> {
+) -> Result<Option<Vec<String>>> {
     // An unrelated unsafe file can prevent inventory. Exact review still
     // checks the selected path independently.
     let paths = match paths {
@@ -258,14 +311,16 @@ pub(super) fn choose(
                 title,
                 effect,
                 "No changed paths. Project-relative path",
-            );
+            )
+            .map(|answer| answer.map(|path| vec![path]));
         }
         Err(bay_reconcile::Error::Inventory(_)) => {
             return super::recovery::prompt(
                 title,
                 effect,
                 "List unavailable. Project-relative path",
-            );
+            )
+            .map(|answer| answer.map(|path| vec![path]));
         }
         Err(e) => return Err(e.into()),
     };
@@ -277,6 +332,7 @@ pub(super) fn choose(
     Picker {
         size,
         paths,
+        marked: Default::default(),
         matches: Vec::new(),
         filtering: false,
         input: String::new(),

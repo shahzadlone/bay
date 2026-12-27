@@ -567,6 +567,130 @@ def guided_resolve(bay, base, env, run):
     print('Guided Resolve: both directions, exact scope, inspection holds and separate confirmation passed')
 
 
+def marked_exchange(bay, base, env, run):
+    for key, destination in ((b'a', b'HOST'), (b'b', b'DRAFT')):
+        source = base / ('marked-' + key.decode())
+        source.mkdir()
+        for name in ('replace', 'remove', 'keep', 'take'):
+            (source / name).write_text('initial\n')
+        ident = run('enroll', source.name, '--from', source, '--allow-exchange', '--quiesced', '--yes')
+        ws = base / 'state/workspaces' / ident.decode()
+        incoming, target = (ws / 'project', source) if key == b'a' else (source, ws / 'project')
+        for name in ('keep', 'take'):
+            (target / name).write_text('local\n')
+            (incoming / name).write_text('incoming\n')
+        (incoming / 'replace').write_text('replacement\n')
+        (incoming / 'remove').unlink()
+        (incoming / 'unmarked').write_text('excluded\n')
+
+        def snapshot():
+            return {path.name: path.read_bytes() for path in target.iterdir()}
+
+        def receipts():
+            return json.loads(run('exchange', 'receipts', '--id', ident))
+
+        before = snapshot()
+        guide = Console(bay, base, env, '--id', ident, command='resolve', size=(140, 40))
+        try:
+            guide.step(None, b'BAY / Resolve')
+            guide.step(key, b'Selected 1/2')
+            guide.step(b'\x14\x1b[B\x14', b'2 marked')
+            guide.step(ENTER, b'File 1 of 2', b'p Keep destination')
+            guide.step(b'p', b'File 2 of 2', b's Use source')
+            guide.step(b's', b'Enter show command (no write)')
+            guide.step(ENTER, b'--confirm ', ident)
+            assert guide.process.wait(3) == 0 and snapshot() == before and not receipts()
+        finally:
+            guide.abort()
+        ui = Console(bay, base, env, '--id', ident, size=(140, 40))
+        try:
+            ui.step(None, QUIT)
+
+            def mark():
+                ui.step(key, b'> keep', b'Ctrl-T mark')
+                ui.step(b'\x14', b'1 marked', b'+> keep')
+                ui.step(b'\x1b[<2;4;6M', b'2 marked', b'+> remove')
+                ui.step(b'\x06replace\x14', b'3 marked', b'+> replace')
+                ui.step(b'\x06\x06take\x14', b'4 marked', b'+> take')
+                ui.step(b'!', b'No matching changed paths', b'4 marked')
+                ui.step(ENTER, b'File 1 of 4', b'Conflict: keep', b'p Keep destination')
+                ui.step(b'p', b'File 2 of 4', b'D Accept deletion', b'Delete: remove')
+
+            def decide():
+                mark()
+                ui.step(b'D', b'File 3 of 4', b'Enter include change')
+                ui.step(b'd', b'Local text diff', b'+replacement')
+                ui.step(ENTER, b'Enter include change')
+                ui.step(ENTER, b'File 4 of 4', b's Use source')
+
+            mark()
+            ui.step(b's', b'Cancelled')
+            decide()
+            ui.step(b's' + key.upper(), b'Cancelled')
+            assert snapshot() == before and not receipts()
+            decide()
+            ui.step(b's', b'Destination: ' + destination, b'4 marked files', b'DELETE destination: remove',
+                    b'Keep destination (no write): keep', b'Use source over independent edit: take',
+                    key.upper() + b' confirm ')
+            (target / 'keep').write_text('later\n')
+            ui.step(key.upper(), b'stale', QUIT)
+            (target / 'keep').write_bytes(before['keep'])
+            assert snapshot() == before and not receipts()
+            decide()
+            ui.step(b's', key.upper() + b' confirm ')
+            ui.step(key.upper(), b'Receipt:', QUIT)
+            assert snapshot() == {'keep': b'local\n', 'take': b'incoming\n', 'replace': b'replacement\n'}
+            log = receipts()
+            assert len(log) == 1 and log[0]['writes'] == 3
+            ui.step(b'e', b'Exchange receipts')
+            ui.step(b'u', b'U confirm')
+            ui.step(b'U', b'Undo committed')
+            assert snapshot() == before and len(receipts()) == 2
+        finally:
+            ui.abort()
+    host = base / 'marked-saved'
+    host.mkdir()
+    ident = run('enroll', host.name, '--from', host, '--allow-exchange', '--quiesced', '--yes')
+    project = base / 'state/workspaces' / ident.decode() / 'project'
+    for name in ('one', 'two'):
+        (project / name).write_text('saved')
+    saved = run('checkpoint', '--id', ident)
+    (project / 'two').write_text('newer')
+    ui = Console(bay, base, env, '--id', ident, size=(140, 40))
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'h', b'BAY / History', saved)
+        ui.step(b'a', b'Changed paths (2)')
+        ui.step(b'\x14\x1b[B\x14', b'2 marked')
+        ui.step(ENTER, b'Checkpoint ' + saved, b'File 1 of 2')
+        ui.step(ENTER, b'File 2 of 2')
+        ui.step(ENTER, b'2 marked files', b'A confirm Apply')
+        ui.step(b'A', b'Receipt:')
+        assert (project / 'two').read_text() == 'newer'
+        assert all((host / name).read_text() == 'saved' for name in ('one', 'two'))
+        ui.step(ESC, QUIT)
+        for name in ('one', 'two'):
+            (project / name).write_text('next version')
+        second = run('checkpoint', '--id', ident)
+        ui.step(b'h', b'BAY / History', second)
+        ui.step(b'a', b'Changed paths (2)')
+        ui.step(b'\x14\x1b[B\x14', b'2 marked')
+        ui.step(ENTER, b'Checkpoint ' + second, b'File 1 of 2')
+        ui.step(ENTER, b'File 2 of 2')
+        ui.step(ENTER, b'2 marked files', b'A confirm Apply')
+        for n in range(3):
+            (project / 'one').write_text(str(n))
+            run('checkpoint', '--id', ident)
+        remaining = [row['id'].encode() for row in json.loads(run('checkpoint', 'list', '--id', ident))]
+        assert second not in remaining, (second, remaining)
+        ui.step(b'A', b'Apply failed')
+        assert all((host / name).read_text() == 'saved' for name in ('one', 'two'))
+        assert len(json.loads(run('exchange', 'receipts', '--id', ident))) == 1
+    finally:
+        ui.abort()
+    print('Marked exchange: filter, mouse, conflict, deletion, fresh review, drift, Undo and guided preview passed')
+
+
 def narrow_exchange(bay, base, env, run):
     for key, destination, message in ((b'a', b'HOST', b'Applied to host'), (b'b', b'DRAFT', b'Absorbed into Draft')):
         source = base / ('exchange-' + key.decode() * 80)
@@ -1776,6 +1900,7 @@ def exercise(bay, base):
     mixed_history(bay, base, env, run)
     narrow_recovery(bay, base, env, run)
     guided_resolve(bay, base, env, run)
+    marked_exchange(bay, base, env, run)
     narrow_exchange(bay, base, env, run)
     history_pages(bay, base, env, run)
     protection_change(bay, base, env, run)
