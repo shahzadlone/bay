@@ -232,6 +232,20 @@ def history_pages(bay, base, env, run):
         ui.resize(60, 12)
         ui.step(b'?', b'BAY / Keys', b'Esc back', b'1/')
         assert b'\x1b[?1003h' in ui.captured
+        ui.step(b'/HOST NOT FOUND\r', b'No match in this panel', b'1/')
+        ui.step(b'/JuMp to the first/last match\r', b'Match', b'>j/k or arrows')
+        ui.step(b'/workspace\r', b'Match', b'>j/k or arrows')
+        ui.step(b'n', b'Match', b'--herdr-workspace')
+        ui.step(b'N', b'Match', b'>j/k or arrows')
+        ui.step(b'\x0e', b'Match', b'>j/k or arrows')
+        ui.step(b'/', b'Find in panel')
+        ui.step(b'\x1b[200~J\r\x1b[201~', b'BAY / Keys', b'>j/k or arrows')
+        ui.resize(60, 35)
+        ui.step(b'\x0e', b'--tmux-session', b'Cycle Draft')
+        ui.step(b'/Quitting\r', b'Match', b'>q   Leave the library')
+        ui.resize(60, 12)
+        ui.step(b'\x0e', b'Match', b'>q   Leave the library', BACK)
+        ui.step(b'\x1b[H', b'BAY / Keys', b'1/')
         ui.quiet(b'\x1b[<35;6;5M\x1b[<0;6;5M\x1b[<64;6;4M\x1b[<65;6;1M\x1b[<65;6;11M')
         ui.step(b'\x1b[<65;6;4M', b'Esc back', b' 2/')
         ui.step(b'\x1b[<64;6;4M', b'Esc back', b' 1/')
@@ -1237,6 +1251,8 @@ def mixed_history(bay, base, env, run):
         frame = panel.step(b'p', b'bay entry verify --id ' + ident, b'Last turn: outcome unknown', BACK)
         assert neighbor not in frame and b'private-prefix' not in frame and b'private-503' not in frame
         assert b'J journal' in frame and b'Recorded stop reason:' not in frame
+        search = panel.step(b'/J-no-such-journal\r', b'BAY / Next open', b'No match', b'J journal')
+        assert b'Current journal' not in search and b'Recorded stop reason:' not in search
         frame = panel.step(b'J', b'Next open / Current journal', sid.encode(),
                            b'Recorded stop reason: error', b'Saved: no checkpoint made', BACK)
         assert b'private-' not in frame and neighbor not in frame

@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W4b · Read-only panel search (Partial).** Linux debug
+`41532467824ece3d6809005b11cf5372fbb9b6fb77f7847a7b40ce36df02ba9c`.
+`rust-console.py` and `rust-palette.py` History pages and mixed History:
+search spanned a wrapped phrase, moved forward and back, kept the final
+match visible after 60×35 → 60×12, and rejected paste. Typing `J` in a
+Next open query did not inspect the journal; an explicit `J` still did.
+This covers text panels, not interactive approval pages.
+
 **W4b · History action picker (Partial).** Linux debug
 `aa4f6936818f0fcbdc5cbfecbc56c4aa08c78875360824d14dbe6624617807af`.
 `rust-console.py` and `rust-palette.py` History pages, independent

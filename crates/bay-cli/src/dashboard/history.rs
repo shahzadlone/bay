@@ -5,7 +5,7 @@ pub(super) use conversation::confirm_pages;
 mod recovery;
 mod reset;
 mod save;
-pub(super) use recovery::prompt;
+pub(super) use recovery::{input, prompt};
 
 pub(super) fn label() -> Result<Option<String>> {
     recovery::prompt(

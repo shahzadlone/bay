@@ -1491,6 +1491,12 @@ In `bay -i`, **S** previews the configured Stop behavior, **C** requests one Sto
 
 In scrollable read-only panels such as **?** (Keys) and **p** (Next open), wheel over the text or use **j/k**, arrows, Page Up/Down and Home/End. Clicking does not activate anything. **Esc** returns. Below 40×7, enlarge the pane to continue.
 
+At 60 columns or wider, press **/** to search the panel, then
+**n** or **N** for the next or previous matching row. Search wraps
+around, ignores ASCII case and can span a soft line break. **>**
+marks the matching row. Bay searches only the text already prepared
+for this panel. It does not open a journal or inspect hidden fields.
+
 If your multiplexer hides window titles, use `bay status --id UUID --compact` in a trusted host pane for a one-line indicator such as `amber / Draft | process | detached`. `LIVE` means edits reach the original immediately. Add `--git` for a local observation, not a fetch. Bind the command to the UUID, not the mutable name, and treat the output as text, never a shell command. It doesn't attach a client, prove pane ownership or approve an operation.
 
 The text indicator adds `settings pending`, `settings unavailable` or

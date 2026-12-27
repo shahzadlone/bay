@@ -193,7 +193,10 @@ pub(in crate::dashboard) fn prompt(
     input(terminal::size()?, &heading)
 }
 
-pub(super) fn input((width, height): (u16, u16), heading: &str) -> Result<Option<String>> {
+pub(in crate::dashboard) fn input(
+    (width, height): (u16, u16),
+    heading: &str,
+) -> Result<Option<String>> {
     require!(
         width >= 60 && height >= 6,
         "Enlarge terminal for text entry"

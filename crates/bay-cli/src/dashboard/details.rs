@@ -918,24 +918,78 @@ pub(super) fn read_page(title: &str, content: &str, journal: bool) -> Result<boo
     page(title, content, journal.then_some(('J', "J journal")))
 }
 
+#[derive(Default)]
+struct Find {
+    query: String,
+    hit: Option<usize>,
+    notice: &'static str,
+}
+
+impl Find {
+    // Each wrapped line borrows a slice of the original panel. Include enough
+    // following bytes to match a word split across rows, but count it only
+    // on the row where it starts. A typed query cannot contain a newline.
+    fn seek(&mut self, content: &str, lines: &[&str], offset: &mut usize, key: char) {
+        if self.query.is_empty() {
+            self.notice = "Press / to find text";
+            return;
+        }
+        let query = self.query.as_bytes();
+        let first = self.hit.unwrap_or(*offset);
+        let total = lines.len();
+        let advance = usize::from(key == 'n' && self.hit.is_some());
+        self.hit = (0..total)
+            .map(|step| {
+                if key == 'N' {
+                    (first + total - 1 - step) % total
+                } else {
+                    (first + step + advance) % total
+                }
+            })
+            .find(|&row| {
+                let line = lines[row];
+                let start = line.as_ptr().addr() - content.as_ptr().addr();
+                let end = (start + line.len() + query.len() - 1).min(content.len());
+                content.as_bytes()[start..end]
+                    .windows(query.len())
+                    .any(|part| part.eq_ignore_ascii_case(query))
+            });
+        if let Some(row) = self.hit {
+            *offset = row;
+            self.notice = "Match · n next / N previous";
+        } else {
+            self.notice = "No match in this panel";
+        }
+    }
+
+    fn clear_hit(&mut self) {
+        self.hit = None;
+        self.notice = "";
+    }
+}
+
 fn page(title: &str, content: &str, action: Option<(char, &str)>) -> Result<bool> {
     let mut offset = 0usize;
     let mut lines = Vec::new();
     let mut wrapped_at = 0;
     let mut pointer = None;
+    let mut search = Find::default();
     loop {
         let (cols, rows) = terminal::size()?;
         let visible = cols >= 40 && rows >= 7;
         let width = usize::from(cols.saturating_sub(3)).max(1);
         let page = usize::from(rows.saturating_sub(4)).max(1);
         if visible && width != wrapped_at {
+            search.clear_hit();
             lines.clear();
             wrap(&mut lines, content, width);
             wrapped_at = width;
         }
         let end = lines.len().saturating_sub(page);
         if visible {
-            offset = offset.min(end);
+            // A taller pane may have clamped the last hit above the end.
+            // Re-anchor on the match when the height shrinks again.
+            offset = search.hit.unwrap_or(offset).min(end);
         }
         if !visible || end == 0 {
             pointer = None;
@@ -952,9 +1006,15 @@ fn page(title: &str, content: &str, action: Option<(char, &str)>) -> Result<bool
                 limit = usize::from(cols.saturating_sub(1))
             )?;
         } else {
-            writeln!(out, " BAY / {title}\r\n\r")?;
-            for line in lines.iter().skip(offset).take(page) {
-                writeln!(out, " {line}\r")?;
+            let notice = if search.notice.is_empty() && cols >= 60 {
+                "/ find"
+            } else {
+                search.notice
+            };
+            writeln!(out, " BAY / {title}\r\n {notice}\r")?;
+            for (row, line) in lines.iter().enumerate().skip(offset).take(page) {
+                let mark = if search.hit == Some(row) { '>' } else { ' ' };
+                writeln!(out, "{mark}{line}\r")?;
             }
             let hint = action.map_or("j/k scroll", |(_, hint)| hint);
             write!(out, " {hint} · Esc back · {}/{}", offset + 1, end + 1)?;
@@ -979,6 +1039,7 @@ fn page(title: &str, content: &str, action: Option<(char, &str)>) -> Result<bool
                     };
                     if next != offset {
                         if terminal::size()? == (cols, rows) {
+                            search.clear_hit();
                             offset = next;
                         }
                         break None;
@@ -1004,13 +1065,36 @@ fn page(title: &str, content: &str, action: Option<(char, &str)>) -> Result<bool
                 }
             }
             _ if terminal::size()? != (cols, rows) => continue,
+            KeyCode::Char(op @ ('/' | 'n' | 'N'))
+                if (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
+            {
+                if op == '/' {
+                    if cols < 60 {
+                        search.notice = "Enlarge to 60 columns to search";
+                        continue;
+                    }
+                    pointer = None;
+                    let Some(query) = super::history::input(
+                        (cols, rows),
+                        "BAY / Find in panel\nSearch displayed text. Enter finds. Esc cancels.",
+                    )?
+                    else {
+                        continue;
+                    };
+                    search.query = query;
+                    search.clear_hit();
+                }
+                search.seek(content, &lines, &mut offset, op);
+                continue;
+            }
             KeyCode::Up | KeyCode::Char('k') => offset = offset.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => offset += 1,
             KeyCode::PageUp => offset = offset.saturating_sub(page),
             KeyCode::PageDown => offset += page,
             KeyCode::Home => offset = 0,
             KeyCode::End => offset = end,
-            _ => (),
+            _ => continue,
         }
+        search.clear_hit();
     }
 }
