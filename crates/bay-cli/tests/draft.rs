@@ -5155,9 +5155,69 @@ fn recipe_bundle_rebuilds_without_original_store_and_checks_approval_and_destina
         fs::metadata(&out).unwrap().permissions().mode() & 0o777,
         0o700
     );
+    let manifest = out.join("tools.toml");
+    let expected = preview["review"]["manifest_sha256"].as_str().unwrap();
+    let verify = ["tool", "verify", "--bundle", path, "--sha256", expected];
+    let away = root.join("source-registry");
+    fs::rename(&f.root, &away).unwrap();
+    let verified = f.json(&verify);
+    assert_eq!(verified["verified_artifacts"], 1);
+    assert_eq!(verified["artifact_bytes"], bytes.len());
+    assert_eq!(verified["tools"], preview["review"]["recipe"]["tools"]);
+    let mut wrong = verify;
+    wrong[5] = pin;
+    f.bad(&wrong);
+    let extra = out.join("unexpected");
+    fs::write(&extra, "unreviewed").unwrap();
+    f.bad(&verify);
+    fs::remove_file(&extra).unwrap();
+    let saved = fs::read(&manifest).unwrap();
+    fs::write(&manifest, [saved.as_slice(), b"\n"].concat()).unwrap();
+    f.bad(&verify);
+    let mut recipe: toml::Table = toml::from_str(std::str::from_utf8(&saved).unwrap()).unwrap();
+    let check_barrier = |recipe: &toml::Table, supported| {
+        use sha2::{Digest, Sha256};
+        let text = toml::to_string(recipe).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&text));
+        fs::write(&manifest, text).unwrap();
+        let response = f.run(&["tool", "verify", "--bundle", path, "--sha256", &digest]);
+        assert_eq!(response.status.success(), supported, "{recipe:?}");
+    };
+    for kind in ["unknown", "container", "gvisor", "microvm", "fullvm"] {
+        recipe["barrier"]["kind"] = kind.into();
+        check_barrier(&recipe, false);
+    }
+    recipe["barrier"]["kind"] = "container".into();
+    recipe["barrier"]
+        .as_table_mut()
+        .unwrap()
+        .insert("image".into(), format!("sha256:{pin}").into());
+    check_barrier(&recipe, false);
+    recipe["barrier"]
+        .as_table_mut()
+        .unwrap()
+        .insert("inventory".into(), pin.into());
+    check_barrier(&recipe, true);
+    recipe["barrier"]["kind"] = "gvisor".into();
+    check_barrier(&recipe, true);
+    recipe["barrier"]["kind"] = "process".into();
+    check_barrier(&recipe, false);
+    fs::write(&manifest, saved).unwrap();
+    let object = out.join(pin);
+    fs::rename(&object, &extra).unwrap();
+    f.bad(&verify);
+    fs::remove_file(&extra).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/true", &object).unwrap();
+    f.bad(&verify);
+    fs::remove_file(&object).unwrap();
+    fs::copy("/usr/bin/false", &object).unwrap();
+    fs::set_permissions(&object, fs::Permissions::from_mode(0o600)).unwrap();
+    f.bad(&verify);
+    fs::write(&object, &bytes).unwrap();
+    assert_eq!(f.json(&verify), verified);
+    assert!(!f.root.exists());
     let other = Fixture::new();
     other.enroll();
-    let manifest = out.join("tools.toml");
     let mut install = vec![
         "recipe",
         "--install",

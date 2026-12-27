@@ -196,6 +196,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay recipe --bundle NEW_DIRECTORY {-n | --confirm PLAN}
   bay recipe --replace TOOL --from FILE --sha256 PIN {-n | --confirm PLAN}
   bay tool list | tool verify [--all] | tool prune SHA256 {-n | --confirm PLAN}
+  bay tool verify --bundle DIR --sha256 MANIFEST_PIN   no registry required
   bay tool restore SHA256 --from FILE {-n | --confirm PLAN}
   bay task task-v1|transform-v1 MODULE --module-sha256 HEX --engine-sha256 HEX < TEXT
   bay sealed list | sealed capture SLOT --from FILE --recipient PUBLIC --age BIN --age-sha256 HEX [--portable] -n
@@ -285,6 +286,15 @@ fn run(mut args: Vec<String>) -> Result<()> {
         }
         _ if args.len() == 2 && matches!(args[1].as_str(), "--help" | "-h") => return usage(cmd),
         "verify" => return Ok(bay_transfer::run(Path::new(""), &args)?),
+        "tool" if matches!(&args[1..], [op, flag, ..] if op == "verify" && flag == "--bundle") => {
+            let [_, _, _, dir, flag, pin] = &args[..] else {
+                return Err(Error::Refused(
+                    "usage: bay tool verify --bundle DIR --sha256 MANIFEST_PIN".into(),
+                ));
+            };
+            require!(flag == "--sha256", "expected --sha256 MANIFEST_PIN");
+            return recipe::verify_bundle(Path::new(dir), pin);
+        }
         _ => (),
     }
     let root = store::root()?;

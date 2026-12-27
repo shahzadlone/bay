@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W2/R1 · Registry-free bundle verification (Partial).** Linux debug
+`f77bd39db9c4c91315fba2fe5c727f58f16f5256f2ef0f381df51b26ffc596fe`.
+`bay-cli --test draft recipe_bundle` withheld the source registry and
+checked a shared executable under two names against the original
+manifest digest. Verification rejected an incorrect digest, edited
+manifest, missing, substituted, linked and extra files, and independently
+pinned invalid barrier combinations. A restored copy verified and
+installed into another registry. OCI and gVisor checks covered manifest
+structure only; no image, binary publisher or runtime was authenticated.
+
 **W2 · Single-tool replacement (Partial).** Linux debug host
 `6b55f09bc6d69b70f3054e9ebec35f4b2e333ec1cbd3a3ba0eee96046a158a96`.
 Six focused `bay-cli --test draft` cases covered replacements, removals,
@@ -17,7 +27,6 @@ Cold `exec` returned the expected codes for all three slots both times.
 The interrupted-review control changed the approval generation without
 changing directory timestamps. These were ELF fixtures, not production
 harness compatibility tests.
-
 
 **W1 · Portable Git seed (Partial).** Debug host
 `383b1b975f4c361f42110b381eeb8d5b2279d740db24908329f65a93aa955f8f`

@@ -310,6 +310,23 @@ pub(crate) struct Config {
     pub peers: bay_peers::Peers,
 }
 impl Barrier {
+    pub(crate) fn valid_host_toolchain(&self) -> bool {
+        match self.kind.as_str() {
+            "process" => self.image.is_none() && self.inventory.is_none(),
+            "container" | "gvisor" => {
+                self.image
+                    .as_deref()
+                    .and_then(|id| id.strip_prefix("sha256:"))
+                    .is_some_and(bay_core::valid_digest)
+                    && self
+                        .inventory
+                        .as_deref()
+                        .is_some_and(bay_core::valid_digest)
+            }
+            _ => false,
+        }
+    }
+
     pub fn private_kernel(&self) -> bool {
         matches!(self.kind.as_str(), "fullvm" | "microvm")
     }
@@ -357,7 +374,7 @@ impl Config {
                     && !self.workspace.exchange
                     && self.workspace.binding == self.workspace.source))
                 && match self.barrier.kind.as_str() {
-                    "process" => self.barrier.image.is_none() && self.barrier.inventory.is_none(),
+                    "process" => self.barrier.valid_host_toolchain(),
                     "microvm" | "fullvm" =>
                         (self.barrier.kind != "fullvm"
                             || (self.entry.kind == "shell"
@@ -377,20 +394,7 @@ impl Config {
                             && self.lifecycle.grace() == 0
                             && self.checkpoints.interval_minutes == 0
                             && !self.checkpoints.handoff(),
-                    "container" | "gvisor" =>
-                        self.network.mode == "off"
-                            && self
-                                .barrier
-                                .image
-                                .as_deref()
-                                .and_then(|id| id.strip_prefix("sha256:"))
-                                .is_some_and(bay_core::valid_digest)
-                            && self
-                                .barrier
-                                .inventory
-                                .as_deref()
-                                .is_some_and(bay_core::valid_digest),
-                    _ => false,
+                    _ => self.network.mode == "off" && self.barrier.valid_host_toolchain(),
                 },
             "Live requires an offline process at the original. Container and gVisor need an offline OCI Draft. A microVM Draft needs an offline image, no exchange, timer or handoff policy, and keep on detach."
         );

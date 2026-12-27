@@ -145,8 +145,7 @@ fn directory_stamp(ws: &Path) -> Result<Option<(u64, u64, i64, i64)>> {
     if !path.try_exists()? {
         return Ok(None);
     }
-    let m = path.symlink_metadata()?;
-    Ok(Some((m.dev(), m.ino(), m.ctime(), m.ctime_nsec())))
+    Ok(Some(stamp(&path)?))
 }
 
 fn replacement(old: &Recipe, name: &str, pin: &str) -> Result<Recipe> {
@@ -291,6 +290,89 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     actions::output(&next)
 }
 
+fn manifest_pin(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text.as_bytes()))
+}
+
+fn stamp(path: &Path) -> Result<(u64, u64, i64, i64)> {
+    let m = path.symlink_metadata()?;
+    Ok((m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
+}
+
+/// Check only the input bundle. There is no registry or destination policy
+/// here: accepting these bytes for installation still needs a separate review.
+pub(crate) fn verify_bundle(dir: &Path, expected: &str) -> Result<()> {
+    require!(
+        bay_core::valid_digest(expected),
+        "expected a SHA-256 manifest pin"
+    );
+    store::private(dir)?;
+    let directory = stamp(dir)?;
+    let manifest = dir.join("tools.toml");
+    let original = stamp(&manifest)?;
+    let text = store::read(&manifest)?;
+    require!(
+        manifest_pin(&text) == expected,
+        "tool manifest pin mismatch"
+    );
+    let recipe: Recipe = toml::from_str(&text)?;
+    require!(
+        recipe.version == 1
+            && recipe.platform == "linux/amd64"
+            && recipe.barrier.valid_host_toolchain()
+            && !recipe.tools.is_empty()
+            && recipe
+                .tools
+                .iter()
+                .all(
+                    |(name, pin)| bay_sandbox::tools::NAMES.contains(&name.as_str())
+                        && bay_core::valid_digest(pin)
+                ),
+        "unsupported tool bundle"
+    );
+    let mut files = BTreeMap::new();
+    let mut bytes = 0;
+    for pin in recipe.tools.values() {
+        if files.contains_key(pin) {
+            continue;
+        }
+        let path = dir.join(pin);
+        let before = stamp(&path)?;
+        let (file, hash) = inspect(&path)?;
+        let meta = file.metadata()?;
+        require!(
+            hash == *pin
+                && meta.nlink() == 1
+                && meta.mode() & 0o077 == 0
+                && meta.uid() == rustix::process::getuid().as_raw(),
+            "unsafe or mismatched bundle artifact"
+        );
+        bytes += meta.len();
+        files.insert(pin, before);
+    }
+    for entry in fs::read_dir(dir)? {
+        let name = entry?.file_name();
+        require!(
+            name == "tools.toml" || recipe.tools.values().any(|pin| name == pin.as_str()),
+            "unexpected tool bundle entry"
+        );
+    }
+    for (pin, before) in &files {
+        require!(
+            stamp(&dir.join(pin))? == *before,
+            "bundle artifact changed during verification"
+        );
+    }
+    require!(
+        stamp(&manifest)? == original && stamp(dir)? == directory,
+        "tool bundle changed during verification"
+    );
+    actions::output(
+        &serde_json::json!({"manifest_sha256":expected,"verified_artifacts":files.len(),
+        "artifact_bytes":bytes,"tools":recipe.tools}),
+    )
+}
+
 fn bundle(
     ws: &Path,
     cfg: &Config,
@@ -317,8 +399,10 @@ fn bundle(
             inputs.insert(digest, file);
         }
     }
+    let text = toml::to_string_pretty(recipe)?;
     let review = serde_json::json!({
         "workspace": cfg.id, "out": out, "recipe": recipe, "artifact_bytes": bytes,
+        "manifest_sha256": manifest_pin(&text),
         "effect": "Copy unencrypted standalone executables and tools.toml. No project, private home, credentials, image or grants."
     });
     let plan = actions::review_id(
@@ -345,7 +429,7 @@ fn bundle(
     }
     let mut manifest = File::create_new(stage.path().join("tools.toml"))?;
     manifest.set_permissions(fs::Permissions::from_mode(0o600))?;
-    manifest.write_all(toml::to_string_pretty(recipe)?.as_bytes())?;
+    manifest.write_all(text.as_bytes())?;
     manifest.sync_all()?;
     File::open(stage.path())?.sync_all()?;
     let now = crate::sealed::export_parent(root, &registry, out)?.metadata()?;
