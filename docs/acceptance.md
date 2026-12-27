@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**D4 · Detached writer across account activity (Partial).** Same Linux
+debug `abc995907d5f3cb7a0786a39370eece967e8f6588ee866c2dbf5e43de6d39027`.
+Extended `rust-pair.py --accounts` with real `bay open` serial clients.
+On both guests Ctrl-] returned the terminal to its previous settings
+and left the primary waiting with no writer. The separate UID ran
+its own checkpoint controls. Reattach delivered one line to the waiting
+Bash: the launch token matched a copy held outside the sandbox, unlike
+a fresh shell after Stop. Both guests verified the resumed edit, manual
+point, operator Stop and home change and powered down. This tests a
+scripted shell, not OMP, an independent physical host or desktop login.
+
 **D0/D4 · Active operator scope (Partial).** Linux debug
 `abc995907d5f3cb7a0786a39370eece967e8f6588ee866c2dbf5e43de6d39027`.
 `rust-pair.py --accounts` initially exposed a profile launch failure

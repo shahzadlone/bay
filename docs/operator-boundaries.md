@@ -36,10 +36,11 @@ administrator-owned parent. Both use the same Bay binary and workspace
 name. Both must save and verify their own checkpoints. Even with the
 operator's exact UUID and registry path, the other account must lack file
 access and fail verification. During that check the operator has an
-offline Process supervisor running. The other UID must lack access to
-its socket path and delegated cgroup controls. The operator checks
-the same scope, stops the workspace, verifies the original, private
-edit, home canary and saved point, then runs a second confined command.
+offline Process shell waiting for input after Ctrl-] detach. The other
+UID must lack access to its socket path and delegated cgroup controls.
+The operator reattaches to the waiting shell, supplies a fixed reply,
+checks the resumed edit, detaches and stops. After verifying the original,
+home canary and saved points, a fresh confined command reads both edits.
 
 The test never creates accounts on the laptop. It exercises Linux
 filesystem and socket-path permissions, not separate desktop sessions,

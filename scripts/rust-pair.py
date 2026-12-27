@@ -85,14 +85,14 @@ if test -x /accounts-test; then
     chown 1102:1102 builder builder-state
     # Only the trusted operator enters the delegated subtree.
     echo $$ > "$group/cgroup.procs"
-    su -s /bin/sh bayowner -c 'exec /accounts-test prepare' </dev/null
+    su -s /bin/sh bayowner -c 'exec /accounts-test prepare'
     echo $$ > /sys/fs/cgroup/cgroup.procs
     workspace=$(cat operator/identity)
     test "${#workspace}" = 36
     case "$workspace" in *[!0-9a-f-]*) exit 1;; esac
     su -s /bin/sh bayother -c "exec /accounts-test separate $workspace" </dev/null
     echo $$ > "$group/cgroup.procs"
-    su -s /bin/sh bayowner -c "exec /accounts-test verify $workspace" </dev/null
+    su -s /bin/sh bayowner -c "exec /accounts-test verify $workspace"
     echo $$ > /sys/fs/cgroup/cgroup.procs
     cd /scratch
     umount /accounts
@@ -362,7 +362,7 @@ def exchange(lab, processes, args):
     placement = Placement(lab, processes) if args.placement else None
     status = Status(processes) if args.pinc else None
     pins, done, verified = {}, set(), False
-    accounts = set()
+    accounts = {}
     output = {key: b'' for key in processes}
     deadline = time.monotonic() + (90 if status else 45)
     with selectors.DefaultSelector() as mux:
@@ -399,10 +399,21 @@ def exchange(lab, processes, args):
                                 'unexpected projection digest')
                         verified = True
                         send(processes, 'sender', b'verified')
-                    elif line == b'ACCOUNTS-OK':
-                        require(args.accounts and verified and role not in accounts,
-                                'unexpected account verification')
-                        accounts.add(role)
+                    elif line.startswith(b'ACCOUNTS-'):
+                        require(args.accounts and verified, 'unexpected account stage')
+                        previous = accounts.get(role)
+                        if line == b'ACCOUNTS-DETACH' and previous is None:
+                            processes[role].stdin.write(b'\x1d')
+                            processes[role].stdin.flush()
+                        elif line == b'ACCOUNTS-REJOIN' and previous == b'ACCOUNTS-DETACH':
+                            send(processes, role, b'resume')
+                        elif line == b'ACCOUNTS-WRITTEN' and previous == b'ACCOUNTS-REJOIN':
+                            processes[role].stdin.write(b'\x1d')
+                            processes[role].stdin.flush()
+                        else:
+                            require(line == b'ACCOUNTS-OK' and previous == b'ACCOUNTS-WRITTEN',
+                                    'unexpected account verification')
+                        accounts[role] = line
                     elif placement and line.startswith(b'PLACEMENT '):
                         require(verified and (not native or native.checked), 'premature placement stage')
                         placement.handle(role, line)
@@ -412,7 +423,7 @@ def exchange(lab, processes, args):
                         status.handle(role, line)
                     elif line == b'BAY-PAIR-OK':
                         require(verified and role not in done and (not native or native.checked)
-                                and (not args.accounts or role in accounts)
+                                and (not args.accounts or accounts.get(role) == b'ACCOUNTS-OK')
                                 and (not placement or role in placement.complete)
                                 and (not status or role in status.revoked),
                                 'guest skipped verification')
@@ -439,7 +450,8 @@ def run(lab, args):
         if args.accounts:
             lab.note('separate-accounts', guests=2, own_registry='verified',
                      other_registry='refused', original='unchanged', draft='verified',
-                     supervisor='same-scope', foreign_socket='inaccessible', stopped=True)
+                     supervisor='same-scope', foreign_socket='inaccessible', stopped=True,
+                     primary='detached-rejoined', writer_detaches=2)
             print('Two guest accounts per kernel: private originals, Drafts and histories checked.')
         if args.replica:
             lab.note('native-merge', same_document=True, same_cid=True, stopped_delivery=True)

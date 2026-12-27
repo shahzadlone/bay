@@ -27,6 +27,41 @@ save() {
     /bay checkpoint --save-anyway --id "$1" >point
     verify "$1"
 }
+# The guest operator owns the serial console. Keep it away from the
+# other UID; the host supplies only the canned response and Ctrl-].
+attach() {
+    stty -g >cooked
+    exec 4<&0
+    /bay open "$workspace" <&4 &
+    client=$!
+    exec 4<&-
+    for _ in $(seq 1 150); do
+        kill -0 "$client"
+        if test -s "$ws/home/primary" && /bay terminals --id "$workspace" >census &&
+            grep -q '"writer":true' census && stty -g >current && ! cmp -s current cooked; then
+            printf '\nACCOUNTS-%s\n' "$1"
+            if test "$1" = REJOIN; then
+                for _ in $(seq 1 150); do
+                    kill -0 "$client"
+                    if test "$(cat "$ws/project/note")" = resumed; then break; fi
+                    sleep 0.05
+                done
+                test "$(cat "$ws/project/note")" = resumed
+                printf '\nACCOUNTS-WRITTEN\n'
+            fi
+            wait "$client"
+            stty -g >current
+            cmp current cooked
+            echo
+            /bay terminals --id "$workspace" >census
+            grep -q '"primary":true' census
+            grep -q '"writer":false' census
+            return
+        fi
+        sleep 0.05
+    done
+    exit 1
+}
 case "$1" in
     prepare)
         /bay init >/dev/null
@@ -34,19 +69,32 @@ case "$1" in
         mkdir original
         echo initial >original/note
         echo synthetic >sandbox-canary.txt
-        workspace=$(/bay enroll separate --from "$HOME/original" --network off --quiesced --yes 2>review) || { tail -1 review >&2; exit 1; }
+        workspace=$(/bay enroll separate --from "$HOME/original" --network off --quiesced --yes \
+            --entry exec -- /usr/bin/bash -ec '
+                test "$PWD" = /work/repo
+                test "$HOME" = /home/dev
+                test ! -e /accounts
+                test "$(<note)" = initial
+                echo private >note
+                echo home >"$HOME/private"
+                launch="$EPOCHREALTIME-$RANDOM-$RANDOM"
+                echo "$launch" >"$HOME/primary"
+                read -r answer
+                test "$answer" = resume
+                echo "$launch" >"$HOME/resumed"
+                echo resumed >note
+                read -r unused
+            ' 2>review) || { tail -1 review >&2; exit 1; }
         echo "$workspace" >identity
         ws=$BAY_HOME/workspaces/$workspace
         save "$workspace"
-        /bay exec "$workspace" -- /usr/bin/bash -ec '
-            test "$PWD" = /work/repo
-            test "$HOME" = /home/dev
-            test ! -e /accounts
-            test "$(<note)" = initial
-            echo private >note
-            echo home >"$HOME/private"
-        '
-        /bay start "$workspace"
+        attach DETACH
+        # A PID is not unique across fresh Process namespaces. Preserve a
+        # launch token outside the writable home before any possible reopen.
+        cp "$ws/home/primary" expected
+        test -s expected
+        test "$(cat "$ws/project/note")" = private
+        test ! -e "$ws/home/resumed"
         test -S "$ws/control.sock"
         cat "$ws/scope" >running
         /bay terminals --id "$workspace" >/dev/null
@@ -83,13 +131,16 @@ case "$1" in
         ws=$BAY_HOME/workspaces/$workspace
         test -S "$ws/control.sock"
         test "$(cat running)" = "$(cat "$ws/scope")"
-        /bay terminals --id "$workspace" >/dev/null
+        test ! -e "$ws/home/resumed"
+        attach REJOIN
+        test -s "$ws/home/resumed"
+        cmp expected "$ws/home/resumed"
         reply=$(/bay stop "$workspace")
         stopped=${reply##* }
         test "${#stopped}" = 36
         case "$stopped" in *[!0-9a-f-]*) exit 1;; esac
         test ! -e "$ws/control.sock" && test ! -e "$ws/scope" || exit 1
-        test "$(cat "$ws/project/note")" = private
+        test "$(cat "$ws/project/note")" = resumed
         test "$(cat "$ws/home/private")" = home
         test "$(cat original/note)" = initial
         /bay checkpoint list --latest --id "$workspace" >latest
@@ -99,8 +150,11 @@ case "$1" in
         /bay checkpoint verify "$stopped" --id "$workspace" >/dev/null
         verify "$workspace"
         /bay exec "$workspace" -- /usr/bin/bash -ec '
-            test "$(<note)" = private
+            test "$(<note)" = resumed
             test "$(<"$HOME"/private)" = home
+            echo "$EPOCHREALTIME-$RANDOM-$RANDOM" >"$HOME/fresh"
         '
+        test -s "$ws/home/fresh"
+        test "$(cat expected)" != "$(cat "$ws/home/fresh")"
         ;;
 esac
