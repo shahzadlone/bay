@@ -1,5 +1,6 @@
 pub(crate) mod batch;
 pub(crate) mod budget;
+pub(crate) mod clone;
 mod control;
 mod durability;
 pub(crate) use durability::{finish, retired};

@@ -1325,7 +1325,12 @@ In a disposable registry, start with an empty **Process Draft** and a trusted Gi
 bay enroll project --empty --barrier process --network balanced --entry shell
 bay policy grant-git readgit --id project --operation fetch --ttl 5m \
   --url http://127.0.0.1:8080/team/project.git
-bay exec project -- git clone --template= http://127.0.0.1:48891/readgit/team/project.git .
+# Obtain the full default-branch commit ID from an independent trusted source.
+read -r commit
+bay clone --id project --route readgit --commit "$commit" -n
+# Check the workspace, upstream, grant expiry and commit before approving.
+read -r clone_review
+bay clone --id project --route readgit --commit "$commit" --confirm "$clone_review"
 bay policy revoke readgit --id project
 bay status project --git
 point=$(bay checkpoint --id project --label cloned)
@@ -1336,7 +1341,25 @@ bay checkpoint pin "$point" --id project --confirm "$pin_review"
 bay open project
 ```
 
-The final `.` puts `.git` at the private project root, where `bay -i` can observe changes. **Beginning is empty** in this flow. Pin the clone before working; an ordinary rolling save can expire. If cloning fails, revoke the grant and inspect the private tree before retrying. A fetch grant permits reading that repository, not publishing. While active it is available to every process in this Bay.
+`bay clone` needs a stopped Process Draft enrolled with `--empty` and
+a current fetch grant. Preview does not contact the server. Confirmation
+uses just that route and a disposable home, not your Bay's own Git settings
+or tools. Bay checks the default branch tip against the full lowercase
+commit ID before checkout. Only that branch is cloned, without tags or
+submodules. Inspect the content before opening: a matching commit is not
+a trust decision about project code.
+
+The project must still be empty when Bay installs the staged checkout.
+A moved branch, expired route or competing file prevents installation.
+After a lost reply, check `bay status project --git` before retrying.
+Use `bay trial cleanup --staged` to review interrupted private staging
+attempts. Revoke the fetch grant even on failure. Ordinary runs retain
+access until withdrawal or expiry. Git's `origin` uses the local broker
+address, not an upstream credential.
+
+**Beginning is empty** in this flow. Installing the clone does not open
+the Bay or create a checkpoint. Save and pin the clone before working;
+an ordinary rolling save can expire.
 
 After Stop, use `bay restore "$point" --id project -n` to review returning to the clone. Restoring local Git state neither rewinds a remote branch nor revives a revoked grant. To publish deliberately, separately grant `--operation push` under another route name and use its broker URL explicitly. A push grant is not branch-scoped. Local ahead/behind counts cannot prove remote publication. Keep a verified independent backup for private files and conversations.
 

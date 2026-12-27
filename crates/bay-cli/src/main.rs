@@ -96,6 +96,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay emergency-stop --all               stop owned terminals, batches and Trials (not VMs)
   bay emergency-stop ID|--all --revoke   also withdraw saved Process routes, even if inactive
   bay exec ID -- COMMAND ...             batch command on stopped workspace
+  bay clone --id ID --route NAME --commit FULL_OID -n | --confirm PLAN
   bay adapter                            private framed host stdio (v1)
   bay adapter resources UUID             read-only metrics for one pinned workspace
   bay adapter traffic UUID               broker socket totals only, no route access
@@ -433,8 +434,8 @@ fn run(mut args: Vec<String>) -> Result<()> {
         "open" | "start" | "stop" | "emergency-stop" | "shell" | "exec" | "watch" | "attach"
         | "terminals" | "capacity" | "resources" | "status" | "plan" | "checkpoint" | "wip"
         | "ancestry" | "restore" | "peer" | "sealed" | "policy" | "migrate" | "mode"
-        | "manifest" | "task" | "recipe" | "remap" | "exchange" | "entry" | "rename" | "config"
-        | "profile" | "apply" | "absorb" | "undo" | "resolve" | "export" | "observe" => {
+        | "manifest" | "task" | "recipe" | "clone" | "remap" | "exchange" | "entry" | "rename"
+        | "config" | "profile" | "apply" | "absorb" | "undo" | "resolve" | "export" | "observe" => {
             dispatch(&root, args, bare)
         }
         _ => Err(clap::Error::raw(
@@ -612,6 +613,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             }
         }
         "wip" => wip::run(root, &ws, &cfg, rest),
+        "clone" => runtime::clone::run(root, &ws, &cfg, rest),
         "sealed" => sealed::run(root, &ws, &args),
         "checkpoint" if rest.first().is_some_and(|s| s == "key") => {
             sealed::keys::run(root, &ws, rest)

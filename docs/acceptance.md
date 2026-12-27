@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**W1 · Reviewed folderless clone (Partial).** Debug host
+`6abbf0b97befd3ad92d8a1e1e5e2e579dcb230a36fe7051d43006ffff3bcf68a`
+passed `scripts/rust-clone.py --interrupt` under a delegated scope for
+SHA-1 and SHA-256 repositories. Real local smart HTTP exercised offline
+review, replaced approval, wrong tip, detached HEAD at and behind the
+branch tip, a sibling `release/HEAD`, a transfer hold, late competing
+files, and withdrawal under GDB after checkout. Successful installation
+kept the private home and history unchanged, tracked the default branch,
+and passed a manual save and verification. No external provider, VM,
+multi-branch checkout or automatic credential renewal was tested.
+
 **W4 · Group coverage console (Partial).** Debug host
 `27b996e10c27e3ccaeeb96791c25172cf36e18fea0276f3ab046cdd33bb16851`:
 `group_review` in `rust-palette.py`, focused catalog and group cases

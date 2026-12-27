@@ -10,6 +10,7 @@ use bay_execution::{self as api, Bundle, Entry};
 use clap::{Args, Parser, Subcommand};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+pub(crate) use staging::Scratch;
 use std::{
     fs::{self, File},
     os::unix::fs::PermissionsExt,

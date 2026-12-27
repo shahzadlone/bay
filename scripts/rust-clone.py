@@ -1,0 +1,161 @@
+#!/usr/bin/env -S python3 -IB
+"""Exercise a pinned Git checkout using only a private localhost service."""
+import argparse
+from http.server import ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import secrets
+import shlex
+import subprocess
+import sys
+import tempfile
+import threading
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from rust_git_probe import GitEndpoint
+
+
+class Endpoint(GitEndpoint):
+    def do_POST(self):
+        if self.server.intervene:
+            self.server.intervene()
+        super().do_GET()
+
+
+def exercise(bay, base, private, fmt, interrupt):
+    root = base / 'registry'
+    repo = base / 'seed'
+    upstream = base / 'server/team/project.git'
+    env = dict(PATH='/usr/bin:/bin', HOME=str(base), BAY_HOME=str(root),
+               GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null', GIT_TERMINAL_PROMPT='0')
+    marker = secrets.token_hex(24)
+    header = private / 'fixture'
+    header.write_text('Bearer ' + marker)
+    header.chmod(0o600)
+
+    def run(*argv, cwd=base, denied=False):
+        result = subprocess.run(argv, cwd=cwd, env=env, text=True, capture_output=True, timeout=20)
+        assert marker not in result.stdout + result.stderr
+        if (result.returncode == 0) == denied:
+            raise RuntimeError((argv, result.stdout, result.stderr))
+        return result.stdout.strip()
+
+    def git(*argv, cwd=repo):
+        return run('git', '-c', 'user.name=Bay', '-c', 'user.email=test@example.invalid', *argv, cwd=cwd)
+
+    for path in (repo, upstream):
+        path.mkdir(parents=True)
+        git('init', '--template=', '-q', '-b', 'main', '--object-format=' + fmt,
+            *(['--bare'] if path == upstream else []), cwd=path)
+    (repo / 'file').write_text('private clone')
+    git('add', 'file')
+    git('commit', '-qm', 'seed')
+    git('push', upstream, 'HEAD:main')
+    oid = git('rev-parse', 'HEAD')
+    run(bay, 'init')
+    wid = run(bay, 'enroll', 'project', '--empty', '--network', 'balanced', '--yes')
+    ws = root / 'workspaces' / wid
+    project = ws / 'project'
+    home = ws / 'home'
+    (home / '.gitconfig').write_text('invalid fixture settings')
+    history = (ws / 'history/index').read_bytes()
+    with ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as server:
+        server.root = base / 'server'
+        server.requests = []
+        server.intervene = None
+        server.lab = SimpleNamespace(env=env)
+        server.markers = {'upload': marker, 'receive': 'not-approved'}
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f'http://127.0.0.1:{server.server_port}/team/project.git'
+        grant = [bay, 'policy', 'grant-git', 'readgit', '--id', wid, '--url', url,
+                 '--operation', 'fetch', '--ttl', '5m', '--header', 'Authorization',
+                 '--credential-ref', header]
+        revoke = [bay, 'policy', 'revoke', 'readgit', '--id', wid]
+        command = [bay, 'clone', '--id', wid, '--route', 'readgit', '--commit']
+
+        def preview(pin):
+            before = len(server.requests)
+            raw = run(*command, pin, '-n')
+            assert str(header) not in raw and len(server.requests) == before
+            data = json.loads(raw)
+            assert data['review']['fetch']['url'] == url and data['review']['commit'] == pin
+            return data['plan_id']
+
+        run(*command, oid, '-n', denied=True)
+        run(*grant)
+        run(*command, oid[:12], '-n', denied=True)
+        plan = preview(oid)
+        run(*revoke)
+        run(*grant)
+        run(*command, oid, '--confirm', plan, denied=True)
+        assert not server.requests
+        mismatch = '1' * len(oid)
+        run(*command, mismatch, '--confirm', preview(mismatch), denied=True)
+        assert server.requests and not list(project.iterdir())
+        git('update-ref', '--no-deref', 'HEAD', oid, cwd=upstream)
+        run(*command, oid, '--confirm', preview(oid), denied=True)
+        assert not list(project.iterdir())
+        git('commit', '--allow-empty', '-qm', 'newer')
+        git('push', upstream, 'HEAD:main')
+        run(*command, oid, '--confirm', preview(oid), denied=True)
+        assert not list(project.iterdir())
+        git('symbolic-ref', 'HEAD', 'refs/heads/main', cwd=upstream)
+        git('push', upstream, 'HEAD:refs/heads/release/HEAD')
+        oid = git('rev-parse', 'HEAD')
+        before = len(server.requests)
+        plan = preview(oid)
+        (ws / 'transfer.hold').write_text('pending')
+        run(*command, oid, '--confirm', plan, denied=True)
+        (ws / 'transfer.hold').unlink()
+        assert len(server.requests) == before
+        server.intervene = lambda: (project / 'keep').write_text('late change')
+        run(*command, oid, '--confirm', preview(oid), denied=True)
+        assert (project / 'keep').read_text() == 'late change' and not (project / '.git').exists()
+        server.intervene = None
+        (project / 'keep').unlink()
+        if interrupt:
+            cut = subprocess.run(
+                ['gdb', '-q', '-nx', '-batch', '-ex', 'set debuginfod enabled off',
+                 '-ex', 'break bay_history::fingerprint', '-ex', 'run',
+                 '-ex', 'shell ' + shlex.join(list(map(str, revoke))), '-ex', 'continue',
+                 '--args', *command, oid, '--confirm', preview(oid)],
+                cwd=base, env=env, timeout=20, text=True, capture_output=True, check=True)
+            assert 'fetch approval changed before installation' in cut.stderr
+            assert not list(project.iterdir())
+            run(*grant)
+        plan = preview(oid)
+        result = json.loads(run(*command, oid, '--confirm', plan))
+        assert result['phase'] == 'installed' and result['commit'] == oid
+        assert result['checkpoint_created'] is False and (ws / 'history/index').read_bytes() == history
+        assert (project / 'file').read_text() == 'private clone'
+        assert git('rev-parse', 'HEAD', cwd=project) == oid
+        assert git('symbolic-ref', 'HEAD', cwd=project) == 'refs/heads/main'
+        assert git('rev-parse', '@{u}', cwd=project) == oid
+        assert git('status', '--porcelain', cwd=project) == ''
+        assert git('remote', 'get-url', 'origin', cwd=project) == 'http://127.0.0.1:48891/readgit/team/project.git'
+        before = len(server.requests)
+        run(*command, oid, '--confirm', plan, denied=True)
+        run(*command, oid, '-n', denied=True)
+        run(*revoke)
+        assert len(server.requests) == before and all('upload-pack' in path for _, path in server.requests)
+        assert (home / '.gitconfig').read_text() == 'invalid fixture settings'
+        assert not list((root / 'trial-staging').iterdir())
+        run(bay, 'checkpoint', '--id', wid, '--label', 'cloned')
+        run(bay, 'checkpoint', 'verify', '--all', '--id', wid)
+        server.shutdown()
+    print(fmt, 'review, stale grant, wrong commit, custody hold, late file, atomic installation and history passed')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--bay', type=Path, default=Path('target/debug/bay'))
+    parser.add_argument('--interrupt', action='store_true', help='use GDB on a debug build to withdraw after checkout')
+    args = parser.parse_args()
+    if not __debug__ or os.getuid() == 0:
+        raise SystemExit('requires an unprivileged user and assertions')
+    os.umask(0o077)
+    for fmt in ('sha1', 'sha256'):
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp, tempfile.TemporaryDirectory(dir='/dev/shm') as private:
+            exercise(args.bay.resolve(), Path(tmp), Path(private), fmt, args.interrupt)

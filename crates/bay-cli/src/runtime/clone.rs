@@ -1,0 +1,156 @@
+//! Populate an empty Draft only after a pinned checkout has succeeded in isolation.
+use super::{Config, File, Path, Result, Scope, Stdio, batch, config, durability, fs};
+use crate::{actions, store, trial};
+use bay_broker::GitFetch;
+use clap::Parser;
+use serde_json::json;
+use std::os::unix::fs::MetadataExt;
+
+#[derive(Parser)]
+#[command(name = "bay clone", no_binary_name = true)]
+struct Options {
+    #[arg(long)]
+    route: String,
+    #[arg(long)]
+    commit: String,
+    #[arg(
+        short = 'n',
+        long,
+        conflicts_with = "confirm",
+        required_unless_present = "confirm"
+    )]
+    dry_run: bool,
+    #[arg(long)]
+    confirm: Option<String>,
+}
+
+// No shell interpolation of reviewed inputs. The disposable home contains
+// neither settings nor helpers. Do not check out even one file before pinning.
+const CHECKOUT: &str = r#"
+set -eu
+export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=http
+advertised=$(/usr/bin/git ls-remote --symref -- "$1" HEAD)
+advertised=$(printf '%s\n' "$advertised" | /usr/bin/awk -F '\t' 'NF == 2 && $2 == "HEAD"')
+/usr/bin/git -c fetch.fsckObjects=true clone --no-local --no-checkout --no-tags --single-branch --no-recurse-submodules --template= -- "$1" .
+branch=$(/usr/bin/git symbolic-ref -q HEAD)
+case "$branch" in refs/heads/*) ;; *) exit 1 ;; esac
+test "$advertised" = "$(printf 'ref: %s\tHEAD\n%s\tHEAD' "$branch" "$2")"
+remote="refs/remotes/origin/${branch#refs/heads/}"
+test "$(/usr/bin/git symbolic-ref -q refs/remotes/origin/HEAD)" = "$remote"
+test "$(/usr/bin/git rev-parse --verify "$remote^{commit}")" = "$2"
+test "$(/usr/bin/git rev-parse --verify HEAD^{commit})" = "$2"
+/usr/bin/git fsck --strict --no-dangling
+/usr/bin/git -c core.hooksPath=/dev/null reset --hard HEAD
+"#;
+
+fn empty(root: &Path, ws: &Path, cfg: &Config) -> Result<(u64, u64, i64, i64)> {
+    super::require_custody(ws)?;
+    require!(
+        &config::load(root, ws)? == cfg,
+        "workspace changed; review again"
+    );
+    let project = ws.join("project");
+    store::private(&project)?;
+    let m = project.symlink_metadata()?;
+    require!(
+        fs::read_dir(project)?.next().is_none(),
+        "clone requires an empty project; existing files were not changed"
+    );
+    Ok((m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
+}
+
+fn checkout(
+    ws: &Path,
+    cfg: &Config,
+    stage: &Path,
+    fetch: GitFetch,
+    options: &Options,
+) -> Result<bay_broker::Broker> {
+    let argv = [
+        "/bin/sh".into(),
+        "-c".into(),
+        CHECKOUT.into(),
+        "bay-clone".into(),
+        fetch.local_url()?,
+        options.commit.clone(),
+    ];
+    let broker = fetch.start()?;
+    let scope = Scope::create(ws)?;
+    let mut cmd = bay_sandbox::command(stage, &argv, "/work/repo", Some(broker.socket()))?;
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    scope.join(&mut cmd)?;
+    let stop = batch::Stop::bind(ws, cfg)?;
+    let mut child = cmd.spawn()?;
+    let interrupted = stop.wait(&child, &scope);
+    scope.clear()?;
+    let status = child.wait()?;
+    require!(!interrupted?, "clone stopped before publication");
+    require!(
+        status.success(),
+        "clone failed; check Git fetch access and the exact default-branch commit. Project unchanged."
+    );
+    require!(
+        broker.admits(&options.route, "git.fetch"),
+        "fetch approval changed before checkout finished"
+    );
+    Ok(broker)
+}
+
+pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    let options = Options::try_parse_from(args)?;
+    require!(
+        matches!(options.commit.len(), 40 | 64)
+            && options
+                .commit
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "expected a full lowercase Git commit ID"
+    );
+    require!(
+        cfg.workspace.mode == "copy"
+            && cfg.workspace.seed == "empty"
+            && !cfg.workspace.exchange
+            && cfg.barrier.kind == "process",
+        "clone requires a stopped Process Draft enrolled with --empty"
+    );
+    let _lock = super::exchange(ws)?;
+    let target = empty(root, ws, cfg)?;
+    let fetch = GitFetch::review(ws, cfg.generation, &options.route)?;
+    let review = json!({"action":"clone","workspace":cfg.id,"name":cfg.name,"generation":cfg.generation,"fetch":fetch,"commit":options.commit,
+        "effect":"Replace only the empty private project with the verified default branch. No submodules, host checkout, launch or checkpoint. Review the files and revoke the grant before opening."});
+    let plan = config::digest(&(&review, target, &cfg.owner))?;
+    let Some(approval) = &options.confirm else {
+        return actions::output(&json!({"plan_id":plan,"review":review}));
+    };
+    require!(*approval == plan, "clone review changed; preview again");
+    bay_history::verify_settled(ws)?;
+    bay_sandbox::preflight()?;
+    let scratch = trial::Scratch::create(root, cfg.id)?;
+    let stage = scratch.payload();
+    store::dir(&stage.join("project"))?;
+    store::dir(&stage.join("home"))?;
+    let broker = checkout(ws, cfg, &stage, fetch, &options)?;
+    super::retired(ws)?;
+    let staged = stage.join("project");
+    let tree = bay_history::fingerprint(&staged)?;
+    let dir = File::open(&stage)?;
+    durability::persist(&dir, "project")?;
+    require!(
+        empty(root, ws, cfg)? == target,
+        "empty project changed; clone not installed"
+    );
+    // Linux directory rename cannot replace a nonempty destination. Do not
+    // remove it first: a competing writer must win over this installation.
+    require!(
+        broker.admits(&options.route, "git.fetch"),
+        "fetch approval changed before installation; project unchanged"
+    );
+    fs::rename(&staged, ws.join("project"))?;
+    File::open(ws)?.sync_all()?;
+    dir.sync_all()?;
+    actions::output(
+        &json!({"workspace":cfg.id,"commit":options.commit,"tree_sha256":tree,"plan_id":plan,"phase":"installed","checkpoint_created":false}),
+    )
+}

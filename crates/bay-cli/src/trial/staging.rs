@@ -123,9 +123,9 @@ impl Lease {
     }
 }
 
-pub(super) struct Scratch(Lease);
+pub(crate) struct Scratch(Lease);
 impl Scratch {
-    pub(super) fn create(root: &Path, destination: Uuid) -> Result<Self> {
+    pub(crate) fn create(root: &Path, destination: Uuid) -> Result<Self> {
         let attempt = Uuid::new_v4();
         let parent = root.join(BASE);
         store::dir(&parent)?;
@@ -149,7 +149,7 @@ impl Scratch {
             receipt,
         }))
     }
-    pub(super) fn payload(&self) -> PathBuf {
+    pub(crate) fn payload(&self) -> PathBuf {
         self.0.payload()
     }
     // cp takes explicit paths, not stdin. Keep the same open file description
@@ -171,7 +171,7 @@ impl Drop for Scratch {
 pub(super) fn cleanup(root: &Path, id: Option<Uuid>, request: &Approval) -> Result<()> {
     if let Some(attempt) = id {
         let lease = Lease::open(root, attempt)?;
-        let details = json!({"action":"trial_staging_cleanup","attempt":attempt,"destination":lease.receipt.destination,"binding":lease.binding()?,"effect":"Remove all private staging files for this interrupted attempt. No registered Trial, promoted Draft or parent will be removed."});
+        let details = json!({"action":"trial_staging_cleanup","attempt":attempt,"destination":lease.receipt.destination,"binding":lease.binding()?,"effect":"Remove private staging for this interrupted Trial, promotion or clone. No registered Trial, Draft or parent will be removed."});
         if review(request, details)?.is_some() {
             lease.remove()?;
             println!("{attempt}");

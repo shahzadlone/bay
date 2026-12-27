@@ -35,7 +35,7 @@ fn flush(dir: &File, depth: usize) -> Result<()> {
     Ok(())
 }
 
-fn persist(ws: &File, root: &str) -> Result<()> {
+pub(super) fn persist(ws: &File, root: &str) -> Result<()> {
     let dir = File::from(sys::openat2(
         ws,
         root,

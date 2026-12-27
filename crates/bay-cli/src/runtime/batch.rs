@@ -126,7 +126,7 @@ impl Stop {
         let _ = writeln!(stream, "stopping batch");
         Ok(true)
     }
-    fn wait(&self, child: &Child, scope: &Scope) -> Result<bool> {
+    pub(super) fn wait(&self, child: &Child, scope: &Scope) -> Result<bool> {
         let pid = Pid::from_raw(child.id() as i32).expect("child PID");
         let exit = pidfd_open(pid, PidfdFlags::empty()).map_err(io::Error::from)?;
         let mut fds = [
