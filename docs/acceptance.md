@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**D2/D4 · Lost last-writer Stop reply (Partial).** Linux x86-64 debug
+`39b2252acb7ea88ab1c9907d300def86d8e0ad544f5d5b98719281bcd3bf8783`.
+`scripts/rust-stop-race.py` interrupted the writer's real decision
+response with GDB. The matching ticket recovered exactly one Stop point
+or no new point under the no-save policy. Replacing only the ticket
+resulted in a nonzero exit, not a second save. Missing and malformed
+CLI receipts remained unconfirmed. Console Stop, entry/exit and eleven
+terminal tests passed. No VM or cross-version recovery claim.
+
 **D2/D4 · Last-writer result (Partial).** Linux debug
 `fbb1fad79d736c6f3d1be32094a82b07f960486d51b853360adf8cd8b125197d`.
 `rust-console.py --stop-review` verified terminal reset before the

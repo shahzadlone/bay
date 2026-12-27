@@ -841,6 +841,10 @@ fn stopping(op: &str) -> bool {
     )
 }
 
+pub(crate) fn end_writer(ws: &Path, cfg: &Config, lease: Uuid, review: &str) -> Result<String> {
+    stop::send(ws, cfg, &format!("end {lease} {review}"))
+}
+
 pub(crate) fn rejoin(ws: &Path, cfg: &Config, stream: UnixStream) -> Result<()> {
     client_with_stream(ws, cfg, "open", Some(stream))
 }
@@ -1445,7 +1449,7 @@ impl Run<'_> {
                 self.problem = None;
                 writeln!(s, "{point}")?;
             }
-            _ => return self.control(s, op),
+            _ => return self.control(s, op, ticket),
         }
         Ok(false)
     }

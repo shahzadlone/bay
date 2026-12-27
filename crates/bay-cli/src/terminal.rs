@@ -311,7 +311,7 @@ pub(crate) fn attach(
     watch: bool,
     ws: &std::path::Path,
     lease: uuid::Uuid,
-    on_detach: bool,
+    cfg: &crate::config::Config,
     label: String,
 ) -> Result<bool> {
     require!(
@@ -376,7 +376,7 @@ pub(crate) fn attach(
                 if watch {
                     break;
                 }
-                match crate::clients::leave(ws, lease, on_detach, title.modes)? {
+                match crate::clients::leave(ws, lease, cfg, title.modes)? {
                     Departure::Stay => (),
                     Departure::Detach => break,
                     Departure::Stopped(reply) => {

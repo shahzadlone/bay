@@ -13,6 +13,7 @@ import socket
 import struct
 import subprocess
 import tempfile
+import termios
 
 
 def exercise(bay, base, timer):
@@ -102,6 +103,106 @@ quit $_exitcode
             client.kill()
             client.wait()
             raise
+
+    def writer_cut(save, replace_ticket=False):
+        settings = ws / 'bay.toml'
+        original = settings.read_text()
+        refresh = ['config', 'refresh', '--id', ident]
+
+        def adopt(text):
+            settings.write_text(text)
+            run(*refresh, '--confirm', run(*refresh, '-n').split('Review ID: ')[1].split()[0])
+
+        adopt(original + f'\n[lifecycle]\non_detach="stop"\n[checkpoints]\non_stop={str(save).lower()}\nretain="all"\n')
+        before = points()
+        run('start', ident)
+        epoch = receipt.read_text()
+        marker = base / 'writer-cut'
+        script = base / 'writer.gdb'
+        replace = ''
+        if replace_ticket:
+            replace = f'''shell sed -i 's/"request":"[^"]*"/"request":"00000000-0000-4000-8000-000000000001"/' {receipt}'''
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 26, 100, 0, 0))
+        # Lose the leading 's' from the actual "stopped" response on the
+        # decision connection. Earlier review replies start with "last".
+        script.write_text(f'''set confirm off
+set disable-randomization off
+set language c
+set inferior-tty {os.ttyname(slave)}
+set $fd = -1
+catch syscall connect
+commands
+silent
+if $rax == 0
+  set $fd = $rdi
+end
+continue
+end
+catch syscall read recvfrom
+commands
+silent
+if $rdi != $fd || $rax != 1 || *(unsigned char *)$rsi != 115
+  continue
+end
+if $armed != 1
+  continue
+end
+set $rax = 0
+disable breakpoints
+{replace}
+shell touch {marker}
+continue
+end
+set $armed = 0
+catch syscall write sendto
+commands
+silent
+if $rdi == $fd && $rdx >= 8 && *(unsigned long *)$rsi == 0x6e776f6474756873
+  set $armed = 1
+end
+continue
+end
+run
+quit $_exitcode
+''')
+        proc = subprocess.Popen(['gdb', '-nx', '-batch', '-iex', 'set auto-load off', '-x', script,
+                                 '--args', bay, 'open', '--id', ident], cwd=base, env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            screen = bytearray()
+            result = b'Already stopped by operator' if replace_ticket else b'Bay: stopped'
+            for expected, keys in [(b'Ctrl-]', b'echo READY=$((3+4))\r'), (b'READY=7', b'\x1d'),
+                                   (b'End this run?', b'y'), (result, b'')]:
+                while expected not in screen:
+                    assert select.select([master], [], [], 10)[0], (screen[-500:], proc.poll())
+                    screen.extend(os.read(master, 4096))
+                if keys:
+                    os.write(master, keys)
+            output = proc.communicate(timeout=10)[0]
+            # stderr can split the disposition, checkpoint ID and advice.
+            while select.select([master], [], [], 0)[0]:
+                screen.extend(os.read(master, 4096))
+            assert proc.returncode == int(replace_ticket) and marker.is_file(), (screen[-500:], output[-500:])
+            if replace_ticket:
+                assert b'Bay: stopped' not in screen
+            marker.unlink()
+            proof = json.loads(receipt.read_text())
+            assert proof['epoch'] == epoch and proof['request'] and not proof['explicit']
+            after = points()
+            assert after[int(save):] == before
+            if save:
+                assert after[0]['id'] == proof['point'] and proof['point'].encode() in screen, (proof, screen[-500:])
+            else:
+                assert proof['point'] is None and b'no new checkpoint' in screen
+        finally:
+            os.close(master)
+            os.close(slave)
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        adopt(original)
+        print('Mismatched Stop ticket refused' if replace_ticket else f'Lost last-writer reply recovered once; save: {save}')
 
     def queued_stop():
         # Let the real one-minute timer become due while an abandoned
@@ -219,6 +320,9 @@ quit $_exitcode
         run('stop', ident, '--checkpoint')
         assert edit.read_text() == 'repaired' and points()[0]['explicit_stop']
         print('missing, stale and malformed receipts unconfirmed; failed checkpoint kept run usable')
+        writer_cut(True)
+        writer_cut(False)
+        writer_cut(True, replace_ticket=True)
         settings = ws / 'bay.toml'
         settings.write_text(settings.read_text() + '\n[checkpoints]\nfrequency=\"manual\"\n')
         refresh = ['config', 'refresh', '--id', ident]

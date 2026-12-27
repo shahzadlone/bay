@@ -79,8 +79,7 @@ pub(crate) fn notify(
     if let Some(path) = cfg.workspace.original() {
         eprintln!("Edits change {path:?} immediately");
     }
-    let stop = cfg.lifecycle.on_detach == "stop";
-    let ended = terminal::attach(s.try_clone()?, viewer, ws, token, stop, tab_label(cfg))?;
+    let ended = terminal::attach(s.try_clone()?, viewer, ws, token, cfg, tab_label(cfg))?;
     if !ended || viewer {
         return Ok(());
     }
@@ -108,7 +107,7 @@ pub(crate) fn notify(
         .ok_or_else(|| Error::Refused("invalid shell attachment".into()))?;
     rustix::termios::tcflush(io::stdin(), rustix::termios::QueueSelector::IFlush)?;
     eprintln!("\nBay · entry finished successfully · sandboxed Bash");
-    terminal::attach(next, false, ws, lease, stop, tab_label(cfg))?;
+    terminal::attach(next, false, ws, lease, cfg, tab_label(cfg))?;
     Ok(())
 }
 
@@ -180,7 +179,7 @@ pub(crate) enum Departure {
 pub(crate) fn leave(
     ws: &Path,
     lease: Uuid,
-    on_detach: bool,
+    cfg: &Config,
     modes: terminal::InputModes,
 ) -> Result<Departure> {
     use crossterm::{
@@ -189,6 +188,7 @@ pub(crate) fn leave(
         execute,
         terminal::{Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
     };
+    let on_detach = cfg.lifecycle.on_detach == "stop";
     let mut socket = connect(ws)?;
     if on_detach {
         // A slow retention review must not silently detach the writer.
@@ -286,7 +286,7 @@ pub(crate) fn leave(
         && crossterm::terminal::size()? == size;
     if let Some((review, _)) = stop {
         return if approve {
-            decide(ws, lease, review, "end")
+            outcome("end", crate::runtime::end_writer(ws, cfg, lease, review))
         } else {
             Ok(Departure::Stay)
         };
@@ -298,7 +298,14 @@ pub(crate) fn leave(
 fn decide(ws: &Path, lease: Uuid, reply: &str, verb: &str) -> Result<Departure> {
     let mut decision = connect(ws)?;
     decision.set_read_timeout(None)?;
-    match request(&mut decision, &format!("{verb} {lease} {reply}")) {
+    outcome(
+        verb,
+        request(&mut decision, &format!("{verb} {lease} {reply}")),
+    )
+}
+
+fn outcome(verb: &str, result: Result<String>) -> Result<Departure> {
+    match result {
         Ok(status) => match (verb, status.as_str()) {
             ("end", reply)
                 if reply
@@ -319,7 +326,6 @@ fn decide(ws: &Path, lease: Uuid, reply: &str, verb: &str) -> Result<Departure> 
             eprintln!("\r\nBay: decision refused: {}\r", reason.escape_default());
             Ok(Departure::Stay)
         }
-        Err(_) if verb == "end" => Err(Error::StopUnconfirmed),
         Err(error) => Err(error),
     }
 }

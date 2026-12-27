@@ -33,7 +33,9 @@ pub(super) fn parse(op: &str, epoch: Uuid) -> Result<(&str, Option<Uuid>)> {
     let id = fields.next().and_then(|v| Uuid::parse_str(v).ok());
     let action = fields.next().unwrap_or_default();
     require!(
-        run == Some(epoch) && id.is_some() && super::stopping(action),
+        run == Some(epoch)
+            && id.is_some()
+            && (super::stopping(action) || action.starts_with("end ")),
         "Stop selection changed; review again"
     );
     Ok((action, id))
@@ -129,7 +131,7 @@ pub(super) fn send(ws: &Path, cfg: &Config, op: &str) -> Result<String> {
     let id = Uuid::new_v4();
     match exchange(ws, epoch, id, op) {
         Ok(text) if text.starts_with("stopped · ") => {
-            super::wait_for_shutdown(ws)?;
+            super::wait_for_shutdown(ws).map_err(|_| Error::StopUnconfirmed)?;
             return Ok(text);
         }
         Err(e) if !matches!(e, Error::Io(_) | Error::StopUnconfirmed) => return Err(e),
@@ -150,6 +152,12 @@ pub(super) fn send(ws: &Path, cfg: &Config, op: &str) -> Result<String> {
         receipt.reason == "operator" && receipt.explicit == op.ends_with("checkpoint-stop"),
         "Stop receipt differs; check status and History"
     );
-    eprintln!("Stop committed. Recovered the lost reply from the run receipt.");
+    if !op.starts_with("end ") {
+        use std::io::Write;
+        let _ = writeln!(
+            io::stderr().lock(),
+            "Stop committed. Recovered the lost reply from the run receipt."
+        );
+    }
     Ok(format!("stopped · {point}"))
 }

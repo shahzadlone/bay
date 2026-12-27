@@ -50,7 +50,12 @@ impl Run<'_> {
         self.lease = token;
         Ok(())
     }
-    pub(super) fn control(&mut self, s: &mut UnixStream, op: &str) -> Result<bool> {
+    pub(super) fn control(
+        &mut self,
+        s: &mut UnixStream,
+        op: &str,
+        ticket: Option<Uuid>,
+    ) -> Result<bool> {
         let (choice, rest) = op
             .split_once(' ')
             .ok_or_else(|| Error::Refused("unknown terminal action".into()))?;
@@ -210,11 +215,13 @@ impl Run<'_> {
                         && self.shells.is_empty(),
                     "occupancy changed"
                 );
-                return self.handle(
-                    s,
-                    &format!("reviewed {answer} stop"),
-                    bay_execution::resources::now_ms(),
-                );
+                let action = match ticket {
+                    Some(id) => {
+                        format!("shutdown {} {id} reviewed {answer} stop", self.scope.epoch)
+                    }
+                    None => format!("reviewed {answer} stop"),
+                };
+                return self.handle(s, &action, bay_execution::resources::now_ms());
             }
             "grant" | "decline" => {
                 let p = self
