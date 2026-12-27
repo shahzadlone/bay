@@ -475,6 +475,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         [s, f, _] if s == "list" && f == "--before" => (true, false),
         [s, ..] if matches!(s.as_str(), "publish" | "schedule") => (true, false),
         [s] if s == "unschedule" => (true, false),
+        [s, flag, _] if s == "unschedule" && flag == "--policy" => (true, false),
         [s, f, _] if s == "tick" && f == "--policy" => (false, true),
         [s] if s == "status" => (true, false),
         [s, _] if s == "inspect" => (true, false),
@@ -520,9 +521,9 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     if args[0] == "inspect" {
         return inspect(&dir, cfg, number(&args[1])?);
     }
-    let _lock = store::lock(&dir)?;
+    let lock = store::lock(&dir)?;
     if args[0] == "unschedule" {
-        return recurring::disable(&dir, cfg);
+        return recurring::disable(&dir, &lock, cfg, args.get(2).map(String::as_str));
     }
     let prior = previous(&dir, cfg)?;
     if missing_baseline(&dir, prior.as_ref())? {

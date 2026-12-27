@@ -64,7 +64,11 @@ fn read(dir: &Path) -> Result<Option<Schedule>> {
     }
     let (checksum, policy): (String, Schedule) = serde_json::from_str(&store::read(&path)?)?;
     require!(
-        policy.version == 1 && checksum == config::digest(&policy)?,
+        policy.version == 1
+            && checksum == config::digest(&policy)?
+            && dir
+                .file_name()
+                .is_some_and(|name| name == policy.workspace.to_string().as_str()),
         "damaged WIP policy; publication disabled"
     );
     Ok(Some(policy))
@@ -161,15 +165,34 @@ pub(super) fn status(dir: &Path) -> Value {
     }
 }
 
-pub(super) fn disable(dir: &Path, cfg: &Config) -> Result<()> {
-    if let Some(mut policy) = read(dir)? {
+pub(super) fn disable(
+    dir: &Path,
+    lock: &std::fs::File,
+    cfg: &Config,
+    expected: Option<&str>,
+) -> Result<()> {
+    let policy = read(dir)?;
+    if let Some(expected) = expected {
+        require!(
+            policy
+                .as_ref()
+                .is_some_and(|p| p.id.to_string() == expected),
+            "WIP schedule missing or replaced; inspect bay wip status before cancelling"
+        );
+    }
+    if let Some(mut policy) = policy {
         require!(
             policy.workspace == cfg.id,
             "WIP schedule belongs to another workspace"
         );
-        policy.preserve_confirmation();
-        policy.state = State::Disabled;
-        policy.put(dir)?;
+        if policy.state == State::Disabled {
+            // A lost reply may have followed rename but preceded directory sync.
+            lock.sync_all()?;
+        } else {
+            policy.preserve_confirmation();
+            policy.state = State::Disabled;
+            policy.put(dir)?;
+        }
     }
     actions::output(&json!({"workspace":cfg.id,"outcome":"disabled"}))
 }

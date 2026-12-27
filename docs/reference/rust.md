@@ -1968,7 +1968,7 @@ Use `save --if-changed` alone for local recovery. For recurring disclosure, save
 bay wip schedule --id project --account backup --prefix daily- --interval-seconds 300 -n
 bay wip schedule --id project --account backup --prefix daily- --interval-seconds 300 --confirm "$plan_id"
 bay wip tick --id project --policy "$policy_uuid"
-bay wip unschedule --id project
+bay wip unschedule --id project --policy "$policy_uuid"
 ```
 
 Schedule **only the third command** on the trusted host. Use the workspace UUID instead of `project` and the returned policy UUID. The minimum interval between uploads is configurable from 60 to 86400 seconds. Consent includes **future** Git content and reachable history until disabled or superseded. Each changed tick saves locally first. A successful upload creates a fresh ref under the reviewed prefix with a padded sequence and random suffix. An unchanged tick doesn't need the credential. Early ticks save locally without queuing a push. Neither manual saves nor a later authorization upload an unchanged baseline.
@@ -2092,7 +2092,10 @@ unreadable shelf appears in `wip_unavailable` and makes inventory exit
 nonzero, independently of broker results. Neither route withdrawal nor
 emergency stop cancels host schedules. Stop the external timer, run
 `bay wip unschedule --id UUID` for each affected Bay, then check inventory
-again. Unschedule disables the current policy, not an old snapshot.
+again. Plain Unschedule disables the current policy. For a specific
+timer use `bay wip unschedule --id UUID --policy POLICY_UUID` with
+`schedule.id` from `bay wip status`. A missing or replaced policy is
+refused. Retrying against the same disabled policy is safe.
 
 **Withdraw an account from selected Bays.** Copy 1–128 distinct full
 workspace UUIDs from inventory. Never use a folder default for this action.

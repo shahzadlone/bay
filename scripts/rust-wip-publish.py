@@ -374,7 +374,11 @@ max_ttl_seconds = 600
             file.write(original_schedule)
         partial = json.loads(run(bay, 'policy', 'inventory', '--account', 'unrelated', denied=True))
         assert partial['wip_unavailable'] == [off] and not partial['wip_schedules']
+        assert wip('status', ident=off)['schedule'] == {'state': 'unavailable'}
+        wip('unschedule', '--policy', tick[-1], ident=off, denied=True)
+        assert foreign.read_bytes() == original_schedule
         foreign.unlink()
+        wip('unschedule', '--policy', tick[-1], ident=off, denied=True)
         broker = project.parent / 'broker.json'
         with broker.open('xb') as file:
             file.write(b'broken')
@@ -487,8 +491,16 @@ max_ttl_seconds = 600
         assert wip('status')['schedule']['state'] == 'paused'
         assert wip('status')['publication'] == 'attempted-unconfirmed'
         inspect(b'Upload: Unconfirmed', b'Recurring policy: paused', plain=True)
+        previous = tick[-1]
         tick = authorize()
-        wip('unschedule')
+        wip('unschedule', '--policy', previous, denied=True)
+        wip('unschedule', '--policy', 'invalid', denied=True)
+        inventory('ready')
+        cancel = ['unschedule', '--policy', tick[-1]]
+        assert wip(*cancel)['outcome'] == 'disabled'
+        stamp = policy_file.stat()
+        assert wip(*cancel)['outcome'] == 'disabled'
+        assert os.path.samestat(stamp, policy_file.stat())
         wip(*tick, denied=True)
         assert wip('status')['schedule']['state'] == 'disabled'
         inventory(None)
