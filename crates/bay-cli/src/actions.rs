@@ -142,6 +142,34 @@ fn preview(args: &[String], hash: &str) -> Result<bool> {
     }
 }
 
+fn receipt_observation(ws: &Path, id: &str) -> Result<bay_catalog::VerifiedReceipt> {
+    use bay_catalog::ReceiptSource;
+    let receipt = bay_history::verified_receipt(ws, id)?;
+    let source = match receipt.source.split_once(':') {
+        Some(("selected", rest)) => {
+            let (point, _) = rest
+                .split_once(':')
+                .ok_or_else(|| Error::Refused("invalid selection receipt".into()))?;
+            ReceiptSource::Selected {
+                point: point.into(),
+            }
+        }
+        Some(("undo", _)) => ReceiptSource::Undo {},
+        Some(("trial", _)) => ReceiptSource::Trial {},
+        Some(("peer", _)) => ReceiptSource::Peer {},
+        Some(_) => return Err(Error::Refused("unknown restore receipt source".into())),
+        None => ReceiptSource::Restore {
+            point: receipt.source,
+        },
+    };
+    Ok(bay_catalog::VerifiedReceipt {
+        id: receipt.id,
+        history_id: receipt.history_id,
+        created_at: receipt.created_at,
+        source,
+    })
+}
+
 fn profile_observation(
     root: &Path,
     cfg: &Config,
@@ -1779,6 +1807,7 @@ pub(crate) fn stopped_at(
     let mut observe_profiles = false;
     let mut profile_revision = None;
     let mut checkpoint_selection = None;
+    let mut restore_receipt = None;
     if args[0] == "observe" {
         let mut flags = args[1..].iter();
         while let Some(flag) = flags.next() {
@@ -1787,6 +1816,12 @@ pub(crate) fn stopped_at(
                 "--barrier" if !observe_barrier => observe_barrier = true,
                 "--recovery" if !observe_recovery => observe_recovery = true,
                 "--profiles" if !observe_profiles => observe_profiles = true,
+                "--restore-receipt" if restore_receipt.is_none() => {
+                    restore_receipt =
+                        Some(flags.next().ok_or_else(|| {
+                            Error::Refused("expected Restore receipt UUID".into())
+                        })?);
+                }
                 "--checkpoint" if checkpoint_selection.is_none() => {
                     let (Some(history), Some(point)) = (flags.next(), flags.next()) else {
                         return Err(Error::Refused(
@@ -1807,7 +1842,7 @@ pub(crate) fn stopped_at(
                 }
                 _ => {
                     return Err(Error::Refused(
-                        "usage: bay observe [--git] [--barrier] [--recovery] [--profiles] [--profile-revision SHA256] [--checkpoint HISTORY_UUID POINT]".into(),
+                        "usage: bay observe [--git] [--barrier] [--recovery] [--profiles] [--profile-revision SHA256] [--checkpoint HISTORY_UUID POINT] [--restore-receipt UUID]".into(),
                     ));
                 }
             }
@@ -1818,7 +1853,8 @@ pub(crate) fn stopped_at(
         || observe_barrier
         || observe_recovery
         || observe_profiles
-        || checkpoint_selection.is_some();
+        || checkpoint_selection.is_some()
+        || restore_receipt.is_some();
     let managed = inventory
         || args == ["profile", "status", "--files"]
         || matches!(args, [cmd, op, ..] if cmd == "profile" && op == "repair");
@@ -2138,6 +2174,9 @@ pub(crate) fn stopped_at(
                     &cfg.id.to_string(),
                     changed,
                     bay_catalog::Samples {
+                        verified_receipt: restore_receipt
+                            .map(|id| receipt_observation(ws, id))
+                            .transpose()?,
                         verified_point: checkpoint_selection
                             .map(|(history, point)| {
                                 let saved = bay_history::verified_point(ws, history, point)?;

@@ -193,6 +193,14 @@ fn private_defra_scoped_projection() -> Result<()> {
                     }),
                 }),
                 barrier: Some(crate::Barrier::Gvisor),
+                verified_receipt: Some(crate::VerifiedReceipt {
+                    history_id: Uuid::new_v4().to_string(),
+                    id: Uuid::new_v4().to_string(),
+                    source: crate::ReceiptSource::Selected {
+                        point: "origin".into(),
+                    },
+                    created_at: 1,
+                }),
                 verified_point: Some(crate::VerifiedPoint {
                     history_id: Uuid::new_v4().to_string(),
                     id: "origin".into(),
@@ -227,6 +235,7 @@ fn private_defra_scoped_projection() -> Result<()> {
         assert_eq!(pending.missing_profiles, 1);
         assert_eq!(pending.missing_profile_revisions, 1);
         assert_eq!(pending.missing_verified_points, 1);
+        assert_eq!(pending.missing_verified_receipts, 1);
         assert_eq!(
             (
                 pending.missing,

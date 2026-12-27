@@ -100,6 +100,24 @@ pub fn receipts(ws: &Path) -> Result<Vec<Receipt>> {
     Ok(all)
 }
 
+/// Verify only the selected receipt's preimage. A retired history still
+/// supports extraction; this does not assert that an in-place Undo applies.
+pub fn verified_receipt(ws: &Path, id: &str) -> Result<Receipt> {
+    let mut store = Store::try_settled(ws)?;
+    let mut matches = store
+        .state
+        .receipts
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.id == id);
+    let (index, receipt) = matches
+        .next()
+        .ok_or(Error::Invalid("unknown restore receipt"))?;
+    check(matches.next().is_none(), "ambiguous restore receipt")?;
+    store.undo_tree(receipt)?.verify(&store.objects)?;
+    Ok(store.state.receipts.swap_remove(index))
+}
+
 /// Reconcile before admitting writers. Never restore a checkpoint implicitly:
 /// the single exchange either happened or it did not. A third image blocks use.
 pub fn reconcile(ws: &Path) -> Result<()> {

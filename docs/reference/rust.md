@@ -4095,7 +4095,7 @@ operations or cleaning up a stale terminal socket. Finish Stop or recovery
 first. Plain observation checks the original folder's identity for Live;
 all additional samples require a stopped Draft. The highest selected
 format wins: plain v1, Git v2, barrier v3, recovery v4, profile counts v5,
-one profile revision v6, verified checkpoint v7. Upgrade readers first;
+one profile revision v6, verified checkpoint v7, Restore receipt v8. Upgrade readers first;
 older readers cannot replay journals that contain newer records.
 
 **Which Bays follow changed profiles?** Run `bay observe --profiles` on
@@ -4143,9 +4143,18 @@ IDs, creation time, cause, workspace/host/paired coverage, pin and
 protection at observation. No file names, labels, content hashes or
 conversation details are included. This does not decrypt a conversation
 or prove the point is still retained. Inspect earlier pin states with
-`catalog query --at`. This flag selects signed v7 regardless of other
-samples; older readers cannot replay it. It does not imply `--recovery`.
+`catalog query --at`. This flag does not imply `--recovery`.
 Review `missing_verified_points` before private replay.
+
+**What did Restore record?** Select an ID from `bay checkpoint receipts`
+and run `bay observe --restore-receipt "$receipt"` on a stopped Draft.
+Bay verifies the retained Undo preimage before recording `verified_receipt`:
+receipt and history UUIDs, creation time and action. Full and selected
+Restores identify their checkpoint; Undo, peer and Trial imports omit
+the source ID. No selected path, peer name or file digest is recorded.
+The result does not prove current checkout contents, successful agent
+recovery or that Undo still applies. Even an older history can retain
+an extractable preimage. Preview `missing_verified_receipts` before replay.
 
 **Did my checkpoint history change since export?** Run
 `bay observe --recovery` and then `bay catalog query --id "$id" --json`.

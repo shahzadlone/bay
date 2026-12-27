@@ -2231,6 +2231,17 @@ ttl_seconds = 300
         0o600
     );
     let receipt = received["undo_receipt"].as_str().unwrap();
+    let observe = ["observe", "--id", &b, "--restore-receipt", receipt];
+    if live {
+        f.bad(&observe);
+    } else {
+        f.ok(&observe);
+        let report = f.json(&["catalog", "query", "--json"]);
+        let evidence = &report["observations"][0]["verified_receipt"];
+        assert_eq!(evidence["source"], serde_json::json!({"kind":"peer"}));
+        assert!(!report.to_string().contains(exchange));
+        assert!(!report.to_string().contains(a));
+    }
     let imported = f.json(&lookup);
     assert_eq!(imported[0]["id"], receipt);
     assert_eq!(
@@ -8087,6 +8098,16 @@ fn full_checks_cover_data_reachable_only_from_restore_receipts() {
     ]);
     let receipts = f.json(&["checkpoint", "receipts"]);
     let receipt = receipts[0]["id"].as_str().unwrap();
+    let observe = ["observe", "--restore-receipt", receipt];
+    f.ok(&observe);
+    let recorded = f.json(&["catalog", "query", "--json"]);
+    let evidence = &recorded["observations"][0]["verified_receipt"];
+    assert_eq!(evidence["id"], receipt);
+    assert_eq!(
+        evidence["source"],
+        serde_json::json!({"kind":"restore","point":"origin"})
+    );
+    f.bad(&["observe", "--restore-receipt", id]);
     let undo = ["restore", "--undo", receipt, "-n"];
     let verify = ["checkpoint", "verify", "--all"];
     let check = ["group", "check", "team"];
@@ -8099,6 +8120,8 @@ fn full_checks_cover_data_reachable_only_from_restore_receipts() {
         f.bad(&verify);
         f.bad(&undo);
         f.bad(&export);
+        f.bad(&observe);
+        assert_eq!(f.json(&["catalog", "query", "--json"])["cursor"], 1);
         assert_eq!(f.json(&check)["ok"], false);
         assert!(!base.join("good.bay").exists());
         assert_eq!(read(&current), "original");
@@ -9078,6 +9101,19 @@ fn selective_restore_is_exact_inside_scope_and_keeps_unrelated_work() {
     let receipt = receipts[0]["id"].as_str().unwrap();
     let undo = f.json(&["restore", "--undo", receipt, "-n"]);
     assert_eq!(undo["source"], "selected:origin:src");
+    f.ok(&["observe", "--restore-receipt", receipt]);
+    let recorded = f.json(&["catalog", "query", "--json"]);
+    let evidence = &recorded["observations"][0]["verified_receipt"];
+    assert_eq!(
+        evidence["source"],
+        serde_json::json!({"kind":"selected","point":"origin"})
+    );
+    assert!(!recorded.to_string().contains("src"));
+    assert!(
+        !recorded
+            .to_string()
+            .contains(receipts[0]["before_sha256"].as_str().unwrap())
+    );
     assert_eq!(undo["changes"]["added"], serde_json::json!(["src/new"]));
     assert_eq!(
         undo["changes"]["before_sha256"],
@@ -9095,6 +9131,22 @@ fn selective_restore_is_exact_inside_scope_and_keeps_unrelated_work() {
         "--confirm",
         undo["plan_id"].as_str().unwrap(),
     ]);
+    let reversed = f.json(&["checkpoint", "receipts"]);
+    f.ok(&[
+        "observe",
+        "--restore-receipt",
+        reversed[0]["id"].as_str().unwrap(),
+    ]);
+    let recorded = f.json(&["catalog", "query", "--json"]);
+    assert_eq!(
+        recorded["observations"][0]["verified_receipt"]["source"]["kind"],
+        "undo"
+    );
+    f.ok(&["observe", "--restore-receipt", receipt]);
+    assert!(
+        f.ok(&["catalog", "query"])
+            .contains("applicability not checked")
+    );
     assert_eq!(read(&p.join("src/new")), "later");
     fs::hard_link(p.join("src/file"), p.join("alias")).unwrap();
     f.bad(&["restore", "origin", "--path", "src", "-n"]);

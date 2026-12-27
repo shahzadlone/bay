@@ -174,8 +174,45 @@ impl VerifiedPoint {
     }
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReceiptSource {
+    Restore { point: String },
+    Selected { point: String },
+    Undo {},
+    Peer {},
+    Trial {},
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerifiedReceipt {
+    pub id: String,
+    pub history_id: String,
+    pub created_at: u64,
+    pub source: ReceiptSource,
+}
+
+impl VerifiedReceipt {
+    fn validate(&self, observed_at_ms: u64) -> Result<()> {
+        if parse_id(&self.id).is_err()
+            || parse_id(&self.history_id).is_err()
+            || self.created_at > observed_at_ms / 1000
+        {
+            return Err(Error::Integrity);
+        }
+        if let ReceiptSource::Restore { point } | ReceiptSource::Selected { point } = &self.source {
+            if point != "origin" && parse_id(point).is_err() {
+                return Err(Error::Integrity);
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 pub struct Samples {
+    pub verified_receipt: Option<VerifiedReceipt>,
     pub verified_point: Option<VerifiedPoint>,
     pub profiles: Option<Profiles>,
     pub git: Option<Git>,
@@ -230,6 +267,12 @@ pub(crate) struct Observation {
         skip_serializing_if = "Option::is_none"
     )]
     pub verified_point: Option<VerifiedPoint>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub verified_receipt: Option<VerifiedReceipt>,
 }
 
 impl Observation {
@@ -239,7 +282,8 @@ impl Observation {
             || self.barrier.is_some()
             || self.recovery.is_some()
             || self.profiles.is_some()
-            || self.verified_point.is_some())
+            || self.verified_point.is_some()
+            || self.verified_receipt.is_some())
             && !matches!(self.phase, Phase::Stopped)
         {
             return Err(Error::Integrity);
@@ -269,6 +313,11 @@ impl Observation {
             {
                 return Err(Error::Integrity);
             }
+        }
+        if let Some(receipt) = &self.verified_receipt {
+            receipt.validate(self.observed_at_ms)?;
+            digest.update(b"bay:operator:workspace-observation:v8\0");
+        } else if self.verified_point.is_some() {
             digest.update(b"bay:operator:workspace-observation:v7\0");
         } else if revision.is_some() {
             digest.update(b"bay:operator:workspace-observation:v6\0");
@@ -464,6 +513,7 @@ fn append_with_clock(
         recovery,
         profiles,
         verified_point,
+        verified_receipt,
     } = samples;
     let id = parse_id(id)?;
     let phase = match phase {
@@ -477,7 +527,8 @@ fn append_with_clock(
         || barrier.is_some()
         || recovery.is_some()
         || profiles.is_some()
-        || verified_point.is_some())
+        || verified_point.is_some()
+        || verified_receipt.is_some())
         && !matches!(phase, Phase::Stopped)
     {
         return Err(Error::Observation);
@@ -508,6 +559,7 @@ fn append_with_clock(
         recovery,
         profiles,
         verified_point,
+        verified_receipt,
     };
     let record = Record {
         signature: hex::encode(key.sign(&observation.digest()?).to_bytes()),

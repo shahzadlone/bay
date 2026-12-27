@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Restore observations (Partial).** Debug Bay
+`d6433f12eb2ecda8fea721df363c28b296172e18c2f5ff02ace3fcbe4984ac25`
+verified a Trial preimage after discard and paired Reset, while in-place
+Undo refused the retired history. Damaged and missing preimages did not
+advance the catalog. Selected restores omitted paths; peer and Trial
+imports omitted source IDs. Private replay matched a combined signed v8
+sample. This does not attest to the current checkout.
+
 **X2 · Selected profile and checkpoint evidence (Partial).** Debug Bay
 `632a4f4baacbf0d1138a17bbfa418931af000236e9494406b36d7aa4c1080a4c`
 refused ambiguous profile digests, the wrong checkpoint history and a
