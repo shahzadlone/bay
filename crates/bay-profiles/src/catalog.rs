@@ -281,7 +281,39 @@ pub(crate) struct Channel {
     pub bundle: Bundle,
 }
 
+// Keep the old inodes alive across output. Bay atomically replaces both
+// files, including a publication that returns to the same digest.
+pub(crate) struct ReviewInputs([Option<std::fs::File>; 2]);
+
+impl ReviewInputs {
+    pub fn matches(&self, channel: &Channel) -> Result<bool> {
+        use std::os::unix::fs::MetadataExt;
+        let current = channel.review_inputs()?;
+        for (before, after) in self.0.iter().zip(&current.0) {
+            match (before, after) {
+                (None, None) => (),
+                (Some(a), Some(b)) => {
+                    let a = a.metadata()?;
+                    let b = b.metadata()?;
+                    if (a.dev(), a.ino()) != (b.dev(), b.ino()) {
+                        return Ok(false);
+                    }
+                }
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
+    }
+}
+
 impl Channel {
+    pub fn review_inputs(&self) -> Result<ReviewInputs> {
+        Ok(ReviewInputs([
+            self.dir.inspect("channel.json")?,
+            self.dir.inspect("review.json")?,
+        ]))
+    }
+
     pub fn record(&self, candidate: Bundle) -> Result<()> {
         let review = Review {
             prior: digest(&canonical(&self.state)?),

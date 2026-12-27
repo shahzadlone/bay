@@ -1292,6 +1292,11 @@ bay config refresh --id demo -n
 
 Review the diff before using its scope digest. Managed files follow approved updates; seeds initialize private files without replacing later user edits. Importing is a snapshot, not a watcher. Repeat the review after edits; removing a file from the input does not remove a previous mapping. Review adoption separately for an existing follower.
 
+Wait for `diff`, `diff-file` or `diff-tree` to exit successfully before
+publishing. A paused pager does not reserve the channel. If another
+terminal records a review or publishes while the diff is printing, Bay
+refuses the stale review even if its digest was visible. Run the diff again.
+
 **Follow several files as one update.** After publishing the curated directory, list only the managed files you want Bay to check. Repeat `--to PREFIX` if the import used a destination prefix. Each `--file` is relative to the curated directory, not to your home.
 
 ```sh

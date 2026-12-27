@@ -68,6 +68,11 @@ impl Dir {
         )
     }
 
+    pub fn identity(&self) -> Result<(u64, u64)> {
+        let metadata = self.0.metadata()?;
+        Ok((metadata.dev(), metadata.ino()))
+    }
+
     pub fn try_read_lock(&self) -> Result<()> {
         Ok(at::flock(
             &self.0,

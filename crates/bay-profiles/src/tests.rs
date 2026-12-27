@@ -188,6 +188,73 @@ fn profile_kit_rejects_mismatches_and_never_overwrites_records() -> Result<()> {
 }
 
 #[test]
+fn slow_output_cannot_overwrite_a_newer_review_or_publication() -> Result<()> {
+    struct DuringFlush<'a> {
+        root: &'a Path,
+        replacement: &'a Path,
+        digest: Option<String>,
+    }
+    impl std::io::Write for DuringFlush<'_> {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            // Fail without hanging if the outer command retained its writer.
+            drop(SettingsReader::try_open(self.root).unwrap());
+            if let Some(digest) = &self.digest {
+                command(
+                    self.root,
+                    &["publish", "--channel", "daily", "--approve-scope", digest],
+                )
+                .unwrap();
+            } else {
+                self.digest = Some(review(self.root, "daily", self.replacement).unwrap());
+            }
+            Ok(())
+        }
+    }
+    let root = private();
+    let src = private();
+    let r = root.path();
+    let first = put(
+        src.path(),
+        "first.toml",
+        "schema=1\n[settings.checkpoints]\nretain=4\n",
+    );
+    let newer = put(
+        src.path(),
+        "next.toml",
+        "schema=1\n[settings.checkpoints]\nretain=5\n",
+    );
+    let args = [
+        "profile",
+        "diff",
+        "--channel",
+        "daily",
+        first.to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    for publish in [false, true] {
+        let mut output = DuringFlush {
+            root: r,
+            replacement: &newer,
+            digest: publish.then(|| review(r, "daily", &newer)).transpose()?,
+        };
+        let error = cli::execute(r, &args, &mut output).unwrap_err();
+        assert!(error.to_string().contains("discard this digest"));
+        let digest = output.digest.unwrap();
+        if !publish {
+            command(
+                r,
+                &["publish", "--channel", "daily", "--approve-scope", &digest],
+            )?;
+        }
+        assert_eq!(command(r, &["resolve", "@daily"])?, digest);
+    }
+    Ok(())
+}
+
+#[test]
 fn capture_is_stable_and_adoption_is_per_workspace() -> Result<()> {
     let root = private();
     let src = private();

@@ -224,8 +224,7 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
             } else {
                 Bundle::capture(root, Path::new(&source))?
             };
-            review(out, name, &channel, &next)?;
-            channel.record(next)?;
+            review_candidate(root, catalog, out, name, channel, next)?;
         }
         Command::DiffFile {
             name,
@@ -235,14 +234,12 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
         } => {
             let channel = catalog.channel(&name.channel, true)?;
             let next = channel.bundle.update_file(root, &source, to, mode)?;
-            review(out, name, &channel, &next)?;
-            channel.record(next)?;
+            review_candidate(root, catalog, out, name, channel, next)?;
         }
         Command::DiffTree { name, input } => {
             let channel = catalog.channel(&name.channel, true)?;
             let next = input.capture(root, &channel.bundle)?;
-            review(out, name, &channel, &next)?;
-            channel.record(next)?;
+            review_candidate(root, catalog, out, name, channel, next)?;
         }
         Command::Publish(input) => publish(root, &catalog, out, input, None)?,
         Command::Sign {
@@ -281,12 +278,13 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
                 return Err(trust_required());
             };
             let release = trust.inspect(root, &file)?;
+            drop(catalog);
             writeln!(
                 out,
                 "verified Ed25519 sequence {}",
                 release.approval.sequence()
             )?;
-            review(out, name, &channel, &release.bundle)?;
+            review(out, &name, &channel, &release.bundle)?;
         }
         Command::ImportRelease {
             name,
@@ -322,7 +320,29 @@ fn trust_required() -> Error {
     Error::Invalid("use profile trust to freeze this channel's signer and sequence floor first")
 }
 
-fn review(out: &mut dyn Write, name: Named, channel: &Channel, next: &Bundle) -> Result<()> {
+fn review_candidate(
+    root: &Path,
+    catalog: Catalog,
+    out: &mut dyn Write,
+    name: Named,
+    channel: Channel,
+    next: Bundle,
+) -> Result<()> {
+    let prior = channel.review_inputs()?;
+    drop(catalog);
+    review(out, &name, &channel, &next)?;
+    // A slow consumer must not block unrelated profiles. Reopen the channel
+    // under writer custody; never replace a review completed in the meantime.
+    let catalog = Catalog::open(root, true)?;
+    let current = catalog.channel(&name.channel, false)?;
+    require(
+        channel.dir.identity()? == current.dir.identity()? && prior.matches(&current)?,
+        "channel or review changed during output; discard this digest and diff again",
+    )?;
+    current.record(next)
+}
+
+fn review(out: &mut dyn Write, name: &Named, channel: &Channel, next: &Bundle) -> Result<()> {
     let id = next.id()?;
     let old = channel.state.current(&name.channel)?.unwrap_or("none");
     writeln!(out, "channel @{} (previous {old})", name.channel)?;
