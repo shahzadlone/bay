@@ -321,8 +321,94 @@ def exercise(bay, base, runsc):
             if (state / 'workspaces' / other / 'control.sock').exists():
                 run('emergency-stop', other)
 
+    def presets():
+        (state / 'defaults.toml').write_text('[lifecycle]\non_empty="keep"\n[checkpoints]\non_open=true\nretain="all"\n')
+        ident = run('enroll', 'presets', '--empty', '--network', 'off', '--yes')
+        ws = state / 'workspaces' / ident
+        work = ws / 'project/src'
+        work.mkdir()
+        config = ws / 'bay.toml'
+        command = ('kind="exec"\nwhen="cold-open"\ncwd="project:/src"\non_exit="shell"\n'
+                   'argv=["/bin/bash","-c","echo alpha >> log; echo first-ready; read line"]\n')
+        with config.open('a') as f:
+            f.write('\n[entries.idle]\nkind="none"\n[entries.inspect]\nkind="shell"\ncwd="project:/src"\n'
+                    '[entries.alpha]\n' + command + '[entries.alias]\n' + command +
+                    '[entries.beta]\nkind="exec"\non_exit="hold-output"\ncwd="project:/src"\n'
+                    'argv=["/bin/bash","-c","echo beta >> log; echo second-ready; read line; exit 21"]\n')
+        refresh = ['config', 'refresh', '--id', ident]
+        review = run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0]
+        run(*refresh, '--confirm', review)
+        lock = (ws / 'bay.lock').read_bytes()
+
+        def attach(name, marker, answer, after=None):
+            args = ['--entry', name] if name else []
+            ui = Console(bay, base, env, ident, *args, command='open')
+            try:
+                expect(ui, marker)
+                if answer is None:
+                    assert ui.process.wait(5) != 0
+                    return
+                listed = run('entry', 'list', '--id', ident)
+                assert 'alpha' in listed and 'first-ready' not in listed
+                if answer == b'first\r':
+                    attach('beta', b'another entry is running', None)
+                ui.send(answer)
+                if after:
+                    expect(ui, after[0])
+                    if after[0] == FOLLOW:
+                        ui.step(b'echo at=$PWD\r', b'at=/work/repo/src')
+                    if after[0] == b'Press Enter to close':
+                        assert b'exit status: 21' in ui.captured
+                    ui.send(after[1])
+                assert ui.process.wait(7) == 0
+            finally:
+                ui.abort()
+
+        def status(name):
+            return json.loads(run('entry', 'status', '--entry', name, '--id', ident))['one_shot']
+
+        try:
+            run('--entry', 'idle', '--id', ident)
+            attach('alpha', b'first-ready', b'\x1d')
+            menu = json.loads(run('entry', 'list', '--id', ident))['entries']
+            assert {item['name']: item['when'] for item in menu} == {
+                'alpha': 'cold-open', 'alias': 'cold-open', 'beta': 'once', 'idle': None, 'inspect': None}
+            assert json.loads(run('terminals', '--id', ident))['primary_preset'] == 'alpha'
+            attach('alias', b'another entry is running', None)
+            attach(None, b'first-ready', b'first\r', (FOLLOW, b'\x1d'))
+            attach('alpha', b'Ctrl-]', b'exit\r')
+            attach('alias', b'already started in this run', None)
+            attach('beta', b'second-ready', b'\x1d')
+            attach(None, b'second-ready', b'finish\r', (b'Press Enter to close', b'\r'))
+            attach('inspect', b'Ctrl-]', b'echo cwd=$PWD\r', (b'cwd=/work/repo/src', b'exit\r'))
+            run('stop', ident)
+            assert status('alpha') == status('alias') == {'state': 'exited', 'code': 0}
+            assert status('beta') == {'state': 'exited', 'code': 21}
+            attach('alpha', b'first-ready', b'first\r', (FOLLOW, b'exit\r'))
+            prior = json.loads(run('terminals', '--id', ident))
+            assert prior['primary_preset'] is None
+            attach('beta', b'already claimed', None)
+            assert prior['shutdown']['epoch'] == json.loads(run('terminals', '--id', ident))['shutdown']['epoch']
+            attach('alias', b'already started in this run', None)
+            run('stop', ident)
+            points = json.loads(run('checkpoint', 'list', '--id', ident))
+            assert sum(p['cause'] == 'open' for p in points) == 6, points
+            run('entry', 'reset', '--entry', 'beta', '--id', ident)
+            assert status('beta')['state'] == 'unclaimed'
+            assert status('alpha')['code'] == 0
+            attach('beta', b'second-ready', b'\x1d')
+            run('emergency-stop', ident)
+            assert status('beta')['state'] == 'claimed'
+            assert (work / 'log').read_text() == 'alpha\nbeta\nalpha\nbeta\n'
+            assert (ws / 'bay.lock').read_bytes() == lock
+            print('Presets: active mismatch, detached mismatch, alias, ordinary rejoin, successor cwd, hold, reset and interruption')
+        finally:
+            if (ws / 'control.sock').exists():
+                run('emergency-stop', ident)
+
     recurring()
     override()
+    presets()
     check('fast')
     check('success', detach=True)
     check('failure', exit_code=23)

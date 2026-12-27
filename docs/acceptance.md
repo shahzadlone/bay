@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Named local entries (Partial).** Linux debug
+`9a4cd6c11673d084954f66c6437e3607b73b0b2193ddc51ff54664173e1be384`.
+`scripts/rust-entry-exit.py` ran two different commands in a kept
+Process, rejected mismatched writers and same-command aliases, resumed
+a successor Bash in `src/`, held status 21, reset only its claim and
+retained an interrupted claim. A prior failed command could not create
+an Open checkpoint or end a subsequent run. The PTY Plan view showed
+the approved name and kind without arguments during a pending edit.
+This does not qualify named guest entries or separate native agent
+conversation pointers per preset.
+
 **W4 · Per-open entry overrides (Partial).** Linux debug
 `93b604dcf4e086a12efdf2cf364d0381b30f4089d02f997160440cf84ab70bb0`.
 With two Drafts bound to the same directory, `--entry none` started

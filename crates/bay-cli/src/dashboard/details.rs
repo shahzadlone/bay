@@ -183,6 +183,7 @@ fn conversation(
 }
 
 fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<String>)> {
+    use std::fmt::Write;
     require!(
         row["version"] == 2,
         "For a legacy VM use bay plan with its ID"
@@ -251,6 +252,13 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
         }
         crate::config::OnExit::Close => "",
     };
+    let mut presets = String::new();
+    for (name, entry) in &cfg.entries {
+        write!(presets, "\n  --entry {name} · {}", entry.kind).unwrap();
+        if cfg.barrier.private_kernel() {
+            presets.push_str(" · inactive on VM");
+        }
+    }
     let impact = if cfg.workspace.original().is_some() {
         "Edits immediately change the original folder."
     } else {
@@ -258,7 +266,7 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
     };
     Ok((
         format!(
-            "{} / {}\nState: {phase} · {next}\n{terminal}\n{}\n{impact}\nBarrier: {} · Network: {}\nApproved generation: {} · Preferences: {review}\nEntry: {} · Arguments hidden{follow}{conversation}\n{history}\n{}\nDetach: {} · Empty: {empty} · Idle shutdown: {idle}\nSnapshot only. Open checks current state again.",
+            "{} / {}\nState: {phase} · {next}\n{terminal}\n{}\n{impact}\nBarrier: {} · Network: {}\nApproved generation: {} · Preferences: {review}\nEntry: {} · Arguments hidden{follow}{conversation}{presets}\n{history}\n{}\nDetach: {} · Empty: {empty} · Idle shutdown: {idle}\nSnapshot only. Open checks current state again.",
             cfg.name,
             cfg.id,
             cfg.workspace.label(),
@@ -560,6 +568,9 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
             report["active_shutdown"]["preset"], report["candidate_shutdown"]["preset"]
         )
         .unwrap();
+    }
+    if report["active"]["entries"] != report["candidate"]["entries"] {
+        out.push_str("Named entries changed (commands hidden)\n");
     }
     for (section, field) in [("entry", "argv"), ("entry", "cwd"), ("barrier", "image")] {
         if report["active"][section][field] != report["candidate"][section][field] {

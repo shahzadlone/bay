@@ -36,13 +36,14 @@ impl Run<'_> {
     pub(super) fn writer(&mut self, s: &mut UnixStream) -> Result<()> {
         let token = Uuid::new_v4();
         let socket = s.try_clone()?;
-        let outcome = if self.after_exit == crate::config::OnExit::HoldOutput {
-            writeln!(s, "attached {token} hold")?;
-            Some(terminal::Outcome::offer(s)?)
+        let hold = self.after_exit == crate::config::OnExit::HoldOutput;
+        let mode = if hold { " hold" } else { "" };
+        if let Some(name) = &self.primary_name {
+            writeln!(s, "attached {token}{mode} preset={name}")?;
         } else {
-            writeln!(s, "attached {token}")?;
-            None
-        };
+            writeln!(s, "attached {token}{mode}")?;
+        }
+        let outcome = hold.then(|| terminal::Outcome::offer(s)).transpose()?;
         self.screen.repaint(s)?;
         self.held_result = outcome;
         self.writer = Some(socket);
@@ -75,7 +76,7 @@ impl Run<'_> {
             if terminal::ready(s.as_raw_fd(), -1, 0)?.0 {
                 return Ok(false);
             }
-            self.entry(true)?;
+            self.entry(true, self.primary_name.clone())?;
             self.writer(s)?;
             return Ok(false);
         }
@@ -141,7 +142,7 @@ impl Run<'_> {
                     self.capture("open", None)?;
                 }
                 let (master, child) =
-                    self.spawn_terminal("shell", &["/bin/bash".into(), "-i".into()], false)?;
+                    self.spawn_terminal("shell", &["/bin/bash".into(), "-i".into()], None)?;
                 let id = Uuid::new_v4();
                 self.shells.push(Shell {
                     id,

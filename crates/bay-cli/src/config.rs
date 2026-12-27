@@ -331,6 +331,8 @@ pub(crate) struct Config {
     pub origins: Option<Origins>,
     pub workspace: Workspace,
     pub entry: Entry,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub entries: std::collections::BTreeMap<String, Entry>,
     pub checkpoints: Checkpoints,
     pub network: Network,
     pub lifecycle: Lifecycle,
@@ -392,6 +394,16 @@ impl Config {
             policy["inactive_reason"] = "guest_managed".into();
         }
         policy
+    }
+
+    pub(crate) fn named(&self, name: &str) -> Result<&Entry> {
+        self.entries
+            .get(name)
+            .ok_or_else(|| Error::Refused("unknown approved entry; use bay entry list".into()))
+    }
+
+    pub(crate) fn entry_for(&self, name: Option<&str>) -> &Entry {
+        name.map_or(&self.entry, |name| &self.entries[name])
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -521,6 +533,26 @@ impl Config {
                 || !self.barrier.private_kernel(),
             "entry.on_exit and entry.when are available only on Process, Container and gVisor"
         );
+        require!(
+            self.entries.len() <= 32,
+            "at most 32 named entries are supported"
+        );
+        for (name, entry) in &self.entries {
+            require!(
+                name.len() <= 48
+                    && name.starts_with(|c: char| c.is_ascii_alphabetic())
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                    && !matches!(name.as_str(), "default" | "none" | "shell"),
+                "use a short entry name starting with a letter; default, none and shell are reserved"
+            );
+            require!(
+                matches!(entry.kind.as_str(), "shell" | "exec" | "none"),
+                "named entries support shell, exec or none; keep native agents as the default entry"
+            );
+            bay_entry::validate(&entry.kind, &entry.command()?, &entry.path()?)?;
+        }
         let cwd = self.entry.path()?;
         let command = self.entry.command()?;
         if self.barrier.kind == "microvm" && matches!(self.entry.kind.as_str(), "omp" | "pi") {
@@ -681,7 +713,7 @@ fn note_sources(sources: &mut Sources, name: &str, layer: &toml::Table) {
     for (section, value) in layer {
         if !matches!(
             section.as_str(),
-            "entry" | "barrier" | "network" | "checkpoints" | "lifecycle" | "updates"
+            "entry" | "entries" | "barrier" | "network" | "checkpoints" | "lifecycle" | "updates"
         ) {
             continue;
         }
@@ -836,6 +868,7 @@ fn settings(config: &Config) -> serde_json::Value {
         "barrier": {"kind": config.barrier.kind, "image": config.barrier.image},
         "entry": {"kind":config.entry.kind,"argv":config.entry.argv,"cwd":config.entry.cwd,
                   "when":config.entry.when_or_default(), "on_exit":config.entry.on_exit.unwrap_or_default()},
+        "entries": config.entries,
         "network": config.network, "checkpoints": config.checkpoints.effective(),
         "lifecycle": config.lifecycle,
         "updates": {"approval": config.updates.as_ref().map_or(&Approval::Individual, |u| &u.approval)},
@@ -1012,7 +1045,7 @@ fn section_sources<'a>(
 }
 
 impl Entry {
-    fn when_or_default(&self) -> Option<ExecWhen> {
+    pub(crate) fn when_or_default(&self) -> Option<ExecWhen> {
         (self.kind == "exec").then(|| self.when.unwrap_or_default())
     }
 
@@ -1252,6 +1285,9 @@ pub(crate) fn approved_preferences(cfg: &Config) -> Result<String> {
     prefs.insert("profiles".into(), toml::Value::try_from(&cfg.pins)?);
     prefs.insert("workspace".into(), toml::Value::try_from(&cfg.workspace)?);
     prefs.insert("entry".into(), toml::Value::try_from(&cfg.entry)?);
+    if !cfg.entries.is_empty() {
+        prefs.insert("entries".into(), toml::Value::try_from(&cfg.entries)?);
+    }
     let mut network = toml::Table::new();
     network.insert("mode".into(), cfg.network.mode.clone().into());
     network.insert(

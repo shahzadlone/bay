@@ -135,13 +135,15 @@ fn removals(cfg: &Config, old: &Recipe, next: &Recipe, remove: Option<&str>) -> 
         "omit at most one tool and explicitly approve its name with --remove TOOL"
     );
     if let Some(name) = remove {
-        require!(
-            !cfg.entry
-                .command()?
-                .first()
-                .is_some_and(|argv| Path::new(argv).ends_with(name)),
-            "change the configured entry before removing its executable"
-        );
+        for entry in std::iter::once(&cfg.entry).chain(cfg.entries.values()) {
+            require!(
+                !entry
+                    .command()?
+                    .first()
+                    .is_some_and(|argv| Path::new(argv).ends_with(name)),
+                "change the configured entry before removing its executable"
+            );
+        }
     }
     Ok(())
 }

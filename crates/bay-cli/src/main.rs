@@ -88,8 +88,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay status [ID] --tab-label        name and mode for a new tab; never rename existing tabs
   bay resources [ID] [--storage | --traffic | --recovery] [--json]
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
-  bay --entry shell|none|default [--id ID]  override this Open only
-  bay open [ID] --entry shell|none|default  use the same binding as bare bay
+  bay --entry NAME [--id ID]             open an approved preset, shell, none or default
+  bay open [ID] --entry NAME             use the same binding as bare bay
   bay open --id UUID --expect OWNER GENERATION    review a pinned host terminal launch
   bay herdr new|focus --socket PATH --workspace w1 --id UUID --expect OWNER GENERATION
   bay tmux new|focus --socket PATH --session '$0' --id UUID --expect OWNER GENERATION [--bin ABSOLUTE_TMUX]
@@ -147,6 +147,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay restore POINT --new-bay NAME [--key KEY] [-n | --confirm PLAN]
   bay restore --undo RECEIPT [-n | --confirm PLAN]
   bay entry status|reset|select UUID      manage native conversation or exec receipt
+  bay entry list                         list approved presets without arguments
+  bay entry status|reset --entry NAME     inspect a stopped preset or clear its exec claim
   bay entry verify                        check selected OMP/Pi package without saving
   bay entry inspect UUID                  check one journal without selecting it
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
@@ -518,21 +520,20 @@ fn take_id(args: &mut Vec<String>) -> Result<Option<String>> {
     Ok(None)
 }
 
-fn open_override(args: &mut Vec<String>) -> Result<Option<&'static str>> {
+fn open_override(args: &mut Vec<String>) -> Result<Option<String>> {
     if args[0] != "open" {
         return Ok(None);
     }
     let Some(index) = args.iter().position(|s| s == "--entry") else {
         return Ok(None);
     };
-    let command = match args.get(index + 1).map(String::as_str) {
-        Some("default") => "open",
-        Some("none") => "start",
-        Some("shell") => "shell",
-        _ => return Err(Error::Refused("use --entry shell, none or default".into())),
-    };
+    require!(
+        args.get(index + 1)
+            .is_some_and(|name| !name.starts_with('-') && !name.is_empty()),
+        "expected an entry name"
+    );
     require!(args[index - 1] != "--id", "expected an ID after --id");
-    args.drain(index..index + 2);
+    let command = args.drain(index..index + 2).nth(1).unwrap();
     require!(
         match &args[1..] {
             [] => true,
@@ -540,7 +541,7 @@ fn open_override(args: &mut Vec<String>) -> Result<Option<&'static str>> {
             [flag, id] => flag == "--id" && !id.starts_with('-') && !id.is_empty(),
             _ => false,
         },
-        "use bay open [--id ID] --entry shell|none|default"
+        "use bay open [--id ID] --entry NAME"
     );
     Ok(Some(command))
 }
@@ -563,7 +564,17 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             "independent VM stop does not support checkpoint flags"
         );
         if let Some(command) = choice {
-            args[0] = command.into();
+            args[0] = match command.as_str() {
+                "shell" => "shell",
+                "default" => "open",
+                "none" => "start",
+                _ => {
+                    return Err(Error::Refused(
+                        "named entries require a host-managed workspace".into(),
+                    ));
+                }
+            }
+            .into();
         }
         return vm(root, args, &selected.id);
     };
@@ -585,16 +596,34 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         }
     }
     if let Some(command) = choice {
-        match (command, cfg.barrier.kind.as_str()) {
-            ("shell", "fullvm") => (),
-            ("shell", _) if !cfg.barrier.private_kernel() => {
-                return terminal_action(root, &ws, &cfg, "shell-only");
+        match command.as_str() {
+            "default" => (),
+            "none" => args[0] = "start".into(),
+            "shell" if cfg.barrier.kind == "fullvm" => (),
+            "shell" if cfg.barrier.private_kernel() => args[0] = "shell".into(),
+            "shell" => return terminal_action(root, &ws, &cfg, "shell-only"),
+            name => {
+                require!(
+                    !cfg.barrier.private_kernel(),
+                    "named entries are inactive on VM barriers"
+                );
+                if cfg.named(name)?.kind == "none" {
+                    return runtime::client(&ws, &cfg, "start");
+                }
+                return terminal_action(root, &ws, &cfg, &format!("named {name}"));
             }
-            _ => args[0] = command.into(),
         }
     }
     let cmd = args[0].as_str();
     let rest = &args[1..];
+    if cmd == "entry" && rest == ["list"] {
+        let entries = cfg.entries.iter().map(|(name, entry)| serde_json::json!({
+            "name":name,"kind":entry.kind,"when":entry.when_or_default(),"on_exit":entry.on_exit.unwrap_or_default()
+        })).collect::<Vec<_>>();
+        return actions::output(&serde_json::json!({
+            "default":cfg.entry.kind, "entries":entries, "available":!cfg.barrier.private_kernel()
+        }));
+    }
     // Route withdrawal is independent of a successful shutdown, even if
     // guest custody is unresolved and the Process cannot be declared idle.
     if cmd == "emergency-stop" && rest == ["--revoke"] {
@@ -788,7 +817,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
 }
 
 fn terminal_action(root: &Path, ws: &Path, cfg: &config::Config, cmd: &str) -> Result<()> {
-    if matches!(cmd, "watch" | "shell" | "shell-only" | "open") {
+    if matches!(cmd, "watch" | "shell" | "shell-only" | "open") || cmd.starts_with("named ") {
         require!(
             io::stdin().is_terminal() && io::stdout().is_terminal(),
             "use a terminal or bay exec"

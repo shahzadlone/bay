@@ -131,20 +131,28 @@ fn receipt(argv: &[String], cwd: &str) -> String {
     format!("entry-exec-{:x}", hash.finalize())
 }
 
+impl OneShot {
+    /// Check before a pre-launch checkpoint. Claim checks again before exec.
+    pub fn require_available(&self, cold: bool) -> Result<()> {
+        if matches!(self, Self::Unclaimed) || (cold && matches!(self, Self::Exited { code: 0 })) {
+            Ok(())
+        } else {
+            Err(Error::Claimed)
+        }
+    }
+}
+
 fn claim(ws: &File, argv: &[String], cwd: &str, cold: bool) -> Result<()> {
     let name = receipt(argv, cwd);
     let witness = format!("claimed-{name}");
     let prior = read_claim(ws, &name)?;
-    match prior {
-        OneShot::Unclaimed => (),
-        OneShot::Exited { code: 0 } if cold => {
-            // Never remove the previous result before the replacement is durable.
-            if history::small(ws, &witness, 4)?.is_none() {
-                history::save(ws, &witness, &true)?;
-            }
-            return history::save(ws, &name, &OneShot::Claimed);
+    prior.require_available(cold)?;
+    if !matches!(prior, OneShot::Unclaimed) {
+        // Never remove the previous result before the replacement is durable.
+        if history::small(ws, &witness, 4)?.is_none() {
+            history::save(ws, &witness, &true)?;
         }
-        _ => return Err(Error::Claimed),
+        return history::save(ws, &name, &OneShot::Claimed);
     }
     let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
     let file = match openat(ws, name, flags, Mode::RUSR | Mode::WUSR) {

@@ -745,7 +745,7 @@ fn client_with_stream(ws: &Path, cfg: &Config, op: &str, stream: Option<UnixStre
             );
         }
     }
-    let pin = if matches!(op, "open" | "shell" | "shell-only" | "start" | "watch") {
+    let pin = if pinned_launch(op) {
         Some(config::digest(cfg)?)
     } else {
         None
@@ -859,7 +859,8 @@ struct Run<'a> {
     broker: Option<bay_broker::Broker>,
     job: Option<(File, Child)>,
     one_shot: bool,
-    exec_started: bool,
+    primary_name: Option<String>,
+    exec_started: Vec<Option<String>>,
     primary_shell: bool,
     after_exit: config::OnExit,
     follow_offer: Option<FollowOffer>,
@@ -867,6 +868,7 @@ struct Run<'a> {
     writer: Option<UnixStream>,
     watchers: Vec<UnixStream>,
     admissions: u64,
+    opened: bool,
     screen: terminal::Screen,
     lease: Uuid,
     pending: Option<Pending>,
@@ -917,33 +919,43 @@ impl Run<'_> {
             "running"
         }
     }
-    fn entry(&mut self, shell: bool) -> Result<()> {
+    fn entry(&mut self, shell: bool, name: Option<String>) -> Result<()> {
+        let entry = self.cfg.entry_for(name.as_deref());
         let argv = if shell {
             vec!["/bin/bash".into(), "-i".into()]
         } else {
-            self.cfg.entry.command()?
+            entry.command()?
         };
         require!(!argv.is_empty(), "no automatic entry; use bay shell");
-        let kind = if shell { "shell" } else { &self.cfg.entry.kind };
-        self.job = Some(self.spawn_terminal(kind, &argv, true)?);
+        let kind = if shell { "shell" } else { &entry.kind };
+        self.job = Some(self.spawn_terminal(kind, &argv, Some(entry))?);
         self.one_shot = kind == "exec";
-        self.exec_started |= self.one_shot;
-        self.primary_shell = shell || (kind == "shell" && self.cfg.entry.argv.is_empty());
+        if self.one_shot {
+            self.exec_started.push(name.clone());
+        }
+        self.primary_name = name;
+        self.primary_shell = shell || (kind == "shell" && entry.argv.is_empty());
         self.follow_offer = None;
         self.after_exit = if shell {
             config::OnExit::Close
         } else {
-            self.cfg.entry.on_exit.unwrap_or_default()
+            entry.on_exit.unwrap_or_default()
         };
         self.empty.busy();
+        self.opened = true;
         Ok(())
     }
-    fn spawn_terminal(&self, kind: &str, argv: &[String], primary: bool) -> Result<(File, Child)> {
-        let cwd = self.cfg.entry.path()?;
+    fn spawn_terminal(
+        &self,
+        kind: &str,
+        argv: &[String],
+        primary: Option<&config::Entry>,
+    ) -> Result<(File, Child)> {
+        let cwd = primary.unwrap_or(&self.cfg.entry).path()?;
         let usr = crate::image::runtime(self.ws, &self.cfg)?;
         let prepared;
-        let argv = if primary {
-            prepared = if kind == "exec" && self.cfg.entry.cold_exec() {
+        let argv = if let Some(entry) = primary {
+            prepared = if kind == "exec" && entry.cold_exec() {
                 bay_entry::prepare_cold_exec(self.ws, argv, &cwd)?
             } else {
                 bay_entry::prepare(self.ws, kind, argv, &cwd)?
@@ -1124,10 +1136,14 @@ impl Run<'_> {
                 s,
                 "{}",
                 serde_json::json!({"primary":self.job.is_some(),"writer":self.writer.is_some(),"viewers":self.watchers.len(),"request_pending":self.pending.is_some(),"error":self.problem,
+                    "primary_preset":self.job.as_ref().and(self.primary_name.as_deref()),
                     "shutdown":self.empty.report(&self.cfg.lifecycle, self.problem.is_some()),
                     "shells":self.shells.iter().map(|sh|serde_json::json!({"id":sh.id,"attached":sh.stream.is_some()})).collect::<Vec<_>>()})
             )?,
-            "start" => writeln!(s, "running")?,
+            "start" => {
+                self.opened = true;
+                writeln!(s, "running")?;
+            }
             "stop" | "checkpoint-stop" | "emergency-stop" => {
                 if op != "emergency-stop" {
                     require_custody(self.ws)?;
@@ -1183,7 +1199,7 @@ impl Run<'_> {
                 let _ = writeln!(s, "{reply}");
                 return Ok(true);
             }
-            "open" | "shell" | "watch" => {
+            _ if matches!(op, "open" | "shell" | "watch") || op.starts_with("named ") => {
                 if op == "watch" {
                     self.watch(s)?;
                     return Ok(false);
@@ -1193,20 +1209,27 @@ impl Run<'_> {
                     return Ok(false);
                 }
                 if self.job.is_none() {
+                    let name = op.strip_prefix("named ");
+                    let entry = self.cfg.entry_for(name);
                     require!(
-                        self.shells.is_empty() || op == "shell" || self.cfg.entry.kind == "shell",
+                        self.shells.is_empty() || op == "shell" || entry.kind == "shell",
                         "close extra shells before launching the configured entry"
                     );
-                    if op == "open" && self.cfg.entry.kind == "none" {
+                    if op == "open" && entry.kind == "none" {
+                        self.opened = true;
                         self.empty.cancel();
                         writeln!(s, "running · no entry configured · use bay shell")?;
                         return Ok(false);
                     }
                     require_routes(&self.cfg, self.broker.as_ref())?;
+                    if op != "shell" && entry.kind == "exec" {
+                        bay_entry::one_shot(self.ws, &entry.argv, &entry.path()?)?
+                            .require_available(entry.cold_exec())?;
+                    }
                     if self.cfg.checkpoints.open() {
                         self.capture("open", None)?;
                     }
-                    self.entry(op == "shell")?;
+                    self.entry(op == "shell", name.map(str::to_owned))?;
                 } else if self.cfg.checkpoints.open() {
                     self.capture("reattach", None)?;
                 }
@@ -1239,7 +1262,7 @@ impl Run<'_> {
         if let Some(exit) = exit {
             let mut saved = true;
             if self.one_shot {
-                let entry = &self.cfg.entry;
+                let entry = self.cfg.entry_for(self.primary_name.as_deref());
                 if let Err(e) = bay_entry::record_exit(self.ws, &entry.argv, &entry.path()?, exit) {
                     self.problem = Some(format!("Could not record one-shot exit: {e}"));
                     saved = false;
@@ -1309,6 +1332,40 @@ impl Run<'_> {
         Ok(fds[0].revents != 0)
     }
 
+    fn admit_entry(&self, action: &str) -> Result<()> {
+        let name = action.strip_prefix("named ");
+        if let Some(name) = name {
+            require!(
+                self.cfg.named(name)?.kind != "none",
+                "headless entry requires Start"
+            );
+            require!(
+                self.job.is_none() || self.primary_name.as_deref() == Some(name),
+                "another entry is running; use bay open to rejoin it"
+            );
+        }
+        if name.is_some() || matches!(action, "open" | "shell") {
+            require!(
+                self.follow_offer.is_none(),
+                "entry finished; waiting for its writer to receive the outcome"
+            );
+            let entry = self.cfg.entry_for(name);
+            if self.job.is_none() && action != "shell" && entry.kind == "exec" {
+                require!(
+                    !self.exec_started.iter().any(|prior| {
+                        let previous = self.cfg.entry_for(prior.as_deref());
+                        previous.argv == entry.argv && previous.cwd == entry.cwd
+                    }),
+                    "command already started in this run; use bay shell or inspect the receipt after Stop"
+                );
+            }
+        }
+        if name.is_some() || matches!(action, "open" | "shell" | "start") {
+            require_custody(self.ws)?;
+        }
+        Ok(())
+    }
+
     fn serve(&mut self, listener: UnixListener, launch_pin: &str) -> Result<()> {
         loop {
             let accept = self.wait_for_io(&listener)?;
@@ -1334,6 +1391,9 @@ impl Run<'_> {
                             "workspace settings changed; review again".into(),
                         )),
                         Some((_, action)) => Ok(action),
+                        None if op.starts_with("named ") => Err(Error::Refused(
+                            "named entries require a pinned launch".into(),
+                        )),
                         None => Ok(op.as_str()),
                     };
                     // Refusing admission is not a failed entry launch. In
@@ -1350,26 +1410,22 @@ impl Run<'_> {
                         } else {
                             action
                         };
-                        require!(
-                            self.follow_offer.is_none() || !matches!(action, "open" | "shell"),
-                            "entry finished; waiting for its writer to receive the outcome"
-                        );
-                        require!(
-                            action != "open" || self.job.is_some() || !self.exec_started,
-                            "command already started in this run; use bay shell or inspect the receipt after Stop"
-                        );
-                        if matches!(action, "open" | "shell" | "start") {
-                            require_custody(self.ws)?;
-                        }
+                        self.admit_entry(action)?;
                         Ok(action)
                     });
-                    let opening = matches!(selected, Ok("open" | "shell"));
+                    let opening = selected.as_ref().is_ok_and(|action| {
+                        matches!(*action, "open" | "shell") || action.starts_with("named ")
+                    });
                     match selected.and_then(|action| self.handle(&mut stream, action, census_ms)) {
                         Ok(true) => break,
                         Ok(false) => (),
                         Err(e) => {
                             let _ = writeln!(stream, "err {}", e.to_string().replace('\n', " "));
-                            if opening && self.job.is_none() && self.shells.is_empty() {
+                            if opening
+                                && !self.opened
+                                && self.job.is_none()
+                                && self.shells.is_empty()
+                            {
                                 break;
                             }
                         }
@@ -1390,12 +1446,15 @@ impl Run<'_> {
     }
 }
 
+fn pinned_launch(action: &str) -> bool {
+    matches!(action, "open" | "shell" | "shell-only" | "start" | "watch")
+        || action.starts_with("named ")
+}
+
 fn selected(op: &str) -> Option<(&str, &str)> {
     op.strip_prefix("selected ")?
         .split_once(' ')
-        .filter(|(_, action)| {
-            matches!(*action, "open" | "shell" | "shell-only" | "start" | "watch")
-        })
+        .filter(|(_, action)| pinned_launch(action))
 }
 
 pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
@@ -1423,9 +1482,11 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         writer: None,
         watchers: vec![],
         admissions: 0,
+        opened: false,
         job: None,
         one_shot: false,
-        exec_started: false,
+        exec_started: Vec::new(),
+        primary_name: None,
         primary_shell: false,
         after_exit: config::OnExit::Close,
         follow_offer: None,

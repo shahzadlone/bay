@@ -369,6 +369,56 @@ before rejoining. An independent legacy VM uses its maintenance shell
 configured profiles. No override can be combined with a pinned
 `--expect` launch.
 
+**Name a shortcut.** Add a table per preset to the host-controlled
+workspace `bay.toml`. Global defaults and shared profiles cannot add
+presets. For example, if the project contains `src/`:
+
+```toml
+[entries.inspect]
+kind = "shell"
+cwd = "project:/src"
+
+[entries.hello]
+kind = "exec"
+argv = ["/bin/echo", "hello world"]
+on_exit = "hold-output"
+
+[entries.idle]
+kind = "none"
+```
+
+```sh
+bay config refresh -n             # inspect the command, directory and exit policy
+bay config refresh --confirm "$review_id"
+bay entry list                    # names and policies; no argv or paths
+bay --entry inspect
+bay --entry hello
+bay entry status --entry hello    # after Stop; includes arguments and receipt
+bay entry reset --entry hello     # allow this exact command to run again
+```
+
+Use up to 32 names, each beginning with an ASCII letter, up to 48
+letters, digits, periods, underscores or hyphens. `shell`, `none` and
+`default` are reserved. Names are case sensitive. Review values privately:
+configuration is not a credential store. `bay config explain entries.hello`
+shows the approved and proposed definition. Only approved names run.
+Process, Container and gVisor can use these shortcuts. They stay inactive
+on VM barriers. Keep native OMP and Pi as the main entry for managed
+conversation recovery.
+
+`bay entry list` also works while attached or detached. Its `when`
+is null for shells and headless presets. `bay terminals` reports
+`primary_preset` while a named terminal is live, otherwise null.
+
+Ordinary Open rejoins the existing primary, including a named command
+or its successor Bash. A different name cannot take its place. Close
+the current primary before launching another command. `none` is Start,
+not a switch. Identical `exec` arguments and directory share one receipt,
+even under another name or the main entry. Reset affects every such alias;
+it does not undo side effects. Different commands can run sequentially
+without stopping a kept-alive Bay. A custom `shell` is repeatable: use
+`exec` instead for work you don't want replayed.
+
 **Run a command at the start of each working session.** For Process,
 Container and gVisor, use a reviewed `exec` entry:
 

@@ -50,9 +50,15 @@ pub(crate) fn notify(
     let lease = reply
         .strip_prefix("attached ")
         .ok_or_else(|| Error::Refused(reply.into()))?;
+    let (lease, name) = preset(lease);
+    if let Some(name) = name {
+        cfg.named(name)?;
+        eprintln!("Entry: {name}");
+    }
+    let entry = cfg.entry_for(name);
     let (lease, result) = if let Some(lease) = lease.strip_suffix(" hold") {
         require!(
-            !viewer && cfg.entry.on_exit == Some(crate::config::OnExit::HoldOutput),
+            !viewer && entry.on_exit == Some(crate::config::OnExit::HoldOutput),
             "unexpected command exit channel"
         );
         (lease, Some(terminal::Outcome::accept(s)?))
@@ -78,7 +84,7 @@ pub(crate) fn notify(
     if let Some(result) = result {
         return result.display();
     }
-    if cfg.entry.on_exit != Some(crate::config::OnExit::Shell) {
+    if entry.on_exit != Some(crate::config::OnExit::Shell) {
         return Ok(());
     }
     // A stopped supervisor has no offer. Never cold-start a shell on EOF.
@@ -93,12 +99,20 @@ pub(crate) fn notify(
     }
     let lease = reply
         .strip_prefix("attached ")
-        .and_then(|id| Uuid::parse_str(id).ok())
+        .map(preset)
+        .filter(|(_, follow)| *follow == name)
+        .and_then(|(id, _)| Uuid::parse_str(id).ok())
         .ok_or_else(|| Error::Refused("invalid shell attachment".into()))?;
     rustix::termios::tcflush(io::stdin(), rustix::termios::QueueSelector::IFlush)?;
     eprintln!("\nBay · entry finished successfully · sandboxed Bash");
     terminal::attach(next, false, ws, lease, stop, tab_label(cfg))?;
     Ok(())
+}
+
+fn preset(lease: &str) -> (&str, Option<&str>) {
+    lease
+        .split_once(" preset=")
+        .map_or((lease, None), |(id, name)| (id, Some(name)))
 }
 
 pub(crate) fn tab_label(cfg: &Config) -> String {

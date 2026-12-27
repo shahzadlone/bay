@@ -5042,6 +5042,57 @@ fn remapping_a_draft_never_redirects_exchange_or_replays_a_review() {
 }
 
 #[test]
+fn named_entries_require_review_and_never_disclose_arguments_in_the_list() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let prefs = ws.join("bay.toml");
+    let original = fs::read_to_string(&prefs).unwrap();
+    let saved = fs::read(ws.join("bay.lock")).unwrap();
+    let refresh = ["config", "refresh", "-n"];
+    for invalid in [
+        "[entries.shell]\nkind='none'",
+        "[entries.default]\nkind='shell'",
+        "[entries.'a b']\nkind='none'",
+        "[entries.'-other']\nkind='shell'",
+        "[entries.no]\nkind='omp'",
+        "[entries.bad]\nkind='exec'\nargv=[]",
+        "[entries.bad]\nkind='shell'\ncwd='project:/../private'",
+        "[entries.bad]\nkind='shell'\nwhen='cold-open'",
+    ] {
+        fs::write(&prefs, format!("{original}\n{invalid}\n")).unwrap();
+        f.bad(&refresh);
+    }
+    let command = "[entries.hello]\nkind='exec'\nargv=['echo','private-argument']";
+    fs::write(&prefs, format!("{original}\n{command}\n")).unwrap();
+    f.bad(&["--entry", "hello"]);
+    let review = f.ok(&refresh);
+    assert!(review.contains("private-argument"));
+    let plan = review.split_whitespace().last().unwrap();
+    assert_eq!(fs::read(ws.join("bay.lock")).unwrap(), saved);
+    let commit = ["config", "refresh", "--confirm", plan];
+    fs::write(&prefs, format!("{original}\n{command}\nwhen='cold-open'\n")).unwrap();
+    f.bad(&commit);
+    fs::write(&prefs, format!("{original}\n{command}\n")).unwrap();
+    f.ok(&commit);
+    let menu = f.json(&["entry", "list"]);
+    assert_eq!(menu["entries"][0]["name"], "hello");
+    assert!(!menu.to_string().contains("private-argument"));
+    assert_eq!(
+        f.json(&["config", "explain", "entries.hello"])["active"]["kind"],
+        "exec"
+    );
+    f.bad(&["entry", "reset", "--entry", "absent"]);
+    assert!(!ws.join("control.sock").exists());
+    fs::write(f.root.join("defaults.toml"), command).unwrap();
+    fs::set_permissions(
+        f.root.join("defaults.toml"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    f.bad(&refresh);
+}
+
+#[test]
 fn redirected_interactive_overrides_leave_legacy_registration_stopped() {
     let f = Fixture::new();
     let mut guest: Value =

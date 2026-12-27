@@ -1697,6 +1697,23 @@ pub(crate) fn stopped_at(
             return output(&serde_json::json!({"entry":cfg.entry,"state":"guest"}));
         }
         "entry" => match rest {
+            [op, flag, name] if flag == "--entry" && matches!(op.as_str(), "status" | "reset") => {
+                let entry = cfg.named(name)?;
+                if op == "reset" {
+                    require!(entry.kind == "exec", "only named commands have claims");
+                    bay_entry::reset(ws, "exec", &entry.argv, &entry.path()?)?;
+                } else {
+                    let mut status = serde_json::json!({"name":name,"entry":entry});
+                    if entry.kind == "exec" {
+                        status["one_shot"] = serde_json::to_value(bay_entry::one_shot(
+                            ws,
+                            &entry.argv,
+                            &entry.path()?,
+                        )?)?;
+                    }
+                    return output(&status);
+                }
+            }
             [op] if op == "verify" => return output(&verify_entry(ws, &cfg, None)?),
             [op] if op == "status" => {
                 let mut status = serde_json::json!({
