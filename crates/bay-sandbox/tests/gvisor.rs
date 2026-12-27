@@ -123,7 +123,7 @@ fn private_mounts_survive_only_in_the_draft_and_loopback_is_private() -> Result<
 
 #[test]
 #[ignore = "requires pinned gVisor and unprivileged Linux namespaces"]
-fn terminal_only_signals_for_an_admitted_program_on_a_real_pty() -> Result<()> {
+fn terminal_signals_executable_admission_or_refusal_on_a_real_pty() -> Result<()> {
     let ws = scratch()?;
     let root = ws.path();
     for (exe, expected) in [("/bin/bash", true), ("/missing", false)] {
@@ -170,7 +170,7 @@ fn terminal_only_signals_for_an_admitted_program_on_a_real_pty() -> Result<()> {
             "{}",
             String::from_utf8_lossy(&screen)
         );
-        assert_eq!(marker, if expected { b"1".as_slice() } else { b"" });
+        assert_eq!(marker, if expected { b"1" } else { b"0" });
         assert_eq!(screen.ends_with(b"terminal"), expected);
     }
     Ok(())

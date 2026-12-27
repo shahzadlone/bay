@@ -1006,7 +1006,8 @@ impl Job<'_> {
         }
         drop(stop);
         drop(command);
-        let admitted = io::Read::read(&mut ready, &mut [0u8; 1])? == 1;
+        let mut marker = [0];
+        let admitted = io::Read::read(&mut ready, &mut marker)? == 1 && marker == *b"1";
         scope.account(&mut record.usage);
         drop(scope);
         runtime::retired(self.ws)?;

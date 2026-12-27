@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D3/D4 · Missing terminal program (Partial).** Linux debug
+`c06fecfd17493ff163762cbe031f091b962bdffdbc521f3f28295306bce2085b`.
+Under a delegated scope, `scripts/rust-entry-exit.py --bay target/debug/bay
+--runsc .build/provider/runsc` checked Process and Container refusals
+without a successor shell or completed receipt, plus successful gVisor
+launch. Sandbox PTYs rejected missing executables on Process and gVisor;
+Process also rejected directories and non-executable files. The adapter
+distinguished setup refusal from real exits 126 and 127. This verifies
+executable lookup, not availability of every interpreter or shared library.
+
 **X4 · Placement decision writer (Partial).** Linux lab debug
 `79803436d7910266fa17b59c6e1028a75dbb13b44c6a236e4fa0d9f086bc7135`.
 In `tools/placement`, `cargo test --locked --offline --features vm-lab`

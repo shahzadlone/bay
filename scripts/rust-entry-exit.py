@@ -193,9 +193,11 @@ def exercise(bay, base, runsc):
         client = attach('open')
         try:
             if missing:
-                client.process.wait(6)
+                assert client.process.wait(6) != 0
                 while client.read(time.monotonic() + .02):
                     pass
+                assert b'command unavailable inside the sandbox' in client.captured, client.captured[-600:]
+                assert b'bay entry status' in client.captured
                 assert FOLLOW not in client.captured
             else:
                 expect(client, b'running')
@@ -246,10 +248,8 @@ def exercise(bay, base, runsc):
             if (ws / 'control.sock').exists():
                 run('stop', ident)
             receipt = json.loads(run('entry', 'status', '--id', ident))['one_shot']
-            if name == 'missing-claim':
+            if name == 'missing-claim' or missing:
                 assert receipt == {'state': 'claimed'}, receipt
-            elif missing:
-                assert receipt['state'] == 'claimed' or receipt.get('code', 0) != 0, receipt
             else:
                 assert receipt == {'state': 'exited', 'code': exit_code}, receipt
             if detach:
@@ -610,6 +610,7 @@ def exercise(bay, base, runsc):
     check('paused', policy='hold-output', exit_code=19)
     check('missing-claim', policy='hold-output')
     check('missing', missing=True)
+    check('container-missing', 'container', missing=True)
     check('container', 'container')
     if runsc:
         check('gvisor', 'gvisor')

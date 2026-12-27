@@ -331,7 +331,13 @@ fn terminal_handshake_distinguishes_missing_commands_from_entry_on_a_fresh_pty()
         return Ok(());
     }
     let ws = scratch()?;
-    for (executable, ready) in [("/bin/bash", true), ("/missing", false)] {
+    fs::write(ws.path().join("project/plain"), b"not executable")?;
+    for (executable, ready) in [
+        ("/bin/bash", true),
+        ("/missing", false),
+        ("/work/repo/plain", false),
+        ("/work/repo/nested", false),
+    ] {
         let argv = [
             executable.into(),
             "-ic".into(),
@@ -364,7 +370,7 @@ fn terminal_handshake_distinguishes_missing_commands_from_entry_on_a_fresh_pty()
         drop(cmd);
         let mut marker = Vec::new();
         reader.read_to_end(&mut marker)?;
-        assert_eq!(marker, if ready { b"1".as_slice() } else { b"" });
+        assert_eq!(marker, if ready { b"1" } else { b"0" });
         assert_eq!(child.wait()?.success(), ready);
     }
     Ok(())

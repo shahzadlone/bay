@@ -32,8 +32,14 @@ if [[ -n ${BAY_BROKER_URL-} ]]; then
 fi
 
 if [[ $handshake != -1 ]]; then
-    selected=$(type -P -- "$1") || exit 127
-    [[ -f $selected && -x $selected ]] || exit 126
+    if ! selected=$(type -P -- "$1"); then
+        printf 0 >&"$handshake"
+        exit 127
+    fi
+    if [[ ! -f $selected || ! -x $selected ]]; then
+        printf 0 >&"$handshake"
+        exit 126
+    fi
     printf 1 >&"$handshake"
     exec {handshake}>&-
 fi

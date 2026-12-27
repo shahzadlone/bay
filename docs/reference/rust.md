@@ -551,6 +551,14 @@ finished first. `receipt not saved` means Bay observed an exit but
 could not save the outcome. Inspect the work before resetting the
 command. Stop itself is not a program result.
 
+**Program unavailable inside the sandbox?** Bay couldn't find an
+executable for that command in the selected environment. Check the
+reviewed entry and installed tools there, not the host's `PATH` or your
+credentials. A failed launch does not open a fallback shell. For an
+`exec` entry, check `bay entry status` while stopped before deciding
+whether to reset the claim. A program that starts and then exits with
+code 126 or 127 is a different outcome.
+
 **When you select `shell`:**
 
 - On exit **code 0**, the attached writer gets a fresh `/bin/bash -i`

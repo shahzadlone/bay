@@ -118,8 +118,9 @@ pub fn terminal(ws: &Path, argv: &[String], cwd: &str, broker: Option<&Path>) ->
 }
 
 /// As [`terminal`], with a one-byte setup handshake. Drop the command after
-/// spawn to release the parent's writer. Read `b'1'` for successful setup, EOF
-/// for failure. This signals admission, not success of the application itself.
+/// spawn to release the parent's writer. Only `b'1'` admits the command;
+/// `b'0'` means executable lookup failed inside the sandbox. EOF or any
+/// other result is setup failure. Admission is not application success.
 pub fn terminal_ready(
     ws: &Path,
     argv: &[String],
@@ -161,7 +162,8 @@ fn interactive(
     Ok((cmd, read.into()))
 }
 
-/// Admit a batch with an isolated session and a setup receipt on a separate fd.
+/// Admit a batch with an isolated session and the same one-byte setup
+/// receipt as [`terminal_ready`] on a separate fd.
 pub fn batch_ready(
     ws: &Path,
     argv: &[String],

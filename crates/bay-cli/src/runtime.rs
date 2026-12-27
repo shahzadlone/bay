@@ -1076,9 +1076,19 @@ impl Run<'_> {
         {
             let _ = child.kill();
             child.wait()?;
-            return Err(Error::Refused(
-                "sandbox setup failed; no terminal attached".into(),
-            ));
+            let message = match (&byte, kind) {
+                (b"0", "exec") => {
+                    "command unavailable inside the sandbox; check bay entry status and the installed tools before considering a reset"
+                }
+                (b"0", "shell") => {
+                    "shell unavailable inside the sandbox; review the configured shell and installed tools"
+                }
+                (b"0", _) => {
+                    "agent unavailable inside the sandbox; check the approved tool installation before changing credentials"
+                }
+                _ => "sandbox setup failed; no terminal attached",
+            };
+            return Err(Error::Refused(message.into()));
         }
         Ok((master, child))
     }

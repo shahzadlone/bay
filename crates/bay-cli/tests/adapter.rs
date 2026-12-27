@@ -1582,6 +1582,12 @@ fn bounded_binary_exit_receipt_is_not_authority_to_repeat() {
         fs::read(host.workspace().join("project/marker")).unwrap(),
         b"ok\n"
     );
+    for code in [126, 127] {
+        let command = exec(&target, Uuid::new_v4(), &format!("exit {code}"), 3000);
+        let (result, _, _) = pipe.call(command, &[]);
+        assert_eq!(result.state, State::Exited);
+        assert_eq!(result.receipt.unwrap().code, Some(code));
+    }
     let missing = Action::Run {
         target,
         operation: Uuid::new_v4(),
