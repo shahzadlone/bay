@@ -331,7 +331,17 @@ def exercise(bay, base, races):
     def interactive(args, case, host=env, before_sign=None):
         nonlocal old
         master, slave = pty.openpty()
-        proc = subprocess.Popen([bay, *args], cwd=base, env=host, stdin=slave, stdout=slave, stderr=slave)
+        command = [bay, *args]
+        if case == 'flush':
+            # Linux x86-64 debug drill. Stop at fsync return for the directory,
+            # after the temp-file flush (install) or directly after unlink.
+            skip = 1 if '--disable' in args else 3
+            command = ['gdb', '-q', '-nx', '-batch', '-ex', 'set debuginfod enabled off',
+                       '-ex', 'catch syscall fsync', '-ex', f'ignore 1 {skip}', '-ex', 'run',
+                       '-ex', 'set $rax = -5', '-ex', 'continue', '--args', *command]
+        with open('/dev/full', 'wb') as full:
+            proc = subprocess.Popen(command, cwd=base, env=host, stdin=slave,
+                                    stdout=full if case == 'receipt' else slave, stderr=slave)
         data = bytearray()
 
         def wait(text):
@@ -343,7 +353,7 @@ def exercise(bay, base, races):
         try:
             if case != 'warm':
                 wait(b'Signature (hex)')
-                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy', 'wip', 'rename')
+                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy', 'wip', 'rename', 'operator')
                 prefix = b'bay-settings-v1:' if settings else b'bay-start-v1:'
                 text = next(line for line in data.splitlines() if line.startswith(prefix))
                 workspace = args[args.index('--id') + 1] if '--id' in args else ident
@@ -351,6 +361,7 @@ def exercise(bay, base, races):
                 if settings:
                     verb = {'config': 'recover' if args[1] == 'recover' else 'adopt',
                             'exchange': 'exchange-enable', 'policy': 'grant',
+                            'operator': 'operator-start-current' if '--disable' in args else 'operator-start-replacement',
                             'wip': f'wip-{args[1]}'}.get(args[0], args[0])
                     plan = args[args.index('--confirm') + 1] if '--confirm' in args else args[-1].split('=', 1)[1]
                     assert f':{verb}:{plan}:'.encode() in text
@@ -391,7 +402,12 @@ def exercise(bay, base, races):
             status = proc.wait(10)
             while select.select([master], [], [], 0)[0]:
                 data.extend(os.read(master, 8192))
-            assert status == (0 if case in ('ok', 'attach', 'warm') else 1), (case, data[-500:])
+            assert status == (0 if case in ('ok', 'attach', 'warm', 'flush') else 1), (case, data[-500:])
+            if case == 'flush':
+                assert b'returned from syscall fsync' in data and b'exited with code 01' in data, data[-800:]
+            if case in ('receipt', 'storage', 'flush'):
+                diagnostic = b'committed but output failed' if case == 'receipt' else b'change unconfirmed'
+                assert diagnostic in data and b'bay plan --id' in data and b'panicked' not in data, data[-500:]
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -582,6 +598,25 @@ def exercise(bay, base, races):
         gate = scoped
         assert json.loads(run('plan', sibling))['operator']['settings']['state'] == 'off'
         administer(bay, base, env, run, console, openssl, sibling, races)
+        for option, expected in [(['--public-key', base / 'operator.pub'], 'configured'), (['--disable'], 'off')]:
+            args = ['operator', 'start', '--id', sibling, *option]
+            command = [*args, '--confirm', json.loads(run(*args, '-n'))['plan_id']]
+            if os.geteuid() != 0:
+                try:
+                    interactive(command, 'storage', before_sign=lambda: root.chmod(0o500))
+                finally:
+                    root.chmod(0o700)
+                assert json.loads(run('plan', sibling))['operator']['start']['state'] != expected
+            interactive(command, 'receipt')
+            assert json.loads(run('plan', sibling))['operator']['start']['state'] == expected
+            run(*command, ok=False)
+        print('Operator key publication: failed writes and lost install/removal replies recovered with plan')
+        if races and os.uname().machine == 'x86_64':
+            for option, expected in [(['--public-key', base / 'operator.pub'], 'configured'), (['--disable'], 'off')]:
+                args = ['operator', 'start', '--id', sibling, *option]
+                interactive([*args, '--confirm', json.loads(run(*args, '-n'))['plan_id']], 'flush')
+                assert json.loads(run('plan', sibling))['operator']['start']['state'] == expected
+            print('Operator key publication: simulated fsync return errors after rename and unlink')
         assert json.loads(run('plan', ident))['operator']['settings']['sha256'] == fingerprint
         rename = ['rename', 'renamed-grants', '--id', ident]
         command = transition(rename)

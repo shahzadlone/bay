@@ -110,8 +110,13 @@ and different, then the replacement proves possession. Initial setup
 without a settings key still requires the new signer. To remove a gate,
 replace `--public-key FILE` with `--disable`; review and sign again.
 There is no replacement prompt for removal. These commands cannot change
-registry-wide keys. On interrupted output, inspect `bay plan` before
-retrying. This does not protect against manual edits by the registry owner.
+registry-wide keys. If publication is **unconfirmed**, do not assume
+the previous key survived: a directory flush may have failed after the
+change. Check storage and `bay plan --id "$workspace_uuid"` before
+opening the Bay. **Committed but output failed** means the change was
+saved. Check the target's fingerprint or `off` state rather than
+replaying confirmation. This does not protect against manual edits by
+the registry owner.
 
 ### Require a separate settings signature
 

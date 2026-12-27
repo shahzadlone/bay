@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Operator key recovery (Partial).** Linux x86-64 debug
+`94cd3f7c57724e9054b1a0cfc1a268fca965fd02963045f0caf66631b5636d2f`.
+`scripts/rust-operator.py --races` exercised install and removal with
+registry writes denied, GDB reporting EIO at directory fsync return
+after rename or unlink, and receipt output to `/dev/full`. `bay plan`
+distinguished unchanged from already visible state. These are simulated
+I/O failures, not power-loss durability evidence.
+
 **X2 · Policy generation lookup (Partial).** Linux debug
 `ae09eb08f1b130affb67293fa2522ba9cc73e5b7cbb6c9f15e1f6a852c2e0f6c`.
 Five catalog and nine Draft controls covered conflicting signed locks,

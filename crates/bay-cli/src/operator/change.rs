@@ -141,21 +141,32 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         "Workspace or operator policy changed; preview again"
     );
     let path = root.join(format!("{}.{}", cfg.id, change.file()));
+    let unconfirmed = |_| {
+        Error::Refused(format!(
+            "Operator {target} change unconfirmed. Check bay plan --id {} and registry storage before retrying.",
+            cfg.id
+        ))
+    };
     if let Some(public) = policy.next {
         // Never persist the input file itself: only the parsed public key.
         let pem = public
             .to_public_key_pem(Default::default())
             .map_err(|_| Error::Refused("Cannot encode operator public key".into()))?;
-        store::put(&path, pem.as_bytes())?;
+        store::put(&path, pem.as_bytes()).map_err(unconfirmed)?;
     } else {
-        fs::remove_file(&path)?;
-        fs::File::open(root)?.sync_all()?;
+        fs::remove_file(&path)
+            .and_then(|()| fs::File::open(root)?.sync_all())
+            .map_err(Error::from)
+            .map_err(unconfirmed)?;
     }
     require!(
-        key(root, cfg.id, change.file())? == policy.next,
+        key(root, cfg.id, change.file()).map_err(unconfirmed)? == policy.next,
         "Operator change unconfirmed; check bay plan before retrying"
     );
-    actions::output(
+    drop(_schedule);
+    drop(_registry);
+    actions::committed(
         &json!({"workspace":cfg.id,"target":target,"sha256":policy.next.as_ref().map(fingerprint)}),
+        "Operator key change committed but output failed. Check bay plan --id UUID; do not repeat confirmation.",
     )
 }
