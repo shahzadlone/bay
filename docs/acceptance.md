@@ -6,6 +6,18 @@
 
 ## Development checks outside the frozen kit
 
+**W2 · Preserved edit discovery (Partial).** Linux debug
+`245caecbb59ced6ea1396423918f50364759a4f33ae1e6bdc7006a5ca7a03f9b`.
+`profile status --recovery` found a prior private edit without printing
+contents. One profiles repair test and three CLI Draft cases passed,
+including missing storage, symlinks, hard links and export exclusion.
+With disposable files `9` and `11` at mode `000`, the CLI counted both,
+reported the sparse file's logical length and selected `11`. Refused
+noncanonical names, FIFO, unsafe permissions and a synthetic Bubblewrap
+bind alias at `profile-recovery` (EXDEV). The original empty directory
+remained empty. Clippy and Dylint passed. Metadata inventory neither
+authenticates these plaintext copies nor reconstructs their destinations.
+
 **W4b/X1 · Private review commands (Partial).** Linux debug
 `81934be8df403c685c41eb8b94cb2eff2ff15fd6e8d204812bdbb57b95387187`.
 `rust-palette.py` peer queue PTY checked exact sender, recipient and

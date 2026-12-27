@@ -1613,7 +1613,9 @@ pub(crate) fn stopped_at(
             .get(1)
             .is_some_and(|op| matches!(op.as_str(), "select" | "reset"));
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
-    let managed = args == ["profile", "status", "--files"]
+    let inventory = args == ["profile", "status", "--recovery"];
+    let managed = inventory
+        || args == ["profile", "status", "--files"]
         || matches!(args, [cmd, op, ..] if cmd == "profile" && op == "repair");
     let recovering_settings = matches!(args, [cmd, op, ..] if cmd == "config" && op == "recover");
     let refreshing = matches!(args, [cmd, op, tail @ ..] if matches!(cmd.as_str(), "config" | "profile")
@@ -1644,8 +1646,15 @@ pub(crate) fn stopped_at(
         generation.is_none_or(|g| g == cfg.generation),
         "Workspace changed; review again"
     );
-    if exporting {
+    if exporting || inventory {
         runtime::require_custody(ws)?;
+    }
+    if inventory {
+        return output(&serde_json::json!({
+            "workspace": cfg.id,
+            "recovery": bay_profiles::repair_inventory(ws)?,
+            "storage": "Host-only plaintext under profile-recovery, outside workspace exports. Copies do not prove repair completed."
+        }));
     }
     let cmd = args[0].as_str();
     let rest = &args[1..];

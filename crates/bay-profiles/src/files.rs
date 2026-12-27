@@ -33,7 +33,7 @@ fn owned(meta: &Metadata) -> bool {
     meta.uid() == geteuid().as_raw() && meta.mode() & 0o022 == 0
 }
 
-fn regular(meta: &Metadata) -> Result<()> {
+pub(super) fn regular(meta: &Metadata) -> Result<()> {
     require(
         meta.is_file() && meta.nlink() == 1 && owned(meta),
         "expected singly linked regular file with safe owner and permissions",
@@ -88,6 +88,30 @@ impl Dir {
             ResolveFlags::NO_XDEV,
         )?;
         Ok(dir)
+    }
+
+    /// Stay on the workspace mount even for a same-device bind alias.
+    pub fn private_child(&self, name: &str, create: bool) -> Result<Option<Self>> {
+        if create {
+            match at::mkdirat(&self.0, name, Mode::RWXU) {
+                Ok(()) => self.sync()?,
+                Err(Errno::EXIST) => (),
+                Err(err) => return Err(err.into()),
+            }
+        }
+        let fd = match at::openat2(
+            &self.0,
+            name,
+            OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
+        ) {
+            Err(Errno::NOENT) if !create => return Ok(None),
+            result => result?,
+        };
+        let child = Self::checked(File::from(fd))?;
+        child.private()?;
+        Ok(Some(child))
     }
 
     pub fn tree_stamp(&self) -> Result<(i64, i64)> {

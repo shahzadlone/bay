@@ -3538,6 +3538,11 @@ fn profile_head_changes_require_review_for_each_follower() {
         f.ok(&["status", "left"])
             .contains("bay profile repair ./.vimrc --id")
     );
+    let inventory = ["profile", "status", "--id", "left", "--recovery"];
+    assert_eq!(
+        f.json(&inventory)["recovery"],
+        serde_json::json!({"count":0,"bytes":0,"latest":null})
+    );
     let stale = preview();
     assert!(!stale.to_string().contains("private edit"));
     assert!(!stale.to_string().contains("set number"));
@@ -3562,6 +3567,20 @@ fn profile_head_changes_require_review_for_each_follower() {
     assert_eq!(f.json(&confirm)["repaired"], true);
     assert_eq!(read(&saved), "later edit");
     assert_eq!(read(&left), "set number\n");
+    let report = f.json(&inventory);
+    assert_eq!(
+        report["recovery"],
+        serde_json::json!({"count":1,"bytes":10,"latest":plan["preserved"]})
+    );
+    assert!(!report.to_string().contains("later edit"));
+    let alias = saved.with_file_name("2");
+    fs::hard_link(&saved, &alias).unwrap();
+    f.bad(&inventory);
+    fs::remove_file(&alias).unwrap();
+    std::os::unix::fs::symlink(&left, &alias).unwrap();
+    f.bad(&inventory);
+    fs::remove_file(&alias).unwrap();
+    assert_eq!(f.json(&inventory), report);
     assert_eq!(read(&ws.join("bay.lock")), lock);
     let pending = f.json(&["plan", "left"]);
     assert_eq!(pending["settings_review"], "pending");

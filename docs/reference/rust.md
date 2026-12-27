@@ -984,6 +984,8 @@ Check `profile`, `target` and `preserved` before confirming. Bay uses the instal
 
 Only the listed file is restored, with mode `0400`. Seed files, links, unsafe files, unknown targets and mismatched locks are refused. No change to the host source, profile channel, settings or history. Repeat for each conflict. If interrupted, preview again: existing recovery copies are never overwritten, and a fresh review may save another copy. If the target already matches, there is nothing to repair. For interrupted **settings adoption**, use `bay config recover -n` instead.
 
+**Lost the repair output?** With the Bay stopped, run `bay profile status --recovery --id "$id"`. `recovery.count` and `bytes` describe the remaining plaintext copies and their total logical size. `latest` is the highest numbered copy relative to `$BAY_HOME/workspaces/<UUID>/`, or `null` if none remain. The inventory reads metadata, not the preserved text. It cannot identify which target a copy belonged to or prove a repair finished. Check `bay profile status --files` separately. Never put recovery copies in a shared folder or assume a workspace export contains them.
+
 ### Import a curated directory
 
 Prepare a standalone directory containing only reviewed, nonsecret files. Never point this at your home or a login directory. Use `--to` for a destination prefix under the private home, or omit it to preserve paths. Overrides are exact source-relative files.

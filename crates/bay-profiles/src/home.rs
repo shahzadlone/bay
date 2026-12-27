@@ -483,6 +483,53 @@ fn check_pins(profiles: &[Snapshot], pins: &[String]) -> Result<()> {
 const RECOVERY: &str = "profile-recovery";
 const REPAIR_REVISION: &str = "profiles.repair";
 
+/// Local plaintext only. A preserved copy is not evidence that repair
+/// finished, and the counter alone does not imply a file was saved.
+#[derive(Default, Serialize)]
+pub struct RepairInventory {
+    count: u64,
+    bytes: u64,
+    latest: Option<String>,
+}
+
+/// Metadata only, under the stopped workspace lock. Refuse ambiguous names
+/// and aliases rather than showing an incomplete inventory as empty.
+pub fn repair_inventory(ws: &Path) -> Result<RepairInventory> {
+    let ws = Dir::open(ws)?;
+    let mut inventory = RepairInventory::default();
+    let Some(dir) = ws.private_child(RECOVERY, false)? else {
+        return Ok(inventory);
+    };
+    let mut latest = 0;
+    for entry in dir.entries()? {
+        let invalid = Error::Invalid("unexpected entry in private profile recovery");
+        let name = entry?.file_name();
+        let Some(name) = name.to_str() else {
+            return Err(invalid);
+        };
+        let Ok(n) = name.parse::<u64>() else {
+            return Err(invalid);
+        };
+        if name.starts_with(['0', '+']) {
+            return Err(invalid);
+        }
+        let files::Member::File(fd) = dir.member(name)? else {
+            return Err(invalid);
+        };
+        let meta = fd.metadata()?;
+        files::regular(&meta)?;
+        require(
+            meta.mode() & 0o7077 == 0,
+            "unsafe private profile recovery copy",
+        )?;
+        inventory.count += 1;
+        inventory.bytes = inventory.bytes.checked_add(meta.len()).ok_or(invalid)?;
+        latest = latest.max(n);
+    }
+    inventory.latest = (latest != 0).then(|| format!("{RECOVERY}/{latest}"));
+    Ok(inventory)
+}
+
 fn next_repair(ws: &Dir) -> Result<u64> {
     let Some(raw) = ws.read(REPAIR_REVISION, 20)? else {
         return Ok(1);
@@ -607,8 +654,7 @@ impl Repair {
         let revision = next_repair(&dir)?;
         let preserved = before.as_ref().map(|_| format!("{RECOVERY}/{revision}"));
         if preserved.is_some() {
-            if let Some(backup) = dir.walk(RECOVERY, false)? {
-                backup.private()?;
+            if let Some(backup) = dir.private_child(RECOVERY, false)? {
                 require(
                     backup.inspect(&revision.to_string())?.is_none(),
                     "repair destination occupied",
@@ -650,8 +696,10 @@ impl Repair {
                 digest(&private) == before.digest,
                 "private file changed; review again",
             )?;
-            let dir = self.ws.create(RECOVERY)?;
-            dir.private()?;
+            let dir = self
+                .ws
+                .private_child(RECOVERY, true)?
+                .ok_or(Error::Invalid("missing profile recovery directory"))?;
             dir.write(&revision, &private, 0o600, false)?;
         }
         let dir = self.home.create(parent)?;
