@@ -7,7 +7,9 @@ use crate::{
     runtime, store, workspace,
 };
 use bay_execution::terminals::Occupancy;
-pub(crate) use recurring::{account_schedule, cancel_quarantined, pending_schedule};
+pub(crate) use recurring::{
+    account_schedule, cancel_quarantined, coverage, pending_schedule, transition_guard,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};

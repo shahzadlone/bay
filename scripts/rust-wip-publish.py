@@ -369,6 +369,32 @@ max_ttl_seconds = 600
             os.close(held)
         schedule_path = shelf / 'schedule.json'
         original_schedule = schedule_path.read_bytes()
+        key = base / 'cold.key'
+        run(bay, 'keygen', key)
+        output = base / 'cold.bay'
+        cold = ['--id', wid, '--key', key, '--out', output]
+        def transitions_blocked(reason='bay wip unschedule'):
+            for operation in (['mode','live','--quiesced'], ['migrate','--barrier','container']):
+                result = subprocess.run([bay, *operation, *cold, '-n'], cwd=base, env=env,
+                                        text=True, capture_output=True, timeout=10)
+                assert marker not in result.stdout + result.stderr
+                assert result.returncode and reason in result.stderr, result.stderr
+            assert not output.exists()
+        transitions_blocked()
+        group = [bay, 'group', 'create', 'private', wid]
+        run(*group, '--confirm', json.loads(run(*group, '-n'))['plan_id'])
+        backup = [bay,'group','backup','private','--key',key,'--out',output]
+        def coverage(state):
+            manifest = json.loads(run(bay, 'manifest', '--id', wid))
+            review = json.loads(run(*backup, '-n'))
+            report = review['review']['members'][0]['git_wip']
+            assert report == manifest['git_wip'] == dict(
+                shelf='unavailable' if state == 'unknown' else 'present',
+                schedule=state, included_in_backup=False)
+            for private_text in (url, tick[-1], 'daily-', str(auth)):
+                assert private_text not in str(review) and private_text not in str(manifest)
+            return review['plan_id']
+        ready_plan = coverage('ready')
         for fence in fences:
             fence.touch()
             wip(*tick, denied=True)
@@ -376,8 +402,14 @@ max_ttl_seconds = 600
             assert schedule_path.read_bytes() == original_schedule
             fence.unlink()
         run(bay, 'trash', 'put', wid, '-n', denied=True)
-        schedule_path.write_bytes(b'corrupt')
+        invalid = json.loads(original_schedule)
+        invalid[1]['state'] = marker
+        schedule_path.write_text(json.dumps(invalid))
         inventory(None, unavailable=True)
+        transitions_blocked('damaged WIP policy')
+        coverage('unknown')
+        run(*backup, '--confirm', ready_plan, denied=True)
+        assert not output.exists()
         run(bay, 'trash', 'put', wid, '-n', denied=True)
         schedule_path.write_bytes(original_schedule)
         foreign = root / 'wip' / off / 'schedule.json'
@@ -408,6 +440,10 @@ max_ttl_seconds = 600
         inventory('paused')
         run(bay, 'trash', 'put', wid, '-n', denied=True)
         paused_schedule = schedule_path.read_bytes()
+        transitions_blocked()
+        coverage('paused')
+        run(*backup, '--confirm', ready_plan, denied=True)
+        assert not output.exists()
         slot.write_text(active_slot)
         tick = authorize()
         latest = shelf / 'latest.json'
@@ -522,6 +558,7 @@ max_ttl_seconds = 600
         assert wip('status')['schedule']['state'] == 'disabled'
         inventory(None)
         assert len(server.requests) == before + 4
+        coverage('disabled')
         (shelf / 'publication.json').write_text('{')
         (project / 'data').write_text('local only')
         result = wip('save')

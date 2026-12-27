@@ -62,7 +62,9 @@ fn read(dir: &Path) -> Result<Option<Schedule>> {
     if !workspace::present(&path)? {
         return Ok(None);
     }
-    let (checksum, policy): (String, Schedule) = serde_json::from_str(&store::read(&path)?)?;
+    // Serde errors can quote arbitrary private field names and values.
+    let (checksum, policy): (String, Schedule) = serde_json::from_str(&store::read(&path)?)
+        .map_err(|_| Error::Refused("damaged WIP policy; publication disabled".into()))?;
     require!(
         policy.version == 1
             && checksum == config::digest(&policy)?
@@ -118,7 +120,7 @@ pub(crate) fn account_schedule(
     workspace: Uuid,
     alias: &str,
 ) -> Result<Option<&'static str>> {
-    let Some(policy) = lookup(root, workspace, false)? else {
+    let (_, Some(policy)) = lookup(root, workspace, false)? else {
         return Ok(None);
     };
     if policy.account != alias {
@@ -131,12 +133,16 @@ pub(crate) fn account_schedule(
     })
 }
 
-fn lookup(root: &Path, workspace: Uuid, settle: bool) -> Result<Option<Schedule>> {
+fn lookup(
+    root: &Path,
+    workspace: Uuid,
+    settle: bool,
+) -> Result<(Option<std::fs::File>, Option<Schedule>)> {
     let shelf = root.join("wip");
     let dir = shelf.join(workspace.to_string());
     for path in [&shelf, &dir] {
         if !workspace::present(path)? {
-            return Ok(None);
+            return Ok((None, None));
         }
         store::private(path)?;
     }
@@ -146,21 +152,41 @@ fn lookup(root: &Path, workspace: Uuid, settle: bool) -> Result<Option<Schedule>
     if settle {
         guard.sync_all()?;
     }
-    let Some(policy) = read(&dir)? else {
-        return Ok(None);
-    };
+    // read validates the UUID against the canonical directory name.
+    Ok((Some(guard), read(&dir)?))
+}
+
+pub(crate) fn coverage(root: &Path, workspace: Uuid) -> Value {
+    match lookup(root, workspace, false) {
+        Ok((guard, policy)) => json!({"shelf":if guard.is_some(){"present"}else{"absent"},
+            "schedule":policy.map(|p|p.state),"included_in_backup":false}),
+        Err(_) => json!({"shelf":"unavailable","schedule":"unknown","included_in_backup":false}),
+    }
+}
+
+// Caller holds the stopped workspace exclusively. A new shelf cannot
+// acquire a baseline until that lock is released. Keep any existing shelf
+// read-locked through cutover so an old review cannot install a schedule.
+pub(crate) fn transition_guard(
+    root: &Path,
+    workspace: Uuid,
+    confirm: bool,
+) -> Result<Option<std::fs::File>> {
+    let (guard, policy) = lookup(root, workspace, confirm)?;
     require!(
-        policy.workspace == workspace,
-        "WIP schedule belongs to another workspace"
+        policy.is_none_or(|p| p.state == State::Disabled),
+        "Disable recurring Git uploads before switching: bay wip unschedule --id {workspace}"
     );
-    Ok(Some(policy))
+    Ok(guard)
 }
 
 // Trash holds the registry lock; a WIP tick or policy change needs its
 // own registry read lock before taking the shelf. Don't expose the URL,
 // account, timer handle or credential reference in a trash listing.
 pub(crate) fn pending_schedule(root: &Path, workspace: Uuid, settle: bool) -> Result<bool> {
-    Ok(lookup(root, workspace, settle)?.is_some_and(|p| p.state != State::Disabled))
+    Ok(lookup(root, workspace, settle)?
+        .1
+        .is_some_and(|p| p.state != State::Disabled))
 }
 
 pub(crate) fn cancel_quarantined(
@@ -169,6 +195,7 @@ pub(crate) fn cancel_quarantined(
     approval: Option<&String>,
 ) -> Result<()> {
     let policy = lookup(root, cfg.id, false)?
+        .1
         .filter(|p| p.state != State::Disabled)
         .ok_or_else(|| {
             Error::Refused("no outstanding WIP schedule for this quarantined Bay".into())

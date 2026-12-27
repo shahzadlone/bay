@@ -1550,6 +1550,11 @@ Stop from another host terminal with `bay stop direct`. Preview `bay restore --i
 
 `bay mode` changes a stopped Process workspace, not its barrier or UUID. The approved source and folder binding must be the same private directory. Stop all other writers, withdraw grants, remove peer channels and finish pending transfers first. Supply a separate recovery key and new archive path outside the project and registry. Each switch verifies a full encrypted backup **before** any configured migration checkpoint can expire older saves.
 
+Disable any recurring Git upload first, **even if paused**. Use
+`bay wip status --id UUID` and `bay wip unschedule --id UUID --policy POLICY_UUID`.
+Neither `mode` nor `migrate` carries this permission to the new workspace
+layout. Review a new policy separately if needed.
+
 For both `mode` and `migrate`, use a standalone private key and a new file in an operator-controlled backup directory. Keep both outside the source, bound folder and Bay registry. Replacing the directory or rewriting the key, even at the same path, requires a fresh preview. If a backup was already written before a change was detected, keep it for inspection and choose a different output for the retry.
 
 ```sh
@@ -2023,7 +2028,15 @@ bay wip unschedule --id project --policy "$policy_uuid"
 
 Schedule **only the third command** on the trusted host. Use the workspace UUID instead of `project` and the returned policy UUID. The minimum interval between uploads is configurable from 60 to 86400 seconds. Consent includes **future** Git content and reachable history until disabled or superseded. Each changed tick saves locally first. A successful upload creates a fresh ref under the reviewed prefix with a padded sequence and random suffix. An unchanged tick doesn't need the credential. Early ticks save locally without queuing a push. Neither manual saves nor a later authorization upload an unchanged baseline.
 
-A changed destination, credential rotation, migration or missing acknowledgement can leave the schedule `paused`. Check `bay wip status` and inspect the remote before reviewing a replacement. A replacement gives you a new policy UUID, so update the host timer. Remove that timer and run `unschedule` to disable future ticks. This doesn't cancel an upload already sent, delete local or remote data, or change checkpoint defaults.
+A changed destination, credential rotation or missing acknowledgement can leave the schedule `paused`. Check `bay wip status` and inspect the remote before reviewing a replacement. A replacement gives you a new policy UUID, so update the host timer. Remove that timer and run `unschedule` to disable future ticks. This doesn't cancel an upload already sent, delete local or remote data, or change checkpoint defaults.
+
+**What travels?** `git_wip` in `bay manifest`, migration state, mode
+previews and group backup members reports the local shelf and schedule
+state only. A present directory is not proof of an intact bundle. A null
+schedule means no recorded policy. `unknown` means Bay could not check;
+it blocks switching but does not prevent a separate project backup.
+Git shelves, receipts and timer policies stay on this host. The project
+can still contain a complete `.git` directory in the encrypted backup.
 
 Confirmation reads the credential once to pin its contents in the private policy. Keep that policy private. The cooldown starts at acknowledgement, using host time. If `status` shows `missing-baseline`, restore the complete verified shelf before resuming. An absent `latest.json` is **not** consent to re-upload an old tree.
 

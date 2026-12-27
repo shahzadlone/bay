@@ -118,7 +118,8 @@ fn inventory(
         "profile_set":config::digest(&cfg.pins)?,"entry":cfg.entry.kind,
         "requirements":["private-home","private-project","cold-stop","exclusive-writer","network-off"],
         "sealed":sealed,
-        "excluded":["grants","process-memory","sockets","host-binding-authority","sealed-inputs"],
+        "git_wip":crate::wip::coverage(registry,cfg.id),
+        "excluded":["grants","process-memory","sockets","host-binding-authority","sealed-inputs","git-wip-shelf"],
     }))
 }
 

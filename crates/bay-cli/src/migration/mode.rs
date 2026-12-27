@@ -223,6 +223,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         .as_deref()
         .ok_or_else(|| Error::Refused("mode switch needs an enrolled original".into()))?;
     let _registry = store::lock(root)?;
+    let _wip = crate::wip::transition_guard(root, cfg.id, opt.confirm.is_some())?;
     require!(
         workspace::path(root, host)? == host && cfg.workspace.binding.as_deref() == Some(host),
         "bind the original directory before changing modes"
@@ -269,6 +270,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     let receipt = json!({"workspace":cfg.id,"generation":updated.generation,"source":cfg.workspace.label(),"target":updated.workspace.label(),
         "original":host,"network":"off","exchange":opt.allow_exchange,"backup":opt.out,"key_identity":stamp(&opt.key)?,"backup_binding":binding,"state":state,
         "before_save":cfg.checkpoints.before("migrate"),"approve_live":approval,
+        "git_wip":crate::wip::coverage(root,cfg.id),
         "effect":if live {"Edits and in-place restores change the original immediately. The matching private project is retired; the host keeps its timestamps. Existing exchange receipts become archival."}else{"Copy the original once. Edits and restores stay private. No automatic Apply."}});
     let plan = actions::review_id(cfg, "mode", (&receipt, &old, &lock))?;
     let Some(confirm) = opt.confirm else {

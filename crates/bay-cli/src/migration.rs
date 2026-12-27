@@ -480,6 +480,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         "use absolute --key and a new absolute --out path for the cold backup"
     );
     let _policy = bay_broker::require_ungranted(ws)?;
+    let _wip = crate::wip::transition_guard(root, cfg.id, opt.confirm.is_some())?;
     let prior = store::read(&ws.join("bay.toml"))?;
     require!(
         config::digest_source(&prior) == cfg.digest,
