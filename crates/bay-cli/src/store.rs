@@ -266,13 +266,59 @@ pub(crate) fn owner(path: &Path) -> Result<String> {
     Ok(id.into())
 }
 
-pub(crate) fn init(path: &Path) -> Result<String> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)?;
+// Checking private() only after recursive mkdir would create directories
+// beyond a linked ancestor, even when initialization ultimately refused.
+fn registry_directory(path: &Path) -> Result<File> {
+    use rustix::fs::{Mode, OFlags, mkdirat, open, openat};
+    use std::path::Component;
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut parts = path.components();
+    require!(
+        parts.next() == Some(Component::RootDir) && path.parent().is_some(),
+        "expected absolute registry directory"
+    );
+    let mut parent = open("/", flags, Mode::empty())?;
+    for part in parts {
+        let Component::Normal(name) = part else {
+            return Err(Error::Refused("invalid registry path component".into()));
+        };
+        parent = match openat(&parent, name, flags, Mode::empty()) {
+            Ok(dir) => dir,
+            Err(rustix::io::Errno::NOENT) => {
+                let base = File::from(openat(
+                    &parent,
+                    ".",
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )?);
+                match mkdirat(&base, name, Mode::RWXU) {
+                    Ok(()) | Err(rustix::io::Errno::EXIST) => base.sync_all()?,
+                    Err(e) => return Err(e.into()),
+                }
+                openat(&base, name, flags, Mode::empty())?
+            }
+            Err(e) => return Err(e.into()),
+        };
+    }
+    let directory = File::from(openat(
+        parent,
+        ".",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    let guard = locked(directory, path, FlockOperation::NonBlockingLockExclusive)?;
     private(path)?;
-    let _guard = lock(path)?;
+    let expected = guard.metadata()?;
+    let actual = path.symlink_metadata()?;
+    require!(
+        (actual.dev(), actual.ino()) == (expected.dev(), expected.ino()),
+        "registry directory changed during initialization"
+    );
+    Ok(guard)
+}
+
+pub(crate) fn init(path: &Path) -> Result<String> {
+    let _guard = registry_directory(path)?;
     if !path.join("owner").try_exists()? {
         require!(
             fs::read_dir(path)?.next().is_none(),

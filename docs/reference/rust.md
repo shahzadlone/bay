@@ -40,6 +40,10 @@ For a Process shell, build **only the Rust host**. `make build` is the separate 
 
 Expect the **Rust preview** version and `/work/repo` in the disposable workspace. A failing admission check is not permission to launch an unrestricted shell. If the registry isn't found, check `BAY_HOME` and the mount before initializing anything. `bay init` is for a **new** registry, not a recovery operation. See [First open](#first-open--draft-mode--copy-workspace) to use an existing folder instead.
 
+Use a physical path without symlink components for `BAY_HOME`. If `bay init`
+completes but its reply is lost, keep that same path and run `bay owner`
+to read the existing identity without initializing anything.
+
 ## Build a private preview kit
 
 Use a trusted checkout with the prerequisites below. Run `cargo fetch --locked --target x86_64-unknown-linux-gnu`, install the `x86_64-unknown-linux-musl` Rust target and run `scripts/rust-guest-image.py --fetch` once. Then `make rust-package` builds the optimized GNU/Linux host and paired musl guest image offline. It checks the extracted package in an empty registry and exercises Process and Container terminals, including loss of the controller. No KVM or Go is needed to package. The command prints the digest and local path of a successful tarball. It never replaces an installed CLI.

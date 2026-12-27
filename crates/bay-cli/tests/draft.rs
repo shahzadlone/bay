@@ -12185,6 +12185,45 @@ fn explicit_uuid_can_stop_and_recover_an_intact_sibling() {
 }
 
 #[test]
+fn initialization_refuses_linked_ancestors_before_creation_and_recovers_lost_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path();
+    let link = base.join("alias");
+    std::os::unix::fs::symlink(base, &link).unwrap();
+    let run = |root: &Path, cmd: &str| {
+        Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", root)
+            .arg(cmd)
+            .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
+            .output()
+            .unwrap()
+    };
+    let root = base.join("new/registry");
+    assert_eq!(
+        run(&link.join("new/registry"), "init").status.code(),
+        Some(1)
+    );
+    assert!(!base.join("new").exists());
+    let result = run(&root, "init");
+    assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Run bay owner"));
+    let marker = fs::read(root.join("owner")).unwrap();
+    assert_eq!(marker.len(), 33);
+    assert_eq!(run(&root, "owner").status.code(), Some(1));
+    for cmd in ["owner", "init"] {
+        let reply = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", &root)
+            .arg(cmd)
+            .output()
+            .unwrap();
+        assert!(reply.status.success());
+        assert_eq!(reply.stdout, marker);
+    }
+}
+
+#[test]
 fn initialization_does_not_recreate_registered_storage() {
     let f = Fixture::new();
     let ws = f.enroll();

@@ -346,6 +346,18 @@ fn usage(cmd: &str) -> Result<()> {
     Ok(())
 }
 
+fn report_owner(owner: &str, initialized: bool) -> Result<()> {
+    use std::io::Write;
+    let mut out = io::stdout().lock();
+    writeln!(out,"{owner}").and_then(|()|out.flush()).map_err(|err|{
+        if initialized{
+            Error::Refused("Registry initialized but output failed. Run bay owner with the same BAY_HOME to read its identity.".into())
+        }else{
+            err.into()
+        }
+    })
+}
+
 fn run(mut args: Vec<String>) -> Result<()> {
     let bare = args.is_empty();
     if bare {
@@ -421,8 +433,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
             args.len() == 1 || mount.is_some(),
             "set BAY_HOME to an unlocked NAME.bay-vault mount"
         );
-        println!("{}", store::init(&root)?);
-        return Ok(());
+        return report_owner(&store::init(&root)?, true);
     }
     let owner = store::owner(&root)?;
     match cmd {
@@ -467,10 +478,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
         "tmux" => tmux::run(&root, &args),
         "zellij" => zellij::run(&root, &args),
         "zellij-present" => zellij::present(&root, &args[1..]),
-        "owner" if args.len() == 1 => {
-            println!("{owner}");
-            Ok(())
-        }
+        "owner" if args.len() == 1 => report_owner(&owner, false),
         "__serve" if args.len() == 2 => {
             let id = Uuid::parse_str(&args[1])
                 .map_err(|_| Error::Refused("invalid workspace".into()))?;

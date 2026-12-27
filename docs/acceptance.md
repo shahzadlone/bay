@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D0 · Registry bootstrap (Partial).** Linux debug
+`ad3e041999119e35694bec0cc0f77e442e98742924b7be8d40d8e863ae3213ee`.
+Four registry, three group-fork and 18 initialization caller tests passed,
+including linked ancestors and `/dev/full`. Under a new temporary root
+with three missing components, kill `bay init` at entry to its first
+`fsync` with GDB. No owner existed. Five concurrent retries returned one
+identity or busy. Holding the registry lock refused another attempt;
+after release, `bay owner` and `bay init` agreed. Removed the fixture.
+This checks process loss, not power loss before a parent directory sync.
+
 **X1/X2 · Local sender evidence (Partial).** Linux debug
 `a807dc8fcf3b591489df951cbe5ec06521eb3d8adb8f0aa368ecd5c8431c7963`.
 `bay-cli --test draft -- peer_file_ observation_`, peer previews and
