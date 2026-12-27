@@ -191,6 +191,15 @@ impl<'a> Slot<'a> {
                 self.store(Free(next + 1))?;
                 Ok(Reply::Retired(id))
             }
+            (Reserved(lease), Inspect(id)) if lease == id => {
+                // Heartbeats attest only to the existing start window. They
+                // neither replace a lost deadline nor refresh admission.
+                if self.reserved_until.is_some_and(|end| Instant::now() < end) {
+                    Ok(Reply::Reserved(id))
+                } else {
+                    Ok(Reply::Interrupted(id))
+                }
+            }
             (Ready(grade), Inspect(id) | Assign(id)) if grade.lease == id => {
                 Ok(Reply::Cached(grade))
             }
@@ -314,6 +323,40 @@ mod tests {
         assert_eq!(slot.admit(next, false, now, 1).unwrap(), Reply::Denied);
         assert_eq!(slot.admit(next, true, now, plenty).unwrap(), Reply::Denied);
         assert_eq!(slot.admit(next, false, now, plenty).unwrap(), Reply::Denied);
+    }
+
+    #[test]
+    fn heartbeat_never_reopens_or_extends_a_start_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let lease = Lease {
+            job: [3; 32],
+            epoch: 1,
+        };
+        let inspect = Request::Inspect(lease);
+        let mut slot = Slot::open(dir.path(), lease.job, false).unwrap();
+        assert_eq!(slot.handle(inspect).unwrap(), Reply::Denied);
+        slot.store(State::Reserved(lease)).unwrap();
+        let end = Instant::now() + LEASE;
+        slot.reserved_until = Some(end);
+        for other in [
+            Lease {
+                job: [4; 32],
+                ..lease
+            },
+            Lease { epoch: 2, ..lease },
+        ] {
+            assert_eq!(slot.handle(Request::Inspect(other)).unwrap(), Reply::Denied);
+        }
+        assert_eq!(slot.handle(inspect).unwrap(), Reply::Reserved(lease));
+        assert_eq!(slot.reserved_until, Some(end));
+        slot.reserved_until = Some(Instant::now());
+        assert_eq!(slot.handle(inspect).unwrap(), Reply::Interrupted(lease));
+        assert_eq!(slot.handle(Request::Assign(lease)).unwrap(), Reply::Denied);
+        drop(slot);
+        let mut slot = Slot::open(dir.path(), lease.job, true).unwrap();
+        assert_eq!(slot.handle(inspect).unwrap(), Reply::Interrupted(lease));
+        slot.handle(Request::Revoke).unwrap();
+        assert_eq!(slot.handle(inspect).unwrap(), Reply::Denied);
     }
 
     #[test]

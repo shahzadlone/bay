@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**X4 · Pre-dispatch heartbeat (Partial).** Linux placement lab
+`a0d129a532d6beb9250816679290fcf487547c1c72b319e27c3c6c0710add089`.
+Nine tests, build, Clippy and Dylint passed. The guarded
+[guest pair](../scripts/rust-pair.py) with `--placement` required two
+reservations and two matching live heartbeats, two executions and two
+cached replies. Both guest projection probes passed. After worker death,
+network loss, expiry and decision-writer death the coordinator recovered
+one accepted epoch-2 grade (3/4). Both guests stopped. Local tests
+refused mismatched, late, restarted and revoked heartbeats. No continuous
+liveness guarantee, physical-device handoff or production scheduling.
+
 **D4/D5 · Standalone OMP edit through Undo (Partial).** Linux x86-64,
 100×28 PTY, `pyte` and a **scripted** loopback provider. The actual OMP
 client issued one write with a successful native tool receipt and a

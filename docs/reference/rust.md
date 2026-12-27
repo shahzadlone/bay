@@ -3932,6 +3932,13 @@ One guest offers a fixed arithmetic grade to the other over mutually pinned PINC
 
 The one worker slot requires a reservation for the exact pinned job and epoch. Reserving and starting both check guest `MemAvailable` (minimum 32 MiB for this fixed task). A duplicate reservation cannot extend the two-second start window. An expired reservation cannot start work, and a lost reply does not free a running slot. This checks guest headroom, not a physical RAM allocation guarantee; host admission remains separate.
 
+Before each dispatch the coordinator requests a heartbeat for the exact
+job and epoch. The worker reports an active reservation only while the
+original start window is open. A delayed reply cannot extend either
+side's deadline. A heartbeat does not prove that memory is still available;
+the worker checks again at dispatch. This is a pre-start check, not
+continuous monitoring of long jobs.
+
 The worker records the reservation before acknowledging it. A restart
 loses the local deadline, not the claim on the slot. Repeating Reserve or
 Assign cannot reopen that epoch. The coordinator must retire it explicitly.

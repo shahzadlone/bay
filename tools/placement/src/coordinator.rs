@@ -42,6 +42,13 @@ impl Assignment {
         Ok(())
     }
 
+    fn dispatch(&self, heartbeat: Reply, now: Instant) -> Result<Request> {
+        if heartbeat != Reply::Reserved(self.lease) || now >= self.until || self.result.is_some() {
+            return Err(Error::Protocol);
+        }
+        Ok(Request::Assign(self.lease))
+    }
+
     fn accept(&mut self, grade: Grade, now: Instant) -> Decision {
         if grade.lease != self.lease || grade.passed != [true, true, false, true] {
             return Decision::Fenced;
@@ -94,8 +101,12 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     let first = assignment.lease;
     if wire.ask(Request::Assign(first)).await? != Reply::Denied
         || wire.ask(Request::Reserve(first)).await? != Reply::Reserved(first)
-        || wire.ask(Request::Assign(first)).await? != Reply::Interrupted(first)
     {
+        return Err(Error::Protocol);
+    }
+    let pulse = wire.ask(Request::Inspect(first)).await?;
+    let dispatch = assignment.dispatch(pulse, Instant::now())?;
+    if wire.ask(dispatch).await? != Reply::Interrupted(first) {
         return Err(Error::Protocol);
     }
     interrupt(assignment.until).await?;
@@ -118,7 +129,8 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     {
         return Err(Error::Protocol);
     }
-    let dispatch = Request::Assign(assignment.lease);
+    let pulse = wire.ask(Request::Inspect(next)).await?;
+    let dispatch = assignment.dispatch(pulse, Instant::now())?;
     let Reply::Completed(grade) = wire.ask(dispatch).await? else {
         return Err(Error::Protocol);
     };
@@ -160,16 +172,28 @@ mod tests {
             passed: [true, true, false, true],
         };
         let deadline = active.until;
+        assert!(active.dispatch(Reply::Reserved(first), deadline).is_err());
+        assert!(active.dispatch(Reply::Interrupted(first), start).is_err());
         assert!(active.reissue(Reply::Retired(first), start).is_err());
         assert_eq!(active.accept(grade, deadline), Decision::Fenced);
         assert!(active.reissue(Reply::Interrupted(first), deadline).is_err());
         active.reissue(Reply::Retired(first), deadline).unwrap();
+        assert!(active.dispatch(Reply::Reserved(first), deadline).is_err());
+        assert!(matches!(
+            active.dispatch(Reply::Reserved(active.lease), deadline),
+            Ok(Request::Assign(id)) if id == active.lease
+        ));
         assert_eq!(active.accept(grade, deadline), Decision::Fenced);
         grade.lease = active.lease;
         grade.lease.job[0] ^= 1;
         assert_eq!(active.accept(grade, deadline), Decision::Fenced);
         grade.lease = active.lease;
         assert_eq!(active.accept(grade, deadline), Decision::Committed);
+        assert!(
+            active
+                .dispatch(Reply::Reserved(active.lease), deadline)
+                .is_err()
+        );
         let original = grade;
         grade.passed[2] = true;
         assert_eq!(active.accept(grade, deadline), Decision::Fenced);

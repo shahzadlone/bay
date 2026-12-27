@@ -48,6 +48,7 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     let mut child = ChildSlot::spawn(job, "slot")?;
     let mut executions = 0;
     let mut reservations = 0;
+    let mut heartbeats = 0;
     let mut cached = 0;
     let mut revoked = false;
     for _ in 0..16 {
@@ -65,7 +66,10 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
                     reply = Reply::Interrupted(grade.lease);
                 }
             }
-            Reply::Reserved(_) => reservations += 1,
+            Reply::Reserved(_) if matches!(request, Request::Reserve(_)) => reservations += 1,
+            Reply::Reserved(lease) if matches!(request, Request::Inspect(id) if id == lease) => {
+                heartbeats += 1;
+            }
             Reply::Cached(_) => cached += 1,
             Reply::Revoked => revoked = true,
             _ => {}
@@ -75,7 +79,7 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
             if !child.0.wait()?.success() {
                 return Err(Error::Protocol);
             }
-            println!("\nPLACEMENT worker {executions} {cached} {reservations}");
+            println!("\nPLACEMENT worker {executions} {cached} {reservations} {heartbeats}");
             return Ok(());
         }
     }
