@@ -172,6 +172,12 @@ pub enum Error {
     PointMissing,
     #[error("conflicting checkpoint observations; inspect the original history")]
     PointConflict,
+    #[error(
+        "no signed observation for this workspace and policy generation; inspect the original host"
+    )]
+    PolicyMissing,
+    #[error("conflicting lock digests for this generation; inspect the signed policy timeline")]
+    PolicyConflict,
     #[error("no signed observations for that workspace; check the exact UUID before replay")]
     NoRecords,
     #[error(
@@ -179,7 +185,7 @@ pub enum Error {
     )]
     RebuildOutput,
     #[error(
-        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged] [--limit 1..100] [--since TOKEN] [--defra] [--json] | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra] | catalog receipt UUID --id WORKSPACE_UUID [--defra] | catalog staged EXCHANGE_UUID --id SENDER_UUID [--defra] | catalog anchor [--at SEQUENCE | --check] [--defra] | catalog rebuild --defra [--id UUID] [--dry-run | --confirm PLAN] [--json]"
+        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged] [--limit 1..100] [--since TOKEN] [--defra] [--json] | catalog policy GENERATION --id WORKSPACE_UUID [--defra] | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra] | catalog receipt UUID --id WORKSPACE_UUID [--defra] | catalog staged EXCHANGE_UUID --id SENDER_UUID [--defra] | catalog anchor [--at SEQUENCE | --check] [--defra] | catalog rebuild --defra [--id UUID] [--dry-run | --confirm PLAN] [--json]"
     )]
     Usage,
 }
@@ -194,6 +200,15 @@ struct Cli {
 enum Action {
     /// List the most recent observation per Draft. No refresh or implicit service access.
     Query(query::Options),
+    /// Last signed lock digest for a generation. Never authorizes an action.
+    Policy {
+        #[arg(long)]
+        id: String,
+        #[arg(value_parser=clap::value_parser!(u64).range(1..))]
+        generation: u64,
+        #[arg(long)]
+        defra: bool,
+    },
     /// Look up the last verification of one checkpoint in a specific history.
     Checkpoint {
         #[arg(long)]
@@ -313,6 +328,11 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     };
     match cli.action {
         Action::Query(options) => query::run(root, options),
+        Action::Policy {
+            id,
+            generation,
+            defra,
+        } => print_record(&query::policy(root, &id, generation, defra)?),
         Action::Staged {
             id,
             exchange,

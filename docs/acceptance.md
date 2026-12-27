@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Policy generation lookup (Partial).** Linux debug
+`ae09eb08f1b130affb67293fa2522ba9cc73e5b7cbb6c9f15e1f6a852c2e0f6c`.
+Five catalog and nine Draft controls covered conflicting signed locks,
+repeated observations, unrelated UUIDs, pending edits and invalid inputs.
+`private_defra_scoped_projection` rejected stale policy evidence and
+matched historical policy after replay of separate policy and staging
+events on a disposable local service. Not multi-node replication.
+
 **R2/W4 · Trial admission visibility (Partial).** Linux debug
 `e91d3ee720e22a9c6ee6672b5ce039a0cd4258299fa4a927c78f8a06a95721d8`.
 `scripts/rust-operator.py` compared `trial list`, `trial inspect` and

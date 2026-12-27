@@ -671,6 +671,7 @@ impl Sample {
 // This is a continuity check, not a new authority or a freshness guarantee.
 #[derive(Clone, Copy)]
 pub(crate) enum Lookup<'a> {
+    Policy(u64),
     Receipt(&'a str),
     Point(&'a str, &'a str),
     Staged(&'a str),
@@ -832,6 +833,23 @@ pub(crate) fn replay(
                 snapshot.timeline.push(record.observation);
             }
             continue;
+        }
+        if let Some(Lookup::Policy(generation)) = lookup {
+            let Some(found) = record
+                .observation
+                .policy
+                .as_ref()
+                .filter(|p| p.generation == generation)
+            else {
+                continue;
+            };
+            if snapshot
+                .latest
+                .get(&workspace)
+                .is_some_and(|previous| previous.policy.as_ref() != Some(found))
+            {
+                return Err(Error::PolicyConflict);
+            }
         }
         if let Some(Lookup::Staged(exchange)) = lookup {
             if record.observation.staged.as_deref() != Some(exchange) {

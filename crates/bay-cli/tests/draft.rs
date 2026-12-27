@@ -656,6 +656,38 @@ fn policy_observation_uses_the_approved_lock_not_pending_preferences() {
         f.json(&["catalog", "query", "--at", "1", "--json"])["observations"][0]["policy"],
         before
     );
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let previous = f.json(&[
+        "catalog",
+        "policy",
+        &before["generation"].to_string(),
+        "--id",
+        id,
+    ]);
+    assert_eq!(previous["policy"], before);
+    assert_eq!(previous["sequence"], 2);
+    assert_eq!(previous["cursor"], 4);
+    assert_eq!(
+        f.json(&[
+            "catalog",
+            "policy",
+            &after["generation"].to_string(),
+            "--id",
+            id
+        ])["policy"],
+        after
+    );
+    for bad in ["0", "-1", "not-a-generation", "18446744073709551616", "999"] {
+        f.bad(&["catalog", "policy", bad, "--id", id]);
+    }
+    f.bad(&["catalog", "policy", "1"]);
+    f.bad(&[
+        "catalog",
+        "policy",
+        "1",
+        "--id",
+        &uuid::Uuid::new_v4().to_string(),
+    ]);
 }
 
 #[test]

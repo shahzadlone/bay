@@ -389,8 +389,39 @@ fn lookup(
         journal::Lookup::Receipt(_) => Error::ReceiptMissing,
         journal::Lookup::Point(..) => Error::PointMissing,
         journal::Lookup::Staged(_) => Error::StagingMissing,
+        journal::Lookup::Policy(_) => Error::PolicyMissing,
     })?;
     Ok((snapshot.cursor, row))
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub(crate) struct PolicyReport {
+    workspace: Uuid,
+    cursor: u64,
+    sequence: u64,
+    observed_at_ms: u64,
+    policy: journal::Policy,
+}
+
+pub(crate) fn policy(
+    root: &Path,
+    workspace: &str,
+    generation: u64,
+    project: bool,
+) -> Result<PolicyReport> {
+    let (cursor, row) = lookup(
+        root,
+        workspace,
+        journal::Lookup::Policy(generation),
+        project,
+    )?;
+    Ok(PolicyReport {
+        workspace: row.id,
+        cursor,
+        sequence: row.sequence,
+        observed_at_ms: row.observed_at_ms,
+        policy: row.policy.ok_or(Error::Integrity)?,
+    })
 }
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
@@ -880,6 +911,44 @@ pub(crate) fn projected_since(
 mod tests {
     use super::*;
     use crate::observe;
+
+    #[test]
+    fn policy_lookup_refuses_divergence_only_for_the_selected_identity() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let id = Uuid::new_v4().to_string();
+        let other = Uuid::new_v4().to_string();
+        let record = |workspace: &str, generation, byte: &str| {
+            crate::observe_draft(
+                root,
+                workspace,
+                None,
+                crate::Samples {
+                    barrier: Some(crate::Barrier::Fullvm),
+                    policy: Some(crate::Policy {
+                        generation,
+                        lock_sha256: byte.repeat(64),
+                    }),
+                    ..Default::default()
+                },
+            )
+        };
+        record(&id, 1, "a")?;
+        record(&id, 1, "a")?;
+        record(&other, 1, "b")?;
+        record(&id, u64::MAX, "c")?;
+        let report = policy(root, &id, 1, false)?;
+        assert_eq!((report.sequence, report.cursor), (2, 4));
+        assert!(serde_json::to_value(report)?.get("barrier").is_none());
+        record(&id, 1, "b")?;
+        assert!(matches!(
+            policy(root, &id, 1, false),
+            Err(Error::PolicyConflict)
+        ));
+        assert_eq!(policy(root, &other, 1, false)?.sequence, 3);
+        assert_eq!(policy(root, &id, u64::MAX, false)?.sequence, 4);
+        Ok(())
+    }
 
     #[test]
     fn checkpoint_lookup_separates_beginnings_and_rejects_changed_facts() -> Result<()> {

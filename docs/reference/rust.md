@@ -5294,6 +5294,16 @@ bay catalog query --timeline --id "$id" --limit 20 --json
 bay catalog query --timeline --id "$id" --since "$continuation" --json
 ```
 
+**Check one generation without exposing other samples.** Run
+`bay catalog policy 7 --id "$id"` for the last signed observation of
+the approved lock at generation 7. `--defra` also verifies the private
+projection. The response gives the workspace, sequence, observation
+time, verified journal cursor and policy generation and SHA-256 only.
+It refuses an unobserved generation or disagreeing digests for the
+same UUID and generation. Use the policy timeline to investigate.
+This is historical evidence, not the current lock, operator signing
+keys, service grants or permission to run.
+
 **Which policy was active before a failure?** Use
 `bay catalog query --timeline --id "$id" --sample policy --json`.
 Compare the recorded generation and digest with the sequence of the
