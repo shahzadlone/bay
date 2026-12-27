@@ -538,7 +538,7 @@ pub struct SavedView {
 }
 
 pub fn browse(ws: &Path, id: &str, host: bool, expected: Option<&str>) -> Result<SavedView> {
-    let store = Store::read(ws)?;
+    let store = cold_history(ws)?;
     let digest = store.manifest_digest(id)?;
     check(
         expected.is_none_or(|value| value == digest),

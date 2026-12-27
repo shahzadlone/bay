@@ -370,7 +370,7 @@ pub(crate) fn ancestry(ws: &Path, args: &[String]) -> Result<()> {
     match args {
         [] => actions::output(&json!({"source":source,"points":bay_history::list(&old)?})),
         [flag] if flag == "--verify" => {
-            let count = bay_history::verify_all(&old)?;
+            let count = bay_history::verify_settled(&old)?;
             actions::output(&json!({"source":source,"verified_points":count}))
         }
         [flag] if flag == "--receipts" => actions::output(&bay_history::receipts(&old)?),

@@ -140,7 +140,7 @@ pub fn preview(ws: &Path, id: &str) -> Result<Preview> {
 
 /// Compare saved trees only. None selects the host and Draft in one point.
 pub fn saved_diff(ws: &Path, from: &str, to: Option<&str>, host: bool) -> Result<Preview> {
-    let store = Store::read(ws)?;
+    let store = crate::cold_history(ws)?;
     let left = store.verified(from)?;
     let right = to.map(|id| store.verified(id)).transpose()?;
     let missing = || Error::Invalid("checkpoint has no saved host component");
@@ -171,7 +171,7 @@ pub struct ParentDiff {
 
 /// Never substitute a nearby retained row for an expired or host-only parent.
 pub fn parent_diff(ws: &Path, id: &str) -> Result<ParentDiff> {
-    let store = Store::read(ws)?;
+    let store = crate::cold_history(ws)?;
     let selected = store.verified(id)?;
     let after = selected.workspace_tree()?;
     let prior = selected

@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W5/R1 · Review before extracting (Partial).** Linux debug
+`75c72819121f909ad34ae7664e38e3994ee1e9e688339ea54f38242ca7c5dd1b`.
+Nine Draft and two history cases passed. After removing the original
+registry and checkout from view, preview both halves of an inherited
+pair and compare them without extracting. Busy history, interrupted
+capture, dangling restore stage and damaged host data all refused
+without stdout. A Live fork distinguished both Beginnings. A History
+PTY displayed both changed sealed references, not their contents.
+No cross-machine qualification implied.
+
 **R1/W3 · Offline fork input coverage (Partial).** Linux debug
 `887e97f6ad4b08af476ea69e532fe1e4484fa1b52e4624d140f6c813dd3cd1e5`.
 With native `age` and `age-keygen`, both configuration/history kit tests

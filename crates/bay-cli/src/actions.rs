@@ -1280,11 +1280,25 @@ struct Browse {
     text: Option<String>,
 }
 
+fn saved_source(ws: &Path, ancestry: bool) -> Result<std::borrow::Cow<'_, Path>> {
+    if ancestry {
+        runtime::require_custody(ws)?;
+        Ok(std::borrow::Cow::Owned(crate::fork::ancestor(ws)?))
+    } else {
+        Ok(std::borrow::Cow::Borrowed(ws))
+    }
+}
+
 fn browse(root: &Path, ws: &Path, args: &[String], generation: Option<u64>) -> Result<()> {
     use clap::Parser;
     use std::io::Write;
-    let request = Browse::try_parse_from(args).map_err(|e| Error::Refused(e.to_string()))?;
+    let request = Browse::try_parse_from(&args[1..]).map_err(|e| Error::Refused(e.to_string()))?;
+    let ancestry = args[0] == "ancestry";
     if request.conversation {
+        require!(
+            !ancestry,
+            "use checkpoint verify --ancestry for inherited conversations"
+        );
         return output(&crate::sealed::session::journal(
             root,
             ws,
@@ -1300,7 +1314,8 @@ fn browse(root: &Path, ws: &Path, args: &[String], generation: Option<u64>) -> R
         generation.is_none_or(|g| g == cfg.generation),
         "Workspace changed; review again"
     );
-    let saved = bay_history::browse(ws, &request.id, request.host, None)?;
+    let source = saved_source(ws, ancestry)?;
+    let saved = bay_history::browse(&source, &request.id, request.host, None)?;
     if let Some(path) = request.text {
         let text = saved.text(&path)?;
         drop(guard);
@@ -1319,22 +1334,24 @@ fn compare_saved(root: &Path, ws: &Path, args: &[String], generation: Option<u64
         generation.is_none_or(|g| g == cfg.generation),
         "Workspace changed; review again"
     );
-    let diff = match args {
+    let source = saved_source(ws, args[0] == "ancestry")?;
+    let diff = match &args[2..] {
         [id, flag] if flag == "--parent" => {
-            let comparison = bay_history::parent_diff(ws, id)?;
+            let comparison = bay_history::parent_diff(&source, id)?;
             drop(guard);
             return output(&comparison);
         }
-        [id, flag] if flag == "--paired" => bay_history::saved_diff(ws, id, None, false)?,
+        [id, flag] if flag == "--paired" => bay_history::saved_diff(&source, id, None, false)?,
         [from, to, opts @ ..]
             if !to.starts_with('-') && (opts.is_empty() || opts == ["--host"]) =>
         {
-            bay_history::saved_diff(ws, from, Some(to), !opts.is_empty())?
+            bay_history::saved_diff(&source, from, Some(to), !opts.is_empty())?
         }
         _ => {
-            return Err(Error::Refused(
-                "checkpoint diff ID [--parent | --paired | TO [--host]]".into(),
-            ));
+            return Err(Error::Refused(format!(
+                "{} diff ID (--parent | --paired | TO [--host])",
+                args[0]
+            )));
         }
     };
     drop(guard);
@@ -1798,11 +1815,13 @@ pub(crate) fn stopped_at(
     args: &[String],
     generation: Option<u64>,
 ) -> Result<()> {
-    if matches!(args,[cmd,sub,..] if cmd=="checkpoint" && sub=="browse") {
-        return browse(root, ws, &args[1..], generation);
+    if matches!(args,[cmd,sub,..] if matches!(cmd.as_str(),"checkpoint" | "ancestry") && sub=="browse")
+    {
+        return browse(root, ws, args, generation);
     }
-    if matches!(args,[cmd,sub,_,_,..] if cmd=="checkpoint" && sub=="diff") {
-        return compare_saved(root, ws, &args[2..], generation);
+    if matches!(args,[cmd,sub,..] if sub=="diff" && (cmd=="ancestry" || (cmd=="checkpoint" && args.len()>=4)))
+    {
+        return compare_saved(root, ws, args, generation);
     }
     let bounded_history = matches!(args,[cmd,op,flag,..] if cmd=="checkpoint" && op=="list" && matches!(flag.as_str(),"--latest"|"--limit"|"--point"));
     let inspecting = args.first().is_some_and(|cmd| cmd == "entry")

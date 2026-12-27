@@ -8658,6 +8658,60 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     let verify = ["ancestry", "--id", "recovered", "--verify"];
     let expected = serde_json::json!({"source":source,"verified_points":3});
     assert_eq!(f.json(&verify), expected);
+    let browse = ["ancestry", "browse", &id, "--id", "recovered"];
+    let view = [&browse[..], &["--text", "hello"]].concat();
+    let host = [&view[..], &["--host"]].concat();
+    let diff = ["ancestry", "diff", &id, "--paired", "--id", "recovered"];
+    assert!(f.ok(&browse).contains("hello"));
+    assert_eq!(f.ok(&view), "old draft");
+    assert_eq!(f.ok(&host), "old host");
+    assert_eq!(f.json(&diff)["modified"], serde_json::json!(["hello"]));
+    assert_eq!(
+        f.json(&[
+            "ancestry",
+            "diff",
+            &host_id,
+            &id,
+            "--host",
+            "--id",
+            "recovered"
+        ])["modified"],
+        serde_json::json!([])
+    );
+    f.bad(&[&browse[..], &["--conversation"]].concat());
+    f.bad(&[&browse[..], &["--text", "../hello"]].concat());
+    f.bad(&["ancestry", "diff", &id, "--id", "recovered"]);
+    f.bad(&["ancestry", "diff", &id, "--parent", "--id", "recovered"]);
+    for marker in ["transfer.hold", "history/capture"] {
+        let marker = current.join(marker);
+        fs::write(&marker, "held").unwrap();
+        f.bad(&view);
+        f.bad(&diff);
+        assert_eq!(read(&marker), "held");
+        fs::remove_file(marker).unwrap();
+    }
+    let inherited = current.join("ancestry").join(source).join("history");
+    let unavailable = || {
+        for args in [&verify[..], &host, &diff] {
+            let out = f.run(args);
+            assert!(!out.status.success() && out.stdout.is_empty());
+        }
+    };
+    let lock = fs::File::open(&inherited).unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    unavailable();
+    drop(lock);
+    let stage = inherited.join("restore-stage");
+    std::os::unix::fs::symlink("absent", &stage).unwrap();
+    unavailable();
+    assert!(stage.is_symlink());
+    fs::remove_file(stage).unwrap();
+    let capture = inherited.join("capture");
+    fs::write(&capture, "pending").unwrap();
+    unavailable();
+    assert_eq!(read(&capture), "pending");
+    fs::remove_file(capture).unwrap();
+    assert_eq!(f.ok(&view), "old draft");
     f.bad(&["ancestry", "--id", "recovered", "--verify", "--receipts"]);
     // The host half is not present in the new Draft or its Beginning.
     let host_object = current
@@ -8668,8 +8722,7 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     let intact = base.join("intact");
     fs::rename(&host_object, &intact).unwrap();
     let refuse = || {
-        let result = f.run(&verify);
-        assert!(!result.status.success() && result.stdout.is_empty());
+        unavailable();
         let local = f.json(&["checkpoint", "verify", "--all", "--id", "recovered"]);
         assert_eq!(local["verified_points"], 1);
         assert_eq!(
@@ -9246,6 +9299,25 @@ fn live_backup_forks_privately_with_independent_history() {
     assert_eq!(read(&f.src.join("hello")), "after beginning");
     let ancestry = f.json(&["ancestry", "--id", "trial"]);
     assert_eq!(ancestry["source"], source);
+    assert_eq!(
+        f.ok(&[
+            "ancestry", "browse", "origin", "--text", "hello", "--id", "trial"
+        ]),
+        "original"
+    );
+    assert_eq!(
+        f.ok(&[
+            "checkpoint",
+            "browse",
+            "origin",
+            "--text",
+            "hello",
+            "--id",
+            "trial"
+        ]),
+        "after beginning"
+    );
+    f.bad(&["ancestry", "browse", "origin", "--id", "live"]);
     let recovery = base.join("review");
     fs::create_dir(&recovery).unwrap();
     fs::set_permissions(&recovery, fs::Permissions::from_mode(0o700)).unwrap();
