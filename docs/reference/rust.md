@@ -405,6 +405,12 @@ In `bay -i`, press **h**, select a checkpoint, then press **a** and type one exa
 
 For a stopped workspace, `bay checkpoint extract POINT --out NEW_DIRECTORY` writes a separate verified project tree without changing your current work. Append `--host` for a point that captured a host component. Use an absolute new path under a private directory outside the registry and original workspace. Never execute extracted code without review. This is not an export of the private home or conversation history.
 
+Live enrollment records the original folder’s device and inode and, where
+available, its creation time. A changed or unavailable recorded time blocks
+access even when the directory number matches. Older bindings without a
+timestamp keep their previous checks; a successful Restore records the
+replacement folder’s own identity. Editing files does not change this binding.
+
 **If the original Live folder disappears**, keep the registry intact. From another folder use `bay checkpoint list --id UUID`, `bay checkpoint verify --all --id UUID`, then `bay checkpoint extract POINT --id UUID --out /absolute/private/new-copy`. These file operations can use settled history without the original. A moved Live directory is not a valid extraction destination, even under its new name. Use the registry's mount or a separate filesystem, not a second mount of the same filesystem. Keep the destination parent stable while extracting. Recovery does not rebind a replacement, grant access to it or enable in-place Restore. Pending recovery still requires the approved original.
 
 For a managed conversation, `bay checkpoint verify POINT --include-session --id UUID` can authenticate the saved package with its local key even if the original folder and working journal are gone. This does not import or select a conversation. `--key` still needs all registered Live roots present to establish that the external file is outside them. Restore, including `--session-only`, still needs the approved Live directory.

@@ -13,6 +13,8 @@ use std::{
 struct Original {
     path: PathBuf,
     identity: Identity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    created: Option<std::time::SystemTime>,
 }
 
 fn physical(state: &Path, path: &Path) -> Result<File> {
@@ -58,10 +60,11 @@ fn enrolled(ws: &Path, path: &Path) -> Result<File> {
     physical(state, path)
 }
 
-fn write(ws: &Path, path: &Path, identity: Identity, replace: bool) -> Result<()> {
+fn write(ws: &Path, path: &Path, meta: &std::fs::Metadata, replace: bool) -> Result<()> {
     let data = serde_json::to_vec(&Original {
         path: path.into(),
-        identity,
+        identity: Identity::of(meta),
+        created: meta.created().ok(),
     })?;
     disk::write_file(&ws.join("original.json"), &[&data], replace)?;
     disk::private_dir(ws)?.sync_all()?;
@@ -75,7 +78,7 @@ pub fn bind_original(ws: &Path, path: &Path) -> Result<()> {
         "only a fresh workspace can bind an original",
     )?;
     let dir = enrolled(ws, path)?;
-    write(ws, path, Identity::of(&dir.metadata()?), false)
+    write(ws, path, &dir.metadata()?, false)
 }
 
 fn binding(ws: &Path) -> Result<Option<Original>> {
@@ -124,10 +127,17 @@ pub fn original_directory(ws: &Path, approved: &Path) -> Result<File> {
     check(original.path == approved, "Live path differs from approval")?;
     let file = enrolled(ws, approved)?;
     check(
-        original.identity == Identity::of(&file.metadata()?),
+        matches_binding(&original, &file.metadata()?),
         "original directory replaced; refusing access",
     )?;
     Ok(file)
+}
+
+fn matches_binding(original: &Original, meta: &std::fs::Metadata) -> bool {
+    original.identity == Identity::of(meta)
+        && original
+            .created
+            .is_none_or(|stamp| meta.created().ok() == Some(stamp))
 }
 
 pub(crate) fn project(ws: &Path) -> Result<PathBuf> {
@@ -146,9 +156,11 @@ pub(crate) fn recovering(ws: &Path, before: Identity, after: Identity) -> Result
     let Some(original) = binding(ws)? else {
         return Ok(ws.join("project"));
     };
-    let current = Identity::of(&enrolled(ws, &original.path)?.metadata()?);
+    let meta = enrolled(ws, &original.path)?.metadata()?;
+    let current = Identity::of(&meta);
     check(
-        [before, after].contains(&current) && [before, after].contains(&original.identity),
+        matches_binding(&original, &meta) && [before, after].contains(&current)
+            || current == after && original.identity == before,
         "unrecognized Live restore target",
     )?;
     Ok(original.path)
@@ -163,9 +175,20 @@ pub(crate) fn sync_parent(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn commit(ws: &Path, path: &Path, identity: Identity) -> Result<()> {
+pub(crate) fn commit(
+    ws: &Path,
+    path: &Path,
+    identity: Identity,
+    created: Option<std::time::SystemTime>,
+) -> Result<()> {
     if path != ws.join("project") {
-        write(ws, path, identity, true)?;
+        let meta = enrolled(ws, path)?.metadata()?;
+        check(
+            Identity::of(&meta) == identity
+                && created.is_none_or(|t| meta.created().ok() == Some(t)),
+            "Live restore target changed before publication",
+        )?;
+        write(ws, path, &meta, true)?;
     }
     Ok(())
 }

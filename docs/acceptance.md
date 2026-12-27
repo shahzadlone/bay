@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Live original identity (Partial).** Debug host
+`556e87a7efa038fec03a88eb94952faa50eb047634d1ec3304b652050c64b572`:
+five Restore tests, ten CLI Live/mode cases, one writer case and
+history/CLI Clippy and Dylint passed. Synthetic creation-time mismatches
+on each side before and after exchange took precedence over invalid tree
+contents. Both trees survived. Legacy markers, successful recovery and
+Undo were exercised. No forced inode reuse or power-loss claim.
+
 **D5 · Registered writers (Partial).** Debug host
 `105c418c63d051ab08d7d8255b36f0f07b6171faede1bea59796e0070e439e6b`:
 two group tests, one adapter test and reconcile/CLI Clippy and Dylint

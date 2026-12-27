@@ -40,7 +40,40 @@ pub(crate) struct Pending {
     before: Identity,
     after: Identity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    before_created: Option<std::time::SystemTime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after_created: Option<std::time::SystemTime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     checkpoint: Option<RestorePoint>,
+}
+
+impl Pending {
+    fn check_roots(&self, project: &Path, stage: &Path) -> Result<Identity> {
+        let current = project.symlink_metadata()?;
+        let other = stage.symlink_metadata()?;
+        let root = Identity::of(&current);
+        let (old, new) = if root == self.after {
+            (other, current)
+        } else {
+            (current, other)
+        };
+        check(
+            old.is_dir()
+                && new.is_dir()
+                && Identity::of(&old) == self.before
+                && Identity::of(&new) == self.after,
+            "restore directory identity changed",
+        )?;
+        check(
+            self.before_created
+                .is_none_or(|t| old.created().ok() == Some(t))
+                && self
+                    .after_created
+                    .is_none_or(|t| new.created().ok() == Some(t)),
+            "Live directory changed during restore recovery",
+        )?;
+        Ok(root)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -413,6 +446,17 @@ impl Store {
         let stage = self.dir.join("restore-stage");
         disk::mkdir(&stage)?;
         let after = target.extract(&self.objects, &stage, false)?;
+        let (before_created, after_created) = if project != self.ws.join("project") {
+            let original = original::original_directory(&self.ws, &project)?.metadata()?;
+            let replacement = stage.symlink_metadata()?;
+            check(
+                Identity::of(&original) == current.root && Identity::of(&replacement) == after,
+                "Live directory changed during preparation",
+            )?;
+            (original.created().ok(), replacement.created().ok())
+        } else {
+            (None, None)
+        };
         let before = current.root;
         let checkpoint = match policy {
             BeforeRestore::Skip => None,
@@ -435,6 +479,8 @@ impl Store {
             receipt,
             before,
             after,
+            before_created,
+            after_created,
             checkpoint,
         });
         disk::commit(&self.dir, &self.state)?;
@@ -455,14 +501,20 @@ impl Store {
         let replacement =
             disk::directory_with_mode(&self.dir.join("restore-stage"), target.root_mode())?;
         flock(&replacement, FlockOperation::NonBlockingLockExclusive)?;
+        let meta = replacement.metadata()?;
         check(
-            Identity::of(&replacement.metadata()?) == pending.after,
+            Identity::of(&meta) == pending.after
+                && pending
+                    .after_created
+                    .is_none_or(|stamp| meta.created().ok() == Some(stamp)),
             "replacement directory changed",
         )?;
         let project = original::project(&self.ws)?;
         if project != self.ws.join("project") {
             check(
-                Tree::scan(&project, None)?.digest()? == pending.receipt.before_sha256,
+                pending.before_created.is_none_or(|stamp| {
+                    project.symlink_metadata().and_then(|m| m.created()).ok() == Some(stamp)
+                }) && Tree::scan(&project, None)?.digest()? == pending.receipt.before_sha256,
                 "original changed during restore",
             )?;
         }
@@ -535,6 +587,7 @@ impl Store {
         if let Some(pending) = self.state.pending.take() {
             self.undo_tree(&pending.receipt)?.verify(&self.objects)?;
             let project = original::recovering(&self.ws, pending.before, pending.after)?;
+            let observed = pending.check_roots(&project, &stage)?;
             let live = Tree::scan(&project, None)?;
             let other = Tree::scan(&stage, None)?;
             let before = &pending.receipt.before_sha256;
@@ -551,6 +604,10 @@ impl Store {
                 applied || untouched,
                 "restore conflict: neither exact preimage nor postimage; preserve both roots",
             )?;
+            check(
+                observed == live.root && pending.check_roots(&project, &stage)? == observed,
+                "restore orientation changed during recovery",
+            )?;
             // A previous controller may have lost power before either fsync.
             original::sync_parent(&project)?;
             disk::private_dir(&self.dir)?.sync_all()?;
@@ -558,7 +615,7 @@ impl Store {
                 if let Some(point) = pending.checkpoint {
                     self.commit_restore(point, before)?;
                 }
-                original::commit(&self.ws, &project, live.root)?;
+                original::commit(&self.ws, &project, live.root, pending.after_created)?;
                 self.state.receipts.push(pending.receipt);
             }
             disk::commit(&self.dir, &self.state)?;
@@ -715,6 +772,73 @@ mod tests {
             assert_eq!(fs::read(&path)?, b"second");
             crate::original_directory(&ws, &host)?;
             assert!(!ws.join("project").exists());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn live_restore_rejects_a_reused_directory_number_before_and_after_swap() -> Result<()> {
+        for (exchanged, old) in [(false, false), (true, false), (false, true), (true, true)] {
+            let tmp = tempfile::Builder::new()
+                .permissions(fs::Permissions::from_mode(0o700))
+                .tempdir()?;
+            let base = tmp.path().join("state/workspaces");
+            fs::create_dir_all(&base)?;
+            let ws = base.join(Uuid::new_v4().to_string());
+            let host = tmp.path().join("original");
+            disk::mkdir(&ws)?;
+            disk::mkdir(&host)?;
+            crate::bind_original(&ws, &host)?;
+            let marker = ws.join("original.json");
+            let mut binding: serde_json::Value = serde_json::from_slice(&fs::read(&marker)?)?;
+            let wrong = serde_json::to_value(std::time::UNIX_EPOCH)?;
+            binding["created"] = wrong;
+            disk::write_file(&marker, &[&serde_json::to_vec(&binding)?], true)?;
+            assert!(crate::original_directory(&ws, &host).is_err());
+            // A pre-birth-time binding still works with its recorded device and inode.
+            binding.as_object_mut().unwrap().remove("created");
+            disk::write_file(&marker, &[&serde_json::to_vec(&binding)?], true)?;
+            crate::save(&ws, "origin", None, None)?;
+            fs::write(host.join("item"), "local")?;
+            {
+                let mut store = Store::write(&ws)?;
+                let source = store.verified("origin")?;
+                let target = source.workspace_tree()?;
+                assert!(store.prepare(
+                    store.deployment()?,
+                    "origin",
+                    target,
+                    None,
+                    BeforeRestore::Skip
+                )?);
+                if exchanged {
+                    let (project, _lock) = store.exchange_target(target)?;
+                    store.swap(&project)?;
+                }
+                let pending = store.state.pending.as_mut().unwrap();
+                if old {
+                    pending.before_created = Some(std::time::UNIX_EPOCH);
+                } else {
+                    pending.after_created = Some(std::time::UNIX_EPOCH);
+                }
+                disk::commit(&store.dir, &store.state)?;
+                assert!(store.exchange_target(target).is_err());
+            }
+            let stage = ws.join("history/restore-stage");
+            let changed = if old == exchanged { &stage } else { &host };
+            std::os::unix::fs::symlink("..", changed.join("unsupported"))?;
+            assert!(Tree::scan(changed, None).is_err());
+            assert!(matches!(
+                reconcile(&ws),
+                Err(Error::Invalid(
+                    "Live directory changed during restore recovery"
+                ))
+            ));
+            assert!(stage.is_dir() && host.is_dir());
+            assert_eq!(
+                fs::read(if exchanged { &stage } else { &host }.join("item"))?,
+                b"local"
+            );
         }
         Ok(())
     }
