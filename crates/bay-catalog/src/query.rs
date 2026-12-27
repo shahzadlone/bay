@@ -84,12 +84,87 @@ fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report
     }
 }
 
+#[derive(Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Freshness {
+    Missing,
+    Future,
+    Expired,
+    Recent,
+}
+
+fn freshness(observed: Option<u64>, now: u64, limit: u64) -> Freshness {
+    match observed {
+        None => Freshness::Missing,
+        Some(at) if at > now => Freshness::Future,
+        Some(at) if now - at > limit => Freshness::Expired,
+        Some(_) => Freshness::Recent,
+    }
+}
+
+#[derive(Serialize)]
+struct Member {
+    id: Uuid,
+    freshness: Freshness,
+    sequence: Option<u64>,
+    observed_at_ms: Option<u64>,
+    phase: Option<Phase>,
+    unapplied_paths: Option<u64>,
+}
+
+/// Last-observed evidence only; it does not check registration or live state.
+#[derive(Serialize)]
+pub struct Coverage {
+    source: &'static str,
+    cursor: u64,
+    as_of_ms: u64,
+    max_age_ms: u64,
+    all_recent: bool,
+    members: Vec<Member>,
+}
+
+/// Read one operator prefix. With DefraDB selected, compare the whole
+/// operator projection before returning any subset. Never refresh a member.
+pub fn coverage(root: &Path, ids: &[Uuid], max_age_ms: u64, defra: bool) -> Result<Coverage> {
+    if ids.is_empty() || ids.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(Error::Observation);
+    }
+    let mut snapshot = journal::read(root, defra, None)?;
+    if defra {
+        defra::verify(root, &snapshot, None)?;
+    }
+    let now = now_ms()?;
+    let members: Vec<_> = ids
+        .iter()
+        .map(|&id| {
+            let entry = snapshot.latest.remove(&id);
+            let observed_at_ms = entry.as_ref().map(|row| row.observed_at_ms);
+            Member {
+                id,
+                freshness: freshness(observed_at_ms, now, max_age_ms),
+                sequence: entry.as_ref().map(|row| row.sequence),
+                observed_at_ms,
+                unapplied_paths: entry.as_ref().and_then(|row| row.dirty),
+                phase: entry.map(|row| row.phase),
+            }
+        })
+        .collect();
+    Ok(Coverage {
+        source: if defra { "defra" } else { "journal" },
+        cursor: snapshot.cursor,
+        as_of_ms: now,
+        max_age_ms,
+        all_recent: members.iter().all(|row| row.freshness == Freshness::Recent),
+        members,
+    })
+}
+
 fn require_recent(snapshot: &Snapshot, now: u64, limit: u64) -> Result<()> {
     if snapshot.latest.is_empty()
-        || snapshot.latest.values().any(|row| {
-            now.checked_sub(row.observed_at_ms)
-                .is_none_or(|age| age > limit)
-        })
+        || snapshot
+            .latest
+            .values()
+            .any(|row| freshness(Some(row.observed_at_ms), now, limit) != Freshness::Recent)
     {
         return Err(Error::Freshness);
     }
@@ -215,6 +290,26 @@ pub(crate) fn projected_since(
 mod tests {
     use super::*;
     use crate::observe;
+
+    #[test]
+    fn coverage_keeps_unobserved_and_unknown_distinct() -> Result<()> {
+        assert!(freshness(None, 10, 5) == Freshness::Missing);
+        assert!(freshness(Some(11), 10, u64::MAX) == Freshness::Future);
+        assert!(freshness(Some(4), 10, 5) == Freshness::Expired);
+        assert!(freshness(Some(5), 10, 5) == Freshness::Recent);
+        let dir = tempfile::tempdir()?;
+        let mut ids = [Uuid::new_v4(), Uuid::new_v4()];
+        ids.sort();
+        observe(dir.path(), &ids[0].to_string(), "unknown", None)?;
+        let report = coverage(dir.path(), &ids, u64::MAX, false)?;
+        assert!(!report.all_recent);
+        assert!(report.members[0].freshness == Freshness::Recent);
+        assert!(report.members[0].unapplied_paths.is_none());
+        assert!(matches!(report.members[0].phase, Some(Phase::Unknown)));
+        assert!(report.members[1].freshness == Freshness::Missing);
+        assert!(report.members[1].phase.is_none());
+        Ok(())
+    }
 
     #[test]
     fn age_limit_checks_the_selected_prefix_even_when_no_change_would_print() -> Result<()> {

@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Group observation coverage (Partial).** Debug host
+`3fc72ec5d2bb15fd53389bb4a00069bae20417ab06288fad549bf3acf4b92b23`:
+four query cases, group CLI integration, isolated scoped DefraDB fixture
+and catalog/CLI Clippy and Dylint passed. Missing and unknown remained
+different. Quarantine retained last observations. An unrelated missing
+projection row blocked the verified group report. Pausing at
+`bay_catalog::query::coverage` in GDB and replacing membership via
+`group update` produced a retry error with no report. No live probe.
+
 **X2 · Catalog continuation (Partial).** Debug host
 `6d4e5a6c35b1b10808e89d895d1e187418757610faaff4660430135a11844cad`:
 eight focused catalog tests, disposable CLI continuation and conflicting

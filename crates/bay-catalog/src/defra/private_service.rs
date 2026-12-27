@@ -173,6 +173,14 @@ fn private_defra_scoped_projection() -> Result<()> {
             crate::query::projected_since(root, id, Some(token.clone())),
             Err(Error::Stale)
         ));
+        // This other member is current, but the operator projection is not.
+        let other = snapshot.documents[PAGE].workspace;
+        assert_ne!(id, other);
+        verify(root, &journal::read(root, true, Some(other))?, Some(other))?;
+        assert!(matches!(
+            crate::coverage(root, &[other], u64::MAX, true),
+            Err(Error::Stale)
+        ));
         let changed = journal::read(root, true, Some(id))?;
         assert!(matches!(
             verify(root, &changed, Some(id)),
@@ -197,6 +205,19 @@ fn private_defra_scoped_projection() -> Result<()> {
     let id = projected.documents[0].workspace;
     verify(root, &journal::read(root, true, Some(id))?, Some(id))?;
     crate::query::compare_unapplied(root, id, (PAGE + 2) as u64)?;
+    let mut ids = [id, Uuid::new_v4()];
+    ids.sort();
+    let report = serde_json::to_value(crate::coverage(root, &ids, u64::MAX, true)?)?;
+    assert_eq!(report["source"], "defra");
+    assert_eq!(report["all_recent"], false);
+    for member in report["members"].as_array().unwrap() {
+        let expected = if member["id"] == id.to_string() {
+            "recent"
+        } else {
+            "missing"
+        };
+        assert_eq!(member["freshness"], expected);
+    }
     let denied_read = outsider.post(READ_PROBE, true)?;
     assert!(denial(&denied_read, READ_PROBE, NO_READ));
     fs::write("verified", [])?;

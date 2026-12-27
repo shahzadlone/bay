@@ -90,6 +90,68 @@ impl Host {
 }
 
 #[test]
+fn observation_coverage_includes_missing_members_and_excludes_other_projects() {
+    let h = Host::new();
+    let first = h.enroll("first");
+    let second = h.enroll("second");
+    let outside = h.enroll("outside");
+    let plan = h.group(&["create", "space", &first, &second, "-n"]);
+    h.group(&[
+        "create",
+        "space",
+        &first,
+        &second,
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    let args = ["observations", "space", "--max-age-ms", "60000"];
+    let initial = h.group(&args);
+    assert_eq!(initial["coverage"]["all_recent"], false);
+    assert!(!h.root.join("catalog").exists());
+    for id in [&outside, &first] {
+        h.ok(&["observe", "--id", id]);
+    }
+    let report = h.group(&args);
+    assert_eq!(report["revision"], 1);
+    assert!(!report.to_string().contains(&outside));
+    let rows = report["coverage"]["members"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (id, expected) in [(&first, "recent"), (&second, "missing")] {
+        let member = rows.iter().find(|row| row["id"] == *id).unwrap();
+        assert_eq!(member["freshness"], expected);
+    }
+    h.ok(&["observe", "--id", &second]);
+    assert_eq!(h.group(&args)["coverage"]["all_recent"], true);
+    let trash: Value = serde_json::from_str(&h.ok(&["trash", "put", &first, "-n"])).unwrap();
+    h.ok(&[
+        "trash",
+        "put",
+        &first,
+        "--confirm",
+        trash["plan_id"].as_str().unwrap(),
+    ]);
+    let prior = h.group(&args);
+    assert_eq!(prior["coverage"]["all_recent"], true);
+    assert!(
+        prior["coverage"]["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == first && row["sequence"] == 2)
+    );
+    h.reject(&[
+        "group",
+        "observations",
+        "space",
+        "--max-age-ms",
+        "60000",
+        "--defra",
+    ]);
+    fs::remove_file(h.root.join("catalog/00000000000000000001")).unwrap();
+    h.reject(&["group", "observations", "space", "--max-age-ms", "60000"]);
+}
+
+#[test]
 fn removal_and_quarantine_are_reviewed_against_the_exact_selection() {
     let h = Host::new();
     let left = h.enroll("left");

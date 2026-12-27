@@ -1894,6 +1894,7 @@ bay group show backend
 bay group memberships "$workspace_uuid"
 bay group check backend
 bay group writers backend
+bay group observations backend --max-age-ms 60000
 bay group update backend database worker -n
 bay group update backend database worker --confirm NEW_PLAN
 ```
@@ -2574,6 +2575,18 @@ The native trial does not put Vera in front of every database protocol message. 
 ## Inspect the observation catalog
 
 `bay observe` and `bay catalog query --json` use the local observation journal. Do not grant administrative privileges to get a remote projection working.
+
+**Which members haven't been observed recently?** Run
+`bay group observations backend --max-age-ms 60000`. This includes
+every UUID in the named group at the reported revision, even missing or
+quarantined members. Check `coverage.all_recent`, not just exit status.
+Each row distinguishes `recent`, `missing`, `expired` and `future`. A
+recent observation may still have unknown phase or `null` unapplied path
+count. These are last observations, **not** current registration, Git
+status, backup readiness or access permission. Use `bay observe --id UUID`
+to record a fresh sample separately. `--defra` requires a match for the
+entire private operator projection, including rows outside the group;
+it does not fall back to local results. No peer receives this report.
 
 **Reconnect without skipping a replaced journal.** Save `continuation`
 from a successful JSON response, including one with no matching rows.

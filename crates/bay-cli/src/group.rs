@@ -24,6 +24,14 @@ enum Command {
     Check {
         group: String,
     },
+    /// Show last-observed coverage, not current runtime or Git state.
+    Observations {
+        group: String,
+        #[arg(long)]
+        max_age_ms: u64,
+        #[arg(long)]
+        defra: bool,
+    },
     Backup(backup::Backup),
     /// Rebuild independent offline Drafts in a fresh registry.
     Fork(recovery::Options),
@@ -91,7 +99,10 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         return recovery::recover(root, opts);
     }
     store::private(root)?;
-    let _registry = if matches!(command, Command::Memberships { .. }) {
+    let _registry = if matches!(
+        command,
+        Command::Memberships { .. } | Command::Observations { .. }
+    ) {
         store::DirectoryLock::Shared.acquire(root)?
     } else {
         store::lock_directory(root)?
@@ -106,6 +117,29 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             root,
             &registry.groups[registry.find(&group)?],
         )?),
+        Command::Observations {
+            group,
+            max_age_ms,
+            defra,
+        } => {
+            let selected = &registry.groups[registry.find(&group)?];
+            // Do not hold up membership edits during remote verification.
+            drop(_registry);
+            let coverage = bay_catalog::coverage(root, &selected.members, max_age_ms, defra)?;
+            let _guard = store::DirectoryLock::Shared.acquire(root)?;
+            let current = Registry::load(root)?;
+            let now = &current.groups[current.find(&group)?];
+            require!(
+                current.owner == registry.owner
+                    && now.id == selected.id
+                    && now.revision == selected.revision
+                    && now.members == selected.members,
+                "group changed during observation; retry"
+            );
+            actions::output(&serde_json::json!({
+                "group":selected.id, "revision":selected.revision, "coverage":coverage
+            }))
+        }
         Command::Backup(opts) => {
             let selected = &registry.groups[registry.find(&opts.group)?];
             backup::run(root, selected, opts)

@@ -58,6 +58,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay group list | show GROUP            inspect identities and dependencies
   bay group memberships UUID             list selections retaining this workspace ID
   bay group check GROUP                  verify stopped Draft files, history and image pins
+  bay group observations GROUP --max-age-ms MS [--defra]
   bay group writers GROUP                check overlaps with other approved host writers
   bay group backup GROUP --key KEY --out NEW_ARCHIVE -n
   bay group fork --key KEY --sha256 DIGEST --out NEW_REGISTRY ARCHIVE [--defer-images] [-n | --confirm PLAN]
