@@ -1903,6 +1903,9 @@ fn sweep_stops_trial_and_exec_despite_invalid_sibling_but_not_other_registry() {
     observe_active_batch(&host, &scope);
     let invalid = host.dir.path().join("state/workspaces/bad");
     fs::create_dir(&invalid).unwrap();
+    let record = trial.join("trial.json");
+    let saved = fs::read(&record).unwrap();
+    fs::write(&record, b"invalid").unwrap();
     let report = host
         .command()
         .args(["emergency-stop", "--all"])
@@ -1915,12 +1918,27 @@ fn sweep_stops_trial_and_exec_despite_invalid_sibling_but_not_other_registry() {
             .count(),
         2
     );
+    assert!(
+        String::from_utf8_lossy(&report.stderr)
+            .contains(&format!("{id}: Trial registration unverified"))
+    );
     assert!(!child.wait().unwrap().success() && !attempt.wait().unwrap().success());
     assert!(!scope.exists() && !attempt_scope.exists());
     assert!(other.exists() && unrelated.try_wait().unwrap().is_none());
     foreign.cli(&["emergency-stop", "--all"]);
     assert!(!unrelated.wait().unwrap().success() && !other.exists());
     fs::remove_dir(invalid).unwrap();
+    fs::remove_file(&record).unwrap();
+    let missing = host
+        .command()
+        .args(["emergency-stop", "--all"])
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("Trial registration unverified"));
+    fs::write(&record, saved).unwrap();
+    fs::set_permissions(&record, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    host.cli(&["emergency-stop", "--all"]);
     assert_eq!(before, history());
     assert_eq!(
         host.cli(&["exec", "trial", "--", "cat", "input"]),

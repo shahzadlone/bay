@@ -660,72 +660,111 @@ pub(crate) fn account_inventory(root: &Path, alias: &str) -> Result<()> {
     Ok(())
 }
 
+// Never wait on a terminal or pipe between shutdown requests or before
+// withdrawal. Even a failed diagnostic write must not spare a sibling.
+#[derive(Default)]
+struct EmergencyReport {
+    status: String,
+    issues: String,
+}
+
+impl EmergencyReport {
+    fn finish(self) -> Result<()> {
+        let diagnostics = io::stderr().lock().write_all(self.issues.as_bytes());
+        let mut stdout = io::stdout().lock();
+        let printed = stdout
+            .write_all(self.status.as_bytes())
+            .and_then(|()| stdout.flush());
+        require!(
+            diagnostics.is_ok() && printed.is_ok(),
+            "Emergency report output failed. Check workspace status and saved routes before assuming shutdown or withdrawal."
+        );
+        require!(
+            self.issues.is_empty(),
+            "some workspaces require operator attention"
+        );
+        Ok(())
+    }
+
+    fn withdraw(&mut self, ws: &Path, cfg: &Config) -> Result<()> {
+        use std::fmt::Write;
+        if cfg.barrier.kind == "process" {
+            bay_broker::revoke_all(ws)?;
+            writeln!(self.status, "{}: saved routes revoked", cfg.id).unwrap();
+        }
+        Ok(())
+    }
+}
+
 /// Never launch or signal a PID discovered in a file. The live supervisor
 /// checks the registry and workspace identity on the same request as Stop.
 pub(crate) fn emergency_all(root: &Path, owner: &str, revoke: bool) -> Result<()> {
-    let mut incomplete = false;
+    use std::fmt::Write;
+    let mut report = EmergencyReport::default();
+    let mut paths = Vec::new();
     for kind in ["workspaces", "trials"] {
-        if let Err(error) = sweep(root, owner, kind, revoke && kind == "workspaces") {
-            eprintln!("{kind}: {error}");
-            incomplete = true;
+        if let Err(error) = sweep(root, owner, kind, &mut paths, &mut report) {
+            writeln!(report.issues, "{kind}: {error}").unwrap();
         }
     }
-    require!(!incomplete, "some workspaces require operator attention");
-    Ok(())
+    // Stop all reachable workloads, including Trials, before broker drains.
+    if revoke {
+        for ws in &paths {
+            if let Err(error) = config::load(root, ws).and_then(|cfg| report.withdraw(ws, &cfg)) {
+                writeln!(
+                    report.issues,
+                    "{:?}: route withdrawal needs attention: {error}",
+                    ws.file_name().unwrap()
+                )
+                .unwrap();
+            }
+        }
+    }
+    report.finish()
 }
 
-fn sweep(root: &Path, owner: &str, kind: &str, revoke: bool) -> Result<()> {
+fn sweep(
+    root: &Path,
+    owner: &str,
+    kind: &str,
+    paths: &mut Vec<PathBuf>,
+    report: &mut EmergencyReport,
+) -> Result<()> {
+    use std::fmt::Write;
     let base = root.join(kind);
-    if kind == "trials" && !base.try_exists()? {
+    if kind == "trials" && !crate::workspace::present(&base)? {
         return Ok(());
     }
     store::private(&base)?;
-    let mut paths = Vec::new();
-    let mut incomplete = false;
     for entry in fs::read_dir(base)? {
-        let ws = entry?.path();
+        let ws = match entry {
+            Ok(entry) => entry.path(),
+            Err(error) => {
+                writeln!(report.issues, "{kind}: entry unavailable: {error}").unwrap();
+                continue;
+            }
+        };
         let id = ws.file_name().unwrap().to_string_lossy();
         if !Uuid::parse_str(&id).is_ok_and(|uuid| uuid.to_string() == id)
             || store::private(&ws).is_err()
         {
-            eprintln!("unverified {kind} entry: {ws:?}");
-            incomplete = true;
+            writeln!(report.issues, "unverified {kind} entry: {ws:?}").unwrap();
             continue;
         }
         match emergency_one(&ws, owner, &id) {
-            Ok(status) => println!("{id}: {status}"),
-            Err(error) => {
-                incomplete = true;
-                eprintln!("{id}: shutdown unverified: {error}");
-            }
+            Ok(status) => writeln!(report.status, "{id}: {status}").unwrap(),
+            Err(error) => writeln!(report.issues, "{id}: shutdown unverified: {error}").unwrap(),
         }
-        paths.push(ws);
-    }
-    // Stop reachable workloads before waiting for any broker to drain.
-    // A broken supervisor must not prevent withdrawal on a verified Bay.
-    if revoke {
-        for ws in &paths {
-            if let Err(error) = config::load(root, ws).and_then(|cfg| withdraw(ws, &cfg)) {
-                incomplete = true;
-                eprintln!(
-                    "{:?}: route withdrawal needs attention: {error}",
-                    ws.file_name().unwrap()
-                );
-            }
+        if kind == "workspaces" {
+            paths.push(ws);
+        } else if crate::trial::verify_custody(root, &ws).is_err() {
+            // A damaged record must never prevent a reachable controller stop.
+            writeln!(report.issues, "{id}: Trial registration unverified").unwrap();
         }
     }
     if kind == "workspaces" {
         paths.sort();
-        store::check_inventory(root, &paths)?;
-    }
-    require!(!incomplete, "some workspaces require operator attention");
-    Ok(())
-}
-
-fn withdraw(ws: &Path, cfg: &Config) -> Result<()> {
-    if cfg.barrier.kind == "process" {
-        bay_broker::revoke_all(ws)?;
-        println!("{}: saved routes revoked", cfg.id);
+        store::check_inventory(root, paths)?;
     }
     Ok(())
 }
@@ -735,13 +774,16 @@ pub(crate) fn stop_and_revoke(ws: &Path, cfg: &Config) -> Result<()> {
         cfg.barrier.kind == "process",
         "--revoke requires a Process workspace"
     );
-    let stopped = emergency_one(ws, &cfg.owner, &cfg.id.to_string());
-    match &stopped {
-        Ok(status) => println!("{status}"),
-        Err(error) => eprintln!("shutdown unverified: {error}"),
+    use std::fmt::Write;
+    let mut report = EmergencyReport::default();
+    match emergency_one(ws, &cfg.owner, &cfg.id.to_string()) {
+        Ok(status) => writeln!(report.status, "{status}").unwrap(),
+        Err(error) => writeln!(report.issues, "shutdown unverified: {error}").unwrap(),
     }
-    withdraw(ws, cfg)?;
-    stopped.map(|_| ())
+    if let Err(error) = report.withdraw(ws, cfg) {
+        writeln!(report.issues, "route withdrawal needs attention: {error}").unwrap();
+    }
+    report.finish()
 }
 
 fn emergency_one(ws: &Path, owner: &str, id: &str) -> Result<&'static str> {
@@ -811,7 +853,9 @@ fn client_with_stream(ws: &Path, cfg: &Config, op: &str, stream: Option<UnixStre
     if op == "emergency-stop" {
         let status = emergency_one(ws, &cfg.owner, &cfg.id.to_string())?;
         require!(status != "inactive", "workspace is not running");
-        println!("{status}");
+        writeln!(io::stdout().lock(), "{status}").map_err(|_| {
+            Error::Refused("Emergency stop completed but output failed. Check bay status.".into())
+        })?;
         return Ok(());
     }
     if let ("open", Some(agent)) = (op, crate::dashboard::process_agent(cfg)) {

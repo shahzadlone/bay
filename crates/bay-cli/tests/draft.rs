@@ -11968,6 +11968,61 @@ fn emergency_withdrawal_is_explicit_scoped_and_independent_of_shutdown() {
             .len()
     };
     let before = f.json(&["checkpoint", "list", "--id", a]);
+    let lose = |target: &str, diagnostics: bool| {
+        let sink = || {
+            fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap()
+        };
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bay"));
+        command
+            .env_clear()
+            .env("BAY_HOME", &f.root)
+            .current_dir(&f.src)
+            .args(["emergency-stop", target, "--revoke"]);
+        if diagnostics {
+            command.stderr(sink());
+        } else {
+            command.stdout(sink());
+        }
+        let result = command.output().unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        if !diagnostics {
+            assert!(
+                String::from_utf8_lossy(&result.stderr).contains("Emergency report output failed")
+            );
+        }
+    };
+    grant(a);
+    grant(&b);
+    f.ok(&["start", a]);
+    lose(a, false);
+    assert!(!ws.join("scope").exists());
+    assert_eq!((routes(a), routes(&b)), (0, 1));
+    grant(a);
+    f.ok(&["start", &b]);
+    lose("--all", false);
+    assert!(!f.root.join("workspaces").join(&b).join("scope").exists());
+    assert_eq!((routes(a), routes(&b)), (0, 0));
+    grant(a);
+    grant(&b);
+    let invalid = ws.join("scope");
+    fs::write(&invalid, "invalid").unwrap();
+    lose("--all", true);
+    assert_eq!((routes(a), routes(&b)), (0, 0));
+    assert_eq!(read(&invalid), "invalid");
+    fs::remove_file(invalid).unwrap();
+    let trials = f.root.join("trials");
+    if trials.exists() {
+        fs::remove_dir(&trials).unwrap();
+    }
+    std::os::unix::fs::symlink("unavailable", &trials).unwrap();
+    grant(a);
+    f.bad(&["emergency-stop", "--all", "--revoke"]);
+    assert_eq!(routes(a), 0);
+    assert_eq!(fs::read_link(&trials).unwrap(), Path::new("unavailable"));
+    fs::remove_file(trials).unwrap();
     grant(a);
     grant(&b);
     f.bad(&["emergency-stop", "--all", "--revoke", "--id", a]);

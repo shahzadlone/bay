@@ -159,6 +159,12 @@ fn load(ws: &Path, cfg: &Config) -> Result<Trial> {
     );
     Ok(data)
 }
+
+pub(crate) fn verify_custody(root: &Path, ws: &Path) -> Result<()> {
+    load(ws, &config::load(root, ws)?)?;
+    Ok(())
+}
+
 pub(crate) struct Access {
     pub remaining_ms: u64,
     pub model: Option<bay_broker::TrialModel>,

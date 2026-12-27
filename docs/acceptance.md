@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**D4 · Emergency shutdown with failed reporting (Partial).** Linux debug
+`19d972724e96f945563c0058e449e98830a5b483e68ed8c9b2b9fdea755bc3c0`.
+Four targeted CLI and adapter cases passed. `/dev/full` on either stream
+did not prevent single or registry-wide withdrawal. A corrupt live Trial
+stopped alongside an Exec; the other registry kept running. Missing
+Trial metadata still failed the inactive sweep until restored. A dangling
+Trials directory failed without sparing a valid Process grant. Not VM
+shutdown, provider revocation or a persistent launch lock.
+
 **R1 · Resumable copy replies (Partial).** Linux debug
 `1e8ec1f188112d87984ca701e736b395cc006450394aee1717d8dabec8d6b9b3`.
 Seven transfer and three CLI/adapter cases passed. Lost replies to

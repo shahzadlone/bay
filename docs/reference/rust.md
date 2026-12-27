@@ -633,6 +633,16 @@ After a batch controller crashes, emergency shutdown waits up to three seconds f
 
 **Emergency stop from a trusted host terminal:** `bay emergency-stop NAME` stops a terminal, `bay exec` or adapter command in that workspace without a Stop checkpoint. `bay emergency-stop --all` also covers registered Trials. Check `BAY_HOME` first. Stop new launches: this is a sweep, not a persistent lockout. Bay asks each reachable controller to stop its own workload, then checks workspace release and scope removal. The report lists UUIDs; nonzero means shutdown was not fully verified. An absent or invalid entry does not prevent other valid entries from being checked. An interrupted adapter run reports `cancelled` without a Stop checkpoint; saved files are not rolled back. This does not stop external agents, other registries or legacy guests. For a VM in custody, use its individual stop command.
 
+Bay attempts shutdown across the selected registry, including Trials,
+before waiting for route withdrawal. It prints the report afterward, so
+a broken output pipe cannot skip later targets or leave revocation waiting
+on the terminal. If reporting fails, check `bay status --id UUID` and
+`bay policy list --id UUID` from a working host terminal. Do not infer
+success from silence.
+A Trial with missing, unreadable or mismatched registration still gets a
+shutdown attempt. Its UUID appears with `Trial registration unverified`
+and the sweep exits nonzero even when the workload stopped.
+
 **Resolve several files together.** Use each exact project-relative name once. The source is the Draft (or `--from POINT`) for Apply and the host for Absorb. For example, take the Draft's conflicting parser, keep the host's edited README, accept a deletion and include one ordinary change:
 
 ```sh

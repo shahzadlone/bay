@@ -100,6 +100,7 @@ fn location(error: &toml::de::Error) -> String {
 
 impl Error {
     pub(crate) fn report(self) -> ExitCode {
+        use std::io::Write;
         match self {
             Self::Usage(e) => {
                 let _ = e.print();
@@ -107,11 +108,11 @@ impl Error {
             }
             Self::Exit(status) => ExitCode::from(status),
             Self::Vm(e) => {
-                eprintln!("bay: {e}");
+                let _ = writeln!(io::stderr().lock(), "bay: {e}");
                 ExitCode::from(e.exit_code())
             }
             other => {
-                eprintln!("bay: {other}");
+                let _ = writeln!(io::stderr().lock(), "bay: {other}");
                 ExitCode::FAILURE
             }
         }
