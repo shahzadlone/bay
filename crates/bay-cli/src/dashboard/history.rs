@@ -520,6 +520,12 @@ fn actions(
         }
         if point.coverage == "paired" {
             items.push(action(
+                "Recover",
+                "b",
+                "Extract both",
+                "Copy both saved trees together. No Restore, Apply or Absorb.",
+            ));
+            items.push(action(
                 "Inspect",
                 "d",
                 "Compare pair",
@@ -694,19 +700,24 @@ fn summary(p: &Point, live: bool, message: &str) -> String {
     out
 }
 
-fn extract(root: &Path, row: &Value, ws: &Path, point: &Point, host: bool) -> Result<String> {
+fn extract(root: &Path, row: &Value, ws: &Path, point: &Point, key: char) -> Result<String> {
     use crate::{actions, runtime};
-    let (title, component, digest) = if host {
-        ("Host", bay_history::Component::Host, &point.host_sha256)
-    } else {
-        (
+    use bay_history::Component;
+    let (title, component, trees) = match (key, &point.tree_sha256, &point.host_sha256) {
+        ('H', _, Some(hash)) => ("Host", Component::Host, format!("Saved Host tree: {hash}")),
+        ('e', Some(hash), _) => (
             "Workspace",
-            bay_history::Component::Workspace,
-            &point.tree_sha256,
-        )
-    };
-    let Some(digest) = digest else {
-        return Ok(format!(" No saved {title} component"));
+            Component::Workspace,
+            format!("Saved Workspace tree: {hash}"),
+        ),
+        ('b', Some(workspace), Some(host)) => (
+            "Both",
+            Component::Paired,
+            format!("workspace/: {workspace}  host/: {host}"),
+        ),
+        ('H', _, _) => return Ok(" No saved Host component".into()),
+        ('e', _, _) => return Ok(" No saved Workspace component".into()),
+        _ => return Ok(" Select a paired checkpoint to extract both trees".into()),
     };
     require!(row["phase"] == "stopped", "Stop before extracting files");
     let Some(path) = prompt(
@@ -733,7 +744,7 @@ fn extract(root: &Path, row: &Value, ws: &Path, point: &Point, host: bool) -> Re
     let lines = [
         format!("Bay: {} / {}", name(row), text(row, "id")),
         format!("Checkpoint: {}", point.id),
-        format!("Saved {title} tree: {digest}"),
+        trees,
         format!("New directory: {}", path.escape_default()),
         "Includes ignored files and Git metadata. May contain secrets and untrusted code.".into(),
         "No private home or conversation. Current files and history stay unchanged.".into(),
@@ -1550,8 +1561,10 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     Err(e) => message = format!(" Ancestry unavailable: {e}"),
                 }
             }
-            KeyCode::Char(op @ ('e' | 'H')) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
-                message = match extract(root, row, &ws, &points[at], op == 'H') {
+            KeyCode::Char(op @ ('e' | 'H' | 'b'))
+                if (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
+            {
+                message = match extract(root, row, &ws, &points[at], op) {
                     Ok(message) => message,
                     Err(e @ crate::Error::ExtractionPublished { .. }) => format!(" {e}"),
                     Err(e) => format!(" Extraction failed: {e}"),

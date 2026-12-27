@@ -237,6 +237,13 @@ fn protection_moves_only_on_full_match_and_releases_beginning_as_newest() -> Res
     bay_history::materialize_host(&ws, &pair, &dest)?;
     assert_eq!(fs::read(dest.join(".git/HEAD"))?, b"host");
     assert_eq!(fs::read(dest.join("file"))?, b"start");
+    let both = tmp.path().join("both");
+    fs::create_dir(&both)?;
+    fs::set_permissions(&both, Permissions::from_mode(0o700))?;
+    bay_history::materialize_pair(&ws, &pair, &both)?;
+    fs::write(both.join("workspace/file"), "independent")?;
+    assert_eq!(fs::read(both.join("host/file"))?, b"start");
+    assert_eq!(fs::read(both.join("host/.git/HEAD"))?, b"host");
     assert!(bay_history::review_reset(&ws, None).is_err());
     Ok(())
 }

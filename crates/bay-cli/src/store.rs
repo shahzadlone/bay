@@ -60,6 +60,21 @@ pub(crate) fn dir(path: &Path) -> Result<()> {
 /// Only for a retired, identity-checked directory in private host storage.
 /// Never chmod a file: an unlinked hard link may still have a live owner.
 pub(crate) fn discard(path: &Path) -> Result<()> {
+    let base = path
+        .parent()
+        .ok_or_else(|| Error::Refused("missing private parent".into()))?;
+    private(base)?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| Error::Refused("missing retired name".into()))?;
+    discard_at(&File::open(base)?, name, None)
+}
+
+pub(crate) fn discard_at(
+    parent: &File,
+    name: &std::ffi::OsStr,
+    expected: Option<(u64, u64)>,
+) -> Result<()> {
     use rustix::fs::{self as sys, AtFlags, Mode, OFlags, ResolveFlags};
     use std::ffi::{OsStr, OsString};
     use std::os::unix::ffi::OsStrExt;
@@ -105,14 +120,6 @@ pub(crate) fn discard(path: &Path) -> Result<()> {
         })
     }
 
-    let base = path
-        .parent()
-        .ok_or_else(|| Error::Refused("missing private parent".into()))?;
-    private(base)?;
-    let name = path
-        .file_name()
-        .ok_or_else(|| Error::Refused("missing retired name".into()))?;
-    let parent = File::open(base)?;
     // A retired tree can contain an entire maximum-depth project plus
     // staging and registration ancestors. Never recurse on workload data.
     // Each open frame owns two descriptors. Spill complete blocks, then
@@ -120,14 +127,14 @@ pub(crate) fn discard(path: &Path) -> Result<()> {
     // resumed stream can restart: prior entries were already removed.
     const WINDOW: usize = 16;
     let mut suspended: Vec<Ancestor> = Vec::new();
-    let mut stack = vec![open(&parent, name, None)?];
+    let mut stack = vec![open(parent, name, expected)?];
     while let Some(frame) = stack.last_mut() {
         let Some(entry) = frame.entries.next() else {
             let done = stack.pop().unwrap();
             if stack.is_empty() && !suspended.is_empty() {
                 let keep = suspended.len().saturating_sub(WINDOW);
                 for (index, prior) in suspended.iter().enumerate() {
-                    let outer = stack.last().map_or(&parent, |f| &f.dir);
+                    let outer = stack.last().map_or(parent, |f| &f.dir);
                     let next = open(outer, &prior.name, Some(prior.identity))?;
                     if index <= keep {
                         stack.clear();
@@ -136,7 +143,7 @@ pub(crate) fn discard(path: &Path) -> Result<()> {
                 }
                 suspended.truncate(keep);
             }
-            let outer = stack.last().map_or(&parent, |f| &f.dir);
+            let outer = stack.last().map_or(parent, |f| &f.dir);
             let current = sys::statat(outer, &done.at.name, AtFlags::SYMLINK_NOFOLLOW)?;
             require!(
                 (current.st_dev, current.st_ino) == done.at.identity,

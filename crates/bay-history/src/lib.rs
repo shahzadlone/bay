@@ -789,6 +789,13 @@ pub enum Component {
     Workspace,
     Host,
     Receipt,
+    Paired,
+}
+
+/// Populate private staging under one history lease. The caller publishes
+/// the containing directory only after both trees and their names are synced.
+pub fn materialize_pair(ws: &Path, id: &str, dest: &Path) -> Result<()> {
+    extract_component(&Store::read(ws)?, ws, id, dest, Component::Paired)
 }
 
 /// Inherited stores have no local writer to reconcile an interrupted save.
@@ -806,6 +813,23 @@ fn extract_component(
 ) -> Result<()> {
     check_destination(ws, dest)?;
     let tree = match component {
+        Component::Paired => {
+            let saved = store.verified(id)?;
+            let (Some(workspace), Some(host)) = (saved.tree, saved.host) else {
+                return Err(Error::Invalid("checkpoint requires both saved trees"));
+            };
+            check(
+                std::fs::read_dir(dest)?.next().is_none(),
+                "expected empty paired staging directory",
+            )?;
+            for (name, tree) in [("workspace", workspace), ("host", host)] {
+                let side = dest.join(name);
+                disk::mkdir(&side)?;
+                tree.extract(&store.objects, &side, true)?;
+            }
+            std::fs::File::open(dest)?.sync_all()?;
+            return Ok(());
+        }
         Component::Workspace => store.verified(id)?.into_workspace()?,
         Component::Host => store
             .verified(id)?

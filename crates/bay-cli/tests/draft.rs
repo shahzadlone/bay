@@ -11025,6 +11025,26 @@ fn paired_capture_keeps_divergent_trees_without_moving_protection() {
     let review_dir = f._dir.path().join("review");
     fs::create_dir(&review_dir).unwrap();
     fs::set_permissions(&review_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let both = review_dir.join("both");
+    let target = both.to_str().unwrap();
+    f.bad(&["checkpoint", "extract", &keep, "--out", target, "--paired"]);
+    f.bad(&[
+        "checkpoint",
+        "extract",
+        id,
+        "--out",
+        target,
+        "--paired",
+        "--host",
+    ]);
+    assert!(!both.exists());
+    let extract = ["checkpoint", "extract", id, "--out", target, "--paired"];
+    f.ok(&extract);
+    f.bad(&extract);
+    assert_eq!(read(&both.join("workspace/hello")), "draft only");
+    assert_eq!(read(&both.join("host/hello")), "host only");
+    assert!(!both.join("workspace/host-only").exists());
+    assert!(!both.join("host/draft-only").exists());
     for (name, expected) in [("host", "host only"), ("draft", "draft only")] {
         let dest = review_dir.join(name);
         let mut cmd = vec!["checkpoint", "extract", id, "--out", dest.to_str().unwrap()];

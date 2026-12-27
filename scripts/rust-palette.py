@@ -1016,6 +1016,12 @@ def history_extract(bay, base, env, run):
         review(b'e', 'draft')
         ui.step(b'Y', b'Extracted Workspace')
         assert (out / 'draft/note').read_text() == 'saved draft'
+        ui.palette(b':extract both', b'Extract both')
+        ui.step(ENTER, b'New absolute directory')
+        ui.step(os.fsencode(out / 'both') + ENTER, b'workspace/:', b'host/:', b'Y confirm extract')
+        ui.step(b'Y', b'Extracted Both')
+        assert (out / 'both/host/note').read_text() == 'saved host'
+        assert (out / 'both/workspace/note').read_text() == 'saved draft'
         ui.step(b'H', b'New absolute directory')
         ui.step(os.fsencode(out / 'draft') + ENTER, b'Extraction failed')
         assert (out / 'draft/note').read_text() == 'saved draft'
@@ -1037,6 +1043,7 @@ def history_extract(bay, base, env, run):
         ui.step(ESC, QUIT)
         ui.step(b'h', b'BAY / History')
         ui.step(b'e', b'No saved Workspace')
+        ui.step(b'b', b'Select a paired checkpoint')
         ui.resize(60, 12)
         ui.step(b'\x0c', b'BAY / History', b'Esc back')
         ui.step(b'H', b'New absolute directory')

@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Paired extraction (Partial).** Linux debug
+`f5f54a72217ded789cf812d3732c7d6fb713501cfd21c18b0023ed6644f8dfd3`.
+`history_extract` and `narrow_recovery` passed with 15 focused CLI,
+lifecycle and group cases. `--paired` and History → Extract both
+published the saved divergent files under one new directory. Matched
+files remained independently writable. An unpublished staging guard
+removed a nonempty read-only directory after the parent moved without
+deleting the replacement. No claim of simultaneous in-place Restore.
+
 **W4/W5 · Extract elsewhere (Partial).** Linux debug
 `ef69458dbf00b6c022d7d178b66593fa6ae53eabef61bf4ae0a3bddeb63671ba`.
 In disposable registries, `scripts/rust-palette.py` routines

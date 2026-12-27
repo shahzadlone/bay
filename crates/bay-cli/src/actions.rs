@@ -618,37 +618,111 @@ pub(crate) fn extract(
     if let Some(reviewed) = reviewed {
         same(reviewed)?;
     }
-    let staging = tempfile::Builder::new()
-        .prefix(".bay-extract-")
-        .permissions(std::fs::Permissions::from_mode(0o700))
-        .tempdir_in(parent)?;
+    let staging = ExtractionStage::new(
+        &dir,
+        tempfile::Builder::new()
+            .prefix(".bay-extract-")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in(parent)?,
+    )?;
     match component {
         bay_history::Component::Workspace => {
             bay_history::materialize(ws, id, staging.path())?;
         }
         bay_history::Component::Host => bay_history::materialize_host(ws, id, staging.path())?,
+        bay_history::Component::Paired => bay_history::materialize_pair(ws, id, staging.path())?,
         bay_history::Component::Receipt => {
             bay_history::materialize_receipt(ws, id, staging.path())?
         }
     }
     same(&extraction_parent(ws, cfg, dest)?)?;
-    publish_extraction(&dir, staging, dest)
+    staging.publish(dest)
 }
 
-fn publish_extraction(dir: &std::fs::File, staging: tempfile::TempDir, dest: &Path) -> Result<()> {
-    use rustix::fs::{RenameFlags, renameat_with};
-    renameat_with(
-        dir,
-        staging.path().file_name().unwrap(),
-        dir,
-        dest.file_name().unwrap(),
-        RenameFlags::NOREPLACE,
-    )?;
-    let _ = staging.keep();
-    dir.sync_all().map_err(|source| Error::ExtractionPublished {
-        path: dest.to_owned(),
-        source,
-    })
+struct ExtractionStage<'a> {
+    parent: &'a std::fs::File,
+    path: std::path::PathBuf,
+    identity: (u64, u64),
+    published: bool,
+}
+
+impl<'a> ExtractionStage<'a> {
+    fn new(parent: &'a std::fs::File, staging: tempfile::TempDir) -> Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = staging.path().symlink_metadata()?;
+        Ok(Self {
+            parent,
+            path: staging.keep(),
+            identity: (meta.dev(), meta.ino()),
+            published: false,
+        })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn publish(mut self, dest: &Path) -> Result<()> {
+        use rustix::fs::{AtFlags, RenameFlags, renameat_with, statat};
+        let name = self.path.file_name().unwrap();
+        let actual = statat(self.parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        require!(
+            (actual.st_dev, actual.st_ino) == self.identity,
+            "extraction staging replaced"
+        );
+        renameat_with(
+            self.parent,
+            name,
+            self.parent,
+            dest.file_name().unwrap(),
+            RenameFlags::NOREPLACE,
+        )?;
+        self.published = true;
+        self.parent
+            .sync_all()
+            .map_err(|source| Error::ExtractionPublished {
+                path: dest.to_owned(),
+                source,
+            })
+    }
+}
+
+impl Drop for ExtractionStage<'_> {
+    fn drop(&mut self) {
+        if !self.published {
+            if let Err(error) = store::discard_at(
+                self.parent,
+                self.path.file_name().unwrap(),
+                Some(self.identity),
+            ) {
+                eprintln!("Extraction cleanup failed at {:?}: {error}", self.path);
+            }
+        }
+    }
+}
+
+#[test]
+fn unpublished_pair_removes_read_only_first_side_after_parent_moves() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir()?;
+    let parent = root.path().join("parent");
+    store::dir(&parent)?;
+    let dir = std::fs::File::open(&parent)?;
+    let staging = ExtractionStage::new(&dir, tempfile::tempdir_in(&parent)?)?;
+    let nested = staging.path().join("workspace/readonly");
+    std::fs::create_dir_all(&nested)?;
+    std::fs::write(nested.join("private"), "note")?;
+    std::fs::set_permissions(&nested, std::fs::Permissions::from_mode(0o500))?;
+    let moved = root.path().join("previous");
+    std::fs::rename(&parent, &moved)?;
+    std::fs::create_dir_all(staging.path())?;
+    std::fs::write(staging.path().join("keep"), "other")?;
+    let keep = staging.path().join("keep");
+    // No publication on a failure while preparing host/.
+    drop(staging);
+    assert!(std::fs::read_dir(moved)?.next().is_none());
+    assert_eq!(std::fs::read(keep)?, b"other");
+    Ok(())
 }
 
 #[test]
@@ -665,7 +739,7 @@ fn extracted_files_are_reported_after_publication_even_when_sync_fails() -> Resu
     std::fs::write(staging.path().join("note"), "private")?;
     let dest = root.path().join("review");
     assert!(
-        matches!(publish_extraction(&dir,staging,&dest),Err(Error::ExtractionPublished {path,..}) if path == dest)
+        matches!(ExtractionStage::new(&dir,staging)?.publish(&dest),Err(Error::ExtractionPublished {path,..}) if path == dest)
     );
     assert_eq!(std::fs::read(dest.join("note"))?, b"private");
     Ok(())
@@ -1497,8 +1571,9 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             let side = match options {
                 [] => bay_history::Component::Workspace,
                 [flag] if flag == "--host" => bay_history::Component::Host,
+                [flag] if flag == "--paired" => bay_history::Component::Paired,
                 [flag] if flag == "--receipt" => bay_history::Component::Receipt,
-                _ => return Err(Error::Refused("checkpoint extract ID --out NEW_DIRECTORY [--host | --receipt]".into())),
+                _ => return Err(Error::Refused("checkpoint extract ID --out NEW_DIRECTORY [--host | --paired | --receipt]".into())),
             };
             return extract(ws,cfg,id,Path::new(path),side,None)
         }

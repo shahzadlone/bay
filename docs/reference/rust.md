@@ -1226,7 +1226,8 @@ One rolling checkpoint records both trees and the comparison baseline's generati
 
 **Recover files without rewinding.** In `bay -i`, select a stopped
 Bay and press **h**. Select the point, then **e** for its workspace
-or **H** for its saved host tree. The **:** menu offers only available
+or **H** for its saved host tree. Press **b** for both sides of a
+paired point. The **:** menu offers only available
 sides. Type a new absolute directory under an existing private parent
 outside the registry and original. Read the checkpoint, side, tree
 digest and output path; press **Space** through longer reviews and
@@ -1237,6 +1238,16 @@ tree. Treat the extracted files as private and untrusted.
 Keep the parent in place until the command returns. **Files published;
 durability uncertain** means the new directory is already visible but
 the final directory sync failed. Check it before retrying.
+
+```sh
+bay checkpoint extract POINT --out "$lab/recovered" --paired
+```
+
+This publishes `recovered/workspace/` and `recovered/host/` together
+under a new directory, even when their contents match. Allow room for
+both copies. A missing side refuses the operation. This is not an
+in-place Restore of both trees: Bay does not control outside editors or
+provide a joint Undo journal for the original and Draft.
 
 **Start a new history** only if you want to discard all retained checkpoints, including the protected one. Stop the Bay and external writers first. `bay checkpoint reset -n` lists the retiring timeline, changes since the newest retained **workspace** component and any separate host capture. A newer host-only save is not a Draft baseline. The byte estimate excludes objects reused by the new Beginning and Undo receipts; it is not a prediction of free disk space. Pinned saves block reset.
 
