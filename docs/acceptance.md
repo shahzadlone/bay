@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X4 · Stalled child IPC (Partial).** Placement lab
+`6d077fa9b41aa9c8e719be4422a8271c5ec10b763d48fed9dc1f3cfac27beacf`.
+Ten tests passed, including a partial reply held open, a truncated reply
+and a child ignoring EOF. Two disposable Q35 guests completed the PINC
+projection and recovered one 3/4 decision across worker loss, expiry
+and decision-writer loss. Both stopped. Stalls were injected in local
+pipe tests, not in the pair. A timeout is not proof of non-execution.
+
 **R1 · Verify after archive publication (Partial).** Linux x86-64 debug
 `a55ea4809005c49e6eb79cd08b96ce00077c6d1891df2b4ef80f166cd7e1cc5c`.
 21 transfer tests, three adapter tests and `rust-settings-crash.py

@@ -2,9 +2,7 @@
 //! owns the live lease; a dead writer never implies permission to run again.
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use crate::{Error, Grade, Result};
 
@@ -42,23 +40,16 @@ pub(super) fn writer() -> Result<()> {
     Err(Error::Protocol)
 }
 
-pub(super) fn interrupt(grade: Grade) -> Result<Grade> {
-    let mut child = Command::new("/placement")
-        .arg("decide")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
+pub(super) async fn interrupt(grade: Grade) -> Result<Grade> {
+    let mut child = crate::child::Helper::spawn("decide")?;
     let mut mark = [0];
-    let barrier = (|| -> Result<()> {
-        serde_json::to_writer(child.stdin.as_mut().unwrap(), &grade)?;
-        child.stdout.as_mut().unwrap().read_exact(&mut mark)?;
-        Ok(())
-    })();
-    let killed = child.kill();
-    let status = child.wait()?;
-    barrier?;
-    killed?;
-    if mark != *b"!" || status.signal() != Some(9) {
+    tokio::time::timeout(crate::LEASE, async {
+        child.send(&serde_json::to_vec(&grade)?).await?;
+        child.receive(&mut mark).await
+    })
+    .await??;
+    child.interrupt()?;
+    if mark != *b"!" {
         return Err(Error::Protocol);
     }
     recover(Path::new("."), grade)

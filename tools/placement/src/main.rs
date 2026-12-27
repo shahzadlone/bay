@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+mod child;
 mod coordinator;
 mod decision;
 mod journal;

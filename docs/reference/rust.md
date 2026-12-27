@@ -3955,6 +3955,13 @@ side's deadline. A heartbeat does not prove that memory is still available;
 the worker checks again at dispatch. This is a pre-start check, not
 continuous monitoring of long jobs.
 
+The supervisor allows two seconds for a local worker exchange or
+decision-writer acknowledgment, including partial replies. Missing that
+deadline stops the run and reaps the child. It does not release a
+reservation, retry the work or certify that a write never reached disk.
+An individual exchange cannot extend an existing lease. The outer lab
+timeout still applies during orderly child shutdown.
+
 The worker records the reservation before acknowledging it. A restart
 loses the local deadline, not the claim on the slot. Repeating Reserve or
 Assign cannot reopen that epoch. The coordinator must retire it explicitly.

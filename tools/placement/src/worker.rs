@@ -1,51 +1,31 @@
 //! PINC stays in the supervisor. Kill the slot owner after its first journal
 //! commit, before publishing a grade. Do not infer completion from child exit.
-use std::io::{Read, Write};
-use std::os::unix::process::ExitStatusExt;
-use std::process::{Child, Command, Stdio};
+use crate::child::Helper;
 
 use pinc::Hosted;
 
 use crate::link::{self, Wire};
 use crate::{Error, Job, MAX_FRAME, Reply, Request, Result};
 
-struct ChildSlot(Child);
-
-impl ChildSlot {
-    fn spawn(job: Job, mode: &str) -> Result<Self> {
-        let mut child = Self(
-            Command::new("/placement")
-                .arg(mode)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn()?,
-        );
-        child.0.stdin.as_mut().unwrap().write_all(&job)?;
-        Ok(child)
-    }
-
-    fn request(&mut self, request: Request) -> Result<Reply> {
-        let mut buf = [0; MAX_FRAME];
-        let len = link::encode(&request, &mut buf)?;
-        self.0.stdin.as_mut().unwrap().write_all(&buf[..len])?;
-        let output = self.0.stdout.as_mut().unwrap();
-        let mut header = [0; 2];
-        output.read_exact(&mut header)?;
-        let body = link::body(header, &mut buf)?;
-        output.read_exact(body)?;
-        Ok(serde_json::from_slice(body)?)
-    }
+async fn slot(job: Job, mode: &str) -> Result<Helper> {
+    let child = Helper::spawn(mode)?;
+    child.send(&job).await?;
+    Ok(child)
 }
 
-impl Drop for ChildSlot {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
+async fn exchange(child: &Helper, request: Request) -> Result<Reply> {
+    let mut buf = [0; MAX_FRAME];
+    let len = link::encode(&request, &mut buf)?;
+    child.send(&buf[..len]).await?;
+    let mut header = [0; 2];
+    child.receive(&mut header).await?;
+    let body = link::body(header, &mut buf)?;
+    child.receive(body).await?;
+    Ok(serde_json::from_slice(body)?)
 }
 
 pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
-    let mut child = ChildSlot::spawn(job, "slot")?;
+    let mut child = slot(job, "slot").await?;
     let mut executions = 0;
     let mut reservations = 0;
     let mut heartbeats = 0;
@@ -53,16 +33,13 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     let mut revoked = false;
     for _ in 0..16 {
         let request = wire.receive().await?;
-        let mut reply = child.request(request)?;
+        let mut reply = tokio::time::timeout(crate::LEASE, exchange(&child, request)).await??;
         match reply {
             Reply::Completed(grade) => {
                 executions += 1;
                 if executions == 1 {
-                    child.0.kill()?;
-                    if child.0.wait()?.signal() != Some(9) {
-                        return Err(Error::Protocol);
-                    }
-                    child = ChildSlot::spawn(job, "resume")?;
+                    child.interrupt()?;
+                    child = slot(job, "resume").await?;
                     reply = Reply::Interrupted(grade.lease);
                 }
             }
@@ -76,9 +53,7 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
         }
         wire.send(&reply).await?;
         if revoked && matches!(request, Request::Assign(_)) && reply == Reply::Denied {
-            if !child.0.wait()?.success() {
-                return Err(Error::Protocol);
-            }
+            child.finish().await?;
             println!("\nPLACEMENT worker {executions} {cached} {reservations} {heartbeats}");
             return Ok(());
         }
