@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W1 · Interrupted checkout (Partial).** Debug host
+`897ce129626d800f3f0804ebe4c86235d45ad8b40d7c1ae748f66f0621ec03e6`
+passed the same clone rehearsal with a blocked smart-HTTP response.
+Emergency cancellation and abrupt controller loss both left the empty
+project and history intact. Emergency shutdown distinguished retiring an
+abandoned scope from finding an already inactive Bay. The operator could
+review and discard only the abandoned staging attempt, then clone again.
+This exercised process loss, not power loss.
+
 **W1 · Reviewed folderless clone (Partial).** Debug host
 `6abbf0b97befd3ad92d8a1e1e5e2e579dcb230a36fe7051d43006ffff3bcf68a`
 passed `scripts/rust-clone.py --interrupt` under a delegated scope for

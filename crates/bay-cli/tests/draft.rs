@@ -8433,8 +8433,12 @@ fn emergency_retires_only_verified_abandoned_scope_records() {
         assert_eq!(read(&record), bad);
     }
     fs::write(&record, format!("/sys/fs/cgroup/{name}")).unwrap();
-    assert!(f.ok(&["emergency-stop", "--all"]).contains("inactive"));
+    assert!(
+        f.ok(&["emergency-stop", "--all"])
+            .contains("retired abandoned scope without checkpoint")
+    );
     assert!(!record.exists());
+    assert!(f.ok(&["emergency-stop", "--all"]).contains("inactive"));
     assert_eq!(f.json(&["checkpoint", "list"]), before);
 }
 

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import secrets
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -19,9 +20,39 @@ from rust_git_probe import GitEndpoint
 
 class Endpoint(GitEndpoint):
     def do_POST(self):
-        if self.server.intervene:
-            self.server.intervene()
+        if self.server.intervene and self.server.intervene():
+            return
         super().do_GET()
+
+
+def controller_socket(child):
+    # SIGKILL skips the listener's destructor. Identify only this test
+    # controller's open socket and pin its parent before killing it.
+    proc = Path('/proc') / str(child.pid)
+    sockets = set()
+    for fd in (proc / 'fd').iterdir():
+        try:
+            sockets.add(os.readlink(fd))
+        except FileNotFoundError:
+            continue
+    table = (proc / 'net/unix').read_text(errors='surrogateescape')
+    entries = [line.split(maxsplit=7) for line in table.splitlines()]
+    path, = {Path(row[7]) for row in entries if len(row) == 8 and
+             f'socket:[{row[6]}]' in sockets and row[7].endswith('/broker.sock')}
+    assert path.parent.parent == Path('/tmp') and path.parent.name.startswith('bay-')
+    directory = os.open(path.parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+    info = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
+    assert stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid()
+
+    def release():
+        try:
+            assert os.path.samestat(info, os.stat(path.name, dir_fd=directory, follow_symlinks=False))
+            os.unlink(path.name, dir_fd=directory)
+            assert os.path.samestat(os.fstat(directory), path.parent.lstat())
+            path.parent.rmdir()
+        finally:
+            os.close(directory)
+    return release
 
 
 def exercise(bay, base, private, fmt, interrupt):
@@ -110,7 +141,52 @@ def exercise(bay, base, private, fmt, interrupt):
         run(*command, oid, '--confirm', plan, denied=True)
         (ws / 'transfer.hold').unlink()
         assert len(server.requests) == before
-        server.intervene = lambda: (project / 'keep').write_text('late change')
+        listing = [bay, 'trial', 'cleanup', '--staged']
+        for crash in (False, True):
+            active = threading.Event()
+            resume = threading.Event()
+
+            def pause():
+                active.set()
+                assert resume.wait(12)
+                return True
+
+            server.intervene = pause
+            plan = preview(oid)
+            with subprocess.Popen([*command, oid, '--confirm', plan], env=env, cwd=base,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) as controller:
+                try:
+                    assert active.wait(6)
+                    assert json.loads(run(*listing)) == []
+                    if crash:
+                        release = controller_socket(controller)
+                        controller.kill()
+                        controller.wait(timeout=4)
+                        release()
+                    report = run(bay, 'emergency-stop', wid)
+                    expected = 'retired abandoned scope' if crash else 'stopped'
+                    assert report == expected + ' without checkpoint'
+                    out, err = controller.communicate(timeout=5)
+                    assert controller.returncode != 0 and marker.encode() not in out + err
+                finally:
+                    resume.set()
+                    if controller.poll() is None:
+                        controller.kill()
+            assert not (ws / 'scope').exists()
+            run(bay, 'emergency-stop', wid, denied=True)
+            assert run(bay, 'emergency-stop', '--all') == wid + ': inactive'
+            assert not list(project.iterdir()) and (ws / 'history/index').read_bytes() == history
+            if crash:
+                attempt, = json.loads(run(*listing))
+                cleanup = [*listing, attempt]
+                receipt = json.loads(run(*cleanup, '-n'))
+                assert run(*cleanup, '--confirm', receipt['plan_id']) == attempt
+            assert json.loads(run(*listing)) == []
+
+        def late_change():
+            (project / 'keep').write_text('late change')
+
+        server.intervene = late_change
         run(*command, oid, '--confirm', preview(oid), denied=True)
         assert (project / 'keep').read_text() == 'late change' and not (project / '.git').exists()
         server.intervene = None
@@ -145,7 +221,7 @@ def exercise(bay, base, private, fmt, interrupt):
         run(bay, 'checkpoint', '--id', wid, '--label', 'cloned')
         run(bay, 'checkpoint', 'verify', '--all', '--id', wid)
         server.shutdown()
-    print(fmt, 'review, stale grant, wrong commit, custody hold, late file, atomic installation and history passed')
+    print(fmt, 'review, stale grant, wrong commit, custody hold, emergency stop, controller loss, late file, atomic installation and history passed')
 
 
 if __name__ == '__main__':

@@ -602,8 +602,13 @@ fn emergency_one(ws: &Path, owner: &str, id: &str) -> Result<&'static str> {
     if let Ok(_lock) = store::lock(ws) {
         // A killed batch controller can release its lock before the sandbox
         // finishes exiting. Never signal a task based on a saved path.
+        let abandoned = crate::workspace::present(&ws.join("scope"))?;
         Scope::reconcile_shutdown(ws)?;
-        return Ok("inactive");
+        return Ok(if abandoned {
+            "retired abandoned scope without checkpoint"
+        } else {
+            "inactive"
+        });
     }
     let msg = format!("emergency-stop {owner} {id}");
     if let Ok(mut socket) = batch::connect(ws) {

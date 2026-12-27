@@ -1352,8 +1352,16 @@ a trust decision about project code.
 The project must still be empty when Bay installs the staged checkout.
 A moved branch, expired route or competing file prevents installation.
 After a lost reply, check `bay status project --git` before retrying.
-Use `bay trial cleanup --staged` to review interrupted private staging
-attempts. Revoke the fetch grant even on failure. Ordinary runs retain
+During a fetch, use `bay emergency-stop project` from the host to cancel
+without a checkpoint. After an abrupt controller exit, use the same command
+to reconcile the abandoned scope. `retired abandoned scope without
+checkpoint` means Bay verified that no workload remained and cleared
+the stale record. It does not mean the checkout was installed. Check
+the project before retrying.
+`bay trial cleanup --staged` lists inactive private staging attempts.
+Preview `bay trial cleanup --staged ATTEMPT -n`, check the destination UUID,
+then replace `-n` with `--confirm PLAN` to remove that temporary copy only.
+Revoke the fetch grant even on failure. Ordinary runs retain
 access until withdrawal or expiry. Git's `origin` uses the local broker
 address, not an upstream credential.
 
