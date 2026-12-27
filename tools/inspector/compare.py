@@ -123,6 +123,8 @@ def capture(binary, out, scale, data, theme=None):
             time.sleep(.02)
         mapped = round((time.monotonic() - start) * 1000)
         x('windowfocus', '--sync', window)
+        def device(*values):
+            return [value * scale for value in values]
         def image(suffix, expected, geometry=None):
             deadline = time.monotonic() + 12
             path = out / f'{label}-{suffix}.png'
@@ -145,13 +147,14 @@ def capture(binary, out, scale, data, theme=None):
                             background = 255 if theme == 'HighContrast' else 0
                             pixels = frame.get_pixels()
                             def pixel(x, y):
+                                x, y = device(x, y)
                                 offset = y * frame.get_rowstride() + x * frame.get_n_channels()
                                 return pixels[offset:offset+3]
                             modal = suffix in ('commands', 'commands-history', 'commands-empty')
                             if modal:
-                                assert pixel(231, rect[3]//2) == bytes([background])*3, (label, suffix)
+                                assert pixel(231, rect[3]//(2*scale)) == bytes([background])*3, (label, suffix)
                             else:
-                                assert pixel(rect[2]-10, rect[3]-10) == bytes([background])*3, (label, suffix)
+                                assert pixel(rect[2]//scale-10, rect[3]//scale-10) == bytes([background])*3, (label, suffix)
                             if suffix in ('down', 'focus', 'enter'):
                                 for x_pos, y_pos, focused in [(7, 270, suffix != 'focus'),
                                                               (16, 143, suffix == 'focus')]:
@@ -161,6 +164,26 @@ def capture(binary, out, scale, data, theme=None):
                                 for y, selected in [(196, suffix == 'start'), (270, suffix != 'start')]:
                                     shade = 255 - background if selected else background
                                     assert pixel(190, y) == bytes([shade])*3, (label, suffix, y)
+                            if suffix in ('start', 'down', 'focus', 'enter', 'search', 'empty', 'restored'):
+                                # In this six-row fixture each option has a solid leading edge.
+                                # Test the list itself, not names repeated in the details pane.
+                                count = {'search': 1, 'empty': 0}.get(suffix, 6)
+                                for row in range(6):
+                                    top = 180 + 70 * row
+                                    edge = 255 - background if row < count else background
+                                    assert pixel(13, top + 23) == bytes([edge])*3, (label, suffix, row)
+                                if count:
+                                    selected = 2 if suffix == 'restored' else int(suffix in ('down', 'focus', 'enter'))
+                                    top = 180 + 70 * selected
+                                    assert pixel(190, top + 23) == bytes([255-background])*3, (label, suffix)
+                                    # Name and phase must both have foreground ink inside
+                                    # the selected fill, away from edges and attention icons.
+                                    for start in (top + 12, top + 35):
+                                        foreground = bytes([background])*3
+                                        ink = sum(pixel(x, y) == foreground
+                                                  for y in range(start, start + 18)
+                                                  for x in range(26, 150))
+                                        assert ink >= 10, (label, suffix, start, ink)
                         return rect[2:]
                 if time.monotonic() >= deadline or child.poll() is not None:
                     raise RuntimeError((label, suffix, expected, observed))
@@ -171,7 +194,9 @@ def capture(binary, out, scale, data, theme=None):
             pss = tree_kib(child.pid)
         except PermissionError:
             pss = None
-        if scale == 1:
+        if theme:
+            assert size == device(1080, 740), (label, size)
+        if scale == 1 or theme:
             x('key', 'Down')
             image('down', ['birch', 'pending', 'container'])
             if binary.name == 'bay-inspector-tauri':
@@ -204,15 +229,16 @@ def capture(binary, out, scale, data, theme=None):
             image('empty', ['no match'])
             x('key', 'Escape')
             image('restored', ['atlas', 'delphi', 'microvm'])
-            x('mousemove', '--window', window, '90', '196', 'click', '1')
+            x('mousemove', '--window', window, *map(str, device(90, 196)), 'click', '1')
             image('pointer', ['atlas', '768'])
             if binary.name == 'bay-inspector-tauri':
                 x('key', 'ctrl+k')
                 x('type', '--delay', '100', 'memory')
                 check_guide(child.pid, 'atlas', 'bay resources {}')
                 x('key', 'Escape')
-            x('windowsize', '--sync', window, '660', '470')
-            image('narrow', ['atlas', 'process', 'esc'], [660, 470])
+            narrow = device(660, 470)
+            x('windowsize', '--sync', window, *map(str, narrow))
+            image('narrow', ['atlas', 'process', 'esc'], narrow)
             x('key', 'Page_Down', 'Page_Down')
             image('history', ['beginning', 'protected'])
             x('key', 'Page_Up', 'Page_Up')
@@ -232,7 +258,7 @@ def arguments(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     drill = parser.add_mutually_exclusive_group()
     drill.add_argument('--orca', action='store_true', help='require spoken selection and search focus via Orca')
-    drill.add_argument('--contrast', action='store_true', help='check GTK high contrast and inverse at 1x')
+    drill.add_argument('--contrast', action='store_true', help='check GTK high contrast and inverse at 1x and 2x')
     parser.add_argument('out', type=Path)
     parser.add_argument('binary', type=Path, nargs='+')
     return parser.parse_args(argv)
@@ -271,7 +297,8 @@ def exercise(argv):
         assert malformed.returncode != 0
         if args.contrast:
             for theme in ('HighContrast', 'HighContrastInverse'):
-                capture(binary.resolve(), args.out, 1, data, theme)
+                for scale in (1, 2):
+                    capture(binary.resolve(), args.out, scale, data, theme)
         else:
             for scale in (1, 2):
                 capture(binary.resolve(), args.out, scale, data)
