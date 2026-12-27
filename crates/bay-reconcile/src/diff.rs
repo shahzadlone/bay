@@ -68,19 +68,43 @@ pub(crate) fn render(pair: &Pair, store: &Store, plan: &Plan, entry: &Entry) -> 
         )?,
         None => Vec::new(),
     };
-    let (Some(before), Some(after)) = (text(&before), text(&after)) else {
-        return Ok("Binary or non-UTF-8 file: text diff omitted.".into());
+    Ok(compare(
+        entry.before.as_ref().map(|_| before.as_slice()),
+        entry.source.as_ref().map(|_| after.as_slice()),
+        entry.writes(),
+    ))
+}
+
+/// Bounded display of already verified byte slices. `None` is absence,
+/// never a read failure. This text is not a patch or an approval input.
+pub fn content_diff(before: Option<&[u8]>, after: Option<&[u8]>) -> String {
+    if before
+        .into_iter()
+        .chain(after)
+        .any(|side| side.len() as u64 > MAX_BYTES)
+    {
+        return "Diff omitted: exceeds 256 KiB per side.".into();
+    }
+    compare(before, after, true)
+}
+
+fn compare(old_file: Option<&[u8]>, new_file: Option<&[u8]>, writes: bool) -> String {
+    let (Some(before), Some(after)) = (
+        text(old_file.unwrap_or_default()),
+        text(new_file.unwrap_or_default()),
+    ) else {
+        return "Binary or non-UTF-8 file: text diff omitted.".into();
     };
     if before == after {
-        return Ok(match (&entry.before, &entry.source) {
+        return match (old_file, new_file) {
             (None, Some(_)) => "Add empty file.",
             (Some(_), None) => "Delete empty file.",
             _ => "No content change. See modes and action above.",
         }
-        .into());
+        .into();
     }
     let mut out = String::new();
-    if !entry.writes() {
+    if !writes {
         out.push_str("Comparison only. No write for this path.\n");
     }
     // A single replacement span keeps work linear even for repetitive text.
@@ -116,7 +140,7 @@ pub(crate) fn render(pair: &Pair, store: &Store, plan: &Plan, entry: &Entry) -> 
     .unwrap();
     side(&mut out, '-', old);
     side(&mut out, '+', new);
-    Ok(out)
+    out
 }
 
 fn text(bytes: &[u8]) -> Option<&str> {

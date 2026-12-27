@@ -2975,8 +2975,12 @@ deletion because deletion has no new content. The outgoing
 offer includes the previous digest when present, **not** the old bytes.
 Digests can disclose guessable data.
 
-Review privately. Only the recipient sees its own `old_hex`; `new_hex`
-is absent for deletion. A replacement or deletion needs an exact match
+Review privately. The recipient preview includes an escaped `diff` of
+the local file against the proposed result. It shows one changed span,
+not a patch. Truncation is marked; binary or non-UTF-8 content has no
+text comparison. Check `old_hex` and `new_hex` for exact bytes. Absent
+sides have no hex field, unlike an empty file. The diff isn't sent to
+the other Bay or saved in a receipt. A replacement or deletion needs an exact match
 to the old SHA-256. A create requires absence. New bytes get mode `0600`.
 If the destination diverges, reject the offer and agree on a fresh base;
 there is no forced overwrite. An unrelated Draft edit invalidates approval.

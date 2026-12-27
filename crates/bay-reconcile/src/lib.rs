@@ -5,6 +5,7 @@ mod batch;
 pub use batch::{BatchApproval, BatchChoice, BatchFile, BatchReview};
 mod cli;
 mod diff;
+pub use diff::content_diff;
 mod merge;
 mod receipts;
 pub use receipts::{Receipt, UndoReview, receipts, review_undo};

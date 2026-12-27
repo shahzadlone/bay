@@ -148,6 +148,47 @@ fn change_requires_exact_bases_and_preserves_receipts_across_undo() -> Result<()
 }
 
 #[test]
+fn change_diff_stays_private_and_escapes_untrusted_text() -> Result<()> {
+    for (data, expected) in [
+        (
+            b"first\nnew\x1b[31m \r\n".as_slice(),
+            "-prior\n+new\\u{1b}[31m \\r\n",
+        ),
+        (
+            b"binary\0hidden".as_slice(),
+            "Binary or non-UTF-8 file: text diff omitted.",
+        ),
+        (b"".as_slice(), "-first\n-prior\n"),
+    ] {
+        let p = pair()?;
+        let sender = p.ws(p.a);
+        for id in [p.a, p.b] {
+            fs::write(p.ws(id).join("project/share/report"), "first\nprior\n")?;
+        }
+        let from = bay_history::save(&sender, "manual", None, None)?;
+        fs::write(sender.join("project/share/report"), data)?;
+        let to = bay_history::save(&sender, "manual", None, None)?;
+        let id = stage(&p, &from, &to)?;
+        let preview = p.act(p.b, accept(id, None), 100)?;
+        let diff = preview["diff"].as_str().unwrap();
+        assert!(diff.contains(expected), "{diff:?}");
+        assert!(!diff.contains(['\u{1b}', '\r', '\0']));
+        let done = p.act(p.b, accept(id, preview["plan_id"].as_str()), 100)?;
+        for row in [
+            done,
+            p.act(p.a, Action::Exchange(id), 100)?,
+            p.act(p.b, Action::Exchange(id), 100)?,
+        ] {
+            let text = row.to_string();
+            assert!(
+                !text.contains("prior") && !text.contains("hidden") && !text.contains("\"diff\"")
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn change_budget_counts_the_actual_operation() -> Result<()> {
     for operation in ["create", "replace", "delete"] {
         let p = pair()?;

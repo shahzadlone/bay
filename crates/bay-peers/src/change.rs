@@ -67,6 +67,7 @@ impl<'a> Change<'a> {
         use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
         use serde_json::json;
         use std::{fs::File, io::Read, os::unix::fs::MetadataExt};
+        let mut previous = Zeroizing::new(Vec::new());
         let old = if let Some(expected) = self.expected() {
             let file = File::from(
                 openat2(
@@ -82,7 +83,6 @@ impl<'a> Change<'a> {
             if !meta.is_file() || meta.nlink() != 1 || meta.mode() & 0o111 != 0 {
                 return Err(Error::ChangeBase);
             }
-            let mut previous = Zeroizing::new(Vec::new());
             file.take(crate::exchange::MAX_SELECTION as u64 + 1)
                 .read_to_end(&mut previous)?;
             if previous.len() > crate::exchange::MAX_SELECTION || digest(&previous) != expected {
@@ -106,6 +106,13 @@ impl<'a> Change<'a> {
             }
             json!({"sha256":digest(bytes), "bytes":bytes.len(), "mode":0o600})
         });
+        if preview {
+            view["diff"] = bay_reconcile::content_diff(
+                old.as_ref().map(|_| previous.as_slice()),
+                new.as_ref().map(|_| bytes),
+            )
+            .into();
+        }
         Ok(
             json!({"path":path,"operation":operation,"old":old,"new":new,
             "effect":format!("{effect} Undo requires the resulting tree to remain unchanged. No Apply, execution or reply.")}),

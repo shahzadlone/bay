@@ -1691,9 +1691,15 @@ ttl_seconds = 120
         preview = json.loads(run(*accept, '-n'))
         assert preview['review']['operation'] == operation
         assert ('new_hex' in preview) == (content is not None)
+        if operation == 'delete':
+            assert preview['diff'] == 'Delete empty file.'
+        else:
+            sign = '+' if operation == 'create' else '-'
+            assert sign + secret.decode() in preview['diff']
         result = json.loads(run(*accept, '--confirm', preview['plan_id']))
         assert result['state'] == 'received' and result['undo_receipt'] in result['undo_preview']
         assert operation + 'd' in result['notice']
+        assert not {'diff', 'old_hex', 'new_hex'} & result.keys()
         assert (local.read_bytes() if local.exists() else None) == content
         device(env, *accept, '--confirm', preview['plan_id'], refused=True)
 

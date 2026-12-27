@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Recipient text review (Partial).** Linux debug
+`5efb191420c42543efa25fb43436799d9e82f7269d8e14cef6e7ed2df0adccc2`.
+Four `bay-reconcile` transfer diff tests, five `bay-peers` change
+tests, the peer queue PTY, Clippy and Dylint passed. Reviewed creation,
+empty replacement and empty deletion. Checked terminal control escaping,
+binary omission, and absence of review text in both exchange records
+and the accepting response. The preview is private to the reviewing
+terminal; it is not redacted against capture by that terminal.
+
 **X1 · Single-file changes (Partial).** Linux debug
 `2e48040346f7179808e9a39d1109b3d18772752f4c0d8269259756d5fdeba02e`.
 With the synthetic `rust-workspaces.py` OCI image and a stopped offline
