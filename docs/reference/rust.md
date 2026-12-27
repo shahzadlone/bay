@@ -2528,6 +2528,17 @@ To use a stopped Draft without a folder shortcut, preview `bay remap --id demo -
 
 **Inspect `transition.startup_review` in every migration preview.** If non-null, review the indicated files and both private trees. Until approved the entire tree stays behind the old barrier. Known names are hints, not an exhaustive list of executable inputs. `inspect` includes up to eight matching nested project paths in addition to root hints. Nested names use escaped display text, not shell arguments. If `omitted_nested_inputs` is nonzero, inspect the rest of the tree too. Even an unlisted file change invalidates approval. Only after trusting that exact state, add `--approve-startup REVIEW_ID` alongside `--confirm PLAN_ID`. If unsure, leave the original in place. Removing a guest kernel or gVisor requires this additional review even when no hints were found.
 
+**Which protections would I lose?** Check `startup_review.removed`.
+`guest_kernel` means leaving a VM for a host-kernel provider.
+`userspace_kernel` means leaving gVisor for Process or Container.
+`image_toolchain` means switching to host tools in Process. A move
+can remove more than one. Even with no known startup files, these moves
+require `--approve-startup REVIEW_ID` in addition to `--confirm PLAN_ID`.
+An empty list isn't a guarantee that different images behave alike.
+Use **Transitions** (`T`) or `bay migrate receipts` (`boundary.from`,
+`to`, `removed`) to see which change committed. These are historical
+choices, not a live inspection of the runtime.
+
 Process uses host system tools. Container uses a verified private `/usr` with the same host kernel. This is **not** a general Docker image importer. Supply a Linux amd64 OCI layout with one uncompressed regular-file/directory layer under `usr`, including Bash, `true` and their runtime libraries. No whiteouts, device files or links. Use the manifest digest from a trusted source.
 
 ```sh

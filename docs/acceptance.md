@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**R3 · Removed protections (Partial).** Linux debug
+`a6d2a51d9a9ca071247eb43cb24bf2c15f07489f399499267bdca7fab3667141`.
+The classification test covered all 25 provider combinations, historical
+receipts and contradictory loss records. In `rust-restricted.py` an
+empty Container → Process switch required separate startup approval.
+Both Transitions PTYs showed the image-toolchain loss without private
+paths or image digest. `rust-rebuild.py --provider container` verified
+same-provider image replacement and rollback. Classification is not
+a runtime qualification of every pair.
+
 **R3 · Settings to migration (Partial).** Linux debug
 `ea81d2f5b1fc97033feed7ffb84a766ca497ed1f56d94006076830f23d5bcc3b`.
 `rust-restricted.py` passed the proposed target arguments to an actual

@@ -181,12 +181,7 @@ pub(crate) fn migration_manifest(
     let from = cfg.barrier.kind.as_str();
     // Changing an image can introduce a new autoloader even when the kernel
     // boundary is unchanged. Absence of known hooks is not proof of safety.
-    let narrower = matches!(
-        (from, to),
-        ("microvm" | "fullvm", "process" | "container" | "gvisor")
-            | ("gvisor", "process" | "container")
-            | ("container", "process")
-    );
+    let removed = crate::migration::removed(from, to)?;
     let mut paths = Vec::new();
     for (root, names) in [
         (
@@ -217,12 +212,12 @@ pub(crate) fn migration_manifest(
         }
     }
     paths.extend(nested);
-    if paths.is_empty() && !narrower {
+    if paths.is_empty() && removed.is_empty() {
         return Ok((manifest, None));
     }
-    let digest = config::digest(&("startup.v2", &manifest, to, &paths, omitted))?;
+    let digest = config::digest(&("startup.v3", &manifest, from, to, removed, &paths, omitted))?;
     let review = json!({
-        "review_id":digest, "inspect":paths, "omitted_nested_inputs":omitted,
+        "review_id":digest, "inspect":paths, "omitted_nested_inputs":omitted, "removed":removed,
         "warning":"Inspect both private roots before switching toolchains or lowering isolation. Nested names are escaped. These hints cannot identify every startup hook. No launch until approved."
     });
     Ok((manifest, Some(review)))

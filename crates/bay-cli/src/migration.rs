@@ -165,10 +165,88 @@ fn backup_binding(root: &Path, cfg: &Config, key: &Path, out: &Path) -> Result<S
     ))
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Provider {
+    Process,
+    Container,
+    Gvisor,
+    Microvm,
+    Fullvm,
+}
+
+#[derive(Serialize, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Loss {
+    GuestKernel,
+    UserspaceKernel,
+    ImageToolchain,
+}
+
+#[derive(Serialize)]
+struct Boundary {
+    from: Provider,
+    to: Provider,
+    removed: &'static [Loss],
+}
+
+impl Provider {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Process => "Process",
+            Self::Container => "Container",
+            Self::Gvisor => "gVisor",
+            Self::Microvm => "microVM",
+            Self::Fullvm => "Full VM",
+        }
+    }
+}
+
+impl Boundary {
+    fn new(from: Provider, to: Provider) -> Self {
+        use Loss::*;
+        use Provider::*;
+        let removed: &[_] = match (from, to) {
+            (Microvm | Fullvm, Process) => &[GuestKernel, ImageToolchain],
+            (Microvm | Fullvm, Container | Gvisor) => &[GuestKernel],
+            (Gvisor, Process) => &[UserspaceKernel, ImageToolchain],
+            (Gvisor, Container) => &[UserspaceKernel],
+            (Container, Process) => &[ImageToolchain],
+            _ => &[],
+        };
+        Self { from, to, removed }
+    }
+
+    fn from_receipt(value: &serde_json::Value) -> Result<Self> {
+        let change = Self::new(
+            Provider::deserialize(&value["source"]["kind"])?,
+            Provider::deserialize(&value["target"]["kind"])?,
+        );
+        if let Some(saved) = value["startup_review"].get("removed") {
+            require!(
+                *saved == serde_json::json!(change.removed),
+                "inconsistent migration protections"
+            );
+        }
+        Ok(change)
+    }
+}
+
+pub(crate) fn removed(from: &str, to: &str) -> Result<&'static [Loss]> {
+    let parse = |kind| {
+        Provider::deserialize(serde::de::value::StrDeserializer::<serde_json::Error>::new(
+            kind,
+        ))
+    };
+    Ok(Boundary::new(parse(from)?, parse(to)?).removed)
+}
+
 #[derive(serde::Serialize)]
 struct Transition {
     generation: u64,
     operation: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    boundary: Option<Boundary>,
     lock_sha256: String,
     backup: serde_json::Value,
     backup_sha256: serde_json::Value,
@@ -256,6 +334,9 @@ fn transition_index(
                 Transition {
                     generation,
                     operation: action,
+                    boundary: (action == "migrate")
+                        .then(|| Boundary::from_receipt(&value))
+                        .transpose()?,
                     lock_sha256: digest.to_owned(),
                     backup: value["backup"].clone(),
                     backup_sha256: value["backup_sha256"].clone(),
@@ -285,6 +366,17 @@ pub(crate) fn overview(ws: &Path, cfg: &Config) -> Result<String> {
                 "no archive pin"
             };
             writeln!(out, "{} · {} · {pin}", entry.generation, entry.operation).unwrap();
+            if let Some(boundary) = entry.boundary {
+                writeln!(out, "  {} → {}", boundary.from.label(), boundary.to.label()).unwrap();
+                for lost in boundary.removed {
+                    let label = match lost {
+                        Loss::GuestKernel => "separate guest kernel",
+                        Loss::UserspaceKernel => "gVisor userspace kernel",
+                        Loss::ImageToolchain => "image toolchain (now using host tools)",
+                    };
+                    writeln!(out, "  Removed: {label}").unwrap();
+                }
+            }
         }
     }
     Ok(out)
@@ -613,6 +705,36 @@ pub(crate) fn change_workspace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migration_losses_follow_actual_provider_features() -> Result<()> {
+        use super::Loss::*;
+        let providers = ["process", "container", "gvisor", "microvm", "fullvm"];
+        for from in providers {
+            for to in providers {
+                let removed = super::removed(from, to)?;
+                let vm = |kind| matches!(kind, "microvm" | "fullvm");
+                assert_eq!(removed.contains(&GuestKernel), vm(from) && !vm(to));
+                assert_eq!(
+                    removed.contains(&UserspaceKernel),
+                    from == "gvisor" && !vm(to) && to != "gvisor"
+                );
+                assert_eq!(
+                    removed.contains(&ImageToolchain),
+                    from != "process" && to == "process"
+                );
+            }
+        }
+        let mut old = serde_json::json!({"source":{"kind":"microvm"},"target":{"kind":"process"}});
+        assert_eq!(
+            super::Boundary::from_receipt(&old)?.removed,
+            [GuestKernel, ImageToolchain]
+        );
+        old["startup_review"] = serde_json::json!({"removed":[]});
+        assert!(super::Boundary::from_receipt(&old).is_err());
+        assert!(super::removed("unknown", "process").is_err());
+        Ok(())
+    }
 
     #[test]
     fn cutover_recovers_each_publication_boundary_without_switching_back() -> Result<()> {

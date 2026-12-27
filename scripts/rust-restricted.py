@@ -324,6 +324,16 @@ max_ttl_seconds=300
     assert activated['pending'] and activated['active'] == activated['candidate']
     assert activated['active_sources'] == activated['candidate_sources']
     assert activated['active']['kind'] == 'shell' and activated['active']['cwd'] == 'project:/'
+    downgrade = [bay, 'migrate', '--id', container, '--barrier', 'process',
+                 '--key', key, '--out', base / 'before-process.bay']
+    plan = json.loads(run(*downgrade, '-n'))
+    risk = plan['transition']['startup_review']
+    assert risk['removed'] == ['image_toolchain'] and not risk['inspect']
+    run(*downgrade, '--confirm', plan['plan_id'], denied=True)
+    assert not (base / 'before-process.bay').exists()
+    run(*downgrade, '--confirm', plan['plan_id'], '--approve-startup', risk['review_id'])
+    index = json.loads(run(bay, 'migrate', 'receipts', '--id', container))
+    assert index[0]['boundary'] == {'from': 'container', 'to': 'process', 'removed': risk['removed']}
     member = state / 'workspaces' / manual
     (member / 'home/.bashrc').write_text(':\n')
     parked = (member / 'bay.lock').read_bytes()
