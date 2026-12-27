@@ -26,12 +26,12 @@ QUIT = b'q quit'
 
 
 class Console:
-    def __init__(self, bay, base, env, *args):
+    def __init__(self, bay, base, env, *args, command='-i', size=(90, 13)):
         self.master, self.slave = pty.openpty()
-        self.resize(90, 13)
+        self.resize(*size)
         self.initial = termios.tcgetattr(self.slave)
         self.captured = bytearray()
-        self.process = subprocess.Popen([bay, '-i', *args], cwd=base, env=env, stdin=self.slave,
+        self.process = subprocess.Popen([bay, command, *args], cwd=base, env=env, stdin=self.slave,
                                         stdout=self.slave, stderr=self.slave)
 
     def resize(self, width, height):
@@ -464,6 +464,76 @@ def plain(bay, base, env, ids, run):
     declined = subprocess.run([bay, '-i', '--plain'], env=env, cwd=base,
                               stdin=subprocess.DEVNULL, capture_output=True, timeout=3)
     assert declined.returncode and not declined.stdout and b'needs a terminal' in declined.stderr
+
+
+def guided_resolve(bay, base, env, run):
+    source = base / 'guided-host'
+    source.mkdir()
+    (source / 'note').write_text('initial')
+    ident = run('enroll', 'guided', '--from', source, '--allow-exchange', '--quiesced', '--yes')
+    ws = base / 'state/workspaces' / ident.decode()
+    draft = ws / 'project'
+    (draft / 'only-draft').write_text('private')
+    (source / 'note').write_text('host')
+    (draft / 'note').write_text('draft')
+
+    def dialog(*args):
+        ui = Console(bay, base, env, '--id', ident, *args, command='resolve', size=(132, 35))
+        ui.step(None, b'BAY / Resolve', ident, b'a Apply', b'b Absorb', b'Esc cancels')
+        return ui
+
+    def finish(ui, key, message, status=0):
+        try:
+            frame = ui.step(key, message)
+            assert ui.process.wait(timeout=3) == status
+            assert termios.tcgetattr(ui.slave) == ui.initial
+            assert b'\x1b[?1049l' in ui.captured
+            return frame
+        finally:
+            ui.abort()
+
+    for marker in ('capture', 'restore-stage'):
+        stage = ws / 'history' / marker
+        stage.mkdir()
+        (stage / 'unfinished').write_text('keep')
+        ui = Console(bay, base, env, '--id', ident, command='resolve')
+        try:
+            ui.step(None, b'pending recovery')
+            assert ui.process.wait(timeout=3) != 0
+            assert termios.tcgetattr(ui.slave) == ui.initial
+            assert (stage / 'unfinished').read_text() == 'keep'
+        finally:
+            ui.abort()
+        (stage / 'unfinished').unlink()
+        stage.rmdir()
+
+    for cancel in [ESC, b'\x1b[200~a\x1b[201~', b'\x1b[Oa\x1b[I']:
+        finish(dialog(), cancel, b'Cancelled')
+    finish(dialog('--path=only-draft'), b'a', b'No conflict')
+    assert not list((ws / 'reconcile').glob('plan-*.json'))
+    for direction, key in [(b'apply', b'a'), (b'absorb', b'b')]:
+        for final in (key.upper(), ENTER):
+            ui = dialog() if key == b'a' else dialog('--path', 'note')
+            if key == b'a':
+                frame = ui.step(key, b'> note', b'Selected 1/1')
+                assert b'only-draft' not in frame
+                ui.step(ENTER, b'r Resolve')
+            else:
+                ui.step(key, b'r Resolve')
+            ui.step(b'r', b's Use source')
+            ui.step(b's', b'Enter show command (no write)')
+            if final == ENTER:
+                prefix = b'bay ' + direction + b' --id ' + ident + b' --confirm '
+                frame = finish(ui, final, prefix)
+                assert re.search(prefix + rb'[0-9a-f]{64}', frame)
+            else:
+                finish(ui, final, b'Cancelled')
+            assert (source / 'note').read_text() == 'host'
+            assert (draft / 'note').read_text() == 'draft'
+    assert json.loads(run('exchange', 'receipts', '--id', ident)) == []
+    (source / 'note').write_text('draft')
+    finish(dialog(), b'a', b'No regular-file conflicts')
+    print('Guided Resolve: both directions, exact scope, inspection holds and separate confirmation passed')
 
 
 def narrow_exchange(bay, base, env, run):
@@ -1669,6 +1739,7 @@ def exercise(bay, base):
     history_reset(bay, base, env, run)
     mixed_history(bay, base, env, run)
     narrow_recovery(bay, base, env, run)
+    guided_resolve(bay, base, env, run)
     narrow_exchange(bay, base, env, run)
     history_pages(bay, base, env, run)
     protection_change(bay, base, env, run)

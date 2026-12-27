@@ -290,6 +290,8 @@ In `bay -i`, select a stopped Draft with approved host exchange. Press **a** to 
 
 **Two Drafts, one destination.** Look for the selected name and UUID and warnings about shared or nested originals. An incomplete inventory is not proof of exclusivity. For machine readers, `selected_draft.shared_source_with` is advisory: `null` means unknown. Bay excludes overlapping exchanges during the write. If another writer wins, check `bay exchange receipts --id NAME` and preview again. An old confirmation doesn't authorize the new file. A committed receipt with a protection or cleanup warning means the file transfer already happened. Check History separately; do not repeat Apply.
 
+**Standalone Resolve is review-only.** In a bound folder run `bay resolve`, or pass `--id NAME`. Choose **a** for Apply or **b** for Absorb. Pick a regular file with conflicting or destination-only edits, or start with `bay resolve --path src/parser.rs` to review only that path. Press **r** for the choices below. After checking the revised preview, **Enter** prints the exact command for a separate transfer. It does not run it. **Esc** cancels. Without an interactive terminal use `bay resolve --direction apply --path src/parser.rs -n` or its Absorb equivalent.
+
 **Resolve in the console.** On the last page of a conflict or destination-only edit, press **r**. Apply changes the **host**; Absorb changes the **Draft**. A decision is not approval: check the new preview and separately press **A** or **B**. A stale review or occupied sibling blocks the write. Keep the receipt for `bay undo`.
 
 - **p** keeps the destination and **Esc** defers. Neither changes the files or marks them agreed.

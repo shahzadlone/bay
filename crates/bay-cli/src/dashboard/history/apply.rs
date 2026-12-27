@@ -78,6 +78,7 @@ fn approve(
     lines: &[String],
     plan: &bay_reconcile::FileReview,
     absorb: bool,
+    preview_only: bool,
     diff: &LoadDiff<'_>,
 ) -> Result<Decision> {
     let size @ (width, height) = terminal::size()?;
@@ -127,7 +128,9 @@ fn approve(
         let prompt = if !last {
             "Page Down to review more"
         } else if plan.plan_id.is_some() {
-            if absorb {
+            if preview_only {
+                "Enter show command (no write)"
+            } else if absorb {
                 "B confirm Absorb into DRAFT"
             } else {
                 "A confirm Apply to HOST"
@@ -167,8 +170,14 @@ fn approve(
             Some(KeyCode::Char('r')) if last && plan.can_resolve => {
                 return resolve(size, plan, absorb);
             }
+            Some(KeyCode::Enter) if preview_only && last && plan.plan_id.is_some() => {
+                return Ok(Decision::Confirm);
+            }
             Some(KeyCode::Char(key))
-                if last && plan.plan_id.is_some() && key == if absorb { 'B' } else { 'A' } =>
+                if !preview_only
+                    && last
+                    && plan.plan_id.is_some()
+                    && key == if absorb { 'B' } else { 'A' } =>
             {
                 return Ok(Decision::Confirm);
             }
@@ -216,6 +225,34 @@ fn resolve(size: (u16, u16), plan: &bay_reconcile::FileReview, absorb: bool) -> 
     })
 }
 
+pub(in crate::dashboard) fn guided(
+    root: &Path,
+    row: &Value,
+    ws: &Path,
+    path: Option<&str>,
+) -> Result<String> {
+    let size = terminal::size()?;
+    require!(size.0 >= 60 && size.1 >= 12, "Enlarge to 60x12 for Resolve");
+    {
+        let _guard = runtime::inspect_stopped(ws)?;
+        current(root, row)?;
+    }
+    let mut out = io::stdout().lock();
+    execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
+    writeln!(out, " BAY / Resolve / Draft {}\r", super::text(row, "id"))?;
+    writeln!(out, " a Apply   Draft to HOST (original folder)\r")?;
+    writeln!(out, " b Absorb  Host to DRAFT (private copy)\r")?;
+    write!(out, " Review only. No files transferred. Esc cancels")?;
+    out.flush()?;
+    drop(out);
+    let source = match super::review_key(size)? {
+        Some(KeyCode::Char('a')) => Source::Draft,
+        Some(KeyCode::Char('b')) => Source::Host,
+        _ => return Ok("Cancelled".into()),
+    };
+    transfer(root, row, ws, source, Intent::Resolve(path))
+}
+
 pub(in crate::dashboard) fn review(
     root: &Path,
     row: &Value,
@@ -223,6 +260,26 @@ pub(in crate::dashboard) fn review(
     source: Source<'_>,
     selected: Option<&bay_history::Point>,
 ) -> Result<String> {
+    transfer(root, row, ws, source, Intent::Transfer(selected))
+}
+
+enum Intent<'a> {
+    Resolve(Option<&'a str>),
+    Transfer(Option<&'a bay_history::Point>),
+}
+
+fn transfer(
+    root: &Path,
+    row: &Value,
+    ws: &Path,
+    source: Source<'_>,
+    intent: Intent<'_>,
+) -> Result<String> {
+    let preview_only = matches!(intent, Intent::Resolve(_));
+    let selected = match intent {
+        Intent::Transfer(point) => point,
+        Intent::Resolve(_) => None,
+    };
     let absorb = matches!(source, Source::Host);
     let (width, height) = terminal::size()?;
     require!(
@@ -260,26 +317,63 @@ pub(in crate::dashboard) fn review(
     };
     let policy = actions::BeforeWrite { ws, cfg: &cfg };
     let guard = || {
-        let guard = runtime::offline(ws)?;
+        let guard = if preview_only {
+            let guard = runtime::inspect_stopped(ws)?;
+            require!(
+                !crate::workspace::present(&ws.join("original.json"))?,
+                "Draft binding disagrees with Live authority"
+            );
+            guard
+        } else {
+            runtime::offline(ws)?
+        };
         current(root, row)?;
         if let Some(point) = selected {
             actions::check_protection(ws, point)?;
         }
         Ok::<_, Error>(guard)
     };
-    let paths = {
-        let _guard = guard()?;
-        bay_reconcile::changed_paths(ws, host, source, &policy)
-    };
-    let Some(path) = picker::choose(title, effect, paths)? else {
-        return Ok(" Cancelled".into());
+    let path = if let Intent::Resolve(Some(path)) = intent {
+        path.to_owned()
+    } else {
+        let paths = {
+            let _guard = guard()?;
+            if preview_only {
+                bay_reconcile::conflict_paths(ws, host, source, &policy)
+            } else {
+                bay_reconcile::changed_paths(ws, host, source, &policy)
+            }
+        };
+        if preview_only && paths.as_ref().is_ok_and(Vec::is_empty) {
+            return Ok(
+                "No regular-file conflicts or independent destination edits to resolve.".into(),
+            );
+        }
+        let effect = if preview_only {
+            "Review conflicts and destination edits. No transfer."
+        } else {
+            effect
+        };
+        let Some(path) = picker::choose(title, effect, paths)? else {
+            return Ok(" Cancelled".into());
+        };
+        path
     };
     let mut plan = {
         let _guard = guard()?;
-        bay_reconcile::review_file(ws, host, source, path.clone(), &policy)?
+        if preview_only {
+            let Some(conflict) =
+                bay_reconcile::review_conflict(ws, host, source, path.clone(), &policy)?
+            else {
+                return Ok("No conflict or independent destination edit for this path.".into());
+            };
+            conflict
+        } else {
+            bay_reconcile::review_file(ws, host, source, path.clone(), &policy)?
+        }
     };
     let decide = |lines: &[String], plan: &bay_reconcile::FileReview| {
-        approve(lines, plan, absorb, &|| {
+        approve(lines, plan, absorb, preview_only, &|| {
             let _guard = guard()?;
             Ok(plan.diff(ws, &policy)?)
         })
@@ -350,6 +444,12 @@ pub(in crate::dashboard) fn review(
     lines.push(format!("Review: {id}"));
     if !matches!(decide(&lines, &plan)?, Decision::Confirm) {
         return Ok(" Cancelled".into());
+    }
+    if preview_only {
+        return Ok(format!(
+            "No files transferred. Only after reviewing the changes and stopping writers:\nbay {op} --id {} --confirm {id}",
+            cfg.id
+        ));
     }
     actions::stopped_at(
         root,

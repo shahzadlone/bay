@@ -531,6 +531,13 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         return op.run(root, &ws, &args);
     }
     match cmd {
+        "resolve" if rest.is_empty() => dashboard::guided_resolve(root, &ws, &cfg, None),
+        "resolve" if matches!(rest, [arg] if arg.starts_with("--path=")) => {
+            dashboard::guided_resolve(root, &ws, &cfg, rest[0].strip_prefix("--path="))
+        }
+        "resolve" if matches!(rest, [flag, file] if flag == "--path" && !file.starts_with('-')) => {
+            dashboard::guided_resolve(root, &ws, &cfg, Some(&rest[1]))
+        }
         "peer"
             if matches!(
                 rest.first().map(String::as_str),

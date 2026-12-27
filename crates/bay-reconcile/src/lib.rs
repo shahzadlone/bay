@@ -352,7 +352,28 @@ pub fn changed_paths(
     source: Source<'_>,
     policy: &dyn BeforeWrite,
 ) -> Result<Vec<String>> {
-    let (pair, _, _, request) = source.open(ws, host, policy)?;
+    suggestions(ws, host, source, policy, false)
+}
+
+/// Conflicts and independent destination changes only. Always recheck the
+/// selected action; either end can change while the operator is choosing.
+pub fn conflict_paths(
+    ws: &Path,
+    host: &Path,
+    source: Source<'_>,
+    policy: &dyn BeforeWrite,
+) -> Result<Vec<String>> {
+    suggestions(ws, host, source, policy, true)
+}
+
+fn suggestions(
+    ws: &Path,
+    host: &Path,
+    source: Source<'_>,
+    policy: &dyn BeforeWrite,
+    conflicts: bool,
+) -> Result<Vec<String>> {
+    let (pair, _, state, request) = source.open(ws, host, policy)?;
     let (src, dst) = request.direction.roots(&pair);
     let list = |root| inventory(root).map_err(|e| Error::Inventory(Box::new(e)));
     let mut destination = list(dst)?;
@@ -363,15 +384,16 @@ pub fn changed_paths(
         if incoming.mode <= 0o777
             && before.as_ref().is_none_or(|image| image.mode <= 0o777)
             && !tree::equivalent(Some(&incoming), before.as_ref())
+            && (!conflicts || !tree::equivalent(before.as_ref(), state.base.get(&path)))
         {
             paths.push(path);
         }
     }
-    paths.extend(
-        destination
-            .into_iter()
-            .filter_map(|(path, image)| (image.mode <= 0o777).then_some(path)),
-    );
+    paths.extend(destination.into_iter().filter_map(|(path, image)| {
+        (image.mode <= 0o777
+            && (!conflicts || !tree::equivalent(Some(&image), state.base.get(&path))))
+        .then_some(path)
+    }));
     paths.sort_unstable();
     Ok(paths)
 }
@@ -461,11 +483,37 @@ pub fn review_file(
     path: String,
     policy: &dyn BeforeWrite,
 ) -> Result<FileReview> {
+    let (store, plan) = file_plan(ws, host, source, path, policy)?;
+    file_review(plan, &store)
+}
+
+pub fn review_conflict(
+    ws: &Path,
+    host: &Path,
+    source: Source<'_>,
+    path: String,
+    policy: &dyn BeforeWrite,
+) -> Result<Option<FileReview>> {
+    let (store, plan) = file_plan(ws, host, source, path, policy)?;
+    if !matches!(plan.entries.as_slice(), [entry] if matches!(entry.action, review::Action::Conflict | review::Action::DestinationOnly))
+    {
+        return Ok(None);
+    }
+    file_review(plan, &store).map(Some)
+}
+
+fn file_plan(
+    ws: &Path,
+    host: &Path,
+    source: Source<'_>,
+    path: String,
+    policy: &dyn BeforeWrite,
+) -> Result<(Store, review::Plan)> {
     tree::validate(&path)?;
     let (pair, store, state, mut request) = source.open(ws, host, policy)?;
     request.paths.push(path);
     let plan = review::Plan::build(&pair, &state, &store, request, cli::now()?)?;
-    file_review(plan, &store)
+    Ok((store, plan))
 }
 
 fn file_review(plan: review::Plan, store: &Store) -> Result<FileReview> {

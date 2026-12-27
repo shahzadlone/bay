@@ -648,6 +648,55 @@ impl Selection {
     }
 }
 
+impl Screen {
+    fn enter() -> Result<Self> {
+        terminal::enable_raw_mode()?;
+        let screen = Self;
+        execute!(
+            io::stdout(),
+            terminal::EnterAlternateScreen,
+            cursor::Hide,
+            event::EnableBracketedPaste,
+            event::EnableFocusChange
+        )?;
+        Ok(screen)
+    }
+}
+
+pub(crate) fn guided_resolve(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    path: Option<&str>,
+) -> Result<()> {
+    require!(
+        io::stdin().is_terminal()
+            && io::stdout().is_terminal()
+            && std::env::var_os("TERM").is_none_or(|term| term != "dumb"),
+        "Use bay resolve --direction apply or --direction absorb with --path FILE -n outside an interactive terminal"
+    );
+    require!(
+        cfg.workspace.original().is_none(),
+        "Live edits already change the original; Resolve is for Drafts"
+    );
+    require!(
+        !crate::workspace::present(&ws.join("original.json"))?,
+        "Draft binding disagrees with Live authority"
+    );
+    require!(
+        cfg.workspace.exchange && cfg.workspace.source.is_some(),
+        "No approved host exchange for this Draft"
+    );
+    let mut row = local(ws, cfg, false);
+    row["owner"] = json!(cfg.owner);
+    let message = {
+        let _screen = Screen::enter()?;
+        history::apply::guided(root, &row, ws, path)?
+    };
+    println!("{}", message.trim());
+    Ok(())
+}
+
 fn snapshot(
     root: &Path,
     destination: &launch::Destination,
@@ -655,15 +704,7 @@ fn snapshot(
     selection: &mut Selection,
     notice: &mut String,
 ) -> Result<&'static str> {
-    terminal::enable_raw_mode()?;
-    let _screen = Screen;
-    execute!(
-        io::stdout(),
-        terminal::EnterAlternateScreen,
-        cursor::Hide,
-        event::EnableBracketedPaste,
-        event::EnableFocusChange
-    )?;
+    let _screen = Screen::enter()?;
     let action = thread::scope(|scope| {
         let mut monitor = Monitor::new(scope, root);
         choose(
