@@ -6,6 +6,25 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Host confirmation (Partial).** Linux debug
+`e5e58d9e77c1f8138599d4c02db08bcf250c6a3e82a77aad8dd0ce40e88741bb`.
+Ten terminal cases and `scripts/rust-console.py --bay target/debug/bay
+--stop-review` passed. A reported paste or focus loss declined a
+handoff before dismissal. A separate 110×27 PTY with `on_detach =
+"stop"` retained the writer after both events, Alt-y and Escape. Focus
+gain followed by plain y stopped and saved once. PTY input simulation,
+not proof every terminal reports paste or focus.
+
+**X1 · Local-only exchanges (Partial).** Linux debug
+`024f7cef2b43a98011e9ebb5d4a9de449b3d33067b733c60484cd5071c736025`.
+64 peer unit cases plus the optional real Vera/PINC pair and eight
+Draft integration cases (`peer_file`, `mode_switch`, `trash_`) passed.
+Refused device status and bridges at either endpoint while allowing
+reciprocal local review. The restriction survived pause clearing, trash
+restore, switching both ways between Live and Draft, and a separate
+Process → Container migration followed by rename. A retained disabled
+row blocked migration. Not a machine-wide network restriction.
+
 **R1 · Recovered group vs encrypted kit (Partial).** Linux debug
 `7eb5893b1831d3a48112a45a68ddfbbbcacfc0e9dc213053791723a73f803732`.
 Four group integration cases, two transfer inventory cases, Clippy and
