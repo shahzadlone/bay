@@ -923,6 +923,11 @@ fn client_with_stream(ws: &Path, cfg: &Config, op: &str, stream: Option<UnixStre
             if stopping(op) { "Stop" } else { "Checkpoint" },
         );
     }
+    if op.starts_with("keep-running ") {
+        return writeln!(io::stdout().lock(),"{reply}").map_err(|_|Error::Refused(
+            "Countdown reset but output failed. Check bay terminals before requesting another reset.".into()
+        ));
+    }
     println!("{reply}");
     Ok(())
 }
@@ -1287,6 +1292,33 @@ impl Run<'_> {
                         occupancy: occupied,
                     })?
                 )?;
+            }
+            query if query.starts_with("keep-running ") => {
+                let token = query
+                    .strip_prefix("keep-running ")
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                    .ok_or_else(|| Error::Refused("expected countdown UUID".into()))?;
+                let root = self.ws.parent().unwrap().parent().unwrap();
+                if self.empty.counting(&self.cfg.lifecycle)
+                    && (require_custody(self.ws).is_err()
+                        || !crate::config::load(root, self.ws)
+                            .is_ok_and(|approved| approved == self.cfg)
+                        || !self.scope.verified_empty())
+                {
+                    self.empty.cancel();
+                }
+                require!(
+                    self.problem.is_none()
+                        && self.job.is_none()
+                        && self.shells.is_empty()
+                        && self.follow_offer.is_none()
+                        && self.pending.is_none()
+                        && self.writer.is_none()
+                        && self.watchers.is_empty()
+                        && self.empty.postpone(&self.cfg.lifecycle, token),
+                    "Shutdown countdown changed or unavailable. Check bay terminals."
+                );
+                writeln!(s, "{}", self.empty.report(&self.cfg.lifecycle, false))?;
             }
             "stop-census" => writeln!(s, "{}", serde_json::to_string(&self.census()?)?)?,
             query if query.starts_with("terminal-preview ") => self.preview(s, query)?,

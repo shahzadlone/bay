@@ -31,6 +31,7 @@ impl Sample {
 
 pub(super) struct Monitor {
     epoch: Uuid,
+    countdown: Uuid,
     prior_work: bool,
     interrupted: bool,
     since: Option<Instant>,
@@ -42,6 +43,7 @@ impl Monitor {
         let last = Sample::read();
         Self {
             epoch,
+            countdown: Uuid::new_v4(),
             prior_work: false,
             interrupted: false,
             since: Some(last.now),
@@ -75,6 +77,10 @@ impl Monitor {
         self.delay(policy).is_some()
     }
 
+    pub(super) fn counting(&self, policy: &Lifecycle) -> bool {
+        self.since.is_some() && self.armed(policy)
+    }
+
     pub(super) fn verified(&mut self, policy: &Lifecycle) -> Option<&'static str> {
         self.tick(policy, Sample::read())
     }
@@ -86,15 +92,42 @@ impl Monitor {
             return None;
         }
         self.last = sample;
+        if self.since.is_none() {
+            self.countdown = Uuid::new_v4();
+        }
         let since = *self.since.get_or_insert(sample.now);
         (sample.now.duration_since(since).as_secs() >= seconds).then_some(reason)
     }
 
+    pub(super) fn postpone(&mut self, policy: &Lifecycle, countdown: Uuid) -> bool {
+        self.reset_at(policy, countdown, Sample::read())
+    }
+
+    fn reset_at(&mut self, policy: &Lifecycle, countdown: Uuid, sample: Sample) -> bool {
+        let Some(((_, seconds), start)) = self.delay(policy).zip(self.since) else {
+            return false;
+        };
+        if countdown != self.countdown || sample.now.duration_since(start).as_secs() >= seconds {
+            return false;
+        }
+        if !sample.continuous(self.last) {
+            self.cancel();
+            return false;
+        }
+        self.countdown = Uuid::new_v4();
+        self.last = sample;
+        self.since = Some(sample.now);
+        true
+    }
+
     pub(super) fn report(&self, policy: &Lifecycle, failed: bool) -> serde_json::Value {
         let active = self.delay(policy).zip(self.since).filter(|_| !failed);
+        let remaining =
+            active.map(|((_, seconds), start)| seconds.saturating_sub(start.elapsed().as_secs()));
         serde_json::json!({"epoch":self.epoch, "policy":policy.summary(),
             "reason":active.map(|((reason,_),_)|reason),
-            "remaining_seconds":active.map(|((_,seconds),start)|seconds.saturating_sub(start.elapsed().as_secs())),
+            "countdown":remaining.filter(|seconds|*seconds>0).map(|_|self.countdown),
+            "remaining_seconds":remaining,
             "interrupted":self.interrupted})
     }
 }
@@ -128,6 +161,35 @@ mod tests {
         run.busy();
         assert_eq!(run.tick(&policy, after(t, 600)), None);
         assert_eq!(run.tick(&policy, after(t, 601)), None);
+    }
+
+    #[test]
+    fn resetting_requires_the_same_continuous_unexpired_interval() {
+        let policy = policy("empty_grace_seconds=3");
+        let mut run = Monitor::new(Uuid::new_v4());
+        let t = run.last;
+        run.busy();
+        assert_eq!(run.tick(&policy, t), None);
+        let first = run.countdown;
+        assert!(run.counting(&policy));
+        run.busy();
+        assert!(!run.counting(&policy));
+        assert!(!run.reset_at(&policy, first, t));
+        assert_eq!(run.tick(&policy, t), None);
+        assert!(run.counting(&policy));
+        let next = run.countdown;
+        assert_ne!(first, next);
+        assert!(run.reset_at(&policy, next, after(t, 2)));
+        assert!(!run.reset_at(&policy, first, after(t, 3)));
+        assert_eq!(run.tick(&policy, after(t, 4)), None);
+        assert!(!run.reset_at(&policy, run.countdown, after(t, 5)));
+        assert_eq!(run.tick(&policy, after(t, 5)), Some("empty"));
+        run.busy();
+        assert_eq!(run.tick(&policy, after(t, 6)), None);
+        let mut suspended = after(t, 7);
+        suspended.boot += Duration::from_secs(10);
+        assert!(!run.reset_at(&policy, run.countdown, suspended));
+        assert!(!run.armed(&policy));
     }
 
     #[test]

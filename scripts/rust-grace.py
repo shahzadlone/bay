@@ -241,12 +241,55 @@ def exercise(bay, base):
         keep = enroll('keep', 'on_empty="keep"\nempty_preset="gentrix"')
         terminal(keep, b'exit\r')
         assert terminals(keep)['shutdown']['policy']['inactive_reason'] == 'on_empty=keep'
+        idle = enroll('idle', 'idle_shutdown_minutes=1')
+        run('start', idle.name)
+        def postpone(ws, token, refused=False):
+            return run('keep-running', '--id', ws.name, '--confirm', token, refused=refused)
+        initial = terminals(idle)['shutdown']
+        token = initial['countdown']
+        assert initial['reason'] == 'idle' and token
+        postpone(active, token, refused=True)
+        later = json.loads(postpone(idle, token))
+        assert later['epoch'] == initial['epoch'] and later['countdown'] != token
+        postpone(idle, token, refused=True)
+        with open('/dev/full', 'wb') as full:
+            lost = subprocess.run([bay, 'keep-running', '--id', idle.name, '--confirm', later['countdown']],
+                                  env=env, cwd=base, stdout=full, stderr=subprocess.PIPE, timeout=5)
+        assert lost.returncode == 1 and b'Countdown reset' in lost.stderr
+        current = terminals(idle)['shutdown']
+        assert current['countdown'] and current['countdown'] != later['countdown']
+        postpone(idle, later['countdown'], refused=True)
+        run('emergency-stop', idle.name)
+        run('start', idle.name)
+        postpone(idle, current['countdown'], refused=True)
+        # Simulate lost policy custody between client selection and admission.
+        token = terminals(idle)['shutdown']['countdown']
+        lock = idle / 'bay.lock'
+        saved = lock.read_bytes()
+        try:
+            lock.write_bytes(b'incomplete')
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(4)
+                client.connect(str(idle / 'control.sock'))
+                client.sendall(f'keep-running {token}\n'.encode())
+                with client.makefile('rb') as reader:
+                    assert reader.readline(4096).startswith(b'err Shutdown countdown')
+        finally:
+            lock.write_bytes(saved)
+        interrupted = terminals(idle)['shutdown']
+        assert interrupted['interrupted'] and interrupted['countdown'] is None
+        postpone(idle, token, refused=True)
+        run('stop', idle.name)
         delayed = enroll('delayed', 'empty_grace_seconds=3')
         terminal(delayed, b'printf saved > marker; exit\r')
         countdown = terminals(delayed)['shutdown']
         assert countdown['reason'] == 'empty' and 0 < countdown['remaining_seconds'] <= 3, countdown
+        reset = json.loads(postpone(delayed, countdown['countdown']))
+        assert reset['reason'] == 'empty' and reset['remaining_seconds'] == 3
+        assert reset['countdown'] != countdown['countdown']
         terminal(delayed, b'\x1d')
         assert terminals(delayed)['shutdown']['remaining_seconds'] is None
+        postpone(delayed, reset['countdown'], refused=True)
         held = enroll('held', 'empty_grace_seconds=30')
         terminal(held, b'exit\r')
         hold = held / 'transfer.hold'
@@ -261,6 +304,7 @@ def exercise(bay, base):
         armed = terminals(held)['shutdown']
         assert armed['reason'] == 'empty' and armed['remaining_seconds'] > 0, armed
         hold.symlink_to('missing')
+        postpone(held, armed['countdown'], refused=True)
         interrupted = terminals(held)['shutdown']
         assert interrupted['interrupted'] and interrupted['remaining_seconds'] is None, interrupted
         assert hold.is_symlink()

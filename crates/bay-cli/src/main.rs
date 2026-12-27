@@ -86,6 +86,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay desktop snapshot [--git]           frozen read-only display for registered Rust Bays
   bay desktop watch                      read-only display feed, no automatic Git probes
   bay terminals [NAME_OR_UUID]           inspect a running workspace's terminals
+  bay keep-running --confirm COUNTDOWN_UUID [--id ID]   restart one pending idle or empty delay
   bay attach SHELL_UUID [--id ID]        rejoin an extra shell in that workspace
   bay capacity ID                        inspect VM capacity
   bay status | plan [ID] [--json] [--git]  inspect; --git probes a Rust workspace locally
@@ -543,12 +544,11 @@ fn run(mut args: Vec<String>) -> Result<()> {
         "desktop" => dashboard::desktop::run(&root, &args[1..]),
         "-i" | "--interactive" => dashboard::browse(&root, &args[1..]),
         "open" | "start" | "stop" | "emergency-stop" | "shell" | "exec" | "watch" | "attach"
-        | "terminals" | "capacity" | "resources" | "status" | "plan" | "checkpoint" | "wip"
-        | "ancestry" | "restore" | "peer" | "sealed" | "policy" | "migrate" | "mode"
-        | "manifest" | "task" | "recipe" | "clone" | "remap" | "exchange" | "entry" | "rename"
-        | "config" | "profile" | "apply" | "absorb" | "undo" | "resolve" | "export" | "observe" => {
-            dispatch(&root, args, bare)
-        }
+        | "terminals" | "keep-running" | "capacity" | "resources" | "status" | "plan"
+        | "checkpoint" | "wip" | "ancestry" | "restore" | "peer" | "sealed" | "policy"
+        | "migrate" | "mode" | "manifest" | "task" | "recipe" | "clone" | "remap" | "exchange"
+        | "entry" | "rename" | "config" | "profile" | "apply" | "absorb" | "undo" | "resolve"
+        | "export" | "observe" => dispatch(&root, args, bare),
         _ => Err(clap::Error::raw(
             clap::error::ErrorKind::UnknownArgument,
             format!("invalid command or arguments for {cmd:?}; see bay --help\n"),
@@ -719,8 +719,10 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         return machine::handle(root, &ws, &cfg, &args, None);
     }
     require!(
-        !vm || !matches!(cmd, "watch" | "terminals" | "attach" | "policy")
-            || (cmd == "policy" && rest.first().is_some_and(|verb| verb == "audit")),
+        !vm || !matches!(
+            cmd,
+            "watch" | "terminals" | "keep-running" | "attach" | "policy"
+        ) || (cmd == "policy" && rest.first().is_some_and(|verb| verb == "audit")),
         "microVM Draft supports open, shell, start, exec and stop; no process terminal or network grants"
     );
     if let Some(op) = session {
@@ -821,6 +823,19 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             runtime::client(&ws, &cfg, &format!("attach {id}"))
         }
         "terminals" if rest.is_empty() => runtime::client(&ws, &cfg, "terminals"),
+        "keep-running" => {
+            let [flag, token] = rest else {
+                return Err(Error::Refused(
+                    "use bay keep-running --confirm COUNTDOWN_UUID".into(),
+                ));
+            };
+            require!(
+                flag == "--confirm"
+                    && Uuid::parse_str(token).is_ok_and(|id| id.to_string() == *token),
+                "use the shutdown.countdown UUID from bay terminals"
+            );
+            runtime::client(&ws, &cfg, &format!("keep-running {token}"))
+        }
         "resources" => resource_view::report(&ws, &cfg, rest),
         "policy" if rest == ["required"] => runtime::routes::required(root, &ws),
         "policy" if rest == ["runtime"] => {

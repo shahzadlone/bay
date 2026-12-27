@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Keep running (Partial).** Linux debug
+`ca163cc19304ce7a5b08df464df41692209b9a193e4d3d7a6e74ef46bf06139a`.
+Four `runtime::empty` clock tests and `scripts/rust-grace.py` passed.
+A single reset restarted idle and empty intervals. Duplicate, cross-Bay,
+restart, active-work, suspended, expired and transfer-held requests failed.
+Lost stdout left a fresh countdown. Restoring policy bytes after a refused
+reset did not rearm the interrupted timer. Process scopes, not VM idle
+detection. The ten-minute case uses a controlled clock.
+
 **D4/D2 · Last-writer Stop (Partial).** Linux debug
 `379387614ce75b584d66334717e887640a2da311957444818dc86f253c05d3d4`.
 `rust-console.py --stop-review` held an exclusive history lock, changed

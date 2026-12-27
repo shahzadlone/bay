@@ -1553,6 +1553,21 @@ Press **i** in the library or type `settings` in the plain console to compare ap
 
 `bay plan` shows `lifecycle` with preset, source and effective delay. `bay terminals` includes `shutdown` with the run epoch, reason, remaining seconds or null, and interruption status. An empty `bay start` does not arm the empty rule. Closing a tab or detaching does not stop a quiet program. Only the last workload exiting and a verified empty workload cgroup start the countdown. New work cancels it. A long monitoring gap, detected suspend or unavailable occupancy evidence cancels automatic shutdown until fresh work. A failed pre-stop save leaves the supervisor available for repair and explicit Stop.
 
+**Keep running for one more interval.** On Process, Container or gVisor,
+read `shutdown.reason`, `remaining_seconds` and `countdown` in
+`bay terminals --id "$id"`. To restart an active delay from now:
+
+```sh
+bay keep-running --id "$id" --confirm "$countdown"
+```
+
+Use the countdown UUID, not the run epoch. A null countdown means there
+is no delay to extend. Success returns the new shutdown report with a
+different countdown. A duplicate request cannot extend it twice. Check
+`bay terminals` again after a lost reply. This does not start a Bay,
+change policy, add time to an expired deadline or prevent explicit Stop.
+New work, a restart or an interrupted monitor invalidates the old UUID.
+
 An unresolved transfer hold also cancels the countdown. Clearing the hold alone does not restart it. After the transfer is resolved, start fresh work or request an explicit Stop. A hold or unfinished settings update blocks new mode and barrier changes, renaming, changing the folder shortcut and changing exchange permissions. Bay treats a broken link at a hold location as unresolved, not as permission to proceed.
 
 While a stopped Bay is held for transfer, you can still list and verify
