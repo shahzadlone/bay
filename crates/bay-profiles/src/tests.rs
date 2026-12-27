@@ -141,7 +141,7 @@ fn profile_kit_rebuilds_offline_without_heads_or_private_history() -> Result<()>
     assert!(pin(r, "@daily").is_err());
     assert_eq!(pin(r, &pins[0])?, pins[0]);
     assert_eq!(
-        settings(r, &pins[0])?["entry"]["kind"].as_str(),
+        SettingsReader::try_open(r)?.resolve(&pins[0])?.1["entry"]["kind"].as_str(),
         Some("omp")
     );
     install(r, fresh.path(), &pins, false)?;
@@ -207,7 +207,8 @@ fn capture_is_stable_and_adoption_is_per_workspace() -> Result<()> {
     )?;
     let pin_one = pin(r, "@daily")?;
     assert_eq!(pin_one, format!("daily@{one}"));
-    let prefs = settings(r, &pin_one)?;
+    let (resolved, prefs) = SettingsReader::try_open(r)?.resolve(&pin_one)?;
+    assert_eq!(resolved, pin_one);
     assert_eq!(prefs["entry"]["cwd"].as_str(), Some("project:/subdir"));
     assert_eq!(prefs["network"]["mode"].as_str(), Some("off"));
     assert_eq!(prefs["checkpoints"]["deduplication"].as_str(), Some("file"));

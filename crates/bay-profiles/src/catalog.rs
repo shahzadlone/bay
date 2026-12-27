@@ -106,10 +106,21 @@ pub fn follower_files(root: &Path, previous: &str, next: &str) -> Result<Vec<Str
     Ok(paths)
 }
 
-/// Read validated, non-authoritative preferences. Pass the exact pin reviewed
-/// at enrollment rather than following a mutable head twice during approval.
-pub fn settings(root: &Path, name: &str) -> Result<toml::Table> {
-    Ok(Catalog::open(root, false)?.snapshot(name)?.bundle.settings)
+/// Resolve all settings layers under one shared catalog view. Never wait
+/// for a publisher that may itself be waiting on a terminal or pipe.
+pub struct SettingsReader(Catalog);
+
+impl SettingsReader {
+    pub fn try_open(root: &Path) -> Result<Self> {
+        let dir = Catalog::directory_root(root, false)?;
+        dir.try_read_lock()?;
+        Ok(Self(Catalog(dir)))
+    }
+
+    pub fn resolve(&self, name: &str) -> Result<(String, toml::Table)> {
+        let snapshot = self.0.snapshot(name)?;
+        Ok((snapshot.reference(), snapshot.bundle.settings))
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -134,11 +145,15 @@ impl Catalog {
     }
 
     pub(crate) fn locked(root: &Path, create: bool, exclusive: bool) -> Result<Self> {
-        let dir = Dir::open(root)?
-            .walk("profiles", create)?
-            .ok_or(Error::Invalid("no profiles published"))?;
+        let dir = Self::directory_root(root, create)?;
         dir.lock(exclusive)?;
         Ok(Self(dir))
+    }
+
+    fn directory_root(root: &Path, create: bool) -> Result<Dir> {
+        Dir::open(root)?
+            .walk("profiles", create)?
+            .ok_or(Error::Invalid("no profiles published"))
     }
 
     pub(crate) fn directory(&self, name: &str, create: bool) -> Result<Dir> {

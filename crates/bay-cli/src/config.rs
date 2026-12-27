@@ -794,20 +794,28 @@ fn read_preferences(
         .map(toml::Value::try_into)
         .transpose()?
         .unwrap_or_default();
-    let mut pins = Vec::new();
-    for name in &names {
-        let pin = bay_profiles::pin(root, name)?;
-        let settings = bay_profiles::settings(root, &pin)?;
-        require!(
-            settings.keys().all(|k| matches!(
-                k.as_str(),
-                "entry" | "checkpoints" | "network" | "lifecycle" | "updates"
-            )),
-            "profile cannot set workspace identity or access"
-        );
-        note_sources(trace, &pin, &settings);
-        merge(&mut table, settings);
-        pins.push(pin);
+    let mut pins = Vec::with_capacity(names.len());
+    if !names.is_empty() {
+        let catalog =
+            bay_profiles::SettingsReader::try_open(root).map_err(|error| match error {
+                bay_profiles::Error::Io(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    Error::ProfilesBusy
+                }
+                other => Error::Profiles(other),
+            })?;
+        for name in &names {
+            let (pin, settings) = catalog.resolve(name)?;
+            require!(
+                settings.keys().all(|k| matches!(
+                    k.as_str(),
+                    "entry" | "checkpoints" | "network" | "lifecycle" | "updates"
+                )),
+                "profile cannot set workspace identity or access"
+            );
+            note_sources(trace, &pin, &settings);
+            merge(&mut table, settings);
+            pins.push(pin);
+        }
     }
     require!(
         ![

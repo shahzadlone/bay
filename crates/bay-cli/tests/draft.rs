@@ -316,6 +316,10 @@ fn unresolved_guest_record_keeps_host_files_out_of_service() {
     );
     let compact = f.json(&["status", "--compact", "--git", "--json"]);
     assert_eq!(compact["git_state"], "guest_custody");
+    assert!(
+        f.ok(&["status", "--compact", "--git"])
+            .contains("Git: guest holds latest files")
+    );
     assert!(compact["git"].is_null());
     let storage = f.json(&["resources", "demo", "--storage", "--json"]);
     assert!(storage["project"].is_null() && storage["private_home"].is_null());
@@ -735,6 +739,28 @@ fn barrier_observation_is_explicit_and_does_not_repeat_an_old_sample() {
 }
 
 #[test]
+fn compact_text_flags_settings_without_disclosing_the_proposal() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let path = ws.join("bay.toml");
+    let approved = fs::read_to_string(&path).unwrap();
+    for (candidate, expected) in [
+        (format!("{approved}\n# private-marker\n"), "pending"),
+        ("private-marker = [".to_owned(), "unavailable"),
+    ] {
+        fs::write(&path, candidate).unwrap();
+        let status = f.json(&["status", "--compact", "--json"]);
+        assert_eq!(status["attention"], true);
+        assert_eq!(status["settings_review"], expected);
+        let text = f.ok(&["status", "--compact"]);
+        assert!(text.ends_with(&format!(" | settings {expected}")));
+        assert!(!text.contains("private-marker"));
+    }
+    fs::write(path, approved).unwrap();
+    assert!(!f.ok(&["status", "--compact"]).contains("settings"));
+}
+
+#[test]
 fn git_observation_never_labels_a_held_or_recovering_tree_as_current() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -762,6 +788,11 @@ fn git_observation_never_labels_a_held_or_recovering_tree_as_current() {
         assert_eq!(row.get("git_report"), Some(&Value::Null));
         assert!(row["git_observed_at"].is_null());
         assert_eq!(f.json(&compact)["git_state"], "unavailable");
+        let indicator = f.ok(&["status", "--compact", "--git"]);
+        assert!(indicator.ends_with("Git: unknown"));
+        if marker == "updating" {
+            assert!(indicator.contains("settings interrupted"));
+        }
         assert_eq!(f.json(&["list", "--json", "--git"])[0]["git"], "unknown");
         assert_eq!(
             f.json(&["list", "--json", "--git-review"])[0]["git"],
@@ -4220,6 +4251,27 @@ fn observation_requires_a_unique_approved_profile_digest() {
     let sample = f.json(&["catalog", "query", "--json"]);
     assert_eq!(sample["observations"][0]["profiles"]["current"], 2);
     assert!(!sample.to_string().contains(digest(0)));
+    let catalog = fs::File::open(f.root.join("profiles")).unwrap();
+    rustix::fs::flock(
+        &catalog,
+        rustix::fs::FlockOperation::NonBlockingLockExclusive,
+    )
+    .unwrap();
+    std::thread::scope(|scope| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            let text = f.ok(&["status", "--compact"]);
+            let json = f.json(&["status", "--compact", "--json"]);
+            tx.send((text, json)).ok();
+        });
+        let result = rx.recv_timeout(std::time::Duration::from_secs(3));
+        drop(catalog);
+        let (text, json) = result.expect("indicators must not wait for the publisher");
+        assert!(text.ends_with("settings unavailable"));
+        assert_eq!(json["settings_review"], "unavailable");
+        assert_eq!(json["attention"], true);
+        assert!(!json.to_string().contains("first"));
+    });
 }
 
 #[test]

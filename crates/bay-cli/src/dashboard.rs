@@ -52,27 +52,37 @@ pub(crate) fn indicator(
     if structured {
         return actions::output(&indicator_snapshot(root, ws, cfg, git)?);
     }
-    let mut row = local(ws, cfg, true);
-    row["owner"] = cfg.owner.as_str().into();
-    let phase = text(&row, "phase");
-    let observation = git.then(|| git_observation(root, &row));
-    let attention = if phase == "unknown" || exchange_block(ws, cfg, phase).is_some() {
-        " | check status"
-    } else {
-        ""
-    };
-    current(root, &row)?;
+    let status = compact_status(root, ws, cfg, git)?;
     use std::fmt::Write;
     let mut label = crate::clients::tab_label(cfg);
-    write!(label, " | {} | {phase}{attention}", cfg.barrier.kind).unwrap();
-    if let Some((git, _)) = observation {
+    write!(label, " | {} | {}", cfg.barrier.kind, status.phase).unwrap();
+    if status.blocked || status.phase == "unknown" {
+        label.push_str(" | check status");
+    }
+    if status.settings != "current" {
+        write!(label, " | settings {}", status.settings).unwrap();
+    }
+    if git {
+        let git = if status.git_state == "unavailable" {
+            "unknown".into()
+        } else {
+            git_label(status.git).0
+        };
         write!(label, " | Git: {git}").unwrap();
     }
     println!("{label}");
     Ok(())
 }
 
-pub(crate) fn indicator_snapshot(root: &Path, ws: &Path, cfg: &Config, git: bool) -> Result<Value> {
+struct CompactStatus {
+    phase: String,
+    settings: &'static str,
+    blocked: bool,
+    git_state: &'static str,
+    git: Option<bay_core::git::Report>,
+}
+
+fn compact_status(root: &Path, ws: &Path, cfg: &Config, git: bool) -> Result<CompactStatus> {
     let mut row = local(ws, cfg, true);
     row["owner"] = cfg.owner.as_str().into();
     let phase = text(&row, "phase");
@@ -80,15 +90,15 @@ pub(crate) fn indicator_snapshot(root: &Path, ws: &Path, cfg: &Config, git: bool
     let settings = preference_state(root, ws, cfg);
     let guest = phase == "VM custody";
     let (state, report) = if !git {
-        ("not_requested", Value::Null)
+        ("not_requested", None)
     } else if guest {
-        ("guest_custody", Value::Null)
+        ("guest_custody", None)
     } else if phase == "unknown" {
-        ("unavailable", Value::Null)
+        ("unavailable", None)
     } else {
         match git_report(root, &row) {
-            Ok(Some(report)) => ("observed", local_git(&report)?),
-            Ok(None) | Err(_) => ("unavailable", Value::Null),
+            Ok(Some(report)) => ("observed", Some(report)),
+            Ok(None) | Err(_) => ("unavailable", None),
         }
     };
     current(root, &row)?;
@@ -96,6 +106,27 @@ pub(crate) fn indicator_snapshot(root: &Path, ws: &Path, cfg: &Config, git: bool
         crate::machine::present(ws)? == guest,
         "Guest custody changed; refresh status"
     );
+    let Value::String(phase) = row["phase"].take() else {
+        unreachable!("local always emits a string phase")
+    };
+    Ok(CompactStatus {
+        phase,
+        settings,
+        blocked,
+        git_state: state,
+        git: report,
+    })
+}
+
+pub(crate) fn indicator_snapshot(root: &Path, ws: &Path, cfg: &Config, git: bool) -> Result<Value> {
+    let CompactStatus {
+        phase,
+        settings,
+        blocked,
+        git_state: state,
+        git,
+    } = compact_status(root, ws, cfg, git)?;
+    let report = git.as_ref().map(local_git).transpose()?;
     // Only explicitly public indicator fields. The dashboard row and
     // full status include host paths, launch arguments and owner data.
     Ok(json!({

@@ -1,6 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """Verify cooked confirmations in a disposable offline registry."""
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -76,6 +77,31 @@ def exercise(bay, base):
         compact = json.loads(run('status', '--compact', '--json'))
         assert compact['attention'] and compact['settings_review'] == 'unavailable'
         assert 'migration_required' not in compact
+        profile = base / 'preferences.toml'
+        profile.write_text('schema=1\n[settings.checkpoints]\nretain=6\n')
+        digest = run('profile', 'diff', '--channel', 'daily', profile).split()[-1]
+        run('profile', 'publish', '--channel', 'daily', '--approve-scope', digest)
+        original = global_settings.read_bytes()
+        try:
+            global_settings.write_bytes(b'profiles = ["@daily"]\n' + original)
+            catalog = os.open(state / 'profiles', os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(catalog, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                reader, terminal = pty.openpty()
+                try:
+                    os.write(reader, b'open\rexit\r')
+                    refused = subprocess.run([bay], cwd=host, env=env, stdin=terminal, stdout=terminal,
+                                             stderr=subprocess.PIPE, timeout=5)
+                    assert refused.returncode and b'[profiles_busy]' in refused.stderr, refused
+                    assert not (ws / 'control.sock').exists() and (ws / 'bay.lock').read_bytes() == approved
+                finally:
+                    os.close(reader)
+                    os.close(terminal)
+            finally:
+                os.close(catalog)
+            answer([], b'open', b'Approved barrier: process', refusal=b'open cancelled')
+        finally:
+            global_settings.write_bytes(original)
         reader, terminal = pty.openpty()
         try:
             for stale in (False, True):

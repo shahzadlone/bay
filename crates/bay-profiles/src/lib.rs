@@ -15,7 +15,7 @@ mod tests;
 
 use std::io;
 
-pub use catalog::{bundle, follower_files, pin, pin_vm, resolve, settings};
+pub use catalog::{SettingsReader, bundle, follower_files, pin, pin_vm, resolve};
 pub use cli::run;
 pub use home::{
     BeginAdoption, ManagedFile, ProfileKit, Recovery, Repair, RepairInventory, adopt, install,

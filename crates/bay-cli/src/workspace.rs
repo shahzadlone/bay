@@ -1037,7 +1037,8 @@ pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Confi
         "configuration update incomplete; keep stopped and review bay config recover -n"
     );
     let pending = config::pending(root, ws, cfg);
-    if let Err(error @ crate::Error::MigrationRequired(_)) = pending {
+    if let Err(error @ (crate::Error::MigrationRequired(_) | crate::Error::ProfilesBusy)) = pending
+    {
         return Err(error);
     }
     if !io::stderr().is_terminal() || crate::runtime::state(ws) != "stopped" {
