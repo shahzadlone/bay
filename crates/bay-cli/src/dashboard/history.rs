@@ -147,8 +147,10 @@ fn storage(ws: &Path, phase: &str) -> Result<Option<KeyCode>> {
     let gap = if width < 66 { "\r\n   " } else { " " };
     writeln!(
         out,
-        " Undo only: {}{gap}({} receipts)\r",
-        details.undo_only_bytes, details.receipts
+        " Undo only: {}{gap}({} {})\r",
+        details.undo_only_bytes,
+        details.receipts,
+        receipt_noun(details.receipts)
     )?;
     writeln!(
         out,
@@ -600,6 +602,10 @@ fn write_time(out: &mut String, seconds: u64) {
     }
 }
 
+fn receipt_noun(count: usize) -> &'static str {
+    if count == 1 { "receipt" } else { "receipts" }
+}
+
 fn receipts(root: &Path, row: &Value, ws: &Path) -> Result<String> {
     const LIMIT: usize = 20;
     let _guard = crate::runtime::inspect_stopped(ws)?;
@@ -616,7 +622,7 @@ fn receipts(root: &Path, row: &Value, ws: &Path) -> Result<String> {
     } else {
         out.push_str("DRAFT: Undo affects the private project.\n");
     }
-    writeln!(out, "Newest first. Preview checks whether Undo still applies.\nAll {} receipts:\nbay checkpoint receipts --id \\\n{id}", receipts.len()).unwrap();
+    writeln!(out, "Newest first. Preview checks whether Undo still applies.\n{} {} · Full list:\nbay checkpoint receipts --id \\\n{id}", receipts.len(),receipt_noun(receipts.len())).unwrap();
     for receipt in receipts.iter().take(LIMIT) {
         let source = receipt.source.split_once(':');
         let kind = match source {

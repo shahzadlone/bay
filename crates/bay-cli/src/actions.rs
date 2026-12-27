@@ -1408,8 +1408,8 @@ fn reset_summary(
         }
     }
     lines.push(format!(
-        "Retiring {} encoded bytes before new data; actual space freed may differ. Keeping {} restore receipts for extraction only, not in-place Undo.",
-        impact.retiring_bytes, impact.receipts
+        "Retiring {} encoded bytes before new data; actual space freed may differ. Keeping {} restore receipt{} for extraction only, not in-place Undo.",
+        impact.retiring_bytes, impact.receipts, if impact.receipts==1{""}else{"s"}
     ));
     lines.push(
         "Independent backup not verified. Cancel and use bay export first to keep this history."

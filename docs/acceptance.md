@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**BAY-24 · Recovery receipt counts (Partial).** Linux debug
+`39b06d54345f412b70672ff3a4581b9412ff2cf42c3b44792771556d6e035c63`.
+`scripts/rust-palette.py` functions `narrow_recovery`, `history_reset`,
+`narrow_exchange` and `marked_exchange` passed. Restore and Undo showed
+one and two receipts in History, Storage and Reset preview at 60×12
+Live and 78×12 Draft. Apply and Absorb showed one and three planned
+writes. Paired reset regression checked zero receipts.
+
 **W4/X1 · Rename review (Partial).** Linux debug
 `fa1c5759697e990d44ec751a1da1e6a5f2731d2298cf4dccbddfe9d465d64654`.
 `scripts/rust-operator.py` rejected unattended changes, an edit during

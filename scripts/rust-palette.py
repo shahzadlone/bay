@@ -707,7 +707,7 @@ def marked_exchange(bay, base, env, run):
             assert snapshot() == {'keep': b'local\n', 'take': b'incoming\n', 'replace': b'replacement\n'}
             log = receipts()
             assert len(log) == 1 and log[0]['writes'] == 3
-            ui.step(b'e', b'Exchange receipts')
+            ui.step(b'e', b'Exchange receipts', b'3 planned writes')
             ui.step(b'u', b'U confirm')
             ui.step(b'U', b'Undo committed')
             assert snapshot() == before and len(receipts()) == 2
@@ -1144,6 +1144,18 @@ def narrow_recovery(bay, base, env, run):
                 assert str(source).encode() in frame
             ui.step(b'Y', b'Restored path')
             assert item.read_text() == 'original'
+
+            def receipt_views(label):
+                number, noun = label.split()
+                preview = run('checkpoint', 'reset', '--id', ident, '-n')
+                assert b'Keeping ' + number + b' restore ' + noun + b' for extraction' in preview
+                ui.step(b'U', b'History / Receipts', label + b' ' + '· Full list:'.encode())
+                ui.step(ESC, b'BAY / History')
+                storage = ui.step(b's', b'Undo only:', b'(' + label + b')', b'Any key returns')
+                assert all(len(line) < width for line in storage.splitlines())
+                ui.step(ESC, b'BAY / History')
+
+            receipt_views(b'1 receipt')
             history_at(132, 35)
             ui.step(b'uY', b'Cancelled')
             assert item.read_text() == 'original'
@@ -1152,6 +1164,7 @@ def narrow_recovery(bay, base, env, run):
             ui.step(b'Y', b'Undid restore')
             assert item.read_text() == 'edited'
             assert (source / name).read_text() == ('edited' if live else 'original')
+            receipt_views(b'2 receipts')
             ui.step(ESC, QUIT)
         finally:
             ui.abort()
