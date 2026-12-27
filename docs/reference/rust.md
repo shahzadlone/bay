@@ -4198,6 +4198,11 @@ the **not sampled** subset. A failed probe counts for review but was
 sampled. Missing, expired and future observations appear separately;
 zero recent Git issues doesn't clear those gaps.
 
+**Recent profiles** counts members, not channels. A recent observation
+with changed or unavailable followed heads counts once, as does a member
+whose recent observation omitted `--profiles`. The latter also appears
+in **not sampled**. Neither console contacts profile sources for this view.
+
 **Recent recovery** uses `catalog query --recovery-review` on the same
 recent members. For example, `2 for review (1 not sampled)` means one
 missing recovery sample and one sample without a matching full export

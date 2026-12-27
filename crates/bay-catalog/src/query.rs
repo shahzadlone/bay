@@ -204,6 +204,8 @@ pub struct Counts {
     pub recent_git_unsampled: usize,
     pub recent_recovery_review: usize,
     pub recent_recovery_unsampled: usize,
+    pub recent_profile_review: usize,
+    pub recent_profile_unsampled: usize,
 }
 
 impl Coverage {
@@ -230,6 +232,9 @@ impl Coverage {
                     counts.recent_recovery_review +=
                         usize::from(needs_recovery_review(member.recovery.as_ref()));
                     counts.recent_recovery_unsampled += usize::from(member.recovery.is_none());
+                    counts.recent_profile_review +=
+                        usize::from(needs_profile_review(member.profiles.as_ref()));
+                    counts.recent_profile_unsampled += usize::from(member.profiles.is_none());
                     if matches!(member.phase, Some(Phase::Unknown))
                         || member.unapplied_paths.is_none()
                     {
@@ -604,6 +609,10 @@ mod tests {
             &ids[1].to_string(),
             None,
             crate::Samples {
+                profiles: Some(crate::Profiles {
+                    changed: 1,
+                    ..Default::default()
+                }),
                 recovery: Some(crate::Recovery {
                     latest: "origin".into(),
                     protected: "origin".into(),
@@ -627,12 +636,27 @@ mod tests {
             (1, 1)
         );
         assert_eq!(updated.counts(&ids[1..])?.recent_recovery_review, 0);
+        assert_eq!(
+            (
+                counts.recent_profile_review,
+                counts.recent_profile_unsampled
+            ),
+            (2, 1)
+        );
+        assert_eq!(updated.counts(&ids[1..])?.recent_profile_unsampled, 0);
         assert!(report.counts(&[ids[0], ids[0]]).is_err());
         assert!(report.counts(&[Uuid::new_v4()]).is_err());
         let mut historical = report;
         historical.members[0].freshness = Freshness::Expired;
         historical.members[1].freshness = Freshness::Future;
         let counts = historical.counts(&ids)?;
+        assert_eq!(
+            (
+                counts.recent_profile_review,
+                counts.recent_profile_unsampled
+            ),
+            (0, 0)
+        );
         assert_eq!(
             (
                 counts.recent_recovery_review,
