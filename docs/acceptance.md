@@ -6,6 +6,25 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Cold Git and tool reconstruction (Partial).** Linux debug
+`5b87b94cf443788ab263e2acc27cfe56410dd698c2a75fbe91c7575ea2f900af`.
+With a private delegated cgroup, run:
+
+```sh
+systemd-run --user --scope -p Delegate=yes -p MemoryMax=10G -p MemorySwapMax=0 -p TasksMax=2048 \
+  python3 -IB scripts/rust-cold-git.py --bay target/debug/bay
+```
+
+Both a Live original and a Draft survived deletion of the disposable source
+registry and source folder as offline, unbound forks. Checked HEAD, exact
+current index bytes, divergent index and working files at three points,
+ignored and untracked files, private Vim settings, SSH exclusion, absence
+of inherited routes, and inherited and new history. Withholding one tool
+after preview blocked installation. After restoring the pinned bundle and
+removing the transfer media, the two staged ELF fixtures ran at their
+absolute sandbox paths with distinct exit codes. Same machine and host
+toolchain; not an independent device, real harness or conversation test.
+
 **W3 · Selected account withdrawal (Partial).** Debug
 `5b87b94cf443788ab263e2acc27cfe56410dd698c2a75fbe91c7575ea2f900af`.
 Two selected synthetic grants and a third unselected one. After removing

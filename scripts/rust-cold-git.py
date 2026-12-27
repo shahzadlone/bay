@@ -1,0 +1,145 @@
+#!/usr/bin/env -S python3 -IB
+"""Recover mixed Git states after removing the entire synthetic source host."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+def drill(bay, base, live):
+    source, target, disk = (base / name for name in ('source', 'destination', 'media'))
+    for path in (source, target, disk):
+        path.mkdir(mode=0o700)
+    original = source / 'checkout'
+    original.mkdir()
+    host = source
+
+    def run(*argv, cwd=None, refuse=None):
+        env = dict(HOME=str(host), BAY_HOME=str(host / 'registry'), PATH='/usr/bin:/bin',
+                   GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0')
+        result = subprocess.run(argv, cwd=cwd or host, env=env, capture_output=True,
+                                text=True, timeout=20, stdin=subprocess.DEVNULL)
+        if result.returncode != int(refuse is not None) or (refuse and refuse not in result.stderr):
+            raise RuntimeError((argv, result.returncode, result.stderr))
+        return result.stdout.strip()
+
+    def cli(*args, **kwargs):
+        return run(bay, *args, **kwargs)
+
+    def git(path, *args):
+        return run('/usr/bin/git', '-c', 'user.name=Bay', '-c', 'user.email=test@example.invalid',
+                   *args, cwd=path)
+
+    def preview(*args):
+        return json.loads(cli(*args, '-n'))
+
+    def confirm(args, plan, **kwargs):
+        return cli(*args, '--confirm', plan['plan_id'], **kwargs)
+
+    git(original, 'init', '--template=', '-q', '-b', 'main')
+    (original / 'tracked').write_text('beginning')
+    (original / '.gitignore').write_text('cache\n')
+    git(original, 'add', '.')
+    git(original, 'commit', '-qm', 'base')
+    oid = git(original, 'rev-parse', 'HEAD')
+    cli('init')
+    old = cli('enroll', 'project', '--from', original, '--quiesced', '--omp-binary',
+              '/usr/bin/true', '--pi-binary', '/usr/bin/false', '--yes', *(['--live'] if live else []))
+    ws = source / 'registry/workspaces' / old
+    project = original if live else ws / 'project'
+    (ws / 'home/.vimrc').write_text('set number\n')
+    (ws / 'home/.ssh').mkdir()
+    (ws / 'home/.ssh/fixture').write_text('excluded')
+    (project / 'tracked').write_text('checkpoint index')
+    git(project, 'add', 'tracked')
+    (project / 'tracked').write_text('at checkpoint')
+    point = cli('checkpoint', '--id', old)
+    (project / 'tracked').write_text('in index')
+    git(project, 'add', 'tracked')
+    index = (project / '.git/index').read_bytes()
+    (project / 'tracked').write_text('after checkpoint')
+    (project / 'cache').write_bytes(b'ignored\x00')
+    (project / 'notes').write_text('untracked')
+    # Live is offline; a Draft may carry an approval, but its fork must not.
+    cli('policy', 'grant-model', 'synthetic', '--id', old, '--url',
+        'https://example.org/v1/chat/completions', '--model', 'demo', '--ttl', '5m',
+        refuse='grants require a locked Restricted or Balanced Process workspace' if live else None)
+    assert len(json.loads(cli('policy', 'list', '--id', old))) == (0 if live else 1)
+    recipe = cli('recipe', '--id', old)
+    bundle = disk / 'toolkit'
+    export_tools = ('recipe', '--id', old, '--bundle', bundle)
+    review = preview(*export_tools)
+    manifest = review['review']['manifest_sha256']
+    confirm(export_tools, review)
+    key, archive = target / 'recovery.key', disk / 'backup.bay'
+    cli('keygen', key)
+    receipt = json.loads(cli('export', '--id', old, '--key', key, '--out', archive, '--verify'))
+    digest = receipt['backup_sha256']
+    assert digest == hashlib.sha256(archive.read_bytes()).hexdigest()
+    host = target
+    shutil.rmtree(source)
+    check = ('tool', 'verify', '--bundle', bundle, '--sha256', manifest)
+    assert json.loads(cli(*check))['verified_artifacts'] == 2
+    assert not (host / 'registry').exists()
+    cli('init')
+    fork = ('fork', 'recovered', '--key', key, archive, '--sha256', digest)
+    new = confirm(fork, preview(*fork))
+    assert new != old
+    ws = host / 'registry/workspaces' / new
+    project = ws / 'project'
+    assert (project / '.git/index').read_bytes() == index
+    assert git(project, 'rev-parse', 'HEAD') == oid
+    assert git(project, 'show', ':tracked') == 'in index'
+    assert (project / 'tracked').read_text() == 'after checkpoint'
+    assert (project / 'notes').read_text() == 'untracked'
+    assert (project / 'cache').read_bytes() == b'ignored\x00'
+    assert (ws / 'home/.vimrc').read_text() == 'set number\n'
+    assert not (ws / 'home/.ssh/fixture').exists()
+    plan = json.loads(cli('plan', new, '--git'))
+    assert plan['mode'] == 'copy' and plan['binding'] is None and plan['network'] == 'off'
+    assert plan['git_report']['dirty'] == 2 and plan['entry_kind'] == 'shell'
+    assert json.loads(cli('policy', 'list', '--id', new)) == []
+    assert json.loads(cli('ancestry', '--id', new, '--verify'))['verified_points'] == 2
+    for saved, expected in [('origin', 'beginning'), (point, 'at checkpoint')]:
+        out = host / saved
+        out.mkdir(mode=0o700)
+        cli('ancestry', '--id', new, saved, '--out', out)
+        assert (out / 'tracked').read_text() == expected
+        assert git(out, 'show', ':tracked') == ('beginning' if saved == 'origin' else 'checkpoint index')
+    install = ('recipe', '--id', new, '--install', bundle / 'tools.toml', '--artifacts',
+               bundle, '--manifest-sha256', manifest)
+    plan = preview(*install)
+    obj = bundle / review['review']['recipe']['tools']['omp']
+    obj.rename(disk / 'held')
+    confirm(install, plan, refuse='os error 2')
+    assert not (ws / 'tools/omp').exists()
+    (disk / 'held').rename(obj)
+    confirm(install, preview(*install))
+    assert cli('recipe', '--id', new) == recipe
+    shutil.rmtree(disk)
+    cli('exec', new, '--', '/bin/sh', '-ec',
+        '/opt/bay/bin/omp; if /opt/bay/bin/pi; then exit 2; else test $? = 1; fi')
+    assert json.loads(cli('status', new, '--json'))['phase'] == 'stopped'
+    cli('checkpoint', 'verify', '--all', '--id', new)
+    cli('ancestry', '--verify', '--id', new)
+    print('Live' if live else 'Draft', '→ offline Draft: Git index, worktree, home, history and tools passed')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bay', type=Path, default=Path('target/debug/bay'))
+    bay = parser.parse_args().bay.resolve(strict=True)
+    if not __debug__:
+        raise RuntimeError('assertions required')
+    os.umask(0o077)
+    for live in (False, True):
+        with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-cold-git-') as path:
+            drill(bay, Path(path), live)
+
+
+if __name__ == '__main__':
+    main()
