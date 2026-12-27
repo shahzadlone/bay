@@ -6,6 +6,8 @@ pub(crate) type Result<T, E = Error> = std::result::Result<T, E>;
 pub(crate) enum Error {
     #[error("{0}")]
     Refused(String),
+    #[error("Operator start approval required. Use a trusted interactive host terminal.")]
+    OperatorRequired,
     #[error(
         "Barrier or image differs from approval. Refresh cannot switch it. Inspect privately: bay config explain barrier --id {0}. Restore any pending local edits before using bay migrate."
     )]

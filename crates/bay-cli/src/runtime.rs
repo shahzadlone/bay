@@ -358,12 +358,17 @@ pub(crate) fn preflight(cfg: &Config, usr: Option<&Path>) -> Result<()> {
     }
     Ok(())
 }
-pub(crate) fn prepare(ws: &Path, cfg: &Config) -> Result<(Scope, Option<bay_broker::Broker>)> {
+pub(crate) fn prepare(
+    ws: &Path,
+    cfg: &Config,
+    start: crate::operator::Start<'_>,
+) -> Result<(Scope, Option<bay_broker::Broker>)> {
     require!(
         !cfg.barrier.private_kernel(),
         "refusing to run a microVM Draft under process isolation"
     );
     require_custody(ws)?;
+    crate::operator::admit(ws, cfg, start)?;
     bay_history::verify_protected(ws)?;
     if cfg.workspace.exchange {
         bay_reconcile::ensure_ready(ws)?;
@@ -417,7 +422,7 @@ pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
     })?;
     let active = config::load(ws.parent().unwrap().parent().unwrap(), ws)?;
     require!(&active == cfg, "workspace settings changed; retry");
-    let (scope, broker) = prepare(ws, cfg)?;
+    let (scope, broker) = prepare(ws, cfg, crate::operator::Start::Batch(argv))?;
     if cfg.checkpoints.open() {
         crate::sealed::automatic::save(ws, cfg, "open", None, None)?;
     }
@@ -495,7 +500,15 @@ fn launch(ws: &Path, cfg: &Config, pin: &str, fresh: bool) -> Result<UnixStream>
     let mut proc = cmd.spawn()?;
     drop(cmd);
     parent.set_read_timeout(Some(Duration::from_secs(60)))?;
-    let msg = message(&mut parent)?;
+    let mut msg = message(&mut parent)?;
+    if let Some(text) = msg.strip_prefix("approve ") {
+        if let Err(e) = crate::operator::respond(&mut parent, text) {
+            drop(parent);
+            let _ = proc.wait();
+            return Err(e);
+        }
+        msg = message(&mut parent)?;
+    }
     if msg != "ready" {
         let _ = proc.wait();
         if !fresh {
@@ -1684,7 +1697,7 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         env::var("BAY_LAUNCH_PIN").ok().as_ref() == Some(&launch_pin),
         "workspace settings changed; review again"
     );
-    let (scope, broker) = prepare(ws, &cfg)?;
+    let (scope, broker) = prepare(ws, &cfg, crate::operator::Start::Supervisor)?;
     stop::announce(ws, scope.epoch)?;
     let sock = endpoint(&lock.workspace);
     let listener = UnixListener::bind(&sock)?;

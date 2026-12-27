@@ -97,6 +97,37 @@ impl Pipe {
     }
 }
 #[test]
+fn gated_controller_refuses_new_batch_but_keeps_the_denial_receipt() {
+    use ed25519_dalek::{SigningKey, pkcs8::EncodePublicKey};
+    use std::os::unix::fs::PermissionsExt;
+    let host = Host::new();
+    let mut pipe = host.connect();
+    let target = pipe.inspect(host.id);
+    let ws = host.workspace();
+    let gate = ws
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("operator-start.pem");
+    let pem = SigningKey::from_bytes(&[21; 32])
+        .verifying_key()
+        .to_public_key_pem(Default::default())
+        .unwrap();
+    fs::write(&gate, pem).unwrap();
+    fs::set_permissions(&gate, fs::Permissions::from_mode(0o600)).unwrap();
+    let id = Uuid::new_v4();
+    let run = || exec(&target, id, "echo wrong > marker", 3000);
+    let (reply, out, err) = pipe.call(run(), &[]);
+    assert_eq!(reply.state, State::PolicyDenied);
+    assert!(out.is_empty() && err.is_empty());
+    fs::remove_file(gate).unwrap();
+    let (reply, _, _) = pipe.call(run(), &[]);
+    assert!(reply.replay && reply.state == State::PolicyDenied);
+    assert!(!ws.join("project/marker").exists());
+}
+
+#[test]
 fn batch_refuses_unsettled_custody_before_read_or_mutation() {
     let host = Host::new();
     let mut pipe = host.connect();

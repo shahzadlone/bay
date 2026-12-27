@@ -1,0 +1,202 @@
+//! Optional registry-local admission, independent of project configuration.
+//! The controller creates the challenge under the writer lock. Only the
+//! trusted host client sees the prompt. No signature is saved for later use.
+use crate::{
+    Error, Result,
+    config::{self, Config},
+    store, workspace,
+};
+use ed25519_dalek::{Signature, VerifyingKey, pkcs8::DecodePublicKey};
+use rustix::time::{ClockId, clock_gettime};
+use std::{
+    io::{self, IsTerminal, Read, Write},
+    os::fd::AsFd,
+    os::unix::net::UnixStream,
+    path::Path,
+};
+use uuid::Uuid;
+
+const TTL: u64 = 90;
+const FILE: &str = "operator-start.pem";
+const DENIED: &str = "Operator start approval required. Use a trusted interactive host terminal.";
+
+fn key(root: &Path) -> Result<Option<VerifyingKey>> {
+    let path = root.join(FILE);
+    if !workspace::present(&path)? {
+        return Ok(None);
+    }
+    let pem = store::read(&path)?;
+    let public = VerifyingKey::from_public_key_pem(&pem).map_err(|_| {
+        Error::Refused("Invalid operator-start.pem; expected an Ed25519 public key".into())
+    })?;
+    require!(!public.is_weak(), "Invalid operator start key");
+    Ok(Some(public))
+}
+
+fn now() -> u64 {
+    clock_gettime(ClockId::Boottime).tv_sec as u64
+}
+
+fn challenge(cfg: &Config, action: &str, digest: &str, public: &VerifyingKey) -> Result<String> {
+    let uid = rustix::process::getuid().as_raw();
+    let revision = config::digest(&(cfg, public.as_bytes()))?;
+    Ok(format!(
+        "bay-start-v1:{uid}:{}:{}:{revision}:{action}:{digest}:{}",
+        cfg.id,
+        cfg.generation,
+        Uuid::new_v4()
+    ))
+}
+
+fn verify(public: &VerifyingKey, text: &str, answer: &str, issued: u64, at: u64) -> Result<()> {
+    require!(
+        at >= issued && at - issued < TTL,
+        "Operator approval expired. Start again."
+    );
+    let invalid = || Error::Refused("Invalid operator start signature; nothing started".into());
+    require!(
+        answer.len() == 128 && answer.bytes().all(|b| b.is_ascii_hexdigit()),
+        "Expected one Ed25519 signature as 128 hex digits"
+    );
+    let mut raw = [0; 64];
+    for (i, byte) in raw.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&answer[2 * i..2 * i + 2], 16).map_err(|_| invalid())?;
+    }
+    public
+        .verify_strict(text.as_bytes(), &Signature::from_bytes(&raw))
+        .map_err(|_| invalid())
+}
+
+fn readable(input: &impl AsFd, issued: u64) -> Result<()> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let mut fds = [PollFd::new(input, PollFlags::IN)];
+    // ppoll deadlines use monotonic time. Recheck boot time across suspend.
+    let timeout = Timespec {
+        tv_sec: 1,
+        tv_nsec: 0,
+    };
+    loop {
+        require!(
+            now().saturating_sub(issued) < TTL,
+            "Operator approval timed out"
+        );
+        if poll(&mut fds, Some(&timeout)).map_err(io::Error::from)? != 0 {
+            return Ok(());
+        }
+    }
+}
+
+fn prompt(text: &str) -> Result<String> {
+    require!(
+        io::stdin().is_terminal() && io::stderr().is_terminal(),
+        "{DENIED}"
+    );
+    require!(
+        text.starts_with("bay-start-v1:")
+            && text.len() < 512
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-:".contains(&b)),
+        "Invalid controller challenge"
+    );
+    writeln!(
+        io::stderr().lock(),
+        "Bay · Operator start approval · sign this exact line without a newline within {TTL}s\n{text}\nSignature (hex), Enter cancels:"
+    )?;
+    let stdin = io::stdin();
+    let mode = rustix::termios::tcgetattr(&stdin).map_err(io::Error::from)?;
+    require!(
+        mode.local_modes
+            .contains(rustix::termios::LocalModes::ICANON),
+        "Operator approval requires a line-mode terminal"
+    );
+    readable(&stdin, now())?;
+    // In canonical mode a partial line delivered by Ctrl-D cancels. Never
+    // follow it with another blocking read while holding the writer lock.
+    let mut bytes = [0u8; 130];
+    let count = rustix::io::read(&stdin, &mut bytes[..]).map_err(io::Error::from)?;
+    require!(
+        count == 129 && bytes[128] == b'\n' && bytes[..128].iter().all(u8::is_ascii_hexdigit),
+        "Operator approval cancelled or incomplete"
+    );
+    Ok(std::str::from_utf8(&bytes[..128]).unwrap().to_owned())
+}
+
+pub(crate) fn respond(socket: &mut UnixStream, text: &str) -> Result<()> {
+    let answer = prompt(text)?;
+    writeln!(socket, "{answer}")?;
+    Ok(())
+}
+
+pub(crate) enum Start<'a> {
+    Supervisor,
+    Batch(&'a [String]),
+    Unattended,
+}
+
+pub(crate) fn admit(ws: &Path, cfg: &Config, start: Start<'_>) -> Result<()> {
+    let root = ws.parent().unwrap().parent().unwrap();
+    let Some(public) = key(root)? else {
+        return Ok(());
+    };
+    let issued = now();
+    let (challenge, answer) = match start {
+        Start::Unattended => return Err(Error::OperatorRequired),
+        Start::Batch(argv) => {
+            let text = challenge(cfg, "exec", &config::digest(&argv)?, &public)?;
+            let answer = prompt(&text)?;
+            (text, answer)
+        }
+        Start::Supervisor => {
+            let text = challenge(cfg, "supervisor", &config::digest(cfg)?, &public)?;
+            let mut socket =
+                UnixStream::from(rustix::io::dup(io::stdout()).map_err(io::Error::from)?);
+            writeln!(socket, "approve {text}")?;
+            let mut answer = [0; 129];
+            let mut read = 0;
+            while read < answer.len() {
+                readable(&socket, issued)?;
+                let count = socket.read(&mut answer[read..])?;
+                require!(count > 0, "Operator cancelled start");
+                read += count;
+            }
+            require!(answer[128] == b'\n', "Invalid operator approval");
+            (
+                text,
+                String::from_utf8(answer[..128].to_vec())
+                    .map_err(|_| Error::Refused(DENIED.into()))?,
+            )
+        }
+    };
+    verify(&public, &challenge, &answer, issued, now())?;
+    require!(
+        key(root)? == Some(public) && config::load(root, ws)? == *cfg,
+        "Start policy changed. Review again."
+    );
+    crate::runtime::require_custody(ws)
+}
+
+pub(crate) fn vm(root: &Path) -> Result<()> {
+    require!(
+        key(root)?.is_none(),
+        "VM startup unavailable under operator start approval. Stop and recovery remain available."
+    );
+    Ok(())
+}
+
+#[test]
+fn signatures_are_single_challenge_and_expire_across_suspend() -> Result<()> {
+    use ed25519_dalek::{Signer, SigningKey};
+    let private = SigningKey::from_bytes(&[17; 32]);
+    let public = private.verifying_key();
+    use std::fmt::Write;
+    let mut sig = String::new();
+    for byte in private.sign(b"one").to_bytes() {
+        write!(sig, "{byte:02x}").unwrap();
+    }
+    verify(&public, "one", &sig, 1, 90)?;
+    assert!(verify(&public, "one", &sig, 1, 91).is_err());
+    assert!(verify(&public, "one", &sig, 2, 1).is_err());
+    assert!(verify(&public, "two", &sig, 1, 1).is_err());
+    Ok(())
+}

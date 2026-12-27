@@ -958,7 +958,14 @@ impl Job<'_> {
         record: &mut Receipt,
         response: &mut Response,
     ) -> Result<()> {
-        let (scope, broker) = runtime::prepare(self.ws, self.cfg)?;
+        let (scope, broker) =
+            match runtime::prepare(self.ws, self.cfg, crate::operator::Start::Unattended) {
+                Err(crate::Error::OperatorRequired) => {
+                    record.state = State::PolicyDenied;
+                    return Ok(());
+                }
+                other => other?,
+            };
         store::put(
             &journal(self.ws, self.operation).join("scope-epoch"),
             scope.epoch.to_string().as_bytes(),

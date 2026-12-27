@@ -1,0 +1,123 @@
+#!/usr/bin/env -S python3 -I
+"""Exercise cold admission with disposable keys, a real PTY and no personal registry."""
+import argparse
+import os
+from pathlib import Path
+import pty
+import select
+import subprocess
+import tempfile
+import time
+
+
+def exercise(bay, base):
+    root = base / 'state'
+    env = dict(BAY_HOME=str(root), HOME=str(base), PATH='/usr/bin:/bin', TERM='xterm')
+
+    def run(*args, ok=True):
+        proc = subprocess.run([bay, *args], env=env, cwd=base, stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=10)
+        assert (proc.returncode == 0) == ok, (args, proc.stdout, proc.stderr)
+        return (proc.stdout if ok else proc.stderr).strip().decode()
+
+    def openssl(*args):
+        return subprocess.check_output(['/usr/bin/openssl', *args], cwd=base, env=env, timeout=5)
+
+    run('init')
+    ident = run('enroll', 'isolated', '--empty', '--network', 'off', '--yes')
+    ws = root / 'workspaces' / ident
+    gate = root / 'operator-start.pem'
+    for name in ['operator', 'second']:
+        openssl('genpkey', '-algorithm', 'Ed25519', '-out', name)
+    public = openssl('pkey', '-in', 'operator', '-pubout')
+    other = openssl('pkey', '-in', 'second', '-pubout')
+    gate.symlink_to(base / 'absent')
+    run('start', ident, ok=False)
+    gate.unlink()
+    gate.write_bytes(b'incomplete')
+    run('start', ident, ok=False)
+    gate.write_bytes(public)
+    gate.chmod(0o644)
+    run('start', ident, ok=False)
+    gate.chmod(0o600)
+    batch = ['exec', '--id', ident, '--', '/bin/sh', '-c', 'printf ok >> marker']
+    for args in [('start', ident), batch]:
+        assert 'interactive host terminal' in run(*args, ok=False)
+    assert not (ws / 'scope').exists()
+    old = None
+
+    def interactive(args, case):
+        nonlocal old
+        master, slave = pty.openpty()
+        proc = subprocess.Popen([bay, *args], cwd=base, env=env, stdin=slave, stdout=slave, stderr=slave)
+        data = bytearray()
+
+        def wait(text):
+            until = time.monotonic() + 10
+            while text not in data:
+                left = until - time.monotonic()
+                assert left > 0 and select.select([master], [], [], left)[0], (case, data[-500:])
+                data.extend(os.read(master, 4096))
+        try:
+            if case != 'warm':
+                wait(b'Signature (hex)')
+                text = next(line for line in data.splitlines() if line.startswith(b'bay-start-v1:'))
+                assert ident.encode() in text and (b':exec:' if args == batch else b':supervisor:') in text
+                (base / 'message').write_bytes(text)
+                secret = 'second' if case == 'wrong' else 'operator'
+                signature = openssl('pkeyutl', '-sign', '-rawin', '-inkey', secret, '-in', 'message').hex().encode()
+                if case == 'swap':
+                    gate.write_bytes(other)
+                if case == 'replay':
+                    assert old and old != signature
+                    signature = old
+                if case == 'cancel':
+                    signature = b''
+                os.write(master, b'1234\x04' if case == 'partial' else signature + b'\n')
+                old = signature
+            if case in ('attach', 'warm'):
+                wait(b'Ctrl-]')
+                assert (b'Signature (hex)' in data) == (case == 'attach')
+                os.write(master, b'echo PROOF=$((5+6))\r')
+                wait(b'PROOF=11')
+                os.write(master, b'\x1d')
+            assert proc.wait(10) == (0 if case in ('ok', 'attach', 'warm') else 1), (case, data[-500:])
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            os.close(master)
+            os.close(slave)
+            gate.write_bytes(public)
+    try:
+        interactive(batch, 'partial')
+        interactive(['start', ident], 'partial')
+        assert not (ws / 'project/marker').exists()
+        for case in ['wrong', 'swap', 'cancel']:
+            interactive(['start', ident], case)
+            assert not (ws / 'scope').exists()
+        interactive(['open', ident], 'attach')
+        interactive(['open', ident], 'warm')
+        run('stop', ident)
+        interactive(['start', ident], 'replay')
+        interactive(['start', ident], 'ok')
+        run('stop', ident)
+        interactive(batch, 'replay')
+        assert not (ws / 'project/marker').exists()
+        interactive(batch, 'ok')
+        assert (ws / 'project/marker').read_bytes() == b'ok'
+        print('Operator gate: key safety, unattended refusal, cancellation, key change, cold Open, warm rejoin, Stop, replay and exec passed')
+    finally:
+        if (ws / 'control.sock').exists():
+            run('emergency-stop', ident)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bay', type=Path, required=True)
+    args = parser.parse_args()
+    if not __debug__ or os.getuid() == 0:
+        raise SystemExit('run as an unprivileged user without -O')
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-operator-') as tmp:
+        exercise(args.bay.resolve(strict=True), Path(tmp))

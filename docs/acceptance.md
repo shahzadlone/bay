@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Optional cold-start signature (Partial).** Linux debug
+`4e687d1cdc8785eeee3acf6cf8c3289702b23270d8de655ff517513316e7f2a5`.
+`scripts/rust-operator.py` used separate disposable OpenSSL Ed25519 keys
+and a real Process PTY. Cold launch, warm rejoin, Stop and signed exec
+worked. Broken and changed public files, wrong key, replay, redirected
+input, cancellation and partial Ctrl-D did not start work. Two unit
+checks (including simulated expiry) and three adapter tests passed,
+including denial replay. No hardware-presence, independent controller,
+policy-change authorization, second machine or VM admission claim.
+
 **D2/D4 · Lost last-writer Stop reply (Partial).** Linux x86-64 debug
 `39b2252acb7ea88ab1c9907d300def86d8e0ad544f5d5b98719281bcd3bf8783`.
 `scripts/rust-stop-race.py` interrupted the writer's real decision

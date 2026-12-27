@@ -4,6 +4,53 @@ Start with a **disposable, synthetic project**. This is a separate binary from t
 
 **Before opening a terminal:** [choose the operator account](../operator-boundaries.md#before-opening-a-rust-bay-from-herdr). Keep the registry, keys, originals and trusted terminal under that account. If you still run unconfined agents, keep them under a separate low-authority login and separate desktop session or on another machine. A different `BAY_HOME` is for organizing state, not isolating same-UID programs.
 
+### Require a separate start signature (optional, Rust registry)
+
+With **all Bays stopped**, install an Ed25519 **public** key as a private,
+single-link regular file `$BAY_HOME/operator-start.pem` (mode `0600`).
+Only do this in a dedicated Rust registry. Keep the private key on the
+separate trusted signer. Do not use a production identity in a rehearsal.
+
+```sh
+# Trusted signer only. Protect the key and choose a passphrase at the prompt.
+umask 077
+openssl genpkey -algorithm Ed25519 -aes-256-cbc -out operator.key
+openssl pkey -in operator.key -pubout -out operator.pub
+# Transfer just operator.pub to the trusted Bay operator, then on the Bay host:
+install -m 600 operator.pub "$BAY_HOME/operator-start.pem"
+bay start --id "$workspace_uuid"
+```
+
+Check the challenge on the trusted host. It names the Linux UID, workspace
+UUID, generation, settings and key digest, action, launch digest and one-use
+nonce. `supervisor` authorizes a run under that configuration, **not** an
+individual entry, shell or command within it. `exec` binds the exact argument
+array by digest. Only sign launches you initiated and independently checked.
+On the signer, copy the single `bay-start-v1:…` line into `read`:
+
+```sh
+IFS= read -r challenge
+printf %s "$challenge" > request
+openssl pkeyutl -sign -rawin -inkey operator.key -in request | od -An -v -tx1 | tr -d ' \n'
+printf '\n'
+```
+
+Return only the 128 hex digits to the original terminal within 90 seconds.
+Empty Enter cancels. A new attempt needs a new signature. Stop and revoke
+do not require one. Warm joins do not reauthenticate. Process, Container
+and gVisor use this gate. Without a trusted line-mode terminal, cold starts
+fail. Adapter and Trial execution, VM starts, VM reentry and migration
+qualification boots are refused under this policy. Stop and VM recovery
+can still use a maintenance boot. This is not a gate on file operations,
+cloning, configuration edits, standalone tools or legacy Go VMs.
+
+**Trust boundary:** possession of the key is not proof of a human touch.
+This is an extra check for a trusted host account, not protection from an
+unrestricted same-UID process. The registry owner can remove or replace the
+public file while stopped. An absent file means no gate; a broken file
+refuses starts. Keep an independent copy and reinstall before opening
+restored work in another registry. No start signature is persisted.
+
 ### Which executable do I need?
 
 `bay --help` lists commands. `bay help checkpoint` or `bay checkpoint -h`

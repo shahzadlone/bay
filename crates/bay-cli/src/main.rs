@@ -19,6 +19,7 @@ mod machine;
 mod migration;
 mod mux;
 mod opening;
+mod operator;
 mod portable;
 mod qemu;
 mod recipe;

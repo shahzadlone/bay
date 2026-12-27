@@ -186,6 +186,7 @@ pub(crate) fn qualify(
     cfg: &Config,
     target: &config::Barrier,
 ) -> Result<()> {
+    crate::operator::vm(root)?;
     create(root, ws, cfg, target, true).map(drop)
 }
 
@@ -291,6 +292,7 @@ pub(crate) fn handle(
     let guard = store::lock(ws)?;
     if !matches!(args[0].as_str(), "stop" | "emergency-stop") {
         crate::runtime::require_custody(ws)?;
+        crate::operator::vm(root)?;
     }
     crate::migration::recover(ws)?;
     let cfg = config::load(root, ws)?;

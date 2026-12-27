@@ -26,11 +26,12 @@ bay-catalog = { path = "../bay-catalog" }
 bay-msb = { path = "../bay-msb" }
 bay-transfer = { path = "../bay-transfer" }
 clap.workspace = true
+ed25519-dalek = { version = "2.2", features = ["pem", "pkcs8"] }
 libc.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
-rustix = {workspace = true, features=["net", "time"]}
+rustix = {workspace = true, features=["event", "net", "time"]}
 bay-terminal = { path = "../bay-terminal" }
 tempfile.workspace = true
 thiserror.workspace = true
