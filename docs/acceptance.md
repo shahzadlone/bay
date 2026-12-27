@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Broker journal interruptions (Partial).** Linux x86-64 debug
+`1f3d09c42e8c0786f4739ca83273f3cc2bfba0b4bf2effaccc307edfd8caa441`.
+`rust-settings-crash.py --broker` passed five cuts: displacement during
+intent and completion syncs, disappearance between them, failed directory
+sync on a nonempty journal and an equal-length edit at write return.
+The two post-publication cuts left a saved grant; the other three did
+not. Thirteen broker and CLI tests covered interleaved completions,
+copied or edited intents, full logs, old readers and scoped withdrawal.
+These are local observations, not independent provider receipts.
+
 **X4 · Stalled child IPC (Partial).** Placement lab
 `6d077fa9b41aa9c8e719be4422a8271c5ec10b763d48fed9dc1f3cfac27beacf`.
 Ten tests passed, including a partial reply held open, a truncated reply

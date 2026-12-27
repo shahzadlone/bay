@@ -307,14 +307,47 @@ mod tests {
         let id = Uuid::new_v4();
         let log = crate::audit::Audit::new(ws, id, 1, &"a".repeat(64), true);
         let request = Uuid::new_v4();
-        let scope = Some(("chat", "model.chat", 100));
-        log.record(request, "use-intent", scope).unwrap();
+        let scope = ("chat", "model.chat", 100);
+        let intent = log.begin(request, scope).unwrap();
         let pending = Journal::read(ws).unwrap();
         assert_eq!(pending.rows(ws, id).unwrap()[0].outcome, "unknown");
-        log.record(request, "accepted", scope).unwrap();
+        log.complete(intent, "accepted", scope).unwrap();
         assert!(matches!(pending.rows(ws, id), Err(Error::Audit)));
         let current = Journal::read(ws).unwrap();
         assert_eq!(current.rows(ws, id).unwrap()[0].outcome, "accepted");
+    }
+
+    #[test]
+    fn completions_allow_interleaving_but_never_follow_copied_or_changed_intents() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let id = Uuid::new_v4();
+        let log = crate::audit::Audit::new(ws, id, 1, &"a".repeat(64), true);
+        let scope = ("chat", "model.chat", 100);
+        let start = || log.begin(Uuid::new_v4(), scope).unwrap();
+        let first = start();
+        let second = start();
+        log.complete(second, "accepted", scope).unwrap();
+        log.complete(first, "rejected", scope).unwrap();
+        let path = ws.join("broker-audit.jsonl");
+        let pending = start();
+        let original = ws.join("original");
+        std::fs::rename(&path, &original).unwrap();
+        std::fs::copy(&original, &path).unwrap();
+        assert!(log.complete(pending, "accepted", scope).is_err());
+        let current = Journal::read(ws).unwrap();
+        let rows = current.rows(ws, id).unwrap();
+        assert_eq!(rows[0].outcome, "rejected");
+        assert_eq!(rows[1].outcome, "accepted");
+        assert_eq!(rows[2].outcome, "unknown");
+        let changed = start();
+        let data = std::fs::read_to_string(&path).unwrap();
+        let pos = data.rfind("chat\"").unwrap();
+        let mut bytes = data.into_bytes();
+        bytes[pos..pos + 4].copy_from_slice(b"swap");
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(log.complete(changed, "accepted", scope).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
     }
 
     #[test]

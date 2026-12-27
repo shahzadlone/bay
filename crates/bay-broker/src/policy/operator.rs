@@ -812,8 +812,8 @@ fn grant(ws: &Path, command: Command) -> Result<()> {
     config.revision = Some(config.digest()?);
     let audit = config.audit(ws, false).ok_or(Error::Audit)?;
     let correlation = Uuid::new_v4();
-    let scope = config.grants.last().map(Grant::scope);
-    audit.record(correlation, "approval-intent", scope)?;
+    let scope = config.grants.last().ok_or(Error::Denied)?.scope();
+    let intent = audit.begin(correlation, scope)?;
     available(ws)?;
     verify(
         active.source.unchanged(),
@@ -824,7 +824,7 @@ fn grant(ws: &Path, command: Command) -> Result<()> {
         other => other,
     })?;
     audit
-        .record(correlation, "approved", scope)
+        .complete(intent, "approved", scope)
         .map_err(|_| Error::GrantAudit(correlation))
 }
 

@@ -2251,6 +2251,13 @@ check its audit and `bay policy list` to inspect current authority.
 `withdrawal committed` means the route was withdrawn despite an incomplete
 or unconfirmed journal entry. Neither diagnostic implies provider-side
 revocation. A failed intent write blocks a new grant before publication.
+Bay checks that the same private journal is still present after syncing
+the record and its directory, including on later appends. If a journal
+was moved during an approval, preserve both the displaced file and any
+new journal. Don't overwrite either to make a missing outcome disappear.
+An approval or request completion must find its exact intent in the
+original journal. Other operations may append in between. A copied
+journal cannot receive that completion even if the bytes match.
 
 `bay policy audit --capacity --id UUID` checks the same records without printing routes. JSON reports decision and unresolved counts and bytes used and remaining under the journal's 16 MiB limit. `absent` means no journal, `normal` means more than 2 MiB remain, `low` means 1 KiB to 2 MiB remain, and `exhausted` means less than one maximum-size entry (1 KiB) remains. Smaller entries may still fit. This is not free disk space or a guarantee another request will fit: one operation may need multiple entries. If the broker cannot record intent it refuses the operation. If it cannot record completion, check the provider before retrying. Inspection never rotates, deletes or repairs records.
 

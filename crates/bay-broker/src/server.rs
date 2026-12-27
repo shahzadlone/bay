@@ -275,11 +275,9 @@ impl Session {
         } else {
             route.service.operation()
         };
-        let scope = Some((name, operation, route.lease.expires));
+        let scope = (name, operation, route.lease.expires);
         let intent = if let Some(audit) = &policy.audit {
-            let id = Uuid::new_v4();
-            audit.record(id, "use-intent", scope)?;
-            Some((audit, id))
+            Some((audit, audit.begin(Uuid::new_v4(), scope)?))
         } else {
             None
         };
@@ -307,9 +305,9 @@ impl Session {
                 Ok(_) => package(response.into_body(), digest).await,
                 Err(e) => Err(e),
             };
-            if let Some((audit, id)) = intent {
-                audit.record(
-                    id,
+            if let Some((audit, pending)) = intent {
+                audit.complete(
+                    pending,
                     if result.is_ok() {
                         "accepted"
                     } else {
@@ -323,13 +321,13 @@ impl Session {
             }
             return result;
         }
-        if let Some((audit, id)) = intent {
+        if let Some((audit, pending)) = intent {
             let result = if content_type.is_ok() {
                 "accepted"
             } else {
                 "rejected"
             };
-            audit.record(id, result, scope)?;
+            audit.complete(pending, result, scope)?;
         }
         let content_type = content_type?;
         if self.revoked(policy) {

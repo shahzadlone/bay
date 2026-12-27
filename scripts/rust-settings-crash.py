@@ -347,6 +347,91 @@ def journal_fixture(bay, base):
     return env, run, wid, ws, session
 
 
+def broker_sync_cut(bay, base, phase):
+    root = base / 'registry'
+    env = dict(HOME=str(base), BAY_HOME=str(root), PATH='/usr/bin:/bin', LC_ALL='C', DEBUGINFOD_URLS='')
+
+    def run(*args):
+        return subprocess.check_output([bay, *args], cwd=base, env=env, text=True,
+                                       stderr=subprocess.PIPE, timeout=10).strip()
+
+    run('init')
+    wid = run('enroll', 'audit', '--empty', '--network', 'balanced', '--yes')
+    ws = root / 'workspaces' / wid
+    journal = ws / 'broker-audit.jsonl'
+    grant = ['policy', 'grant-model', 'local', '--id', wid, '--model', 'demo',
+             '--url', 'https://example.org/v1/chat/completions', '--ttl', '5m']
+    if phase == 'retry':
+        run(*grant)
+        run('policy', 'revoke', 'local', '--id', wid)
+    script = base / 'audit.gdb'
+    script.write_text(f'''set confirm off
+set disable-randomization off
+set language c
+set $appends = 0
+catch syscall fdatasync fsync write
+commands
+silent
+if ($rax == -38 && $orig_rax != 1) || ($orig_rax == 1 && $rax > 0 && {int(phase == 'bytes')})
+  python
+import os, gdb
+pid = gdb.selected_inferior().pid
+fd = int(gdb.parse_and_eval('$rdi'))
+path = os.readlink('/proc/%d/fd/%d' % (pid, fd))
+journal = {str(journal)!r}
+count = int(gdb.parse_and_eval('$appends')) + int(path == journal)
+gdb.set_convenience_variable('appends', count)
+match = path == {str(ws)!r} and count == {2 if phase == 'completion' else 1}
+if {phase == 'between'!r}:
+    match = path == {str(ws)!r} and count == 1 and os.path.exists({str(ws / 'broker.json')!r})
+    if match:
+        os.rename(journal, 'displaced')
+elif {phase == 'bytes'!r}:
+    match = path == journal and int(gdb.parse_and_eval('$orig_rax')) == 1
+    if match:
+        with open(journal, 'r+b') as fp:
+            before = fp.read()
+            assert b'"local"' in before
+            fp.seek(0)
+            fp.write(before.replace(b'"local"', b'"other"'))
+elif match and {phase != 'retry'!r}:
+    os.rename(journal, 'displaced')
+gdb.set_convenience_variable('matched', int(match))
+  end
+  if $matched
+    echo audit cut\\n
+    if {int(phase == 'retry')}
+      set $rdi = -1
+    end
+  end
+end
+continue
+end
+run
+if $_exitcode == 1
+  quit 0
+end
+quit 1''')
+    result = subprocess.run(['gdb', '-nx', '-batch', '-iex', 'set auto-load off', '-x', script,
+                             '--args', bay, *grant], cwd=base, env=env, capture_output=True,
+                            text=True, timeout=20)
+    assert result.returncode == 0 and 'audit cut' in result.stdout, result
+    if phase in ('intent', 'completion', 'between'):
+        assert not journal.exists()
+        (base / 'displaced').rename(journal)
+    saved = json.loads(run('policy', 'list', '--id', wid))
+    rows = json.loads(run('policy', 'audit', '--id', wid))
+    if phase in ('completion', 'between'):
+        assert len(saved) == 1 and saved[0]['name'] == 'local'
+        assert 'grant saved' in result.stderr and rows[-1]['correlation'] in result.stderr
+        assert rows[-1]['outcome'] == ('approved' if phase == 'completion' else 'unknown')
+    else:
+        assert not saved and 'grant saved' not in result.stderr
+        assert rows[-1]['outcome'] == 'unknown'
+        run(*grant)
+        assert len(json.loads(run('policy', 'list', '--id', wid))) == 1
+
+
 def transfer_sync_cut(bay, base):
     env, run, wid, ws, _ = journal_fixture(bay, base)
     (ws / 'project/data').write_bytes(os.urandom(2 << 20))
@@ -717,6 +802,7 @@ def main():
     parser.add_argument('--sha256', required=True)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--rotation', action='store_true', help='only interrupt managed key rotation')
+    mode.add_argument('--broker', action='store_true', help='only interrupt broker journal sync')
     mode.add_argument('--transfer', action='store_true', help='only interrupt transfer acknowledgments')
     args = parser.parse_args()
     if not __debug__ or not os.getuid() or platform.system() != 'Linux' or platform.machine() != 'x86_64':
@@ -725,6 +811,12 @@ def main():
     if sha256(bay.read_bytes()).hexdigest() != args.sha256:
         parser.error('unexpected host digest')
     os.umask(0o077)
+    if args.broker:
+        for phase in ('intent', 'completion', 'between', 'retry', 'bytes'):
+            with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+                broker_sync_cut(bay, Path(tmp), phase)
+            print('broker', phase, 'distinguished saved policy from interrupted journal', flush=True)
+        return
     if args.transfer:
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             transfer_sync_cut(bay, Path(tmp))
