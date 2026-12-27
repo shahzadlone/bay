@@ -74,10 +74,29 @@ pub fn seal_settings(
     payload: &[u8],
     destination: (&std::fs::File, &Path),
 ) -> Result<()> {
-    let (directory, dest) = destination;
     if payload.len() > MAX_PAYLOAD {
         return Err(Error::StreamLimit);
     }
+    let signer = identity(root, signing_key)?;
+    if signer.verifying_key() != trusted(expected_signer)? {
+        return Err(Error::SettingsSigner);
+    }
+    let signature = signer
+        .sign_prehashed(Sha512::new().chain_update(payload), Some(FORMAT.magic()))
+        .map_err(|_| Error::SettingsSignature)?;
+    publish(root, key, expected_key_id, payload, &signature, destination)
+}
+
+fn publish(
+    root: &Path,
+    key: &Path,
+    expected_key_id: &str,
+    payload: &[u8],
+    signature: &Signature,
+    destination: (&std::fs::File, &Path),
+) -> Result<()> {
+    use std::io::Seek;
+    let (directory, dest) = destination;
     let output = storage::Output::new(root, dest, true)?;
     let reviewed = directory.metadata()?;
     let check = || -> Result<()> {
@@ -97,39 +116,89 @@ pub fn seal_settings(
     if key_id(&secret) != expected_key_id {
         return Err(Error::KeyChanged);
     }
-    let signer = identity(root, signing_key)?;
-    if signer.verifying_key() != trusted(expected_signer)? {
-        return Err(Error::SettingsSigner);
-    }
-    let signature = signer
-        .sign_prehashed(Sha512::new().chain_update(payload), Some(FORMAT.magic()))
-        .map_err(|_| Error::SettingsSignature)?;
     let mut file = tempfile::NamedTempFile::new_in(&pinned)?;
     let mut writer = Sealer::new(&mut file, &secret, FORMAT)?;
     writer.write(&(payload.len() as u32).to_be_bytes())?;
     writer.write(payload)?;
     writer.write(&signature.to_bytes())?;
     writer.finish()?;
+    file.as_file().sync_all()?;
+    file.rewind()?;
+    let mut reader = Reader::new(&mut file, &secret)?;
+    if reader.version != FORMAT || u32::from_be_bytes(reader.array()?) as usize != payload.len() {
+        return Err(Error::Manifest);
+    }
+    let mut remaining = payload;
+    while !remaining.is_empty() {
+        let chunk = reader.take(remaining.len() as u64)?;
+        remaining = remaining.strip_prefix(chunk).ok_or(Error::Manifest)?;
+    }
+    if reader.array()? != signature.to_bytes() {
+        return Err(Error::SettingsSignature);
+    }
+    reader.finish()?;
     if settings_key_id(root, key)? != expected_key_id {
         return Err(Error::KeyChanged);
     }
-    file.as_file().sync_all()?;
     check()?;
     file.persist_noclobber(pinned.join(dest.file_name().ok_or(Error::Output)?))
         .map_err(|e| e.error)?;
-    directory.sync_all()?;
+    directory.sync_all().map_err(Error::SettingsPublished)?;
     Ok(())
 }
 
+/// Verified bytes and their original signature stay together through rekey.
+pub struct SignedSettings {
+    payload: Zeroizing<Vec<u8>>,
+    signature: Signature,
+    key_id: String,
+}
+
+impl SignedSettings {
+    pub fn payload(&self) -> &[u8] {
+        &self.payload
+    }
+
+    pub fn key_id(&self) -> &str {
+        &self.key_id
+    }
+
+    pub fn rekey(
+        &self,
+        root: &Path,
+        key: &Path,
+        expected_key_id: &str,
+        destination: (&std::fs::File, &Path),
+    ) -> Result<()> {
+        if expected_key_id == self.key_id {
+            return Err(Error::UnchangedKey);
+        }
+        publish(
+            root,
+            key,
+            expected_key_id,
+            &self.payload,
+            &self.signature,
+            destination,
+        )
+    }
+}
+
 /// Authenticate the complete kit against an independently trusted public key.
-pub fn open_settings(root: &Path, key: &Path, signer: &str, archive: &Path) -> Result<Vec<u8>> {
+pub fn open_settings(
+    root: &Path,
+    key: &Path,
+    signer: &str,
+    archive: &Path,
+) -> Result<SignedSettings> {
     let verifier = trusted(signer)?;
     let mut file = storage::archive(archive)?;
     let size = file.metadata()?.len();
     if size > FORMAT.packed_len(MAX_PAYLOAD + OVERHEAD) {
         return Err(Error::StreamLimit);
     }
-    let mut reader = Reader::new(&mut file, &*encryption_key(root, key)?)?;
+    let secret = encryption_key(root, key)?;
+    let mut reader = Reader::new(&mut file, &secret)?;
     if reader.version != FORMAT {
         return Err(Error::Unsupported);
     }
@@ -140,18 +209,22 @@ pub fn open_settings(root: &Path, key: &Path, signer: &str, archive: &Path) -> R
     if size != FORMAT.packed_len(len + OVERHEAD) {
         return Err(Error::Manifest);
     }
-    let mut payload = vec![0; len];
+    let mut payload = Zeroizing::new(vec![0; len]);
     reader.read(&mut payload)?;
     let signature = Signature::from_bytes(&reader.array()?);
     reader.finish()?;
     verifier
         .verify_prehashed_strict(
-            Sha512::new().chain_update(&payload),
+            Sha512::new().chain_update(payload.as_slice()),
             Some(FORMAT.magic()),
             &signature,
         )
         .map_err(|_| Error::SettingsSignature)?;
-    Ok(payload)
+    Ok(SignedSettings {
+        payload,
+        signature,
+        key_id: key_id(&secret),
+    })
 }
 
 #[cfg(test)]

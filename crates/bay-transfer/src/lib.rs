@@ -11,7 +11,9 @@ pub use resume::{TransferObserver, TransferStep};
 mod session;
 pub use session::{open_session, seal_session};
 mod settings;
-pub use settings::{open_settings, seal_settings, settings_key_id, settings_signer};
+pub use settings::{
+    SignedSettings, open_settings, seal_settings, settings_key_id, settings_signer,
+};
 mod storage;
 mod stream;
 mod workspace;
@@ -63,6 +65,10 @@ pub enum Error {
     SettingsSigner,
     #[error("settings signature does not match the trusted signer and payload")]
     SettingsSignature,
+    #[error(
+        "settings kit published; durability uncertain. Verify the destination before retrying: {0}"
+    )]
+    SettingsPublished(#[source] std::io::Error),
     #[error("expected a regular archive file")]
     Archive,
     #[error("choose a new output name outside BAY_HOME in a trusted directory")]

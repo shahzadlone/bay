@@ -3482,6 +3482,29 @@ For staged tools, add `--artifacts "$disk/toolkit"` to both restore commands. Re
 
 **After an interruption:** check `bay status --id UUID` for the reviewed UUID before retrying. A published workspace missing its registration needs `bay registry backfill -n` and separate approval. A pre-publication failure can leave unused immutable objects and private staging data, not a second running Bay. Recovered `kit-records/` under the host workspace record holds the inventory, `policy.json` and any `<revision>.age` files. These are inert, not agent files, reissued grants or newly exportable sealed revisions. Keep the original kit; later workspace exports do not carry this directory.
 
+**Change the settings recovery key without the signing key.** In an
+initialized registry, use the original kit, independently trusted public
+signer and saved inventory digest. Choose a new output in a private
+directory outside the registry.
+
+```sh
+bay keygen "$keys/next"
+set -- kit rekey "$disk/demo.kit" --key "$keys/settings.key" --new-key "$keys/next" \
+  --signer "$public" --inventory-sha256 "$saved_digest" --out "$disk/next.kit"
+bay "$@" -n
+bay "$@" --confirm "$rotation_plan"
+bay kit verify "$disk/next.kit" --key "$keys/next" --signer "$public" \
+  --inventory-sha256 "$saved_digest"
+```
+
+Check the source UUID and destination in the preview. Confirmation
+checks both keys, signed contents and destination again. Bay reads back
+the encrypted copy before publication and does not replace files.
+This preserves the original signature and sealed copies, not a new
+approval for the recipient. It does not change any inner age identity,
+grant, workspace, checkpoint key or old backup. Keep the original until
+you have independently tested recovery. Old keys still unlock old copies.
+
 **Check the recovered records together.** Stop the destination and use
 its new workspace UUID, even after a rename. Supply the original signed
 kit, its recovery key and the independently trusted signer:

@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Settings recovery key rotation (Partial).** Linux debug
+`913042823fa4ce3487f0d49fe5e1a420a3030360bfc67c9a499da47ade988e4b`.
+Eight transfer, two Draft and two native age kit cases passed.
+A separate clean-registry drill refused a different kit from the same
+signer and a replaced output parent after preview. A `/dev/full` reply
+reported publication. After removing the disposable signing key,
+original kit and old key, the rotated copy restored an offline Draft
+with the trusted inventory pin. Same machine, not independent hardware.
+
 **R1 · Publication after errors (Partial).** Linux debug
 `47188789b81191f35503912b14a8a33687d07666fcab1e140f60b0558b926c72`.
 18 focused cases plus interactive Import and Trial promotion drills.

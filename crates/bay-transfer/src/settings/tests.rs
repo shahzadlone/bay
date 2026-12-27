@@ -61,7 +61,7 @@ impl Kit {
         )
     }
 
-    fn open(&self) -> Result<Vec<u8>> {
+    fn open(&self) -> Result<SignedSettings> {
         open_settings(&self.root, &self.key, &self.signer, &self.archive)
     }
 }
@@ -99,7 +99,7 @@ fn private_settings_are_not_a_workspace_backup_or_replaceable() -> Result<()> {
     let payload = vec![0x61; 300_000];
     kit.seal(&payload)?;
     assert!(matches!(kit.seal(b"replacement"), Err(Error::Output)));
-    assert_eq!(kit.open()?, payload);
+    assert_eq!(kit.open()?.payload(), payload);
     assert!(matches!(
         crate::verify(&kit.key, &kit.archive),
         Err(Error::Unsupported)
@@ -113,6 +113,41 @@ fn private_settings_are_not_a_workspace_backup_or_replaceable() -> Result<()> {
     ));
     fs::write(&kit.key, [7; 32])?;
     assert!(matches!(kit.open(), Err(Error::Authentication)));
+    Ok(())
+}
+
+#[test]
+fn rotation_preserves_signature_and_rechecks_the_new_key() -> Result<()> {
+    let kit = Kit::new()?;
+    kit.seal(&vec![0x62; 300_000])?;
+    fs::remove_file(&kit.signing)?;
+    let signed = kit.open()?;
+    let dir = File::open(kit._dir.path())?;
+    let target = kit._dir.path().join("rotated");
+    let next = kit._dir.path().join("new");
+    crate::keygen(&kit.root, &next)?;
+    let pin = settings_key_id(&kit.root, &next)?;
+    assert!(matches!(
+        signed.rekey(&kit.root, &kit.key, &kit.key_id, (&dir, &target)),
+        Err(Error::UnchangedKey)
+    ));
+    assert!(matches!(
+        signed.rekey(&kit.root, &kit.key, &pin, (&dir, &target)),
+        Err(Error::KeyChanged)
+    ));
+    assert!(!target.exists());
+    signed.rekey(&kit.root, &next, &pin, (&dir, &target))?;
+    let rotated = open_settings(&kit.root, &next, &kit.signer, &target)?;
+    assert_eq!(signed.signature, rotated.signature);
+    assert_eq!(signed.payload(), rotated.payload());
+    assert!(matches!(
+        open_settings(&kit.root, &kit.key, &kit.signer, &target),
+        Err(Error::Authentication)
+    ));
+    assert!(matches!(
+        signed.rekey(&kit.root, &next, &pin, (&dir, &target)),
+        Err(Error::Output)
+    ));
     Ok(())
 }
 

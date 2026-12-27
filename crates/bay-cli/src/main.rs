@@ -220,6 +220,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay kit verify FILE --key KEY --signer HEX [--inventory-sha256 PIN] [--check-image] [--bundle DIR] [--records UUID] [--sealed-history UUID [--ancestry] [--point ID]] [--show-profiles] [--show-entries]
   bay kit verify FILE --key KEY --signer HEX [--inventory-sha256 PIN] --entries-toml   private launch settings only
   bay kit restore NAME FILE --key KEY --signer HEX [--inventory-sha256 PIN] [--artifacts DIR] [-n | --confirm PLAN]
+  bay kit rekey FILE --key OLD --new-key NEW --signer HEX [--inventory-sha256 PIN] --out NEW_FILE [-n | --confirm PLAN]
   bay profile list|diff|publish|resolve|status|refresh
   bay profile diff-tree --channel NAME --mode managed|seed [--to DIR] [--seed FILE]... [--managed FILE]... SOURCE_DIR
   bay profile track --channel NAME --to DEST ABSOLUTE_FILE {-n | --confirm REVIEW_ID}

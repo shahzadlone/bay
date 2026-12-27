@@ -92,6 +92,16 @@ enum Operation {
         #[arg(long)]
         check_image: bool,
     },
+    Rekey {
+        #[command(flatten)]
+        input: Input,
+        #[arg(long)]
+        new_key: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[command(flatten)]
+        approval: Approval,
+    },
     Restore {
         name: String,
         #[command(flatten)]
@@ -455,14 +465,16 @@ fn decode<'a>(root: &Path, data: &'a [u8], signer: &str) -> Result<Opened<'a>> {
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let opts = Options::try_parse_from(args)?;
     let input = match &opts.operation {
-        Operation::Verify { input, .. } | Operation::Restore { input, .. } => input,
+        Operation::Verify { input, .. }
+        | Operation::Restore { input, .. }
+        | Operation::Rekey { input, .. } => input,
     };
     let registry = store::lock(root)?;
     let data = {
         let _guard = custody::key_guard(root, &registry, &input.key)?;
         bay_transfer::open_settings(root, &input.key, &input.signer, &input.archive)?
     };
-    let mut opened = decode(root, &data, &input.signer)?;
+    let mut opened = decode(root, data.payload(), &input.signer)?;
     if let Some(pin) = &input.inventory_sha256 {
         require!(
             opened.review["inventory_and_policy_sha256"].as_str() == Some(pin.as_str()),
@@ -470,6 +482,44 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         );
     }
     match opts.operation {
+        Operation::Rekey {
+            input,
+            new_key,
+            out,
+            approval,
+        } => {
+            let _key = custody::key_guard(root, &registry, &new_key)?;
+            let next = bay_transfer::settings_key_id(root, &new_key)?;
+            require!(next != data.key_id(), "choose a different recovery key");
+            let (_profiles, dir) = custody::destination(root, &registry, &out)?;
+            let parent = dir.metadata()?;
+            let review = json!({
+                "source":opened.kit.inventory.source,
+                "inventory_and_policy_sha256":opened.review["inventory_and_policy_sha256"],
+                "signer":input.signer,"archive":input.archive,"out":out,
+                "effect":"New encrypted copy. Original signature, sealed inputs and old recovery access unchanged."
+            });
+            let plan = config::digest(&(
+                "kit-rekey-v1",
+                &review,
+                &input.key,
+                data.key_id(),
+                &new_key,
+                &next,
+                parent.dev(),
+                parent.ino(),
+            ))?;
+            let Some(confirmation) = approval.confirm else {
+                return actions::output(&json!({"plan_id":plan,"review":review}));
+            };
+            require!(confirmation == plan, "settings key rotation review expired");
+            data.rekey(root, &new_key, &next, (&dir, &out))?;
+            use std::io::Write;
+            let mut stdout = std::io::stdout().lock();
+            writeln!(stdout,"{}",serde_json::to_string_pretty(&review)?).and_then(|()|stdout.flush()).map_err(|_|Error::Refused(
+                "Settings kit published but output failed. Verify the destination with the new key before retrying.".into()
+            ))
+        }
         Operation::Verify {
             show_profiles,
             show_entries,

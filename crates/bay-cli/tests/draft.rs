@@ -6806,6 +6806,47 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
     let verify = [&["kit", "verify"][..], &input].concat();
     let inventory = fresh.json(&verify);
     assert_eq!(inventory["entry_archive"]["named_count"], 1);
+    let next = base.join("next");
+    let rotated = base.join("rotated");
+    let next_key = next.to_str().unwrap();
+    let dest = rotated.to_str().unwrap();
+    fresh.ok(&["keygen", next_key]);
+    let rotate = [
+        &["kit", "rekey"][..],
+        &input,
+        &["--out", dest, "--new-key", next_key],
+    ]
+    .concat();
+    let rotation = fresh.json(&[&rotate[..], &["-n"]].concat());
+    private(&rotation.to_string());
+    let confirm = [
+        &rotate[..],
+        &["--confirm", rotation["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    let first_key = base.join("previous-next");
+    fs::rename(&next, &first_key).unwrap();
+    fresh.ok(&["keygen", next_key]);
+    fresh.bad(&confirm);
+    assert!(!rotated.exists());
+    fs::rename(&first_key, &next).unwrap();
+    private(&fresh.ok(&confirm));
+    fresh.bad(&confirm);
+    assert_eq!(
+        fresh.json(&[
+            "kit",
+            "verify",
+            dest,
+            "--key",
+            next_key,
+            "--signer",
+            &signer,
+            "--inventory-sha256",
+            pin
+        ]),
+        inventory
+    );
+    fresh.bad(&["kit", "verify", dest, "--key", key, "--signer", &signer]);
     for flag in ["--entries-toml", "--show-entries", "--show-profiles"] {
         let result = fresh.run(&[&verify[..verify.len() - 1], &[wrong, flag]].concat());
         assert!(!result.status.success() && result.stdout.is_empty());
@@ -6995,6 +7036,7 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
     // A trusted signer can still have a newer or ill-formed policy. Never
     // normalize an unknown trigger away or defer validation until launch.
     let raw = bay_transfer::open_settings(&f.root, Path::new(key), &signer, &archive).unwrap();
+    let raw = raw.payload();
     let split = raw.iter().position(|b| *b == b'\n').unwrap();
     let key_id = bay_transfer::settings_key_id(&f.root, Path::new(key)).unwrap();
     let mut guest: Value = serde_json::from_slice(&raw[..split]).unwrap();

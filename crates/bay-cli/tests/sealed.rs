@@ -829,6 +829,7 @@ fn native_age_history_kit_requires_the_whole_reviewed_selection() {
         1
     );
     let data = bay_transfer::open_settings(&lab.root, &key, &signer, &extra).unwrap();
+    let data = data.payload();
     let split = data.iter().position(|b| *b == b'\n').unwrap();
     let mut header: Value = serde_json::from_slice(&data[..split]).unwrap();
     // Valid signature and member digests, but the signed labels are swapped.
@@ -1274,6 +1275,32 @@ fn native_age_configuration_kit_has_only_reviewed_portable_ciphertext() {
         // An older signer can explicitly repeat accepted triggers. The original
         // signed review is retained, even though restore normalizes the list.
         let raw = bay_transfer::open_settings(&lab.root, &key, &signer, &kit).unwrap();
+        let raw = raw.payload();
+        let rotated = base.join("recovered-kit");
+        let next = base.join("recovery-key");
+        lab.ok(&["keygen", text(&next)]);
+        let rotate = [
+            "kit",
+            "rekey",
+            text(&kit),
+            "--key",
+            text(&key),
+            "--signer",
+            &signer,
+            "--new-key",
+            text(&next),
+            "--out",
+            text(&rotated),
+        ];
+        let review: Value =
+            serde_json::from_str(&lab.ok(&[&rotate[..], &["-n"]].concat())).unwrap();
+        lab.ok(&[
+            &rotate[..],
+            &["--confirm", review["plan_id"].as_str().unwrap()],
+        ]
+        .concat());
+        let after = bay_transfer::open_settings(&lab.root, &next, &signer, &rotated).unwrap();
+        assert_eq!(raw, after.payload());
         let split = raw.iter().position(|b| *b == b'\n').unwrap();
         let mut header: Value = serde_json::from_slice(&raw[..split]).unwrap();
         header["inventory"]["checkpoints"]["before_write"] =
