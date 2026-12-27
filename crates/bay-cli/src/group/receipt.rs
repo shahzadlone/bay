@@ -16,6 +16,14 @@ struct Member {
     name: String,
 }
 
+// The portable lock at the source is immutable. The current name may
+// legitimately change after recovery.
+#[derive(Deserialize)]
+struct Original {
+    id: Uuid,
+    name: String,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
@@ -72,7 +80,13 @@ pub(super) fn inspect(root: &Path, registry: &Registry, plan: &str, digest: &str
             "member fork evidence differs from group receipt"
         );
         revision = source_revision;
-        bay_history::verify_protected(&fork::ancestor(&ws)?)?;
+        let ancestor = fork::ancestor(&ws)?;
+        let original: Original = toml::from_str(&store::read(&ancestor.join("bay.lock"))?)?;
+        require!(
+            original.id == member.source && original.name == member.name,
+            "recovered mapping differs from the archived workspace"
+        );
+        bay_history::verify_settled(&ancestor)?;
     }
     actions::output(&receipt)
 }

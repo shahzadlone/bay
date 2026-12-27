@@ -897,8 +897,33 @@ fn whole_group_fork_publishes_one_independent_offline_registry() {
             serde_json::from_str(&restored.ok(&["ancestry", "--id", id])).unwrap();
         assert_eq!(ancestry["points"].as_array().unwrap().len(), 2);
         restored.ok(&["checkpoint", "verify", "origin", "--id", id]);
-        let stage = ws.join("ancestry").join(old).join("history/restore-stage");
+        let ancestor = ws.join("ancestry").join(old);
+        let reject_receipt = || restored.reject(&[&["group"][..], &proof].concat());
+        let history = ancestor.join("history");
+        // Both Beginning and the later manual point must be independently readable.
+        let manifests = fs::read_dir(history.join("manifests"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<Vec<_>>();
+        assert_eq!(manifests.len(), 2);
+        for manifest in manifests {
+            let held = history.join("unavailable");
+            fs::rename(&manifest, &held).unwrap();
+            reject_receipt();
+            fs::rename(&held, &manifest).unwrap();
+        }
+        let held = fs::File::open(&history).unwrap();
+        rustix::fs::flock(&held, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+        reject_receipt();
+        drop(held);
+        let capture = history.join("capture");
+        fs::write(&capture, "1").unwrap();
+        reject_receipt();
+        assert_eq!(fs::read(&capture).unwrap(), b"1");
+        fs::remove_file(capture).unwrap();
+        let stage = history.join("restore-stage");
         std::os::unix::fs::symlink("missing", &stage).unwrap();
+        reject_receipt();
         let report = restored.group(&["check", "space"]);
         assert_eq!(report["ok"], false);
         for member in report["members"].as_array().unwrap() {
@@ -914,6 +939,14 @@ fn whole_group_fork_publishes_one_independent_offline_registry() {
     }
     let first = receipt["members"][0]["id"].as_str().unwrap();
     let second = receipt["members"][1]["id"].as_str().unwrap();
+    let saved = restored.root.join("group-fork.json");
+    let mut changed = receipt.clone();
+    changed["members"][0]["name"] = "not-the-original".into();
+    fs::write(&saved, serde_json::to_vec(&changed).unwrap()).unwrap();
+    restored.reject(&[&["group"][..], &proof].concat());
+    fs::write(&saved, serde_json::to_vec(&receipt).unwrap()).unwrap();
+    restored.ok(&["rename", "after-recovery", "--id", first]);
+    assert_eq!(restored.group(&proof), receipt);
     let member_file = |id: &str| restored.root.join("workspaces").join(id).join("fork.json");
     let original = fs::read(member_file(first)).unwrap();
     fs::copy(member_file(second), member_file(first)).unwrap();

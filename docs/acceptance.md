@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W7 · Group fork evidence (Partial).** Debug host
+`e7df4238f725f536698a58bf5d25ee9a2cfb87a2579a0d308796c4afa4cd8f22`:
+`whole_group_fork_publishes_one_independent_offline_registry` and CLI
+Clippy/Dylint passed. The two-member recovery rejected edited historical
+names, busy ancestry, pending capture and an unrecognized Restore stage.
+A later rename preserved the original mapping. Local consistency only.
+
 **W7 · Preview continuation (Partial).** Debug host
 `b124eb0aed2e40258d4590ccdfc7d64557f1318ec342c004ff07a0fffeb20682`:
 21 transfer cases, two adapter tests and transfer/CLI Clippy and Dylint

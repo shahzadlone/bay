@@ -1968,7 +1968,15 @@ If confirmation was interrupted, check the destination **before retrying**. Supp
 BAY_HOME="$disk/new-registry" bay group receipt --plan-id PLAN --sha256 "$backup_sha256"
 ```
 
-This read-only check compares the saved mapping with the initial group revision, current UUIDs, owner, per-member receipts and protected ancestral checkpoints. It returns the original mapping, not current names or a guarantee that today's working files still match. A changed selection or missing member fails the check. Inspect the registry and independent archive instead of overwriting it. This is local consistency evidence, not a signature or a transfer of authority.
+This read-only check compares the saved mapping with the initial group
+revision, current UUIDs, owner, per-member receipts and original names
+and IDs in the archived settings. It checks all retained ancestral
+checkpoints without waiting for a history writer or finishing interrupted
+work. Busy or unsettled ancestry, a changed selection or a missing
+member fails the check. Renaming a recovered Bay is fine: the receipt
+returns the original name. It does not verify today's working files.
+Inspect the registry and independent archive instead of overwriting it.
+This is local consistency evidence, not a signature or a transfer of authority.
 
 ### Recover just one group member
 
