@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W2/X1 · Signed tool changes (Partial).** Linux debug
+`62f16d9740f365e1c9726a385eabfd4905e0aa285c4cf6358fa0b754ef8a99b8`.
+Eight Draft recipe/tool tests and `scripts/rust-operator.py` passed
+for signed add, replacement, offline installation and removal. An
+installation revision changed during signing, a replaced key and an
+unsigned retry were refused. Lost replacement and removal receipts were
+reconciled against installed pins. Synthetic ELF artifacts, not an
+agent version compatibility test.
+
 **X1/W4 · Signed opening defaults (Partial).** Linux debug
 `f75f7f0b5d50e78d529622a1d1a7abe722afb7af9c3330c5ff15dec394fdec3a`.
 Six shortcut regressions and `scripts/rust-operator.py --races`

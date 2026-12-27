@@ -140,6 +140,15 @@ before signing. The normal file and destination checks still run after
 signing. A changed target needs a new preview and signature. Live still
 requires `--approve-live`; a signature does not replace that choice.
 
+Changing installed workload tools also uses the Settings key. Verify
+`settings_sha256`, `installed`, `proposed` and the plan ID from your own
+preview. The signed action is `recipe-add`, `recipe-replace`,
+`recipe-remove` or `recipe` for a complete installation. Revoke service
+grants first. Changing a key invalidates a pending tool review, even
+when removing the signature requirement. Inspecting or bundling the
+existing tools does not activate new code and needs no signature.
+After a lost reply compare `bay recipe --id UUID` with the proposed pins.
+
 Under this settings gate, all `bay policy grant-model`, `grant-git` and
 `grant-package` commands require a preview and signed `grant` confirmation,
 including direct URLs on Balanced. Compare the ID against the exact endpoint,

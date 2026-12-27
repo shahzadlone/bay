@@ -201,6 +201,57 @@ def administer(bay, base, env, run, console, openssl, ident, races):
     print('Operator keys: concurrent changes excluded during Trial launch and grant publication')
 
 
+def recipes(base, run, interactive, transition, ident, gate, public):
+    import tomllib
+
+    def installed():
+        return tomllib.loads(run('recipe', '--id', ident))['tools']
+
+    def artifact(name):
+        binary = Path('/usr/bin') / name
+        return [str(binary), '--sha256', hashlib.sha256(binary.read_bytes()).hexdigest()]
+
+    common = ['recipe', '--id', ident]
+    add = [*common, '--add', 'pi', '--from', *artifact('true')]
+    replace = [*common, '--replace', 'pi', '--from', *artifact('false')]
+    remove = [*common, '--remove', 'pi']
+    assert not installed()
+    preview = json.loads(run(*add, '-n'))
+    assert preview['action'] == 'recipe-add'
+    assert preview['settings_sha256'] == json.loads(run('plan', ident))['operator']['settings']['sha256']
+    command = transition(add)
+    run(*command, ok=False)
+    interactive(command, 'wrong')
+    interactive(command, 'swap')
+    gate.unlink()
+    run(*command, ok=False)
+    gate.write_bytes(public)
+    assert not installed()
+    interactive(command, 'ok')
+    assert installed() == {'pi': add[-1]}
+    bundle = base / 'operator-tools'
+    run(*transition([*common, '--bundle', bundle]))
+    revision = gate.parent / 'workspaces' / ident / 'tool-revision'
+    outdated = transition(replace)
+    interactive(outdated, 'changed', before_sign=lambda: revision.write_text('353efbed-a35c-4f8d-82ea-f08ada6359f2'))
+    assert installed() == {'pi': add[-1]}
+    run(*outdated, ok=False)
+    interactive(transition(replace), 'receipt')
+    assert installed() == {'pi': replace[-1]}
+    install = [*common, '--install', bundle / 'tools.toml', '--artifacts', bundle]
+    command = transition(install)
+    run(*command, ok=False)
+    interactive(command, 'wrong')
+    assert installed() == {'pi': replace[-1]}
+    interactive(command, 'ok')
+    assert installed() == {'pi': add[-1]}
+    command = transition(remove)
+    run(*command, ok=False)
+    interactive(command, 'receipt')
+    assert not installed()
+    print('Signed tools: add, replace, offline install, removal, key change and lost receipts passed')
+
+
 def defaults(bay, base, env, run, console, openssl):
     folder = base / 'choices'
     folder.mkdir()
@@ -411,7 +462,7 @@ def exercise(bay, base, races):
         try:
             if case != 'warm':
                 wait(b'Signature (hex)')
-                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy', 'wip', 'rename', 'operator')
+                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy', 'wip', 'rename', 'operator', 'recipe')
                 prefix = b'bay-settings-v1:' if settings else b'bay-start-v1:'
                 text = next(line for line in data.splitlines() if line.startswith(prefix))
                 workspace = args[args.index('--id') + 1] if '--id' in args else ident
@@ -422,6 +473,8 @@ def exercise(bay, base, races):
                             'operator': 'operator-start-current' if '--disable' in args else 'operator-start-replacement',
                             'wip': f'wip-{args[1]}'}.get(args[0], args[0])
                     plan = args[args.index('--confirm') + 1] if '--confirm' in args else args[-1].split('=', 1)[1]
+                    if verb == 'recipe' and '--install' not in args:
+                        verb += '-' + next(op for op in ('add', 'replace', 'remove') if '--' + op in args)
                     assert f':{verb}:{plan}:'.encode() in text
                 else:
                     assert (b':exec:' if args == batch else b':supervisor:') in text
@@ -465,7 +518,8 @@ def exercise(bay, base, races):
                 assert b'returned from syscall fsync' in data and b'exited with code 01' in data, data[-800:]
             if case in ('receipt', 'storage', 'flush'):
                 diagnostic = b'committed but output failed' if case == 'receipt' else b'change unconfirmed'
-                assert diagnostic in data and b'bay plan --id' in data and b'panicked' not in data, data[-500:]
+                recovery = b'bay recipe --id' if args[0] == 'recipe' else b'bay plan --id'
+                assert diagnostic in data and recovery in data and b'panicked' not in data, data[-500:]
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -657,6 +711,7 @@ def exercise(bay, base, races):
         assert json.loads(run('plan', sibling))['operator']['settings']['state'] == 'off'
         administer(bay, base, env, run, console, openssl, sibling, races)
         defaults(bay, base, env, run, console, openssl)
+        recipes(base, run, interactive, transition, ident, gate, public)
         for option, expected in [(['--public-key', base / 'operator.pub'], 'configured'), (['--disable'], 'off')]:
             args = ['operator', 'start', '--id', sibling, *option]
             command = [*args, '--confirm', json.loads(run(*args, '-n'))['plan_id']]

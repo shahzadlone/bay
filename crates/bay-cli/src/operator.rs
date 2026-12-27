@@ -296,6 +296,10 @@ pub(crate) fn settings(
                     | "wip-schedule"
                     | "rename"
                     | "default"
+                    | "recipe"
+                    | "recipe-add"
+                    | "recipe-replace"
+                    | "recipe-remove"
             ),
         "Invalid settings approval target"
     );

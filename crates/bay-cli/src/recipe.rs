@@ -312,7 +312,14 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         "recipe"
     };
     let prior = installation(ws)?;
-    let plan = actions::review_id(cfg, operation, (&old, &next, &prior, &opt.manifest_sha256))?;
+    let root = ws.parent().unwrap().parent().unwrap();
+    let signer = crate::operator::settings_signer(root, cfg.id)?;
+    let signer_sha256 = signer.map(|key| format!("{:x}", Sha256::digest(key)));
+    let plan = actions::review_id(
+        cfg,
+        operation,
+        (&old, &next, &prior, &opt.manifest_sha256, &signer_sha256),
+    )?;
     let Some(approval) = opt.confirm else {
         let effect = if removal.is_some() {
             "Remove only the named installation. A standalone executable is deleted; shared store bytes remain. Back up separately and check scripts for dependencies. Startup and network settings stay unchanged."
@@ -322,10 +329,22 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             "Replace staged binaries. Check custom commands for dependencies. Startup and network settings stay unchanged. Review service grants again before use; every process can use an approved route."
         };
         return actions::output(
-            &serde_json::json!({"plan_id":plan,"installed":old,"proposed":next,"remove":opt.remove,"replace":opt.replace,"add":opt.add,"manifest_sha256":opt.manifest_sha256,"effect":effect}),
+            &serde_json::json!({"plan_id":plan,"installed":old,"proposed":next,"remove":opt.remove,"replace":opt.replace,"add":opt.add,"manifest_sha256":opt.manifest_sha256,"effect":effect,"action":operation,"settings_sha256":signer_sha256}),
         );
     };
     require!(approval == plan, "recipe review expired");
+    require!(
+        crate::operator::settings(root, ws, cfg, operation, &plan)? == signer,
+        "Tool approver changed; preview again"
+    );
+    if signer.is_some() {
+        crate::runtime::require_custody(ws)?;
+        require!(
+            current(ws, cfg)? == old && installation(ws)? == prior,
+            "Installed tools changed; preview again"
+        );
+    }
+    let receipt_error = "Tool change committed but output failed. Check bay recipe --id UUID; do not repeat confirmation.";
     let policy = bay_broker::require_ungranted(ws).map_err(withdrawal)?;
     if let Some(name) = removal {
         let target = ws.join("tools");
@@ -333,13 +352,13 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         fs::remove_file(target.join(name))?;
         File::open(target)?.sync_all()?;
         drop(policy);
-        return actions::output(&next);
+        return actions::committed(&next, receipt_error);
     }
     let stage = tempfile::Builder::new()
         .prefix(".tools-")
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(ws)?;
-    let objects = ws.parent().unwrap().parent().unwrap().join("tool-store");
+    let objects = root.join("tool-store");
     store::dir(&objects)?;
     for (name, input) in inputs {
         bay_sandbox::tools::stage(&objects, stage.path(), name, input, &next.tools[name])?;
@@ -377,7 +396,7 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     }
     File::open(ws)?.sync_all()?;
     drop(policy);
-    actions::output(&next)
+    actions::committed(&next, receipt_error)
 }
 
 fn read_recipe(path: &Path, expected: Option<&str>) -> Result<Recipe> {
