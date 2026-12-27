@@ -1017,6 +1017,7 @@ def history_reset(bay, base, env, run):
         ui.step(None, QUIT)
         ui.resize(60, 12)
         ui.step(b'h', b'BAY / History', saved)
+        ui.step(b'E', b'No sealed input references', b'1/2')
         lock = os.open(project.parent / 'history', os.O_RDONLY | os.O_DIRECTORY)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

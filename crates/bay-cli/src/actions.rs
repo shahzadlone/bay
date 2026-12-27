@@ -1259,11 +1259,14 @@ fn history_filter(args: &[String]) -> Result<bay_history::PointFilter<'_>> {
         [flag] if flag == "--automatic" => Filter::Automatic,
         [flag] if flag == "--sessions" => Filter::Sessions,
         [flag] if flag == "--session-issues" => Filter::Issues,
+        [flag] if flag=="--sealed"=>Filter::Sealed(None),
+        [flag,id] if flag=="--sealed"=>Filter::Sealed(Some(uuid::Uuid::parse_str(id)
+            .map_err(|_|Error::Refused("expected a sealed revision UUID".into()))?)),
         [flag, cause] if flag == "--cause" => {
             require!(cause.split('-').all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase())), "expected a checkpoint cause");
             Filter::Cause(cause)
         }
-        _ => return Err(Error::Refused("checkpoint list [--point ID | --latest | --limit N [--cursor TOKEN] [FILTER] | FILTER]; use one of --cause CAUSE, --protected, --pinned, --automatic, --sessions, --session-issues".into())),
+        _ => return Err(Error::Refused("checkpoint list [--point ID | --latest | --limit N [--cursor TOKEN] [FILTER] | FILTER]; use one of --cause CAUSE, --protected, --pinned, --automatic, --sessions, --session-issues, --sealed [REVISION]".into())),
     })
 }
 

@@ -301,6 +301,7 @@ pub enum PointFilter<'a> {
     Automatic,
     Sessions,
     Issues,
+    Sealed(Option<Uuid>),
 }
 
 impl PointFilter<'_> {
@@ -313,6 +314,12 @@ impl PointFilter<'_> {
             Self::Automatic => point.automatic(),
             Self::Sessions => point.session,
             Self::Issues => point.session_issue.is_some(),
+            Self::Sealed(revision) => point.provenance.as_ref().is_some_and(|record| {
+                record
+                    .sealed
+                    .iter()
+                    .any(|input| revision.is_none_or(|id| id == input.revision))
+            }),
         }
     }
 }

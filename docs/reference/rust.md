@@ -730,6 +730,7 @@ In `bay -i`, select a Bay and press **h** for History. Press **f** to see only t
 | **m** | Manual saves, regardless of label | `--cause manual` |
 | **g** | Automatic events, including Stop (even explicitly requested) and matched Apply | `--automatic` |
 | **I** | Pinned points, whether protected or not | `--pinned` |
+| **E** | Points referencing sealed inputs, even if no longer local | `--sealed` |
 
 Repeat a key to show all. Filters replace each other. Protection can move after a matching Apply; Beginning never redirects to the new point. If Beginning expired, the CLI returns an empty list and the full-screen view explains why it returned to all points. **P** filters; lowercase **p** reviews changing a pin.
 
@@ -2582,6 +2583,10 @@ index version 8, which later resets preserve.
 Either Create or Reset can combine these references with
 `--include-session --key FILE --quiesced`. That key protects the
 conversation, not the inputs. A selection cannot restore an export grant.
+
+Use `bay checkpoint list --sealed REVISION` to find points that name
+one exact input. Omit the revision for all such points, or type
+`history sealed` in the plain console. These filters read only history.
 
 History details show the IDs. Status checks local ciphertext, not the
 ability to decrypt or export. A missing revision does not block file

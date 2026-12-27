@@ -268,6 +268,7 @@ enum Filter {
     Automatic,
     Sessions,
     Issues,
+    Sealed,
 }
 
 impl Filter {
@@ -283,6 +284,7 @@ impl Filter {
             Self::Automatic => Match::Automatic,
             Self::Sessions => Match::Sessions,
             Self::Issues => Match::Issues,
+            Self::Sealed => Match::Sealed(None),
         }
         .includes(candidate)
     }
@@ -304,6 +306,7 @@ fn help(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
          I   Pinned points, including a pinned protected point.\n\
          m   Manual saves. g shows event saves, including Stop and matched Apply.\n\
          S   Checkpoints with encrypted conversations.\n\
+         E   Sealed input references only; not proof of local custody.\n\
          !   Conversation capture issues.\n",
     );
     if row["phase"] == "stopped" {
@@ -674,6 +677,7 @@ pub(super) fn plain(root: &Path, row: &Value, command: &str) -> Result<()> {
         "history automatic" => Filter::Automatic,
         "history sessions" => Filter::Sessions,
         "history issues" => Filter::Issues,
+        "history sealed" => Filter::Sealed,
         "history" => Filter::All,
         _ => unreachable!(),
     };
@@ -832,6 +836,7 @@ fn draw(row: &Value, points: &[Point], at: usize, filtered: Filter, message: &st
         Filter::Automatic => " Automatic event saves (includes Stop)   g show all",
         Filter::Sessions => " Encrypted conversation checkpoints   S show all",
         Filter::Issues => " Conversation capture issues   ! show all",
+        Filter::Sealed => " Sealed input references   E show all",
     };
     paint(1, "", filter)?;
     paint(2, "", "   Point  Event          Coverage   State / Label")?;
@@ -915,6 +920,18 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             }
         } else {
             key.code
+        };
+        let requested = match code {
+            KeyCode::Char('f') => Some(Filter::Cause),
+            KeyCode::Char('P') => Some(Filter::Protected),
+            KeyCode::Char('I') => Some(Filter::Pinned),
+            KeyCode::Char('B') => Some(Filter::Beginning),
+            KeyCode::Char('m') => Some(Filter::Manual),
+            KeyCode::Char('g') => Some(Filter::Automatic),
+            KeyCode::Char('S') => Some(Filter::Sessions),
+            KeyCode::Char('!') => Some(Filter::Issues),
+            KeyCode::Char('E') => Some(Filter::Sealed),
+            _ => None,
         };
         match code {
             KeyCode::Char('U') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
@@ -1004,9 +1021,9 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             KeyCode::End => at = points.len() - 1,
             KeyCode::PageDown => at = (at + page).min(points.len() - 1),
             KeyCode::PageUp => at = at.saturating_sub(page),
-            KeyCode::Char(
-                'R' | 'f' | 'S' | '!' | 'P' | 'I' | 'B' | 'm' | 'g' | 'p' | 'r' | 't' | 'u' | 'a',
-            ) => {
+            _ if requested.is_some()
+                || matches!(code, KeyCode::Char('R' | 'p' | 'r' | 't' | 'u' | 'a')) =>
+            {
                 if key.code == KeyCode::Char('a') {
                     let point = &points[at];
                     let source = bay_reconcile::Source::Checkpoint {
@@ -1073,17 +1090,6 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                         return Err(error);
                     }
                 };
-                let requested = match key.code {
-                    KeyCode::Char('f') => Some(Filter::Cause),
-                    KeyCode::Char('P') => Some(Filter::Protected),
-                    KeyCode::Char('I') => Some(Filter::Pinned),
-                    KeyCode::Char('B') => Some(Filter::Beginning),
-                    KeyCode::Char('m') => Some(Filter::Manual),
-                    KeyCode::Char('g') => Some(Filter::Automatic),
-                    KeyCode::Char('S') => Some(Filter::Sessions),
-                    KeyCode::Char('!') => Some(Filter::Issues),
-                    _ => None,
-                };
                 if let Some(filter) = requested {
                     filtered = if filtered == filter {
                         Filter::All
@@ -1104,6 +1110,7 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                             Filter::Automatic => "No retained automatic saves".into(),
                             Filter::Sessions => "No retained conversations".into(),
                             Filter::Issues => "No recorded capture issues".into(),
+                            Filter::Sealed => "No sealed input references".into(),
                             _ => format!("No retained {} points", points[at].cause),
                         };
                         filtered = Filter::All;

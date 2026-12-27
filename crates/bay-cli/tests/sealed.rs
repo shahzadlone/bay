@@ -374,6 +374,24 @@ fn native_age_inventory_detects_missing_publication_without_replaying_unknowns()
     fs::rename(&dir, &withheld).unwrap();
     let missing = lab.inventory();
     assert_eq!(status()["references"][0]["ciphertext"], "missing");
+    let list = ["checkpoint", "list", "--id", &lab.id];
+    let filter = ["--sealed", rev];
+    let selected = lab.ok(&[&list[..], &filter].concat());
+    assert_eq!(selected, lab.ok(&[&list[..], &["--sealed"]].concat()));
+    assert_eq!(serde_json::from_str::<Value>(&selected).unwrap(), saved);
+    let page = [&list[..], &["--limit", "1"]].concat();
+    let first: Value = serde_json::from_str(&lab.ok(&[&page[..], &filter].concat())).unwrap();
+    assert_eq!(first["points"], saved);
+    let cursor = ["--cursor", first["next"].as_str().unwrap()];
+    assert!(
+        !lab.run(&[&page[..], &cursor, &["--sealed", &lab.id]].concat())
+            .status
+            .success()
+    );
+    let second: Value =
+        serde_json::from_str(&lab.ok(&[&page[..], &filter, &cursor].concat())).unwrap();
+    assert_eq!(second["points"], serde_json::json!([]));
+    assert!(second["next"].is_null());
     lab.ok(&["checkpoint", "verify", &point, "--id", &lab.id]);
     for (left, right, field) in [
         (&point[..], "--parent", "sealed_refs_added"),
