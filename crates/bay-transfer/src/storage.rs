@@ -114,15 +114,46 @@ pub(crate) fn check_space(dir: &Path, bytes: u64) -> Result<()> {
 
 pub(crate) struct Stage {
     pub(crate) dir: TempDir,
+    // Keep both descriptors alive through TempDir cleanup. Extraction uses
+    // the opened tree, not a name a host-side rename could redirect.
+    parent: File,
+    tree: File,
+    pinned: PathBuf,
     // Postorder: on failure restore owner access to parents first so even a
     // read-only subtree can be removed by TempDir's cleanup.
-    pub(crate) restrictive: Vec<PathBuf>,
+    pub(crate) restrictive: Vec<(PathBuf, u64, u64)>,
 }
 
 impl Drop for Stage {
     fn drop(&mut self) {
-        for dir in self.restrictive.iter().rev() {
-            let _ = std::fs::set_permissions(dir, Permissions::from_mode(0o700));
+        if self.check_name(self.dir.path()).is_err() {
+            self.dir.disable_cleanup(true);
+            return;
+        }
+        use rustix::fs::{Mode, ResolveFlags, openat2};
+        for (dir, dev, ino) in self.restrictive.iter().rev() {
+            let Ok(relative) = dir.strip_prefix(self.path()) else {
+                continue;
+            };
+            let Ok(fd) = openat2(
+                &self.tree,
+                relative,
+                OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+                ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
+            ) else {
+                continue;
+            };
+            let file = File::from(fd);
+            if file
+                .metadata()
+                .is_ok_and(|m| (m.dev(), m.ino()) == (*dev, *ino))
+            {
+                let _ = std::fs::set_permissions(
+                    format!("/proc/self/fd/{}", file.as_raw_fd()),
+                    Permissions::from_mode(0o700),
+                );
+            }
         }
     }
 }
@@ -306,7 +337,9 @@ impl Output {
     }
 
     pub(crate) fn stage(&self) -> Result<Stage> {
-        Stage::new(&self.parent)
+        let stage = Stage::inside(open(&self.parent)?)?;
+        self.check_parent(&stage.parent)?;
+        Ok(stage)
     }
 }
 
@@ -386,33 +419,188 @@ fn key_output_rechecks_private_directory_and_its_alias() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn recovery_uses_the_open_stage_and_preserves_replacements() -> Result<()> {
+    let lab = tempfile::tempdir()?;
+    let dir = lab.path();
+    let root = dir.join("registry");
+    let parent = dir.join("backups");
+    std::fs::create_dir(&parent)?;
+    std::fs::set_permissions(&parent, Permissions::from_mode(0o700))?;
+    let dest = parent.join("restore");
+    let output = Output::directory(&root, &dest)?;
+    let stage = output.stage()?;
+    let name = parent.join(stage.dir.path().file_name().unwrap());
+    let moved = dir.join("saved");
+    std::fs::rename(&name, &moved)?;
+    std::fs::create_dir(&name)?;
+    std::fs::write(name.join("unrelated"), b"keep")?;
+    std::fs::write(stage.path().join("work"), b"restored")?;
+    assert!(matches!(output.install(stage), Err(Error::Output)));
+    assert_eq!(std::fs::read(moved.join("work"))?, b"restored");
+    assert_eq!(std::fs::read(name.join("unrelated"))?, b"keep");
+    assert!(!name.join("work").exists() && !dest.exists());
+
+    let output = Output::directory(&root, &dest)?;
+    let mut stage = output.stage()?;
+    let protected = dir.join("external");
+    std::fs::create_dir(&protected)?;
+    std::fs::set_permissions(&protected, Permissions::from_mode(0o755))?;
+    let child = stage.path().join("child");
+    std::fs::create_dir(&child)?;
+    let meta = child.metadata()?;
+    stage
+        .restrictive
+        .push((child.clone(), meta.dev(), meta.ino()));
+    std::fs::remove_dir(&child)?;
+    std::os::unix::fs::symlink(&protected, &child)?;
+    drop(stage);
+    assert_eq!(protected.metadata()?.mode() & 0o777, 0o755);
+    let output = Output::directory(&root, &dest)?;
+    let stage = output.stage()?;
+    let old = dir.join("old");
+    std::fs::rename(&parent, &old)?;
+    std::fs::create_dir(&parent)?;
+    let other = parent.join(stage.dir.path().file_name().unwrap());
+    std::fs::create_dir(&other)?;
+    std::fs::write(other.join("untouched"), b"keep")?;
+    assert!(matches!(output.install(stage), Err(Error::Output)));
+    assert_eq!(std::fs::read(other.join("untouched"))?, b"keep");
+    assert_eq!(std::fs::read_dir(old)?.count(), 1);
+    assert!(!dest.exists());
+    Ok(())
+}
+
+#[test]
+fn fork_relocation_refuses_a_replaced_scratch_for_either_layout() -> Result<()> {
+    for member in [false, true] {
+        let lab = tempfile::tempdir()?;
+        let scratch = lab.path().join("scratch");
+        let moved = lab.path().join("original");
+        std::fs::create_dir(&scratch)?;
+        std::fs::set_permissions(&scratch, Permissions::from_mode(0o700))?;
+        let stage = Stage::inside(open(&scratch)?)?;
+        let id = uuid::Uuid::new_v4();
+        let root = if member {
+            let sub = stage.path().join(id.to_string());
+            std::fs::create_dir(&sub)?;
+            sub
+        } else {
+            stage.path().to_owned()
+        };
+        std::fs::write(root.join("data"), "private")?;
+        std::fs::rename(&scratch, &moved)?;
+        std::fs::create_dir(&scratch)?;
+        std::fs::set_permissions(&scratch, Permissions::from_mode(0o700))?;
+        std::fs::write(scratch.join("other"), "unrelated")?;
+        assert!(matches!(
+            stage.relocate(&scratch, id, member),
+            Err(Error::Output)
+        ));
+        assert_eq!(std::fs::read_dir(&moved)?.count(), 0);
+        assert_eq!(std::fs::read_dir(&scratch)?.count(), 1);
+        assert_eq!(std::fs::read(scratch.join("other"))?, b"unrelated");
+    }
+    Ok(())
+}
+
 impl Stage {
-    pub(crate) fn new(parent: &Path) -> Result<Self> {
-        check_space(parent, 0)?;
+    pub(super) fn inside(parent: File) -> Result<Self> {
+        let base = format!("/proc/self/fd/{}", parent.as_raw_fd());
+        check_space(Path::new(&base), 0)?;
         let dir = tempfile::Builder::new()
             .prefix(".bay-recover-")
             .permissions(Permissions::from_mode(0o700))
-            .tempdir_in(parent)?;
+            .tempdir_in(base)?;
+        let tree = open(dir.path())?;
+        let pinned = PathBuf::from(format!("/proc/self/fd/{}", tree.as_raw_fd()));
         Ok(Self {
             dir,
+            parent,
+            tree,
+            pinned,
             restrictive: Vec::new(),
         })
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.pinned
+    }
+
+    pub(super) fn relocate(mut self, scratch: &Path, id: uuid::Uuid, member: bool) -> Result<()> {
+        let parent = self.parent.metadata()?;
+        let check = || -> Result<()> {
+            let named = scratch.symlink_metadata()?;
+            if !named.is_dir()
+                || (named.dev(), named.ino()) != (parent.dev(), parent.ino())
+                || named.uid() != getuid().as_raw()
+                || named.mode() & 0o077 != 0
+            {
+                return Err(Error::Output);
+            }
+            Ok(())
+        };
+        check()?;
+        self.check_name(self.dir.path())?;
+        let name = id.to_string();
+        if member {
+            renameat_with(
+                &self.tree,
+                &name,
+                &self.parent,
+                &name,
+                RenameFlags::NOREPLACE,
+            )?;
+        } else {
+            renameat_with(
+                &self.parent,
+                self.dir.path().file_name().ok_or(Error::Output)?,
+                &self.parent,
+                &name,
+                RenameFlags::NOREPLACE,
+            )?;
+            self.dir.disable_cleanup(true);
+        }
+        self.restrictive.clear();
+        check()
+    }
+
+    pub(super) fn check_name(&self, path: &Path) -> Result<()> {
+        let named = path.symlink_metadata()?;
+        let held = self.tree.metadata()?;
+        if !named.is_dir()
+            || (named.dev(), named.ino()) != (held.dev(), held.ino())
+            || held.uid() != getuid().as_raw()
+            || held.mode() & 0o077 != 0
+        {
+            return Err(Error::Output);
+        }
+        Ok(())
     }
 }
 
 impl Output {
     pub(crate) fn install(self, mut stage: Stage) -> Result<()> {
-        File::open(stage.dir.path())?.sync_all()?;
+        stage.tree.sync_all()?;
+        self.check_parent(&stage.parent)?;
+        stage.check_name(stage.dir.path())?;
         renameat_with(
-            CWD,
-            stage.dir.path(),
-            CWD,
-            &self.path,
+            &stage.parent,
+            stage.dir.path().file_name().ok_or(Error::Output)?,
+            &stage.parent,
+            self.path.file_name().ok_or(Error::Output)?,
             RenameFlags::NOREPLACE,
         )?;
         stage.restrictive.clear();
         stage.dir.disable_cleanup(true);
-        File::open(self.parent)?.sync_all()?;
-        Ok(())
+        stage
+            .parent
+            .sync_all()
+            .map_err(|_| Error::OutputPublished)?;
+        self.check_parent(&stage.parent)
+            .map_err(|_| Error::OutputPublished)?;
+        stage
+            .check_name(&self.path)
+            .map_err(|_| Error::OutputPublished)
     }
 }

@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Recovery directory identity (Partial).** Linux debug builds
+`585bb82b9f74c75b0a7974ab1303b86c698ddf0d6e68430226fe33a991cdb679`
+and `2269aee00086da015a333e258952cb24416a6ab0b061c20acd9272d95d8fc292`.
+Targeted transfer, CLI, journal restart, group, kit and cold Git checks
+passed. Swapped the parent, staging tree, scratch for both fork layouts
+and whole-group scratch before extraction. Refused publication without
+removing replacement contents. A substituted link did not change an
+outside directory's permissions. Host writers must still quiesce. A
+renamed private staging tree can need operator cleanup.
+
 **W2/R1 · Signed settings publication (Partial).** Linux debug
 `14eeec7074947e1f9d4e68e98456464a35f86a4504caef1a83387b9056b36335`.
 Twelve settings/storage and four CLI cases (two native age) passed.

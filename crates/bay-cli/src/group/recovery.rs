@@ -3,12 +3,12 @@
 use super::{Group, Registry};
 use crate::{Error, Result, actions, config, fork, store};
 use clap::Args;
-use rustix::fs::{CWD, RenameFlags, renameat_with};
+use rustix::fs::{RenameFlags, renameat_with};
 use serde_json::json;
 use std::{
     collections::BTreeSet,
-    fs::{self, File},
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    fs::File,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -69,13 +69,16 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
         .ok_or_else(|| Error::Refused("missing registry parent".into()))?;
     let target = File::open(parent)?;
     let bound = binding(root, &opts, parent)?;
-    let scratch = tempfile::Builder::new()
-        .prefix(".bay-group-")
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in(parent)?;
-    let scratch = fork::Scratch(scratch);
+    let scratch = fork::Scratch::new(parent, ".bay-group-")?;
     let restored = scratch.path().join("source");
-    let kit = bay_transfer::import_group(root, &opts.key, &opts.archive, &restored, &opts.sha256)?;
+    let kit = bay_transfer::import_group(
+        root,
+        &opts.key,
+        &opts.archive,
+        (&restored, &scratch.tree),
+        &opts.sha256,
+    )?;
+    scratch.check()?;
     let registry = scratch.path().join("registry");
     let owner = store::init(&registry)?;
     let mut groups = Registry::load(&registry)?;
@@ -146,9 +149,10 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
             && binding(root, &opts, parent)? == bound,
         "group recovery destination or key changed"
     );
+    scratch.check()?;
     renameat_with(
-        CWD,
-        &registry,
+        &scratch.tree,
+        "registry",
         &target,
         opts.out.file_name().unwrap(),
         RenameFlags::NOREPLACE,

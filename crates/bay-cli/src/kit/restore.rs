@@ -108,7 +108,7 @@ pub(super) fn install(
         return actions::output(&json!({"plan_id":plan,"review":review}));
     };
     require!(approval == plan, "kit restore review expired");
-    let scratch = crate::fork::Scratch(tempfile::Builder::new().prefix(".kit-").tempdir_in(root)?);
+    let scratch = crate::fork::Scratch::new(root, ".kit-")?;
     let ws = scratch.path().join(id.to_string());
     store::dir(&ws)?;
     store::dir(&ws.join("project"))?;
@@ -164,6 +164,7 @@ pub(super) fn install(
         (current.dev(), current.ino()) == (destination.dev(), destination.ino()),
         "workspace storage changed during recovery"
     );
+    scratch.check()?;
     store::publish_workspace(root, &ws, &storage, id)?;
     store::report_workspace(id)
 }

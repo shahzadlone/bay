@@ -364,11 +364,11 @@ where
 /// Keep plaintext and the final publication on the registry filesystem, even
 /// when the registry is a separate encrypted mount. The caller owns cleanup.
 pub fn import_fork(
-    root: &Path,
+    scratch: (&Path, &File),
     key: &Path,
     archive: &Path,
     member: Option<Uuid>,
-) -> Result<(tempfile::TempDir, Inventory, String)> {
+) -> Result<(Inventory, String)> {
     let mut wire = Wire {
         file: storage::archive(archive)?,
         hash: Sha256::new(),
@@ -379,26 +379,14 @@ pub fn import_fork(
         (Version::Group, Some(_)) | (_, None) => {}
         (_, Some(_)) => return Err(Error::Member),
     }
-    use std::os::unix::fs::PermissionsExt;
-    let scratch = tempfile::Builder::new()
-        .prefix(".bay-fork-")
-        .permissions(std::fs::Permissions::from_mode(0o700))
-        .tempdir_in(root)?;
-    let mut stage = storage::Stage::new(scratch.path())?;
+    let mut stage = storage::Stage::inside(scratch.1.try_clone()?)?;
     let inventory = receive_archive(reader, &mut stage, member)?;
     let [source] = inventory.projects.as_slice() else {
         return Err(Error::Inventory);
     };
     let id = Uuid::parse_str(source).map_err(|_| Error::Inventory)?;
-    let dest = scratch.path().join(id.to_string());
-    if member.is_some() {
-        std::fs::rename(stage.dir.path().join(source), dest)?;
-    } else {
-        std::fs::rename(stage.dir.path(), dest)?;
-        stage.dir.disable_cleanup(true);
-    }
-    stage.restrictive.clear();
-    Ok((scratch, inventory, format!("{:x}", wire.hash.finalize())))
+    stage.relocate(scratch.0, id, member.is_some())?;
+    Ok((inventory, format!("{:x}", wire.hash.finalize())))
 }
 
 /// Authenticate the entire group and the operator's receipt before exposing
@@ -407,7 +395,7 @@ pub fn import_group(
     root: &Path,
     key: &Path,
     archive: &Path,
-    dest: &Path,
+    destination: (&Path, &File),
     expected: &str,
 ) -> Result<GroupKit> {
     let mut wire = pinned_wire(archive, expected)?;
@@ -415,7 +403,11 @@ pub fn import_group(
     if reader.version != Version::Group {
         return Err(Error::Unsupported);
     }
-    let (output, stage, inventory) = stage_archive(root, reader, dest)?;
+    let (dest, parent) = destination;
+    let output = storage::Output::new(root, dest, true)?;
+    output.check_parent(parent)?;
+    let mut stage = storage::Stage::inside(parent.try_clone()?)?;
+    let inventory = receive_archive(reader, &mut stage, None)?;
     wire.check_digest(expected)?;
     let group = inventory.group.ok_or(Error::Inventory)?;
     output.install(stage)?;
@@ -730,7 +722,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 }
                 let output = storage::Output::directory(root, &out)?;
                 let stage = output.stage()?;
-                legacy::extract(reader, stage.dir.path())?;
+                legacy::extract(reader, stage.path())?;
                 (output, stage)
             } else {
                 let (output, stage, _) = stage_archive(root, reader, &out)?;

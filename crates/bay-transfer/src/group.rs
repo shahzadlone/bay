@@ -341,7 +341,7 @@ pub(super) fn receive(
     }
     reader.finish()?;
     if let Some(stage) = stage.filter(|_| member.is_none()) {
-        let path = stage.dir.path().join("group.json");
+        let path = stage.path().join("group.json");
         let mut output = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -349,7 +349,7 @@ pub(super) fn receive(
             .open(path)?;
         output.write_all(&header)?;
         output.sync_all()?;
-        File::open(stage.dir.path())?.sync_all()?;
+        File::open(stage.path())?.sync_all()?;
     }
     Ok(Inventory {
         kind: "group",

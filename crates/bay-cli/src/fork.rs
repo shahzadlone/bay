@@ -11,24 +11,82 @@ use uuid::Uuid;
 
 /// A recovered tree can contain non-writable directories. TempDir alone
 /// silently leaves those behind on cancelled previews and failed installs.
-pub(crate) struct Scratch(pub tempfile::TempDir);
+pub(crate) struct Scratch {
+    dir: tempfile::TempDir,
+    parent: File,
+    pub(crate) tree: File,
+    identity: (u64, u64),
+}
 
 impl Scratch {
+    pub(crate) fn new(parent: &Path, prefix: &str) -> Result<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        store::private(parent)?;
+        let held = File::open(parent)?;
+        let mut dir = tempfile::Builder::new()
+            .prefix(prefix)
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(parent)?;
+        dir.disable_cleanup(true);
+        store::private(dir.path())?;
+        let tree = File::open(dir.path())?;
+        let meta = tree.metadata()?;
+        let scratch = Self {
+            dir,
+            parent: held,
+            tree,
+            identity: (meta.dev(), meta.ino()),
+        };
+        scratch.check()?;
+        Ok(scratch)
+    }
+
     pub(crate) fn path(&self) -> &Path {
-        self.0.path()
+        self.dir.path()
+    }
+
+    pub(crate) fn check(&self) -> Result<()> {
+        store::private(self.path())?;
+        let named = self.path().symlink_metadata()?;
+        require!(
+            (named.dev(), named.ino()) == self.identity,
+            "recovery scratch replaced"
+        );
+        Ok(())
     }
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        self.0.disable_cleanup(true);
-        if let Err(error) = store::discard(self.path()) {
+        if let Err(error) = store::discard_at(
+            &self.parent,
+            self.path().file_name().unwrap(),
+            Some(self.identity),
+        ) {
             eprintln!(
                 "Recovery scratch cleanup failed at {:?}: {error}",
                 self.path()
             );
         }
     }
+}
+
+#[test]
+fn scratch_cleanup_leaves_unrelated_replacement_intact() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let base = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()?;
+    let scratch = Scratch::new(base.path(), ".bay-fork-")?;
+    let name = scratch.path().to_owned();
+    fs::rename(&name, base.path().join("moved"))?;
+    fs::create_dir(&name)?;
+    fs::set_permissions(&name, fs::Permissions::from_mode(0o700))?;
+    fs::write(name.join("marker"), "unrelated")?;
+    assert!(scratch.check().is_err());
+    drop(scratch);
+    assert_eq!(fs::read(name.join("marker"))?, b"unrelated");
+    Ok(())
 }
 
 #[derive(Parser)]
@@ -130,9 +188,14 @@ fn execute(root: &Path, opts: Args) -> Result<Outcome> {
     let marker = root.join(format!("fork-review-{}", config::digest(&opts.name)?));
     let generation = publication(&marker)?;
     workspace::unique(root, &opts.name, None)?;
-    let (scratch, inventory, archive_sha256) =
-        bay_transfer::import_fork(root, &opts.key, &opts.archive, opts.member)?;
-    let scratch = Scratch(scratch);
+    let scratch = Scratch::new(root, ".bay-fork-")?;
+    let (inventory, archive_sha256) = bay_transfer::import_fork(
+        (scratch.path(), &scratch.tree),
+        &opts.key,
+        &opts.archive,
+        opts.member,
+    )?;
+    scratch.check()?;
     require!(
         opts.sha256
             .as_ref()
@@ -195,6 +258,7 @@ fn execute(root: &Path, opts: Args) -> Result<Outcome> {
         return Ok(Outcome::Review { plan, receipt });
     };
     require!(approval == plan, "fork review expired");
+    scratch.check()?;
     let new = Uuid::new_v4();
     let stage = scratch.path().join(new.to_string());
     prepared.install(&old, &stage, new, &receipt, limit).map_err(|error| match error {
@@ -209,6 +273,7 @@ fn execute(root: &Path, opts: Args) -> Result<Outcome> {
         current.dev() == destination.dev() && current.ino() == destination.ino(),
         "workspace storage changed during recovery; review again"
     );
+    scratch.check()?;
     // A failed or interrupted publication must require another review too.
     store::put(&marker, new.to_string().as_bytes())?;
     store::publish_workspace(root, &stage, &storage, new)?;

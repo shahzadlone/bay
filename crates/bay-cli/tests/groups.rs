@@ -364,6 +364,26 @@ fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
     assert_eq!(result["verified"]["projects"].as_array().unwrap().len(), 2);
     use sha2::{Digest, Sha256};
     let pin = result["backup_sha256"].as_str().unwrap();
+    let scratch = base.join("held-group");
+    fs::DirBuilder::new().mode(0o700).create(&scratch).unwrap();
+    let held = fs::File::open(&scratch).unwrap();
+    let moved = base.join("moved-group");
+    fs::rename(&scratch, &moved).unwrap();
+    fs::DirBuilder::new().mode(0o700).create(&scratch).unwrap();
+    assert!(
+        bay_transfer::import_group(
+            &host.root,
+            &key,
+            &archive,
+            (&scratch.join("source"), &held),
+            pin
+        )
+        .is_err()
+    );
+    for folder in [&scratch, &moved] {
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+        fs::remove_dir(folder).unwrap();
+    }
     let compare = [
         "group", "compare", "team", "--key", secret, "--sha256", pin, file,
     ];
@@ -1565,7 +1585,12 @@ fn group_fork_binds_the_whole_kit_but_restores_only_the_selected_draft() {
     let key = base.join("key");
     let kit = base.join("kit");
     let member = Some(uuid::Uuid::parse_str(selected).unwrap());
-    let (scratch, _, _) = bay_transfer::import_fork(&host.root, &key, &kit, member).unwrap();
+    let scratch = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(&host.root)
+        .unwrap();
+    let dir = fs::File::open(scratch.path()).unwrap();
+    bay_transfer::import_fork((scratch.path(), &dir), &key, &kit, member).unwrap();
     let staged = scratch.path().to_owned();
     assert_eq!(staged.parent(), Some(host.root.as_path()));
     assert!(staged.join(selected).is_dir());

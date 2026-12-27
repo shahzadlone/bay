@@ -49,7 +49,7 @@ pub(crate) fn receive_member<'a>(
     if expected.is_some_and(|key| key != id) {
         return Err(Error::Inventory);
     }
-    let base = stage.as_ref().map(|s| s.dir.path().to_path_buf());
+    let base = stage.as_ref().map(|s| s.path().to_path_buf());
     let base = match (base, expected) {
         (Some(parent), Some(key)) => {
             let child = parent.join(key.to_string());
@@ -150,10 +150,7 @@ impl Restore<'_> {
         self.catalog.record(path, &node)?;
         let dest = self.base.as_ref().map(|base| base.join(path));
         if let Some(stage) = &self.stage {
-            check_space(
-                stage.dir.path(),
-                if node.kind == b'F' { node.size } else { 0 },
-            )?;
+            check_space(stage.path(), if node.kind == b'F' { node.size } else { 0 })?;
         }
         match node.kind {
             b'D' => {
@@ -177,7 +174,10 @@ impl Restore<'_> {
                 if let (Some(dest), Some(stage)) = (dest, &mut self.stage) {
                     let file = File::open(&dest)?;
                     if node.attributes.mode & 0o700 != 0o700 {
-                        stage.restrictive.push(dest.clone());
+                        let meta = file.metadata()?;
+                        stage
+                            .restrictive
+                            .push((dest.clone(), meta.dev(), meta.ino()));
                     }
                     apply(&dest, node.attributes, Some(&file))?;
                 }
