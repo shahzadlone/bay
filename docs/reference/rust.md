@@ -2620,6 +2620,28 @@ Read `review.inventory` before confirming. `source` and `generation` identify th
 - No sealed records by default. Repeat `--sealed UUID` on both commands to include specific portable, unwithdrawn age ciphertexts. This is an audited export. The original recipient can still decrypt each copy independently of Bay. Revoking future exports cannot recall copies already sent. The total signed payload is limited to 32 MiB.
 - The output must be new. A failed or interrupted confirmation can consume the approval. If a file exists, verify it before deciding whether to export again. Never delete the previous known-good copy to make room for a retry.
 
+**Keep a private record of your launch commands.** Add `--include-entries`
+to **both** export commands. `review.entry_archive` gives the main kind
+and number of named shortcuts. The encrypted kit includes the approved
+effective entry and presets (including arguments and working directories),
+not unreviewed edits. By default these definitions are omitted. Profile
+snapshots can still contain their own commands, even when overridden.
+Do not put credentials in arguments.
+
+```sh
+# Sensitive JSON: inspect only in a private host terminal.
+bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" --show-entries
+```
+
+`approved_entries.entry` and `approved_entries.entries` correspond to
+`[entry]` and `[entries.NAME]`. A kit without definitions refuses this
+request. Restore never activates these saved commands. Keep the archive.
+After restoring, inspect the new project, tools and paths, then manually
+copy only the settings you trust into its workspace preferences and
+review `bay config refresh -n`. **A new Bay has no previous command
+receipts.** Reinstating a one-shot command can repeat an external action.
+Native conversation pointers are not included either.
+
 **On the destination.** Use an initialized registry. Check the signer against your independent copy. A valid signature identifies the signer, not the latest version or the safety of a shell startup file. Compare `inventory_and_policy_sha256` with the saved review. In a private terminal use `--show-profiles` to inspect the approved text, including scripts, before authorizing installation.
 
 ```sh

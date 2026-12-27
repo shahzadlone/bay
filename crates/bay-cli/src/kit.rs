@@ -40,6 +40,8 @@ struct Export {
     out: PathBuf,
     #[arg(long)]
     sealed: Vec<Uuid>,
+    #[arg(long)]
+    include_entries: bool,
     #[command(flatten)]
     approval: Approval,
 }
@@ -67,6 +69,8 @@ enum Operation {
         input: Input,
         #[arg(long)]
         show_profiles: bool,
+        #[arg(long)]
+        show_entries: bool,
         #[arg(long)]
         bundle: Option<PathBuf>,
         #[arg(long)]
@@ -111,10 +115,37 @@ struct Manifest {
 struct Kit {
     inventory: Manifest,
     snapshots: bay_profiles::ProfileKit,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    startup: Option<Startup>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Startup {
+    entry: config::Entry,
+    #[serde(deserialize_with = "crate::bounded_map::decode::<_, _, {config::MAX_PRESETS}>")]
+    entries: std::collections::BTreeMap<String, config::Entry>,
+}
+
+impl Kit {
+    fn review(&self, signer: &str, digest: &str) -> Value {
+        let mut review = self.inventory.review(signer, digest);
+        if let Some(startup) = &self.startup {
+            review["entry_archive"] = json!({
+                "default_kind":startup.entry.kind,
+                "named_count":startup.entries.len(),
+                "scope":"Approved commands, arguments and working directories in the encrypted archive only. No execution receipts or conversation selections. Restore does not install these definitions."
+            });
+            review["excluded"] = json!(
+                "No project, private edits, login store, host binding, grants, channel trust, peer links, running processes or checkpoints. Commands and profiles can contain sensitive text."
+            );
+        }
+        review
+    }
 }
 
 impl Manifest {
-    fn validate(&self, root: &Path) -> Result<()> {
+    fn validate(&self, root: &Path, startup: Option<&Startup>) -> Result<()> {
         let recipe = &self.recipe;
         require!(
             self.schema == 1
@@ -148,6 +179,14 @@ impl Manifest {
         cfg.network.required.clone_from(&self.required_routes);
         cfg.lifecycle = self.lifecycle.clone();
         cfg.checkpoints = self.checkpoints.clone();
+        if let Some(startup) = startup {
+            require!(
+                startup.entry.kind == self.entry_kind,
+                "kit entry does not match its inventory"
+            );
+            cfg.entry.clone_from(&startup.entry);
+            cfg.entries.clone_from(&startup.entries);
+        }
         require!(
             self.mode != "original" || (cfg.barrier.kind == "process" && self.network == "off"),
             "invalid Live kit policy"
@@ -199,6 +238,10 @@ pub(crate) fn export(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> R
             sealed: std::mem::take(&mut selection.objects),
         },
         snapshots: bay_profiles::profile_kit(ws, &cfg.pins)?,
+        startup: opts.include_entries.then(|| Startup {
+            entry: cfg.entry.clone(),
+            entries: cfg.entries.clone(),
+        }),
     };
     let mut payload = serde_json::to_vec(&kit)?;
     payload.push(b'\n');
@@ -216,8 +259,8 @@ pub(crate) fn export(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> R
     );
     payload.reserve(total - payload.len());
     payload.extend_from_slice(&policy);
-    kit.inventory.validate(root)?;
-    let mut review = kit.inventory.review(&signer, &hash(&payload));
+    kit.inventory.validate(root, kit.startup.as_ref())?;
+    let mut review = kit.review(&signer, &hash(&payload));
     review["out"] = json!(opts.out);
     review["bytes"] = total.into();
     let cursor = ws.join("kit-export");
@@ -284,7 +327,7 @@ fn decode<'a>(root: &Path, data: &'a [u8], signer: &str) -> Result<Opened<'a>> {
     let kit: Kit = serde_json::from_slice(&data[..end])
         .map_err(|_| Error::Refused("invalid kit inventory".into()))?;
     let manifest = &kit.inventory;
-    manifest.validate(root)?;
+    manifest.validate(root, kit.startup.as_ref())?;
     kit.snapshots.validate(&manifest.pins)?;
     let (policy, sealed) = data[end + 1..]
         .split_at_checked(manifest.policy_bytes)
@@ -295,7 +338,7 @@ fn decode<'a>(root: &Path, data: &'a [u8], signer: &str) -> Result<Opened<'a>> {
     );
     bay_broker::verify_policy_history(policy, manifest.source)?;
     custody::members(&manifest.sealed, sealed, None)?;
-    let review = manifest.review(signer, &hash(&data[..data.len() - sealed.len()]));
+    let review = kit.review(signer, &hash(&data[..data.len() - sealed.len()]));
     Ok(Opened {
         kit,
         policy,
@@ -318,6 +361,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     match opts.operation {
         Operation::Verify {
             show_profiles,
+            show_entries,
             bundle,
             records,
             check_image,
@@ -357,6 +401,12 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             if let Some(dir) = bundle {
                 opened.review["verified_bundle"] =
                     recipe::kit_bundle(&dir, &opened.kit.inventory.recipe)?;
+            }
+            if show_entries {
+                let startup = opened.kit.startup.as_ref().ok_or_else(|| {
+                    Error::Refused("this kit has no workspace entry definitions".into())
+                })?;
+                opened.review["approved_entries"] = serde_json::to_value(startup)?;
             }
             if show_profiles {
                 opened.review["approved_profiles"] = serde_json::to_value(&opened.kit.snapshots)?;

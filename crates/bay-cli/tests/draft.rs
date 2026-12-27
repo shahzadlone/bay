@@ -5595,6 +5595,139 @@ fn combined_draft_recovers_deletions_and_new_private_files() {
 }
 
 #[test]
+fn kit_entries_stay_private_and_inert_across_registry_loss() {
+    let source = Fixture::new();
+    let disk = tempfile::tempdir_in("/tmp").unwrap();
+    let base = disk.path();
+    fs::set_permissions(base, fs::Permissions::from_mode(0o700)).unwrap();
+    let paths = ["key", "signing", "kit"].map(|part| base.join(part));
+    let [key, sign, file] = paths.each_ref().map(|p| p.to_str().unwrap());
+    source.ok(&["keygen", key]);
+    let signer = source.ok(&["profile", "keygen", "--out", sign]);
+    let profile = base.join("defaults.toml");
+    fs::write(
+        &profile,
+        "schema=1\n[settings.entry]\nkind='exec'\nargv=['profile-default']\n",
+    )
+    .unwrap();
+    let diff = source.ok(&[
+        "profile",
+        "diff",
+        "--channel",
+        "daily",
+        profile.to_str().unwrap(),
+    ]);
+    source.ok(&[
+        "profile",
+        "publish",
+        "--channel",
+        "daily",
+        "--approve-scope",
+        diff.split_whitespace().last().unwrap(),
+    ]);
+    let id = source.ok(&[
+        "enroll",
+        "demo",
+        "--empty",
+        "--bind",
+        ".",
+        "--profile",
+        "daily",
+        "--entry",
+        "exec",
+        "--yes",
+        "--",
+        "/bin/echo",
+        "main-private",
+    ]);
+    let ws = source.root.join("workspaces").join(id);
+    let prefs = ws.join("bay.toml");
+    let saved = format!(
+        "{}\n[entries.hiddenName]\nkind='exec'\nargv=['/bin/echo','privateArg']\ncwd='project:/privateDir'\nwhen='cold-open'\non_exit='hold-output'\n",
+        read(&prefs)
+    );
+    fs::write(&prefs, &saved).unwrap();
+    let refresh = source.ok(&["config", "refresh", "-n"]);
+    source.ok(&[
+        "config",
+        "refresh",
+        "--confirm",
+        refresh.split_whitespace().last().unwrap(),
+    ]);
+    fs::write(&prefs, saved.replace("privateArg", "pendingArg")).unwrap();
+    let export = [
+        "kit",
+        "export",
+        "--key",
+        key,
+        "--sign-key",
+        sign,
+        "--out",
+        file,
+    ];
+    let standard = source.json(&[&export[..], &["-n"]].concat());
+    let archived = [&export[..], &["--include-entries"]].concat();
+    source.bad(
+        &[
+            &archived[..],
+            &["--confirm", standard["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    let preview = source.json(&[&archived[..], &["-n"]].concat());
+    let plan = preview["plan_id"].as_str().unwrap();
+    source.bad(&[&export[..], &["--confirm", plan]].concat());
+    let private = |text: &str| {
+        for canary in [
+            "main-private",
+            "hiddenName",
+            "privateArg",
+            "privateDir",
+            "pendingArg",
+            "profile-default",
+        ] {
+            assert!(!text.contains(canary), "unexpected {canary}");
+        }
+    };
+    private(&preview.to_string());
+    private(&source.ok(&[&archived[..], &["--confirm", plan]].concat()));
+    private(&String::from_utf8_lossy(&fs::read(file).unwrap()));
+    drop(source);
+    fs::remove_file(sign).unwrap();
+    let fresh = Fixture::new();
+    let input = [file, "--key", key, "--signer", &signer];
+    let verify = [&["kit", "verify"][..], &input].concat();
+    let inventory = fresh.json(&verify);
+    assert_eq!(inventory["entry_archive"]["named_count"], 1);
+    private(&inventory.to_string());
+    let restore = [&["kit", "restore", "replacement"][..], &input].concat();
+    let review = fresh.json(&[&restore[..], &["-n"]].concat());
+    private(&review.to_string());
+    let new = fresh.ok(&[
+        &restore[..],
+        &["--confirm", review["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let recovered = fresh.root.join("workspaces").join(&new);
+    for part in ["bay.toml", "bay.lock", "kit-records/inventory.json"] {
+        private(&read(&recovered.join(part)));
+    }
+    let menu = fresh.json(&["entry", "list", "--id", &new]);
+    assert_eq!(menu["default"], "shell");
+    assert_eq!(menu["entries"], serde_json::json!([]));
+    let detail = fresh.json(&[&verify[..], &["--records", &new, "--show-entries"]].concat());
+    let entries = &detail["approved_entries"];
+    assert_eq!(entries["entry"]["argv"][1], "main-private");
+    let preset = &entries["entries"]["hiddenName"];
+    assert_eq!(preset["argv"][1], "privateArg");
+    assert_eq!(preset["cwd"], "project:/privateDir");
+    assert_eq!(preset["when"], "cold-open");
+    assert_eq!(preset["on_exit"], "hold-output");
+    assert!(!detail.to_string().contains("profile-default"));
+    assert_eq!(fresh.json(&["plan", &new])["phase"], "stopped");
+}
+
+#[test]
 fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
     let f = Fixture::new();
     let disk = tempfile::tempdir_in("/tmp").unwrap();
@@ -5753,8 +5886,41 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
         *invalid.pointer_mut(field).unwrap() = value;
         (invalid, history)
     });
-    for (invalid, policy) in settings.chain(policies) {
-        let mut data = serde_json::to_vec(&invalid).unwrap();
+    let definitions = [
+        serde_json::json!({"entry":{"kind":"exec","argv":["action"]},"entries":{}}),
+        serde_json::json!({"entry":{"kind":"shell"},"entries":{"none":{"kind":"shell"}}}),
+        serde_json::json!({"entry":{"kind":"shell"},"entries":{"cmd":{"kind":"exec","argv":["x"],"cwd":"project:/../x"}}}),
+    ].map(|startup| {
+        let mut invalid = header();
+        invalid["inventory"]["entry_kind"] = "shell".into();
+        invalid["startup"] = startup;
+        (invalid,history)
+    });
+    let malformed = [
+        r#""hello":{"kind":"none"},"hello":{"kind":"shell"}"#.to_owned(),
+        r#""hello":{"kind":"exec"},"h\u0065llo":{"kind":"shell"}"#.to_owned(),
+        (0..33)
+            .map(|n| format!(r#""task{n}":{{"kind":"shell"}}"#))
+            .collect::<Vec<_>>()
+            .join(","),
+    ]
+    .map(|entries| {
+        let mut invalid = header();
+        invalid["inventory"]["entry_kind"] = "shell".into();
+        invalid["startup"] = serde_json::json!({"entry":{"kind":"shell"},"entries":"REPLACE"});
+        (
+            invalid
+                .to_string()
+                .replace("\"REPLACE\"", &format!("{{{entries}}}")),
+            history,
+        )
+    });
+    let cases = settings
+        .chain(policies)
+        .chain(definitions)
+        .map(|(invalid, policy)| (invalid.to_string(), policy));
+    for (invalid, policy) in cases.chain(malformed) {
+        let mut data = invalid.into_bytes();
         data.push(b'\n');
         data.extend_from_slice(policy.as_bytes());
         let out = base.join("invalid");
@@ -5786,6 +5952,7 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
     fs::write(&defaults,"[entry]\nkind='exec'\nargv=['false']\n[checkpoints]\nretain=1\non_open=true\n[lifecycle]\nempty_preset='gentrix'\n").unwrap();
     fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
     let verify = ["kit", "verify", file, "--key", key, "--signer", &signer];
+    fresh.bad(&[&verify[..], &["--show-entries"]].concat());
     let inventory = fresh.json(&verify);
     assert_eq!(inventory["inventory"]["source"], id);
     assert!(!inventory.to_string().contains("approved-vimrc"));

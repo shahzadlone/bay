@@ -1,14 +1,9 @@
 //! A closed, flat JSON record contract, not a general JSON Schema evaluator.
 use crate::{Error, Result};
-use serde::{
-    Deserialize, Deserializer,
-    de::{self, MapAccess, Visitor},
-};
+use serde::{Deserialize, Deserializer, de};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt,
     io::{self, Read},
-    marker::PhantomData,
 };
 use zeroize::Zeroizing;
 
@@ -62,33 +57,7 @@ where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
 {
-    struct Fields<T>(PhantomData<T>);
-    impl<'de, T> Visitor<'de> for Fields<T>
-    where
-        T: Deserialize<'de>,
-    {
-        type Value = BTreeMap<String, T>;
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("a flat record")
-        }
-        fn visit_map<A>(self, mut map: A) -> std::result::Result<Self::Value, A::Error>
-        where
-            A: MapAccess<'de>,
-        {
-            let mut fields = BTreeMap::new();
-            while let Some(key) = map.next_key::<String>()? {
-                if fields.len() >= FIELDS
-                    || key.is_empty()
-                    || key.len() > 128
-                    || fields.insert(key, map.next_value()?).is_some()
-                {
-                    return Err(de::Error::custom("unsupported field"));
-                }
-            }
-            Ok(fields)
-        }
-    }
-    d.deserialize_map(Fields(PhantomData))
+    crate::bounded_map::decode::<_, _, FIELDS>(d)
 }
 
 // Keep only the type, not the submitted value. Inspect the JSON token before

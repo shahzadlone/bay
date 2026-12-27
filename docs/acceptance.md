@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Private startup inventory (Partial).** Linux debug
+`57aa17b23b0400af3780cd4e9d240ca097b2d8a8d3f81c9f7d29ef032b428acc`.
+Restored a kit after removing the source registry and signing key.
+Only explicit inspection showed the approved entry and shortcut, not
+a pending edit. The destination stayed stopped with a shell and no
+presets. Signed duplicate and escaped-equivalent names, excessive entries,
+kind mismatch and invalid working directory were refused. Offline microVM
+and Q35 checks recovered the shell definition without enrolling or starting
+a guest; missing images and changed Q35 launchers failed image verification.
+This was same-host recovery, not independent hardware qualification.
+
 **D4/W4 · Reviewed warm terminals (Partial).** Linux debug
 `1864008b26ab0db6100f655663b3686230f787a346afff418263f2c4c147d3c5`.
 The entry PTY drill rejected a same-generation lock change, idle-to-busy

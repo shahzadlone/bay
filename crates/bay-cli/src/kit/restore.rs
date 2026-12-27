@@ -119,6 +119,7 @@ pub(super) fn install(
         cfg.pins == manifest.pins
             && cfg.barrier == expected.barrier
             && cfg.entry == expected.entry
+            && cfg.entries.is_empty()
             && cfg.network == expected.network
             && cfg.lifecycle == expected.lifecycle
             && cfg.checkpoints == expected.checkpoints

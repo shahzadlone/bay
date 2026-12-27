@@ -61,6 +61,8 @@ pub(crate) enum ExecWhen {
 fn root_cwd() -> String {
     "project:/".into()
 }
+pub(crate) const MAX_PRESETS: usize = 32;
+
 impl Entry {
     pub fn command(&self) -> Result<Vec<String>> {
         require!(
@@ -534,7 +536,7 @@ impl Config {
             "entry.on_exit and entry.when are available only on Process, Container and gVisor"
         );
         require!(
-            self.entries.len() <= 32,
+            self.entries.len() <= MAX_PRESETS,
             "at most 32 named entries are supported"
         );
         for (name, entry) in &self.entries {
